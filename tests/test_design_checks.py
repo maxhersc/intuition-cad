@@ -3919,8 +3919,11 @@ check("a pocket as deep as its block is reported, resolved through the table",
       and "1.5 mm thick" in _tp[0].text, f"{_tp}")
 check("  ...ADVISORY — the numbers come out of prose",
       _tp and not _tp[0].blocking)
+# One feature since 2026-10-09: an [extrude_rectangle] with operation cut, not
+# a tool body and a [combine].
 check("  ...and it names the construction for an opening that goes through",
-      _tp and "[combine] cut" in _tp[0].text)
+      _tp and "[extrude_rectangle]" in _tp[0].text
+      and "operation cut" in _tp[0].text)
 check("  ...silent once the pocket is shallower than the block",
       design_checks._through_pocket_findings(
           {"parameters": _LIP_PARAMS + [{"name": "notch", "value_mm": 1.0}],

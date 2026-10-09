@@ -3063,10 +3063,10 @@ def _through_pocket_findings(plan: dict | None) -> list[Finding]:
                         f"and [{performs}] refuses that: a pocket is blind. "
                         f"If the opening is meant to go through (a frame, a "
                         f"window, a rim round an open middle), make it a "
-                        f"[face_pocket] that says THROUGH, or the opening's "
-                        f"own [extrude_rectangle] body standing through "
-                        f"'{word}' and removed with [combine] cut ([hole] if "
-                        f"round). If it is a recess, make it shallower than "
+                        f"[face_pocket] that says THROUGH, or an "
+                        f"[extrude_rectangle] standing through '{word}' with "
+                        f"operation cut ([hole] if round). If it is a recess, "
+                        f"make it shallower than "
                         f"the part.",
                         blocking=False))
             continue

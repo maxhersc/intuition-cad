@@ -104,14 +104,20 @@ check("the ported actions are exactly the operations the kernel has",
       set(described["ops"]) - extra == set(fusion_actions.KERNEL_PORTED),
       sorted((set(described["ops"]) - extra)
              ^ set(fusion_actions.KERNEL_PORTED)))
-for action in fusion_actions.available():
+# A MACRO HAS NO OPERATION OF ITS OWN. `enclosure` is offered on the kernel
+# because every piece it expands into is ported (`fusion_actions.kernel_has`),
+# so it is in `available()` and has no signature to compare against; its pieces
+# are each compared here in their own right.
+operations = [a for a in fusion_actions.available()
+              if a.id in fusion_actions.KERNEL_PORTED]
+for action in operations:
     slots = {s.name: s.required for s in action.slots}
     params = {p["name"]: p["required"]
               for p in described["signatures"][action.id]}
     check(f"`{action.id}`: the action's slots are the operation's arguments",
           slots == params, (slots, params))
 check("and that loop ran over every ported action",
-      len(fusion_actions.available()) == len(fusion_actions.KERNEL_PORTED) >= 12)
+      len(operations) == len(fusion_actions.KERNEL_PORTED) >= 12)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A marked mug plan, built by the real builder loop in the real kernel")
@@ -201,30 +207,39 @@ check("the review image the vision reviewer gets exists",
       sheet is not None and Path(sheet).exists(), sheet)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("A batch stops at the action that did not work, and keeps the rest")
+section("A batch that fails is rolled back whole, by the kernel's own revert")
 
+# ALL OR NOTHING (`run_builder._undo_batch`). The fillet succeeds, the shell
+# cannot, and the design must end as the mug stood BEFORE the batch: the
+# fillet undone by a real revert, not merely never shown.
 outcome, ctx = drive("geometryAgent", "geometry", MUG_PLAN, [
+    {"tool": "run_action", "action": "revolve_profile",
+     "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
+              "height_mm": 95}},
     {"tool": "run_actions", "actions": [
-        {"action": "revolve_profile",
-         "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
-                  "height_mm": 95}},
+        {"action": "fillet_edges",
+         "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}},
         {"action": "shell_body",
          "args": {"body_name": "Mug", "wall_mm": 60, "open_face": "top"}},
-        {"action": "fillet_edges",
-         "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}}]},
+        {"action": "chamfer_edges",
+         "args": {"body_name": "Mug", "distance_mm": 1}}]},
     {"tool": "done", "summary": "stopped"}])
 mug = body(ctx.state, "Mug")
-check("the first action's body is there", mug is not None, ctx.state["bodies"])
+check("the body from before the batch is there", mug is not None,
+      ctx.state["bodies"])
 check("the impossible shell changed nothing: the mug is still solid",
-      mug["volume_cm3"] == 460.8337 and mug["top_opening_mm2"] == 0.0, mug)
-check("the action after the failure never ran: no fillet in the log",
+      mug is not None and mug["volume_cm3"] == 460.8337
+      and mug["top_opening_mm2"] == 0.0, mug)
+check("the fillet that ran before it was rolled back: only the revolve is left",
       [e["entity_type"] for e in ctx.state["timeline"]] == ["RevolveFeature"],
       ctx.state["timeline"])
-check("two scripts were sent and one failed",
-      outcome.scripts_run == 2 and outcome.failures == 1,
+check("three scripts were sent, the fillet undone and the shell failed",
+      outcome.scripts_run == 3 and outcome.failures == 1,
       (outcome.scripts_run, outcome.failures))
 check("the builder is told WHY, in the kernel's own words",
-      "leaves no cavity" in PROMPTS[1], PROMPTS[1][-1500:])
+      "leaves no cavity" in PROMPTS[2], PROMPTS[2][-1500:])
+check("  ...and that the batch was rolled back with it",
+      "Resend the WHOLE batch" in PROMPTS[2], PROMPTS[2][-1500:])
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A hand-written script goes through preflight and the kernel")
@@ -236,15 +251,21 @@ PEG = ("post = Part.makeCylinder(4, 20, V(0, 0, 8))\n"
        "    raise ValueError('the post did not fuse')\n"
        "set_body('Plate', joined)\n"
        "print('height', round(bbox(joined).ZLength, 1))")
-outcome, ctx = drive("geometryAgent", "geometry", {
-    "design_intent": {}, "parameters": [],
-    "steps": ["1. a 40 x 40 x 10 plate", "2. a Ø8 post on it"]}, [
+# TWO BUILDERS, because no shipped agent writes scripts any more: the
+# geometry builder is actions-only and refuses `run_script` at the parser, so
+# the plate is an action and the scripts go through the test-only
+# `scriptBuilderAgent` that exists to drive this path (see `_script_builder`).
+PEG_PLAN = {"design_intent": {}, "parameters": [],
+            "steps": ["1. a 40 x 40 x 10 plate", "2. a Ø8 post on it"]}
+drive("geometryAgent", "geometry", PEG_PLAN, [
     {"tool": "run_action", "action": "extrude_rectangle",
      "args": {"body_name": "Plate", "length_mm": 40, "width_mm": 40,
               "height_mm": 10}},
+    {"tool": "done", "summary": "a plate"}])
+outcome, ctx = drive("scriptBuilderAgent", "geometry", PEG_PLAN, [
     {"tool": "run_script", "script": "sk = root.sketches.add(root.xYConstructionPlane)"},
     {"tool": "run_script", "script": PEG},
-    {"tool": "done", "summary": "a plate with a post"}])
+    {"tool": "done", "summary": "a plate with a post"}], fresh=False)
 plate = body(ctx.state, "Plate")
 check("a Fusion script is stopped by preflight and never reaches the kernel",
       any("`root` is Fusion's" in p for p in PROMPTS), PROMPTS[-1][-800:])
@@ -317,6 +338,102 @@ check("and it knows the kernel's own solids", "makeFillet" in answer, answer)
 answer = llm.api_lookup("ops.shel_body")
 check("a misspelt name is answered with the nearest real one",
       "shell_body" in answer, answer)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("'Make it 20 mm taller' REPLAYS the build, with no model call")
+# THE FAST PATH THAT MOVES THE PART. Every catalog action renders its sizes as
+# numbers, so setting a parameter used to change the table and nothing else;
+# on the kernel the fast path refused outright. Now the build is kept as a
+# recipe and replayed from the first step that reads the parameter.
+import session as design_session  # noqa: E402
+
+BOX_PLAN = {"design_intent": {"archetype": "Open box"},
+            "parameters": [{"name": "box_length", "value_mm": 40},
+                           {"name": "box_width", "value_mm": 30},
+                           {"name": "box_height", "value_mm": 20,
+                            "description": "overall height"},
+                           # Not a height word, or "taller" is ambiguous and
+                           # the fast path rightly refuses it.
+                           {"name": "floor_clearance", "value_mm": 18,
+                            "description": "box_height less the floor"}],
+            "steps": ["1. [user_parameters] the parameters",
+                      "2. [extrude_rectangle] 'Box' box_length x box_width x "
+                      "box_height",
+                      "3. [shell_body] 'Box' wall 2, open top"]}
+outcome, ctx = drive("geometryAgent", "geometry", BOX_PLAN, [
+    {"tool": "run_actions", "actions": [
+        {"action": "user_parameters",
+         "args": {"names": "box_length,box_width,box_height,floor_clearance",
+                  "values_mm": "40,30,20,18"}},
+        {"action": "extrude_rectangle",
+         "args": {"body_name": "Box", "length_mm": "box_length",
+                  "width_mm": "box_width", "height_mm": "box_height"}},
+        {"action": "shell_body",
+         "args": {"body_name": "Box", "wall_mm": 2, "open_face": "top"}}]},
+    {"tool": "done", "summary": "a box"}])
+check("the box was built, and its recipe kept",
+      outcome.ended == "done"
+      and [e["action"] for e in ctx.recipe]
+      == ["user_parameters", "extrude_rectangle", "shell_body"], ctx.recipe)
+check("  ...with the sizes as the builder wrote them, names and all",
+      ctx.recipe and ctx.recipe[1]["args"]["height_mm"] == "box_height",
+      ctx.recipe[1:2])
+sess = design_session.DesignSession(id="replay", plan=BOX_PLAN,
+                                    requirements={"part": "box"})
+pipeline._absorb(sess, ctx, "completed")
+built = body(ctx.state, "Box")
+
+
+def _no_model(*_a, **_k):
+    raise AssertionError("the fast path called a model")
+
+
+real_model = pipeline.call_vision_model
+pipeline.call_vision_model = _no_model
+try:
+    answer = pipeline.try_parametric_edit("make it 20 mm taller",
+                                          sess.requirements, session=sess)
+finally:
+    pipeline.call_vision_model = real_model
+state = llm.get_fusion_state()["state"]
+box = body(state, "Box")
+check("it answered as a replay, not a fall-through to the full pipeline",
+      answer and "rebuilt the 2 step(s)" in answer, answer)
+check("the box is 20 mm taller", box["bounding_box_mm"]["max"][2] == 40.0,
+      box["bounding_box_mm"])
+check("  ...and still shelled open: the shell step ran again on the new block",
+      box["top_opening_mm2"] > 0 and box["volume_cm3"] > built["volume_cm3"],
+      (box, built))
+check("  ...with nothing dead left on the log: one extrude, one shell",
+      [e["entity_type"] for e in state["timeline"]]
+      == ["ExtrudeFeature", "ShellFeature"], state["timeline"])
+check("the parameter holds the new value",
+      next(p["value_mm"] for p in state["parameters"]
+           if p["name"] == "box_height") == 40.0, state["parameters"])
+check("the session's recipe is the replayed build, still in names",
+      sess.recipe[1]["args"]["height_mm"] == "box_height"
+      and len(sess.recipe) == 3, sess.recipe)
+check("  ...and its snapshot is the new document, so the next edit matches",
+      design_session.compare(sess.snapshot, state).kind
+      in (design_session.MATCH, design_session.EDITED))
+check("the parameter derived from it BY HAND is named, not silently stale",
+      answer and "floor_clearance" in answer, answer)
+
+pipeline.call_vision_model = _no_model
+try:
+    answer = pipeline.try_parametric_edit("set box_height to 1",
+                                          sess.requirements, session=sess)
+finally:
+    pipeline.call_vision_model = real_model
+state = llm.get_fusion_state()["state"]
+box = body(state, "Box")
+check("an edit the build cannot take is undone by replaying the old value",
+      answer and "Could not set box_height" in answer
+      and "unchanged" in answer, answer)
+check("  ...and the box is exactly as it was before the attempt",
+      box["bounding_box_mm"]["max"][2] == 40.0 and box["top_opening_mm2"] > 0
+      and next(p["value_mm"] for p in state["parameters"]
+               if p["name"] == "box_height") == 40.0, (box, state["parameters"]))
 
 KERNEL.stop()
 raise SystemExit(report(min_checks=50))

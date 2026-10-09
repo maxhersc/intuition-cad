@@ -746,6 +746,100 @@ check("a pocket hanging off the face is refused as cutting air",
           "ops.face_pocket(body_name='Blk', face='top', center_x_mm=34, "
           "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=20, "
           "depth_mm=3)"))
+# A BLOCK CUT OR JOINED IN ONE STEP. A cavity used to be a second block and a
+# [combine]: four features and a tool body left lying about when the combine
+# failed, which is how 20261008_181909's box reached 52 timeline features.
+fresh()
+ok("ops.extrude_rectangle(body_name='Box', length_mm=60, width_mm=40, "
+   "height_mm=20)")
+reply = ok("ops.extrude_rectangle(body_name='Box', length_mm=56, width_mm=36, "
+           "height_mm=20, base_z_mm=2, operation='cut')")
+box = body(reply["state"], "Box")
+check("operation='cut' takes the block out of the body named, in one step",
+      box["volume_cm3"] == 11.712 and len(reply["state"]["bodies"]) == 1, box)
+check("  ...and it is ONE operation on the log, a cut",
+      [e["entity_type"] for e in reply["state"]["timeline"]]
+      == ["ExtrudeFeature", "CutFeature"], reply["state"]["timeline"])
+reply = ok("ops.extrude_rectangle(body_name='Box', length_mm=2, width_mm=36, "
+           "height_mm=10, center_x_mm=26, base_z_mm=1, operation='join')")
+# 2 x 36 x 10 is 0.72 cm3, less the 1 mm of floor it stands in (0.072).
+check("operation='join' adds a block onto it",
+      abs(body(reply["state"], "Box")["volume_cm3"] - 12.36) < 1e-3,
+      body(reply["state"], "Box"))
+miss = refused("ops.extrude_rectangle(body_name='Box', length_mm=5, "
+               "width_mm=5, height_mm=5, center_x_mm=80, operation='cut')")
+check("a cut that misses the body is refused, saying where the body is",
+      "the cut removed nothing" in miss and "spans x -30.0..30.0" in miss, miss)
+touch = refused("ops.extrude_rectangle(body_name='Box', length_mm=5, "
+                "width_mm=5, height_mm=5, center_x_mm=32.5, operation='join')")
+check("a join that only touches is refused",
+      "only touches" in touch, touch)
+reply = ok("ops.extrude_polygon(body_name='Box', sides=6, across_mm=6, "
+           "height_mm=8, center_x_mm=-20, center_y_mm=10, base_z_mm=1, "
+           "operation='join')")
+check("a hex boss joins onto the floor it stands in, as one operation",
+      len(reply["state"]["bodies"]) == 1
+      and reply["state"]["timeline"][-1]["entity_type"] == "JoinFeature",
+      reply["state"]["timeline"][-1])
+check("a join or cut onto a body that does not exist is refused",
+      "no body named 'Nope'" in refused(
+          "ops.extrude_rectangle(body_name='Nope', length_mm=5, width_mm=5, "
+          "height_mm=5, operation='cut')"))
+
+# FOUR SCREW HOLES ARE ONE CUT. 20261008_144235 drilled four corner holes as
+# four actions; more_centers_mm makes it one.
+fresh()
+ok("ops.extrude_rectangle(body_name='Plate', length_mm=60, width_mm=40, "
+   "height_mm=5)")
+reply = ok("ops.hole(body_name='Plate', center_x_mm=25, center_y_mm=15, "
+           "dia_mm=3.2, more_centers_mm='-25,15,25,-15,-25,-15')")
+plate = body(reply["state"], "Plate")
+check("one hole step drills all four corners",
+      plate["through_holes"] == 4 and len(reply["state"]["timeline"]) == 2,
+      (plate["through_holes"], reply["state"]["timeline"]))
+off = refused("ops.hole(body_name='Plate', center_x_mm=0, center_y_mm=0, "
+              "dia_mm=3.2, more_centers_mm='80,0')")
+check("a centre off the part fails the whole step, saying which were asked",
+      "2 holes were asked for" in off and "(80.0, 0.0)" in off, off)
+check("an odd count of coordinates is refused",
+      "x,y PAIRS" in refused("ops.hole(body_name='Plate', center_x_mm=0, "
+                             "center_y_mm=0, dia_mm=3, more_centers_mm='5')"))
+
+# A POCKET THAT REMOVES NOTHING SAYS WHY, AND WHERE. 20261008_181909 put four
+# M3 holes at (41.75, 25.65) on a box whose top was a 1.7 mm rim, was told
+# only "not on the top face, or off the edge of it", and spent eight attempts
+# changing Z. The same box, here:
+fresh()
+ok("ops.extrude_rectangle(body_name='Base', length_mm=93.5, width_mm=61.3, "
+   "height_mm=24.6)")
+ok("ops.shell_body(body_name='Base', wall_mm=1.7, open_face='top')")
+rim = refused("ops.face_pocket(body_name='Base', face='top', "
+              "center_x_mm=41.75, center_y_mm=25.65, center_z_mm=22.9, "
+              "length_mm=3.2, depth_mm=4, shape='round', through='no')")
+check("a hole over the cavity is told there is no material under it",
+      "no material under (41.75, 25.65" in rim, rim)
+check("  ...and how wide the rim it could have used is",
+      "runs 1.7" in rim, rim)
+check("  ...and that NO position on that rim takes a Ø3.2 hole",
+      "no position on that face can take it" in rim
+      and "plan change" in rim, rim)
+check("  ...in a message the builder is shown whole",
+      len(rim) <= 600, len(rim))     # llm.ERROR_PREVIEW_CHARS
+fresh()
+ok("ops.extrude_rectangle(body_name='Thick', length_mm=60, width_mm=40, "
+   "height_mm=20)")
+ok("ops.shell_body(body_name='Thick', wall_mm=8, open_face='top')")
+thick = refused("ops.face_pocket(body_name='Thick', face='top', "
+                "center_x_mm=20, center_y_mm=0, center_z_mm=20, "
+                "length_mm=3.2, depth_mm=4, shape='round')")
+check("on a rim wide enough, it names a centre that fits",
+      "fits centred at (26.00, 0.00" in thick, thick)
+off = refused("ops.face_pocket(body_name='Thick', face='top', "
+              "center_x_mm=45, center_y_mm=0, center_z_mm=20, "
+              "length_mm=3.2, depth_mm=4, shape='round')")
+check("a point off the part entirely is measured the same way",
+      "no material under (45.00" in off and "fits centred at" in off, off)
+block()                      # the checks below cut into the plain block
 check("a rect pocket with no width is refused",
       "needs width_mm" in refused(
           "ops.face_pocket(body_name='Blk', face='top', center_x_mm=0, "

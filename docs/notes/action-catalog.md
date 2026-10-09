@@ -27,6 +27,7 @@ Sections in this file:
 - Nothing in the catalog removed anything, and a hand-written teardown HUNG a run
 - A counterbore over a hole is not cutting air; a polygon can be placed — 20261008_144235
 - A box with a lid was a fifteen-step composition, and came out wrong a different way each time
+- A box with one slot took 52 timeline features — 20261008_181909
 
 
 ## The action catalog — the builder stops writing code
@@ -293,11 +294,21 @@ order given. Seven things are load-bearing, and all 7 mutations of them fail
   cannot tell a script that built the wrong thing from one that worked. Every
   template checks its own result and raises, which is the entire reason a
   batch can be stopped at the right element.
-- **It stops at the first action that did not do what it said, and keeps
-  everything before it.** Each action is a separate bridge request rather than
-  one concatenated script, and that is deliberate: the add-in rolls back a
-  failed script WHOLE (`_rollback_script_changes`), so a concatenated batch
-  would discard the good work ahead of the failure and re-do it next call.
+- **It stops at the first action that did not do what it said, and rolls
+  the batch back whole.** It used to keep everything before the failure, on
+  the reasoning that re-doing good work wastes a call. The runs said
+  otherwise: what the builder did with a half-built batch was clean it up.
+  20261008_181909 built a block and a cutting tool, failed the cut, then spent
+  its next turn on `delete_bodies` and resent the same batch — four times, each
+  leaving a RemoveFeature and the dead features behind it, until the timeline
+  held 52 features (38 of them dead) for a box with a slot. Now
+  `run_builder._undo_batch` reverts to the timeline length and parameter names
+  read before the batch, through the same `revert` request the GUI uses, and
+  marks the earlier steps `undone`: they tick no plan step, and they do not
+  separate two failures in `_retry_block` or `_stall_reason`. If the state
+  could not say where the timeline was, or the revert fails, the work is kept
+  and the failed step says so. Each action is still a separate bridge request,
+  so the step that failed is the one named.
 - **Every action is rendered before any is run.** Rendering is pure templating
   over the slots and cannot depend on an earlier action having run, so a bad
   slot in element 3 is caught with Fusion untouched — the preflight bargain
@@ -466,10 +477,13 @@ went stale is the point:
 
 | | when `_trim_recipes` landed | actions-only, 2026-10-07 |
 |---|---|---|
-| the cheatsheet | 42,405 | **9,885** |
-| the whole builder prompt, prose plan | 42,405 | **43,568** (was 103,176 on 2026-10-02) |
-| fully marked | 27,879 (**34%** off) | 43,568 (was 82,856 on 2026-10-02; every slot of every action is shown) |
+| the cheatsheet | 42,405 | **10,911** |
+| the whole builder prompt, prose plan | 42,405 | **46,373** (was 103,176 on 2026-10-02) |
+| fully marked | 27,879 (**34%** off) | 46,373 (was 82,856 on 2026-10-02; every slot of every action is shown) |
 | the share no rule could cut | about a third | no longer applies — nothing is trimmed |
+
+The actions-only column was 9,885 / 43,568 / 43,568 until 2026-10-09, when
+the builder was taught `rewind` and the all-or-nothing batch.
 
 **SUPERSEDED by the next section, The builder is actions-only.** The trim
 machinery this section describes (`_trim_recipes`, the `<<recipe:>>` and
@@ -5043,4 +5057,45 @@ screws" shells its base without saying so, and was quiet only when a later
 the existing templates with new arguments, and `test_actions` renders the
 expansion and passes it through `check_script`. Nor has a live run planned
 with it, so whether the planner reaches for it is untested.
+
+
+## A box with one slot took 52 timeline features — 20261008_181909
+
+The Pi 5 case ended with one body and a timeline of 52 features: 38 of them
+dead, 14 orphan sketches. Five things made it, and each is now fixed where it
+happened rather than in the prompt alone:
+
+- **Every block that did not stand on z=0 was three features**: an offset
+  construction plane, a sketch, an extrude. `EXTRUDE_FN`'s `_lift` starts the
+  extrude at `base_z_mm` from a sketch on XY instead — probed live on
+  2026-10-09 (a sketch on XY extruded from 20 mm lands z 20..25; a cut started
+  that way removes exactly its volume; a negative offset works). Used by
+  `extrude_rectangle` and `extrude_polygon`.
+- **Every cut was a tool body and a [combine]** — plane, sketch, extrude and a
+  combine, and when the combine failed ("the cut removed nothing") the tool
+  stayed in the design. `extrude_rectangle` and `extrude_polygon` take
+  `operation` (`new` / `join` / `cut`, default `new`) as `rod` already did:
+  with join or cut, `body_name` is the existing body, and `_into` (Fusion) /
+  `ops._block_into` (kernel) check what `rod` checks — body count unchanged, a
+  cut removed something, a join added something and did not merely touch —
+  and name where the body is when it did not. Executed live in Fusion and on
+  the kernel to the same volumes (11,712 and 12,360 mm3). Their scope is now
+  `root`, like `rod`'s. The guidance that taught the tool-and-combine pattern
+  (cut_pocket's note and refusals, delete_bodies' note, CONSTRUCTION_STRATEGY,
+  the through-pocket finding) now names the operation.
+- **A half-built batch was cleaned up with delete_bodies and rebuilt on top**,
+  and **an early mistake was fixed the same way**. See **It stops at the first
+  action that did not do what it said, and rolls the batch back whole** above,
+  and `rewind` in `geometryAgent`'s protocol.
+- **Holes over the cavity were retried eight times.** `face_pocket`'s "removed
+  nothing" now says what is under the point and either where the opening fits
+  or that no position on that face can take it. Verified live: Fusion's
+  `measureMinimumDistance` measures a flat face as its unbounded plane (0 mm
+  from a point over the cavity), so the nearest point is found on the face's
+  edges; and a point on the far wall reads as `On`, not `Inside`.
+- **Every action rendered four views** (~7 s); only a batch's last does now.
+
+**Not verified:** no live design run has used any of this yet, so whether the
+planner writes `operation` cut where it used to write a tool and a combine is
+untested.
 

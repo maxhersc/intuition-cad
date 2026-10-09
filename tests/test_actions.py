@@ -576,11 +576,13 @@ check("  ...and that span is MEASURED off the body, not assumed",
       and "boundingBox" in _assigned_from(hole, "bb"),
       f"span_mm = {_assigned_from(hole, 'span_mm') or '(never assigned)'}; "
       f"bb = {_assigned_from(hole, 'bb') or '(never assigned)'}")
+# STARTED below the body by `_lift` rather than sketched on an offset plane
+# since 2026-10-09: one feature fewer per hole, probed live.
 check("  ...and starts the cut BELOW the body, so it is through either way",
-      "setByOffset" in _funcs(hole)
-      and "lo_mm" in _names_in_call(hole, "setByOffset")
+      "_lift" in _funcs(hole)
+      and "lo_mm" in _names_in_call(hole, "_lift")
       and "minPoint" in _assigned_from(hole, "lo_mm"),
-      f"offset args: {sorted(_names_in_call(hole, 'setByOffset'))}; "
+      f"offset args: {sorted(_names_in_call(hole, '_lift'))}; "
       f"lo_mm = {_assigned_from(hole, 'lo_mm') or '(never assigned)'}")
 check("  ...then proves material actually left, not just that it ran",
       _guards_no_op(hole),
@@ -732,7 +734,7 @@ check("  ...takes its profiles through profile_of, which explains a dead sketch"
 check("  ...and makes a solid, not a surface", "isSolid" in _attrs(loft))
 
 check("hole places the centre from its own slots",
-      "p3d(-15.0, 0.0)" in hole, hole[hole.find("addByCenterRadius"):][:80])
+      "centres = [(-15.0, 0.0)]" in hole, hole[hole.find("centres ="):][:80])
 check("cut_pocket centres the rectangle on its own slots",
       f"cx, cy = {float(SAMPLE['cut_pocket']['center_x_mm'])}, "
       f"{float(SAMPLE['cut_pocket']['center_y_mm'])}" in pocket,
@@ -850,9 +852,9 @@ for value in (-15, 0, 0.5, 42.25):
         check(f"a coordinate may be {value}", False, str(exc)[:160])
         continue
     check(f"a coordinate may be {value}",
-          f"p3d({float(value)}," in rendered
+          f"centres = [({float(value)}," in rendered
           and llm.check_script(rendered) is None,
-          rendered[rendered.find("p3d("):][:40])
+          rendered[rendered.find("centres ="):][:40])
 
 _refuses("a coordinate must still be a number", "hole",
          {**SAMPLE["hole"], "center_x_mm": "left"}, "must be a number")
@@ -1069,9 +1071,11 @@ check("groove's note says it is for ROUND bodies and names what a box needs",
       and "[extrude_rectangle] lip" in _blocks.get("groove", ""))
 # cut_pocket's note never said a pocket is blind, and 20260911_131053's plans
 # asked it for a rim by cutting clean through a plate.
+# The THROUGH route is one feature now — an [extrude_rectangle] with operation
+# `cut` — not a separate tool body and a [combine] (2026-10-09).
 check("cut_pocket's note says it is blind and how to cut THROUGH instead",
       "BLIND" in _blocks.get("cut_pocket", "")
-      and "[combine] cut" in _blocks.get("cut_pocket", ""))
+      and "operation `cut`" in _blocks.get("cut_pocket", ""))
 # ...and that it reaches only the TOP, as a rectangle. The note used to offer
 # "a lid rebate", which is on a lid's underside, and 23 of the record's 35
 # [cut_pocket] steps asked for a face or a shape the template cannot make.
@@ -1315,6 +1319,13 @@ _DONE = {"thought": "t", "tool": "done", "summary": "built"}
 
 
 LOGGED: list[tuple] = []
+#: Whether each script `_drive` sent was asked to render, in order.
+RENDERED: list[bool] = []
+#: Every revert `_drive`'s fake bridge was asked for: (marker, param names).
+REVERTS: list[tuple] = []
+#: The fake design as `_drive` left it, and the context it built.
+LAST_STATE: dict = {}
+LAST_CTX = None
 
 
 def _drive(decisions, max_steps=8, fail_marker=None, params=None,
@@ -1326,6 +1337,8 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
     checked below.
     """
     LOGGED.clear()
+    RENDERED.clear()
+    REVERTS.clear()
     prompts, scripts = [], []
     state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
              "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
@@ -1339,6 +1352,7 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
 
     def run(script):
         scripts.append(script)
+        RENDERED.append(llm.rendering())
         if fail_marker and fail_marker in script:
             return {"status": "failure", "error": "boom", "stdout": "",
                     "state": state, "render_updated": False}
@@ -1348,11 +1362,19 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
         return {"status": "success", "stdout": "ok", "state": state,
                 "render_updated": False}
 
-    old_v, old_s, old_g = (pipeline.call_vision_model,
-                           pipeline.run_script_in_fusion,
-                           pipeline.get_fusion_state)
+    def revert(marker, params, design_name=""):
+        REVERTS.append((marker, list(params)))
+        state["timeline"] = state["timeline"][:marker]
+        return {"status": "success", "stdout": "", "error": None,
+                "state": state, "render_updated": False}
+
+    old_v, old_s, old_g, old_r = (pipeline.call_vision_model,
+                                  pipeline.run_script_in_fusion,
+                                  pipeline.get_fusion_state,
+                                  pipeline.revert_design_to)
     pipeline.call_vision_model = vision
     pipeline.run_script_in_fusion = run
+    pipeline.revert_design_to = revert
     pipeline.get_fusion_state = lambda: {"state": state, "render_updated": False}
     try:
         ctx = pipeline.PipelineContext(brief="a mug")
@@ -1370,7 +1392,12 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
             lambda *a: LOGGED.append(a), max_steps=max_steps)
     finally:
         (pipeline.call_vision_model, pipeline.run_script_in_fusion,
-         pipeline.get_fusion_state) = old_v, old_s, old_g
+         pipeline.get_fusion_state, pipeline.revert_design_to) = (
+            old_v, old_s, old_g, old_r)
+    LAST_STATE.clear()
+    LAST_STATE.update(state)
+    global LAST_CTX
+    LAST_CTX = ctx
     return out, scripts, prompts
 
 
@@ -1381,12 +1408,20 @@ check("a three-action batch really ran three scripts",
       f"ended={_batched.ended}, {len(_bs)} script(s)")
 check("  ...in ORDER", len(_bs) == 3 and "filletFeatures" in _bs[0]
       and "chamferFeatures" in _bs[1])
+# THE RENDER WAS MOST OF EVERY FUSION STEP: four camera moves and ~7 s after
+# each successful script (20261008_181909's add-in log), and every render but
+# the last in a batch was overwritten before anything read it.
+check("  ...and only the LAST of them asked Fusion for a render",
+      RENDERED == [False, False, True], f"{RENDERED}")
+check("  ...and rendering is back on once the batch is over", llm.rendering())
 
 _one, _os, _op = _drive([{"tool": "run_action", **_A1},
                          {"tool": "run_action", **_A2},
                          {"tool": "run_action", **_A3}, _DONE])
 check("one at a time sends the same three scripts",
       _one.ended == "done" and len(_os) == 3, f"{len(_os)} script(s)")
+check("  ...and a single action is always rendered",
+      RENDERED == [True, True, True], f"{RENDERED}")
 check("  ...and THAT is the saving: fewer model calls for the same work",
       len(_bp) < len(_op), f"batched {len(_bp)} calls vs {len(_op)}")
 
@@ -1408,8 +1443,159 @@ _fail, _fs, _fp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                           _DONE], fail_marker="chamferFeatures")
 check("a batch stops at the first action that failed",
       len(_fs) == 2, f"{len(_fs)} script(s) — the third must not run")
-check("  ...and keeps the work that already succeeded",
-      len(_fs) >= 1 and "filletFeatures" in _fs[0])
+# A BATCH IS ALL OR NOTHING. It used to keep the work before the failure, and
+# the builder's next turn cleaned it up with delete_bodies and resent the
+# batch: four times in 20261008_181909, each leaving dead features behind.
+check("  ...and rolls back the action that succeeded before it",
+      REVERTS == [(1, [])], f"{REVERTS}")
+check("  ...to exactly where the design stood before the batch",
+      len(LAST_STATE.get("timeline") or []) == 1, LAST_STATE.get("timeline"))
+_next = _fp[1] if len(_fp) > 1 else ""
+check("  ...and the next prompt says the earlier action is NOT in the design",
+      "Result:  UNDONE" in _next and "It is NOT in the design" in _next,
+      _next[-1500:])
+check("  ...and the failed step reports the design AFTER the undo",
+      "Batch:   the 1 action(s)" in _next
+      and "1 timeline feature(s)" in _next.split("[action 2 of 3")[-1],
+      _next[-1500:])
+check("  ...and to resend the whole batch",
+      "Resend the WHOLE batch" in _next, _next[-1500:])
+check("  ...and an undone action does not tick its plan step as built",
+      pipeline._claimed_plan_steps([{"tool": "run_script", "plan_step": 1,
+                                     "status": "undone"}]) == {1: False})
+check("  ...nor separate two failures: nothing was built between them",
+      pipeline._stall_reason([
+          {"tool": "run_script", "status": "failure", "error": f"e{i}"}
+          if i % 2 else {"tool": "run_script", "status": "undone"}
+          for i in range(2 * pipeline.STALL_CONSECUTIVE_FAILURES)]) != "")
+
+# ── a slip whose meaning is certain is repaired, not refused ───────────────
+# Every one of these was a refusal in the record, and each refusal is a model
+# call spent being told a spelling.
+_n = fusion_actions.normalise_args
+_rod = {"body_name": "P", "axis": "X", "diameter_mm": 4, "start_x_mm": 0,
+        "start_y_mm": 0, "start_z_mm": 0, "length_mm": 5, "operation": "Cut"}
+check("`diameter_mm` is `dia_mm`, and an enum in the wrong case is folded",
+      _n(fusion_actions.get("rod"), _rod) == {
+          **{k: v for k, v in _rod.items() if k != "diameter_mm"},
+          "dia_mm": 4, "axis": "x", "operation": "cut"},
+      _n(fusion_actions.get("rod"), _rod))
+check("`body_name` on delete_bodies is a list of one `body_names`",
+      _n(fusion_actions.get("delete_bodies"), {"body_name": "A"})
+      == {"body_names": ["A"]})
+check("a yes/no slot takes a boolean or its spelling",
+      _n(fusion_actions.get("face_pocket"), {"through": "False"})["through"]
+      == "no" and _n(fusion_actions.get("face_pocket"),
+                     {"through": True})["through"] == "yes")
+check("`center_z_mm` on a block is the base that centre implies",
+      _n(fusion_actions.get("extrude_rectangle"),
+         {"height_mm": 4, "center_z_mm": 12}) == {"height_mm": 4,
+                                                  "base_z_mm": 10.0})
+check("`radius_mm` on a polygon is its across-CORNERS size",
+      _n(fusion_actions.get("extrude_polygon"),
+         {"radius_mm": 3, "side_count": 6})
+      == {"across_mm": 6.0, "measured_across": "corners", "sides": 6})
+check("a slot given TWICE, once by alias, is left for render to refuse",
+      "diameter_mm" in _n(fusion_actions.get("rod"),
+                          {"diameter_mm": 4, "dia_mm": 5}))
+check("a centre given as a NAME is not guessed at",
+      "center_z_mm" in _n(fusion_actions.get("extrude_rectangle"),
+                          {"height_mm": 4, "center_z_mm": "h"}))
+_sp, _ss, _spr = _drive([{"tool": "run_action", "action": "hole",
+                          "args": {"body": "Cup", "center_x_mm": 0,
+                                   "center_y_mm": 0, "diameter_mm": 6}},
+                         _DONE])
+check("through the real builder, a misspelt call reaches Fusion first time",
+      len(_ss) == 1 and "mm(6.0 / 2.0)" in _ss[0], f"{len(_ss)} script(s)")
+
+# ── a pocket that removed nothing says what is under it ──────────────────────
+# The kernel's half (`ops._pocket_miss`) is executed in test_kernel; this half
+# runs only inside Fusion, where it was verified live on 2026-10-09 against
+# the 20261008_181909 rim (same sentence, same 1.70 mm). What is pinned here is
+# what that live run found: Fusion's measureMinimumDistance measures a flat
+# face as its unbounded PLANE and answered 0 mm from a point over the cavity,
+# so the nearest point is found on the face's edges instead.
+_fp_src = fusion_actions.render(fusion_actions.get("face_pocket"), {
+    "body_name": "Base", "face": "top", "center_x_mm": 41.75,
+    "center_y_mm": 25.65, "center_z_mm": 22.9, "length_mm": 3.2,
+    "depth_mm": 4, "shape": "round", "through": "no"})
+check("face_pocket's 'removed nothing' is diagnosed, not a bare sentence",
+      "raise ValueError(_pocket_miss())" in _fp_src
+      and "no position on " in _fp_src and "fits centred at" in _fp_src)
+check("  ...and finds the nearest material on the face's EDGES, not its plane",
+      not any("measureMinimumDistance" in line.split("#")[0]
+              for line in _fp_src.splitlines())
+      and "face_obj.edges" in _fp_src)
+check("  ...and the rendered template still parses and passes preflight",
+      llm.check_script(_fp_src) is None)
+
+# ── rewind: go back to before a plan step instead of deleting and rebuilding ─
+# 20261008_091621 fixed an early mistake by deleting every body and rebuilding
+# on top, five times: 78 timeline features and 23 sketches for a two-body
+# part. A rewind DELETES the features from that step on.
+_rw, _rws, _rwp = _drive([{"tool": "run_actions", "actions": [
+    {**_A1, "plan_step": 1}, {**_A2, "plan_step": 2}, {**_A3, "plan_step": 3}]},
+    {"tool": "rewind", "plan_step": 2}, {"tool": "get_state"}, _DONE])
+check("a rewind reverts to where the design stood before that plan step",
+      REVERTS == [(2, [])], f"{REVERTS}")
+check("  ...so the step and everything after it are gone from the timeline",
+      len(LAST_STATE.get("timeline") or []) == 2, LAST_STATE.get("timeline"))
+_after_rw = _rwp[2] if len(_rwp) > 2 else ""
+check("  ...and the builder is told so",
+      "Rewound to just before plan step 2" in _after_rw, _after_rw[-1200:])
+check("  ...and the rewound actions are marked undone, not built",
+      _after_rw.count("Result:  UNDONE") == 2, _after_rw[-2500:])
+check("  ...and the state it is shown is stamped as after the rewind",
+      "AFTER your step 4 rewind" in _after_rw, _after_rw[-2500:])
+
+_rn, _rns, _rnp = _drive([{"tool": "rewind", "plan_step": 2}, _DONE])
+check("a rewind to a step nothing has built is refused, with no revert",
+      REVERTS == [] and len(_rnp) > 1
+      and "no record of plan step 2" in _rnp[1]
+      and "none yet" in _rnp[1], f"{REVERTS} {_rnp[1][-600:] if len(_rnp) > 1 else ''}")
+check("rewind is a tool the geometry builder has",
+      pipeline.AGENT_TOOL_SPECS["geometryAgent"].get("rewind") == {"plan_step": int})
+
+_ctx_rw = pipeline.PipelineContext(brief="x")
+_ctx_rw.rewind_points = {1: (0, [], 0), 2: (0, ["h"], 1), 3: (5, ["h"], 2)}
+_ctx_rw.recipe = [{"seq": 0, "action": "user_parameters"},
+                  {"seq": 1, "action": "extrude_rectangle"},
+                  {"seq": 2, "action": "shell_body"}]
+pipeline._forget_from(_ctx_rw, 1)
+# BY SEQUENCE, NOT TIMELINE POSITION: [user_parameters] adds no feature, so it
+# shares position 0 with the block after it, and forgetting by position
+# dropped the parameters step along with the batch that followed it.
+check("a revert forgets every action recorded from that point on",
+      _ctx_rw.rewind_points == {1: (0, [], 0)}
+      and [e["seq"] for e in _ctx_rw.recipe] == [0], (_ctx_rw.rewind_points,
+                                                     _ctx_rw.recipe))
+
+# THE RECIPE keeps what the builder WROTE, names and all: it is replayed with
+# the parameters re-read, so a slot resolved to its number here would rebuild
+# the old size on every replay.
+_rc, _rcs, _rcp = _drive([{"tool": "run_actions", "actions": [
+    {"action": "fillet_edges", "plan_step": 1,
+     "args": {"body_name": "Cup", "radius_mm": "fillet_r"}},
+    {**_A2, "plan_step": 2}]}, _DONE],
+    params=[{"name": "fillet_r", "value_mm": 2.0}])
+check("every action that stuck is in the recipe, in order",
+      [e["action"] for e in LAST_CTX.recipe] == ["fillet_edges", "chamfer_edges"],
+      LAST_CTX.recipe)
+check("  ...with the slot as the builder wrote it, not its value",
+      LAST_CTX.recipe and LAST_CTX.recipe[0]["args"]["radius_mm"] == "fillet_r",
+      LAST_CTX.recipe[:1])
+check("  ...and where the timeline stood before it",
+      [e["timeline_before"] for e in LAST_CTX.recipe] == [1, 2],
+      [e["timeline_before"] for e in LAST_CTX.recipe])
+_rf, _rfs, _rfp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                          _DONE], fail_marker="chamferFeatures")
+check("a batch that was rolled back leaves nothing in the recipe",
+      LAST_CTX.recipe == [], LAST_CTX.recipe)
+
+_first, _f1s, _f1p = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                             _DONE], fail_marker="filletFeatures")
+check("a batch whose FIRST action failed needs no revert: nothing else ran",
+      len(_f1s) == 1 and REVERTS == [], f"{len(_f1s)} script(s), {REVERTS}")
 
 # Rendering is pure templating over the slots, so it cannot depend on an
 # earlier action having run — which means a bad slot can be caught before
@@ -2752,15 +2938,15 @@ _lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 2.0},
 check("a pocket as deep as a plate that reads a hair TALLER is still refused",
       isinstance(_err, ValueError) and "as deep as" in str(_err),
       str(_err)[:150])
-check("  ...and the refusal routes a rectangular through-opening to a "
-      "separate body and a combine cut, not only to a round hole",
+check("  ...and the refusal routes a rectangular through-opening to an "
+      "extrude_rectangle cut, not only to a round hole",
       isinstance(_err, ValueError) and "`extrude_rectangle`" in str(_err)
-      and "`combine`" in str(_err) and "cannot succeed" in str(_err))
+      and "operation `cut`" in str(_err) and "cannot succeed" in str(_err))
 _lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 5.0},
                         genus=(0, 1))
 check("the genus refusal routes the same way",
       isinstance(_err, ValueError) and "`extrude_rectangle`" in str(_err)
-      and "`combine`" in str(_err), str(_err)[:150])
+      and "operation `cut`" in str(_err), str(_err)[:150])
 
 # The MIRROR of the rule: a cut that is meant to go through must prove it did.
 HOLE = dict(SAMPLE["hole"])
@@ -3491,7 +3677,7 @@ check("  ...and both survive the real preflight",
 # `coord`, not `mm`: 0 is the legal "leave them square" value and kind `mm`
 # refuses anything <= 0, which would make a plain box unbuildable.
 check("corner_r_mm accepts 0 — a square box is still expressible",
-      fusion_actions.get("extrude_rectangle").slots[-1].kind == "coord")
+      fusion_actions.get("extrude_rectangle").slot("corner_r_mm").kind == "coord")
 
 _rtree = ast.parse(_rect8)
 # addFillet's radius is a RAW FLOAT IN INTERNAL CENTIMETRES, like createByReal.
@@ -4803,7 +4989,14 @@ def _run_rect(landed=None, landed_xy=None, **over):
             return _Stub()
 
     root.constructionPlanes = Planes()
-    env = {"root": root, "adsk": _Stub(), "poly": _poly,
+    # A RAISED BLOCK STARTS ITS EXTRUDE at base_z_mm (`_lift`); the sketch is
+    # on XY either way. So the landing height comes from the offset START the
+    # template actually set — the same "read what it did, not what it was
+    # asked" rule as the plane used to be read by.
+    adsk = _Stub()
+    adsk.fusion.OffsetStartDefinition.create = (
+        lambda value: offset.__setitem__("z", value) or _Stub())
+    env = {"root": root, "adsk": adsk, "poly": _poly,
            "profile_of": lambda *a: _Stub(), "val_mm": lambda v: v,
            "mm": lambda v: v / 10.0,
            "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
@@ -4824,8 +5017,13 @@ check("a block with no base stated still sits on the origin plane",
       _err is None and _pl and _pl[0] is not None
       and "constructionPlanes" not in repr(type(_pl[0])), f"{_err}")
 _pl, _l, _err = _run_rect(base_z_mm=10)
-check("a stacked block builds on an offset plane instead",
-      _err is None, f"{_err}")
+check("a stacked block STARTS its extrude at its base, sketched on XY",
+      _err is None and len(_pl) == 1
+      and "constructionPlanes" not in repr(type(_pl[0])), f"{_err} {_pl}")
+check("  ...and makes no construction plane: one feature fewer per raised body",
+      "constructionPlanes.add" not in fusion_actions.render(
+          fusion_actions.get("extrude_rectangle"),
+          {**SAMPLE["extrude_rectangle"], "base_z_mm": 10}))
 check("  ...and reports the z range it occupies",
       any("10.0..20.0" in ln for ln in _l), f"{_l}")
 _pl, _l, _err = _run_rect(base_z_mm=10, landed=(0.0, 10.0))
@@ -8733,7 +8931,10 @@ check("  ...each with a scope tag",
 # 20260911_152344's verdicts turned on one of them.
 for _id, _want in (("joint", "part"), ("joint_limit", "joint"),
                    ("make_component", "door"), ("unfile_component", "door"),
-                   ("fillet_edges", "root"), ("extrude_rectangle", "new")):
+                   ("fillet_edges", "root"),
+                   # `root`, like [rod], since it can join onto or cut out of
+                   # a body in the root (2026-10-09): it must run before filing.
+                   ("extrude_rectangle", "root")):
     check(f"[{_id}] is scoped ({_want})",
           fusion_actions.action_scope(fusion_actions.get(_id)) == _want,
           fusion_actions.action_scope(fusion_actions.get(_id)))
@@ -8788,7 +8989,10 @@ check("  ...and every action with a note has it",
 # 31,500 on 2026-10-08 for the sixth, enclosure: a box with a lid was 21 of
 # the 49 ledgered runs, and a reviewer that cannot see the action will keep
 # prescribing the lid, the lip and the screw bosses piecemeal.
-check("  ...and it stays within the gate's budget", len(_RV) < 31_500,
+# 32,000 on 2026-10-09 for `operation` on [extrude_rectangle] and
+# [extrude_polygon]: the gate has to know a block can cut or join in one step,
+# or it keeps prescribing a tool body and a [combine].
+check("  ...and it stays within the gate's budget", len(_RV) < 32_000,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")

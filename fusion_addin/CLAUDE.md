@@ -15,7 +15,7 @@ directly. They talk through files in the project root:
 
 | File | Direction | Contents |
 |---|---|---|
-| `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state\|revert, script?, timeline_marker?, param_names?, design_name?}` |
+| `fusion_request.json` | Python → Fusion | `{request_id, type: execute_script\|get_state\|revert, script?, render?, timeline_marker?, param_names?, design_name?}` |
 | `fusion_response.json` | Fusion → Python | `{request_id, status, stdout, error, state, render_updated}` |
 | `latest_render.png` | Fusion → Python | ISO viewport screenshot after a script |
 | `latest_render_{front,right,top}.png` | Fusion → Python | orthographic views from the same `save_render()` |
@@ -81,6 +81,12 @@ and wrapped in its own `try` — a failure there logs and moves on rather than
 costing you the primary render. The Python side stitches whatever it finds into
 a contact sheet (`llm.build_review_sheet`) and falls back to the lone ISO image,
 so an **older installed add-in still works** — it just gets the single view.
+
+**`render: false` skips the render after a successful script.** A batch of
+catalog actions sends it on every action but the last (`llm.no_render`): the
+four camera moves cost ~7 s per script, and every render but the last one in
+a batch was overwritten before anything read it. Absent means render, so an
+older client is unaffected; an older add-in ignores the field and renders.
 
 The add-in watches for a new `request_id`, runs the work on Fusion's **main
 thread** (via a custom event), and writes the response. `handle_execute_script`

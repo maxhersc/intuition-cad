@@ -588,4 +588,77 @@ got = drive("make the mug 20 mm taller")
 check("part_names reaches plan_edit from the live state",
       len(got["scripts"]) == 1, f"{got['scripts']}")
 
+section("replay: which steps read a parameter, and what a parameters step sets")
+# The kernel half of replay is driven end to end in test_kernel_pipeline. These
+# are the two pure decisions inside it, each a way to replay the wrong build.
+_ext = {"action": "extrude_rectangle",
+        "args": {"body_name": "Box", "length_mm": 40,
+                 "height_mm": "box_height + 2*wall"}}
+check("a step whose size names the parameter reads it, through arithmetic",
+      pipeline._reads_parameter(_ext, "box_height")
+      and pipeline._reads_parameter(_ext, "wall"))
+check("  ...matched the way parameter names are everywhere: case and separators",
+      pipeline._reads_parameter(_ext, "Box-Height"))
+check("a name in a NAME slot is not a read: the body is not a size",
+      not pipeline._reads_parameter(
+          {"action": "shell_body", "args": {"body_name": "box_height",
+                                            "wall_mm": 2, "open_face": "top"}},
+          "box_height"))
+check("[user_parameters] lists every parameter and reads none of them",
+      not pipeline._reads_parameter(
+          {"action": "user_parameters",
+           "args": {"names": "box_height", "values_mm": "20"}}, "box_height"))
+check("a step that only uses numbers reads nothing",
+      not pipeline._reads_parameter(
+          {"action": "extrude_rectangle",
+           "args": {"body_name": "B", "length_mm": 4, "width_mm": 4,
+                    "height_mm": 4}}, "box_height"))
+# A PARAMETERS STEP INSIDE THE REPLAYED RANGE would set the old number straight
+# back, and the edit would replay the build it was meant to replace.
+check("a parameters step being replayed sets the NEW value of the one edited",
+      pipeline._with_value({"names": "a,box_height,c", "values_mm": "1,20,3"},
+                           "box_height", 40.0)
+      == {"names": ["a", "box_height", "c"], "values_mm": ["1", "40.0", "3"]})
+check("  ...whichever shape its lists were written in",
+      pipeline._with_value({"names": ["box_height"], "values_mm": [20]},
+                           "Box_Height", 40.0)["values_mm"] == ["40.0"])
+check("  ...and leaves one that does not set it alone",
+      pipeline._with_value({"names": "a", "values_mm": "1"}, "box_height",
+                           40.0)["values_mm"] == ["1"])
+
+# ...and at the CALL SITE, which the two checks above pass without: a fake
+# bridge records what `_replay_from` actually sends.
+_sent: list[str] = []
+_fake_state = {"design_name": "T", "bodies": [], "timeline": [],
+               "parameters": [{"name": "box_height", "value_mm": 40.0}]}
+
+
+def _fake_send(script):
+    _sent.append(script)
+    _fake_state["timeline"] = _fake_state["timeline"] + [{"entity_type": "F"}]
+    return {"status": "success", "stdout": "", "state": dict(_fake_state),
+            "render_updated": False}
+
+
+_real_send = pipeline.run_script_in_fusion
+pipeline.run_script_in_fusion = _fake_send
+try:
+    _err, _entries, _ = pipeline._replay_from(
+        [{"seq": 0, "action": "user_parameters",
+          "args": {"names": "box_height", "values_mm": "20"}},
+         {"seq": 1, "action": "extrude_rectangle",
+          "args": {"body_name": "Box", "length_mm": 10, "width_mm": 10,
+                   "height_mm": "box_height"}}],
+        0, {"parameters": [{"name": "box_height", "value_mm": 20}]},
+        "box_height", 40.0, render_last=True)
+finally:
+    pipeline.run_script_in_fusion = _real_send
+check("the replay ran: the set, the parameters step, the block",
+      not _err and len(_sent) == 3 and len(_entries) == 2, (_err, len(_sent)))
+check("  ...and the parameters step it REPLAYED set the new value, not the old",
+      len(_sent) > 1 and "'40.0'" in _sent[1] and "'20'" not in _sent[1],
+      _sent[1][:300] if len(_sent) > 1 else "")
+check("  ...and the block read the new value off the table",
+      len(_sent) > 2 and "40.0" in _sent[2], "")
+
 raise SystemExit(report(min_checks=142))

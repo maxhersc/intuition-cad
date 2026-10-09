@@ -2066,9 +2066,12 @@ def handle_execute_script(request, design):
                        render_updated=False, rollback=rollback_info)
         return
 
-    # Export state and render after successful execution
+    # Export state and render after successful execution — unless the request
+    # says not to. A batch of catalog actions asks for a render only after its
+    # last action: the four camera moves cost ~7 s, and every render but the
+    # last one in a batch was overwritten before anything read it.
     state = export_design_state(design)
-    render_ok = save_render()
+    render_ok = save_render() if request.get("render", True) is not False else False
     write_response(request_id, "success",
                    stdout=stdout_text, state=state, error=None,
                    render_updated=render_ok)

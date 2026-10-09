@@ -478,4 +478,30 @@ check("  so a restart sees it",
 check("the one-global memory it replaces is gone",
       not hasattr(pipeline, "_last_requirements"))
 
+section("the build's recipe lives on the session, so a later edit can replay it")
+_recipe = [{"seq": 0, "action": "extrude_rectangle",
+            "args": {"body_name": "Box", "height_mm": "height"},
+            "timeline_before": 0, "params_before": ["height"]}]
+_rs = S.DesignSession(id="r", recipe=_recipe)
+_back = S.DesignSession.from_dict(json.loads(json.dumps(_rs.to_dict())))
+check("a recipe round-trips through JSON",
+      _back is not None and _back.recipe == _recipe)
+check("a recipe that is not a list is not a session we can read",
+      S.DesignSession.from_dict({**_rs.to_dict(), "recipe": "oops"}) is None)
+check("a session written before recipes existed loads with none",
+      S.DesignSession.from_dict({k: v for k, v in _rs.to_dict().items()
+                                 if k != "recipe"}).recipe == [])
+_ctx = pipeline.PipelineContext(brief="box")
+_ctx.recipe = list(_recipe)
+_sess = S.DesignSession(id="absorb")
+pipeline._absorb(_sess, _ctx, "completed")
+check("a run that built hands its recipe to the session",
+      _sess.recipe == _recipe)
+_ctx2 = pipeline.PipelineContext(brief="box")
+pipeline._absorb(_sess, _ctx2, "completed")
+check("  ...and one that built nothing in place leaves the last one standing",
+      _sess.recipe == _recipe)
+check("  ...and a run started from the session carries it",
+      pipeline._context_from_session(_sess).recipe == _recipe)
+
 raise SystemExit(report(min_checks=100))

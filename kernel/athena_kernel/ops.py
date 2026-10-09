@@ -128,8 +128,17 @@ def revolve_profile(body_name, rim_dia_mm, foot_dia_mm, height_mm,
 
 def extrude_rectangle(body_name, length_mm, width_mm, height_mm,
                       corner_r_mm=0.0, base_z_mm=0.0, center_x_mm=0.0,
-                      center_y_mm=0.0):
-    """A rectangular block, optionally with its four vertical corners rounded."""
+                      center_y_mm=0.0, operation="new"):
+    """A rectangular block, optionally with its four vertical corners rounded.
+
+    `join` and `cut` add it to, or take it out of, the existing body named
+    *body_name* in one operation — not a tool body and a combine.
+    """
+    target = model.find_body(body_name) if operation != "new" else None
+    if operation != "new" and target is None:
+        raise KernelError(
+            f"no body named {body_name!r} to {operation} this block into. "
+            f"The design holds {model.body_names()}")
     hx, hy = length_mm / 2.0, width_mm / 2.0
     cx, cy, r = float(center_x_mm), float(center_y_mm), float(corner_r_mm)
     if r < 0:
@@ -166,12 +175,57 @@ def extrude_rectangle(body_name, length_mm, width_mm, height_mm,
             f"{body_name} was asked for x {cx - hx:.1f}..{cx + hx:.1f}, "
             f"y {cy - hy:.1f}..{cy + hy:.1f} mm and landed x {b.XMin:.1f}.."
             f"{b.XMax:.1f}, y {b.YMin:.1f}..{b.YMax:.1f} mm")
+    if target is not None:
+        _block_into(target, body_name, solid, operation, b)
+        return
     model.add_body(body_name, solid)
     model.log("ExtrudeFeature", body=body_name)
     print(f"{body_name} volume {solid.Volume:.1f} mm3, "
           f"{b.XLength:.1f} x {b.YLength:.1f} mm footprint, "
           f"corner R{corner_r_mm}, x {b.XMin:.1f}..{b.XMax:.1f}, "
           f"y {b.YMin:.1f}..{b.YMax:.1f}, z {b.ZMin:.1f}..{b.ZMax:.1f} mm")
+
+
+def _block_into(target, body_name, block, operation, b):
+    """Join *block* onto, or cut it out of, *target*: the checks `rod` makes.
+
+    The same sentences as the Fusion templates' `_into`, so a builder reads
+    one refusal whichever CAD it is building in."""
+    shape = model.shape_of(target)
+    before = shape.Volume
+    result = helpers.one_solid(shape.fuse(block) if operation == "join"
+                               else shape.cut(block))
+    _need_solid(result, f"the block {operation}")
+    moved, full = result.Volume - before, block.Volume
+    tb = model.bbox(shape)
+    span = (f"{body_name} spans x {tb.XMin:.1f}..{tb.XMax:.1f}, y "
+            f"{tb.YMin:.1f}..{tb.YMax:.1f}, z {tb.ZMin:.1f}..{tb.ZMax:.1f} mm")
+    print(f"{operation} on {body_name}: volume {before:.1f} -> "
+          f"{result.Volume:.1f} mm3 (the shape alone is {full:.1f}), x "
+          f"{b.XMin:.1f}..{b.XMax:.1f}, y {b.YMin:.1f}..{b.YMax:.1f}, z "
+          f"{b.ZMin:.1f}..{b.ZMax:.1f} mm")
+    if len(result.Solids) != 1:
+        raise KernelError(
+            f"the {operation} left {body_name!r} in "
+            f"{len(result.Solids)} pieces. A join that does not overlap the "
+            f"body leaves the shape loose; a cut right across it severs it. "
+            f"{span}")
+    if operation == "cut" and not 1e-6 < -moved <= full * 1.001:
+        raise KernelError(
+            f"the cut removed nothing: the shape does not overlap "
+            f"{body_name!r}. {span}")
+    if operation == "join" and not 1e-6 < moved:
+        raise KernelError(
+            f"the join added nothing: the shape lies wholly inside "
+            f"{body_name!r} already. {span}")
+    if operation == "join" and moved >= 0.999 * full:
+        raise KernelError(
+            f"the join added the whole shape ({moved:.1f} mm3): it only "
+            f"touches {body_name!r}, so the two share no material. Run it "
+            f"INTO the body. {span}")
+    model.set_shape(target, result)
+    model.log("JoinFeature" if operation == "join" else "CutFeature",
+              base="Extrude", body=body_name)
 
 
 # ── hollowing ───────────────────────────────────────────────────────────────
@@ -492,19 +546,38 @@ def chamfer_edges(body_name, distance_mm, where="bottom"):
 
 # ── cuts ────────────────────────────────────────────────────────────────────
 
-def hole(body_name, center_x_mm, center_y_mm, dia_mm):
-    """A round hole straight down Z, all the way through."""
+def hole(body_name, center_x_mm, center_y_mm, dia_mm, more_centers_mm=None):
+    """A round hole straight down Z, all the way through — or the same hole
+    at several centres in one cut (`more_centers_mm`, x,y pairs)."""
+    extra = ([float(v) for v in str(more_centers_mm).split(",") if v.strip()]
+             if more_centers_mm else [])
+    if len(extra) % 2:
+        raise KernelError(
+            f"more_centers_mm is x,y PAIRS and has {len(extra)} numbers — one "
+            f"coordinate is missing")
+    centres = [(center_x_mm, center_y_mm)] + list(zip(extra[0::2], extra[1::2]))
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
     before, genus_before = shape.Volume, model.genus(shape)
     lo, hi = _zr(shape)
-    tool = Part.makeCylinder(dia_mm / 2.0, (hi - lo) + 2.0,
-                             V(center_x_mm, center_y_mm, lo - 1.0), V(0, 0, 1))
+    tool = None
+    for x, y in centres:
+        cyl = Part.makeCylinder(dia_mm / 2.0, (hi - lo) + 2.0,
+                                V(x, y, lo - 1.0), V(0, 0, 1))
+        tool = cyl if tool is None else tool.fuse(cyl)
     result = _need_solid(helpers.one_solid(shape.cut(tool)), "the hole")
     after, genus_after = result.Volume, model.genus(result)
-    print(f"Ø{dia_mm} hole at ({center_x_mm}, {center_y_mm}); "
+    print(f"Ø{dia_mm} hole(s) at {centres}; "
           f"volume {before:.1f} -> {after:.1f} mm3")
     print(f"holes through the part: {genus_before} -> {genus_after}")
+    if (len(centres) > 1 and isinstance(genus_before, int)
+            and isinstance(genus_after, int)
+            and genus_after - genus_before < len(centres)):
+        raise KernelError(
+            f"{len(centres)} holes were asked for and the part has "
+            f"{genus_after - genus_before} new hole(s) through it: at least "
+            f"one centre of {centres} is not on solid material, or two "
+            f"overlap. Check each lands on the body")
     if after >= before - 1e-6:
         raise KernelError(
             "the hole removed no material — its centre is outside the body, "
@@ -538,10 +611,9 @@ def cut_pocket(body_name, center_x_mm, center_y_mm, length_mm, width_mm,
             f"a rectangular hole rather than a recess. A pocket is blind by "
             f"definition, and resending this cannot succeed. If the opening "
             f"really does go through — a frame, a window, a rim round an "
-            f"open middle — build the opening as its own `extrude_rectangle` "
-            f"body standing clean through {body_name!r} and remove it with "
-            f"`combine` operation cut; a round one is `hole`. Otherwise "
-            f"reduce depth_mm")
+            f"open middle — it is an `extrude_rectangle` standing clean "
+            f"through {body_name!r} with operation `cut`; a round one is "
+            f"`hole`. Otherwise reduce depth_mm")
     tool = Part.makeBox(length_mm, width_mm, depth_mm + 1.0,
                         V(center_x_mm - length_mm / 2.0,
                           center_y_mm - width_mm / 2.0, hi - depth_mm))
@@ -1139,9 +1211,16 @@ def extrude_outline(body_name, outline_mm, height_mm, corner_r_mm=0.0,
 
 def extrude_polygon(body_name, sides, across_mm, height_mm,
                     measured_across="flats", rotate_deg=0.0,
-                    center_x_mm=0.0, center_y_mm=0.0, base_z_mm=0.0):
+                    center_x_mm=0.0, center_y_mm=0.0, base_z_mm=0.0,
+                    operation="new"):
     """A regular polygon prism, centred at (center_x_mm, center_y_mm) and
-    standing from base_z_mm."""
+    standing from base_z_mm — a new body, or joined onto / cut out of the
+    existing body named *body_name*."""
+    target = model.find_body(body_name) if operation != "new" else None
+    if operation != "new" and target is None:
+        raise KernelError(
+            f"no body named {body_name!r} to {operation} this prism into. "
+            f"The design holds {model.body_names()}")
     n = int(sides)
     if n < 3 or n > 24:
         raise KernelError(
@@ -1176,6 +1255,9 @@ def extrude_polygon(body_name, sides, across_mm, height_mm,
             f"{2 * radius:.2f} mm across corners by {height_mm} mm tall is "
             f"{want:.1f} mm3")
     _stand_check(body_name, solid, z, z + height_mm)
+    if target is not None:
+        _block_into(target, body_name, solid, operation, model.bbox(solid))
+        return
     model.add_body(body_name, solid)
     model.log("ExtrudeFeature", body=body_name)
 
@@ -1348,6 +1430,61 @@ def _footprint_on_face(face_obj, centre, normal, shape, length_mm, width_mm,
         return False
 
 
+def _pocket_miss(solid, face_obj, centre, normal, face, shape, length_mm,
+                 width_mm):
+    """Why a pocket at *centre* removed nothing, as one actionable sentence.
+
+    "Not on the face, or off the edge of it" sent 20261008_181909's builder
+    round eight times: four M3 holes at (41.75, 25.65) on the top of a box
+    whose top was a 1.7 mm rim, and the builder kept changing Z — the one
+    coordinate that cannot matter on a top face — because nothing said that
+    point was over the cavity, or that no point on a 1.7 mm rim takes a 3.2 mm
+    hole. So it says both: what is under the point, where the nearest material
+    of that face is and how wide it runs, and either a centre that fits or
+    that none can. Measured on the body, never inferred from its box.
+    """
+    u, v = (V(*a) for a in _FACE_AXES[face])
+    hu, hv = ((length_mm / 2.0, length_mm / 2.0) if shape == "round"
+              else (length_mm / 2.0, (width_mm or length_mm) / 2.0))
+
+    def solid_at(p):
+        return solid.isInside(p - normal * 0.1, 1e-6, True)
+
+    where = f"({centre.x:.2f}, {centre.y:.2f}, {centre.z:.2f})"
+    if solid_at(centre):
+        return (f"the pocket removed nothing, though {where} has material "
+                f"under it — the {face} face picked is not the one at that "
+                f"point")
+    dist, pairs, _info = face_obj.distToShape(Part.Vertex(centre))
+    near = pairs[0][0]
+    toward = near - centre
+    if toward.Length < 1e-6:
+        return (f"the pocket removed nothing: there is no material under "
+                f"{where}, on the edge of the {face} face")
+    toward.normalize()
+    run = 0.0
+    while run < 500.0 and solid_at(near + toward * (run + 0.05)):
+        run += 0.05
+    # The footprint's half-extent along the way into the face, and across it.
+    along = abs(toward.dot(u)) * hu + abs(toward.dot(v)) * hv
+    across = abs(toward.dot(u)) * hv + abs(toward.dot(v)) * hu
+    side = toward.cross(normal)
+    size = (f"Ø{length_mm:g}" if shape == "round"
+            else f"{length_mm:g} x {width_mm:g}")
+    head = (f"the pocket removed nothing: there is no material under {where} "
+            f"(it is over an opening or off the part). The nearest {face} "
+            f"face is {dist:.2f} mm away at ({near.x:.2f}, {near.y:.2f}, "
+            f"{near.z:.2f}) and runs {run:.2f} mm wide there")
+    fit = near + toward * (run / 2.0)
+    if run >= 2.0 * along and all(
+            solid_at(fit + side * k * across) for k in (-1.0, 1.0)):
+        return (f"{head}; a {size} opening fits centred at ({fit.x:.2f}, "
+                f"{fit.y:.2f}, {fit.z:.2f})")
+    return (f"{head}, narrower than a {size} opening — no position on that "
+            f"face can take it. This needs a plan change (a boss or a thicker "
+            f"wall to cut into, or a smaller opening); resending cannot work")
+
+
 def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
                 length_mm, depth_mm, shape="rect", width_mm=None,
                 corner_r_mm=0.0, through="no"):
@@ -1426,10 +1563,8 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
               f"cylinder or box it describes was already empty (a hole or "
               f"pocket cut earlier)")
     if removed <= 1e-6:
-        raise KernelError(
-            f"the pocket removed nothing. ({center_x_mm}, {center_y_mm}, "
-            f"{center_z_mm}) is not on the {face} face of {body_name!r}, or "
-            f"it is off the edge of it")
+        raise KernelError(_pocket_miss(solid, face_obj, centre, normal, face,
+                                       shape, length_mm, width_mm))
     genus_after = model.genus(result)
     print(f"holes through the part: {genus_before} -> {genus_after}")
     counted = isinstance(genus_before, int) and isinstance(genus_after, int)

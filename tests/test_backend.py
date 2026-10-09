@@ -16,6 +16,7 @@ and the caller never asks it.
 real kernel underneath.
 """
 import os
+from pathlib import Path
 
 from _harness import check, report, section
 
@@ -332,6 +333,29 @@ check("on Fusion a missing injected helper is still a stale add-in",
       == "poly")
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("On Fusion, `no_render` puts render: false on the request")
+
+_sent_fusion = []
+_real_send = llm.send_request_to_fusion
+llm.send_request_to_fusion = lambda kind, **k: _sent_fusion.append((kind, k)) or {}
+try:
+    llm.run_script_in_fusion("x = 1")
+    with llm.no_render():
+        llm.run_script_in_fusion("x = 2")
+finally:
+    llm.send_request_to_fusion = _real_send
+check("an ordinary script carries no render field: an old add-in sees no change",
+      "render" not in _sent_fusion[0][1], _sent_fusion)
+check("inside no_render the request says render: False",
+      _sent_fusion[1][1].get("render") is False, _sent_fusion)
+_addin = (Path(__file__).resolve().parent.parent / "fusion_addin" / "ai_CAD_action_runner"
+          / "ai_CAD_action_runner.py").read_text(encoding="utf-8")
+_handler = _addin[_addin.index("def handle_execute_script"):]
+_handler = _handler[:_handler.index("\ndef ", 1)]
+check("  ...and the add-in's execute handler is what reads it",
+      'request.get("render", True) is not False' in _handler, _handler[-600:])
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("The bridge: the same functions, the kernel underneath")
 
 fake = FakeKernel()
@@ -349,6 +373,15 @@ try:
                   "front": str(llm.RENDER_VIEW_PATHS["FRONT"]),
                   "right": str(llm.RENDER_VIEW_PATHS["RIGHT"]),
                   "top": str(llm.RENDER_VIEW_PATHS["TOP"])}, fields.get("render"))
+        # A batch asks for a render after its LAST action only (see
+        # `llm.no_render`), and the kernel's word for "none" is no paths.
+        with llm.no_render():
+            llm.run_script_in_fusion("ops.hole(body_name='P')")
+        check("inside no_render it asks for no render at all",
+              fake.requests[-1][3]["render"] == {}, fake.requests[-1][3])
+        llm.run_script_in_fusion("ops.hole(body_name='P')")
+        check("  ...and after the block it asks for all four again",
+              len(fake.requests[-1][3]["render"]) == 4)
         check("it waits the bridge's own timeout",
               timeout == llm.RESPONSE_TIMEOUT_SECONDS, timeout)
         check("a Stop reaches a run waiting on the kernel",

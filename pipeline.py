@@ -113,6 +113,7 @@ from llm import (
     get_fusion_state,
     raise_if_cancelled,
     review_image,
+    revert_design_to,
     run_script_in_fusion,
     strip_json_fence,
 )
@@ -341,6 +342,7 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     "geometryAgent": {
         "run_action":     {"action": str, "args": dict},
         "run_actions":    {"actions": list},
+        "rewind":         {"plan_step": int},
         "get_state":      {},
         "unknown_action": {"action": str, "why": str},
         "done":           {},
@@ -547,6 +549,26 @@ class PipelineContext:
     # build attempt — run_builder starts each call with an empty step history,
     # so without this a rebuild re-learns the previous attempt's dead ends.
     build_outcome: BuildOutcome | None = None
+    #: Where the design stood just before each plan step was first built:
+    #: plan step -> (timeline length, parameter names). What `rewind` goes
+    #: back to. Kept on the context rather than in `run_builder`, because a
+    #: rebuild after a critique starts a new step list and still has to be
+    #: able to go back into the attempt before it. Cleared when a phase's
+    #: FIRST build starts, which is a fresh document.
+    rewind_points: dict = field(default_factory=dict)
+    #: The build as a RECIPE: every catalog action that stuck, in order, as
+    #: {"seq", "action", "args", "timeline_before", "params_before"} — the
+    #: args as the builder WROTE them, parameter names and all, so the
+    #: parametric fast path can replay the build from any point with a
+    #: parameter changed (see `_replay_edit`). Same lifetime as
+    #: `rewind_points`, and kept on the session so it outlives the run.
+    recipe: list = field(default_factory=list)
+    #: Running count of actions recorded into `recipe` this phase. A batch
+    #: undo and a rewind forget everything recorded from a point on BY THIS
+    #: NUMBER: a [user_parameters] adds no timeline feature, so it shares its
+    #: timeline position with the action after it, and forgetting by position
+    #: dropped it with the batch it preceded.
+    build_seq: int = 0
     # The stage the run is in, and every build attempt it has made. Neither is
     # read by an agent: they exist so the run log can say how a run ENDED, for
     # the runs that do not reach the end. See `_write_outcome`.
@@ -4296,14 +4318,16 @@ def _state_block(ctx: PipelineContext, steps: list[dict]) -> str:
     the *reason* to re-read instead of forbidding it.
     """
     header = _hr("CURRENT FUSION STATE")
-    scripts = [i for i, s in enumerate(steps, 1) if s.get("tool") == "run_script"]
+    scripts = [i for i, s in enumerate(steps, 1)
+               if s.get("tool") in ("run_script", "rewind")]
     if not steps:
         stamp = "As of the start of this build — you have not run anything yet."
     elif scripts:
         last = scripts[-1]
         ran = steps[last - 1].get("status") == "success"
+        what = steps[last - 1].get("tool") == "rewind" and "rewind" or "script"
         stamp = (
-            f"Captured AFTER your step {last} script "
+            f"Captured AFTER your step {last} {what} "
             f"({'succeeded' if ran else 'failed'}), which is the last thing that "
             f"could have moved it. This is current: a get_state now would return "
             f"exactly the text below."
@@ -4499,6 +4523,10 @@ def _retry_block(steps: list[dict], state: dict | None = None,
 
     consecutive = 0
     for step in reversed(scripts):
+        # An action a failed batch rolled back built nothing that stayed, so
+        # it does not separate two failures (see `_undo_batch`).
+        if step.get("status") == "undone":
+            continue
         if step.get("status") != "failure":
             break
         consecutive += 1
@@ -4688,6 +4716,10 @@ def _stall_reason(steps: list[dict], baseline: int | None = None) -> str:
 
     consecutive = 0
     for step in reversed(scripts):
+        # An action a failed batch rolled back built nothing that stayed, so
+        # it does not separate two failures (see `_undo_batch`).
+        if step.get("status") == "undone":
+            continue
         if step.get("status") != "failure":
             break
         consecutive += 1
@@ -4951,6 +4983,31 @@ def _batch_plan_steps(ctx: PipelineContext, decision: dict,
     return out
 
 
+def _param_names(state: dict | None) -> list[str]:
+    """The user-parameter names in *state*, which a revert keeps."""
+    return [str(p.get("name")) for p in (state or {}).get("parameters") or []
+            if isinstance(p, dict) and p.get("name")]
+
+
+def _recipe_args(action_id: str, args) -> dict:
+    """An action's slots as the recipe keeps them: spelling repaired, NAMES
+    KEPT. The recipe is replayed with parameters re-read, so a slot that said
+    `overall_height` must still say it — resolving it here to 24.6 would make
+    the replay rebuild the old size."""
+    action = fusion_actions.get(action_id)
+    args = dict(args) if isinstance(args, dict) else {}
+    return fusion_actions.normalise_args(action, args) if action else args
+
+
+def _forget_from(ctx: PipelineContext, seq: int) -> None:
+    """Forget every action recorded from *seq* on — its rewind point and its
+    recipe entry. The design was just taken back to before it, so what those
+    were recorded in no longer exists."""
+    ctx.rewind_points = {step: point for step, point in ctx.rewind_points.items()
+                         if point[2] < seq}
+    ctx.recipe = [entry for entry in ctx.recipe if entry.get("seq", 0) < seq]
+
+
 def _resolve_slot_names(action, args: dict, ctx: PipelineContext) -> dict:
     """A number slot given a PARAMETER'S NAME, given its value instead.
 
@@ -5056,6 +5113,12 @@ def run_builder(
     learned = lessons.block(agent=agent_name, state=ctx.state)
 
     max_steps = max(1, min(max_steps, MAX_BUILDER_STEPS))
+    if not critique:
+        # A first build is a fresh document: a point recorded in any earlier
+        # one is an index into a design this build is not building.
+        ctx.rewind_points = {}
+        ctx.recipe = []
+        ctx.build_seq = 0
     stale_reported: set[str] = set()
     # Per BUILD, not per phase: a rebuild is answering a critique it has not
     # seen before, so it may legitimately need to look something up again.
@@ -5101,7 +5164,10 @@ def run_builder(
                   "action": action_id, "args": args}
         action = fusion_actions.get(action_id)
         if action is not None and isinstance(args, dict):
-            args = _resolve_slot_names(action, args, ctx)
+            # Spelling first, so a renamed slot still has its parameter
+            # name read off the table.
+            args = _resolve_slot_names(
+                action, fusion_actions.normalise_args(action, args), ctx)
         if action is None:
             # A mistyped id is the builder's own error and is answered here
             # rather than bounced: the planner is not involved in a typo,
@@ -5287,6 +5353,8 @@ def run_builder(
                                        "error": preflight})
             return False
 
+        before_len = llm.timeline_len(ctx.state)
+        before_params = _param_names(ctx.state)
         try:
             response = run_script_in_fusion(script)
         except PipelineError as exc:
@@ -5330,10 +5398,152 @@ def run_builder(
             # the latest. None when Fusion could not export a timeline, which
             # makes that test silent rather than wrong.
             "timeline_len": llm.timeline_len(ctx.state),
+            "timeline_before": before_len,
             **(extra or {}),
         })
         log(agent_name, decision, response)
+        if status == "success" and (extra or {}).get("action") \
+                and before_len is not None:
+            seq = ctx.build_seq
+            ctx.build_seq += 1
+            steps[-1]["seq"] = seq
+            ctx.recipe.append({"seq": seq, "action": extra["action"],
+                               "args": dict(extra.get("action_args") or {}),
+                               "timeline_before": before_len,
+                               "params_before": before_params})
+            which = extra.get("plan_step")
+            if isinstance(which, int) and which not in ctx.rewind_points:
+                ctx.rewind_points[which] = (before_len, before_params, seq)
         return status == "success"
+
+    def _undo_batch(first: int, marker: int | None, params: list[str],
+                    design_name: str, seq: int) -> None:
+        """Put the design back where it stood before a batch that failed.
+
+        A BATCH IS ALL OR NOTHING. It used to keep whatever ran before the
+        failure, and what the builder did with that was clean it up: in
+        20261008_181909 a batch built a block and a cutting tool, failed on the
+        cut, and the next turn spent a `delete_bodies` removing both and then
+        sent the same batch again — four times in that run, each leaving a
+        RemoveFeature and the dead features behind it on the timeline, which
+        reached 52 features for a box with a slot. A failed action changes
+        nothing (Fusion rolls the script back), and now neither does a failed
+        batch, so the builder resends it with the one thing fixed.
+
+        The same `revert` the GUI uses to discard a run, to the timeline length
+        and parameter names read before the batch. A batch whose first action
+        failed needs none: that script was rolled back on its own. If the state
+        could not say where the timeline was, or the revert itself fails, the
+        work is KEPT and the step says so — an undo that did not happen must
+        never be reported as one that did.
+        """
+        ran = [s for s in steps[first:]
+               if s.get("tool") == "run_script" and not s.get("preflight")
+               and s.get("status") == "success"]
+        failed = next((s for s in reversed(steps[first:])
+                       if s.get("tool") == "run_script"
+                       and s.get("status") == "failure"), None)
+        if not ran or failed is None:
+            return
+        if marker is None:
+            failed["batch_kept"] = len(ran)
+            return
+        response = revert_design_to(marker, params, design_name)
+        log(agent_name, {"tool": "undo_batch", "thought": "the batch failed, "
+                         "so its earlier actions are rolled back",
+                         "timeline_marker": marker}, response)
+        if response.get("status") != "success":
+            failed["batch_kept"] = len(ran)
+            emit("note", text="could not roll the batch back ("
+                 + _clip(str(response.get("error") or "no reason given"), 140)
+                 + ") — its earlier actions are still in the design")
+            return
+        ctx.state = response.get("state") or ctx.state
+        ctx.state_text = format_state_for_prompt(ctx.state)
+        _forget_from(ctx, seq)
+        for step in ran:
+            step["status"] = "undone"
+        failed["batch_undone"] = len(ran)
+        # What this step says it left behind was read before the undo: the
+        # no-progress test compares the NEXT script with its length, and the
+        # history shows its digest.
+        failed["timeline_len"] = llm.timeline_len(ctx.state)
+        failed["state_digest"] = llm.state_digest(ctx.state)
+        failed["state_text"] = ctx.state_text
+        emit("note", detail=True,
+             text=f"batch rolled back: {len(ran)} action(s) before the failure undone")
+        emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            emit("render")
+
+    def _rewind(which, thought: str, decision: dict) -> None:
+        """Take the design back to just before plan step *which* was built.
+
+        THE BUILDER FIXED AN EARLY MISTAKE BY BUILDING EVERYTHING AGAIN ON TOP.
+        20261008_091621 was an SD card holder: after a critique it deleted
+        every body and rebuilt from nothing five times, and finished with 78
+        timeline features and 23 sketches for a two-body part. Each
+        `delete_bodies` is a RemoveFeature, and every feature behind it stays
+        in the timeline, recomputed on every change. Rewinding deletes them:
+        the same `revert` the batch undo uses, to where the design stood the
+        first time that step was built, so the step and everything after it can
+        be built again correctly with nothing dead left behind.
+
+        Refused, with the steps it CAN go back to, when there is no record of
+        that step being built — a guess at a timeline index could delete work
+        this build never made.
+        """
+        points = ctx.rewind_points
+        known = ", ".join(str(n) for n in sorted(points)) or "none yet"
+        current = llm.timeline_len(ctx.state)
+        point = points.get(which) if isinstance(which, int) else None
+        if point is not None and current is not None and point[0] > current:
+            point = None                 # rolled back since; it is gone
+        if point is None:
+            message = (f"REFUSED — there is no record of plan step {which} "
+                       f"being built, so there is nothing to rewind to. Plan "
+                       f"steps you can rewind to: {known}. A step can be "
+                       f"rewound to once an action labelled with it has "
+                       f"succeeded.")
+            steps.append({"tool": "rewind", "thought": thought,
+                          "status": "failure", "error": message,
+                          "preflight": True})
+            log(agent_name, decision, {"status": "failure", "error": message})
+            return
+        marker, params, seq = point
+        response = revert_design_to(marker, params,
+                                    str((ctx.state or {}).get("design_name") or ""))
+        log(agent_name, decision, response)
+        if response.get("status") != "success":
+            message = ("the rewind did not happen: "
+                       + _clip(str(response.get("error") or "no reason given"), 200)
+                       + " — the design is unchanged.")
+            steps.append({"tool": "rewind", "thought": thought,
+                          "status": "failure", "error": message})
+            return
+        ctx.state = response.get("state") or ctx.state
+        ctx.state_text = format_state_for_prompt(ctx.state)
+        _forget_from(ctx, seq)
+        removed = (current - marker) if current is not None else None
+        for step in steps:
+            if (step.get("tool") == "run_script"
+                    and step.get("status") == "success"
+                    and isinstance(step.get("seq"), int)
+                    and step["seq"] >= seq):
+                step["status"] = "undone"
+        stdout = (f"Rewound to just before plan step {which}: "
+                  + (f"{removed} timeline feature(s) removed. " if removed is not None
+                     else "")
+                  + f"Plan step {which} and everything after it are no longer "
+                    f"in the design; build them again from here.")
+        steps.append({"tool": "rewind", "thought": thought,
+                      "status": "success", "stdout": stdout,
+                      "state_text": ctx.state_text,
+                      "state_digest": llm.state_digest(ctx.state)})
+        emit("note", text=f"rewound to before plan step {which}")
+        emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            emit("render")
 
     # Counted in SCRIPTS SENT, not in turns, because `run_actions` breaks the
     # one-to-one between them. A turn that executes four actions spends four,
@@ -5444,6 +5654,10 @@ def run_builder(
             steps.append({"tool": "refused", "thought": thought,
                           "status": "refused", "stdout": refusal})
             log(agent_name, decision, {"status": "refused", "stdout": refusal})
+            continue
+
+        if tool == "rewind":
+            _rewind(decision.get("plan_step"), thought, decision)
             continue
 
         if tool == "get_state":
@@ -5635,7 +5849,14 @@ def run_builder(
             emit("note", detail=True,
                  text="actions " + ", ".join(a for a, _ in scripts))
             extras = _batch_plan_steps(ctx, decision, batch, labels, steps)
+            # Where the design stood before the batch, so a batch that fails
+            # partway can be put back exactly there (`_undo_batch`).
+            before_batch = (len(steps), llm.timeline_len(ctx.state),
+                            _param_names(ctx.state),
+                            str((ctx.state or {}).get("design_name") or ""),
+                            ctx.build_seq)
             attempted = 0
+            ok = True
             for action_id, script in scripts:
                 attempted += 1
                 # EACH STEP SAYS WHERE IN THE BATCH IT WAS. The prompt promises
@@ -5654,12 +5875,23 @@ def run_builder(
                     where += (f"(NOT RUN — only {MAX_ACTIONS_PER_TURN} actions "
                               f"run per call: {', '.join(unsent)}; send those "
                               f"next) ")
-                if not _execute(script, {**decision, "action": action_id,
-                                         "script": script}, where + thought,
-                                {"action": action_id, "batch_index": attempted,
-                                 "batch_size": len(scripts),
-                                 **extras[attempted - 1]}):
-                    break                       # keep what worked, report why
+                # ONLY THE LAST ACTION IS RENDERED. Each render is four camera
+                # moves and ~7 s in Fusion, and every one but the last in a
+                # batch was overwritten before anything read it (see
+                # `llm.no_render`). A failure renders nothing either way.
+                last = attempted == len(scripts)
+                with (contextlib.nullcontext() if last else llm.no_render()):
+                    ok = _execute(script, {**decision, "action": action_id,
+                                           "script": script}, where + thought,
+                                  {"action": action_id, "batch_index": attempted,
+                                   "batch_size": len(scripts),
+                                   "action_args": _recipe_args(
+                                       action_id, batch[attempted - 1][1]),
+                                   **extras[attempted - 1]})
+                if not ok:
+                    break
+            if not ok and attempted > 1:
+                _undo_batch(*before_batch)
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
             # and never a bigger cap.
@@ -5687,6 +5919,7 @@ def run_builder(
                      and "plan_step" not in decision else decision)
             _execute(script, decision, thought,
                      {"action": action_id, "batch_index": 1, "batch_size": 1,
+                      "action_args": _recipe_args(action_id, args),
                       **_batch_plan_steps(ctx, label, [(action_id, args)],
                                           [{}], steps)[0]})
             continue
@@ -6708,6 +6941,7 @@ def _context_from_session(sess: "design_session.DesignSession",
         design_notes=list(sess.design_notes or []),
         gated=sess.gated,
         notes=sess.note_texts(),
+        recipe=list(sess.recipe or []),
     )
     if isinstance(sess.build_outcome, dict):
         known = set(BuildOutcome.__dataclass_fields__)
@@ -6746,6 +6980,10 @@ def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
     # change exactly as flagged as it found it.
     if ctx.state:
         sess.snapshot = design_session.snapshot(ctx.state)
+    # Only a run that BUILT replaces the recipe: one that only reviewed, or
+    # stopped before the builder, leaves the last build's recipe standing.
+    if ctx.recipe or ctx.clean_start:
+        sess.recipe = list(ctx.recipe)
     if ctx.clean_start:
         sess.sync, sess.sync_detail = design_session.MATCH, ""
 
@@ -6934,6 +7172,11 @@ def try_parametric_edit(request: str,
         emit("note", text=f"Not a one-parameter change: {edit.reason}.")
         return None
 
+    if session is not None and session.recipe:
+        replayed = _replay_edit(request, edit, session, requirements, state)
+        if replayed is not None:
+            return replayed
+
     if backend.is_kernel():
         # Said BEFORE a run is announced. Athena's own CAD models directly: a
         # parameter is a recorded number and no solid is recomputed from it,
@@ -7006,6 +7249,251 @@ def try_parametric_edit(request: str,
                          f"(\"{request.strip()[:80]}\")")
         session.snapshot = design_session.snapshot(after_state)
         design_session.save(session, run_dir)
+    emit("pipeline_done", summary=summary)
+    return summary
+
+
+_MM_VALUE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*mm\s*$")
+
+
+def _reads_parameter(entry: dict, name: str) -> bool:
+    """Does this recipe step take a SIZE from parameter *name*?
+
+    Only number slots count — a name in one is resolved to the parameter's
+    value when the step renders — and never `[user_parameters]`, whose `names`
+    slot lists every parameter and reads none of them.
+    """
+    action = fusion_actions.get(str(entry.get("action") or ""))
+    if action is None or action.id == "user_parameters":
+        return False
+    want = design_checks._dim_name(name)
+    args = entry.get("args") or {}
+    for slot in action.slots:
+        value = args.get(slot.name)
+        if slot.kind in ("mm", "coord", "deg", "num") and isinstance(value, str):
+            if any(design_checks._dim_name(word) == want
+                   for word in re.findall(r"[A-Za-z_]\w*", value)):
+                return True
+    return False
+
+
+def _with_value(args: dict, name: str, value_mm: float) -> dict:
+    """A [user_parameters] step's slots with *name* set to *value_mm*.
+
+    A parameters step INSIDE the replayed range would otherwise set the old
+    number straight back, and the edit would replay the build it replaced.
+    """
+    def items(raw):
+        if isinstance(raw, (list, tuple)):
+            return [str(x).strip() for x in raw]
+        return [x.strip() for x in str(raw or "").split(",") if x.strip()]
+
+    names, values = items(args.get("names")), items(args.get("values_mm"))
+    want = design_checks._dim_name(name)
+    values = [str(value_mm) if i < len(names)
+              and design_checks._dim_name(names[i]) == want else v
+              for i, v in enumerate(values)]
+    return {**args, "names": names, "values_mm": values}
+
+
+def _replay_from(recipe: list, start: int, plan: dict | None, name: str,
+                 value_mm: float, render_last: bool):
+    """Set *name* and re-run `recipe[start:]`. Returns (error, entries, state).
+
+    *error* is "" when every step succeeded; otherwise it names the step that
+    failed and why, and *entries* holds the ones that ran before it. Each step
+    is rendered afresh with its slots re-read against the parameter table as
+    it now stands, so a slot that said `overall_height` builds the new height.
+    Every step but the last runs without a render (`llm.no_render`).
+    """
+    with llm.no_render():
+        response = run_script_in_fusion(fusion_actions.render(
+            fusion_actions.get("user_parameters"),
+            {"names": [name], "values_mm": [value_mm]}))
+    state = response.get("state") or {}
+    if response.get("status") != "success":
+        return (f"setting {name} failed: "
+                + llm._condense_error(str(response.get("error") or "")), [], state)
+    want = design_checks._dim_name(name)
+    plan = dict(plan or {})
+    plan["parameters"] = [
+        {**p, "value_mm": value_mm}
+        if isinstance(p, dict) and design_checks._dim_name(str(p.get("name"))) == want
+        else p for p in (plan.get("parameters") or [])]
+    entries: list[dict] = []
+    tail = recipe[start:]
+    for index, entry in enumerate(tail):
+        action = fusion_actions.get(str(entry.get("action") or ""))
+        if action is None:
+            return (f"recipe step {start + index + 1} names an action this "
+                    f"catalog no longer has: {entry.get('action')!r}",
+                    entries, state)
+        args = dict(entry.get("args") or {})
+        if action.id == "user_parameters":
+            args = _with_value(args, name, value_mm)
+        lookup = PipelineContext(brief="")
+        lookup.plan, lookup.state = plan, state
+        try:
+            script = fusion_actions.render(
+                action, _resolve_slot_names(action, args, lookup))
+        except fusion_actions.ActionError as exc:
+            return (f"{action.id} (recipe step {start + index + 1}): {exc}",
+                    entries, state)
+        before = llm.timeline_len(state)
+        params = _param_names(state)
+        last = index == len(tail) - 1 and render_last
+        with (contextlib.nullcontext() if last else llm.no_render()):
+            response = run_script_in_fusion(script)
+        state = response.get("state") or state
+        if response.get("status") != "success":
+            return (f"{action.id} (recipe step {start + index + 1}): "
+                    + llm._condense_error(str(response.get("error") or "")),
+                    entries, state)
+        entries.append({**entry, "timeline_before": before,
+                        "params_before": params})
+    return "", entries, state
+
+
+def _replay_edit(request: str, edit: "revise.Edit",
+                 session: "design_session.DesignSession",
+                 requirements: dict | None, state: dict) -> str | None:
+    """Apply *edit* by replaying the build from the first step that reads it.
+
+    THE FAST PATH THAT MOVES THE PART. Setting a parameter recomputes nothing
+    a catalog action built, because every action renders its sizes as numbers
+    — see "The fast path replays the build" in docs/notes/runtime-and-ui.md.
+    So the build is replayed instead: back to just before the first recipe
+    step whose sizes name the parameter, the parameter set, and every step
+    from there run again with its slots re-read. No model is called, every
+    action's own outcome guard runs again, and it works on both CADs.
+
+    None means "not done here" — the document is not the recipe's design, the
+    value is not in millimetres, or no step reads the parameter — and the
+    caller carries on as before. A replay that FAILS is undone by replaying
+    the old value, which is the build that already worked; only if that fails
+    too is the design left at the rewind point, and the user told so.
+    """
+    found = _MM_VALUE.match(edit.new or "")
+    if not found:
+        return None
+    new_mm = float(found.group(1))
+    old_mm = next((float(p["value_mm"]) for p in state.get("parameters") or []
+                   if isinstance(p, dict) and p.get("name") == edit.name
+                   and isinstance(p.get("value_mm"), (int, float))), None)
+    if old_mm is None:
+        return None
+    verdict = design_session.compare(session.snapshot, state)
+    if verdict.kind not in (design_session.MATCH, design_session.EDITED):
+        # The recipe describes a design this document no longer is — a feature
+        # added by hand, or another tab. Replaying it would rebuild the
+        # recipe's part over the user's changes.
+        emit("note", detail=True,
+             text=f"not replaying the build: the document is "
+                  f"{verdict.kind} from it ({verdict.detail})")
+        return None
+    recipe = list(session.recipe)
+    start = next((i for i, entry in enumerate(recipe)
+                  if _reads_parameter(entry, edit.name)), None)
+    if start is None:
+        return None
+
+    emit("pipeline_start", brief=request)
+    _stage_banner("Editing parameter", "harness")
+    emit("note", text=f"{edit.why}. Setting {edit.name} = {edit.new} (was "
+                      f"{edit.old}) and rebuilding from step {start + 1} of "
+                      f"{len(recipe)} — no model call.")
+    run_dir = llm.create_run_log_dir(request)
+    entry = recipe[start]
+    design_name = str(state.get("design_name") or "")
+    response = revert_design_to(entry["timeline_before"],
+                                list(entry.get("params_before") or []),
+                                design_name)
+    if response.get("status") != "success":
+        emit("note", text="Could not rewind the design to replay it ("
+             + _clip(str(response.get("error") or ""), 140)
+             + ") — running the full pipeline instead.")
+        _write_edit_log(run_dir, request, edit, "failed",
+                        str(response.get("error", "")))
+        emit("pipeline_done", summary="")
+        return None
+
+    material = _canonical_material(
+        (session.materials_plan or {}).get("material") or "")
+    error, entries, after_state = _replay_from(
+        recipe, start, session.plan, edit.name, new_mm, render_last=not material)
+    notes: list[str] = []
+    restored = False
+    if error:
+        notes.append(f"The change did not build: {error}.")
+        back = revert_design_to(entry["timeline_before"],
+                                list(entry.get("params_before") or []),
+                                design_name)
+        undo_error, entries, after_state = (
+            ("could not rewind again", [], after_state)
+            if back.get("status") != "success" else
+            _replay_from(recipe, start, session.plan, edit.name, old_mm,
+                         render_last=not material))
+        restored = not undo_error
+        notes.append(
+            f"{edit.name} is back at {edit.old} and the part is as it was."
+            if restored else
+            f"Putting it back failed as well ({undo_error}); the design is "
+            f"left before step {start + 1}. Ask for a rebuild.")
+    if material and (not error or restored):
+        response = run_script_in_fusion(_material_script(material))
+        after_state = response.get("state") or after_state
+        if not (response.get("status") == "success"
+                and (backend.is_kernel() or "Applied" in (response.get("stdout") or ""))):
+            notes.append(f"{material} could not be applied to the rebuilt "
+                         f"bodies; they have the default material.")
+
+    after_state = get_fusion_state().get("state", {}) or after_state
+    state_text = format_state_for_prompt(after_state)
+    emit("state", state=after_state, state_text=state_text)
+    emit("render")
+    findings = design_checks.check_geometry(None, after_state, requirements)
+    blocking = design_checks.blocking_texts(findings)
+    notes.extend(blocking)
+    # A plan's parameters are numbers, so one DERIVED from this by hand does
+    # not follow it. Say which ones the plan describes in terms of it.
+    want = design_checks._dim_name(edit.name)
+    derived = [str(p.get("name")) for p in ((session.plan or {}).get("parameters") or [])
+               if isinstance(p, dict) and p.get("name") != edit.name
+               and any(design_checks._dim_name(w) == want for w in
+                       re.findall(r"[A-Za-z_]\w*", str(p.get("description") or "")))]
+    if derived and not error:
+        notes.append(f"These parameters are described in terms of {edit.name} "
+                     f"and were NOT changed with it: {', '.join(derived)}. Say "
+                     f"if they should follow.")
+    for note in notes:
+        emit("note", text=note)
+
+    if not error or restored:
+        session.recipe = recipe[:start] + entries
+    if error:
+        summary = (f"Could not set {edit.name} to {edit.new}: {error}. "
+                   + ("The part is unchanged." if restored else
+                      "The part needs a rebuild."))
+    else:
+        summary = (f"Set {edit.name} to {edit.new} (was {edit.old}) and rebuilt "
+                   f"the {len(entries)} step(s) that depend on it — no model "
+                   f"call.")
+        if derived:
+            summary += (f" Not changed with it: {', '.join(derived)}, which "
+                        f"the plan describes in terms of it.")
+        if blocking:
+            summary += (f" {len(blocking)} measured check(s) now fail; say what "
+                        f"to change, or ask for a rebuild.")
+    _write_edit_log(run_dir, request, edit, "failed" if error else "replayed",
+                    "\n".join(notes))
+    moved = design_session.compare(design_session.snapshot(state),
+                                   after_state).parameters
+    session.plan, _lines = design_session.fold_parameters(session.plan, moved)
+    session.add_note(f"fast edit (replayed from step {start + 1}): {edit.name} "
+                     f"{edit.old} -> {edit.new} (\"{request.strip()[:80]}\")"
+                     + (" — FAILED" if error else ""))
+    session.snapshot = design_session.snapshot(after_state)
+    design_session.save(session, run_dir)
     emit("pipeline_done", summary=summary)
     return summary
 
