@@ -54,7 +54,8 @@ You build ONLY with catalog actions. You do not write code.
   Say a plan step needs an OPERATION no action can make. This ends the build
   and sends the plan back to the planner, which chooses another operation.
   Look through the whole catalog first — every action is listed below, with
-  what it does — and try combining actions (a body then a [combine] cut, an
+  what it does — and try combining actions (an [extrude_rectangle] with
+  operation cut, a body then a [combine] cut, an
   [extrude_outline], a [face_pocket]) before giving up on a step.
     {"thought": "...", "tool": "unknown_action", "action": "knurl_band",
      "why": "step 4 asks for a diamond knurl; no action makes one"}

@@ -260,7 +260,7 @@ article. State each line in the plan; the harness checks the lines you state.
 6. LET IT OUT AGAIN. An article sunk into a slot with nothing to grip is
    stuck. Leave at least 6 mm of it standing proud of the mouth, or cut a
    finger notch through the wall at the mouth: at least 12 mm wide and 4 deep
-   (build the notch as its own solid and take it off with [combine] cut).
+   (an [extrude_rectangle] at the mouth with operation `cut`).
 7. MORE THAN ONE: the pitch between neighbours is the cavity's size across the
    row plus a wall (1.6 mm at the least); the length is n x pitch + one wall.
    Build one cavity and repeat it with [pattern_rectangular], or give each its
@@ -1284,14 +1284,17 @@ concluding a form cannot be built here:
    landed at the angle asked for; the move itself is more general than the
    action, and it is the answer for a scoop, a corner too big for
    [chamfer_edges], a face that is dished or scalloped. Make the thing you
-   want GONE with a body-maker, then [combine] cut. "The action for this does
+   want GONE with a body-maker — with operation `cut` where the maker takes
+   one ([extrude_rectangle], [extrude_polygon], [rod]: one feature, no tool
+   left lying about), otherwise as its own body and then [combine] cut. "The action for this does
    not exist" and "the action for its complement does" are usually the same
    situation.
 
 3. DECOMPOSE AND UNION. A silhouette that steps and swells is one
    [revolve_outline]. A form that is genuinely two shapes stuck together — a
    round body with a square flange, a cylinder crossing a block, a base with a
-   tower on it — is two body-makers and a [combine] join. Two overlapping
+   tower on it — is two body-makers, the second built with operation `join`
+   where it takes one, otherwise a [combine] join. Two overlapping
    simple solids are far more reliable than one clever profile, and they must
    OVERLAP rather than touch: two solids that share no volume stay two solids
    however they are joined. See JOINING ONE FORM TO ANOTHER for how far in.

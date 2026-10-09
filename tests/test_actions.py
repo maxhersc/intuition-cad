@@ -1069,9 +1069,11 @@ check("groove's note says it is for ROUND bodies and names what a box needs",
       and "[extrude_rectangle] lip" in _blocks.get("groove", ""))
 # cut_pocket's note never said a pocket is blind, and 20260911_131053's plans
 # asked it for a rim by cutting clean through a plate.
+# The THROUGH route is one feature now — an [extrude_rectangle] with operation
+# `cut` — not a separate tool body and a [combine] (2026-10-09).
 check("cut_pocket's note says it is blind and how to cut THROUGH instead",
       "BLIND" in _blocks.get("cut_pocket", "")
-      and "[combine] cut" in _blocks.get("cut_pocket", ""))
+      and "operation `cut`" in _blocks.get("cut_pocket", ""))
 # ...and that it reaches only the TOP, as a rectangle. The note used to offer
 # "a lid rebate", which is on a lid's underside, and 23 of the record's 35
 # [cut_pocket] steps asked for a face or a shape the template cannot make.
@@ -2862,15 +2864,15 @@ _lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 2.0},
 check("a pocket as deep as a plate that reads a hair TALLER is still refused",
       isinstance(_err, ValueError) and "as deep as" in str(_err),
       str(_err)[:150])
-check("  ...and the refusal routes a rectangular through-opening to a "
-      "separate body and a combine cut, not only to a round hole",
+check("  ...and the refusal routes a rectangular through-opening to an "
+      "extrude_rectangle cut, not only to a round hole",
       isinstance(_err, ValueError) and "`extrude_rectangle`" in str(_err)
-      and "`combine`" in str(_err) and "cannot succeed" in str(_err))
+      and "operation `cut`" in str(_err) and "cannot succeed" in str(_err))
 _lines, _err = _run_cut("cut_pocket", {**POCKET, "depth_mm": 5.0},
                         genus=(0, 1))
 check("the genus refusal routes the same way",
       isinstance(_err, ValueError) and "`extrude_rectangle`" in str(_err)
-      and "`combine`" in str(_err), str(_err)[:150])
+      and "operation `cut`" in str(_err), str(_err)[:150])
 
 # The MIRROR of the rule: a cut that is meant to go through must prove it did.
 HOLE = dict(SAMPLE["hole"])
@@ -3601,7 +3603,7 @@ check("  ...and both survive the real preflight",
 # `coord`, not `mm`: 0 is the legal "leave them square" value and kind `mm`
 # refuses anything <= 0, which would make a plain box unbuildable.
 check("corner_r_mm accepts 0 — a square box is still expressible",
-      fusion_actions.get("extrude_rectangle").slots[-1].kind == "coord")
+      fusion_actions.get("extrude_rectangle").slot("corner_r_mm").kind == "coord")
 
 _rtree = ast.parse(_rect8)
 # addFillet's radius is a RAW FLOAT IN INTERNAL CENTIMETRES, like createByReal.
@@ -4913,7 +4915,14 @@ def _run_rect(landed=None, landed_xy=None, **over):
             return _Stub()
 
     root.constructionPlanes = Planes()
-    env = {"root": root, "adsk": _Stub(), "poly": _poly,
+    # A RAISED BLOCK STARTS ITS EXTRUDE at base_z_mm (`_lift`); the sketch is
+    # on XY either way. So the landing height comes from the offset START the
+    # template actually set — the same "read what it did, not what it was
+    # asked" rule as the plane used to be read by.
+    adsk = _Stub()
+    adsk.fusion.OffsetStartDefinition.create = (
+        lambda value: offset.__setitem__("z", value) or _Stub())
+    env = {"root": root, "adsk": adsk, "poly": _poly,
            "profile_of": lambda *a: _Stub(), "val_mm": lambda v: v,
            "mm": lambda v: v / 10.0,
            "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
@@ -4934,8 +4943,13 @@ check("a block with no base stated still sits on the origin plane",
       _err is None and _pl and _pl[0] is not None
       and "constructionPlanes" not in repr(type(_pl[0])), f"{_err}")
 _pl, _l, _err = _run_rect(base_z_mm=10)
-check("a stacked block builds on an offset plane instead",
-      _err is None, f"{_err}")
+check("a stacked block STARTS its extrude at its base, sketched on XY",
+      _err is None and len(_pl) == 1
+      and "constructionPlanes" not in repr(type(_pl[0])), f"{_err} {_pl}")
+check("  ...and makes no construction plane: one feature fewer per raised body",
+      "constructionPlanes.add" not in fusion_actions.render(
+          fusion_actions.get("extrude_rectangle"),
+          {**SAMPLE["extrude_rectangle"], "base_z_mm": 10}))
 check("  ...and reports the z range it occupies",
       any("10.0..20.0" in ln for ln in _l), f"{_l}")
 _pl, _l, _err = _run_rect(base_z_mm=10, landed=(0.0, 10.0))
@@ -8843,7 +8857,10 @@ check("  ...each with a scope tag",
 # 20260911_152344's verdicts turned on one of them.
 for _id, _want in (("joint", "part"), ("joint_limit", "joint"),
                    ("make_component", "door"), ("unfile_component", "door"),
-                   ("fillet_edges", "root"), ("extrude_rectangle", "new")):
+                   ("fillet_edges", "root"),
+                   # `root`, like [rod], since it can join onto or cut out of
+                   # a body in the root (2026-10-09): it must run before filing.
+                   ("extrude_rectangle", "root")):
     check(f"[{_id}] is scoped ({_want})",
           fusion_actions.action_scope(fusion_actions.get(_id)) == _want,
           fusion_actions.action_scope(fusion_actions.get(_id)))
@@ -8898,7 +8915,10 @@ check("  ...and every action with a note has it",
 # 31,500 on 2026-10-08 for the sixth, enclosure: a box with a lid was 21 of
 # the 49 ledgered runs, and a reviewer that cannot see the action will keep
 # prescribing the lid, the lip and the screw bosses piecemeal.
-check("  ...and it stays within the gate's budget", len(_RV) < 31_500,
+# 32,000 on 2026-10-09 for `operation` on [extrude_rectangle] and
+# [extrude_polygon]: the gate has to know a block can cut or join in one step,
+# or it keeps prescribing a tool body and a [combine].
+check("  ...and it stays within the gate's budget", len(_RV) < 32_000,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")

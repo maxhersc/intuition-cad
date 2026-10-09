@@ -746,6 +746,46 @@ check("a pocket hanging off the face is refused as cutting air",
           "ops.face_pocket(body_name='Blk', face='top', center_x_mm=34, "
           "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=20, "
           "depth_mm=3)"))
+# A BLOCK CUT OR JOINED IN ONE STEP. A cavity used to be a second block and a
+# [combine]: four features and a tool body left lying about when the combine
+# failed, which is how 20261008_181909's box reached 52 timeline features.
+fresh()
+ok("ops.extrude_rectangle(body_name='Box', length_mm=60, width_mm=40, "
+   "height_mm=20)")
+reply = ok("ops.extrude_rectangle(body_name='Box', length_mm=56, width_mm=36, "
+           "height_mm=20, base_z_mm=2, operation='cut')")
+box = body(reply["state"], "Box")
+check("operation='cut' takes the block out of the body named, in one step",
+      box["volume_cm3"] == 11.712 and len(reply["state"]["bodies"]) == 1, box)
+check("  ...and it is ONE operation on the log, a cut",
+      [e["entity_type"] for e in reply["state"]["timeline"]]
+      == ["ExtrudeFeature", "CutFeature"], reply["state"]["timeline"])
+reply = ok("ops.extrude_rectangle(body_name='Box', length_mm=2, width_mm=36, "
+           "height_mm=10, center_x_mm=26, base_z_mm=1, operation='join')")
+# 2 x 36 x 10 is 0.72 cm3, less the 1 mm of floor it stands in (0.072).
+check("operation='join' adds a block onto it",
+      abs(body(reply["state"], "Box")["volume_cm3"] - 12.36) < 1e-3,
+      body(reply["state"], "Box"))
+miss = refused("ops.extrude_rectangle(body_name='Box', length_mm=5, "
+               "width_mm=5, height_mm=5, center_x_mm=80, operation='cut')")
+check("a cut that misses the body is refused, saying where the body is",
+      "the cut removed nothing" in miss and "spans x -30.0..30.0" in miss, miss)
+touch = refused("ops.extrude_rectangle(body_name='Box', length_mm=5, "
+                "width_mm=5, height_mm=5, center_x_mm=32.5, operation='join')")
+check("a join that only touches is refused",
+      "only touches" in touch, touch)
+reply = ok("ops.extrude_polygon(body_name='Box', sides=6, across_mm=6, "
+           "height_mm=8, center_x_mm=-20, center_y_mm=10, base_z_mm=1, "
+           "operation='join')")
+check("a hex boss joins onto the floor it stands in, as one operation",
+      len(reply["state"]["bodies"]) == 1
+      and reply["state"]["timeline"][-1]["entity_type"] == "JoinFeature",
+      reply["state"]["timeline"][-1])
+check("a join or cut onto a body that does not exist is refused",
+      "no body named 'Nope'" in refused(
+          "ops.extrude_rectangle(body_name='Nope', length_mm=5, width_mm=5, "
+          "height_mm=5, operation='cut')"))
+
 # A POCKET THAT REMOVES NOTHING SAYS WHY, AND WHERE. 20261008_181909 put four
 # M3 holes at (41.75, 25.65) on a box whose top was a 1.7 mm rim, was told
 # only "not on the top face, or off the edge of it", and spent eight attempts

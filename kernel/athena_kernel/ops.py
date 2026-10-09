@@ -128,8 +128,17 @@ def revolve_profile(body_name, rim_dia_mm, foot_dia_mm, height_mm,
 
 def extrude_rectangle(body_name, length_mm, width_mm, height_mm,
                       corner_r_mm=0.0, base_z_mm=0.0, center_x_mm=0.0,
-                      center_y_mm=0.0):
-    """A rectangular block, optionally with its four vertical corners rounded."""
+                      center_y_mm=0.0, operation="new"):
+    """A rectangular block, optionally with its four vertical corners rounded.
+
+    `join` and `cut` add it to, or take it out of, the existing body named
+    *body_name* in one operation — not a tool body and a combine.
+    """
+    target = model.find_body(body_name) if operation != "new" else None
+    if operation != "new" and target is None:
+        raise KernelError(
+            f"no body named {body_name!r} to {operation} this block into. "
+            f"The design holds {model.body_names()}")
     hx, hy = length_mm / 2.0, width_mm / 2.0
     cx, cy, r = float(center_x_mm), float(center_y_mm), float(corner_r_mm)
     if r < 0:
@@ -166,12 +175,57 @@ def extrude_rectangle(body_name, length_mm, width_mm, height_mm,
             f"{body_name} was asked for x {cx - hx:.1f}..{cx + hx:.1f}, "
             f"y {cy - hy:.1f}..{cy + hy:.1f} mm and landed x {b.XMin:.1f}.."
             f"{b.XMax:.1f}, y {b.YMin:.1f}..{b.YMax:.1f} mm")
+    if target is not None:
+        _block_into(target, body_name, solid, operation, b)
+        return
     model.add_body(body_name, solid)
     model.log("ExtrudeFeature", body=body_name)
     print(f"{body_name} volume {solid.Volume:.1f} mm3, "
           f"{b.XLength:.1f} x {b.YLength:.1f} mm footprint, "
           f"corner R{corner_r_mm}, x {b.XMin:.1f}..{b.XMax:.1f}, "
           f"y {b.YMin:.1f}..{b.YMax:.1f}, z {b.ZMin:.1f}..{b.ZMax:.1f} mm")
+
+
+def _block_into(target, body_name, block, operation, b):
+    """Join *block* onto, or cut it out of, *target*: the checks `rod` makes.
+
+    The same sentences as the Fusion templates' `_into`, so a builder reads
+    one refusal whichever CAD it is building in."""
+    shape = model.shape_of(target)
+    before = shape.Volume
+    result = helpers.one_solid(shape.fuse(block) if operation == "join"
+                               else shape.cut(block))
+    _need_solid(result, f"the block {operation}")
+    moved, full = result.Volume - before, block.Volume
+    tb = model.bbox(shape)
+    span = (f"{body_name} spans x {tb.XMin:.1f}..{tb.XMax:.1f}, y "
+            f"{tb.YMin:.1f}..{tb.YMax:.1f}, z {tb.ZMin:.1f}..{tb.ZMax:.1f} mm")
+    print(f"{operation} on {body_name}: volume {before:.1f} -> "
+          f"{result.Volume:.1f} mm3 (the shape alone is {full:.1f}), x "
+          f"{b.XMin:.1f}..{b.XMax:.1f}, y {b.YMin:.1f}..{b.YMax:.1f}, z "
+          f"{b.ZMin:.1f}..{b.ZMax:.1f} mm")
+    if len(result.Solids) != 1:
+        raise KernelError(
+            f"the {operation} left {body_name!r} in "
+            f"{len(result.Solids)} pieces. A join that does not overlap the "
+            f"body leaves the shape loose; a cut right across it severs it. "
+            f"{span}")
+    if operation == "cut" and not 1e-6 < -moved <= full * 1.001:
+        raise KernelError(
+            f"the cut removed nothing: the shape does not overlap "
+            f"{body_name!r}. {span}")
+    if operation == "join" and not 1e-6 < moved:
+        raise KernelError(
+            f"the join added nothing: the shape lies wholly inside "
+            f"{body_name!r} already. {span}")
+    if operation == "join" and moved >= 0.999 * full:
+        raise KernelError(
+            f"the join added the whole shape ({moved:.1f} mm3): it only "
+            f"touches {body_name!r}, so the two share no material. Run it "
+            f"INTO the body. {span}")
+    model.set_shape(target, result)
+    model.log("JoinFeature" if operation == "join" else "CutFeature",
+              base="Extrude", body=body_name)
 
 
 # ── hollowing ───────────────────────────────────────────────────────────────
@@ -1139,9 +1193,16 @@ def extrude_outline(body_name, outline_mm, height_mm, corner_r_mm=0.0,
 
 def extrude_polygon(body_name, sides, across_mm, height_mm,
                     measured_across="flats", rotate_deg=0.0,
-                    center_x_mm=0.0, center_y_mm=0.0, base_z_mm=0.0):
+                    center_x_mm=0.0, center_y_mm=0.0, base_z_mm=0.0,
+                    operation="new"):
     """A regular polygon prism, centred at (center_x_mm, center_y_mm) and
-    standing from base_z_mm."""
+    standing from base_z_mm — a new body, or joined onto / cut out of the
+    existing body named *body_name*."""
+    target = model.find_body(body_name) if operation != "new" else None
+    if operation != "new" and target is None:
+        raise KernelError(
+            f"no body named {body_name!r} to {operation} this prism into. "
+            f"The design holds {model.body_names()}")
     n = int(sides)
     if n < 3 or n > 24:
         raise KernelError(
@@ -1176,6 +1237,9 @@ def extrude_polygon(body_name, sides, across_mm, height_mm,
             f"{2 * radius:.2f} mm across corners by {height_mm} mm tall is "
             f"{want:.1f} mm3")
     _stand_check(body_name, solid, z, z + height_mm)
+    if target is not None:
+        _block_into(target, body_name, solid, operation, model.bbox(solid))
+        return
     model.add_body(body_name, solid)
     model.log("ExtrudeFeature", body=body_name)
 

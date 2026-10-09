@@ -917,6 +917,60 @@ def _genus_of(_b):
         return None
 """
 
+#: Two helpers the extrude body-makers share. Doubled braces: this is spliced
+#: into a template before `.format`.
+#:
+#: `_lift` STARTS an extrude at a height instead of sketching on an offset
+#: construction plane — one feature fewer for every raised body, probed live on
+#: 2026-10-09 (a sketch on XY extruded from 20 mm lands z 20..25, and a cut
+#: started that way removes exactly its volume).
+#:
+#: `_into` adds a JOIN or CUT extrude scoped to one existing body and checks it
+#: did what it says, which is what `rod` checks: the body count unchanged, a
+#: cut removed something, a join added something and did not merely touch.
+EXTRUDE_FN = """\
+def _lift(_inp, _z):
+    if _z:
+        _inp.startExtent = adsk.fusion.OffsetStartDefinition.create(val_mm(_z))
+
+
+def _into(_ext, _inp, _target, _name, _op, _full, _where):
+    _inp.participantBodies = [_target]
+    _count = root.bRepBodies.count
+    _before = _target.physicalProperties.volume * 1000
+    _ext.add(_inp)
+    _moved = _target.physicalProperties.volume * 1000 - _before
+    _tb = _target.boundingBox
+    _span = (f"{{_name}} spans x {{_tb.minPoint.x * 10:.1f}}.."
+             f"{{_tb.maxPoint.x * 10:.1f}}, y {{_tb.minPoint.y * 10:.1f}}.."
+             f"{{_tb.maxPoint.y * 10:.1f}}, z {{_tb.minPoint.z * 10:.1f}}.."
+             f"{{_tb.maxPoint.z * 10:.1f}} mm")
+    print(f"{{_op}} on {{_name}}: volume {{_before:.1f}} -> "
+          f"{{_before + _moved:.1f}} mm3 (the shape alone is {{_full:.1f}}), "
+          f"{{_where}}")
+    if root.bRepBodies.count != _count:
+        raise ValueError(
+            f"the body count went {{_count}} -> {{root.bRepBodies.count}}: a "
+            f"{{_op}} must leave it unchanged. A join that does not overlap "
+            f"{{_name}} leaves the shape loose; a cut right across it severs "
+            f"it. {{_span}}")
+    if _op == "cut" and not 1e-6 < -_moved <= _full * 1.001:
+        raise ValueError(
+            f"the cut removed nothing: the shape does not overlap {{_name}}. "
+            f"{{_span}}")
+    if _op == "join" and not 1e-6 < _moved:
+        raise ValueError(
+            f"the join added nothing: the shape lies wholly inside {{_name}} "
+            f"already. {{_span}}")
+    if _op == "join" and _moved >= 0.999 * _full:
+        raise ValueError(
+            f"the join added the whole shape ({{_moved:.1f}} mm3): it only "
+            f"touches {{_name}}, so the two share no material. Run it INTO the "
+            f"body. {{_span}}")
+    return _target
+"""
+
+
 #: The add-in's own arc arithmetic, inlined because a template is standalone
 #: and has nowhere to import from — the bargain `GENUS_FN` already makes. A
 #: template that computed an arc differently from the helper DRAWING that arc
@@ -2116,7 +2170,12 @@ if (delta > 0) != (bulge > 0):
                      "center_x_mm/center_y_mm to place it, which is how a lid "
                      "sits flush at the hinge edge and inset by a clearance on "
                      "the other three. Nothing here moves a body after it is "
-                     "made, so place it in the step that makes it.",
+                     "made, so place it in the step that makes it. "
+                     "operation `cut` takes the block OUT of the existing "
+                     "body named body_name in the same step (a cavity, a "
+                     "port opening, a slot through a wall) and `join` adds "
+                     "it on (a flange, a boss, a rib) — never a separate "
+                     "tool body and a [combine].",
         expect="one new solid body of exactly those outside dimensions, with "
                "rounded vertical corners when corner_r_mm is given",
         tags=("body",),
@@ -2159,11 +2218,30 @@ if (delta > 0) != (bulge > 0):
                  required=False, default=0.0),
             Slot("center_y_mm", "coord",
                  "Y the block's CENTRE sits at", required=False, default=0.0),
+            # ONE FEATURE, NOT A TOOL AND A COMBINE. Every cut this catalog
+            # could make with a block was a second body and a [combine]: a
+            # construction plane, a sketch, an extrude and a combine, and a
+            # combine that fails ("the cut removed nothing") with the tool
+            # left lying in the design. 31 of the logged combines were that
+            # pair. `rod` already took an operation; this is the same three.
+            Slot("operation", "enum",
+                 "new body named body_name; or `join` onto / `cut` out of the "
+                 "EXISTING body named body_name, as one feature",
+                 required=False, default="new",
+                 choices=("new", "join", "cut")),
         ),
         template='''\
+import math
+''' + EXTRUDE_FN + '''\
 hx, hy = {length_mm} / 2.0, {width_mm} / 2.0
 cx, cy = {center_x_mm}, {center_y_mm}
 r = {corner_r_mm}
+op = {operation}
+target = root.bRepBodies.itemByName({body_name}) if op != "new" else None
+if op != "new" and target is None:
+    raise ValueError(
+        f"no body named {body_name} to {{op}} this block into. The root holds "
+        f"{{[b.name for b in root.bRepBodies]}}")
 # VALIDATE BEFORE TOUCHING FUSION. A radius that cannot fit should not leave a
 # stray sketch behind for the next step to trip over, and checking first means
 # the objection arrives without a bridge round-trip.
@@ -2176,17 +2254,13 @@ if r >= min(hx, hy) and r > 0:
         f"the shorter side ({{min(hx, hy):.1f}} mm), and EDGE_TREATMENT "
         f"asks for {{0.05 * min({length_mm}, {width_mm}):.1f}}-"
         f"{{0.12 * min({length_mm}, {width_mm}):.1f}} mm here")
-# AT z=0 THIS IS THE PLANE ITSELF, byte for byte what this template has always
-# used. The offset branch is only reached when a caller actually asks for one,
-# so every existing call keeps the exact path that has been executed against
-# real Fusion rather than being rerouted through a construction plane for the
-# benefit of a slot it does not use.
-if {base_z_mm}:
-    _pin = root.constructionPlanes.createInput()
-    _pin.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
-    sk = root.sketches.add(root.constructionPlanes.add(_pin))
-else:
-    sk = root.sketches.add(root.xYConstructionPlane)
+# THE SKETCH IS ALWAYS ON XY, and a raised block STARTS its extrude at
+# base_z_mm (`_lift`, below). It used to sketch on an offset construction
+# plane, which is a third feature on the timeline for every block that does
+# not stand on z=0 — 13 of 52 in 20261008_181909. An offset start was probed
+# live on 2026-10-09: a sketch on XY extruded from 20 mm lands z 20..25, and a
+# cut started the same way removes exactly its volume.
+sk = root.sketches.add(root.xYConstructionPlane)
 poly(sk, [(cx - hx, cy - hy), (cx + hx, cy - hy),
           (cx + hx, cy + hy), (cx - hx, cy + hy)])
 if r > 0:
@@ -2223,52 +2297,67 @@ if r > 0:
             f"the corners are not all rounded. Reduce corner_r_mm (currently "
             f"{corner_r_mm}) or leave it at 0 and finish the edges in 3D")
 prof = profile_of(sk)
-inp = root.features.extrudeFeatures.createInput(
-    prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp = root.features.extrudeFeatures.createInput(prof, {{
+    "new": adsk.fusion.FeatureOperations.NewBodyFeatureOperation,
+    "join": adsk.fusion.FeatureOperations.JoinFeatureOperation,
+    "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
+}}[op])
 inp.setDistanceExtent(False, val_mm({height_mm}))
-feat = root.features.extrudeFeatures.add(inp)
-body = feat.bodies.item(0)
-body.name = {body_name}
-bb = body.boundingBox
-_z_lo, _z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
-_x_lo, _x_hi = bb.minPoint.x * 10.0, bb.maxPoint.x * 10.0
-_y_lo, _y_hi = bb.minPoint.y * 10.0, bb.maxPoint.y * 10.0
-print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
-      f"{{(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}} x "
-      f"{{(bb.maxPoint.y - bb.minPoint.y) * 10:.1f}} mm footprint, "
-      f"corner R{corner_r_mm}, x {{_x_lo:.1f}}..{{_x_hi:.1f}}, "
-      f"y {{_y_lo:.1f}}..{{_y_hi:.1f}}, z {{_z_lo:.1f}}..{{_z_hi:.1f}} mm")
-# CHECKED, not merely printed — `revolve_profile`'s own lesson, which cost a
-# water bottle built inside out. A block that landed somewhere other than
-# where it was asked to stand builds cleanly and reports success, and on a
-# single part nothing downstream can see it; the moment a second part stacks
-# on this one it is the difference between an assembly and two solids
-# occupying each other.
-#
-# ALL THREE AXES, and the two new ones are not symmetry with the first. A
-# rounded corner is TANGENT to both sides, so it stays inside the corner and
-# moves no extent: the box of this block is exactly its footprint about its
-# centre, whatever corner_r_mm is, which makes this an identity rather than a
-# tolerance. And it is the only thing that can see the sketch plane's own
-# orientation. A CENTRED rectangle is symmetric about both axes, so a plane
-# whose sketch-x ran the other way, or whose axes were swapped, drew the
-# identical loop and nothing could tell — which is how `sweep_handle` and
-# `revolve_profile` each shipped a sign defect on a plane that had "worked"
-# for a symmetric case. The moment a centre is off-origin the mistake has
-# somewhere to show, and this is where it shows.
-if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
-    raise ValueError(
-        f"{body_name} was asked to stand z {base_z_mm}.."
-        f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
-        f"{{_z_hi:.1f}} mm")
-if abs(_x_lo - (cx - hx)) > 0.05 or abs(_x_hi - (cx + hx)) > 0.05 \
-        or abs(_y_lo - (cy - hy)) > 0.05 or abs(_y_hi - (cy + hy)) > 0.05:
-    raise ValueError(
-        f"{body_name} was asked for x {{cx - hx:.1f}}..{{cx + hx:.1f}}, "
-        f"y {{cy - hy:.1f}}..{{cy + hy:.1f}} mm and landed x {{_x_lo:.1f}}.."
-        f"{{_x_hi:.1f}}, y {{_y_lo:.1f}}..{{_y_hi:.1f}} mm — the footprint is "
-        f"the right size and in the wrong place, so the sketch plane's axes "
-        f"are not the world's")
+_lift(inp, {base_z_mm})
+if target is not None:
+    # SCOPED TO THE BODY NAMED: an unscoped cut takes every body it passes
+    # through, and an unscoped join fuses whatever it touches.
+    body = _into(
+        root.features.extrudeFeatures, inp, target, {body_name}, op,
+        ({length_mm} * {width_mm} - (4.0 - math.pi) * r * r) * {height_mm},
+        f"block x {{cx - hx:.1f}}..{{cx + hx:.1f}}, y {{cy - hy:.1f}}.."
+        f"{{cy + hy:.1f}}, z {base_z_mm}..{{{base_z_mm} + {height_mm}:.1f}} mm")
+else:
+    # A NEW BODY is checked where it stands; a join or a cut is checked by
+    # `_into` against the body it changed.
+    feat = root.features.extrudeFeatures.add(inp)
+    body = feat.bodies.item(0)
+    body.name = {body_name}
+    bb = body.boundingBox
+    _z_lo, _z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
+    _x_lo, _x_hi = bb.minPoint.x * 10.0, bb.maxPoint.x * 10.0
+    _y_lo, _y_hi = bb.minPoint.y * 10.0, bb.maxPoint.y * 10.0
+    print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
+          f"{{(bb.maxPoint.x - bb.minPoint.x) * 10:.1f}} x "
+          f"{{(bb.maxPoint.y - bb.minPoint.y) * 10:.1f}} mm footprint, "
+          f"corner R{corner_r_mm}, x {{_x_lo:.1f}}..{{_x_hi:.1f}}, "
+          f"y {{_y_lo:.1f}}..{{_y_hi:.1f}}, z {{_z_lo:.1f}}..{{_z_hi:.1f}} mm")
+    # CHECKED, not merely printed — `revolve_profile`'s own lesson, which cost a
+    # water bottle built inside out. A block that landed somewhere other than
+    # where it was asked to stand builds cleanly and reports success, and on a
+    # single part nothing downstream can see it; the moment a second part stacks
+    # on this one it is the difference between an assembly and two solids
+    # occupying each other.
+    #
+    # ALL THREE AXES, and the two new ones are not symmetry with the first. A
+    # rounded corner is TANGENT to both sides, so it stays inside the corner and
+    # moves no extent: the box of this block is exactly its footprint about its
+    # centre, whatever corner_r_mm is, which makes this an identity rather than a
+    # tolerance. And it is the only thing that can see the sketch plane's own
+    # orientation. A CENTRED rectangle is symmetric about both axes, so a plane
+    # whose sketch-x ran the other way, or whose axes were swapped, drew the
+    # identical loop and nothing could tell — which is how `sweep_handle` and
+    # `revolve_profile` each shipped a sign defect on a plane that had "worked"
+    # for a symmetric case. The moment a centre is off-origin the mistake has
+    # somewhere to show, and this is where it shows.
+    if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
+        raise ValueError(
+            f"{body_name} was asked to stand z {base_z_mm}.."
+            f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
+            f"{{_z_hi:.1f}} mm")
+    if abs(_x_lo - (cx - hx)) > 0.05 or abs(_x_hi - (cx + hx)) > 0.05 \
+            or abs(_y_lo - (cy - hy)) > 0.05 or abs(_y_hi - (cy + hy)) > 0.05:
+        raise ValueError(
+            f"{body_name} was asked for x {{cx - hx:.1f}}..{{cx + hx:.1f}}, "
+            f"y {{cy - hy:.1f}}..{{cy + hy:.1f}} mm and landed x {{_x_lo:.1f}}.."
+            f"{{_x_hi:.1f}}, y {{_y_lo:.1f}}..{{_y_hi:.1f}} mm — the footprint is "
+            f"the right size and in the wrong place, so the sketch plane's axes "
+            f"are not the world's")
 ''',
     ),
     Action(
@@ -2282,7 +2371,10 @@ if abs(_x_lo - (cx - hx)) > 0.05 or abs(_x_hi - (cx + hx)) > 0.05 \
                      "wider corner-to-corner than flat-to-flat, and reading "
                      "one as the other builds a part that is silently the "
                      "wrong size. Round the vertical corners afterwards with "
-                     "`fillet_edges`.",
+                     "`fillet_edges`. operation `join` stands it on an "
+                     "existing body in one step — a boss on an enclosure "
+                     "floor, sunk into the floor it stands on — and `cut` "
+                     "takes it out of one (a hex recess for a nut).",
         expect="one new solid body whose volume equals the polygon's own area "
                "times the height, standing base_z_mm..base_z_mm+height_mm "
                "(z=0.. when base_z_mm is left out)",
@@ -2318,8 +2410,15 @@ if abs(_x_lo - (cx - hx)) > 0.05 or abs(_x_hi - (cx + hx)) > 0.05 \
             Slot("base_z_mm", "coord",
                  "height the BOTTOM of the body sits at", required=False,
                  default=0.0),
+            Slot("operation", "enum",
+                 "new body named body_name; or `join` onto / `cut` out of the "
+                 "EXISTING body named body_name, as one feature — a boss "
+                 "standing on a floor, a hex recess for a nut",
+                 required=False, default="new",
+                 choices=("new", "join", "cut")),
         ),
         template='''\
+''' + EXTRUDE_FN + '''\
 import math
 n = int({sides})
 if n < 3 or n > 24:
@@ -2346,56 +2445,71 @@ start = math.radians({rotate_deg})
 cx, cy = {center_x_mm}, {center_y_mm}
 pts = [(cx + R * math.cos(start + 2.0 * math.pi * k / n),
         cy + R * math.sin(start + 2.0 * math.pi * k / n)) for k in range(n)]
-if {base_z_mm}:
-    _pin = root.constructionPlanes.createInput()
-    _pin.setByOffset(root.xYConstructionPlane, val_mm({base_z_mm}))
-    sk = root.sketches.add(root.constructionPlanes.add(_pin))
-else:
-    sk = root.sketches.add(root.xYConstructionPlane)
+# On XY, started at base_z_mm — see extrude_rectangle: no construction plane.
+sk = root.sketches.add(root.xYConstructionPlane)
+op = {operation}
+target = root.bRepBodies.itemByName({body_name}) if op != "new" else None
+if op != "new" and target is None:
+    raise ValueError(
+        f"no body named {body_name} to {{op}} this prism into. The root holds "
+        f"{{[b.name for b in root.bRepBodies]}}")
 # poly() chains AND closes: an open loop leaves profiles.count at 0 and the
 # extrude dies on "Bad index parameter", naming neither the sketch nor the gap.
 poly(sk, pts)
 prof = profile_of(sk)
 ext = root.features.extrudeFeatures
-inp = ext.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp = ext.createInput(prof, {{
+    "new": adsk.fusion.FeatureOperations.NewBodyFeatureOperation,
+    "join": adsk.fusion.FeatureOperations.JoinFeatureOperation,
+    "cut": adsk.fusion.FeatureOperations.CutFeatureOperation,
+}}[op])
 inp.setDistanceExtent(False, val_mm({height_mm}))
-feat = ext.add(inp)
-body = feat.bodies.item(0)
-body.name = {body_name}
-built = body.physicalProperties.volume * 1000
-# A PRISM'S VOLUME IS EXACT, so this is an equality rather than a bound. The
-# failure it catches is the one this catalog keeps meeting: a body that builds
-# cleanly, reports success and is the wrong size. A polygon drawn from the
-# across-flats figure as though it were the circumdiameter comes out 15% small
-# on a hexagon, and no downstream check measures a facet count.
-area = (n / 2.0) * R * R * math.sin(2.0 * math.pi / n)
-expected = area * {height_mm}
-across_flats = 2.0 * R * math.cos(math.pi / n)
-print(f"{{body.name}}: {{n}} sides, {{2 * R:.2f}} mm across corners / "
-      f"{{across_flats:.2f}} mm across flats, volume {{built:.1f}} mm3 "
-      f"(expected {{expected:.1f}})")
-if abs(built - expected) > 0.005 * expected:
-    raise ValueError(
-        f"{body_name} came out {{built:.1f}} mm3 where a {{n}}-gon "
-        f"{{2 * R:.2f}} mm across corners by {height_mm} mm tall is "
-        f"{{expected:.1f}} mm3. The profile is not the polygon that was asked "
-        f"for — check sides and measured_across")
-_bb = body.boundingBox
-_z_lo, _z_hi = _bb.minPoint.z * 10.0, _bb.maxPoint.z * 10.0
-_mid_x = (_bb.minPoint.x + _bb.maxPoint.x) * 5.0
-_mid_y = (_bb.minPoint.y + _bb.maxPoint.y) * 5.0
-if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
-    raise ValueError(
-        f"{body_name} was asked to stand z {base_z_mm}.."
-        f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
-        f"{{_z_hi:.1f}} mm")
-# A polygon's bounding box is symmetric only for an even count of sides on the
-# axes, so this compares the CENTRE of the box with a tolerance of one
-# circumradius rather than demanding equality.
-if abs(_mid_x - cx) > R or abs(_mid_y - cy) > R:
-    raise ValueError(
-        f"{body_name} was asked to be centred at ({{cx}}, {{cy}}) mm and its box "
-        f"is centred at ({{_mid_x:.1f}}, {{_mid_y:.1f}}) mm")
+_lift(inp, {base_z_mm})
+if target is not None:
+    # One feature onto (or out of) the body named — a boss on a floor, a
+    # hex recess for a nut — checked by `_into` against the body it changed.
+    _into(ext, inp, target, {body_name}, op,
+          (n / 2.0) * R * R * math.sin(2.0 * math.pi / n) * {height_mm},
+          f"prism x {{cx - R:.1f}}..{{cx + R:.1f}}, y {{cy - R:.1f}}.."
+          f"{{cy + R:.1f}}, z {base_z_mm}..{{{base_z_mm} + {height_mm}:.1f}} mm")
+else:
+    feat = ext.add(inp)
+    body = feat.bodies.item(0)
+    body.name = {body_name}
+    built = body.physicalProperties.volume * 1000
+    # A PRISM'S VOLUME IS EXACT, so this is an equality rather than a bound. The
+    # failure it catches is the one this catalog keeps meeting: a body that builds
+    # cleanly, reports success and is the wrong size. A polygon drawn from the
+    # across-flats figure as though it were the circumdiameter comes out 15% small
+    # on a hexagon, and no downstream check measures a facet count.
+    area = (n / 2.0) * R * R * math.sin(2.0 * math.pi / n)
+    expected = area * {height_mm}
+    across_flats = 2.0 * R * math.cos(math.pi / n)
+    print(f"{{body.name}}: {{n}} sides, {{2 * R:.2f}} mm across corners / "
+          f"{{across_flats:.2f}} mm across flats, volume {{built:.1f}} mm3 "
+          f"(expected {{expected:.1f}})")
+    if abs(built - expected) > 0.005 * expected:
+        raise ValueError(
+            f"{body_name} came out {{built:.1f}} mm3 where a {{n}}-gon "
+            f"{{2 * R:.2f}} mm across corners by {height_mm} mm tall is "
+            f"{{expected:.1f}} mm3. The profile is not the polygon that was asked "
+            f"for — check sides and measured_across")
+    _bb = body.boundingBox
+    _z_lo, _z_hi = _bb.minPoint.z * 10.0, _bb.maxPoint.z * 10.0
+    _mid_x = (_bb.minPoint.x + _bb.maxPoint.x) * 5.0
+    _mid_y = (_bb.minPoint.y + _bb.maxPoint.y) * 5.0
+    if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) > 0.05:
+        raise ValueError(
+            f"{body_name} was asked to stand z {base_z_mm}.."
+            f"{{{base_z_mm} + {height_mm}:.1f}} mm and landed z {{_z_lo:.1f}}.."
+            f"{{_z_hi:.1f}} mm")
+    # A polygon's bounding box is symmetric only for an even count of sides on the
+    # axes, so this compares the CENTRE of the box with a tolerance of one
+    # circumradius rather than demanding equality.
+    if abs(_mid_x - cx) > R or abs(_mid_y - cy) > R:
+        raise ValueError(
+            f"{body_name} was asked to be centred at ({{cx}}, {{cy}}) mm and its box "
+            f"is centred at ({{_mid_x:.1f}}, {{_mid_y:.1f}}) mm")
 ''',
     ),
     Action(
@@ -3125,10 +3239,10 @@ if after >= before:
                      "A POCKET IS BLIND: it stops inside the part, and a depth "
                      "as deep as the body is tall is refused. An opening "
                      "THROUGH a part — a frame, a window, a rim left round an "
-                     "open middle — is not a pocket: build the opening as its "
-                     "own [extrude_rectangle] body standing clean through the "
-                     "part and remove it with [combine] cut. A round one is "
-                     "[hole].",
+                     "open middle — is not a pocket: it is an "
+                     "[extrude_rectangle] standing clean through the part "
+                     "with operation `cut`, one step and one feature. A round "
+                     "one is [hole].",
         expect="the volume drops; the body is still ONE body",
         tags=("cut",),
         slots=(
@@ -3171,9 +3285,9 @@ if {depth_mm} >= _span_z - 0.01:
         f"rectangular hole rather than a recess. A pocket is blind by "
         f"definition, and resending this cannot succeed. If the opening "
         f"really does go through — a frame, a window, a rim round an open "
-        f"middle — build the opening as its own `extrude_rectangle` body "
-        f"standing clean through {body_name} and remove it with `combine` "
-        f"operation cut; a round one is `hole`. Otherwise reduce depth_mm")
+        f"middle — it is an `extrude_rectangle` standing clean through "
+        f"{body_name} with operation `cut`; a round one is `hole`. Otherwise "
+        f"reduce depth_mm")
 # A pocket is measured DOWN from the top, and an extrude on a standard plane
 # runs UP. Rather than extruding a negative distance, sketch on a plane offset
 # to (top - depth) and cut upward through the top: the direction is then never
@@ -3225,8 +3339,8 @@ if (isinstance(genus_before, int) and isinstance(genus_after, int)
         f"{body_name} ({{genus_before}} -> {{genus_after}}) — it broke out of "
         f"the far side instead of stopping inside. A pocket is blind, and "
         f"resending this cannot succeed: reduce depth_mm, or — if the opening "
-        f"is meant to go through — build it as its own `extrude_rectangle` "
-        f"body and remove it with `combine` operation cut (`hole` if round)")
+        f"is meant to go through — it is an `extrude_rectangle` with "
+        f"operation `cut` (`hole` if round)")
 if removed < 0.6 * expected:
     raise ValueError(
         f"the pocket removed only {{removed:.1f}} mm3 of the "
@@ -4306,8 +4420,9 @@ if result_name is not None and result_name != {target_body}:
                      "'delete everything' slot: looping over a collection "
                      "while emptying it is what hung a run. For a teardown, "
                      "read the names off the state and list them all. A "
-                     "scratch solid that was only ever a cutter is better "
-                     "consumed by a [combine] cut than deleted afterwards. "
+                     "cutter is better never made: [extrude_rectangle], "
+                     "[extrude_polygon] and [rod] cut straight out of a body "
+                     "with operation `cut`. "
                      "This does NOT reach a body already filed into a part — "
                      "bring it back with [unfile_component] first.",
         expect="every named body is gone from the root, the root's body count "

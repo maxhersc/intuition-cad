@@ -27,6 +27,7 @@ Sections in this file:
 - Nothing in the catalog removed anything, and a hand-written teardown HUNG a run
 - A counterbore over a hole is not cutting air; a polygon can be placed — 20261008_144235
 - A box with a lid was a fifteen-step composition, and came out wrong a different way each time
+- A box with one slot took 52 timeline features — 20261008_181909
 
 
 ## The action catalog — the builder stops writing code
@@ -5056,4 +5057,45 @@ screws" shells its base without saying so, and was quiet only when a later
 the existing templates with new arguments, and `test_actions` renders the
 expansion and passes it through `check_script`. Nor has a live run planned
 with it, so whether the planner reaches for it is untested.
+
+
+## A box with one slot took 52 timeline features — 20261008_181909
+
+The Pi 5 case ended with one body and a timeline of 52 features: 38 of them
+dead, 14 orphan sketches. Five things made it, and each is now fixed where it
+happened rather than in the prompt alone:
+
+- **Every block that did not stand on z=0 was three features**: an offset
+  construction plane, a sketch, an extrude. `EXTRUDE_FN`'s `_lift` starts the
+  extrude at `base_z_mm` from a sketch on XY instead — probed live on
+  2026-10-09 (a sketch on XY extruded from 20 mm lands z 20..25; a cut started
+  that way removes exactly its volume; a negative offset works). Used by
+  `extrude_rectangle` and `extrude_polygon`.
+- **Every cut was a tool body and a [combine]** — plane, sketch, extrude and a
+  combine, and when the combine failed ("the cut removed nothing") the tool
+  stayed in the design. `extrude_rectangle` and `extrude_polygon` take
+  `operation` (`new` / `join` / `cut`, default `new`) as `rod` already did:
+  with join or cut, `body_name` is the existing body, and `_into` (Fusion) /
+  `ops._block_into` (kernel) check what `rod` checks — body count unchanged, a
+  cut removed something, a join added something and did not merely touch —
+  and name where the body is when it did not. Executed live in Fusion and on
+  the kernel to the same volumes (11,712 and 12,360 mm3). Their scope is now
+  `root`, like `rod`'s. The guidance that taught the tool-and-combine pattern
+  (cut_pocket's note and refusals, delete_bodies' note, CONSTRUCTION_STRATEGY,
+  the through-pocket finding) now names the operation.
+- **A half-built batch was cleaned up with delete_bodies and rebuilt on top**,
+  and **an early mistake was fixed the same way**. See **It stops at the first
+  action that did not do what it said, and rolls the batch back whole** above,
+  and `rewind` in `geometryAgent`'s protocol.
+- **Holes over the cavity were retried eight times.** `face_pocket`'s "removed
+  nothing" now says what is under the point and either where the opening fits
+  or that no position on that face can take it. Verified live: Fusion's
+  `measureMinimumDistance` measures a flat face as its unbounded plane (0 mm
+  from a point over the cavity), so the nearest point is found on the face's
+  edges; and a point on the far wall reads as `On`, not `Inside`.
+- **Every action rendered four views** (~7 s); only a batch's last does now.
+
+**Not verified:** no live design run has used any of this yet, so whether the
+planner writes `operation` cut where it used to write a tool and a combine is
+untested.
 
