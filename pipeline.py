@@ -556,6 +556,19 @@ class PipelineContext:
     #: able to go back into the attempt before it. Cleared when a phase's
     #: FIRST build starts, which is a fresh document.
     rewind_points: dict = field(default_factory=dict)
+    #: The build as a RECIPE: every catalog action that stuck, in order, as
+    #: {"seq", "action", "args", "timeline_before", "params_before"} — the
+    #: args as the builder WROTE them, parameter names and all, so the
+    #: parametric fast path can replay the build from any point with a
+    #: parameter changed (see `_replay_edit`). Same lifetime as
+    #: `rewind_points`, and kept on the session so it outlives the run.
+    recipe: list = field(default_factory=list)
+    #: Running count of actions recorded into `recipe` this phase. A batch
+    #: undo and a rewind forget everything recorded from a point on BY THIS
+    #: NUMBER: a [user_parameters] adds no timeline feature, so it shares its
+    #: timeline position with the action after it, and forgetting by position
+    #: dropped it with the batch it preceded.
+    build_seq: int = 0
     # The stage the run is in, and every build attempt it has made. Neither is
     # read by an agent: they exist so the run log can say how a run ENDED, for
     # the runs that do not reach the end. See `_write_outcome`.
@@ -4976,11 +4989,23 @@ def _param_names(state: dict | None) -> list[str]:
             if isinstance(p, dict) and p.get("name")]
 
 
-def _forget_rewind_points(ctx: PipelineContext, marker: int) -> None:
-    """Drop every rewind point at or past *marker*: the design was just taken
-    back there, so what those points were recorded in no longer exists."""
+def _recipe_args(action_id: str, args) -> dict:
+    """An action's slots as the recipe keeps them: spelling repaired, NAMES
+    KEPT. The recipe is replayed with parameters re-read, so a slot that said
+    `overall_height` must still say it — resolving it here to 24.6 would make
+    the replay rebuild the old size."""
+    action = fusion_actions.get(action_id)
+    args = dict(args) if isinstance(args, dict) else {}
+    return fusion_actions.normalise_args(action, args) if action else args
+
+
+def _forget_from(ctx: PipelineContext, seq: int) -> None:
+    """Forget every action recorded from *seq* on — its rewind point and its
+    recipe entry. The design was just taken back to before it, so what those
+    were recorded in no longer exists."""
     ctx.rewind_points = {step: point for step, point in ctx.rewind_points.items()
-                         if point[0] < marker}
+                         if point[2] < seq}
+    ctx.recipe = [entry for entry in ctx.recipe if entry.get("seq", 0) < seq]
 
 
 def _resolve_slot_names(action, args: dict, ctx: PipelineContext) -> dict:
@@ -5092,6 +5117,8 @@ def run_builder(
         # A first build is a fresh document: a point recorded in any earlier
         # one is an index into a design this build is not building.
         ctx.rewind_points = {}
+        ctx.recipe = []
+        ctx.build_seq = 0
     stale_reported: set[str] = set()
     # Per BUILD, not per phase: a rebuild is answering a critique it has not
     # seen before, so it may legitimately need to look something up again.
@@ -5375,15 +5402,22 @@ def run_builder(
             **(extra or {}),
         })
         log(agent_name, decision, response)
-        which = (extra or {}).get("plan_step")
-        if (status == "success" and isinstance(which, int)
-                and before_len is not None
-                and which not in ctx.rewind_points):
-            ctx.rewind_points[which] = (before_len, before_params)
+        if status == "success" and (extra or {}).get("action") \
+                and before_len is not None:
+            seq = ctx.build_seq
+            ctx.build_seq += 1
+            steps[-1]["seq"] = seq
+            ctx.recipe.append({"seq": seq, "action": extra["action"],
+                               "args": dict(extra.get("action_args") or {}),
+                               "timeline_before": before_len,
+                               "params_before": before_params})
+            which = extra.get("plan_step")
+            if isinstance(which, int) and which not in ctx.rewind_points:
+                ctx.rewind_points[which] = (before_len, before_params, seq)
         return status == "success"
 
     def _undo_batch(first: int, marker: int | None, params: list[str],
-                    design_name: str) -> None:
+                    design_name: str, seq: int) -> None:
         """Put the design back where it stood before a batch that failed.
 
         A BATCH IS ALL OR NOTHING. It used to keep whatever ran before the
@@ -5426,7 +5460,7 @@ def run_builder(
             return
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = format_state_for_prompt(ctx.state)
-        _forget_rewind_points(ctx, marker)
+        _forget_from(ctx, seq)
         for step in ran:
             step["status"] = "undone"
         failed["batch_undone"] = len(ran)
@@ -5476,7 +5510,7 @@ def run_builder(
                           "preflight": True})
             log(agent_name, decision, {"status": "failure", "error": message})
             return
-        marker, params = point
+        marker, params, seq = point
         response = revert_design_to(marker, params,
                                     str((ctx.state or {}).get("design_name") or ""))
         log(agent_name, decision, response)
@@ -5489,13 +5523,13 @@ def run_builder(
             return
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = format_state_for_prompt(ctx.state)
-        _forget_rewind_points(ctx, marker)
+        _forget_from(ctx, seq)
         removed = (current - marker) if current is not None else None
         for step in steps:
             if (step.get("tool") == "run_script"
                     and step.get("status") == "success"
-                    and isinstance(step.get("timeline_before"), int)
-                    and step["timeline_before"] >= marker):
+                    and isinstance(step.get("seq"), int)
+                    and step["seq"] >= seq):
                 step["status"] = "undone"
         stdout = (f"Rewound to just before plan step {which}: "
                   + (f"{removed} timeline feature(s) removed. " if removed is not None
@@ -5819,7 +5853,8 @@ def run_builder(
             # partway can be put back exactly there (`_undo_batch`).
             before_batch = (len(steps), llm.timeline_len(ctx.state),
                             _param_names(ctx.state),
-                            str((ctx.state or {}).get("design_name") or ""))
+                            str((ctx.state or {}).get("design_name") or ""),
+                            ctx.build_seq)
             attempted = 0
             ok = True
             for action_id, script in scripts:
@@ -5850,6 +5885,8 @@ def run_builder(
                                            "script": script}, where + thought,
                                   {"action": action_id, "batch_index": attempted,
                                    "batch_size": len(scripts),
+                                   "action_args": _recipe_args(
+                                       action_id, batch[attempted - 1][1]),
                                    **extras[attempted - 1]})
                 if not ok:
                     break
@@ -5882,6 +5919,7 @@ def run_builder(
                      and "plan_step" not in decision else decision)
             _execute(script, decision, thought,
                      {"action": action_id, "batch_index": 1, "batch_size": 1,
+                      "action_args": _recipe_args(action_id, args),
                       **_batch_plan_steps(ctx, label, [(action_id, args)],
                                           [{}], steps)[0]})
             continue
@@ -6903,6 +6941,7 @@ def _context_from_session(sess: "design_session.DesignSession",
         design_notes=list(sess.design_notes or []),
         gated=sess.gated,
         notes=sess.note_texts(),
+        recipe=list(sess.recipe or []),
     )
     if isinstance(sess.build_outcome, dict):
         known = set(BuildOutcome.__dataclass_fields__)
@@ -6941,6 +6980,10 @@ def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
     # change exactly as flagged as it found it.
     if ctx.state:
         sess.snapshot = design_session.snapshot(ctx.state)
+    # Only a run that BUILT replaces the recipe: one that only reviewed, or
+    # stopped before the builder, leaves the last build's recipe standing.
+    if ctx.recipe or ctx.clean_start:
+        sess.recipe = list(ctx.recipe)
     if ctx.clean_start:
         sess.sync, sess.sync_detail = design_session.MATCH, ""
 

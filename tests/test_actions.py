@@ -1323,8 +1323,9 @@ LOGGED: list[tuple] = []
 RENDERED: list[bool] = []
 #: Every revert `_drive`'s fake bridge was asked for: (marker, param names).
 REVERTS: list[tuple] = []
-#: The fake design as `_drive` left it.
+#: The fake design as `_drive` left it, and the context it built.
 LAST_STATE: dict = {}
+LAST_CTX = None
 
 
 def _drive(decisions, max_steps=8, fail_marker=None, params=None,
@@ -1395,6 +1396,8 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
             old_v, old_s, old_g, old_r)
     LAST_STATE.clear()
     LAST_STATE.update(state)
+    global LAST_CTX
+    LAST_CTX = ctx
     return out, scripts, prompts
 
 
@@ -1554,10 +1557,40 @@ check("rewind is a tool the geometry builder has",
       pipeline.AGENT_TOOL_SPECS["geometryAgent"].get("rewind") == {"plan_step": int})
 
 _ctx_rw = pipeline.PipelineContext(brief="x")
-_ctx_rw.rewind_points = {1: (0, []), 2: (3, []), 3: (5, ["h"])}
-pipeline._forget_rewind_points(_ctx_rw, 3)
-check("a revert forgets every point at or past where it went back to",
-      _ctx_rw.rewind_points == {1: (0, [])}, _ctx_rw.rewind_points)
+_ctx_rw.rewind_points = {1: (0, [], 0), 2: (0, ["h"], 1), 3: (5, ["h"], 2)}
+_ctx_rw.recipe = [{"seq": 0, "action": "user_parameters"},
+                  {"seq": 1, "action": "extrude_rectangle"},
+                  {"seq": 2, "action": "shell_body"}]
+pipeline._forget_from(_ctx_rw, 1)
+# BY SEQUENCE, NOT TIMELINE POSITION: [user_parameters] adds no feature, so it
+# shares position 0 with the block after it, and forgetting by position
+# dropped the parameters step along with the batch that followed it.
+check("a revert forgets every action recorded from that point on",
+      _ctx_rw.rewind_points == {1: (0, [], 0)}
+      and [e["seq"] for e in _ctx_rw.recipe] == [0], (_ctx_rw.rewind_points,
+                                                     _ctx_rw.recipe))
+
+# THE RECIPE keeps what the builder WROTE, names and all: it is replayed with
+# the parameters re-read, so a slot resolved to its number here would rebuild
+# the old size on every replay.
+_rc, _rcs, _rcp = _drive([{"tool": "run_actions", "actions": [
+    {"action": "fillet_edges", "plan_step": 1,
+     "args": {"body_name": "Cup", "radius_mm": "fillet_r"}},
+    {**_A2, "plan_step": 2}]}, _DONE],
+    params=[{"name": "fillet_r", "value_mm": 2.0}])
+check("every action that stuck is in the recipe, in order",
+      [e["action"] for e in LAST_CTX.recipe] == ["fillet_edges", "chamfer_edges"],
+      LAST_CTX.recipe)
+check("  ...with the slot as the builder wrote it, not its value",
+      LAST_CTX.recipe and LAST_CTX.recipe[0]["args"]["radius_mm"] == "fillet_r",
+      LAST_CTX.recipe[:1])
+check("  ...and where the timeline stood before it",
+      [e["timeline_before"] for e in LAST_CTX.recipe] == [1, 2],
+      [e["timeline_before"] for e in LAST_CTX.recipe])
+_rf, _rfs, _rfp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                          _DONE], fail_marker="chamferFeatures")
+check("a batch that was rolled back leaves nothing in the recipe",
+      LAST_CTX.recipe == [], LAST_CTX.recipe)
 
 _first, _f1s, _f1p = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                              _DONE], fail_marker="filletFeatures")

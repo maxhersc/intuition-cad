@@ -6,6 +6,7 @@ Sections in this file:
 - The Mac app
 - The lead agent — the user talks to one agent about the design
 - The parametric fast path — the one edit shortcut a text editor cannot have
+- The fast path replays the build, because no catalog feature followed a parameter
 - A transient gateway failure does not kill a run
 - The reference photo had no way in, and everything built on it ran empty
 - The models can run on this machine, and a provider is not a model name
@@ -249,6 +250,67 @@ with it.
 
 `AI_CAD_FAST_EDIT=0` sends everything through the full pipeline.
 
+
+## The fast path replays the build, because no catalog feature followed a parameter
+
+**The section above describes a fast path that could not fire on anything the
+catalog built.** Every action takes its sizes as numbers: a builder that writes
+`"height_mm": "overall_height"` has the name swapped for its value
+(`_resolve_slot_names`) before the template is rendered, so no Fusion feature
+ever referenced a user parameter. Setting one changed the table and nothing
+else, and `revise.moved` duly reported "no feature uses that parameter" on
+every actions-only build. On the kernel the path refused outright: it models
+directly and keeps no feature history, so there is nothing to recompute.
+
+**Two ways to make "make it 20 mm taller" move the part**, and this builds the
+second:
+
+1. *Fusion's own parametrics.* Templates pass the name through, so features
+   are driven by expressions and Fusion recomputes them. Fusion only; every
+   size in every template has to become a driving dimension (sketch geometry
+   included); and a recompute runs **none** of the outcome guards — a fillet
+   that no longer fits or a cut that now misses is a broken feature nobody
+   checked. Outline-based actions stay literal, so `wall` would move some
+   features and not others.
+2. *Replay.* The harness keeps the build as a RECIPE: every action that
+   stuck, with its slots as the builder wrote them (names, not numbers), and
+   where the timeline and the parameter table stood before it. An edit
+   rewinds to the first action that reads the parameter, sets it, and re-runs
+   every action from there with the slots re-resolved. Both CADs, no template
+   rewrites, every guard re-runs, and no model is called.
+
+What replay does not give: a parameter changed by hand in Fusion's own
+Parameters dialog after Athena hands the part over moves nothing. That needs
+option 1, and is not built.
+
+**How it fits together:**
+
+- **The recipe** is `PipelineContext.recipe`, appended by `run_builder` when
+  an action succeeds, trimmed by the same markers as `rewind_points` when a
+  batch is undone or the builder rewinds, cleared when a phase's first build
+  starts. `_absorb` keeps it on the `DesignSession`, so it outlives the run and
+  a restart.
+- **The edit** (`_replay_edit`, called from `try_parametric_edit` when the
+  session has a recipe) checks the document still IS the recipe's design —
+  the timeline is exactly as long as the recipe left it, allowing only
+  material steps after it — then reverts to the first action whose number
+  slots name the parameter, sets the parameter with `[user_parameters]`, and
+  replays. Every action but the last runs under `no_render`. A
+  `[user_parameters]` step inside the replayed range has the edited value
+  substituted, or it would set the old number back.
+- **A replay that fails is undone by replaying the old value**, which is the
+  build that already worked. If even that fails the design is left at the
+  rewind point and the user is told to rebuild.
+- **The material is applied again**, because replayed bodies are new bodies.
+- **A parameter no action reads** falls back to the old path (set it, report
+  that nothing moved).
+
+**Not handled:** a plan's parameters are numbers, so one the planner DERIVED
+by hand (`internal_length` = `overall_length` − 2 × `wall`) does not follow
+the one it was derived from. The builder's own arithmetic over names
+(`"overall_length - 2*wall"` in a slot) does, since slots are re-resolved.
+The summary names the plan parameters whose descriptions mention the edited
+one, so the user can see what may also need changing.
 
 ## A transient gateway failure does not kill a run
 
