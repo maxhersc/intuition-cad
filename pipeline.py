@@ -113,6 +113,7 @@ from llm import (
     get_fusion_state,
     raise_if_cancelled,
     review_image,
+    revert_design_to,
     run_script_in_fusion,
     strip_json_fence,
 )
@@ -4499,6 +4500,10 @@ def _retry_block(steps: list[dict], state: dict | None = None,
 
     consecutive = 0
     for step in reversed(scripts):
+        # An action a failed batch rolled back built nothing that stayed, so
+        # it does not separate two failures (see `_undo_batch`).
+        if step.get("status") == "undone":
+            continue
         if step.get("status") != "failure":
             break
         consecutive += 1
@@ -4688,6 +4693,10 @@ def _stall_reason(steps: list[dict], baseline: int | None = None) -> str:
 
     consecutive = 0
     for step in reversed(scripts):
+        # An action a failed batch rolled back built nothing that stayed, so
+        # it does not separate two failures (see `_undo_batch`).
+        if step.get("status") == "undone":
+            continue
         if step.get("status") != "failure":
             break
         consecutive += 1
@@ -5335,6 +5344,65 @@ def run_builder(
         log(agent_name, decision, response)
         return status == "success"
 
+    def _undo_batch(first: int, marker: int | None, params: list[str],
+                    design_name: str) -> None:
+        """Put the design back where it stood before a batch that failed.
+
+        A BATCH IS ALL OR NOTHING. It used to keep whatever ran before the
+        failure, and what the builder did with that was clean it up: in
+        20261008_181909 a batch built a block and a cutting tool, failed on the
+        cut, and the next turn spent a `delete_bodies` removing both and then
+        sent the same batch again — four times in that run, each leaving a
+        RemoveFeature and the dead features behind it on the timeline, which
+        reached 52 features for a box with a slot. A failed action changes
+        nothing (Fusion rolls the script back), and now neither does a failed
+        batch, so the builder resends it with the one thing fixed.
+
+        The same `revert` the GUI uses to discard a run, to the timeline length
+        and parameter names read before the batch. A batch whose first action
+        failed needs none: that script was rolled back on its own. If the state
+        could not say where the timeline was, or the revert itself fails, the
+        work is KEPT and the step says so — an undo that did not happen must
+        never be reported as one that did.
+        """
+        ran = [s for s in steps[first:]
+               if s.get("tool") == "run_script" and not s.get("preflight")
+               and s.get("status") == "success"]
+        failed = next((s for s in reversed(steps[first:])
+                       if s.get("tool") == "run_script"
+                       and s.get("status") == "failure"), None)
+        if not ran or failed is None:
+            return
+        if marker is None:
+            failed["batch_kept"] = len(ran)
+            return
+        response = revert_design_to(marker, params, design_name)
+        log(agent_name, {"tool": "undo_batch", "thought": "the batch failed, "
+                         "so its earlier actions are rolled back",
+                         "timeline_marker": marker}, response)
+        if response.get("status") != "success":
+            failed["batch_kept"] = len(ran)
+            emit("note", text="could not roll the batch back ("
+                 + _clip(str(response.get("error") or "no reason given"), 140)
+                 + ") — its earlier actions are still in the design")
+            return
+        ctx.state = response.get("state") or ctx.state
+        ctx.state_text = format_state_for_prompt(ctx.state)
+        for step in ran:
+            step["status"] = "undone"
+        failed["batch_undone"] = len(ran)
+        # What this step says it left behind was read before the undo: the
+        # no-progress test compares the NEXT script with its length, and the
+        # history shows its digest.
+        failed["timeline_len"] = llm.timeline_len(ctx.state)
+        failed["state_digest"] = llm.state_digest(ctx.state)
+        failed["state_text"] = ctx.state_text
+        emit("note", detail=True,
+             text=f"batch rolled back: {len(ran)} action(s) before the failure undone")
+        emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            emit("render")
+
     # Counted in SCRIPTS SENT, not in turns, because `run_actions` breaks the
     # one-to-one between them. A turn that executes four actions spends four,
     # so the phase budget bounds the same amount of Fusion work it always did
@@ -5635,7 +5703,15 @@ def run_builder(
             emit("note", detail=True,
                  text="actions " + ", ".join(a for a, _ in scripts))
             extras = _batch_plan_steps(ctx, decision, batch, labels, steps)
+            # Where the design stood before the batch, so a batch that fails
+            # partway can be put back exactly there (`_undo_batch`).
+            before_batch = (len(steps), llm.timeline_len(ctx.state),
+                            [str(p.get("name")) for p in
+                             (ctx.state or {}).get("parameters") or []
+                             if isinstance(p, dict) and p.get("name")],
+                            str((ctx.state or {}).get("design_name") or ""))
             attempted = 0
+            ok = True
             for action_id, script in scripts:
                 attempted += 1
                 # EACH STEP SAYS WHERE IN THE BATCH IT WAS. The prompt promises
@@ -5666,7 +5742,9 @@ def run_builder(
                                    "batch_size": len(scripts),
                                    **extras[attempted - 1]})
                 if not ok:
-                    break                       # keep what worked, report why
+                    break
+            if not ok and attempted > 1:
+                _undo_batch(*before_batch)
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
             # and never a bigger cap.

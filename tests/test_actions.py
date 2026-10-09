@@ -1317,6 +1317,10 @@ _DONE = {"thought": "t", "tool": "done", "summary": "built"}
 LOGGED: list[tuple] = []
 #: Whether each script `_drive` sent was asked to render, in order.
 RENDERED: list[bool] = []
+#: Every revert `_drive`'s fake bridge was asked for: (marker, param names).
+REVERTS: list[tuple] = []
+#: The fake design as `_drive` left it.
+LAST_STATE: dict = {}
 
 
 def _drive(decisions, max_steps=8, fail_marker=None, params=None,
@@ -1329,6 +1333,7 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
     """
     LOGGED.clear()
     RENDERED.clear()
+    REVERTS.clear()
     prompts, scripts = [], []
     state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
              "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
@@ -1352,11 +1357,19 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
         return {"status": "success", "stdout": "ok", "state": state,
                 "render_updated": False}
 
-    old_v, old_s, old_g = (pipeline.call_vision_model,
-                           pipeline.run_script_in_fusion,
-                           pipeline.get_fusion_state)
+    def revert(marker, params, design_name=""):
+        REVERTS.append((marker, list(params)))
+        state["timeline"] = state["timeline"][:marker]
+        return {"status": "success", "stdout": "", "error": None,
+                "state": state, "render_updated": False}
+
+    old_v, old_s, old_g, old_r = (pipeline.call_vision_model,
+                                  pipeline.run_script_in_fusion,
+                                  pipeline.get_fusion_state,
+                                  pipeline.revert_design_to)
     pipeline.call_vision_model = vision
     pipeline.run_script_in_fusion = run
+    pipeline.revert_design_to = revert
     pipeline.get_fusion_state = lambda: {"state": state, "render_updated": False}
     try:
         ctx = pipeline.PipelineContext(brief="a mug")
@@ -1374,7 +1387,10 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
             lambda *a: LOGGED.append(a), max_steps=max_steps)
     finally:
         (pipeline.call_vision_model, pipeline.run_script_in_fusion,
-         pipeline.get_fusion_state) = old_v, old_s, old_g
+         pipeline.get_fusion_state, pipeline.revert_design_to) = (
+            old_v, old_s, old_g, old_r)
+    LAST_STATE.clear()
+    LAST_STATE.update(state)
     return out, scripts, prompts
 
 
@@ -1420,8 +1436,36 @@ _fail, _fs, _fp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                           _DONE], fail_marker="chamferFeatures")
 check("a batch stops at the first action that failed",
       len(_fs) == 2, f"{len(_fs)} script(s) — the third must not run")
-check("  ...and keeps the work that already succeeded",
-      len(_fs) >= 1 and "filletFeatures" in _fs[0])
+# A BATCH IS ALL OR NOTHING. It used to keep the work before the failure, and
+# the builder's next turn cleaned it up with delete_bodies and resent the
+# batch: four times in 20261008_181909, each leaving dead features behind.
+check("  ...and rolls back the action that succeeded before it",
+      REVERTS == [(1, [])], f"{REVERTS}")
+check("  ...to exactly where the design stood before the batch",
+      len(LAST_STATE.get("timeline") or []) == 1, LAST_STATE.get("timeline"))
+_next = _fp[1] if len(_fp) > 1 else ""
+check("  ...and the next prompt says the earlier action is NOT in the design",
+      "Result:  UNDONE" in _next and "It is NOT in the design" in _next,
+      _next[-1500:])
+check("  ...and the failed step reports the design AFTER the undo",
+      "Batch:   the 1 action(s)" in _next
+      and "1 timeline feature(s)" in _next.split("[action 2 of 3")[-1],
+      _next[-1500:])
+check("  ...and to resend the whole batch",
+      "Resend the WHOLE batch" in _next, _next[-1500:])
+check("  ...and an undone action does not tick its plan step as built",
+      pipeline._claimed_plan_steps([{"tool": "run_script", "plan_step": 1,
+                                     "status": "undone"}]) == {1: False})
+check("  ...nor separate two failures: nothing was built between them",
+      pipeline._stall_reason([
+          {"tool": "run_script", "status": "failure", "error": f"e{i}"}
+          if i % 2 else {"tool": "run_script", "status": "undone"}
+          for i in range(2 * pipeline.STALL_CONSECUTIVE_FAILURES)]) != "")
+
+_first, _f1s, _f1p = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
+                             _DONE], fail_marker="filletFeatures")
+check("a batch whose FIRST action failed needs no revert: nothing else ran",
+      len(_f1s) == 1 and REVERTS == [], f"{len(_f1s)} script(s), {REVERTS}")
 
 # Rendering is pure templating over the slots, so it cannot depend on an
 # earlier action having run — which means a bad slot can be caught before

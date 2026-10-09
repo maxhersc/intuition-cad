@@ -293,11 +293,21 @@ order given. Seven things are load-bearing, and all 7 mutations of them fail
   cannot tell a script that built the wrong thing from one that worked. Every
   template checks its own result and raises, which is the entire reason a
   batch can be stopped at the right element.
-- **It stops at the first action that did not do what it said, and keeps
-  everything before it.** Each action is a separate bridge request rather than
-  one concatenated script, and that is deliberate: the add-in rolls back a
-  failed script WHOLE (`_rollback_script_changes`), so a concatenated batch
-  would discard the good work ahead of the failure and re-do it next call.
+- **It stops at the first action that did not do what it said, and rolls
+  the batch back whole.** It used to keep everything before the failure, on
+  the reasoning that re-doing good work wastes a call. The runs said
+  otherwise: what the builder did with a half-built batch was clean it up.
+  20261008_181909 built a block and a cutting tool, failed the cut, then spent
+  its next turn on `delete_bodies` and resent the same batch — four times, each
+  leaving a RemoveFeature and the dead features behind it, until the timeline
+  held 52 features (38 of them dead) for a box with a slot. Now
+  `run_builder._undo_batch` reverts to the timeline length and parameter names
+  read before the batch, through the same `revert` request the GUI uses, and
+  marks the earlier steps `undone`: they tick no plan step, and they do not
+  separate two failures in `_retry_block` or `_stall_reason`. If the state
+  could not say where the timeline was, or the revert fails, the work is kept
+  and the failed step says so. Each action is still a separate bridge request,
+  so the step that failed is the one named.
 - **Every action is rendered before any is run.** Rendering is pure templating
   over the slots and cannot depend on an earlier action having run, so a bad
   slot in element 3 is caught with Fusion untouched — the preflight bargain

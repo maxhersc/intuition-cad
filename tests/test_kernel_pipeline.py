@@ -207,30 +207,39 @@ check("the review image the vision reviewer gets exists",
       sheet is not None and Path(sheet).exists(), sheet)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("A batch stops at the action that did not work, and keeps the rest")
+section("A batch that fails is rolled back whole, by the kernel's own revert")
 
+# ALL OR NOTHING (`run_builder._undo_batch`). The fillet succeeds, the shell
+# cannot, and the design must end as the mug stood BEFORE the batch: the
+# fillet undone by a real revert, not merely never shown.
 outcome, ctx = drive("geometryAgent", "geometry", MUG_PLAN, [
+    {"tool": "run_action", "action": "revolve_profile",
+     "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
+              "height_mm": 95}},
     {"tool": "run_actions", "actions": [
-        {"action": "revolve_profile",
-         "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
-                  "height_mm": 95}},
+        {"action": "fillet_edges",
+         "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}},
         {"action": "shell_body",
          "args": {"body_name": "Mug", "wall_mm": 60, "open_face": "top"}},
-        {"action": "fillet_edges",
-         "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}}]},
+        {"action": "chamfer_edges",
+         "args": {"body_name": "Mug", "distance_mm": 1}}]},
     {"tool": "done", "summary": "stopped"}])
 mug = body(ctx.state, "Mug")
-check("the first action's body is there", mug is not None, ctx.state["bodies"])
+check("the body from before the batch is there", mug is not None,
+      ctx.state["bodies"])
 check("the impossible shell changed nothing: the mug is still solid",
-      mug["volume_cm3"] == 460.8337 and mug["top_opening_mm2"] == 0.0, mug)
-check("the action after the failure never ran: no fillet in the log",
+      mug is not None and mug["volume_cm3"] == 460.8337
+      and mug["top_opening_mm2"] == 0.0, mug)
+check("the fillet that ran before it was rolled back: only the revolve is left",
       [e["entity_type"] for e in ctx.state["timeline"]] == ["RevolveFeature"],
       ctx.state["timeline"])
-check("two scripts were sent and one failed",
-      outcome.scripts_run == 2 and outcome.failures == 1,
+check("three scripts were sent, the fillet undone and the shell failed",
+      outcome.scripts_run == 3 and outcome.failures == 1,
       (outcome.scripts_run, outcome.failures))
 check("the builder is told WHY, in the kernel's own words",
-      "leaves no cavity" in PROMPTS[1], PROMPTS[1][-1500:])
+      "leaves no cavity" in PROMPTS[2], PROMPTS[2][-1500:])
+check("  ...and that the batch was rolled back with it",
+      "Resend the WHOLE batch" in PROMPTS[2], PROMPTS[2][-1500:])
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A hand-written script goes through preflight and the kernel")

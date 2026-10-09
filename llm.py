@@ -4113,9 +4113,24 @@ def _format_step_for_history(index: int, step: dict, compact: bool = False) -> s
             preview += " ...(truncated)"
         parts.append(f"  Output:  {preview}")
 
+    if status == "undone":
+        parts.append("  Undone:  it ran, and was rolled back because a later "
+                     "action in the same batch failed. It is NOT in the design.")
+
     error = step.get("error")
     if error:
         parts.append(f"  Error:   {_condense_error(error)}")
+    if step.get("batch_undone"):
+        parts.append(
+            f"  Batch:   the {step['batch_undone']} action(s) before this one in "
+            f"the batch were rolled back with it, so the design is exactly as "
+            f"it was before the batch. Resend the WHOLE batch with this action "
+            f"fixed — not just this action.")
+    elif step.get("batch_kept"):
+        parts.append(
+            f"  Batch:   the {step['batch_kept']} action(s) before this one in "
+            f"the batch could not be rolled back and ARE in the design. Do not "
+            f"build them again.")
 
     rollback = step.get("rollback")
     if rollback and rollback.get("attempted"):
@@ -4211,7 +4226,7 @@ def format_history(steps: list[dict]) -> str:
     rendered = [
         _format_step_for_history(
             i, s,
-            compact=(i <= cutoff and s.get("status") == "success"),
+            compact=(i <= cutoff and s.get("status") in ("success", "undone")),
         )
         for i, s in enumerate(steps, 1)
     ]
