@@ -10,6 +10,7 @@ Sections in this file:
 - Nothing could be compared across runs, which is why the model question never closed
 - The benchmark had no held-out set, and everything had been tuned against it
 - A check that can be deleted with the suite still green is not a check
+- The no-think turn never switched reasoning off
 
 
 ## The loop has to close, or none of the design work below runs
@@ -1022,4 +1023,42 @@ number. So are the
 same-shaped rules in `research.py` (`_name_like`,
 `_capitals_mean_something`, `_quote_supports`) and `revise.py` (`_literal`),
 driven the same way. Sixteen mutations, sixteen caught.
+
+
+## The no-think turn never switched reasoning off
+
+Measured on 2026-10-08, while testing the idea that the planner wrote poor
+first plans because it ran with reasoning disabled. It did not run with
+reasoning disabled. Nothing here ever has.
+
+`NVIDIA_NO_THINK` sends a `/no_think` system turn, and the record above treats
+"`nemotron-3-super-120b-a12b` with `NVIDIA_NO_THINK=1`" as a configuration in
+which that reasoning model does not think. Probed directly against the
+endpoint on a small JSON task:
+
+| sent | reasoning tokens |
+|---|---|
+| the `/no_think` system turn (as every agent call sends it) | 173, 182, 309 |
+| nothing | 237, 250 |
+| `chat_template_kwargs={"enable_thinking": true}` | 334 |
+| `chat_template_kwargs={"enable_thinking": false}` | 0, 0 |
+
+and on one real planner call — the 20261008_181909 Pi case's requirements,
+through `stage_plan`, with `NO_THINK` on — 10,487 of 11,875 completion tokens
+were reasoning, 140 s for the call. Every call answered in `content`; the
+empty-`content` failure the turn was introduced for does not happen on this
+model, with the turn or without it.
+
+So every agent on the default model has always reasoned, at whatever depth the
+endpoint defaults to, and the ledger's `+no_think` rows are reasoning runs: the
+default-model decision above compared two MODELS, which still stands, and not
+thinking against not thinking. The switch this endpoint honours for this model
+is `enable_thinking: false`, and nothing sends it.
+
+What changed is the record, not the behaviour: `note_usage` now keeps the
+API's own `reasoning_tokens` per agent (absent, not zero, when a provider does
+not report it), `summary.txt`'s cost table shows it, and the ledger row carries
+the run's total as `reasoning_tokens`. That is what a later experiment with
+`enable_thinking: false` — for the builder, say, which is about 39 s a call —
+would be judged by. Nothing has measured whether turning it off costs quality.
 

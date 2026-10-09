@@ -695,4 +695,60 @@ check("an instruction is bounded like a brief",
       == ledger.MAX_BRIEF_CHARS)
 
 
-raise SystemExit(report(min_checks=108))
+# ═══════════════════════════════════════════════════════════════════════════
+section("reasoning tokens are recorded, because NO_THINK cannot say")
+
+# The default model reasons whatever `/no_think` says: measured 2026-10-08, a
+# real planner call with the turn sent spent 10,487 of 11,875 completion
+# tokens reasoning. So whether a run reasoned is read from the API's own
+# count, and "not reported" stays distinct from zero.
+from types import SimpleNamespace as _NS  # noqa: E402
+
+import llm  # noqa: E402
+
+
+def _reply(total, reasoning=None, details=True):
+    usage = _NS(total_tokens=total,
+                completion_tokens_details=(_NS(reasoning_tokens=reasoning)
+                                           if details else None))
+    return _NS(usage=usage, choices=[_NS(message=_NS(content="{}"))])
+
+
+llm.reset_tokens()
+with llm.usage_scope("designPlannerAgent"):
+    llm.note_usage(_reply(48_011, 10_487))
+    llm.note_usage(_reply(30_000, 2_000))
+with llm.usage_scope("geometryAgent"):
+    llm.note_usage(_reply(20_000, details=False))
+_usage = llm.usage_by_agent()
+check("an agent's reasoning tokens are summed from what the API reported",
+      _usage["designPlannerAgent"].get("reasoning") == 12_487, _usage)
+check("an agent no call reported reasoning for has NO count, not zero",
+      "reasoning" not in _usage["geometryAgent"], _usage["geometryAgent"])
+check("the run's reasoning total counts only what was reported",
+      llm.total_reasoning(_usage) == 12_487)
+check("and is None when nothing reported any",
+      llm.total_reasoning({"a": {"calls": 1, "tokens": 5}}) is None)
+_table = "\n".join(llm.format_usage_table(_usage))
+check("the cost table has a reasoning column", " reasoning " in _table, _table)
+check("  ...showing the count where it is known",
+      any("designPlannerAgent" in ln and "12,487" in ln
+             for ln in _table.splitlines()), _table)
+check("  ...and a dash, not a zero, where it is not",
+      any("geometryAgent" in ln and "—" in ln and " 0 " not in ln
+          for ln in _table.splitlines()), _table)
+_entry = ledger.row("20261008_000000", usage=_usage)
+check("a ledger row carries the run's reasoning tokens",
+      _entry.reasoning_tokens == 12_487, _entry.reasoning_tokens)
+check("  ...and None when no call reported any",
+      ledger.row("r", usage={"a": {"calls": 1, "tokens": 9}}).reasoning_tokens
+      is None)
+with tempfile.TemporaryDirectory() as _tmp:
+    ledger.path(Path(_tmp)).write_text(json.dumps(
+        {"run": "old", "tokens": 5, "config": {"model": "m"}}) + "\n")
+    _old = ledger.read(Path(_tmp))
+check("a row written before the field existed reads as unknown, not zero",
+      _old and _old[0].reasoning_tokens is None, _old)
+llm.reset_tokens()
+
+raise SystemExit(report(min_checks=118))

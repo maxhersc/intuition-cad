@@ -67,8 +67,13 @@ the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 
 - `NVIDIA_API_KEY` — required, `nvapi-...`
 - `NVIDIA_MODEL` — reasoning agents (default `nvidia/nemotron-3-super-120b-a12b`,
-  a **reasoning** model, so `NVIDIA_NO_THINK` defaults on — the two are one
-  configuration; see **The loop has to close** below for what settled it)
+  a **reasoning** model; see **The loop has to close** below for what settled
+  it). `NVIDIA_NO_THINK` defaults on and sends a `/no_think` turn, which **this
+  model ignores**: it reasons on every call either way (measured 2026-10-08 —
+  10,487 of a planner call's 11,875 output tokens). Read whether a run reasoned
+  from the reasoning column of `summary.txt`'s cost table and the ledger's
+  `reasoning_tokens`, never from the flag; see **The no-think turn never
+  switched reasoning off** in `docs/notes/budgets-and-measurement.md`
 - `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent),
   default: same as `NVIDIA_MODEL` (see below for why)
 - `NVIDIA_VISION_MODEL` — review agents that see the render
