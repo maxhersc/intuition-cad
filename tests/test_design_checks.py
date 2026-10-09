@@ -4551,5 +4551,22 @@ check("  ...and on a max_y hinge it is silent, because it is correct there",
           if "opens at" in f.text])
 
 
+# AN [enclosure] STEP HOLLOWS ITS BASE whatever words it is written in. The
+# D4 screen read only the steps' prose, so a box plan whose enclosure step
+# said "closure screws" and nothing about a shell was a lump to it — silent
+# until then only because a later [face_pocket] said "pocket".
+_box = ["1. [enclosure] Base and lid 93.5 x 65 x 30, closure screws M3, "
+        "corner R5 -> 'Base' and 'Lid'",
+        "2. [fillet_edges] Fillet the top edges of 'Lid' R1"]
+check("an [enclosure] box is not told it was never hollowed",
+      not [f for f in check_plan(plan("Raspberry Pi case", (93.5, 65, 30),
+                                      steps=_box))
+           if f.code == "D4" and "No step hollows" in f.text])
+check("  ...while the same box built as a block still is",
+      any(f.code == "D4" and f.blocking and "No step hollows" in f.text
+          for f in check_plan(plan("Raspberry Pi case", (93.5, 65, 30), steps=[
+              "1. [extrude_rectangle] a 93.5 x 65 x 30 block -> 'Base'",
+              "2. [fillet_edges] Fillet the top edges of 'Base' R1"]))))
+
 
 raise SystemExit(report(min_checks=846))

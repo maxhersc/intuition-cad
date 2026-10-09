@@ -5029,7 +5029,18 @@ hole, and a plain enclosure takes a `[hinge]` as it stands. A lid built from
 z=0, a lip with no clearance and bosses placed by the flat walls were each put
 back on purpose and each failed.
 
+THE PLANNER IS POINTED AT IT in three places: its modelling order says a box
+with a lid is ONE `[enclosure]` step, first; the knowledge's lip-and-groove
+and screw-boss entries name the closure that builds each; and the action's
+own note says what to do after it (cutouts, edge breaks, any `[hinge]`, then
+filing) and that the lid is not listed under `closed_by`. And D4's "no step
+hollows the part" screen now counts a step whose ACTION is tagged `hollow`,
+not only the words `_HOLLOW` reads: an `[enclosure]` step written as "closure
+screws" shells its base without saying so, and was quiet only when a later
+`[face_pocket]` happened to say "pocket".
+
 **Not verified:** the Fusion rendering has not run in Fusion. Its pieces are
 the existing templates with new arguments, and `test_actions` renders the
-expansion and passes it through `check_script`.
+expansion and passes it through `check_script`. Nor has a live run planned
+with it, so whether the planner reaches for it is untested.
 

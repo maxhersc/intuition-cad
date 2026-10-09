@@ -4868,7 +4868,14 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
             "filed cannot find its body.)",
             blocking=False))
 
-    if fam is not None and fam.vessel and not _HOLLOW.search(steps):
+    # A step whose ACTION hollows counts whatever words it is written in:
+    # `[enclosure] 93.5 x 65 x 30, closure screws` shells its base and says
+    # none of `_HOLLOW`'s words, and a correct box plan must not be told it
+    # is a lump.
+    hollowing = {a.id for a in fusion_actions.ACTIONS if "hollow" in a.tags}
+    if (fam is not None and fam.vessel and not _HOLLOW.search(steps)
+            and not any(fusion_actions.step_action(line) in hollowing
+                        for line in lines)):
         findings.append(Finding(
             "D4",
             f"No step hollows the part, and a {fam_name} is a vessel. Shell it "

@@ -341,6 +341,11 @@ MODELING ORDER (follow this sequence)
    [joint_limit]. Filing moves a body out
    of the root, where every geometry action looks for it, so a fillet or a cut
    written after the part is filed is a step that cannot run.
+   A BOX, CASE OR ENCLOSURE WITH A LID is ONE [enclosure] step, FIRST: it
+   builds the base hollowed open at the top and the lid standing on its rim,
+   held by a lip, by corner screw bosses, or by nothing for a [hinge]. Then
+   its cutouts and edge breaks, any [hinge], and last the filing — never the
+   lid, its lip or its bosses composed from blocks.
    PARTS THAT DRIVE EACH OTHER — a gear train on a plate is ONE [gear_train]
    step and needs no filing, joint or link steps of its own. Composed by hand
    (a rack and pinion, gears on separate frames) it is one [joint] per moving
