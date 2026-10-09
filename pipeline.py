@@ -7172,6 +7172,11 @@ def try_parametric_edit(request: str,
         emit("note", text=f"Not a one-parameter change: {edit.reason}.")
         return None
 
+    if session is not None and session.recipe:
+        replayed = _replay_edit(request, edit, session, requirements, state)
+        if replayed is not None:
+            return replayed
+
     if backend.is_kernel():
         # Said BEFORE a run is announced. Athena's own CAD models directly: a
         # parameter is a recorded number and no solid is recomputed from it,
@@ -7244,6 +7249,251 @@ def try_parametric_edit(request: str,
                          f"(\"{request.strip()[:80]}\")")
         session.snapshot = design_session.snapshot(after_state)
         design_session.save(session, run_dir)
+    emit("pipeline_done", summary=summary)
+    return summary
+
+
+_MM_VALUE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*mm\s*$")
+
+
+def _reads_parameter(entry: dict, name: str) -> bool:
+    """Does this recipe step take a SIZE from parameter *name*?
+
+    Only number slots count — a name in one is resolved to the parameter's
+    value when the step renders — and never `[user_parameters]`, whose `names`
+    slot lists every parameter and reads none of them.
+    """
+    action = fusion_actions.get(str(entry.get("action") or ""))
+    if action is None or action.id == "user_parameters":
+        return False
+    want = design_checks._dim_name(name)
+    args = entry.get("args") or {}
+    for slot in action.slots:
+        value = args.get(slot.name)
+        if slot.kind in ("mm", "coord", "deg", "num") and isinstance(value, str):
+            if any(design_checks._dim_name(word) == want
+                   for word in re.findall(r"[A-Za-z_]\w*", value)):
+                return True
+    return False
+
+
+def _with_value(args: dict, name: str, value_mm: float) -> dict:
+    """A [user_parameters] step's slots with *name* set to *value_mm*.
+
+    A parameters step INSIDE the replayed range would otherwise set the old
+    number straight back, and the edit would replay the build it replaced.
+    """
+    def items(raw):
+        if isinstance(raw, (list, tuple)):
+            return [str(x).strip() for x in raw]
+        return [x.strip() for x in str(raw or "").split(",") if x.strip()]
+
+    names, values = items(args.get("names")), items(args.get("values_mm"))
+    want = design_checks._dim_name(name)
+    values = [str(value_mm) if i < len(names)
+              and design_checks._dim_name(names[i]) == want else v
+              for i, v in enumerate(values)]
+    return {**args, "names": names, "values_mm": values}
+
+
+def _replay_from(recipe: list, start: int, plan: dict | None, name: str,
+                 value_mm: float, render_last: bool):
+    """Set *name* and re-run `recipe[start:]`. Returns (error, entries, state).
+
+    *error* is "" when every step succeeded; otherwise it names the step that
+    failed and why, and *entries* holds the ones that ran before it. Each step
+    is rendered afresh with its slots re-read against the parameter table as
+    it now stands, so a slot that said `overall_height` builds the new height.
+    Every step but the last runs without a render (`llm.no_render`).
+    """
+    with llm.no_render():
+        response = run_script_in_fusion(fusion_actions.render(
+            fusion_actions.get("user_parameters"),
+            {"names": [name], "values_mm": [value_mm]}))
+    state = response.get("state") or {}
+    if response.get("status") != "success":
+        return (f"setting {name} failed: "
+                + llm._condense_error(str(response.get("error") or "")), [], state)
+    want = design_checks._dim_name(name)
+    plan = dict(plan or {})
+    plan["parameters"] = [
+        {**p, "value_mm": value_mm}
+        if isinstance(p, dict) and design_checks._dim_name(str(p.get("name"))) == want
+        else p for p in (plan.get("parameters") or [])]
+    entries: list[dict] = []
+    tail = recipe[start:]
+    for index, entry in enumerate(tail):
+        action = fusion_actions.get(str(entry.get("action") or ""))
+        if action is None:
+            return (f"recipe step {start + index + 1} names an action this "
+                    f"catalog no longer has: {entry.get('action')!r}",
+                    entries, state)
+        args = dict(entry.get("args") or {})
+        if action.id == "user_parameters":
+            args = _with_value(args, name, value_mm)
+        lookup = PipelineContext(brief="")
+        lookup.plan, lookup.state = plan, state
+        try:
+            script = fusion_actions.render(
+                action, _resolve_slot_names(action, args, lookup))
+        except fusion_actions.ActionError as exc:
+            return (f"{action.id} (recipe step {start + index + 1}): {exc}",
+                    entries, state)
+        before = llm.timeline_len(state)
+        params = _param_names(state)
+        last = index == len(tail) - 1 and render_last
+        with (contextlib.nullcontext() if last else llm.no_render()):
+            response = run_script_in_fusion(script)
+        state = response.get("state") or state
+        if response.get("status") != "success":
+            return (f"{action.id} (recipe step {start + index + 1}): "
+                    + llm._condense_error(str(response.get("error") or "")),
+                    entries, state)
+        entries.append({**entry, "timeline_before": before,
+                        "params_before": params})
+    return "", entries, state
+
+
+def _replay_edit(request: str, edit: "revise.Edit",
+                 session: "design_session.DesignSession",
+                 requirements: dict | None, state: dict) -> str | None:
+    """Apply *edit* by replaying the build from the first step that reads it.
+
+    THE FAST PATH THAT MOVES THE PART. Setting a parameter recomputes nothing
+    a catalog action built, because every action renders its sizes as numbers
+    — see "The fast path replays the build" in docs/notes/runtime-and-ui.md.
+    So the build is replayed instead: back to just before the first recipe
+    step whose sizes name the parameter, the parameter set, and every step
+    from there run again with its slots re-read. No model is called, every
+    action's own outcome guard runs again, and it works on both CADs.
+
+    None means "not done here" — the document is not the recipe's design, the
+    value is not in millimetres, or no step reads the parameter — and the
+    caller carries on as before. A replay that FAILS is undone by replaying
+    the old value, which is the build that already worked; only if that fails
+    too is the design left at the rewind point, and the user told so.
+    """
+    found = _MM_VALUE.match(edit.new or "")
+    if not found:
+        return None
+    new_mm = float(found.group(1))
+    old_mm = next((float(p["value_mm"]) for p in state.get("parameters") or []
+                   if isinstance(p, dict) and p.get("name") == edit.name
+                   and isinstance(p.get("value_mm"), (int, float))), None)
+    if old_mm is None:
+        return None
+    verdict = design_session.compare(session.snapshot, state)
+    if verdict.kind not in (design_session.MATCH, design_session.EDITED):
+        # The recipe describes a design this document no longer is — a feature
+        # added by hand, or another tab. Replaying it would rebuild the
+        # recipe's part over the user's changes.
+        emit("note", detail=True,
+             text=f"not replaying the build: the document is "
+                  f"{verdict.kind} from it ({verdict.detail})")
+        return None
+    recipe = list(session.recipe)
+    start = next((i for i, entry in enumerate(recipe)
+                  if _reads_parameter(entry, edit.name)), None)
+    if start is None:
+        return None
+
+    emit("pipeline_start", brief=request)
+    _stage_banner("Editing parameter", "harness")
+    emit("note", text=f"{edit.why}. Setting {edit.name} = {edit.new} (was "
+                      f"{edit.old}) and rebuilding from step {start + 1} of "
+                      f"{len(recipe)} — no model call.")
+    run_dir = llm.create_run_log_dir(request)
+    entry = recipe[start]
+    design_name = str(state.get("design_name") or "")
+    response = revert_design_to(entry["timeline_before"],
+                                list(entry.get("params_before") or []),
+                                design_name)
+    if response.get("status") != "success":
+        emit("note", text="Could not rewind the design to replay it ("
+             + _clip(str(response.get("error") or ""), 140)
+             + ") — running the full pipeline instead.")
+        _write_edit_log(run_dir, request, edit, "failed",
+                        str(response.get("error", "")))
+        emit("pipeline_done", summary="")
+        return None
+
+    material = _canonical_material(
+        (session.materials_plan or {}).get("material") or "")
+    error, entries, after_state = _replay_from(
+        recipe, start, session.plan, edit.name, new_mm, render_last=not material)
+    notes: list[str] = []
+    restored = False
+    if error:
+        notes.append(f"The change did not build: {error}.")
+        back = revert_design_to(entry["timeline_before"],
+                                list(entry.get("params_before") or []),
+                                design_name)
+        undo_error, entries, after_state = (
+            ("could not rewind again", [], after_state)
+            if back.get("status") != "success" else
+            _replay_from(recipe, start, session.plan, edit.name, old_mm,
+                         render_last=not material))
+        restored = not undo_error
+        notes.append(
+            f"{edit.name} is back at {edit.old} and the part is as it was."
+            if restored else
+            f"Putting it back failed as well ({undo_error}); the design is "
+            f"left before step {start + 1}. Ask for a rebuild.")
+    if material and (not error or restored):
+        response = run_script_in_fusion(_material_script(material))
+        after_state = response.get("state") or after_state
+        if not (response.get("status") == "success"
+                and (backend.is_kernel() or "Applied" in (response.get("stdout") or ""))):
+            notes.append(f"{material} could not be applied to the rebuilt "
+                         f"bodies; they have the default material.")
+
+    after_state = get_fusion_state().get("state", {}) or after_state
+    state_text = format_state_for_prompt(after_state)
+    emit("state", state=after_state, state_text=state_text)
+    emit("render")
+    findings = design_checks.check_geometry(None, after_state, requirements)
+    blocking = design_checks.blocking_texts(findings)
+    notes.extend(blocking)
+    # A plan's parameters are numbers, so one DERIVED from this by hand does
+    # not follow it. Say which ones the plan describes in terms of it.
+    want = design_checks._dim_name(edit.name)
+    derived = [str(p.get("name")) for p in ((session.plan or {}).get("parameters") or [])
+               if isinstance(p, dict) and p.get("name") != edit.name
+               and any(design_checks._dim_name(w) == want for w in
+                       re.findall(r"[A-Za-z_]\w*", str(p.get("description") or "")))]
+    if derived and not error:
+        notes.append(f"These parameters are described in terms of {edit.name} "
+                     f"and were NOT changed with it: {', '.join(derived)}. Say "
+                     f"if they should follow.")
+    for note in notes:
+        emit("note", text=note)
+
+    if not error or restored:
+        session.recipe = recipe[:start] + entries
+    if error:
+        summary = (f"Could not set {edit.name} to {edit.new}: {error}. "
+                   + ("The part is unchanged." if restored else
+                      "The part needs a rebuild."))
+    else:
+        summary = (f"Set {edit.name} to {edit.new} (was {edit.old}) and rebuilt "
+                   f"the {len(entries)} step(s) that depend on it — no model "
+                   f"call.")
+        if derived:
+            summary += (f" Not changed with it: {', '.join(derived)}, which "
+                        f"the plan describes in terms of it.")
+        if blocking:
+            summary += (f" {len(blocking)} measured check(s) now fail; say what "
+                        f"to change, or ask for a rebuild.")
+    _write_edit_log(run_dir, request, edit, "failed" if error else "replayed",
+                    "\n".join(notes))
+    moved = design_session.compare(design_session.snapshot(state),
+                                   after_state).parameters
+    session.plan, _lines = design_session.fold_parameters(session.plan, moved)
+    session.add_note(f"fast edit (replayed from step {start + 1}): {edit.name} "
+                     f"{edit.old} -> {edit.new} (\"{request.strip()[:80]}\")"
+                     + (" — FAILED" if error else ""))
+    session.snapshot = design_session.snapshot(after_state)
+    design_session.save(session, run_dir)
     emit("pipeline_done", summary=summary)
     return summary
 

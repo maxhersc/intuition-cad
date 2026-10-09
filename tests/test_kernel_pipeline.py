@@ -339,5 +339,101 @@ answer = llm.api_lookup("ops.shel_body")
 check("a misspelt name is answered with the nearest real one",
       "shell_body" in answer, answer)
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("'Make it 20 mm taller' REPLAYS the build, with no model call")
+# THE FAST PATH THAT MOVES THE PART. Every catalog action renders its sizes as
+# numbers, so setting a parameter used to change the table and nothing else;
+# on the kernel the fast path refused outright. Now the build is kept as a
+# recipe and replayed from the first step that reads the parameter.
+import session as design_session  # noqa: E402
+
+BOX_PLAN = {"design_intent": {"archetype": "Open box"},
+            "parameters": [{"name": "box_length", "value_mm": 40},
+                           {"name": "box_width", "value_mm": 30},
+                           {"name": "box_height", "value_mm": 20,
+                            "description": "overall height"},
+                           # Not a height word, or "taller" is ambiguous and
+                           # the fast path rightly refuses it.
+                           {"name": "floor_clearance", "value_mm": 18,
+                            "description": "box_height less the floor"}],
+            "steps": ["1. [user_parameters] the parameters",
+                      "2. [extrude_rectangle] 'Box' box_length x box_width x "
+                      "box_height",
+                      "3. [shell_body] 'Box' wall 2, open top"]}
+outcome, ctx = drive("geometryAgent", "geometry", BOX_PLAN, [
+    {"tool": "run_actions", "actions": [
+        {"action": "user_parameters",
+         "args": {"names": "box_length,box_width,box_height,floor_clearance",
+                  "values_mm": "40,30,20,18"}},
+        {"action": "extrude_rectangle",
+         "args": {"body_name": "Box", "length_mm": "box_length",
+                  "width_mm": "box_width", "height_mm": "box_height"}},
+        {"action": "shell_body",
+         "args": {"body_name": "Box", "wall_mm": 2, "open_face": "top"}}]},
+    {"tool": "done", "summary": "a box"}])
+check("the box was built, and its recipe kept",
+      outcome.ended == "done"
+      and [e["action"] for e in ctx.recipe]
+      == ["user_parameters", "extrude_rectangle", "shell_body"], ctx.recipe)
+check("  ...with the sizes as the builder wrote them, names and all",
+      ctx.recipe and ctx.recipe[1]["args"]["height_mm"] == "box_height",
+      ctx.recipe[1:2])
+sess = design_session.DesignSession(id="replay", plan=BOX_PLAN,
+                                    requirements={"part": "box"})
+pipeline._absorb(sess, ctx, "completed")
+built = body(ctx.state, "Box")
+
+
+def _no_model(*_a, **_k):
+    raise AssertionError("the fast path called a model")
+
+
+real_model = pipeline.call_vision_model
+pipeline.call_vision_model = _no_model
+try:
+    answer = pipeline.try_parametric_edit("make it 20 mm taller",
+                                          sess.requirements, session=sess)
+finally:
+    pipeline.call_vision_model = real_model
+state = llm.get_fusion_state()["state"]
+box = body(state, "Box")
+check("it answered as a replay, not a fall-through to the full pipeline",
+      answer and "rebuilt the 2 step(s)" in answer, answer)
+check("the box is 20 mm taller", box["bounding_box_mm"]["max"][2] == 40.0,
+      box["bounding_box_mm"])
+check("  ...and still shelled open: the shell step ran again on the new block",
+      box["top_opening_mm2"] > 0 and box["volume_cm3"] > built["volume_cm3"],
+      (box, built))
+check("  ...with nothing dead left on the log: one extrude, one shell",
+      [e["entity_type"] for e in state["timeline"]]
+      == ["ExtrudeFeature", "ShellFeature"], state["timeline"])
+check("the parameter holds the new value",
+      next(p["value_mm"] for p in state["parameters"]
+           if p["name"] == "box_height") == 40.0, state["parameters"])
+check("the session's recipe is the replayed build, still in names",
+      sess.recipe[1]["args"]["height_mm"] == "box_height"
+      and len(sess.recipe) == 3, sess.recipe)
+check("  ...and its snapshot is the new document, so the next edit matches",
+      design_session.compare(sess.snapshot, state).kind
+      in (design_session.MATCH, design_session.EDITED))
+check("the parameter derived from it BY HAND is named, not silently stale",
+      answer and "floor_clearance" in answer, answer)
+
+pipeline.call_vision_model = _no_model
+try:
+    answer = pipeline.try_parametric_edit("set box_height to 1",
+                                          sess.requirements, session=sess)
+finally:
+    pipeline.call_vision_model = real_model
+state = llm.get_fusion_state()["state"]
+box = body(state, "Box")
+check("an edit the build cannot take is undone by replaying the old value",
+      answer and "Could not set box_height" in answer
+      and "unchanged" in answer, answer)
+check("  ...and the box is exactly as it was before the attempt",
+      box["bounding_box_mm"]["max"][2] == 40.0 and box["top_opening_mm2"] > 0
+      and next(p["value_mm"] for p in state["parameters"]
+               if p["name"] == "box_height") == 40.0, (box, state["parameters"]))
+
 KERNEL.stop()
 raise SystemExit(report(min_checks=50))

@@ -312,6 +312,24 @@ the one it was derived from. The builder's own arithmetic over names
 The summary names the plan parameters whose descriptions mention the edited
 one, so the user can see what may also need changing.
 
+**Verified** end to end on the kernel (`test_kernel_pipeline`: the real
+`run_builder` builds a parameterised open box with a scripted model, then
+`try_parametric_edit("make it 20 mm taller")` with the model replaced by a
+raise) and **live in Fusion** on 2026-10-09 the same way, in a throwaway
+document: both rebuilt the box 40 mm tall and still shelled (12.432 cm3 on
+both), with a three-entry timeline and nothing dead on it; and both refused
+`box_height = 1` at the shell step and put the box back exactly. The Fusion
+edit took 31 s through the add-in installed then, which renders after every
+script; the `render: false` add-in this branch ships skips all but the last.
+`test_revise` drives `_replay_from` at its call site, which is where a
+parameters step inside the replayed range has the new value substituted
+(mutation-checked: removing that substitution fails it).
+
+**Not verified:** a design built by a real model run and then edited. The
+recipe is only as good as what the builder wrote: a builder that typed
+numbers instead of parameter names leaves nothing to replay, and the edit
+falls back to setting the parameter and reporting that nothing moved.
+
 ## A transient gateway failure does not kill a run
 
 Three logged runs died on the gateway, not on the design:
