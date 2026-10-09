@@ -1348,6 +1348,61 @@ def _footprint_on_face(face_obj, centre, normal, shape, length_mm, width_mm,
         return False
 
 
+def _pocket_miss(solid, face_obj, centre, normal, face, shape, length_mm,
+                 width_mm):
+    """Why a pocket at *centre* removed nothing, as one actionable sentence.
+
+    "Not on the face, or off the edge of it" sent 20261008_181909's builder
+    round eight times: four M3 holes at (41.75, 25.65) on the top of a box
+    whose top was a 1.7 mm rim, and the builder kept changing Z — the one
+    coordinate that cannot matter on a top face — because nothing said that
+    point was over the cavity, or that no point on a 1.7 mm rim takes a 3.2 mm
+    hole. So it says both: what is under the point, where the nearest material
+    of that face is and how wide it runs, and either a centre that fits or
+    that none can. Measured on the body, never inferred from its box.
+    """
+    u, v = (V(*a) for a in _FACE_AXES[face])
+    hu, hv = ((length_mm / 2.0, length_mm / 2.0) if shape == "round"
+              else (length_mm / 2.0, (width_mm or length_mm) / 2.0))
+
+    def solid_at(p):
+        return solid.isInside(p - normal * 0.1, 1e-6, True)
+
+    where = f"({centre.x:.2f}, {centre.y:.2f}, {centre.z:.2f})"
+    if solid_at(centre):
+        return (f"the pocket removed nothing, though {where} has material "
+                f"under it — the {face} face picked is not the one at that "
+                f"point")
+    dist, pairs, _info = face_obj.distToShape(Part.Vertex(centre))
+    near = pairs[0][0]
+    toward = near - centre
+    if toward.Length < 1e-6:
+        return (f"the pocket removed nothing: there is no material under "
+                f"{where}, on the edge of the {face} face")
+    toward.normalize()
+    run = 0.0
+    while run < 500.0 and solid_at(near + toward * (run + 0.05)):
+        run += 0.05
+    # The footprint's half-extent along the way into the face, and across it.
+    along = abs(toward.dot(u)) * hu + abs(toward.dot(v)) * hv
+    across = abs(toward.dot(u)) * hv + abs(toward.dot(v)) * hu
+    side = toward.cross(normal)
+    size = (f"Ø{length_mm:g}" if shape == "round"
+            else f"{length_mm:g} x {width_mm:g}")
+    head = (f"the pocket removed nothing: there is no material under {where} "
+            f"(it is over an opening or off the part). The nearest {face} "
+            f"face is {dist:.2f} mm away at ({near.x:.2f}, {near.y:.2f}, "
+            f"{near.z:.2f}) and runs {run:.2f} mm wide there")
+    fit = near + toward * (run / 2.0)
+    if run >= 2.0 * along and all(
+            solid_at(fit + side * k * across) for k in (-1.0, 1.0)):
+        return (f"{head}; a {size} opening fits centred at ({fit.x:.2f}, "
+                f"{fit.y:.2f}, {fit.z:.2f})")
+    return (f"{head}, narrower than a {size} opening — no position on that "
+            f"face can take it. This needs a plan change (a boss or a thicker "
+            f"wall to cut into, or a smaller opening); resending cannot work")
+
+
 def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
                 length_mm, depth_mm, shape="rect", width_mm=None,
                 corner_r_mm=0.0, through="no"):
@@ -1426,10 +1481,8 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
               f"cylinder or box it describes was already empty (a hole or "
               f"pocket cut earlier)")
     if removed <= 1e-6:
-        raise KernelError(
-            f"the pocket removed nothing. ({center_x_mm}, {center_y_mm}, "
-            f"{center_z_mm}) is not on the {face} face of {body_name!r}, or "
-            f"it is off the edge of it")
+        raise KernelError(_pocket_miss(solid, face_obj, centre, normal, face,
+                                       shape, length_mm, width_mm))
     genus_after = model.genus(result)
     print(f"holes through the part: {genus_before} -> {genus_after}")
     counted = isinstance(genus_before, int) and isinstance(genus_after, int)

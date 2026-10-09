@@ -1462,6 +1462,27 @@ check("  ...nor separate two failures: nothing was built between them",
           if i % 2 else {"tool": "run_script", "status": "undone"}
           for i in range(2 * pipeline.STALL_CONSECUTIVE_FAILURES)]) != "")
 
+# ── a pocket that removed nothing says what is under it ──────────────────────
+# The kernel's half (`ops._pocket_miss`) is executed in test_kernel; this half
+# runs only inside Fusion, where it was verified live on 2026-10-09 against
+# the 20261008_181909 rim (same sentence, same 1.70 mm). What is pinned here is
+# what that live run found: Fusion's measureMinimumDistance measures a flat
+# face as its unbounded PLANE and answered 0 mm from a point over the cavity,
+# so the nearest point is found on the face's edges instead.
+_fp_src = fusion_actions.render(fusion_actions.get("face_pocket"), {
+    "body_name": "Base", "face": "top", "center_x_mm": 41.75,
+    "center_y_mm": 25.65, "center_z_mm": 22.9, "length_mm": 3.2,
+    "depth_mm": 4, "shape": "round", "through": "no"})
+check("face_pocket's 'removed nothing' is diagnosed, not a bare sentence",
+      "raise ValueError(_pocket_miss())" in _fp_src
+      and "no position on " in _fp_src and "fits centred at" in _fp_src)
+check("  ...and finds the nearest material on the face's EDGES, not its plane",
+      not any("measureMinimumDistance" in line.split("#")[0]
+              for line in _fp_src.splitlines())
+      and "face_obj.edges" in _fp_src)
+check("  ...and the rendered template still parses and passes preflight",
+      llm.check_script(_fp_src) is None)
+
 # ── rewind: go back to before a plan step instead of deleting and rebuilding ─
 # 20261008_091621 fixed an early mistake by deleting every body and rebuilding
 # on top, five times: 78 timeline features and 23 sketches for a two-body

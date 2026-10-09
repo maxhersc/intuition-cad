@@ -6740,6 +6740,116 @@ def _shells(b):
         return None
 
 
+def _pocket_miss():
+    # WHY A POCKET REMOVED NOTHING, AND WHERE IT COULD GO. "Not on the face,
+    # or off the edge of it" sent 20261008_181909's builder round eight times
+    # changing Z, for four M3 holes over the cavity of a box whose top was a
+    # 1.7 mm rim. This says what is under the point, where the nearest
+    # material of that face is and how wide it runs, and either a centre that
+    # fits or that none can. The kernel's `ops._pocket_miss` is the same
+    # measurement, executed in the suite; every call here is guarded, so a
+    # member this Fusion lacks degrades to the plain sentence.
+    plain = (f"the pocket removed nothing: ({center_x_mm}, {center_y_mm}, "
+             f"{center_z_mm}) is not on the {face} face of {body_name}, or it "
+             f"is off the edge of it")
+    try:
+        # ON counts as material: the last step of a walk across a rim lands
+        # on its far wall, and reading that as air reported a 1.7 mm rim as
+        # 1.65 (measured live).
+        _pc = adsk.fusion.PointContainment
+        solid_codes = (_pc.PointInsidePointContainment,
+                       _pc.PointOnPointContainment)
+        bb = face_obj.boundingBox
+        level = ((bb.minPoint.x + bb.maxPoint.x) * nx
+                 + (bb.minPoint.y + bb.maxPoint.y) * ny
+                 + (bb.minPoint.z + bb.maxPoint.z) * nz) * 5.0
+        off = cx * nx + cy * ny + cz * nz - level
+        px, py, pz = cx - nx * off, cy - ny * off, cz - nz * off
+
+        def solid_at(x, y, z):
+            return body.pointContainment(
+                p3d(x - nx * 0.1, y - ny * 0.1, z - nz * 0.1)) in solid_codes
+
+        where = f"({{px:.2f}}, {{py:.2f}}, {{pz:.2f}})"
+        if solid_at(px, py, pz):
+            return (f"the pocket removed nothing, though {{where}} has "
+                    f"material under it — the {face} face picked is not the "
+                    f"one at that point")
+        # THE NEAREST POINT IS ON THE FACE'S BOUNDARY, and is found there.
+        # measureMinimumDistance was the obvious call and is wrong here: probed
+        # live on this exact case it measured to the face's unbounded PLANE and
+        # answered 0 mm from a point over the cavity. A point off a flat face
+        # is nearest to one of its edges, so each edge is measured itself —
+        # exactly for a straight one, by sampling for a curve.
+        best = None
+        for _e in face_obj.edges:
+            try:
+                _g = _e.geometry
+                if isinstance(_g, adsk.core.Line3D):
+                    _a = _e.startVertex.geometry
+                    _b = _e.endVertex.geometry
+                    ax, ay, az = _a.x * 10.0, _a.y * 10.0, _a.z * 10.0
+                    bx, by, bz = _b.x * 10.0, _b.y * 10.0, _b.z * 10.0
+                    ex, ey, ez = bx - ax, by - ay, bz - az
+                    _l2 = ex * ex + ey * ey + ez * ez
+                    _t = 0.0 if _l2 <= 0 else max(0.0, min(1.0, (
+                        (px - ax) * ex + (py - ay) * ey + (pz - az) * ez) / _l2))
+                    cands = [(ax + ex * _t, ay + ey * _t, az + ez * _t)]
+                else:
+                    _ev = _e.evaluator
+                    _ok, _t0, _t1 = _ev.getParameterExtents()
+                    cands = []
+                    for _i in range(129):
+                        _ok, _q = _ev.getPointAtParameter(
+                            _t0 + (_t1 - _t0) * _i / 128.0)
+                        if _ok:
+                            cands.append((_q.x * 10.0, _q.y * 10.0, _q.z * 10.0))
+            except Exception:
+                continue
+            for c in cands:
+                d2 = (c[0] - px) ** 2 + (c[1] - py) ** 2 + (c[2] - pz) ** 2
+                if best is None or d2 < best[0]:
+                    best = (d2, c)
+        if best is None:
+            return plain
+        mx, my, mz = best[1]
+        dx, dy, dz = mx - px, my - py, mz - pz
+        dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if dist < 1e-6:
+            return plain
+        dx, dy, dz = dx / dist, dy / dist, dz / dist
+        run = 0.0
+        while run < 500.0 and solid_at(mx + dx * (run + 0.05),
+                                       my + dy * (run + 0.05),
+                                       mz + dz * (run + 0.05)):
+            run += 0.05
+        (ux, uy, uz), (vx, vy, vz) = _axes[{face}]
+        hu = {length_mm} / 2.0
+        hv = hu if shape == "round" else _w / 2.0
+        du = abs(dx * ux + dy * uy + dz * uz)
+        dv = abs(dx * vx + dy * vy + dz * vz)
+        along, across = du * hu + dv * hv, du * hv + dv * hu
+        sx, sy, sz = dy * nz - dz * ny, dz * nx - dx * nz, dx * ny - dy * nx
+        size = (f"Ø{{{length_mm}:g}}" if shape == "round"
+                else f"{{{length_mm}:g}} x {{_w:g}}")
+        head = (f"the pocket removed nothing: there is no material under "
+                f"{{where}} (it is over an opening or off the part). The "
+                f"nearest {face} face is {{dist:.2f}} mm away at ({{mx:.2f}}, "
+                f"{{my:.2f}}, {{mz:.2f}}) and runs {{run:.2f}} mm wide there")
+        fx, fy, fz = mx + dx * run / 2.0, my + dy * run / 2.0, mz + dz * run / 2.0
+        if run >= 2.0 * along and all(
+                solid_at(fx + sx * k * across, fy + sy * k * across,
+                         fz + sz * k * across) for k in (-1.0, 1.0)):
+            return (f"{{head}}; a {{size}} opening fits centred at "
+                    f"({{fx:.2f}}, {{fy:.2f}}, {{fz:.2f}})")
+        return (f"{{head}}, narrower than a {{size}} opening — no position on "
+                f"that face can take it. This needs a plan change (a boss or "
+                f"a thicker wall to cut into, or a smaller opening); "
+                f"resending cannot work")
+    except Exception:
+        return plain
+
+
 shells_before = _shells(body)
 inp = root.features.extrudeFeatures.createInput(
     prof, adsk.fusion.FeatureOperations.CutFeatureOperation)
@@ -6756,10 +6866,7 @@ print(f"{face} pocket in {body_name}: removed {{removed:.1f}} mm3 of an "
       f"expected {{expected:.1f}} mm3 ({{100.0 * removed / expected:.0f}}%), "
       f"volume {{before:.1f}} -> {{after:.1f}} mm3")
 if removed <= 0:
-    raise ValueError(
-        f"the pocket removed nothing. ({center_x_mm}, {center_y_mm}, "
-        f"{center_z_mm}) is not on the {face} face of {body_name}, or it is "
-        f"off the edge of it")
+    raise ValueError(_pocket_miss())
 genus_after = _genus_of(body)
 shells_after = _shells(body)
 print(f"holes through the part: {{genus_before}} -> {{genus_after}}")

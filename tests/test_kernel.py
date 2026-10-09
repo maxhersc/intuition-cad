@@ -746,6 +746,41 @@ check("a pocket hanging off the face is refused as cutting air",
           "ops.face_pocket(body_name='Blk', face='top', center_x_mm=34, "
           "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=20, "
           "depth_mm=3)"))
+# A POCKET THAT REMOVES NOTHING SAYS WHY, AND WHERE. 20261008_181909 put four
+# M3 holes at (41.75, 25.65) on a box whose top was a 1.7 mm rim, was told
+# only "not on the top face, or off the edge of it", and spent eight attempts
+# changing Z. The same box, here:
+fresh()
+ok("ops.extrude_rectangle(body_name='Base', length_mm=93.5, width_mm=61.3, "
+   "height_mm=24.6)")
+ok("ops.shell_body(body_name='Base', wall_mm=1.7, open_face='top')")
+rim = refused("ops.face_pocket(body_name='Base', face='top', "
+              "center_x_mm=41.75, center_y_mm=25.65, center_z_mm=22.9, "
+              "length_mm=3.2, depth_mm=4, shape='round', through='no')")
+check("a hole over the cavity is told there is no material under it",
+      "no material under (41.75, 25.65" in rim, rim)
+check("  ...and how wide the rim it could have used is",
+      "runs 1.7" in rim, rim)
+check("  ...and that NO position on that rim takes a Ø3.2 hole",
+      "no position on that face can take it" in rim
+      and "plan change" in rim, rim)
+check("  ...in a message the builder is shown whole",
+      len(rim) <= 600, len(rim))     # llm.ERROR_PREVIEW_CHARS
+fresh()
+ok("ops.extrude_rectangle(body_name='Thick', length_mm=60, width_mm=40, "
+   "height_mm=20)")
+ok("ops.shell_body(body_name='Thick', wall_mm=8, open_face='top')")
+thick = refused("ops.face_pocket(body_name='Thick', face='top', "
+                "center_x_mm=20, center_y_mm=0, center_z_mm=20, "
+                "length_mm=3.2, depth_mm=4, shape='round')")
+check("on a rim wide enough, it names a centre that fits",
+      "fits centred at (26.00, 0.00" in thick, thick)
+off = refused("ops.face_pocket(body_name='Thick', face='top', "
+              "center_x_mm=45, center_y_mm=0, center_z_mm=20, "
+              "length_mm=3.2, depth_mm=4, shape='round')")
+check("a point off the part entirely is measured the same way",
+      "no material under (45.00" in off and "fits centred at" in off, off)
+block()                      # the checks below cut into the plain block
 check("a rect pocket with no width is refused",
       "needs width_mm" in refused(
           "ops.face_pocket(body_name='Blk', face='top', center_x_mm=0, "
