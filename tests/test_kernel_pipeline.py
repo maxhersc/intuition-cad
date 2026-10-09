@@ -104,14 +104,20 @@ check("the ported actions are exactly the operations the kernel has",
       set(described["ops"]) - extra == set(fusion_actions.KERNEL_PORTED),
       sorted((set(described["ops"]) - extra)
              ^ set(fusion_actions.KERNEL_PORTED)))
-for action in fusion_actions.available():
+# A MACRO HAS NO OPERATION OF ITS OWN. `enclosure` is offered on the kernel
+# because every piece it expands into is ported (`fusion_actions.kernel_has`),
+# so it is in `available()` and has no signature to compare against; its pieces
+# are each compared here in their own right.
+operations = [a for a in fusion_actions.available()
+              if a.id in fusion_actions.KERNEL_PORTED]
+for action in operations:
     slots = {s.name: s.required for s in action.slots}
     params = {p["name"]: p["required"]
               for p in described["signatures"][action.id]}
     check(f"`{action.id}`: the action's slots are the operation's arguments",
           slots == params, (slots, params))
 check("and that loop ran over every ported action",
-      len(fusion_actions.available()) == len(fusion_actions.KERNEL_PORTED) >= 12)
+      len(operations) == len(fusion_actions.KERNEL_PORTED) >= 12)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A marked mug plan, built by the real builder loop in the real kernel")
@@ -236,15 +242,21 @@ PEG = ("post = Part.makeCylinder(4, 20, V(0, 0, 8))\n"
        "    raise ValueError('the post did not fuse')\n"
        "set_body('Plate', joined)\n"
        "print('height', round(bbox(joined).ZLength, 1))")
-outcome, ctx = drive("geometryAgent", "geometry", {
-    "design_intent": {}, "parameters": [],
-    "steps": ["1. a 40 x 40 x 10 plate", "2. a Ø8 post on it"]}, [
+# TWO BUILDERS, because no shipped agent writes scripts any more: the
+# geometry builder is actions-only and refuses `run_script` at the parser, so
+# the plate is an action and the scripts go through the test-only
+# `scriptBuilderAgent` that exists to drive this path (see `_script_builder`).
+PEG_PLAN = {"design_intent": {}, "parameters": [],
+            "steps": ["1. a 40 x 40 x 10 plate", "2. a Ø8 post on it"]}
+drive("geometryAgent", "geometry", PEG_PLAN, [
     {"tool": "run_action", "action": "extrude_rectangle",
      "args": {"body_name": "Plate", "length_mm": 40, "width_mm": 40,
               "height_mm": 10}},
+    {"tool": "done", "summary": "a plate"}])
+outcome, ctx = drive("scriptBuilderAgent", "geometry", PEG_PLAN, [
     {"tool": "run_script", "script": "sk = root.sketches.add(root.xYConstructionPlane)"},
     {"tool": "run_script", "script": PEG},
-    {"tool": "done", "summary": "a plate with a post"}])
+    {"tool": "done", "summary": "a plate with a post"}], fresh=False)
 plate = body(ctx.state, "Plate")
 check("a Fusion script is stopped by preflight and never reaches the kernel",
       any("`root` is Fusion's" in p for p in PROMPTS), PROMPTS[-1][-800:])
