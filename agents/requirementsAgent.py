@@ -85,9 +85,9 @@ WHAT THE SPEC MUST COVER
                 the bare board), and each opening the user needs (a port, a
                 header, a vent) as a feature on the face it is reached from.
                 A PART THAT HOLDS SOMETHING A HAND TAKES IN AND OUT (a card,
-                a battery, a tool, a phone) lists the ARTICLE — its three
-                real sizes and how many — as a constraint, and says how it is
-                taken out: "each cell is pulled out by its top with two
+                a battery, a tool, a phone) records the ARTICLE — its three
+                real sizes and how many — in `article` (below), and says in
+                `constraints` how it is taken out: "each cell is pulled out by its top with two
                 fingers". Do NOT size the pocket from the article's full
                 length: a pocket as deep as the article leaves nothing to
                 grip. If you state a pocket depth at all, leave at least 6 mm
@@ -95,6 +95,18 @@ WHAT THE SPEC MUST COVER
                 notch at the mouth (at least 12 mm wide, reaching 4 mm below
                 the article's top) as a feature of its own. The planner is
                 checked on exactly this.
+- article       ONLY for a part that holds, carries, encloses or fits round
+                something: {"what": "TV remote control", "size_mm": [45, 20,
+                170], "count": 1, "source": "user"} — source is user |
+                research | table | assumed. THE ARTICLE IS NOT THE PART. A
+                size the user gives for the thing being held is the
+                ARTICLE's size and goes here, never into dimensions_mm: "a
+                holder for a remote about 45 wide and 170 long" describes the
+                remote. dimensions_mm is the PART, which is always larger —
+                the article plus clearance plus a wall — so derive it from the
+                article, or leave the overall size out and let the planner
+                derive it. The planner is checked against this field: it
+                must declare the article at exactly this size.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human

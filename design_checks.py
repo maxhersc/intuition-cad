@@ -1608,6 +1608,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {})
+        findings += _article_spec_findings(intent, requirements)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -5034,6 +5035,87 @@ def _spec_dims(requirements) -> dict[str, float]:
             if value is not None:
                 out[_dim_name(name)] = value
     return out
+
+
+#: How far the plan's `article_mm` may sit from the spec's `article.size_mm`
+#: on any one size before it counts as a different article. Rounding, not
+#: redesign: 44 for a 45 mm remote is the planner shrinking the article to fit.
+ARTICLE_SPEC_TOLERANCE_MM = 0.3
+
+
+def _article_spec_findings(intent: dict, requirements) -> list[Finding]:
+    """The plan's article has to be the SPEC's article, at the spec's size.
+
+    THE ARTICLE HAD NOWHERE TO LIVE BEFORE THE PLAN. A 2026-10-10 run was a
+    wall holder for "a TV remote control, about 45 mm wide, 20 mm thick and
+    170 mm long". The spec has no field for the thing being held, so those
+    numbers went into `dimensions_mm` as the HOLDER's size; the planner, told
+    the spec is authoritative, then declared the remote as 44 x 168 x 14 so it
+    would fit — an article nobody stated, smaller than the user's — and a
+    pocket the remote's own width with no clearance. FUNCTIONAL_FIT says in
+    capitals that a plan does not get to invent the article's size, and
+    nothing measured it.
+
+    `requirementsAgent` now records the article in `spec.article`, and this
+    holds the plan to it: `function.article_mm` must state it, at its size.
+    Blocking, because both failures are the plan contradicting a stated fact.
+    Silent when the spec names no sized article — a liquid, a hand, an
+    unsized thing — which is every spec written before the field existed.
+
+    And ADVISORY when the spec's own `dimensions_mm` is the article's size: a
+    part that holds something is larger than it, so a spec whose part and
+    article are the same size has put the article's numbers in the wrong
+    field. The planner is told to derive the envelope from the article.
+    """
+    article = (requirements or {}).get("article") if isinstance(
+        requirements, dict) else None
+    if not isinstance(article, dict):
+        return []
+    size = _three_dims(article.get("size_mm"))
+    if size is None:
+        return []
+    what = str(article.get("what") or "the article").strip() or "the article"
+    mm = lambda v: " x ".join(f"{d:g}" for d in v)         # noqa: E731
+    findings: list[Finding] = []
+    fn = intent.get("function")
+    stated = _three_dims(fn.get("article_mm")) if isinstance(fn, dict) else None
+    encloses = isinstance(fn, dict) and str(
+        fn.get("mode") or "").strip().lower() == "encloses"
+    if stated is None and encloses:
+        findings.append(Finding(
+            "D3",
+            f"The spec gives the article this part is built around — {what}, "
+            f"{mm(size)} mm — and design_intent.function.article_mm does not "
+            f"state it. Copy it there exactly, [{', '.join(f'{d:g}' for d in size)}], "
+            f"and size the cavity and the part from it: the article's size is "
+            f"what the part is sized from, and the fit is checked against it.",
+            blocking=True))
+    elif stated is not None and any(
+            abs(a - b) > ARTICLE_SPEC_TOLERANCE_MM
+            for a, b in zip(sorted(stated), sorted(size))):
+        findings.append(Finding(
+            "D3",
+            f"design_intent.function.article_mm is {mm(stated)} mm, and the "
+            f"spec gives {what} as {mm(size)} mm"
+            + (f" (from {article.get('source')})" if article.get("source") else "")
+            + ". The article is a real thing whose size was stated; it is not "
+              "yours to change to make it fit. Declare it at the spec's size "
+              "and make the cavity and the part larger instead.",
+            blocking=True))
+    dims = (requirements or {}).get("dimensions_mm")
+    part = sorted(_number(v) for v in dims.values()
+                  if _number(v)) if isinstance(dims, dict) else []
+    if len(part) == 3 and all(abs(a - b) <= ARTICLE_SPEC_TOLERANCE_MM
+                              for a, b in zip(part, sorted(size))):
+        findings.append(Finding(
+            "D3",
+            f"The spec's dimensions_mm ({mm(part)} mm) are the size of "
+            f"{what} itself. A part that holds something is larger than it: "
+            f"treat those numbers as the article's, and derive the envelope "
+            f"from it — the article plus its clearance plus a wall on every "
+            f"side but the opening.",
+            blocking=False))
+    return findings
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:

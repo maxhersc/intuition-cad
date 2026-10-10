@@ -19,6 +19,7 @@ Sections in this file:
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
 - A holder has to let the article out again
+- The article had nowhere to live, so its size became the part's
 
 
 ## Design quality (the thing this system is actually for)
@@ -2200,4 +2201,28 @@ lidded Pi cases, so the logs are not a false-positive sweep: the coverage is the
 fixture matrix in `test_function_logic`. Its "correct" sideways key-tag fixture
 turned out to slide a tag fully into a side pocket with nothing to push it out
 by — it now has a thumb notch, and the notch-less version is a blocking case.
+## The article had nowhere to live, so its size became the part's
+
+A 2026-10-10 run: "a wall-mounted holder for a TV remote control, about 45 mm
+wide, 20 mm thick and 170 mm long". The requirements spec has `part`,
+`dimensions_mm`, `features`, `constraints` and `assumptions` — nowhere to put
+the thing being held — so the remote's numbers went into `dimensions_mm` as the
+HOLDER's size. The planner, told the spec is authoritative, then declared the
+remote as `article_mm` 44 x 168 x 14 — smaller than the user's, a size nobody
+stated — so it would fit, and cut a pocket at the remote's own width with no
+clearance. Research for the real size had failed too (see `research.md`, the
+same date). Every fit check passed, because the fit was checked against an
+invented article.
+
+`spec.article` now holds it: `{"what", "size_mm", "count", "source"}`, and
+`requirementsAgent` is told THE ARTICLE IS NOT THE PART — a size the user gives
+for the thing held is the article's, and `dimensions_mm` is the larger part.
+`_article_spec_findings` holds the plan to it: an enclosing plan must state the
+spec's article as `article_mm` (blocking), at the spec's size within
+`ARTICLE_SPEC_TOLERANCE_MM` in any order (blocking — "not yours to change to
+make it fit"), and a spec whose `dimensions_mm` equal the article's size is
+pointed out to the planner (advisory: derive the envelope from the article).
+Silent for every spec without the field, which is every spec on record, so the
+replay over the logs is trivially silent; the coverage is the fixture set in
+`test_function_logic`.
 
