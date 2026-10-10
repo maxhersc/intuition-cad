@@ -4614,4 +4614,32 @@ check("the check is reached from check_plan",
           {"design_intent": {**_FR_INTENT, "archetype": "Case"},
            "parameters": [], "steps": _CORNER})))
 
-raise SystemExit(report(min_checks=854))
+section("a box and its lid composed by hand, when [enclosure] builds both")
+_BOXED = ["1. [user_parameters] sizes",
+          "2. [extrude_rectangle] base block 90 x 61 x 25 -> 'Base'",
+          "3. [shell_body] shell 'Base' open at the top, wall 2",
+          "4. bosses for M3 screws in each corner",
+          "5. [extrude_rectangle] lid 90 x 61 x 2 on top -> 'Lid'"]
+_e = design_checks._enclosure_findings({"steps": _BOXED})
+check("a hand-composed box with a screwed lid is sent to [enclosure], closure screws",
+      len(_e) == 1 and _e[0].blocking and "closure `screws`" in _e[0].text,
+      [x.text[:120] for x in _e])
+check("  ...a hinged one gets closure plain, for the [hinge] after it",
+      "closure `plain`" in design_checks._enclosure_findings({"steps": [
+          "1. [extrude_rectangle] box 80 x 60 x 40 -> 'Base'",
+          "2. [shell_body] hollow it", "3. lid plate 2 mm",
+          "4. [hinge] on the back edge"]})[0].text)
+check("a plan already using [enclosure] is silent",
+      design_checks._enclosure_findings({"steps": [
+          "1. [enclosure] 90 x 61 x 25, closure screws",
+          "2. [face_pocket] ports through the -Y side of 'Base'"]}) == [])
+check("a revolved vessel with a cap is not a box — silent",
+      design_checks._enclosure_findings({"steps": [
+          "1. [revolve_profile] bottle body", "2. [shell_body] hollow it",
+          "3. a screw lid on the neck"]}) == [])
+check("a part that is only a lid, or a box with no cavity, is silent",
+      design_checks._enclosure_findings({"steps": ["1. a lid 90 x 61 x 2"]}) == []
+      and design_checks._enclosure_findings({"steps": [
+          "1. [extrude_rectangle] solid base block", "2. a lid on top"]}) == [])
+
+raise SystemExit(report(min_checks=859))

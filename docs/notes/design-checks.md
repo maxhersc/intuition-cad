@@ -19,6 +19,7 @@ Sections in this file:
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
 - Positions measured from a corner, on a body built round the origin
+- A box and its lid composed by hand, when [enclosure] builds both
 
 
 ## Design quality (the thing this system is actually for)
@@ -2174,4 +2175,22 @@ centred-default action. The `[enclosure]` planner note now says it is centred
 and how to place corner-measured positions. (The new position regex is
 `_XY_POINT`: a first draft named it `_POINT`, silently replacing the 3-D one
 the handle checks use, and eleven handle checks failed — the suite caught it.)
+## A box and its lid composed by hand, when [enclosure] builds both
+
+`[enclosure]` was added because 21 of 49 ledgered runs were boxes with lids and
+the gate kept finding the same faults in them. Its planner note says to use it
+for any case, box or enclosure with a lid. Since it landed, 7 of the 9 lidded
+plans on record composed the box anyway, and a live 2026-10-10 Pi 5 case shows
+what that costs: its screw bosses hung from the lid plane, touching nothing,
+and would not join (the step was set aside), and its lid was built 89.6 x 60.6
+for an 85.8 x 56.8 opening. The post-build review found both, after 38 minutes.
+
+`_enclosure_findings` (blocking, D3) fires on a plan that names a lid, builds
+a box/base/case round a cavity, and uses no `[enclosure]`; it names the closure
+the plan was reaching for (`screws` if it mentions screws, M-sizes or bosses,
+`lip`, else `plain` for a [hinge]) and the order of the steps that follow.
+Silent for a plan already using the action, a part that is only a lid, a box
+with no cavity, and a revolved vessel with a cap (the sweep's one non-box hit
+was a water bottle). Swept over the record it fires on 22 runs' plans — every
+hinged box and every Pi case, and nothing else.
 

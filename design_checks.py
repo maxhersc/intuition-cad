@@ -1484,6 +1484,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _signature_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {})
         findings += _frame_findings(plan or {}, intent)
+        findings += _enclosure_findings(plan or {})
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -4973,6 +4974,60 @@ def _frame_findings(plan: dict, intent: dict) -> list[Finding]:
         f"{first + 1} center_x_mm={w / 2:g} and center_y_mm={d / 2:g} so the "
         f"body runs 0..{w:g} x 0..{d:g}, or subtract ({w / 2:g}, {d / 2:g}) "
         f"from every position.",
+        blocking=True)]
+
+
+_LID = re.compile(r"\blid\b", re.I)
+_BOX_WORDS = re.compile(r"\b(?:base|box|case|enclosure|container|housing|tray)\b",
+                        re.I)
+_HOLLOWED = re.compile(r"\[(?:shell_body|clear_void|cut_pocket|face_pocket)\]|"
+                       r"\bshell|\bhollow|\bcavity\b", re.I)
+
+
+def _enclosure_findings(plan: dict) -> list[Finding]:
+    """A box and its lid composed from primitives, when one action builds both.
+
+    `[enclosure]` exists because 21 of 49 ledgered runs were boxes with lids
+    and the gate found the same faults in them a different way each time. Its
+    planner note says to use it for any case, box or enclosure with a lid, and
+    since it landed 7 of the 9 lidded plans on record composed the box anyway:
+    a live 2026-10-10 Pi 5 case hung its screw bosses from the lid plane where
+    they touched nothing and would not join, and sized its lid larger than the
+    opening it sat in. `[enclosure]` puts a boss with a pilot hole in each
+    inside corner and the lid on the rim, from four numbers.
+
+    Blocking, and narrow: a plan that names a lid, builds a box or base round
+    a cavity, and uses no `[enclosure]`. A plan whose part IS only a lid, and
+    any plan already using the action, are silent.
+    """
+    raw = (plan or {}).get("steps")
+    text = "\n".join(map(str, raw)) if isinstance(raw, list) else str(raw or "")
+    if "[enclosure]" in text or not _LID.search(text):
+        return []
+    # A REVOLVED vessel with a cap — a bottle, a jar — is not a box: the
+    # sweep's one non-box hit was "Design a usable water bottle".
+    if re.search(r"\[revolve_|\brevolve (?:the|a|its) (?:profile|body)|\bbottle\b|\bjar\b", text, re.I):
+        return []
+    if not (_BOX_WORDS.search(text) and _HOLLOWED.search(text)):
+        return []
+    closure = ("screws" if re.search(r"\bscrew|\bM\d\b|\bboss", text, re.I)
+               else "lip" if re.search(r"\blip\b|press|snap", text, re.I)
+               else "plain")
+    return [Finding(
+        "D3",
+        f"This plan composes a box and its lid from separate steps. "
+        f"[enclosure] builds both in ONE step — the base hollowed open at the "
+        f"top and the lid standing on its rim — with closure `{closure}`"
+        + (" putting a boss with a pilot hole in each inside corner and a "
+           "clearance hole through the lid above it" if closure == "screws"
+           else "")
+        + ", and every piece keeps the outcome guard it was proved with. "
+          "Composed by hand, the bosses, the lid's size and the hole positions "
+          "are each a place to go wrong, and they have: replace the box and "
+          "lid steps with one [enclosure] (length, width, CLOSED height, wall, "
+          "lid), then the port cut-outs as [face_pocket] through=yes on the "
+          "base's sides, edge breaks, any [hinge], and [make_component] for "
+          "the base (grounded) and the lid.",
         blocking=True)]
 
 
