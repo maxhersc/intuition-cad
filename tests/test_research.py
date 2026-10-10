@@ -1543,11 +1543,12 @@ check("  ...and nothing was ever put to the user as a pause",
 pipeline.get_agent_decision = _saved_decision
 research.fetch = _saved_fetch
 
-section("...unless research cannot help, in which case the user is still asked")
+section("...and once research is spent, a world fact is ESTIMATED, not asked")
 
-# Once the budget is spent, redirecting would only ever produce a REFUSED
-# outcome and never reach the user — so past the cap the question goes to
-# them exactly as it always did.
+# It used to go to the user here. But the user is no more likely to know a
+# published figure than the model — this mechanism's own premise — and on
+# 2026-10-10 an unattended Pi 5 run sat twice on "the positions of each
+# connector". The stage is told to proceed on a tolerant estimate instead.
 pipeline.get_agent_decision, _seen = _script({
     "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PLAN_JSON],
 })
@@ -1560,9 +1561,30 @@ try:
     pipeline.stage_plan(_ctx)
 finally:
     pipeline.ask_user = _saved_ask
-check("once the research budget is spent the same question goes to the user",
-      _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]]
-      and "researchAgent" not in _seen["calls"], str(_asked_user))
+check("once the research budget is spent, a world fact is NOT put to the user",
+      _asked_user == [] and "researchAgent" not in _seen["calls"], str(_asked_user))
+check("  ...the stage is told to estimate, generously, and to record it",
+      "Answered by the harness, not the user"
+      in _seen["prompts"]["designPlannerAgent"][1]
+      and "generous" in _seen["prompts"]["designPlannerAgent"][1])
+
+# Asked a SECOND time, it goes to the user: the stage has now said twice that
+# it cannot proceed without the figure.
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PAUSE_WORLD_FACT_JSON,
+                           _PLAN_JSON],
+})
+_asked_user = []
+pipeline.ask_user = lambda q: (
+    _asked_user.append(q), "25.4 mm core, 19 mm wide")[1]
+_ctx = _planning_ctx()
+_ctx.research_spent = pipeline.MAX_RESEARCH_REQUESTS
+try:
+    pipeline.stage_plan(_ctx)
+finally:
+    pipeline.ask_user = _saved_ask
+check("  ...and asked AGAIN, it goes to the user after all",
+      _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]], str(_asked_user))
 
 # A genuine preference must never be redirected, budget or not — research
 # cannot answer "would you like a handle" and misreading it as a lookup would
@@ -2060,5 +2082,5 @@ check("a brief-triggered pass may still skip on its first turn",
       _generic["n"] == 1, _generic)
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=235))
+raise SystemExit(report(min_checks=237))
 

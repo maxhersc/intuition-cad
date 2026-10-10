@@ -4,6 +4,7 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 
 Sections in this file:
 - Research — the only source of numbers that describes THIS object
+- A world fact research could not find is estimated, not asked — 2026-10-10
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -346,4 +347,27 @@ end: an unsourced guess on turn one is refused and the same object's fact
 comes back genuinely VERIFIED once the agent actually fetches a page, and the
 identical unsourced guess on the run's last turn is accepted rather than
 refused into a dead loop.
+
+
+## A world fact research could not find is estimated, not asked — 2026-10-10
+
+`run_stage_with_pause` redirects a `pause` that asks for a world fact to
+research, on the premise that the user is no more likely to know a published
+figure than the model is. But once `MAX_RESEARCH_REQUESTS` was spent, it sent
+the very same question to the user "exactly as it always did" — the premise
+abandoned at the point it matters most. Two unattended Pi 5 runs on 2026-10-10
+sat on "the positions (distance from board edges) of each connector" after
+research had verified the board and its holes but not the connectors.
+
+Past the budget, a question `pause_is_researchable` classes as a world fact is
+answered by the harness with `ESTIMATE_INSTEAD`: proceed on the best estimate
+(research block, then tables, then recall), make the design TOLERANT of it —
+openings and clearances a few millimetres generous, one larger opening over
+several tight ones where a position is uncertain — and record the estimate in
+`assumptions` or a parameter description. The user sees a note naming what was
+estimated. Asked a second time (`ctx.estimated`), the question does go to the
+user: the stage has twice said it cannot proceed. A question about what the
+user wants is never caught (`pause_is_researchable` refuses preference
+markers). `test_research` pins the estimate, the generous wording, and the
+second-ask fallback.
 
