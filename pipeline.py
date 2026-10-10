@@ -482,6 +482,10 @@ class BuildOutcome:
     #: only participant that can choose a different operation.
     missing_action: str = ""
     missing_action_why: str = ""
+    #: (plan step, why) for each step the harness set aside so the rest of the
+    #: plan could be built — see `MAX_SKIPPED_PLAN_STEPS`. A part missing one
+    #: of these was not designed without it; the build could not make it.
+    skipped: list[tuple[int, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -3882,12 +3886,16 @@ def _plan_block(ctx: PipelineContext, phase: str,
     # it was from a history whose older entries have had their scripts elided
     # (see `format_history`). Four characters a step buys that back.
     claimed = _claimed_plan_steps(builder_steps or [])
+    given_up = {n for n, _ in _skipped_plan_steps(builder_steps or [])}
     marks = {True: "[x]", False: "[!]"}
     steps = "\n".join(
-        f"{marks.get(claimed.get(i), '[ ]')} {i}. "
+        f"{'[-]' if i in given_up else marks.get(claimed.get(i), '[ ]')} {i}. "
         f"{s if isinstance(s, str) else json.dumps(s)}"
         for i, s in enumerate(ctx.plan.get("steps", []), 1)
     )
+    if given_up:
+        steps += ("\n\n[-] GIVEN UP: the harness set this step aside after it "
+                  "stalled the build. Do not attempt it again; build the rest.")
     if claimed:
         steps += ("\n\n[x] built, [!] tried and still failing, [ ] no script "
                   "was labelled with it. Ticked from the `plan_step` on each "
@@ -4015,6 +4023,27 @@ STALL_IDLE_STEPS = MAX_PAUSE_ROUNDS
 #: that no sanctioned probe sequence reaches it and short enough to save ~35
 #: of the 40 steps such a build would otherwise spend.
 STALL_NO_PROGRESS_SCRIPTS = STALL_CONSECUTIVE_FAILURES
+
+#: Plan steps one build may GIVE UP ON and carry on past, before a stall ends
+#: the build as it always did.
+#:
+#: A STALL USED TO END THE WHOLE BUILD, AND EVERYTHING AFTER THE STUCK STEP WAS
+#: NEVER MADE. 20261008_144235 was a Pi 5 case: step 5 (a lid-screw pocket in
+#: each boss) failed on a guard five times, the stall guard stopped the build,
+#: and steps 6-8 — the lid, the port slot and every fillet — were never
+#: attempted. The part was handed over with no lid, no port opening and sharp
+#: edges, and the one review it got could only say so. Rule 10 of the builder's
+#: own prompt says "build everything else first", and the record says it does
+#: not: the stall lands on the step it is stuck on.
+#:
+#: So the harness does what rule 10 asks. When the build stalls on failures of
+#: ONE labelled plan step, other steps are still unbuilt and at least one has
+#: been built, that step is set aside — named in the plan, in the history and in
+#: the outcome the reviewers and the user read — and the build carries on with
+#: the rest, its stall counters starting again from there. Two per build: a
+#: plan whose third step will not build is a plan that needs the planner, and
+#: a stall after that ends the build exactly as before.
+MAX_SKIPPED_PLAN_STEPS = 2
 
 # ─── The step budgets and the wall clock did not know about each other ───────
 #
@@ -4739,6 +4768,67 @@ def _stall_reason(steps: list[dict], baseline: int | None = None) -> str:
     return ""
 
 
+def _skipped_plan_steps(steps: list[dict]) -> list[tuple[int, str]]:
+    """The plan steps this build gave up on, and why, in the order it did."""
+    return [(s["plan_step"], s.get("stdout") or "") for s in steps
+            if s.get("tool") == "skip_step" and isinstance(s.get("plan_step"), int)]
+
+
+def _step_to_skip(ctx: PipelineContext, steps: list[dict],
+                  window: int) -> int | None:
+    """The plan step a stalled build should set aside, or None to stop it.
+
+    Only a stall on FAILURES of one labelled step qualifies: the last script
+    since *window* failed and carries a `plan_step`. A build stalled on doing
+    nothing, or on unlabelled work, has no step to name and stops as it always
+    did. Also None when the build has nothing to carry on to — nothing built
+    yet (a plan whose first steps fail is a plan for the planner), or no other
+    step left unbuilt — and once `MAX_SKIPPED_PLAN_STEPS` are spent.
+    """
+    skipped = {n for n, _ in _skipped_plan_steps(steps)}
+    if len(skipped) >= MAX_SKIPPED_PLAN_STEPS:
+        return None
+    recent = _scripts(steps[window:])
+    last = next((s for s in reversed(recent) if s.get("status") != "undone"), None)
+    if last is None or last.get("status") != "failure":
+        return None
+    which = last.get("plan_step")
+    if not isinstance(which, int) or isinstance(which, bool) or which in skipped:
+        return None
+    claimed = _claimed_plan_steps(steps)
+    if not any(claimed.values()):
+        return None
+    planned = _plan_steps_count(ctx)
+    left = [i for i in range(1, planned + 1)
+            if i != which and i not in skipped and not claimed.get(i)]
+    return which if left else None
+
+
+def _skip_notice(which: int, stall: str, steps: list[dict]) -> str:
+    """What the builder is told when the harness sets plan step *which* aside."""
+    failed = next((s for s in reversed(_scripts(steps))
+                   if s.get("status") == "failure"), {})
+    error = llm._condense_error(failed.get("error") or "")
+    return (f"GIVEN UP — plan step {which} could not be built ({stall}"
+            + (f"; last error: {_clip(error, 300)}" if error else "")
+            + f"). The harness has set it aside so the rest of the plan gets "
+              f"built. Do NOT attempt step {which} again in this build. Build "
+              f"every remaining step — the finishing pass included — then "
+              f"call done and name step {which} as not built.")
+
+
+def _skipped_block(steps: list[dict]) -> str:
+    """The steps the harness set aside, in full, every turn after it did.
+
+    The history keeps only the first few hundred characters of a step's
+    output, and the instruction NOT to try the step again is the part a
+    truncation would cut."""
+    notices = [s.get("stdout") or "" for s in steps if s.get("tool") == "skip_step"]
+    if not notices:
+        return ""
+    return _hr("PLAN STEPS SET ASIDE") + "\n" + "\n".join(f"- {n}" for n in notices)
+
+
 def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
                     steps: list[dict], summary: str,
                     stall_reason: str = "") -> BuildOutcome:
@@ -4772,7 +4862,8 @@ def _record_outcome(ctx: PipelineContext, phase: str, ended: str,
         unreached=_unbuilt_plan_steps(ctx, steps),
         unlabelled=_unlabelled_plan_steps(ctx, steps),
         labelled_scripts=sum(1 for s in scripts if s.get("plan_step")),
-        recurring=recurring, final_error=final)
+        recurring=recurring, final_error=final,
+        skipped=_skipped_plan_steps(steps))
     ctx.build_outcome = outcome
     # Appended as well as stored: `build_outcome` is the LAST attempt, which is
     # what the agents need, and the run log needs all of them — a phase that
@@ -4808,7 +4899,7 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
     # only thing that can tell anybody.
     if (not capped and not stalled and not on_clock
             and not outcome.recurring and not outcome.final_error
-            and not outcome.unreached):
+            and not outcome.unreached and not outcome.skipped):
         return ""
 
     lines = []
@@ -4848,6 +4939,15 @@ def _build_outcome_block(ctx: PipelineContext, audience: str, phase: str) -> str
         lines.append(f"The builder declared it finished: \"{outcome.summary}\"")
 
     lines.append(f"{outcome.scripts_run} script(s) run, {outcome.failures} failed.")
+
+    # GIVEN UP, which is neither "never reached" nor "designed out": the build
+    # tried each of these until it stalled, and the harness set it aside so
+    # the steps after it would still be built. Named here so nobody reads the
+    # missing feature as a decision.
+    for which, why in outcome.skipped:
+        lines.append(f"\nPlan step {which} could NOT be built and was set aside "
+                     f"so the rest of the plan would be: "
+                     f"{_clip(why.split(' The harness has set it aside')[0], 400)}")
 
     # PLAN STEPS NOTHING EVER REACHED, which is the one loss no measurement of
     # the part can recover: a mug missing its foot recess and one that never
@@ -5552,6 +5652,10 @@ def run_builder(
     # turns is the mutation that quietly multiplies `MAX_PHASE_BUILDER_STEPS`
     # by `MAX_ACTIONS_PER_TURN`.
     spent = 0
+    # Where the stall counters start reading. Moved past a step the harness
+    # gives up on, so the failures that stalled THAT step do not stop the
+    # build of the ones after it (`MAX_SKIPPED_PLAN_STEPS`).
+    window, window_baseline = 0, baseline
     while spent < max_steps:
         step_num = spent + 1
         spent += 1
@@ -5560,7 +5664,24 @@ def run_builder(
         # Checked BEFORE the call, not after the step, because the agent call
         # is the expensive thing here — 60-1000 s of the run. A build that has
         # proved it cannot execute must not buy one more.
-        stall = _stall_reason(steps, baseline)
+        stall = _stall_reason(steps[window:], window_baseline)
+        skip = _step_to_skip(ctx, steps, window) if stall else None
+        if skip is not None:
+            notice = _skip_notice(skip, stall, steps[window:])
+            steps.append({"tool": "skip_step", "plan_step": skip,
+                          "thought": f"the harness set plan step {skip} aside",
+                          "status": "skipped", "stdout": notice})
+            log(agent_name, {"tool": "skip_step", "plan_step": skip,
+                             "thought": stall}, {"status": "skipped",
+                                                  "stdout": notice})
+            emit("note", text=f"plan step {skip} could not be built — set "
+                              f"aside so the rest of the plan is built "
+                              f"({_clip(stall, 120)})")
+            window = len(steps)
+            window_baseline = (None if baseline is None
+                               else llm.timeline_len(ctx.state))
+            spent -= 1              # setting a step aside costs no model call
+            continue
         if stall:
             emit("build_stalled", agent=agent_name, phase=phase,
                  steps=len(steps), reason=stall)
@@ -5603,10 +5724,11 @@ def run_builder(
             + previous_attempt
             + _state_block(ctx, steps)
             + history
-            + _retry_block(steps, ctx.state,
+            + _skipped_block(steps)
+            + _retry_block(steps[window:], ctx.state,
                            actions_only="run_script" not in AGENT_TOOL_SPECS.get(agent_name, {}))
-            + _idle_block(steps)
-            + _no_progress_block(steps, baseline)
+            + _idle_block(steps[window:])
+            + _no_progress_block(steps[window:], window_baseline)
             + _clock_block()
             + _hr(f"YOUR NEXT TOOL CALL (step {step_num} of max {max_steps})")
             + "\nEmit exactly one JSON tool call."
@@ -6801,6 +6923,9 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
                 f"{a.failures} failure(s){note}")
             if a.final_error:
                 lines.append(f"       last error: {a.final_error.splitlines()[0][:120]}")
+            for which, _ in a.skipped:
+                lines.append(f"       set aside: plan step {which} (could not be "
+                             f"built; the rest of the plan was)")
 
     if ctx.trail:
         lines.append("")
