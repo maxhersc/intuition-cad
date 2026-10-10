@@ -68,11 +68,8 @@ import ipaddress
 import json
 import os
 import re
-import shutil
 import socket
 import ssl
-import subprocess
-import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -80,7 +77,6 @@ import urllib.request
 import zlib
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from pathlib import Path
 
 from agents import design_knowledge
 
@@ -619,7 +615,7 @@ class Source:
     #: Absolute URLs of pictures on the page, best candidate first. Not fetched
     #: — `fetch_image` does that, once, for the one the harness picks.
     images: list[str] = field(default_factory=list)
-    #: Read from a PDF (`pdf_text`), so its page can be rendered (`render_pdf`).
+    #: Read from a PDF (`pdf_text`). It has no product photo to look for.
     pdf: bool = False
     #: PDFs a Wikipedia article cites — a device's datasheet or drawing, which
     #: the maker's own site often refuses to serve this client. `cited_pdfs`.
@@ -1096,12 +1092,6 @@ def pdf_text(data: bytes) -> str:
 #: really are one (`%PDF`); anything else under that type is still refused.
 PDF_TYPES = ("application/pdf", "application/x-pdf", "application/octet-stream")
 
-#: The last few PDFs read, by final URL, so the page can be rendered for the
-#: researcher to look at without fetching it twice. Small on purpose.
-_PDF_SEEN: dict[str, bytes] = {}
-_PDF_SEEN_MAX = 4
-
-
 def _pdf_source(url: str, got, focus, limit: int) -> Source:
     """A fetched PDF as a Source: its text, quotable like any page's."""
     text = pdf_text(got.raw)
@@ -1116,58 +1106,11 @@ def _pdf_source(url: str, got, focus, limit: int) -> Source:
         return Source(url=url, final_url=got.final_url, title=title,
                       error="a PDF with no readable text (a scanned or "
                             "image-only document)")
-    _PDF_SEEN[got.final_url or url] = got.raw
-    while len(_PDF_SEEN) > _PDF_SEEN_MAX:
-        _PDF_SEEN.pop(next(iter(_PDF_SEEN)))
     tail = "\n[document truncated by the fetcher]" if got.truncated else ""
     room = limit - len(tail)
     text = (text[:room] if focus is None else excerpt(text, room, focus)) + tail
     return Source(url=url, final_url=got.final_url, title=title, text=text,
                   pdf=True)
-
-
-def render_pdf(source: Source, dest) -> Photo:
-    """The first page of a PDF this module read, as a picture. Never raises.
-
-    A drawing's numbers are in its text, and that is what facts are checked
-    against; what the text cannot say is which number belongs to which edge.
-    The picture shows that — FORM, never a dimension, the rule every photo
-    here is held to. macOS only (`sips`, which ships with it); elsewhere, and
-    for anything that goes wrong, there is no picture and nothing else
-    changes. The PDF is written to a fresh private directory and converted
-    there, never opened from where it was fetched.
-    """
-    raw = _PDF_SEEN.get(source.final_url) or _PDF_SEEN.get(source.url)
-    sips = shutil.which("sips")
-    if raw is None or sips is None:
-        return Photo(url=source.final_url or source.url, page=source.url,
-                     error="no PDF renderer on this machine")
-    try:
-        from PIL import Image
-    except ImportError:
-        return Photo(url=source.url, error="Pillow is not installed")
-    with tempfile.TemporaryDirectory(prefix="athena-pdf-") as tmp:
-        src, out = Path(tmp) / "page.pdf", Path(tmp) / "page.png"
-        src.write_bytes(raw)
-        try:
-            subprocess.run([sips, "-s", "format", "png", "-Z",
-                            str(IMAGE_MAX_EDGE * 2), str(src), "--out", str(out)],
-                           check=True, capture_output=True, timeout=30)
-            with Image.open(out) as img:
-                img.load()
-                img = img.convert("RGB")
-                img.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
-                width, height = img.size
-                img.save(dest, format="PNG")
-        except Exception as exc:            # noqa: BLE001 — no picture is a note
-            return Photo(url=source.final_url or source.url, page=source.url,
-                         error=f"could not render the PDF ({type(exc).__name__})")
-    # ITS OWN ADDRESS, not the PDF's. `verify` refuses a number whose source
-    # is the picture — a picture has no scale — and the first live run gave
-    # the picture the document's URL, so every fact quoted from the drawing's
-    # TEXT was refused as if it had been measured off the image.
-    return Photo(url=(source.final_url or source.url) + "#page=1-image",
-                 path=str(dest), page=source.url, width=width, height=height)
 
 
 def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Source:

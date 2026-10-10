@@ -2504,13 +2504,12 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         if not research.IMAGES or any(p.ok for p in photos) or not source.ok:
             return
         if source.pdf:
-            # A drawing has no product photo, but its page IS a picture of
-            # where everything is — see `research.render_pdf`.
-            shot = research.render_pdf(source, llm.RESEARCH_PHOTO_PATH)
-            if shot.ok:
-                photos.append(shot)
-                emit("photo", url=shot.url, ok=True, error="",
-                     width=shot.width, height=shot.height)
+            # NOT RENDERED, on measurement. A drawing's page shown as a picture
+            # moves this call to the vision model, and on 2026-10-10 the
+            # configured one read the Raspberry Pi 5 drawing into 25 VERIFIED
+            # facts with invented meanings ("l9_outer_diameter 13.3"); the text
+            # model, given the same PDF's text alone, labelled what it reported
+            # correctly. See docs/notes/research.md.
             return
         candidate = research.best_photo_url(source)
         if not candidate:

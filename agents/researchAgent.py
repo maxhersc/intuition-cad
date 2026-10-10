@@ -239,9 +239,10 @@ in drawing order, e.g.
     29 3.5 11.2 25.8 39.2 6
     56 47 29.1
 
-and, where it can, shows you the drawing's first page as a picture. Use the
-PICTURE to tell which edge each connector is on and which label locates it —
-form, never a size — and QUOTE THE NUMBER FROM THE TEXT, so it verifies:
+Labels on one line usually run along one edge, measured from the same corner.
+Report only what you can say with confidence: what each number locates and
+along which edge. A number whose meaning you cannot tell is not a fact —
+leave it out. QUOTE THE NUMBER FROM THE TEXT, so it verifies:
 
   {"field": "usb_c_centre_from_left_edge", "value": "11.2 mm", "value_mm":
    11.2, "source": "<the PDF's URL>", "quote": "29 3.5 11.2 25.8 39.2 6"}

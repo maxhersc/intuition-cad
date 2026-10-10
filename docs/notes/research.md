@@ -371,15 +371,16 @@ for a board whose connectors are on two.
   unreadable rather than shown to a model.
 - `fetch` reads `application/pdf`, and an octet-stream whose bytes really are
   `%PDF`; `_search` no longer skips PDF results.
-- `render_pdf`: on macOS the drawing's first page is rendered with `sips`
-  (written to and converted in a fresh private directory, then re-encoded
-  through Pillow) and becomes the researcher's picture. Measured: the
-  configured 12B vision model misread several of the Pi 5 drawing's labels, so
-  the picture is FORM only — which edge each connector is on — exactly the rule
-  every photo here is held to; the numbers come from the text. The picture has
-  its OWN address (`#page=1-image`): the first live run gave it the PDF's URL,
-  and `verify`, which refuses any number whose source is a picture, refused all
-  13 facts quoted from the drawing's text.
+- NOT rendered as a picture, on measurement. A prototype rendered the
+  drawing's first page (macOS `sips`) and attached it, which moves the
+  researcher's call to `NVIDIA_VISION_MODEL`. Live on 2026-10-10 the configured
+  12B vision model read the Pi 5 drawing into 25 facts that all VERIFIED —
+  every number really was in the text — with invented meanings
+  ("l9_outer_diameter 13.3"): worse than nothing, because VERIFIED outranks
+  the tables. The 120B text model, given the same PDF's text alone, labelled
+  what it reported correctly (board 85 x 56, verified against the official
+  drawing) and its two invented quotes were refused. Asked directly, it
+  verified the mounting-hole facts too. Revisit with a stronger vision model.
 - `cited_pdfs`: a fetched Wikipedia article lists the PDFs it cites, ranked by
   the pass's focus words. The maker's site often refuses this client
   (raspberrypi.com answers 403) while its document server does not, and an
@@ -387,9 +388,10 @@ for a board whose connectors are on two.
 
 `researchAgent` has a section on a device's mechanical drawing: how to get it
 (fetch a known URL directly — a wrong guess just fails —, the article's cited
-PDFs, or search), and to quote each number from the text while reading its
-meaning off the picture, one fact per hole pattern and per connector with the
-edge in the field name. `test_research` builds a real compressed PDF, checks
-the quote verifies, the octet-stream and bomb cases, the soup filter, the
-cited list, and that the loop reads a PDF result and shows its page.
+PDFs, or search), and to quote each number from the text, reporting only the
+numbers whose meaning it can state, one fact per hole pattern and per connector
+with the edge in the field name. `test_research` builds a real compressed PDF,
+checks the quote verifies, the octet-stream and bomb cases, the soup filter,
+the cited list, and that the loop reads a PDF result without attaching a
+picture.
 
