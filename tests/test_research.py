@@ -455,11 +455,20 @@ _pdf = research.fetch("https://example.com/pi5-mechanical-drawing.pdf")
 check("a PDF's text is read: a drawing's dimension labels come out as numbers",
       _pdf.ok and _pdf.pdf and "29 3.5 11.2 25.8 39.2 6" in _pdf.text
       and _pdf.title.startswith("PDF: "), (_pdf.error, _pdf.title))
-check("  ...so a fact about 11.2 VERIFIES against the drawing",
-      research.verify([{"field": "usb_c_centre_from_left_edge",
-                        "value": "11.2 mm", "value_mm": 11.2,
-                        "source": "https://example.com/pi5-mechanical-drawing.pdf",
-                        "quote": "29 3.5 11.2 25.8 39.2 6"}],
+# ...but a quote of bare numbers shows the figure, not what it measures. Live
+# on 2026-10-10 "height = 10.2 mm" came back VERIFIED off the Pi 5 drawing —
+# 10.2 is the Ethernet jack's offset — and a case was specified 11 mm deep.
+_bare = research.verify([{"field": "board_height", "value": "11.2 mm",
+                          "value_mm": 11.2,
+                          "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                          "quote": "11.2"}], [_pdf])[0]
+check("  ...but a fact quoting BARE NUMBERS off it is not VERIFIED",
+      _bare.status == research.UNSUPPORTED and "only numbers" in _bare.note,
+      (_bare.status, _bare.note))
+check("  ...while a quote that says what the number is still verifies",
+      research.verify([{"field": "drawing", "value": "Raspberry Pi 5",
+                        "value_mm": 5, "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                        "quote": "Drawing: Raspberry Pi 5"}],
                       [_pdf])[0].status == research.VERIFIED)
 _with_response(_FakeResponse(_PDF, ctype="application/octet-stream"))
 check("  ...also when the server calls it an octet-stream",
@@ -2124,8 +2133,8 @@ check("  ...and NO picture is attached: the call stays on the text model, "
       _images == [None], _images)
 check("the researcher is told how to use a mechanical drawing",
       "A DEVICE'S MECHANICAL DRAWING" in pipeline.agents.INSTRUCTIONS["researchAgent"]
-      and "QUOTE THE NUMBER FROM THE TEXT"
-      in pipeline.agents.INSTRUCTIONS["researchAgent"])
+      and "bare numbers shows that a figure is on the drawing, NOT what it"
+      in " ".join(pipeline.agents.INSTRUCTIONS["researchAgent"].split()))
 
 section("a PDF in a font with its own encoding is refused, not shown as soup")
 # The Raspberry Pi 5 product brief decodes as '!"#$ %&' and '4%3."4/15%':
@@ -2199,5 +2208,5 @@ check("  ...but an ordinary web page is not carried, only documents",
 check("  ...and merging the request back does not list the drawing twice",
       [x.url for x in _c8.research.sources].count("https://example.com/pi5.pdf") == 1)
 
-raise SystemExit(report(min_checks=257))
+raise SystemExit(report(min_checks=258))
 

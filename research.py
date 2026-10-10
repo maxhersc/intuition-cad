@@ -1898,6 +1898,17 @@ def verify(raw_facts, sources: list[Source], photos=(),
         elif not _quote_supports(fact.value_mm, fact.quote):
             fact.status = UNSUPPORTED
             fact.note = f"the quote does not contain {fact.value_mm:g} mm"
+        elif fact.value_mm is not None and not re.search(r"[A-Za-z]{2,}",
+                                                         fact.quote or ""):
+            # A QUOTE OF BARE NUMBERS SHOWS THE FIGURE, NOT WHAT IT MEASURES.
+            # A drawing's text is dimension labels in drawing order, and live
+            # on 2026-10-10 "height = 10.2 mm" came back VERIFIED off the Pi 5
+            # drawing — 10.2 is where the Ethernet jack sits; the board with
+            # its connectors stands about 17 tall — and a case was specified
+            # 11 mm deep. The number travels on as the reading it is.
+            fact.status = UNSUPPORTED
+            fact.note = ("the quote is only numbers, so it shows the figure is "
+                         "on the page but not what it measures")
         else:
             # EVERY NUMBER IN THE TABLE, by the same matcher one number goes
             # through. A silhouette is a dozen numbers and a quote is a

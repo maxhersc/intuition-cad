@@ -386,6 +386,17 @@ for a board whose connectors are on two.
   (raspberrypi.com answers 403) while its document server does not, and an
   article about a device cites that server.
 
+**A quote of bare numbers is a reading, not a verification.** With the above
+in place, a live run reported "height = 10.2 mm" as VERIFIED off the Pi 5
+drawing — the number really is in its text, so the quote check passed — but
+10.2 is where the Ethernet jack sits, and the board with its connectors stands
+about 17 tall. The case was specified 11 mm deep. `verify` now grades a fact
+whose quote has no words as UNSUPPORTED ("shows the figure is on the page but
+not what it measures"); it travels on as the reading it is, below the tables.
+So a drawing's text informs, and a datasheet's labelled lines ("Diameter:
+14.5 mm") verify. The researcher's drawing section says the same and tells it
+to leave out a number whose meaning it would be guessing.
+
 **A request starts with the documents the run already read.** Each research
 pass used to start with no pages, so the live Pi 5 run read the official
 drawing in its first pass and the planner's later request for the connector
