@@ -2503,6 +2503,15 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         """
         if not research.IMAGES or any(p.ok for p in photos) or not source.ok:
             return
+        if source.pdf:
+            # A drawing has no product photo, but its page IS a picture of
+            # where everything is — see `research.render_pdf`.
+            shot = research.render_pdf(source, llm.RESEARCH_PHOTO_PATH)
+            if shot.ok:
+                photos.append(shot)
+                emit("photo", url=shot.url, ok=True, error="",
+                     width=shot.width, height=shot.height)
+            return
         candidate = research.best_photo_url(source)
         if not candidate:
             return
@@ -2546,15 +2555,14 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         brief after search itself was fixed, it picked a PDF, a 403 and a
         page that timed out, and was out of turns with nothing. The top
         results are fetched here, together, so the turn after a search has
-        pages in it. A PDF is skipped: the fetcher cannot read one.
+        pages in it. A PDF is read like any page (`research.pdf_text`): it is
+        where a maker publishes a device's mechanical drawing.
         """
         results = research.search(query)
         hits.append((query, results))
         emit("note", detail=True, text=f"searched: {query}")
         have = {s.url for s in sources} | {s.final_url for s in sources}
-        urls = [url for _title, url in results
-                if url not in have
-                and not url.lower().split("?")[0].endswith(".pdf")]
+        urls = [url for _title, url in results if url not in have]
         # A marketplace or an aggregator is read only when nothing else was
         # found: see `research.WEAK_HOSTS` for the page that earned this.
         urls = ([u for u in urls if not research.weak_source(u)]

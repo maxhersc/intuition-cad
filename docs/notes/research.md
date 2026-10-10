@@ -4,6 +4,7 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 
 Sections in this file:
 - Research — the only source of numbers that describes THIS object
+- A device's drawing is a PDF, and research could not read one — 2026-10-10
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -346,4 +347,46 @@ end: an unsourced guess on turn one is refused and the same object's fact
 comes back genuinely VERIFIED once the agent actually fetches a page, and the
 identical unsourced guess on the run's last turn is accepted rather than
 refused into a dead loop.
+
+
+## A device's drawing is a PDF, and research could not read one — 2026-10-10
+
+Every Pi 5 case on record was designed without the board's connector layout.
+The figures a case needs — mounting holes 58 x 49 mm at 3.5 in, the USB-C and
+both micro-HDMI centres along one long edge at 11.2 / 25.8 / 39.2, the USB and
+Ethernet stacks along the short edge at 47 / 29.1 / 10.2 — are on ONE page, the
+maker's mechanical drawing, which is a PDF. `fetch` refused every PDF ("not a
+text page") and `_search` skipped `.pdf` results, so research read marketplace
+pages that give only the outside size, and the plans cut one slot on one face
+for a board whose connectors are on two.
+
+- `pdf_text`: standard library only. Each FlateDecode stream is inflated under
+  `PDF_STREAM_MAX` / `PDF_TOTAL_MAX` and its text operators are read. On a
+  drawing the dimension labels come out in drawing order ("29 3.5 11.2 25.8
+  39.2 6"), which is exactly what `verify` needs: a fact about 11.2 quotes the
+  line and VERIFIES. A line is kept only if it is dimension labels or mostly
+  words (`_pdf_line_readable`), because a subset font with its own encoding
+  decodes as PRINTABLE symbol soup — the Pi 5 product brief reads `!"#$ %&` —
+  and a document with no words and fewer than eight numbers is refused as
+  unreadable rather than shown to a model.
+- `fetch` reads `application/pdf`, and an octet-stream whose bytes really are
+  `%PDF`; `_search` no longer skips PDF results.
+- `render_pdf`: on macOS the drawing's first page is rendered with `sips`
+  (written to and converted in a fresh private directory, then re-encoded
+  through Pillow) and becomes the researcher's picture. Measured: the
+  configured 12B vision model misread several of the Pi 5 drawing's labels, so
+  the picture is FORM only — which edge each connector is on — exactly the rule
+  every photo here is held to; the numbers come from the text.
+- `cited_pdfs`: a fetched Wikipedia article lists the PDFs it cites, ranked by
+  the pass's focus words. The maker's site often refuses this client
+  (raspberrypi.com answers 403) while its document server does not, and an
+  article about a device cites that server.
+
+`researchAgent` has a section on a device's mechanical drawing: how to get it
+(fetch a known URL directly — a wrong guess just fails —, the article's cited
+PDFs, or search), and to quote each number from the text while reading its
+meaning off the picture, one fact per hole pattern and per connector with the
+edge in the field name. `test_research` builds a real compressed PDF, checks
+the quote verifies, the octet-stream and bomb cases, the soup filter, the
+cited list, and that the loop reads a PDF result and shows its page.
 
