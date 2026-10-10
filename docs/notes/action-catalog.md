@@ -5108,7 +5108,7 @@ single class (14), ahead of identical resends (7). Each one is a model call
 spent being told a spelling. `SLOT_ALIASES` already rewrote the record's
 oldest slips; a 2026-10-10 run added three more, all with exactly one meaning:
 `combine` given `body_name` / `tool_body_name` (it alone spells its bodies
-`target_body` / `tool_body`, and a builder improvising it outside the plan's
+target_body and tool_body, and a builder improvising it outside the plan's
 marked actions sees only its index line), `extrude_rectangle` given `base_mm`,
 and `slot_cut` given `corner_r_mm: 0`. The first two are aliases now — applied
 only where the action lacks the old name and has the new one, so every action
