@@ -6,6 +6,7 @@ Sections in this file:
 - Builder reliability
 - One run, thirteen causes — 20261002_145745, "make a case for a pi5"
 - Materials: a name from a list, then one fixed script — 20261007_232546
+- A stalled build that left nothing is not reviewed — 2026-10-10
 
 
 ## Builder reliability
@@ -1262,3 +1263,20 @@ The sentence still opens exactly as before, so nothing that reads it changes. A
 run whose reviews passed reads the same as it always did.
 
 The cause of that run's stall is in `action-catalog.md` (the same date).
+
+
+## A stalled build that left nothing is not reviewed — 2026-10-10
+
+A kernel run's builder rewound to before plan step 1 to move two screw holes,
+which deleted every feature, and then stalled. `build_and_review` called
+`stage_analysis` on the empty design regardless: the inspector was handed
+"Bodies: none", spent a vision call, and PAUSED to ask the user whether that
+was really so — and only after the answer did the user get the
+accept/abort/describe question the stall had already earned.
+
+A stalled geometry build whose state has no bodies now skips the analysis: the
+issue is the stall itself ("The build left no geometry at all: ..."), and the
+reason the user reads says there is no part to review. A stalled build that
+did leave a part is reviewed exactly as before. `test_retry_escalation` drives
+both through the real `build_and_review`.
+

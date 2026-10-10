@@ -6374,6 +6374,22 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     history: list[list[str]] = []
     for attempt in range(1, MAX_REVIEW_ITERATIONS + 1):
         raise_if_cancelled()
+        # NOTHING TO REVIEW. A stalled build that left no body has a verdict
+        # already, and the inspector cannot add to it: on 2026-10-10 a builder
+        # rewound to before plan step 1, stalled, and the inspector was handed
+        # an empty design — and paused to ask the user whether "Bodies: none"
+        # was really so. The stall, stated plainly, goes to the user instead.
+        if (phase == "geometry" and outcome.ended == "stalled"
+                and not (ctx.state or {}).get("bodies")):
+            issues = [f"The build left no geometry at all: {outcome.stall_reason}."]
+            reason = (
+                f"The {phase} build was stopped early ({outcome.stall_reason}) "
+                f"and left nothing in the design, so there is no part to "
+                f"review. Rebuilding would restart the same builder on the "
+                f"same plan, so it is being put to you instead.")
+            emit("note", text="not reviewing — the stalled build left no bodies")
+            _trail(ctx, f"{phase} review {attempt}: skipped — no bodies to review")
+            break
         verdict = stage_analysis(
             ctx, phase, log, attempt=attempt,
             earlier=[i for past in history for i in past] or None)
