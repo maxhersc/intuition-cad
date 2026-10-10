@@ -386,9 +386,29 @@ check("an article that runs THROUGH the part is not judged",
 check("a cavity far wider than the article rattles — advisory, not a block",
       says(fit([32, 15, 8], steps=SIDEWAYS_STEPS + ["6. 8 deep."]), "rattle")
       and fits([32, 15, 8], steps=SIDEWAYS_STEPS + ["6. 8 deep."]) == [])
-check("an article barely inside its cavity is balanced, not held — advisory",
-      says(fit([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]), "balanced")
-      and fits([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]) == [])
+# It used to be ADVISORY that an article fits only barely inside — "balanced
+# in the mouth" — because the fit was judged in ANY orientation. A 2026-10-10
+# SD card holder then cut a 31.6 x 23.6 x 2.1 cavity for a 32 x 24 x 2.1 card
+# and passed, by standing the card on end in a 2.1 deep pocket. Only an
+# orientation that holds the article is judged now.
+check("an article that fits only standing barely inside is BLOCKED: it is not held",
+      says(fits([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]),
+           "in any way that holds it"))
+_SD = {**SIDEWAYS_OK, "holds": "a standard SD card 32 x 24 x 2.1 mm",
+       "access": "+Z", "article_mm": [32, 24, 2.1],
+       "closed_by": {"-Z": "the floor (step 2)", "sides": "the walls (step 2)"},
+       "retainer": "none — the opening faces straight up"}
+_sd = [f for f in check_plan(plan({**_SD, "cavity_mm": [31.6, 23.6, 2.1]},
+                                  steps=BASE_STEPS + ["4. pocket 31.6 x 23.6 x 2.1, "
+                                                      "with a thumb notch 14 x 6"]))
+       if f.blocking and "cannot go into" in f.text]
+check("a card pocket smaller than the card is blocked, not passed on end",
+      len(_sd) == 1 and "24 x 32" in _sd[0].text, [f.text[:160] for f in _sd])
+check("  ...and the same pocket with clearance is not",
+      [f for f in check_plan(plan({**_SD, "cavity_mm": [32.4, 24.4, 2.5]},
+                                  steps=BASE_STEPS + ["4. pocket 32.4 x 24.4 x 2.5, "
+                                                      "with a thumb notch 14 x 6"]))
+       if f.blocking and "cannot go into" in f.text] == [])
 check("a cavity bigger than the envelope with its walls is blocked",
       says(fits([39.5, 15, 3.5], steps=SIDEWAYS_STEPS + ["6. 39.5 wide."]),
            "does not fit inside the declared envelope"))
@@ -609,4 +629,4 @@ check("  ...and the corrected plan is what the builder gets",
       ctx.plan["design_intent"]["function"]["closed_by"].get("-Y") is not None
       and not ctx.design_notes)
 
-raise SystemExit(report(min_checks=62))
+raise SystemExit(report(min_checks=64))

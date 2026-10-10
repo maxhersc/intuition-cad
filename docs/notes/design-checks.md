@@ -2183,6 +2183,18 @@ number is taken at its word. `requirementsAgent` is now told the same rule,
 because it writes the pocket depth the planner is told is authoritative; the
 numbers in both prompts are pinned to the constants by `test_function_logic`.
 
+**And it has to go in the way the part holds it.** A later live SD-card run
+(2026-10-10) cut a 31.6 x 23.6 x 2.1 mm cavity for a 32 x 24 x 2.1 mm card,
+and `_article_fit_findings` PASSED it: it tried every orientation and found
+the one where the cross-section fits — the card standing ON END in a pocket
+2.1 deep, 6% of it inside — leaving only an advisory "balanced in the mouth".
+The fit is now judged only in orientations that put at least
+`ARTICLE_MIN_INSERTION` of the article inside (falling back to all when none
+does), so a card that cannot lie in its pocket is blocked: "cannot go into the
+cavity in any way that holds it", naming the cross-section it needs. A pen
+standing 43% inside its cup still passes; an article that would only balance
+in a slot is now blocked rather than advised about.
+
 Only two logged plans declared `cavity_mm` before this (the field is new), both
 lidded Pi cases, so the logs are not a false-positive sweep: the coverage is the
 fixture matrix in `test_function_logic`. Its "correct" sideways key-tag fixture

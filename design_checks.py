@@ -1233,20 +1233,32 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
     cross = sorted(c for i, c in enumerate(cavity) if i != axis)
     depth = cavity[axis]
 
+    # ONLY ORIENTATIONS THAT HOLD IT. A 2026-10-10 SD card holder cut a
+    # 31.6 x 23.6 x 2.1 cavity for a 32 x 24 x 2.1 card, and this passed it by
+    # standing the card ON END — the one orientation its cross-section fits —
+    # in a pocket 2.1 deep, 6% of it inside. An orientation that puts less than
+    # `ARTICLE_MIN_INSERTION` of the article in the cavity is not how the part
+    # holds it, so it is only considered when no orientation does.
+    holding = [i for i in range(3)
+               if depth >= ARTICLE_MIN_INSERTION * article[i]] or [0, 1, 2]
     best = None                                   # (slack, i)
-    for i in range(3):
+    for i in holding:
         rest = sorted(a for j, a in enumerate(article) if j != i)
         if all(c >= a + ARTICLE_MIN_CLEARANCE_MM for c, a in zip(cross, rest)):
             slack = sum(c - a for c, a in zip(cross, rest))
             if best is None or slack < best[0]:
                 best = (slack, i)
     if best is None:
-        narrowest = sorted(article)[:2]
+        # The smallest cross-section among the orientations that HOLD it —
+        # which, for a card in a shallow pocket, is the card lying flat.
+        narrowest = min((sorted(a for j, a in enumerate(article) if j != i)
+                         for i in holding), key=lambda pair: pair[0] * pair[1])
         findings.append(Finding(
             "D3",
-            f"The {holds} ({mm(article)} mm) cannot go into the cavity: through "
-            f"the {access} opening the cavity is {cross[0]:g} x {cross[1]:g} mm, "
-            f"and the article's smallest cross-section is {narrowest[0]:g} x "
+            f"The {holds} ({mm(article)} mm) cannot go into the cavity in any "
+            f"way that holds it: through the {access} opening the cavity is "
+            f"{cross[0]:g} x {cross[1]:g} mm and {depth:g} deep, and the "
+            f"article's cross-section that way is {narrowest[0]:g} x "
             f"{narrowest[1]:g} mm, which needs at least "
             f"{narrowest[0] + ARTICLE_MIN_CLEARANCE_MM:g} x "
             f"{narrowest[1] + ARTICLE_MIN_CLEARANCE_MM:g} mm with the "
