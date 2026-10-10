@@ -34,6 +34,9 @@ from _harness import ROOT, check, report, section
 import llm
 import pipeline
 import research
+
+#: The real search, before any section below stubs it.
+_REAL_SEARCH = research.search
 from agents import design_knowledge
 
 #: The module's own search, before any case below replaces it.
@@ -2060,5 +2063,80 @@ check("a brief-triggered pass may still skip on its first turn",
       _generic["n"] == 1, _generic)
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=235))
+section("a vague word is not searched for, and a dictionary is not a source")
+# 2026-10-10: the planner asked for "typical TV remote control dimensions
+# length width height mm". The researcher sent it three times and read the
+# dictionary definition of "typical" every time, and the planner invented the
+# remote's size.
+check("noise words are dropped from a query",
+      research.clean_query("typical TV remote control dimensions length width "
+                           "height mm")
+      == "TV remote control dimensions length width height mm")
+check("  ...a query that is ONLY noise is left as it was",
+      research.clean_query("typical") == "typical")
+check("  ...and 'standard' is kept: 'standard SD card' names a standard",
+      research.clean_query("standard SD card size") == "standard SD card size")
+check("dictionaries and video pages are never sources",
+      all(research.reference_source(u) for u in (
+          "https://dictionary.cambridge.org/dictionary/english/typical",
+          "https://www.merriam-webster.com/dictionary/typical",
+          "https://www.thefreedictionary.com/typical",
+          "https://www.youtube.com/@typicalgamer",
+          "https://www.britannica.com/dictionary/typical")))
+check("  ...while an encyclopaedia article or a maker's page is",
+      not any(research.reference_source(u) for u in (
+          "https://en.wikipedia.org/wiki/Remote_control",
+          "https://www.britannica.com/technology/remote-control",
+          "https://www.raspberrypi.com/products/raspberry-pi-5/")))
+_page = ("[typical | Cambridge](https://dictionary.cambridge.org/dictionary/"
+         "english/typical)\n[TypicalGamer](https://www.youtube.com/@typicalgamer)\n"
+         "[Remote control - Wikipedia](https://en.wikipedia.org/wiki/Remote_control)")
+check("a search result page loses its dictionary and video hits",
+      research._search_hits(_page)
+      == [("Remote control - Wikipedia",
+           "https://en.wikipedia.org/wiki/Remote_control")],
+      research._search_hits(_page))
+_sent: list[str] = []
+_saved_fetch5 = research.fetch
+research.fetch = lambda url, **_kw: (_sent.append(url) or research.Source(
+    url=url, final_url=url, title="results", text=_page))
+try:
+    _found = _REAL_SEARCH("typical TV remote control dimensions")
+finally:
+    research.fetch = _saved_fetch5
+check("search() sends the CLEANED query",
+      _sent and "typical" not in _sent[0].lower()
+      and "remote" in _sent[0].lower(), _sent[:1])
+
+_rep = {"n": 0, "prompts": []}
+_queries: list[str] = []
+
+
+def _repeats_its_search(agent, prompt, image_path=None, status=""):
+    _rep["n"] += 1
+    _rep["prompts"].append(prompt)
+    if _rep["n"] <= 2:
+        return {"thought": "t", "tool": "search",
+                "query": "Typical TV remote control dimensions mm"}
+    return {"thought": "t", "tool": "skip", "reason": "nothing found"}
+
+
+pipeline.get_agent_decision = _repeats_its_search
+_saved_search3 = research.search
+research.search = lambda q: (_queries.append(q) or [])
+try:
+    _ctx7 = pipeline.PipelineContext(brief="Design a holder for a TV remote.")
+    pipeline.stage_requested_research(
+        _ctx7, "typical TV remote control dimensions mm")
+finally:
+    research.search = _saved_search3
+check("a search the pass already ran is NOT run again",
+      len(_queries) == 1, _queries)
+check("  ...and the researcher is told why, and what to do instead",
+      len(_rep["prompts"]) >= 2
+      and "already searched this pass" in _rep["prompts"][1]
+      and "DIFFERENT words" in _rep["prompts"][1])
+pipeline.get_agent_decision = _saved_decision
+
+raise SystemExit(report(min_checks=244))
 

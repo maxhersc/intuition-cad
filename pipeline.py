@@ -2691,7 +2691,23 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             _fetch(str(decision.get("url") or ""))
             continue
         if tool == "search":
-            _search(str(decision.get("query") or "").strip())
+            query = str(decision.get("query") or "").strip()
+            # THE SAME WORDS GET THE SAME PAGES. A 2026-10-10 run sent one
+            # query three times and read dictionary definitions of its first
+            # word each time. A repeat is not searched again; the researcher
+            # is told so and keeps the turn for different words or a fetch.
+            asked = research.clean_query(query).lower()
+            if any(research.clean_query(q).lower() == asked for q, _ in hits):
+                refusals.append(
+                    f"You searched {query!r} again. It was already searched "
+                    f"this pass and its results are listed above — the same "
+                    f"words return the same pages, so it was not run. Search "
+                    f"DIFFERENT words (the product category, a model name, "
+                    f"'size' or 'specifications'), `fetch` a result above, or "
+                    f"answer with what you have.")
+                emit("note", detail=True, text=f"repeat search refused: {query}")
+                continue
+            _search(query)
             continue
         if tool == "pause":
             qa.append((decision["question"], ask_user(decision["question"])))

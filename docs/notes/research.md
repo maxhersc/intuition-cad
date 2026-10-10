@@ -4,6 +4,7 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 
 Sections in this file:
 - Research — the only source of numbers that describes THIS object
+- A vague word was searched for, three times — 2026-10-10
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -346,4 +347,36 @@ end: an unsourced guess on turn one is refused and the same object's fact
 comes back genuinely VERIFIED once the agent actually fetches a page, and the
 identical unsourced guess on the run's last turn is accepted rather than
 refused into a dead loop.
+
+
+## A vague word was searched for, three times — 2026-10-10
+
+A wall-mounted TV-remote holder. The planner did the right thing and asked
+research for the article's size: "typical TV remote control dimensions length
+width height mm". The harness searched it and read the top results — the
+Cambridge, Merriam-Webster and Free Dictionary definitions of *typical*, and a
+YouTube channel called TypicalGamer. The researcher then sent the identical
+query twice more and got the same pages, skipped, and the planner invented a
+remote of 44 x 168 x 14 mm — smaller than the one the user described — so that
+it would fit the holder the spec had sized.
+
+Three harness fixes, none of them a prompt:
+
+- `research.clean_query` drops words that change nothing about which page
+  states a size and that an engine reads as the subject (`QUERY_NOISE`:
+  typical, average, common, usual, normal, generic, approximate…). "standard"
+  is deliberately kept — "standard SD card" names a standard. `search` sends
+  every query through it.
+- `research.reference_source` drops dictionary and video hosts from search
+  results (`REFERENCE_HOSTS`). They are not ranked low like `WEAK_HOSTS`, they
+  are removed: a dictionary defines the word and a video page has no text, so
+  the quote check could never accept a dimension from either, and reading one
+  spends a fetch and a turn.
+- `_run_research` refuses a `search` whose cleaned words match one already run
+  this pass. The same words return the same pages; the researcher is told so
+  under THE HARNESS DID NOT ACCEPT YOUR LAST ANSWER and keeps the turn for
+  different words, a fetch, or an answer.
+
+`test_research` covers all three, including the real loop, and each fails with
+its fix removed.
 

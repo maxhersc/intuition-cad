@@ -1086,13 +1086,56 @@ def best_photo_url(source: Source) -> str:
     return ""
 
 
+#: Words that change nothing about which page states a size, and that a search
+#: engine reads as the subject. A 2026-10-10 run asked for "typical TV remote
+#: control dimensions length width height mm" three times and was given the
+#: dictionary definition of "typical" every time — Cambridge, Merriam-Webster,
+#: The Free Dictionary, and a YouTube channel called TypicalGamer — and the
+#: planner then invented the remote's size. "standard" is deliberately NOT
+#: here: "standard SD card" names a standard.
+QUERY_NOISE = ("typical", "typically", "average", "common", "commonly",
+               "usual", "usually", "normal", "generic", "ordinary",
+               "approximate", "approximately", "approx")
+
+_QUERY_NOISE = re.compile(r"\b(?:" + "|".join(QUERY_NOISE) + r")\b", re.I)
+
+
+def clean_query(query: str) -> str:
+    """*query* without the words in `QUERY_NOISE`, or unchanged if that
+    would leave nothing."""
+    cleaned = " ".join(_QUERY_NOISE.sub(" ", query or "").split())
+    return cleaned or " ".join((query or "").split())
+
+
+#: Hosts that never state the size of an object: a dictionary defines the
+#: WORD, and a video page has no text to quote. A search result on one of them
+#: is dropped, not ranked low — reading it spends a fetch and a turn on a page
+#: the quote check could never accept a dimension from.
+REFERENCE_HOSTS = ("dictionary.", "merriam-webster.", "thefreedictionary.",
+                   "wiktionary.", "collinsdictionary.", "vocabulary.com",
+                   "thesaurus.", "youtube.", "youtu.be", "tiktok.",
+                   "urbandictionary.", "britannica.com/dictionary")
+
+
+def reference_source(url: str) -> bool:
+    """Is *url* a dictionary or a video page — never a source for a size?"""
+    parts = urllib.parse.urlsplit(url)
+    where = ("." + (parts.hostname or "").lower()
+             + (parts.path or "").lower())
+    return any(("." + ref) in where or ref in where for ref in REFERENCE_HOSTS)
+
+
 def search(query: str) -> list[tuple[str, str]]:
     """(title, url) for a web search. Empty on any failure, including no network.
 
     Tries each of `SEARCH_URLS` until one returns results. A search page that
     loads and lists nothing is the engine declining the request, which is what
     the first endpoint did to every query this module ever sent it.
+
+    The query is sent through `clean_query`, and a hit on a dictionary or a
+    video page is dropped (`reference_source`).
     """
+    query = clean_query(query)
     for template in SEARCH_URLS:
         try:
             endpoint = template.format(q=urllib.parse.quote_plus(query))
@@ -1183,6 +1226,8 @@ def _search_hits(text: str) -> list[tuple[str, str]]:
         host = urllib.parse.urlsplit(url).hostname or ""
         if any(engine in host for engine in _ENGINE_HOSTS):
             continue                          # the engine's own chrome, not a result
+        if reference_source(url):
+            continue                          # a dictionary or a video: no size
         if url in seen:
             continue
         seen.add(url)
