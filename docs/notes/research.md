@@ -376,7 +376,10 @@ for a board whose connectors are on two.
   through Pillow) and becomes the researcher's picture. Measured: the
   configured 12B vision model misread several of the Pi 5 drawing's labels, so
   the picture is FORM only — which edge each connector is on — exactly the rule
-  every photo here is held to; the numbers come from the text.
+  every photo here is held to; the numbers come from the text. The picture has
+  its OWN address (`#page=1-image`): the first live run gave it the PDF's URL,
+  and `verify`, which refuses any number whose source is a picture, refused all
+  13 facts quoted from the drawing's text.
 - `cited_pdfs`: a fetched Wikipedia article lists the PDFs it cites, ranked by
   the pass's focus words. The maker's site often refuses this client
   (raspberrypi.com answers 403) while its document server does not, and an

@@ -2125,6 +2125,33 @@ check("a PDF search result is read, not skipped",
       _rendered == ["https://example.com/pi5.pdf"], _rendered)
 check("  ...and its rendered page is the picture the researcher is shown",
       _images and _images[0] is not None, _images)
+_src = research.Source(url="https://example.com/pi5.pdf",
+                       final_url="https://example.com/pi5.pdf", pdf=True,
+                       text="29 3.5 11.2 25.8 39.2 6")
+research._PDF_SEEN[_src.final_url] = b"%PDF"
+_saved_which, _saved_run = research.shutil.which, research.subprocess.run
+
+
+def _fake_sips(cmd, **_kw):
+    from PIL import Image
+    Image.new("RGB", (400, 300), "white").save(cmd[-1])
+
+
+research.shutil.which = lambda name: "/usr/bin/sips"
+research.subprocess.run = _fake_sips
+try:
+    import tempfile as _tf
+    _shot = research.render_pdf(_src, _tf.mktemp(suffix=".png"))
+finally:
+    research.shutil.which, research.subprocess.run = _saved_which, _saved_run
+check("the rendered page has its OWN address, not the PDF's",
+      _shot.ok and _shot.url != _src.final_url, (_shot.url, _shot.error))
+check("  ...so a number quoted from the drawing's TEXT still verifies with the "
+      "picture beside it",
+      research.verify([{"field": "usb_c_centre_from_left_edge", "value": "11.2 mm",
+                        "value_mm": 11.2, "source": _src.final_url,
+                        "quote": "29 3.5 11.2 25.8 39.2 6"}],
+                      [_src], [_shot])[0].status == research.VERIFIED)
 check("the researcher is told how to use a mechanical drawing",
       "A DEVICE'S MECHANICAL DRAWING" in pipeline.agents.INSTRUCTIONS["researchAgent"]
       and "QUOTE THE NUMBER FROM THE TEXT"
@@ -2169,5 +2196,5 @@ check("  ...and the researcher is shown them under the page",
       "PDFs THIS ARTICLE CITES" in research.page_block(research.Source(
           url="u", text="t", documents=_cited)))
 
-raise SystemExit(report(min_checks=254))
+raise SystemExit(report(min_checks=256))
 

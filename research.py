@@ -1162,8 +1162,12 @@ def render_pdf(source: Source, dest) -> Photo:
         except Exception as exc:            # noqa: BLE001 — no picture is a note
             return Photo(url=source.final_url or source.url, page=source.url,
                          error=f"could not render the PDF ({type(exc).__name__})")
-    return Photo(url=source.final_url or source.url, path=str(dest),
-                 page=source.url, width=width, height=height)
+    # ITS OWN ADDRESS, not the PDF's. `verify` refuses a number whose source
+    # is the picture — a picture has no scale — and the first live run gave
+    # the picture the document's URL, so every fact quoted from the drawing's
+    # TEXT was refused as if it had been measured off the image.
+    return Photo(url=(source.final_url or source.url) + "#page=1-image",
+                 path=str(dest), page=source.url, width=width, height=height)
 
 
 def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Source:
