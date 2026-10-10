@@ -2204,6 +2204,12 @@ def _research_task_block(targets: research.Targets,
     parts.append(f"Names in the brief: {', '.join(targets.subjects) or '(none)'}")
     parts.append("No dimension table for: "
                  + (", ".join(targets.unfamiliar) or "(none)"))
+    if targets.article:
+        parts.append(
+            f"Built around: {targets.article} — the brief names this as what "
+            f"the part holds, fits or carries. ITS size is the number the part "
+            f"is sized from, so look that up first, and report it as facts "
+            f"about {targets.article}, not about the part.")
     if targets.question:
         # Job C, and it OUTRANKS the two lines above rather than adding to
         # them. The other triggers are the harness noticing something in the
@@ -2514,7 +2520,8 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
 
     #: What this pass is looking for, in words, so a long page is cut to the
     #: lines about it rather than to its first 8,000 characters.
-    focus = " ".join([targets.question, *targets.subjects, *targets.unfamiliar,
+    focus = " ".join([targets.question, *targets.subjects, targets.article,
+                      *targets.unfamiliar,
                       ctx.brief])
 
     def _fetch(url: str) -> None:
@@ -2580,13 +2587,29 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     # first call, for the same reason: a DIRECT QUESTION is searched as
     # asked, a named product or an object class by its dimensions.
     if not targets.urls:
-        named = (targets.subjects or targets.unfamiliar or [""])[0]
+        # The ARTICLE before the unfamiliar holder: "a holder for a TV remote"
+        # is sized by the remote, and a search for the holder finds holders.
+        named = (targets.subjects
+                 or ([targets.article] if targets.article else [])
+                 or targets.unfamiliar or [""])[0]
         query = targets.question or (f"{named} dimensions mm" if named else "")
         if query:
             raise_if_cancelled()
             _search(query)
 
-    for turn in range(MAX_RESEARCH_STEPS):
+    # ONE ANSWER-ONLY TURN when the last one was spent looking. 2026-10-10's
+    # researcher read eight pages — two of them answering "how long is a
+    # remote control" — and spent all four turns searching, the last one too,
+    # despite THIS IS YOUR LAST TURN; every page was thrown away and the planner
+    # invented the article. A research call costs seconds; a design built
+    # round a guess costs the run. Granted once, only with a readable page in
+    # hand, and the look it asked for is not run.
+    grace = False
+    for turn in range(MAX_RESEARCH_STEPS + 1):
+        if turn == MAX_RESEARCH_STEPS and not grace:
+            result.skipped = (f"the researcher used all {MAX_RESEARCH_STEPS} "
+                              "turns without producing findings")
+            break
         raise_if_cancelled()
         offline = research.unreachable()
         if offline and (sources or hits):
@@ -2599,8 +2622,8 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         prompt = (_instructions("researchAgent")
                   + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
                   + "\n" + _research_task_block(targets, sources, hits, qa,
-                                                MAX_RESEARCH_STEPS - turn, shot,
-                                                refusals))
+                                                max(1, MAX_RESEARCH_STEPS - turn),
+                                                shot, refusals))
         # Attaching the photo moves this call to VISION_MODEL and drops the
         # text model — see call_vision_model. That is fine here and would not
         # be for a builder: this agent writes prose and a small JSON object,
@@ -2687,6 +2710,18 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         if tool == "skip":
             result.skipped = str(decision.get("reason") or "").strip() or "no reason given"
             break
+        if tool in ("fetch", "search") and turn >= MAX_RESEARCH_STEPS - 1:
+            if not grace and any(s.ok for s in sources):
+                grace = True
+                refusals.append(
+                    f"You spent your LAST turn on a `{tool}`, and it was not "
+                    f"run. You have ONE more turn and it is for answering only: "
+                    f"emit `findings`, quoting the pages above — every page "
+                    f"listed there was read for you — or `skip`. A `fetch` or "
+                    f"`search` now ends research with nothing.")
+                emit("note", detail=True,
+                     text=f"last-turn {tool} not run — one answer-only turn")
+            continue
         if tool == "fetch":
             _fetch(str(decision.get("url") or ""))
             continue
@@ -2713,9 +2748,10 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             qa.append((decision["question"], ask_user(decision["question"])))
             continue
     else:
-        # Out of turns with no answer. Everything read is still worth keeping:
-        # the run log records which pages were fetched, and `render` reports
-        # that nothing was verified rather than implying the object is unknown.
+        # Out of turns with no answer — the answer-only turn was spent looking
+        # too. Everything read is still worth keeping: the run log records
+        # which pages were fetched, and `render` reports that nothing was
+        # verified rather than implying the object is unknown.
         result.skipped = (f"the researcher used all {MAX_RESEARCH_STEPS} turns "
                           "without producing findings")
 

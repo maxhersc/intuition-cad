@@ -214,6 +214,12 @@ _NOT_A_NAME = {
     "front", "back", "left", "right", "up", "down", "over", "under", "about",
     "like", "similar", "copy", "replicate", "recreate", "same", "as", "but",
     "is", "are", "be", "has", "have", "must", "will", "so", "then", "if",
+    # Acronyms that name a KIND of thing, never one product. 2026-10-10 read
+    # "a holder for a TV remote control" as naming a product called "TV" and
+    # searched "TV dimensions mm": three TV screen-size charts.
+    "tv", "usb", "pc", "led", "lcd", "hdmi", "aa", "aaa", "sd", "diy", "cnc",
+    "3d", "fdm", "pla", "abs", "petg", "cpu", "gpu", "ssd", "hdd", "dvd", "cd",
+    "ac", "dc", "uk", "us", "eu", "id",
 }
 
 #: A model designator: a letter-led token containing a digit ("A1200",
@@ -267,6 +273,13 @@ class Targets:
     #: design needed — because until a stage could name the fact it was
     #: missing, there was nothing to compare them against.
     question: str = ""
+    #: What the object is BUILT AROUND, as the brief names it: "TV remote
+    #: control" in "a holder for a TV remote control", "AA batteries" in "a
+    #: holder that keeps six AA batteries upright". For a holder, a case or a
+    #: stand this — not the holder — is the thing with a size to look up, and
+    #: it is what the harness searches first. It never triggers research on
+    #: its own: "a mug for coffee" is still a mug the tables describe.
+    article: str = ""
 
     def __bool__(self) -> bool:
         return bool(self.urls or self.subjects or self.unfamiliar or self.question)
@@ -395,7 +408,7 @@ def _accept_phrase(run: list[str]) -> list[str]:
 #: spend. "CAD model of" is skipped because three logged briefs open with it.
 _ASK_RE = re.compile(
     r"\b(?:design|make|create|build|model|draw|generate|need|want)s?\b\s+"
-    r"(?:me\s+)?(?:a|an|the|some)?\s*"
+    r"(?:me\s+)?(?:(?:a|an|the|some)\b)?\s*"
     r"(?:cad\s+)?(?:model|drawing)?\s*(?:of\s+)?(?:a|an|the)?\s*"
     r"([a-z][\w'’\-]*(?:\s+[a-z][\w'’\-]*){0,3})", re.I)
 
@@ -442,6 +455,53 @@ def _object_phrase(brief: str) -> str:
         if not word or word in _PHRASE_END:
             break
         words.append(word)
+    return " ".join(words)
+
+
+#: How a brief says what its object is built around: "a holder FOR a remote",
+#: "a stand that HOLDS a phone", "a rack that KEEPS six bottles".
+_ARTICLE_RE = re.compile(
+    r"\b(?:for|holds?|holding|keeps?|keeping|stores?|storing|carries|"
+    r"carrying|fits?|fitting|takes?|accepts?)\s+"
+    r"((?:[a-z0-9][\w'’\-]*\s*){1,8})", re.I)
+
+#: Words that count something rather than name it.
+_COUNT_WORDS = frozenset({
+    "a", "an", "the", "some", "my", "our", "your", "one", "two", "three",
+    "four", "five", "six", "seven", "eight", "nine", "ten", "twelve", "single",
+    "pair", "set", "several", "multiple", "up", "to", "standard", "typical",
+})
+
+
+def _article_phrase(brief: str) -> str:
+    """What the object a brief asks for is built around, or "".
+
+    Read only AFTER the object phrase, so "design a holder for a remote"
+    yields "remote" and never "holder". Counting words are skipped, and the
+    phrase ends where the sentence starts describing — at a `_PHRASE_END`
+    word, a comma, or a participle or adverb after its first word ("six AA
+    batteries STANDING upright"). Up to four words.
+    """
+    match = _ASK_RE.search(brief or "")
+    if not match:
+        return ""
+    found = _ARTICLE_RE.search(brief, match.start(1))
+    if not found:
+        return ""
+    words: list[str] = []
+    for raw in found.group(1).split():
+        word = raw.strip(".,;:!?'\"()[]")
+        lower = word.lower()
+        if not words and lower in _COUNT_WORDS or (not words and lower.isdigit()):
+            continue
+        if not word or lower in _PHRASE_END or (
+                words and (lower.endswith("ing") or lower.endswith("ly"))):
+            break
+        words.append(word)
+        if raw.rstrip().endswith((",", ".", ";", ":")) or len(words) == 4:
+            break
+    if not words or words[-1].lower() in _NOT_AN_OBJECT:
+        return ""
     return " ".join(words)
 
 
@@ -502,7 +562,8 @@ def targets(brief: str) -> Targets:
     without_urls = _URL_RE.sub(" ", text)
     without_urls = _BARE_URL_RE.sub(" ", without_urls)
     return Targets(urls=unique[:4], subjects=_subjects(without_urls),
-                   unfamiliar=_unfamiliar(without_urls))
+                   unfamiliar=_unfamiliar(without_urls),
+                   article=_article_phrase(without_urls))
 
 
 def should_research(brief: str) -> Targets | None:

@@ -892,10 +892,20 @@ pipeline.get_agent_decision = _never_answers
 research.search = lambda q: []
 ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
 out = pipeline.stage_research(ctx)
-check("a researcher that never answers is stopped at the turn budget",
-      turns["n"] == pipeline.MAX_RESEARCH_STEPS, f"{turns['n']} turns")
+# With a readable page in hand (the linked one), a last turn spent searching
+# buys ONE answer-only turn, and no more — see `_run_research`'s `grace`.
+check("a researcher that never answers is stopped at the turn budget, plus "
+      "the one answer-only turn a readable page earns",
+      turns["n"] == pipeline.MAX_RESEARCH_STEPS + 1, f"{turns['n']} turns")
 check("  ...and says so rather than reporting findings it does not have",
       out is not None and out.skipped and not out.facts)
+turns["n"] = 0
+research.fetch = lambda url, **_kw: research.Source(url=url, error="HTTP 403")
+out = pipeline.stage_research(pipeline.PipelineContext(
+    brief="copy https://example.com/vase"))
+check("  ...and with NOTHING readable, no extra turn: there is nothing to quote",
+      turns["n"] == pipeline.MAX_RESEARCH_STEPS, f"{turns['n']} turns")
+research.fetch = lambda url, **_kw: SOURCE
 
 # ── the fetched photo becomes the reference photo, but never the user's ───
 # This is where the picture earns its keep: ctx.ref_photo() is already wired to
@@ -2192,5 +2202,76 @@ check("  ...and the researcher is told why, and what to do instead",
       and "DIFFERENT words" in _rep["prompts"][1])
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=251))
+section("a holder is researched by what it holds, and a last look is turned "
+        "into an answer")
+# 2026-10-10: "a wall-mounted holder for a TV remote control". The harness
+# searched "TV dimensions mm" — "TV" read as a product name — and got TV screen
+# charts; the researcher then read eight pages over four turns, two of them
+# answering "how long is a remote control", spent its last turn on yet another
+# search, and every page was thrown away.
+_t = research.targets("Design a wall-mounted holder for a TV remote control, "
+                      "45 mm wide, 20 mm thick, 170 mm long.")
+check("a generic acronym is not a product name",
+      _t.subjects == [], _t.subjects)
+check("the article the holder is built around is read off the brief",
+      _t.article == "TV remote control", _t.article)
+check("  ...through 'that keeps', past the count and before the participle",
+      research.targets("Design a desk holder that keeps six AA batteries "
+                       "standing upright").article == "AA batteries")
+check("  ...and never the holder itself, nor a primitive",
+      research.targets("Design a tape dispenser.").article == ""
+      and research.targets("make a stand for a block").article == "")
+check("'make an sd card holder' names an 'sd card holder', not 'n sd card holder'",
+      research.targets("make an sd card holder").unfamiliar
+      == ["sd card holder"])
+check("an article alone does not trigger research",
+      not research.Targets(article="coffee"))
+_asked: list[str] = []
+pipeline.get_agent_decision = lambda *a, **k: {"thought": "t", "tool": "skip",
+                                               "reason": "x"}
+_saved_search6 = research.search
+research.search = lambda q: (_asked.append(q) or [])
+try:
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a wall-mounted holder for a TV remote control."))
+finally:
+    research.search = _saved_search6
+check("the harness's first search is for the ARTICLE",
+      _asked[:1] == ["TV remote control dimensions mm"], _asked)
 
+_g = {"n": 0, "prompts": []}
+
+
+def _looks_on_its_last_turn(agent, prompt, image_path=None, status=""):
+    _g["n"] += 1
+    _g["prompts"].append(prompt)
+    if _g["n"] < pipeline.MAX_RESEARCH_STEPS + 1:
+        return {"thought": "t", "tool": "search", "query": f"remote size {_g['n']}"}
+    return {"thought": "t", "tool": "findings", "subject": "a TV remote",
+            "summary": "s", "facts": [{
+                "field": "length", "value": "170 mm", "value_mm": 170,
+                "source": "https://example.com/remote",
+                "quote": "A typical remote control is 170 mm long"}]}
+
+
+pipeline.get_agent_decision = _looks_on_its_last_turn
+_saved_search7, _saved_fetch7 = research.search, research.fetch
+research.search = lambda q: [("Remote", "https://example.com/remote")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Remote",
+    text="A typical remote control is 170 mm long")
+try:
+    _gc = pipeline.PipelineContext(brief="Design a holder for a TV remote control.")
+    pipeline.stage_research(_gc)
+finally:
+    research.search, research.fetch = _saved_search7, _saved_fetch7
+check("a last turn spent searching, with a page in hand, earns ONE answer turn",
+      _g["n"] == pipeline.MAX_RESEARCH_STEPS + 1, _g["n"])
+check("  ...which is told it is for answering only",
+      "it is for answering only" in _g["prompts"][-1])
+check("  ...and the answer it gives is kept, verified against the page",
+      _gc.research is not None and [f.field for f in _gc.research.verified()]
+      == ["length"], _gc.research and _gc.research.facts)
+pipeline.get_agent_decision = _saved_decision
+
+raise SystemExit(report(min_checks=262))

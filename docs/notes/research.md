@@ -5,6 +5,7 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 Sections in this file:
 - Research — the only source of numbers that describes THIS object
 - A vague word was searched for, three times — 2026-10-10
+- A holder is researched by what it holds, and a last look becomes an answer — 2026-10-10
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -404,4 +405,37 @@ keywords with its subject first: the words after "of/for/on a|an|the" (or
 and "how big/long/wide…" becomes the measurement it asks for — "standard AA
 battery diameter length", "Raspberry Pi 5 size". A query already written as
 keywords is left as it was.
+
+## A holder is researched by what it holds, and a last look becomes an answer — 2026-10-10
+
+The same remote-holder run, earlier in it: the brief-triggered pass. Three
+things went wrong before the planner ever asked, and each is general:
+
+- **"TV" was read as a product name.** `_MODEL_TOKEN_RE` takes any run of
+  capitals as a designator, so the harness's first search was "TV dimensions
+  mm" — three TV screen-size charts. Acronyms that name a KIND of thing (TV,
+  USB, AA, SD, LED, PLA…) are now in `_NOT_A_NAME`.
+- **The holder was searched, not what it holds.** `_object_phrase` stops at
+  "for", so the only class it could name was "wall-mounted holder". A holder,
+  case, stand or rack is sized by its article, and a search for the holder
+  finds holders. `Targets.article` (`_article_phrase`) reads "for a Y", "that
+  holds/keeps/stores/fits Y" after the object phrase — skipping counts, ending
+  at a participle ("six AA batteries STANDING upright") — and the pre-search
+  now looks for the article before the unfamiliar class (a named product still
+  comes first). The researcher's task block says what it is built around. It
+  never triggers research on its own: "a mug for coffee" is a mug the tables
+  describe. The same regex fix stops "make an sd card holder" being read as
+  "n sd card holder".
+- **The last turn was spent looking, and everything read was lost.** The
+  researcher read eight pages over its four turns, two of them answering "how
+  long is a remote control", and sent another search on its last turn despite
+  THIS IS YOUR LAST TURN. When the last turn is a `fetch`/`search` and a
+  readable page is in hand, that look is not run and the researcher gets ONE
+  answer-only turn (`grace`); a look on that turn ends research as before. A
+  research call is seconds; a design built round a guessed article costs the
+  run. With nothing readable there is no extra turn, since there is nothing to
+  quote.
+
+`test_research` drives all three through the real stage; each fails with its
+fix removed.
 
