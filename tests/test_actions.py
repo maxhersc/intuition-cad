@@ -1501,6 +1501,30 @@ check("a slot given TWICE, once by alias, is left for render to refuse",
 check("a centre given as a NAME is not guessed at",
       "center_z_mm" in _n(fusion_actions.get("extrude_rectangle"),
                           {"height_mm": 4, "center_z_mm": "h"}))
+check("`combine` given the names other actions use is read as its own",
+      _n(fusion_actions.get("combine"), {"body_name": "Base",
+                                         "tool_body_name": "Lip",
+                                         "operation": "join"})
+      == {"target_body": "Base", "tool_body": "Lip", "operation": "join"})
+check("  ...while every action that HAS `body_name` keeps it",
+      _n(fusion_actions.get("hole"), {"body_name": "B", "dia_mm": 3})
+      == {"body_name": "B", "dia_mm": 3})
+check("`base_mm` is `base_z_mm`",
+      _n(fusion_actions.get("extrude_rectangle"), {"base_mm": 3})
+      == {"base_z_mm": 3})
+check("a ZERO corner radius on an action with no corners to round is dropped",
+      _n(fusion_actions.get("slot_cut"), {"body_name": "L", "corner_r_mm": 0})
+      == {"body_name": "L"})
+check("  ...a real one is left for render to refuse — it asked for something",
+      "corner_r_mm" in _n(fusion_actions.get("slot_cut"),
+                          {"body_name": "L", "corner_r_mm": 2}))
+check("  ...and an action that HAS the slot keeps its zero",
+      _n(fusion_actions.get("extrude_rectangle"), {"corner_r_mm": 0})
+      == {"corner_r_mm": 0})
+check("every alias lands on a slot some action really has",
+      all(any(new in {sl.name for sl in fusion_actions.get(i).slots}
+              for i in fusion_actions.ids())
+          for new in fusion_actions.SLOT_ALIASES.values()))
 _sp, _ss, _spr = _drive([{"tool": "run_action", "action": "hole",
                           "args": {"body": "Cup", "center_x_mm": 0,
                                    "center_y_mm": 0, "diameter_mm": 6}},
@@ -10444,4 +10468,4 @@ check("the planner is told height includes the lid, and not to list the lid "
 
 # 1560 -> 1520: the recipe and topic trimming checks were removed with the
 # machinery (the builder is actions-only, so there is no script sheet to trim).
-raise SystemExit(report(min_checks=1520))
+raise SystemExit(report(min_checks=1527))

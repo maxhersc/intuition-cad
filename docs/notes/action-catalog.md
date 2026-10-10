@@ -5099,3 +5099,22 @@ happened rather than in the prompt alone:
 planner writes `operation` cut where it used to write a tool and a combine is
 untested.
 
+
+## Spelling slips are still the builder's commonest failure
+
+Classifying every builder failure since the builder went actions-only
+(2026-09-20 onwards): slot-name refusals ("`X` has no slot Y") are the largest
+single class (14), ahead of identical resends (7). Each one is a model call
+spent being told a spelling. `SLOT_ALIASES` already rewrote the record's
+oldest slips; a 2026-10-10 run added three more, all with exactly one meaning:
+`combine` given `body_name` / `tool_body_name` (it alone spells its bodies
+`target_body` / `tool_body`, and a builder improvising it outside the plan's
+marked actions sees only its index line), `extrude_rectangle` given `base_mm`,
+and `slot_cut` given `corner_r_mm: 0`. The first two are aliases now — applied
+only where the action lacks the old name and has the new one, so every action
+that has `body_name` keeps it. The third is `NOOP_SLOTS`: a slot the action
+does not have, given the value that slot means "nothing" on the actions that
+do, is dropped; a non-zero radius is still refused, because it asked for
+something. `test_actions` pins all of it, and that every alias lands on a slot
+some action really has.
+
