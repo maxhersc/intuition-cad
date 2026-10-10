@@ -43,8 +43,10 @@ You build ONLY with catalog actions. You do not write code.
   call, and a step that wrote 95 instead stays 95.
 
   BEST — several catalogued actions in ONE call, run in the order given.
-  Each one checks its own outcome and the run stops at the first that did
-  not do what it says. A batch is ALL OR NOTHING: when one action fails, the
+  Up to @MAX_ACTIONS_PER_TURN@ per call: on your FIRST call send every plan step
+  you can fill in, not the first few — each call costs about a minute, and
+  running an action costs about a second. Each one checks its own outcome
+  and the run stops at the first that did not do what it says. A batch is ALL OR NOTHING: when one action fails, the
   ones before it are rolled back too, so the design is as it was before the
   batch, and you are told exactly which one failed and why. Resend the batch
   with that action fixed — never clean up after it with delete_bodies.

@@ -447,6 +447,17 @@ check("  ...and it says why a LONG plan needs them",
       "MARKERS ARE FREE ON A SHORT PLAN"
       in agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)
 
+_bctx = pipeline.PipelineContext(brief="x")
+_bctx.plan = {"steps": []}
+_bsheet = pipeline._builder_instructions("geometryAgent", _bctx)
+check("the BUILDER is told the batch cap, from the constant",
+      f"Up to {pipeline.MAX_ACTIONS_PER_TURN} per call" in _bsheet
+      and "@MAX_ACTIONS_PER_TURN@" not in _bsheet,
+      "a builder that is not told the cap learns it by being cut off, at a "
+      "model call a time")
+check("  ...and the placeholder is still in the source it is filled from",
+      "@MAX_ACTIONS_PER_TURN@" in agents.AGENTS["geometryAgent"].INSTRUCTIONS)
+
 
 section("no prompt claims a hand-off the harness does not perform")
 # A blocklist of claims that were ACTUALLY FALSE here, not a general proof —
