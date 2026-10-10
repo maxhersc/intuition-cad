@@ -1483,6 +1483,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {})
+        findings += _frame_findings(plan or {}, intent)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -4909,6 +4910,70 @@ def _spec_dims(requirements) -> dict[str, float]:
             if value is not None:
                 out[_dim_name(name)] = value
     return out
+
+
+#: A position stated in a step: "(84, 10)" or "at (7, 27, 5.5)".
+_XY_POINT = re.compile(r"\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)"
+                    r"(?:\s*,\s*-?\d+(?:\.\d+)?)?\s*\)")
+#: A step that says where its body sits rather than taking the centred default.
+_PLACED = re.compile(r"cent(?:er|re)_?[xy]|cent(?:er|re)d? (?:at|on) \(|"
+                     r"corner|from \(0|origin at|x\s*=?\s*0\s*(?:\.\.|to)",
+                     re.I)
+#: Slack before a position counts as off the centred footprint.
+FRAME_SLACK_MM = 1.0
+
+
+def _frame_findings(plan: dict, intent: dict) -> list[Finding]:
+    """Positions measured from a CORNER on a body built round the ORIGIN.
+
+    `[enclosure]` and `[extrude_rectangle]` build centred on the origin unless
+    told otherwise, while a device's drawing — and most people — measure from
+    a corner. A live 2026-10-10 Pi 5 case built its box at x -45..45 and put
+    its bosses at (10, 10) ... (84, 51), straight off the board's drawing: the
+    bosses at x = 84 stood outside the box and would not join, and the build
+    stalled. A six-cell AA stand earlier the same day did the same, and the
+    builder happened to translate it.
+
+    Fires only when the FIRST body step is one of those two, says nothing
+    about where it sits, and at least two positions stated in later steps lie
+    off its centred footprint while every position fits the corner-origin one
+    — a plan in one frame throughout is silent either way. Read off the steps'
+    own "(x, y)" text; a position given by parameter name is not judged.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(s) for s in raw] if isinstance(raw, list) else []
+    first = next((i for i, st in enumerate(steps)
+                  if re.search(r"\[(enclosure|extrude_rectangle)\]", st)), None)
+    if first is None or _PLACED.search(steps[first]):
+        return []
+    env = intent.get("envelope_mm") if isinstance(intent, dict) else None
+    if not isinstance(env, dict):
+        return []
+    w, d = _number(env.get("width")), _number(env.get("depth"))
+    if not w or not d:
+        return []
+    points = [(float(x), float(y)) for st in steps[first + 1:]
+              for x, y in _XY_POINT.findall(st)]
+    if not points:
+        return []
+    off = [(x, y) for x, y in points
+           if abs(x) > w / 2 + FRAME_SLACK_MM or abs(y) > d / 2 + FRAME_SLACK_MM]
+    corner = all(-FRAME_SLACK_MM <= x <= w + FRAME_SLACK_MM
+                 and -FRAME_SLACK_MM <= y <= d + FRAME_SLACK_MM
+                 for x, y in points)
+    if len(off) < 2 or not corner:
+        return []
+    shown = ", ".join(f"({x:g}, {y:g})" for x, y in off[:4])
+    return [Finding(
+        "D9",
+        f"Step {first + 1} builds the body CENTRED on the origin, so its "
+        f"footprint runs x {-w / 2:g}..{w / 2:g}, y {-d / 2:g}..{d / 2:g} — and "
+        f"later steps place features at {shown}, which are measured from a "
+        f"CORNER and land outside it. Use one frame: either give step "
+        f"{first + 1} center_x_mm={w / 2:g} and center_y_mm={d / 2:g} so the "
+        f"body runs 0..{w:g} x 0..{d:g}, or subtract ({w / 2:g}, {d / 2:g}) "
+        f"from every position.",
+        blocking=True)]
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:

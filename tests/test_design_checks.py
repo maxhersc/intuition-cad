@@ -4572,4 +4572,46 @@ check("  ...while the same box built as a block still is",
               "2. [fillet_edges] Fillet the top edges of 'Base' R1"]))))
 
 
-raise SystemExit(report(min_checks=846))
+section("positions measured from a corner, on a body built round the origin")
+# A live 2026-10-10 Pi 5 case built its box at x -45..45 and put its bosses at
+# (10, 10) ... (84, 51), straight off the board's drawing; the bosses would not
+# join and the build stalled. Three logged runs did this.
+_FR_INTENT = {"envelope_mm": {"width": 90, "depth": 61, "height": 30}}
+
+
+def _frame(steps):
+    return design_checks._frame_findings({"steps": steps}, _FR_INTENT)
+
+
+_CORNER = ["1. [user_parameters] sizes",
+           "2. [enclosure] Build the base and lid, 90 x 61 x 30, closure screws.",
+           "3. Add a boss at (10, 10).", "4. Add a boss at (84, 10).",
+           "5. Add a boss at (10, 51).", "6. Add a boss at (84, 51)."]
+_f = _frame(_CORNER)
+check("corner positions on a centred enclosure are blocked, with both fixes",
+      len(_f) == 1 and _f[0].blocking and "(84, 10)" in _f[0].text
+      and "center_x_mm=45" in _f[0].text and "subtract (45, 30.5)" in _f[0].text,
+      [x.text[:160] for x in _f])
+check("centred positions on a centred body are silent",
+      _frame(_CORNER[:2] + ["3. boss at (-35, -20)", "4. boss at (35, -20)",
+                            "5. boss at (-35, 20)", "6. boss at (35, 20)"]) == [])
+check("a body placed by its centre is silent",
+      _frame([_CORNER[0], _CORNER[1].replace("closure screws",
+              "closure screws, center_x_mm 45, center_y_mm 30.5")]
+             + _CORNER[2:]) == [])
+check("a body placed from its corner is silent",
+      _frame([_CORNER[0], "2. [extrude_rectangle] block from (0, 0) to "
+              "(90, 61), 30 tall"] + _CORNER[2:]) == [])
+check("a negative position means the plan is not in the corner frame — silent",
+      _frame(_CORNER + ["7. hinge knuckle at (-50, 0)"]) == [])
+check("one stray position is not a frame — silent",
+      _frame(_CORNER[:2] + ["3. boss at (10, 10)", "4. boss at (84, 10)"]) == [])
+check("a plan with no centred-default body step is not judged",
+      _frame(["1. [revolve_profile] mug", "2. handle at (84, 10)",
+              "3. foot at (84, 51)"]) == [])
+check("the check is reached from check_plan",
+      any("CENTRED on the origin" in x.text for x in design_checks.check_plan(
+          {"design_intent": {**_FR_INTENT, "archetype": "Case"},
+           "parameters": [], "steps": _CORNER})))
+
+raise SystemExit(report(min_checks=854))

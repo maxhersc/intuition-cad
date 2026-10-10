@@ -6013,7 +6013,12 @@ else:
                      "([face_pocket] through=yes on the base's sides), edge "
                      "breaks, any [hinge]; then [make_component] the base "
                      "(grounded) and the lid. access is +Z, and the lid is "
-                     "NOT listed under closed_by.",
+                     "NOT listed under closed_by. The box is CENTRED on "
+                     "(center_x_mm, center_y_mm), the origin by default: a "
+                     "position measured from a corner — as a device's drawing "
+                     "gives it — is shifted by minus half the length and "
+                     "width, or set center_x_mm and center_y_mm to half the "
+                     "length and width so the box runs from 0.",
         expect="exactly two new bodies, the base and the lid; the base is "
                "hollow and open at the top and the lid's underside is at the "
                "base's rim; with screws, the lid gains four holes through it "

@@ -18,6 +18,7 @@ Sections in this file:
 - A grip is not a loop, and half of every D3 this system ever measured was a false alarm
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
+- Positions measured from a corner, on a body built round the origin
 
 
 ## Design quality (the thing this system is actually for)
@@ -2148,4 +2149,29 @@ round 20261008_181909 spent on exactly that.
 The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
+
+
+## Positions measured from a corner, on a body built round the origin
+
+`[enclosure]` and `[extrude_rectangle]` build centred on the origin unless
+told otherwise; a device's drawing — and most people — measure from a corner.
+A live 2026-10-10 Pi 5 case built its box at x -45..45 and put its bosses at
+(10, 10) ... (84, 51), straight off the board's drawing: the boss at x = 84
+stood outside the box, its join reported "2 separate pieces", and the build
+stalled with nothing. Swept over the record, the same mismatch is in three
+runs' plans (7 of 181 plans): the 2026-10-04 Pi case put mounting holes at
+(85, 5) and (85, 55) on a body spanning -45..45, and a six-cell AA stand the
+builder happened to translate.
+
+`_frame_findings` (blocking, D9) fires when the first body step is one of those
+two and says nothing about where it sits, at least two positions stated in
+later steps lie off its centred footprint, and every position fits the
+corner-origin one. It writes both fixes: centre the body on (L/2, W/2), or
+subtract that from every position. A plan in one frame throughout is silent
+either way, as is one with a negative position (not a corner frame), one stray
+point, a body placed by centre or by corner, and a plan whose body is not a
+centred-default action. The `[enclosure]` planner note now says it is centred
+and how to place corner-measured positions. (The new position regex is
+`_XY_POINT`: a first draft named it `_POINT`, silently replacing the 3-D one
+the handle checks use, and eleven handle checks failed — the suite caught it.)
 
