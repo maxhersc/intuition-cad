@@ -18,6 +18,7 @@ Sections in this file:
 - A grip is not a loop, and half of every D3 this system ever measured was a false alarm
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
+- A holder has to let the article out again
 
 
 ## Design quality (the thing this system is actually for)
@@ -2148,4 +2149,43 @@ round 20261008_181909 spent on exactly that.
 The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
+
+
+## A holder has to let the article out again
+
+`_article_fit_findings` asked whether the article goes IN — some orientation
+fits the cavity's cross-section with clearance — and never whether it comes
+OUT. Two parts that did not work passed it, and the review gate with it:
+
+- `20261007_232546`, an SD card holder: a 2.5 mm pocket for a 2.1 mm card, so
+  the card lay below the top face with nothing to take hold of.
+- A 2026-10-10 baseline run, "a desk holder that keeps six AA batteries
+  standing upright so each one can be pulled out with two fingers": the spec
+  (`requirementsAgent`) wrote each pocket at battery length + 5 mm, the plan
+  cut 52 mm holes for 50 mm cells, and three review rounds over eleven minutes
+  argued about chamfers and wall thickness. The only grip feature was a 0.5 mm
+  counterbore described as "for easy finger grip".
+
+`MECHANISM_METHODS` line 6 ("LET IT OUT AGAIN") already said it in prose:
+at least 6 mm proud, or a finger notch at least 12 mm wide and 4 deep. Nothing
+measured it. `_release_findings` now does, as a blocking D3 that writes the
+answer: when less than `RELEASE_MIN_PROUD_MM` of the article (along the access
+axis, in the orientation the fit check found) stands proud of the mouth, the
+BUILD — steps and parameters, never the function prose, since "pulled out with
+two fingers" in `job` is the claim being checked — must name a finger feature
+whose largest stated size reaches `RELEASE_NOTCH_DEPTH_MM` below the article's
+top. The finding gives the depth that would work and the notch that would.
+
+Silent for an article that is installed rather than handled (magnet, nut,
+bearing, insert, press-fit), and for a mouth a lid or cover closes — a case's
+board comes out by its edges once the lid is off. A step naming a notch with no
+number is taken at its word. `requirementsAgent` is now told the same rule,
+because it writes the pocket depth the planner is told is authoritative; the
+numbers in both prompts are pinned to the constants by `test_function_logic`.
+
+Only two logged plans declared `cavity_mm` before this (the field is new), both
+lidded Pi cases, so the logs are not a false-positive sweep: the coverage is the
+fixture matrix in `test_function_logic`. Its "correct" sideways key-tag fixture
+turned out to slide a tag fully into a side pocket with nothing to push it out
+by — it now has a thumb notch, and the notch-less version is a blocking case.
 

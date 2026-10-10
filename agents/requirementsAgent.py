@@ -84,6 +84,17 @@ WHAT THE SPEC MUST COVER
                 constraint, its HEIGHT included (the tallest connector, not
                 the bare board), and each opening the user needs (a port, a
                 header, a vent) as a feature on the face it is reached from.
+                A PART THAT HOLDS SOMETHING A HAND TAKES IN AND OUT (a card,
+                a battery, a tool, a phone) lists the ARTICLE — its three
+                real sizes and how many — as a constraint, and says how it is
+                taken out: "each cell is pulled out by its top with two
+                fingers". Do NOT size the pocket from the article's full
+                length: a pocket as deep as the article leaves nothing to
+                grip. If you state a pocket depth at all, leave at least 6 mm
+                of the article standing proud of the mouth, or list a finger
+                notch at the mouth (at least 12 mm wide, reaching 4 mm below
+                the article's top) as a feature of its own. The planner is
+                checked on exactly this.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human
