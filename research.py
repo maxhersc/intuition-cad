@@ -106,9 +106,29 @@ SEARCH_URL = (os.environ.get("AI_CAD_SEARCH_URL")
 #: The default used to be DuckDuckGo's `html` endpoint alone. Measured
 #: 2026-10-02: it answers this client 202 with an empty challenge page, so a
 #: search returned nothing whatever the query. `lite` answers 200.
+#:
+#: MEASURED 2026-10-10: BOTH DuckDuckGo endpoints now answer this client with
+#: a bot challenge ("Unfortunately, bots use DuckDuckGo too"), and Mojeek with
+#: a JavaScript challenge, so every search fell through to Bing — which serves a
+#: scripted client results for the FIRST WORD of the query only: "AA battery
+#: diameter length" returned American Airlines and Alcoholics Anonymous,
+#: "typical TV remote control dimensions" the dictionary definition of
+#: "typical", "standard AA battery..." a newspaper called the Standard. Every
+#: phrasing and every market parameter did the same. Research had been
+#: answering from pages about the first word of its query.
+#:
+#: Wikipedia's own search API is keyless, is meant for programs, and is on
+#: target for exactly the articles a design is built around — a battery size, a
+#: memory card, a single-board computer, a coin. It is tried before Bing, whose
+#: results now only serve when Wikipedia has none. A challenge is never worked
+#: around: a page that does not list results is skipped.
+WIKIPEDIA_SEARCH = ("https://en.wikipedia.org/w/api.php?action=query"
+                    "&list=search&format=json&srlimit=8&srsearch={q}")
+
 SEARCH_URLS = ((SEARCH_URL,) if os.environ.get("AI_CAD_SEARCH_URL") else
                (SEARCH_URL,
                 "https://html.duckduckgo.com/html/?q={q}",
+                WIKIPEDIA_SEARCH,
                 "https://www.bing.com/search?q={q}"))
 
 #: Seconds per request. Short on purpose: a hung fetch would sit in front of a
@@ -1172,6 +1192,11 @@ def search(query: str) -> list[tuple[str, str]]:
             endpoint = template.format(q=urllib.parse.quote_plus(query))
         except (KeyError, IndexError):
             endpoint = template + urllib.parse.quote_plus(query)
+        if template == WIKIPEDIA_SEARCH:
+            hits = _wikipedia_hits(endpoint)[:MAX_SEARCH_HITS]
+            if hits:
+                return hits
+            continue
         page = fetch(endpoint, focus=None, limit=SEARCH_PAGE_CHARS)
         if not page.ok:
             continue
@@ -1199,6 +1224,39 @@ _ENGINE_HOSTS = ("duckduckgo.com", "google.", "bing.com", "microsoft.com",
 WEAK_HOSTS = ("aliexpress.", "alibaba.", "amazon.", "ebay.", "temu.",
               "walmart.", "etsy.", "pinterest.", "dhgate.", "made-in-china.",
               "wish.", "banggood.", "quora.", "reddit.")
+
+
+#: A Wikipedia title that names a work, not a thing: "Remote Control (1992
+#: film)" is the top hit for a TV remote's size.
+_WORK_TITLE = re.compile(
+    r"\((?:[^()]*\s)?(?:film|album|song|single|band|novel|book|TV series|"
+    r"television series|series|game|video game|play|musical|episode|"
+    r"magazine|newspaper|EP|soundtrack)\)\s*$", re.I)
+
+
+def _wikipedia_hits(endpoint: str) -> list[tuple[str, str]]:
+    """(title, article url) from Wikipedia's search API, or [] on any failure.
+
+    Read with `_read`, so it passes the same address, redirect and size guards
+    as every other request this module makes. Titles that name a work (a film,
+    an album) are dropped: they never state the size of an object.
+    """
+    got = _read(endpoint, "application/json", ("application/json",), 200_000)
+    if isinstance(got, str):
+        return []
+    try:
+        data = json.loads(got.raw.decode(got.charset or "utf-8", "replace"))
+        results = data["query"]["search"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    hits = []
+    for item in results:
+        title = str((item or {}).get("title") or "").strip()
+        if not title or _WORK_TITLE.search(title):
+            continue
+        hits.append((title, "https://en.wikipedia.org/wiki/"
+                     + urllib.parse.quote(title.replace(" ", "_"))))
+    return hits
 
 
 def weak_source(url: str) -> bool:

@@ -380,6 +380,21 @@ Three harness fixes, none of them a prompt:
 `test_research` covers all three, including the real loop, and each fails with
 its fix removed.
 
+**And the engine was answering the first word.** Probing the endpoints the
+same evening: both DuckDuckGo endpoints now answer this client with a bot
+challenge ("Unfortunately, bots use DuckDuckGo too"), Mojeek with a JavaScript
+challenge, and Bing — where every search had therefore been landing — serves a
+scripted client results for the FIRST WORD of the query only, whatever the
+phrasing or market parameters: "AA battery diameter length" returned American
+Airlines and Alcoholics Anonymous, "standard AA battery…" a newspaper called the
+Standard. That, more than the vague word, is why the remote run read
+dictionaries. `WIKIPEDIA_SEARCH` — Wikipedia's own search API, keyless and
+meant for programs — is now tried before Bing (`_wikipedia_hits`, through the
+same `_read` guards, dropping titles that name a work such as a film or an
+album). It is on target for exactly what a design is built around: "AA
+battery", "SD card", "Raspberry Pi". A challenge is never worked around; a page
+that lists no results is skipped.
+
 **A question is not a query.** The after-run the same day, with the above in
 place, asked "What are the diameter and length of a standard AA battery in
 millimeters?" — searched verbatim, that returned Wikipedia's article on

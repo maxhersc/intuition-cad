@@ -2120,6 +2120,48 @@ check("search() sends the CLEANED query",
       _sent and "typical" not in _sent[0].lower()
       and "remote" in _sent[0].lower(), _sent[:1])
 
+# THE ENGINES. Measured 2026-10-10: both DuckDuckGo endpoints answer with a
+# bot challenge and Bing answers for the first word only ("AA battery
+# diameter length" -> American Airlines). Wikipedia's search API sits before
+# Bing.
+check("Wikipedia's search is tried before Bing",
+      research.WIKIPEDIA_SEARCH in research.SEARCH_URLS
+      and research.SEARCH_URLS.index(research.WIKIPEDIA_SEARCH)
+      < next(i for i, u in enumerate(research.SEARCH_URLS) if "bing.com" in u))
+import json  # noqa: E402
+_wiki_json = json.dumps({"query": {"search": [
+    {"title": "AA battery"}, {"title": "Remote Control (The Tubes album)"},
+    {"title": "Remote Control (1992 film)"}, {"title": "List of battery sizes"}]}})
+_wiki_reads: list[str] = []
+
+
+def _fake_read(url, accept, allowed, max_bytes):
+    _wiki_reads.append(url)
+    if "wikipedia.org/w/api.php" in url:
+        return research._Fetched(url, "application/json",
+                                 _wiki_json.encode(), False, "utf-8")
+    return "HTTP 403 Forbidden"
+
+
+_saved_read, _saved_fetch8 = research._read, research.fetch
+research._read = _fake_read
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="DuckDuckGo",
+    text="Unfortunately, bots use DuckDuckGo too. Please complete the "
+         "following challenge")
+try:
+    _wh = _REAL_SEARCH("What are the diameter and length of a standard AA "
+                       "battery in millimeters?")
+finally:
+    research._read, research.fetch = _saved_read, _saved_fetch8
+check("a challenge page lists nothing, so the search moves on to Wikipedia",
+      [t for t, _ in _wh] == ["AA battery", "List of battery sizes"], _wh)
+check("  ...whose hits are article URLs, and never a film or an album",
+      _wh and _wh[0][1] == "https://en.wikipedia.org/wiki/AA_battery")
+check("  ...asked with the CLEANED query",
+      any("srsearch=standard+AA+battery+diameter+length" in u
+          for u in _wiki_reads), _wiki_reads)
+
 _rep = {"n": 0, "prompts": []}
 _queries: list[str] = []
 
@@ -2150,5 +2192,5 @@ check("  ...and the researcher is told why, and what to do instead",
       and "DIFFERENT words" in _rep["prompts"][1])
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=247))
+raise SystemExit(report(min_checks=251))
 
