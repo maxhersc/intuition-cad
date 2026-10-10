@@ -18,6 +18,7 @@ Sections in this file:
 - A grip is not a loop, and half of every D3 this system ever measured was a false alarm
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
+- A reviewer whose answer cannot be read has no opinion; it does not end the run
 
 
 ## Design quality (the thing this system is actually for)
@@ -2148,4 +2149,23 @@ round 20261008_181909 spent on exactly that.
 The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
+
+
+## A reviewer whose answer cannot be read has no opinion; it does not end the run
+
+A live 2026-10-10 Pi 5 case reached its second design review — after the lead's
+lookup, research, requirements and two plans, with the arithmetic already run —
+and `designReviewAgent` answered with no tool, then (on the repair pass) a
+verdict with no `pass`. `get_agent_decision` raised, and the PipelineError
+took the whole run down at the design check. The post-build `analysisAgent`
+had the same exposure, after a whole build.
+
+Both call sites now catch it (`_unread_review`): the review counts as no
+objections, the user is told it was not read, and the measured checks decide
+exactly as they do beside a real verdict — the gate's `_merge_measured`, the
+inspector's `check_geometry` — so a plan or a part the arithmetic blocks is
+still blocked. A cancel is not a PipelineError and still stops the run.
+`test_design_gate` drives both: a clean plan passes, a plan the arithmetic
+blocks is still replanned, and the inspector returns a verdict rather than
+raising.
 

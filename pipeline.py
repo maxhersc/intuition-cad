@@ -3288,6 +3288,26 @@ def _light_gate(ctx: PipelineContext, log) -> dict:
     return {"pass": not measured, "issues": measured}
 
 
+def _unread_review(agent_name: str, exc: Exception) -> dict:
+    """A reviewer whose answer could not be read, even after the repair pass.
+
+    IT HAS NO OPINION; IT DOES NOT END THE RUN. A live 2026-10-10 Pi 5 case
+    had its design gate's reviewer answer with no tool, then a verdict with no
+    `pass`, and the PipelineError took the whole run down at the design check
+    — after research, requirements and two plans, with the arithmetic already
+    run. A review is the one stage this project already lets degrade (a failed
+    vision call falls back to text). The measured checks still decide: the
+    caller merges them in exactly as for a real verdict, so a plan or a part
+    the arithmetic blocks is still blocked. The user is told the review was
+    not read.
+    """
+    emit("note", text=f"{agent_name}'s answer could not be read, so this "
+                      f"review counts the measured checks only ("
+                      f"{_clip(str(exc), 140)})")
+    return {"thought": "the reviewer's answer could not be read",
+            "tool": "verdict", "pass": True, "issues": [], "unread": True}
+
+
 def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     """Review the plan, replanning until the design passes or the cap is hit.
 
@@ -3371,9 +3391,12 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
         # cylinder; drop the reviewer from that round and the planner fixes the
         # shell, keeps the cylinder, and needs another round to hear about it —
         # which costs a planner call and a reviewer call to save one.
-        verdict = run_stage_with_pause("designReviewAgent", build,
-                                       image_path=ctx.ref_photo(),
-                                       status="reviewing the design...")
+        try:
+            verdict = run_stage_with_pause("designReviewAgent", build,
+                                           image_path=ctx.ref_photo(),
+                                           status="reviewing the design...")
+        except PipelineError as exc:
+            verdict = _unread_review("designReviewAgent", exc)
         log("designReviewAgent", verdict,
             {"phase": "design", "revision": revision, "measured": measured})
 
@@ -5990,8 +6013,11 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
               "verdict JSON." + budget
         )
 
-    verdict = run_stage_with_pause("analysisAgent", build, image_path=render,
-                                   status="inspecting...")
+    try:
+        verdict = run_stage_with_pause("analysisAgent", build, image_path=render,
+                                       status="inspecting...")
+    except PipelineError as exc:
+        verdict = _unread_review("analysisAgent", exc)
 
     # Only the geometry phase. Materials cannot change the shape, and a part
     # the user already accepted after the geometry cap must not be re-blocked
