@@ -18,6 +18,7 @@ Sections in this file:
 - A grip is not a loop, and half of every D3 this system ever measured was a false alarm
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
+- One re-review, not two — the design phase was most of a run
 
 
 ## Design quality (the thing this system is actually for)
@@ -2148,4 +2149,30 @@ round 20261008_181909 spent on exactly that.
 The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
+
+
+## One re-review, not two — the design phase was most of a run
+
+A 2026-10-10 baseline on the kernel ("a desk holder that keeps six AA batteries
+standing upright...") spent **693 of its 858 working seconds** in planning and
+review — five planner calls at 76 s and three reviews at 105 s — against 92 s
+for the entire build. That was not unusual: of 75 logged gates, 125 verdicts
+were rejections and 37 passes, and most runs went the full three reviews.
+
+The rounds after the first could not buy what they looked like they bought. A
+NEW objection after round 1 is set aside by design (`convergence.fresh`), so a
+later round only re-checks that round 1's points were done, while
+`_fold_final_review` already writes the last review into the plan and re-runs
+the arithmetic on it with no reviewer at all. `MAX_DESIGN_REVISIONS` is now 1:
+one review, one replan, one re-review, the fold. That drops a reviewer call and
+a planner call — about three minutes — from a typical run and keeps the
+re-check of the first round's points. `test_design_gate`'s fold section is now
+written in terms of the cap, so it holds at any value.
+
+Of that baseline's six round-1/round-2 objections, two were the same one: its
+`closed_by` listed the access as `"+Z": "none — the opening faces straight
+up"`. `plan_repair._access_not_closed` already removed an access entry naming a
+lid; it now also removes one whose text says nothing closes it, which is the
+planner describing its own opening in the wrong list. An entry naming a wall
+"with an opening" is still left for the gate.
 

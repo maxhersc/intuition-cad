@@ -116,7 +116,10 @@ CALLS.clear()
 #: exercises the revision CAP rather than the identical-replan stop. Both are
 #: real behaviours and each has its own section below; what must not happen is
 #: one silently standing in for the other.
-SCRIPT["designPlannerAgent"] = [vary(PLAN, 1), vary(PLAN, 2)]
+# One distinct replan per revision; the fold after the last review then gets
+# the last one again, changes nothing, and keeps the review's notes.
+SCRIPT["designPlannerAgent"] = [vary(PLAN, i)
+                                for i in range(1, pipeline.MAX_DESIGN_REVISIONS + 1)]
 gate(ctx, lambda *a, **k: None)
 
 section("approving with issues is treated as rework")
@@ -822,7 +825,10 @@ def _gate(planner_replies, reviewer=_REJECT, plan=_BASE):
     return c, list(CALLS)
 
 
-_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(PLAN, 3)])
+#: One distinct replan per revision the cap allows, then the fold's reply.
+_ROUNDS = [vary(PLAN, i) for i in range(1, pipeline.MAX_DESIGN_REVISIONS + 1)]
+_LAST = pipeline.MAX_DESIGN_REVISIONS
+_c, _calls = _gate(_ROUNDS + [vary(PLAN, _LAST + 1)])
 check("the cap is still MAX_DESIGN_REVISIONS + 1 reviews",
       _calls.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1)
 check("  and the final review is followed by one planner call, not a builder note",
@@ -832,24 +838,24 @@ check("  and the final review is followed by one planner call, not a builder not
 check("  that call was shown the final review's finding",
       "created at Z=0" in PROMPTS["designPlannerAgent"][-1])
 check("the builder gets the REVISED plan",
-      any(p.get("name") == "aux3" for p in _c.plan["parameters"]))
+      any(p.get("name") == f"aux{_LAST + 1}" for p in _c.plan["parameters"]))
 check("  and no notes contradicting it", _c.design_notes == [], _c.design_notes)
 check("  with the gate recorded as having run on THAT plan",
       _c.gated == pipeline._plan_substance(_c.plan))
 check("the builder's prompt has no review-notes heading at all",
       "UNRESOLVED DESIGN-REVIEW NOTES" not in pipeline._plan_block(_c, "geometry"))
 
-_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(PLAN, 2)])
+_c, _calls = _gate(_ROUNDS + [vary(PLAN, _LAST)])
 check("a last replan that changed nothing keeps the reviewed plan AND its notes",
       _c.design_notes == _REJECT["issues"]
-      and any(p.get("name") == "aux2" for p in _c.plan["parameters"]))
+      and any(p.get("name") == f"aux{_LAST}" for p in _c.plan["parameters"]))
 
 #: BAD is the same mug with no finishing step and no shell: two blocking
 #: findings the reviewed plan did not have.
-_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(BAD, 3)])
+_c, _calls = _gate(_ROUNDS + [vary(BAD, _LAST + 1)])
 check("a last replan that FAILS a check the reviewed plan passed is not built",
-      any(p.get("name") == "aux2" for p in _c.plan["parameters"])
-      and not any(p.get("name") == "aux3" for p in _c.plan["parameters"]),
+      any(p.get("name") == f"aux{_LAST}" for p in _c.plan["parameters"])
+      and not any(p.get("name") == f"aux{_LAST + 1}" for p in _c.plan["parameters"]),
       [p.get("name") for p in _c.plan["parameters"]])
 check("  and the notes travel with the plan that is", _c.design_notes == _REJECT["issues"])
 

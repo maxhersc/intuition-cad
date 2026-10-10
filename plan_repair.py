@@ -59,6 +59,13 @@ _FINISHING = {"fillet_edges", "chamfer_edges"}
 #: reading: the article goes in where the lid comes off.
 _LID_WORDS = re.compile(r"\b(lid|cover|cap|door|hatch|top plate)\b", re.I)
 
+#: An entry that says the direction is NOT closed: "+Z": "none — the opening
+#: faces straight up". The planner listing its own access as open, inside the
+#: list of what is closed. A 2026-10-10 baseline (a six-cell AA holder) wrote
+#: exactly that, and the gate spent its first two rounds asking for it back.
+_OPEN_WORDS = re.compile(r"^\W*(none|nothing|open|n/?a|not closed|left open)\b",
+                         re.I)
+
 #: A step that only declares parameters: it says so, and names nothing it makes.
 _PARAMETER_STEP = re.compile(r"\bparameters?\b", re.I)
 _BUILDS_SOMETHING = re.compile(
@@ -306,7 +313,8 @@ def _mark_parameters(index: int, steps: list[str]) -> str:
 
 
 def _access_not_closed(plan: dict) -> str:
-    """Drop the access direction from `closed_by` when a lid is what closes it.
+    """Drop the access direction from `closed_by` when a lid is what closes it,
+    or when the entry itself says nothing does.
 
     `_function_findings` blocks a plan whose access is also listed as closed,
     and in every logged case the entry was the lid: "+Z": "the lid (a separate
@@ -327,7 +335,8 @@ def _access_not_closed(plan: dict) -> str:
         return ""
     keys = [k for k, what in closed_by.items()
             if design_checks._directions(k, lateral=True) == access
-            and isinstance(what, str) and _LID_WORDS.search(what)]
+            and isinstance(what, str)
+            and (_LID_WORDS.search(what) or _OPEN_WORDS.search(what))]
     if len(keys) != 1:
         return ""
     remaining = {k: v for k, v in closed_by.items() if k != keys[0]}

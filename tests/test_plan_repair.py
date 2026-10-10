@@ -222,6 +222,26 @@ both["design_intent"]["function"]["closed_by"]["-Z"] = "the floor, opposite +Z"
 untouched("removing the entry would not clear it — another entry names +Z too",
           both)
 
+# A 2026-10-10 baseline listed its own opening as "none": the gate's first two
+# rounds both asked for it to be removed.
+OPEN = copy.deepcopy(LIDDED)
+OPEN["design_intent"]["function"]["closed_by"]["+Z"] = (
+    "none — the opening faces straight up, so gravity keeps the battery in")
+before = texts(design_checks._function_findings(OPEN["design_intent"], OPEN))
+fixed, notes = plan_repair.repair(OPEN)
+after = texts(design_checks._function_findings(fixed["design_intent"], fixed))
+check("an access entry that says NOTHING closes it is blocked as written",
+      any(contradiction in t for t in before), before)
+check("  ...and repaired: the entry goes, the finding with it",
+      not any(contradiction in t for t in after)
+      and set(fixed["design_intent"]["function"]["closed_by"]) == {"-Z", "sides"},
+      after)
+walled_open = copy.deepcopy(walled)
+walled_open["design_intent"]["function"]["closed_by"]["+Y"] = (
+    "the base wall, with an opening for the ports")
+untouched("a wall that merely HAS an opening is not an entry saying it is open",
+          walled_open)
+
 # ═══════════════════════════════════════════════════════════════════════════
 section("a parameters-only step in a marked plan gets its marker")
 
@@ -267,4 +287,4 @@ check("the log records the repairs",
 check("the run's loop trail says a repair happened",
       any("repaired without a model call" in t for t in ctx.trail), ctx.trail)
 
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=43))
