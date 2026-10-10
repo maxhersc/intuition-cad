@@ -4572,4 +4572,26 @@ check("  ...while the same box built as a block still is",
               "2. [fillet_edges] Fillet the top edges of 'Base' R1"]))))
 
 
-raise SystemExit(report(min_checks=846))
+section("a part the user named, that no step builds")
+_OPEN_BOX = {"steps": ["1. [extrude_rectangle] case block 90 x 61 x 20",
+                       "2. [shell_body] open at the top, wall 2",
+                       "3. [face_pocket] port cut-outs on the -Y side"]}
+_np = design_checks._named_part_findings(
+    _OPEN_BOX, "make a case for a raspberry pi 5 with a screw on lid for m3 screws")
+check("a brief's lid that the plan never builds is blocked, quoting the brief",
+      len(_np) == 1 and _np[0].blocking and "screw on lid" in _np[0].text
+      and "[enclosure]" in _np[0].text, [x.text[:140] for x in _np])
+check("  ...and a plan that builds it, in any of its words, is silent",
+      design_checks._named_part_findings(
+          {"steps": _OPEN_BOX["steps"] + ["4. a 2 mm cover plate on top"]},
+          "a case with a screw on lid") == [])
+check("  ...as is a brief that says it has NONE",
+      design_checks._named_part_findings(_OPEN_BOX, "an open tray, no lid") == []
+      and design_checks._named_part_findings(_OPEN_BOX, "a lidless box") == [])
+check("  ...and a hinge or a handle the brief names is held to the same",
+      len(design_checks._named_part_findings(_OPEN_BOX, "a box with a hinge")) == 1
+      and len(design_checks._named_part_findings(_OPEN_BOX, "a mug with a handle")) == 1)
+check("  ...silent with no brief at all",
+      design_checks._named_part_findings(_OPEN_BOX, None) == [])
+
+raise SystemExit(report(min_checks=851))

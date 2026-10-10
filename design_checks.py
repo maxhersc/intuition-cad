@@ -1483,6 +1483,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {})
+        findings += _named_part_findings(plan or {}, brief)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -5387,6 +5388,65 @@ def _constraint_findings(plan, requirements, envelope, fam) -> list[Finding]:
             f"constraint is one the user has since revised.",
             blocking=False))
     return findings
+
+
+#: Parts a user names that a plan can quietly leave out, and the words a plan
+#: building one would use. Deliberately few, and each one a separate PIECE or a
+#: mechanism, never a quality: "a lid" is checkable; "sturdy" is not.
+NAMED_PARTS = {
+    "lid": ("lid", "lids", "cover", "cap", "enclosure", "hinge"),
+    "hinge": ("hinge", "hinged", "knuckle", "pivot"),
+    "handle": ("handle", "grip", "loop"),
+    "drawer": ("drawer", "drawers"),
+    "door": ("door", "doors", "flap"),
+}
+
+
+def _named_part_findings(plan, brief) -> list[Finding]:
+    """A part the USER named, that no step of the plan builds.
+
+    A live 2026-10-10 Pi 5 case brief said "a screw on lid on the top for m3
+    screws"; the approved plan built an open box — no lid, no step that so much
+    as said the word — and every check passed it, because they measure what a
+    plan builds against the knowledge and nothing compared it with what the
+    user asked for by name. `_dropped_requirement_findings` reads the spec's
+    `features`, and a lid lives in its `constraints`, where the plan is free.
+
+    Blocking, and narrow on purpose: only the parts in `NAMED_PARTS`, only when
+    the brief's own words name one (an explicit "no lid" / "lidless" silences
+    it, see `_negated`), and only when the plan uses none of the words a plan
+    building one would use. Silent when no brief is supplied.
+    """
+    if not brief:
+        return []
+    text = str(brief)
+    plan_words, _ = _plan_vocabulary(plan)
+    findings: list[Finding] = []
+    for part, words in NAMED_PARTS.items():
+        if not re.search(rf"\b{part}s?\b", text, re.I) or _negated(part, text):
+            continue
+        if _shares_a_word(set(words), plan_words):
+            continue
+        findings.append(Finding(
+            "D9",
+            f"The brief asks for a {part} (\"{_brief_quote(text, part)}\") and no "
+            f"step or parameter in this plan builds one — nothing in it says "
+            f"{', '.join(words[:3])}. The user named it, so the part is not "
+            f"finished without it: add the steps that make it"
+            + (" ([enclosure] builds a box and its lid together, closure "
+               "`screws` for a screwed lid)" if part == "lid" else "")
+            + ".",
+            blocking=True))
+    return findings
+
+
+def _brief_quote(text: str, word: str, span: int = 50) -> str:
+    """The stretch of the brief around *word*, for a finding to quote."""
+    found = re.search(rf"\b{word}s?\b", text, re.I)
+    if not found:
+        return ""
+    start = max(0, found.start() - span // 2)
+    return " ".join(text[start:found.end() + span // 2].split())
 
 
 def _family_feature_findings(plan, requirements, fam_name,

@@ -18,6 +18,7 @@ Sections in this file:
 - A grip is not a loop, and half of every D3 this system ever measured was a false alarm
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
+- A part the user named, that no step builds
 
 
 ## Design quality (the thing this system is actually for)
@@ -2148,4 +2149,20 @@ round 20261008_181909 spent on exactly that.
 The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
+
+
+## A part the user named, that no step builds
+
+A live 2026-10-10 Pi 5 case brief said "a screw on lid on the top for m3
+screws". The approved plan built an open box: no lid, and no step that so much
+as said the word. Every check passed it — they measure what a plan builds
+against the knowledge — and `_dropped_requirement_findings` reads only the
+spec's `features`, while the lid lived in its `constraints`.
+
+`_named_part_findings` (blocking, D9) compares the plan with the BRIEF for a
+short list of separate parts (`NAMED_PARTS`: lid, hinge, handle, drawer, door):
+when the user's words name one, without negating it ("no lid", "lidless"), and
+the plan uses none of the words a plan building one would use, the plan is
+blocked, quoting the brief. Swept over 87 logged runs (brief against final
+plan) it fires once — that lidless Pi case.
 
