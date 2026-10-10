@@ -1286,7 +1286,13 @@ characters of a step's output), and restarts the stall counters from there
 `BuildOutcome.skipped`, in the outcome block the reviewers read ("could NOT be
 built and was set aside") and in `summary.txt`'s build attempts.
 
-It does NOT fire when nothing has been built yet (a plan whose first steps fail
+A step that RAN and was rolled back with its batch counts as buildable. A live
+Pi 5 case on 2026-10-10 resent the whole plan from step 1 as one batch every
+turn; step 4 failed each time, all-or-nothing undid steps 1-3 each time, so
+nothing ever counted as built, the set-aside never fired, and the build stalled
+with an empty design.
+
+It does NOT fire when no other step has ever run (a plan whose first steps fail
 is a plan for the planner), when the stuck step is the only one left, on an
 idle or no-progress stall (no step to name), or after `MAX_SKIPPED_PLAN_STEPS`
 (2) — then the stall ends the build exactly as before. `test_retry_escalation`

@@ -4781,9 +4781,10 @@ def _step_to_skip(ctx: PipelineContext, steps: list[dict],
     Only a stall on FAILURES of one labelled step qualifies: the last script
     since *window* failed and carries a `plan_step`. A build stalled on doing
     nothing, or on unlabelled work, has no step to name and stops as it always
-    did. Also None when the build has nothing to carry on to — nothing built
-    yet (a plan whose first steps fail is a plan for the planner), or no other
-    step left unbuilt — and once `MAX_SKIPPED_PLAN_STEPS` are spent.
+    did. Also None when the build has nothing to carry on to — no other step
+    has ever run successfully (a plan whose first steps fail is a plan for the
+    planner; a step rolled back with its batch DID run), or no other step left
+    unbuilt — and once `MAX_SKIPPED_PLAN_STEPS` are spent.
     """
     skipped = {n for n, _ in _skipped_plan_steps(steps)}
     if len(skipped) >= MAX_SKIPPED_PLAN_STEPS:
@@ -4796,7 +4797,17 @@ def _step_to_skip(ctx: PipelineContext, steps: list[dict],
     if not isinstance(which, int) or isinstance(which, bool) or which in skipped:
         return None
     claimed = _claimed_plan_steps(steps)
-    if not any(claimed.values()):
+    # RAN AND WAS ROLLED BACK IS STILL BUILDABLE. A failed batch is all or
+    # nothing, so a builder that resends the whole plan from step 1 every turn
+    # (a live 2026-10-10 Pi 5 case did) has its good steps undone by the bad
+    # one each time, and nothing is ever "built" — which kept this guard from
+    # ever firing, and the build stalled with an empty design. A step whose
+    # action succeeded before the undo is evidence the plan CAN be built
+    # without the one that failed.
+    buildable = any(claimed.values()) or any(
+        s.get("status") == "undone" and isinstance(s.get("plan_step"), int)
+        and s.get("plan_step") != which for s in _scripts(steps))
+    if not buildable:
         return None
     planned = _plan_steps_count(ctx)
     left = [i for i in range(1, planned + 1)

@@ -1059,4 +1059,47 @@ check(f"no more than {pipeline.MAX_SKIPPED_PLAN_STEPS} steps are set aside, "
       _out.ended == "stalled"
       and [n for n, _ in _out.skipped] == [2, 3], f"{_out.ended} {_out.skipped}")
 
-raise SystemExit(report(min_checks=133))
+
+# A builder that resends the WHOLE plan as one batch every turn: step 3 fails,
+# and all-or-nothing rolls steps 1 and 2 back each time, so nothing ever stays
+# built. Live 2026-10-10 (a Pi 5 case) this kept the set-aside from firing and
+# the build stalled with an empty design. A rolled-back step DID run.
+def _in_batch(name, plan_step, n=0):
+    return {"action": "extrude_rectangle", "plan_step": plan_step,
+            "args": _rect(name, plan_step, n)["args"]}
+
+
+def _batch_from_1(n):
+    if n <= STALL_RUN:
+        return {"thought": "all of it", "tool": "run_actions", "actions": [
+            _in_batch("Base", 1), _in_batch("Top", 2), _in_batch("Bad", 3, n)]}
+    if n == STALL_RUN + 1:
+        return {"thought": "without 3", "tool": "run_actions", "actions": [
+            _in_batch("Base", 1), _in_batch("Top", 2), _in_batch("Lid", 4)]}
+    return {"thought": "done", "tool": "done", "summary": "3 could not be built"}
+
+
+_saved_revert = pipeline.revert_design_to
+
+
+def _revert(marker, params, design_name=""):
+    _skip_state["timeline"] = _skip_state["timeline"][:marker]
+    return {"status": "success", "state": dict(_skip_state),
+            "render_updated": False}
+
+
+pipeline.revert_design_to = _revert
+try:
+    _PLAN4 = ["1. [extrude_rectangle] 'Base'", "2. [extrude_rectangle] 'Top'",
+              "3. [extrude_rectangle] 'Bad'", "4. [extrude_rectangle] 'Lid'"]
+    _ctx, _out = _drive_skip(_PLAN4, _batch_from_1, max_steps=40)
+finally:
+    pipeline.revert_design_to = _saved_revert
+check("a step that fails every whole-plan batch is set aside, though its "
+      "batch-mates were rolled back each time",
+      [n for n, _ in _out.skipped] == [3] and _out.ended == "done",
+      f"{_out.ended} {[n for n, _ in _out.skipped]} {_out.stall_reason}")
+check("  ...and the rest of the plan is then built",
+      any("'Lid'" in x for x in SKIP_SCRIPTS))
+
+raise SystemExit(report(min_checks=135))
