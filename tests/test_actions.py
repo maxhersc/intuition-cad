@@ -1329,7 +1329,7 @@ LAST_CTX = None
 
 
 def _drive(decisions, max_steps=8, fail_marker=None, params=None,
-           agent="geometryAgent"):
+           agent="geometryAgent", bodies=None):
     """Run the real builder over a scripted list of tool calls.
 
     Returns (outcome, scripts actually sent to Fusion, model prompts). Every
@@ -1340,7 +1340,8 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
     RENDERED.clear()
     REVERTS.clear()
     prompts, scripts = [], []
-    state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
+    state = {"design_name": "T", "bodies": list(bodies or []), "sketches": [],
+             "parameters": [],
              "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
     at = {"i": 0}
 
@@ -1555,6 +1556,33 @@ check("a rewind to a step nothing has built is refused, with no revert",
       and "none yet" in _rnp[1], f"{REVERTS} {_rnp[1][-600:] if len(_rnp) > 1 else ''}")
 check("rewind is a tool the geometry builder has",
       pipeline.AGENT_TOOL_SPECS["geometryAgent"].get("rewind") == {"plan_step": int})
+
+# A REWIND THAT EMPTIES THE DESIGN IS REFUSED ONCE. 2026-10-10: a builder
+# rewound to before plan step 1 to move two screw holes, deleted every body,
+# and stalled with nothing left.
+_UP = {"action": "user_parameters", "args": {"names": "h", "values_mm": "5"}}
+_three = {"tool": "run_actions", "actions": [
+    {**_UP, "plan_step": 1}, {**_A1, "plan_step": 2}, {**_A2, "plan_step": 3}]}
+_w, _ws, _wp = _drive([_three, {"tool": "rewind", "plan_step": 1}, _DONE],
+                      bodies=[{"name": "Cup"}])
+check("a rewind that would leave no body is refused the first time",
+      REVERTS == [] and len(_wp) > 2 and "REFUSED ONCE" in _wp[2]
+      and "deletes EVERY body" in _wp[2], (REVERTS, _wp[2][-800:] if len(_wp) > 2 else ""))
+_w2, _ws2, _wp2 = _drive([_three, {"tool": "rewind", "plan_step": 1},
+                          {"tool": "rewind", "plan_step": 1}, _DONE],
+                         bodies=[{"name": "Cup"}])
+check("  ...and honoured when the builder asks again",
+      len(REVERTS) == 1, REVERTS)
+_w3, _ws3, _wp3 = _drive([_three, {"tool": "rewind", "plan_step": 3}, _DONE],
+                         bodies=[{"name": "Cup"}])
+check("a rewind that keeps geometry behind it runs at once",
+      len(REVERTS) == 1 and "REFUSED" not in (_wp3[2] if len(_wp3) > 2 else ""),
+      REVERTS)
+_w4, _ws4, _wp4 = _drive([_three, {"tool": "rewind", "plan_step": 2}, _DONE],
+                         bodies=[{"name": "Cup"}])
+check("  ...but going back past the first GEOMETRY, leaving only parameters, "
+      "is a wipe too",
+      REVERTS == [] and "REFUSED ONCE" in (_wp4[2] if len(_wp4) > 2 else ""))
 
 _ctx_rw = pipeline.PipelineContext(brief="x")
 _ctx_rw.rewind_points = {1: (0, [], 0), 2: (0, ["h"], 1), 3: (5, ["h"], 2)}
@@ -10444,4 +10472,4 @@ check("the planner is told height includes the lid, and not to list the lid "
 
 # 1560 -> 1520: the recipe and topic trimming checks were removed with the
 # machinery (the builder is actions-only, so there is no script sheet to trim).
-raise SystemExit(report(min_checks=1520))
+raise SystemExit(report(min_checks=1524))
