@@ -380,3 +380,13 @@ Three harness fixes, none of them a prompt:
 `test_research` covers all three, including the real loop, and each fails with
 its fix removed.
 
+**A question is not a query.** The after-run the same day, with the above in
+place, asked "What are the diameter and length of a standard AA battery in
+millimeters?" — searched verbatim, that returned Wikipedia's article on
+*Diameter* and a maths explainer. `clean_query` now turns a question into
+keywords with its subject first: the words after "of/for/on a|an|the" (or
+"is/are a|an|the") lead, interrogatives and articles and units are dropped,
+and "how big/long/wide…" becomes the measurement it asks for — "standard AA
+battery diameter length", "Raspberry Pi 5 size". A query already written as
+keywords is left as it was.
+

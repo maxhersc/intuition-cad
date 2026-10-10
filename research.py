@@ -1100,10 +1100,41 @@ QUERY_NOISE = ("typical", "typically", "average", "common", "commonly",
 _QUERY_NOISE = re.compile(r"\b(?:" + "|".join(QUERY_NOISE) + r")\b", re.I)
 
 
+#: The scaffolding of a QUESTION, which a search engine reads as words to
+#: match. The 2026-10-10 after-run asked "What are the diameter and length of
+#: a standard AA battery in millimeters?" and was given Wikipedia's article on
+#: Diameter and a maths explainer.
+_QUESTION_WORDS = re.compile(
+    r"\b(?:what|which|how|is|are|was|were|does|do|the|of|a|an|and|in|its|"
+    r"their|please|tell|me|find|give|millimet(?:er|re)s?|mm|units?)\b|[?]",
+    re.I)
+
+#: "... of a standard AA battery": what the question is ABOUT, which is what a
+#: search has to lead with.
+_ABOUT = tuple(re.compile(
+    rf"\b(?:{words})\s+(?:a|an|the)\s+(.+?)\s*(?:\bin\b[^?]*)?\??$", re.I)
+    for words in ("of|for|on", "is|are"))
+
+
+#: "How long is ..." asks for a length: say the measurement, not the adverb.
+_HOW = {"big": "size", "large": "size", "long": "length", "wide": "width",
+        "tall": "height", "high": "height", "thick": "thickness",
+        "deep": "depth", "heavy": "weight"}
+
+
 def clean_query(query: str) -> str:
-    """*query* without the words in `QUERY_NOISE`, or unchanged if that
-    would leave nothing."""
-    cleaned = " ".join(_QUERY_NOISE.sub(" ", query or "").split())
+    """*query* as a search: the words in `QUERY_NOISE` dropped, and a question
+    turned into keywords with its subject first. Unchanged if that would leave
+    nothing."""
+    text = " ".join((query or "").split())
+    if text.endswith("?") or re.match(r"(?i)(?:what|which|how)\b", text):
+        for asked, measure in _HOW.items():
+            text = re.sub(rf"(?i)\bhow\s+{asked}\b", measure, text)
+        about = next((m for m in (rx.search(text) for rx in _ABOUT) if m), None)
+        head = about.group(1) if about else ""
+        rest = text[:about.start()] if about else text
+        text = head + " " + _QUESTION_WORDS.sub(" ", rest)
+    cleaned = " ".join(_QUERY_NOISE.sub(" ", text).split())
     return cleaned or " ".join((query or "").split())
 
 

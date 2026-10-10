@@ -2076,6 +2076,18 @@ check("  ...a query that is ONLY noise is left as it was",
       research.clean_query("typical") == "typical")
 check("  ...and 'standard' is kept: 'standard SD card' names a standard",
       research.clean_query("standard SD card size") == "standard SD card size")
+# The after-run of the same day asked "What are the diameter and length of a
+# standard AA battery in millimeters?" and was given Wikipedia's "Diameter".
+check("a QUESTION is searched as keywords, its subject first",
+      research.clean_query("What are the diameter and length of a standard AA "
+                           "battery in millimeters?")
+      == "standard AA battery diameter length")
+check("  ...'how big is a X' asks for X's size",
+      research.clean_query("How big is a Raspberry Pi 5?") == "Raspberry Pi 5 size"
+      and research.clean_query("How long is a TV remote?") == "TV remote length")
+check("  ...and a query already written as keywords is left alone",
+      research.clean_query("Raspberry Pi 5 board thickness")
+      == "Raspberry Pi 5 board thickness")
 check("dictionaries and video pages are never sources",
       all(research.reference_source(u) for u in (
           "https://dictionary.cambridge.org/dictionary/english/typical",
@@ -2138,5 +2150,5 @@ check("  ...and the researcher is told why, and what to do instead",
       and "DIFFERENT words" in _rep["prompts"][1])
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=244))
+raise SystemExit(report(min_checks=247))
 
