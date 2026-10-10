@@ -2166,5 +2166,38 @@ check("  ...and the researcher is shown them under the page",
       "PDFs THIS ARTICLE CITES" in research.page_block(research.Source(
           url="u", text="t", documents=_cited)))
 
-raise SystemExit(report(min_checks=254))
+section("a request starts with the documents this run already read")
+# 2026-10-10: the first pass read the Pi 5's mechanical drawing; the planner's
+# later request for the connector positions — on that same page — searched
+# again, found forum posts, and paused to ask the user.
+_first_prompts: list[str] = []
+
+
+def _reads_first(agent, prompt, image_path=None, status=""):
+    _first_prompts.append(prompt)
+    return {"thought": "t", "tool": "skip", "reason": "x"}
+
+
+_c8 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
+_c8.research = research.Research(sources=[
+    research.Source(url="https://example.com/pi5.pdf",
+                    final_url="https://example.com/pi5.pdf", pdf=True,
+                    text="29 3.5 11.2 25.8 39.2 6"),
+    research.Source(url="https://shop.example.com/pi5", text="Pi 5 85 x 56 mm")])
+_saved_r9 = (research.search, pipeline.get_agent_decision)
+research.search = lambda q: []
+pipeline.get_agent_decision = _reads_first
+try:
+    pipeline.stage_requested_research(
+        _c8, "Raspberry Pi 5 connector positions along each edge")
+finally:
+    research.search, pipeline.get_agent_decision = _saved_r9
+check("the drawing an earlier pass read is in the request's first prompt",
+      _first_prompts and "29 3.5 11.2 25.8 39.2 6" in _first_prompts[0])
+check("  ...but an ordinary web page is not carried, only documents",
+      _first_prompts and "shop.example.com" not in _first_prompts[0])
+check("  ...and merging the request back does not list the drawing twice",
+      [x.url for x in _c8.research.sources].count("https://example.com/pi5.pdf") == 1)
+
+raise SystemExit(report(min_checks=257))
 

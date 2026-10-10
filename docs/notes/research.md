@@ -386,6 +386,14 @@ for a board whose connectors are on two.
   (raspberrypi.com answers 403) while its document server does not, and an
   article about a device cites that server.
 
+**A request starts with the documents the run already read.** Each research
+pass used to start with no pages, so the live Pi 5 run read the official
+drawing in its first pass and the planner's later request for the connector
+positions — on that same page — searched again, found forum posts, and paused
+to ask the user. A requested pass now carries in up to `RESEARCH_CARRIED_DOCS`
+PDFs earlier passes read (documents only, not ordinary pages; nothing is
+fetched again, and merging back does not list them twice).
+
 `researchAgent` has a section on a device's mechanical drawing: how to get it
 (fetch a known URL directly — a wrong guess just fails —, the article's cited
 PDFs, or search), and to quote each number from the text, reporting only the

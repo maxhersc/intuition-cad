@@ -207,6 +207,8 @@ MAX_RESEARCH_REQUESTS  = 2
 #: Search results the harness reads for the researcher, together, after a
 #: search. Three pages of about 8 KB are what one researcher prompt carries.
 RESEARCH_PREFETCH      = 3
+# Documents an earlier research pass read, carried into a requested one.
+RESEARCH_CARRIED_DOCS  = 2
 MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
 #: How long the lead's pre-turn read of the document may take. That read is a
 #: convenience, not a stage: with the add-in stopped but its response file
@@ -2492,6 +2494,16 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     #: every logged run before this fix did every single time.
     refusals: list[str] = []
     result = research.Research()
+    # A REQUEST STARTS WITH THE DOCUMENTS THIS RUN ALREADY READ. Each pass
+    # used to start with no pages, so a 2026-10-10 Pi 5 run read the board's
+    # official mechanical drawing in its first pass, and the planner's later
+    # request for the connector positions — which are on that same page —
+    # searched again, found forum posts, and paused to ask the user. The
+    # documents (PDFs: a datasheet or a drawing) are carried in, at most
+    # `RESEARCH_CARRIED_DOCS`, so the first turn has them; nothing is fetched.
+    if targets.question and ctx.research is not None:
+        carried = [s for s in ctx.research.sources if s.ok and s.pdf]
+        sources.extend(carried[:RESEARCH_CARRIED_DOCS])
 
     def _photo_from(source: research.Source) -> None:
         """Fetch this page's own product photo, at most once per run.
