@@ -5229,6 +5229,10 @@ check("a box in the corner frame is read in its own frame",
 check("a face given as a slot value is read",
       len(_fp(_walls("[face_pocket] USB-A: face='-Y', length=15, width=8, "
                      "center at (0, 20, 14), through=yes."))) == 1)
+check("a centre written as named X, Y and Z is read too",
+      len(_fp(_walls("[face_pocket] Ethernet opening on right face (+X): "
+                     "width 16.5 mm, height 14 mm, center X = -15 mm, Y = 32 mm, "
+                     "Z = 14 mm, operation cut, through yes."))) == 1)
 check("a two-number centre says nothing across the wall: silent",
       _fp(_walls("[face_pocket] USB-A on the -Y face: length=15, width=8, "
                  "centre at (0, 14), through=yes.")) == [])

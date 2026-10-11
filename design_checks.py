@@ -6099,11 +6099,8 @@ def _face_position_findings(plan: dict | None) -> list[Finding]:
         if not axis:
             word = _WORD_FACE.search(st)
             axis = _FACE_WORD_AXIS[next(g for g in word.groups() if g).lower()] if word else ""
-        centre = _CENTRE_TUPLE.search(st)
-        if axis not in planes or not centre:
-            continue
-        coords = _top_level_split(centre.group(1))
-        if len(coords) != 3:
+        coords = _centre_parts(st)
+        if axis not in planes or not coords or len(coords) != 3:
             continue
         across = 0 if axis[1] == "x" else 1
         value = _plan_value(coords[across], params)
