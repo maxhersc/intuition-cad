@@ -5130,12 +5130,13 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
     for n, st in enumerate(steps, 1):
         if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
             continue
-        face, centre = _OPENING_FACE.search(st), _CENTRE_TUPLE.search(st)
-        if not (face and centre):
+        face = _OPENING_FACE.search(st)
+        tup = _CENTRE_TUPLE.search(st)
+        coords = (_top_level_split(tup.group(1)) if tup else _centre_parts(st))
+        if not (face and coords):
             continue
         key = next(g for g in face.groups() if g).lower()
         along = 1 if key in ("+x", "-x", "left", "right") else 0
-        coords = _top_level_split(centre.group(1))
         width, _ = _opening_sizes(st, params)
         if len(coords) < 2 or not width:
             continue
@@ -5148,9 +5149,22 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
         lo, hi = c - width / 2.0, c + width / 2.0
         if lo >= mid - reach and hi <= mid + reach:
             continue
-        if lo < mid - half or hi > mid + half:
-            continue      # off the face altogether: a frame mistake, not a boss
         axis = "y" if along else "x"
+        if lo < mid - half or hi > mid + half:
+            # OFF THE END OF THE WALL. 20261011_095845 centred a USB-C opening
+            # at y 34.9 on a wall that ends at 30.5; the builder clamped it to
+            # the corner and cut into the boss there. The gate passed it.
+            findings.append(Finding(
+                "D9",
+                f"Step {n} cuts a {width:g} wide opening through the {key} "
+                f"wall at {axis} {lo:g} to {hi:g}, and that wall runs only "
+                f"from {axis} {mid - half:g} to {mid + half:g}: the opening "
+                f"hangs off its end. If the position was measured from a "
+                f"corner, the box is centred at {axis} {mid:g}. An opening "
+                f"on this wall fits between {axis} {mid - reach:g} and "
+                f"{mid + reach:g}, clear of the corner bosses.",
+                blocking=True))
+            continue
         edge = round(half - box["inset"] + box["boss_dia"] / 2.0, 2)
         inner = round(half - box["inset"] - box["boss_dia"] / 2.0, 2)
         if width > 2 * reach:

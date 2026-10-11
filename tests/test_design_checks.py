@@ -4732,8 +4732,10 @@ check("a box in the corner frame is read in its own frame",
 check("a side wall is read along Y",
       len(_bc(_boxed("[face_pocket] HDMI opening: face='+X', width=17, "
                      "height=8, centre at (45, 18), through=yes."))) == 1)
-check("an opening off the face altogether is the frame check's business",
-      _bc(_boxed(_rj.replace("rj_x", "70"))) == [])
+_off = _bc(_boxed(_rj.replace("rj_x", "70")))
+check("an opening hanging off the end of its wall is blocked",
+      len(_off) == 1 and "hangs off its end" in _off[0].text
+      and "runs only from x -45 to 45" in _off[0].text, _off)
 _wide = _bc(_boxed("[face_pocket] Vent: face='-Y', width=80, height=4, "
                    "centre at (0, -30.5), through=yes."))
 check("an opening wider than the wall can take is told to narrow",
