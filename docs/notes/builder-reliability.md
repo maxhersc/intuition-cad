@@ -9,6 +9,7 @@ Sections in this file:
 - A JSON slip with one reading is mended, not sent back to the model — 2026-10-10
 - A stalled build that left nothing is not reviewed — 2026-10-10
 - A rewind that empties the design is refused once — 2026-10-10
+- A failure that is only "it is already there" is counted built — 2026-10-10
 
 
 ## Builder reliability
@@ -1368,4 +1369,24 @@ runs — the first body really can be what is wrong — the way a first
 `unknown_action` on a build that has built something is refused once and then
 honoured. `test_actions` covers the refusal, the second asking, a rewind that
 keeps geometry (runs at once), and one that would leave only parameters.
+## A failure that is only "it is already there" is counted built — 2026-10-10
+
+A live Pi 5 case cut its front port slot at builder step 12 (100% of the
+expected volume removed). Two rewinds and two rolled-back batches later the
+builder had lost track of it and re-sent the IDENTICAL cut five times. Each
+"removed nothing" — the opening was already there — each counted as a
+failure, the stall guard fired, and the set-aside (see above) recorded as
+unbuildable a step that was in the part; the summary told the user the front
+slot was missing.
+
+`ctx.recipe` is every catalog action this build ran that is still applied: a
+failed batch's undo and a rewind both strike theirs out (`_forget_from`). So
+when an action FAILS and an identical one — same action, same slots — is still
+in the recipe, it can only have failed by finding its own work done, and the
+failed script was rolled back. `_execute` records it as a success marked
+`already_built`, tells the builder ALREADY BUILT and to move on, and does not
+add it to the recipe again. Only failures are reinterpreted, so a duplicate
+that SUCCEEDS is untouched, and after a rewind removes the original the same
+action's failures are real failures again. `test_retry_escalation` drives both
+through the real builder.
 

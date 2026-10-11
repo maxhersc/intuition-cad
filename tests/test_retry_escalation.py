@@ -1162,4 +1162,84 @@ _c1, _an1 = _review_of(_with_body)
 check("a stalled build that DID leave a part is still reviewed",
       _an1 == ["analysis"], _an1)
 
+section("an action identical to one still in the design is already built")
+# ═════════════════════════════════════════════════════════════════════════════
+# 2026-10-10: a Pi 5 case cut its front port slot, lost track of it, and
+# re-sent the identical cut five times; each "removed nothing" because the
+# opening was already there, and the step was set aside as unbuildable.
+_ab_cuts: list[str] = []
+_ab_state = {"design_name": "T", "bodies": [{"name": "Base"}], "sketches": [],
+             "parameters": [], "timeline": []}
+
+
+def _ab_fusion(script):
+    if "'Slot'" in script:
+        _ab_cuts.append(script)
+        if len(_ab_cuts) > 1:                      # the opening is already cut
+            return {"status": "failure", "stdout": "", "render_updated": False,
+                    "error": tb("ValueError: the pocket removed nothing"),
+                    "state": dict(_ab_state)}
+    _ab_state["timeline"] = _ab_state["timeline"] + [{"index": 0, "name": "F"}]
+    return {"status": "success", "stdout": "ok", "error": None,
+            "state": dict(_ab_state), "render_updated": False}
+
+
+def _ab_drive(turns):
+    prompts: list[str] = []
+    seen = {"n": 0}
+
+    def vision(prompt, image_path=None, text_model=None):
+        prompts.append(prompt)
+        seen["n"] += 1
+        return json.dumps(turns[min(seen["n"], len(turns)) - 1])
+
+    _ab_cuts.clear()
+    _ab_state["timeline"] = []
+    saved = (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+             pipeline.get_fusion_state, pipeline.revert_design_to)
+    pipeline.call_vision_model = vision
+    pipeline.run_script_in_fusion = _ab_fusion
+    pipeline.get_fusion_state = lambda: {"state": dict(_ab_state),
+                                         "render_updated": False}
+
+    def revert(marker, params, design_name=""):
+        _ab_state["timeline"] = _ab_state["timeline"][:marker]
+        return {"status": "success", "state": dict(_ab_state),
+                "render_updated": False}
+
+    pipeline.revert_design_to = revert
+    try:
+        c = pipeline.PipelineContext(brief="a box with a slot")
+        c.requirements = {"part": "box"}
+        c.plan = {"parameters": [], "design_intent": {"archetype": "Box"},
+                  "steps": ["1. [extrude_rectangle] 'Slot' cut", "2. finish"]}
+        c.refresh_state()
+        out = pipeline.run_builder("geometryAgent", c, "geometry", None,
+                                   lambda *a, **k: None, max_steps=10)
+    finally:
+        (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+         pipeline.get_fusion_state, pipeline.revert_design_to) = saved
+    return c, out, prompts
+
+
+_CUT = {"thought": "cut the slot", "tool": "run_action",
+        "action": "extrude_rectangle", "plan_step": 1,
+        "args": {"body_name": "Slot", "length_mm": 80, "width_mm": 12,
+                 "height_mm": 2, "operation": "cut"}}
+_FIN = {"thought": "done", "tool": "done", "summary": "built"}
+_c_ab, _o_ab, _p_ab = _ab_drive([_CUT, _CUT, _FIN])
+check("an identical action that fails on finding its own work is counted BUILT",
+      _o_ab.failures == 0 and len(_ab_cuts) == 2, (_o_ab.failures, len(_ab_cuts)))
+check("  ...the builder is told so",
+      len(_p_ab) > 2 and "ALREADY BUILT" in _p_ab[2], _p_ab[2][-600:] if len(_p_ab) > 2 else "")
+check("  ...and it is not recorded in the recipe a second time",
+      [e["action"] for e in _c_ab.recipe] == ["extrude_rectangle"], _c_ab.recipe)
+# Sent twice: a rewind that would empty the design is refused once and
+# honoured when asked again (the rewind guard), and on its own the second
+# asking finds nothing left to rewind — either way the slot is gone after it.
+_RW = {"thought": "again", "tool": "rewind", "plan_step": 1}
+_c_rw, _o_rw, _ = _ab_drive([_CUT, _RW, _RW, _CUT, _CUT, _FIN])
+check("after a REWIND took it out, the same action's failures are REAL failures",
+      _o_rw.failures >= 1 and _c_rw.recipe == [], (_o_rw.failures, _c_rw.recipe))
+
 raise SystemExit(report(min_checks=60))
