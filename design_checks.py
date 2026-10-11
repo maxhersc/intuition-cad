@@ -5720,9 +5720,13 @@ def _connector_findings(plan: dict | None, requirements,
     context = " ".join([str(brief or ""), json.dumps(req, default=str)])
     findings: list[Finding] = []
 
-    openings = [(n, st) for n, st in enumerate(steps, 1)
-                if _OPENING_STEP.search(st) and re.search(r"\bthrough\b|\bcut\b",
-                                                         st, re.I)]
+    # Each lettered item of a step is its own opening (`_opening_items`);
+    # a [hole] step is one.
+    openings = [(n, st) for n, st, whole in _opening_items(steps)
+                if re.search(r"\bthrough\b|\bcut\b", whole, re.I)]
+    openings += [(n, st) for n, st in enumerate(steps, 1)
+                 if "[hole]" in st and not _OPENING_MARK.search(st)
+                 and re.search(r"\bthrough\b|\bcut\b", st, re.I)]
     for n, st in openings:
         named = _connectors_named(st)
         if len(named) != 1:
@@ -5937,6 +5941,8 @@ def _device_mount_findings(plan: dict | None) -> list[Finding]:
 
 _POST_WORDS = re.compile(r"stand[- ]?offs?|\bposts?\b|spacers?|pillars?|"
                          r"\bmounting\b|\bboard\s+(?:screws?|holes?)", re.I)
+_NOT_A_POST = re.compile(r"\[(?:face_pocket|slot_cut)\]|\bface_pocket\b|\bopenings?\b|"
+                         r"\bcut-?outs?\b|\bports?\b", re.I)
 _TUPLE = re.compile(r"\(((?:[^()]|\([^()]*\))*)\)")
 _BOX_CENTRE = r"\bcent(?:er|re)_{axis}(?:_mm)?\s*[=:]?\s*([\w.+\-*/()]+)"
 #: How far a post may sit from the hole it is under.
@@ -5948,6 +5954,11 @@ def _post_points(steps: list[str], params: dict) -> list[tuple[float, float]]:
     points: list[tuple[float, float]] = []
     for st in steps:
         if "[enclosure]" in st or not _POST_WORDS.search(st):
+            continue
+        # An opening whose height is worked out from the standoffs mentions
+        # them too (20261011_142659: "Z = wall + standoff_h + board ..."),
+        # and its centre is not a post.
+        if _NOT_A_POST.search(st):
             continue
         for tup in _TUPLE.finditer(st):
             parts = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", p)

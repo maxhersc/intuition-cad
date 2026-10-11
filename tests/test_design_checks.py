@@ -5024,6 +5024,11 @@ check("a round audio opening is judged by its diameter",
                     "3"), None, _ports_brief)) == 1
       and _cf(_case("[hole] audio jack opening through the +Y wall, diameter "
                     "7"), None, _ports_brief) == [])
+check("each lettered opening of one step is held to its own connector",
+      len(_cf(_case("[face_pocket] Add the port cutouts (through):\n"
+                    "   a. USB-C on the -Y wall: face_pocket, width 12.5, height 7\n"
+                    "   b. Ethernet on the -Y wall: face_pocket, width 14, height 6"),
+              None, _ports_brief)) == 1)
 check("one opening for two connectors is not held to either's size",
       _cf(_case("[face_pocket] USB-A and Ethernet opening through the +X "
                 "wall: width 20, height 6"), None, _ports_brief) == [])
@@ -5328,6 +5333,12 @@ check("an Arduino Uno is held to its own pattern",
           "an arduino uno enclosure") == [])
 check("a board the table does not know is not judged",
       _bh(_on([(-40, -25.5), (40, 25.5)]), None, "a case for my custom pcb") == [])
+check("an opening whose height mentions the standoffs is not a post",
+      design_checks._post_points([
+          "3. [rod] standoffs at (4, 4, 0), (62, 4, 0), (4, 53, 0), (62, 53, 0)",
+          "4. Add the port cutouts: RJ45 on +X face: face_pocket, centre at "
+          "(44, 0, wall + standoff_h)"], {"wall": 2, "standoff_h": 4})
+      == [(4.0, 4.0), (4.0, 53.0), (62.0, 4.0), (62.0, 53.0)])
 check("a single post says nothing about a pattern",
       _bh(_on([(-40, -25.5)]), None, _PI) == [])
 check("the planner and the spec are shown the table",
@@ -5341,4 +5352,4 @@ check("check_plan carries it",
               _on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)))
 
 
-raise SystemExit(report(min_checks=932))
+raise SystemExit(report(min_checks=933))
