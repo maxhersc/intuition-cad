@@ -360,7 +360,7 @@ _VERTICAL = re.compile(r"\bvertical\b|outer_vertical", re.I)
 _OUTSIDE = re.compile(r"\b(?:outer|outside|external|exterior)\b|outer_vertical", re.I)
 _OTHER_EDGES = re.compile(r"\b(?:inner|inside|internal|interior|top|bottom|rim|"
                           r"horizontal|all edges|every edge|lip|opening|slot|"
-                          r"hole|port|pocket|notch)\b|where\s*=(?!\s*outer_vertical)",
+                          r"hole|port|pocket|notch)\b|where\s*=(?!\s*[\x22\x27`]?outer_vertical)",
                           re.I)
 _RADIUS = re.compile(r"\b(?:radius|r)\s*[=:]?\s*(\d+(?:\.\d+)?|[A-Za-z_]\w*)", re.I)
 _NAMED = re.compile(r"['\"`]([A-Za-z_][\w.\-]*)['\"`]|\b([A-Za-z]+_body)\b")
@@ -406,7 +406,9 @@ def _rounded_by_enclosure(plan: dict) -> str:
             continue
         if _OTHER_EDGES.search(body):
             continue
-        named = {(a or b).lower() for a, b in _NAMED.findall(body)}
+        # A quoted slot value ("where='outer_vertical'") is not a body.
+        unslotted = re.sub(r"\bwhere\s*=\s*[\x22\x27`]?\w+[\x22\x27`]?", " ", body)
+        named = {(a or b).lower() for a, b in _NAMED.findall(unslotted)}
         if named - names:
             continue
         drop.append(i)
