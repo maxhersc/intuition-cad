@@ -5373,6 +5373,8 @@ def _device_mount_findings(plan: dict | None) -> list[Finding]:
 
 _POST_WORDS = re.compile(r"stand[- ]?offs?|\bposts?\b|spacers?|pillars?|"
                          r"\bmounting\b|\bboard\s+(?:screws?|holes?)", re.I)
+_NOT_A_POST = re.compile(r"\[(?:face_pocket|slot_cut)\]|\bface_pocket\b|\bopenings?\b|"
+                         r"\bcut-?outs?\b|\bports?\b", re.I)
 _TUPLE = re.compile(r"\(((?:[^()]|\([^()]*\))*)\)")
 _BOX_CENTRE = r"\bcent(?:er|re)_{axis}(?:_mm)?\s*[=:]?\s*([\w.+\-*/()]+)"
 #: How far a post may sit from the hole it is under.
@@ -5384,6 +5386,11 @@ def _post_points(steps: list[str], params: dict) -> list[tuple[float, float]]:
     points: list[tuple[float, float]] = []
     for st in steps:
         if "[enclosure]" in st or not _POST_WORDS.search(st):
+            continue
+        # An opening whose height is worked out from the standoffs mentions
+        # them too (20261011_142659: "Z = wall + standoff_h + board ..."),
+        # and its centre is not a post.
+        if _NOT_A_POST.search(st):
             continue
         for tup in _TUPLE.finditer(st):
             parts = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", p)

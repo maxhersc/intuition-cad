@@ -4942,6 +4942,12 @@ check("an Arduino Uno is held to its own pattern",
           "an arduino uno enclosure") == [])
 check("a board the table does not know is not judged",
       _bh(_on([(-40, -25.5), (40, 25.5)]), None, "a case for my custom pcb") == [])
+check("an opening whose height mentions the standoffs is not a post",
+      design_checks._post_points([
+          "3. [rod] standoffs at (4, 4, 0), (62, 4, 0), (4, 53, 0), (62, 53, 0)",
+          "4. Add the port cutouts: RJ45 on +X face: face_pocket, centre at "
+          "(44, 0, wall + standoff_h)"], {"wall": 2, "standoff_h": 4})
+      == [(4.0, 4.0), (4.0, 53.0), (62.0, 4.0), (62.0, 53.0)])
 check("a single post says nothing about a pattern",
       _bh(_on([(-40, -25.5)]), None, _PI) == [])
 check("the planner and the spec are shown the table",
@@ -4955,4 +4961,4 @@ check("check_plan carries it",
               _on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)))
 
 
-raise SystemExit(report(min_checks=932))
+raise SystemExit(report(min_checks=933))
