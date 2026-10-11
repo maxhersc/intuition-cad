@@ -371,3 +371,10 @@ user wants is never caught (`pause_is_researchable` refuses preference
 markers). `test_research` pins the estimate, the generous wording, and the
 second-ask fallback.
 
+The classifier also missed single measurements: "What is the thickness
+(height) of the Raspberry Pi 5 board?" went to the user on a live run, because
+no marker said "thickness". `_WORLD_FACT_MARKERS` now includes "thickness of",
+"height of", "length of", "width of", "depth of" and "how thick / tall / long
+is / wide / deep / high". A question about what the user wants ("How long
+should the case be?", "What height do you want?") is still theirs.
+

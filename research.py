@@ -569,6 +569,12 @@ _WORLD_FACT_MARKERS = (
     "measurements of", "mounting pattern", "bolt pattern", "hole pattern",
     "how big is", "how big are", "what size is", "what size are",
     "outer diameter", "inner diameter", "core diameter", "thread pitch",
+    # The single measurements, asked of a named thing. A live 2026-10-10 Pi 5
+    # run put "What is the thickness (height) of the Raspberry Pi 5 board?"
+    # to the user: none of the markers above said "thickness".
+    "thickness of", "thickness (", "height of", "length of", "width of",
+    "depth of", "how thick", "how tall", "how long is", "how wide",
+    "how deep", "how high",
 )
 
 

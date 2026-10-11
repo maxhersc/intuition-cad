@@ -2082,5 +2082,13 @@ check("a brief-triggered pass may still skip on its first turn",
       _generic["n"] == 1, _generic)
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=237))
+section("a single measurement of a named thing is a world fact too")
+for _q in ("What is the thickness (height) of the Raspberry Pi 5 board?",
+           "How tall is a Raspberry Pi 5 with its connectors?"):
+    check(f"  researchable: {_q!r}", research.pause_is_researchable(_q))
+for _q in ("How long should the case be?", "What height do you want the stand?",
+           "Would you like the lid hinged or screwed?"):
+    check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
+
+raise SystemExit(report(min_checks=242))
 
