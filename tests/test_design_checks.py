@@ -4572,4 +4572,128 @@ check("  ...while the same box built as a block still is",
               "2. [fillet_edges] Fillet the top edges of 'Base' R1"]))))
 
 
-raise SystemExit(report(min_checks=846))
+section("positions measured from a corner, on a body built round the origin")
+# A live 2026-10-10 Pi 5 case built its box at x -45..45 and put its bosses at
+# (10, 10) ... (84, 51), straight off the board's drawing; the bosses would not
+# join and the build stalled. Three logged runs did this.
+_FR_INTENT = {"envelope_mm": {"width": 90, "depth": 61, "height": 30}}
+
+
+def _frame(steps):
+    return design_checks._frame_findings({"steps": steps}, _FR_INTENT)
+
+
+_CORNER = ["1. [user_parameters] sizes",
+           "2. [enclosure] Build the base and lid, 90 x 61 x 30, closure screws.",
+           "3. Add a boss at (10, 10).", "4. Add a boss at (84, 10).",
+           "5. Add a boss at (10, 51).", "6. Add a boss at (84, 51)."]
+_f = _frame(_CORNER)
+check("corner positions on a centred enclosure are blocked, with both fixes",
+      len(_f) == 1 and _f[0].blocking and "(84, 10)" in _f[0].text
+      and "center_x_mm=45" in _f[0].text and "subtract (45, 30.5)" in _f[0].text,
+      [x.text[:160] for x in _f])
+check("centred positions on a centred body are silent",
+      _frame(_CORNER[:2] + ["3. boss at (-35, -20)", "4. boss at (35, -20)",
+                            "5. boss at (-35, 20)", "6. boss at (35, 20)"]) == [])
+check("a body placed by its centre is silent",
+      _frame([_CORNER[0], _CORNER[1].replace("closure screws",
+              "closure screws, center_x_mm 45, center_y_mm 30.5")]
+             + _CORNER[2:]) == [])
+check("a body placed from its corner is silent",
+      _frame([_CORNER[0], "2. [extrude_rectangle] block from (0, 0) to "
+              "(90, 61), 30 tall"] + _CORNER[2:]) == [])
+check("a negative position means the plan is not in the corner frame — silent",
+      _frame(_CORNER + ["7. hinge knuckle at (-50, 0)"]) == [])
+check("one stray position is not a frame — silent",
+      _frame(_CORNER[:2] + ["3. boss at (10, 10)", "4. boss at (84, 10)"]) == [])
+check("a plan with no centred-default body step is not judged",
+      _frame(["1. [revolve_profile] mug", "2. handle at (84, 10)",
+              "3. foot at (84, 51)"]) == [])
+check("the check is reached from check_plan",
+      any("CENTRED on the origin" in x.text for x in design_checks.check_plan(
+          {"design_intent": {**_FR_INTENT, "archetype": "Case"},
+           "parameters": [], "steps": _CORNER})))
+
+section("a box and its lid composed by hand, when [enclosure] builds both")
+_BOXED = ["1. [user_parameters] sizes",
+          "2. [extrude_rectangle] base block 90 x 61 x 25 -> 'Base'",
+          "3. [shell_body] shell 'Base' open at the top, wall 2",
+          "4. bosses for M3 screws in each corner",
+          "5. [extrude_rectangle] lid 90 x 61 x 2 on top -> 'Lid'"]
+_e = design_checks._enclosure_findings({"steps": _BOXED})
+check("a hand-composed box with a screwed lid is sent to [enclosure], closure screws",
+      len(_e) == 1 and _e[0].blocking and "closure `screws`" in _e[0].text,
+      [x.text[:120] for x in _e])
+check("  ...a hinged one gets closure plain, for the [hinge] after it",
+      "closure `plain`" in design_checks._enclosure_findings({"steps": [
+          "1. [extrude_rectangle] box 80 x 60 x 40 -> 'Base'",
+          "2. [shell_body] hollow it", "3. lid plate 2 mm",
+          "4. [hinge] on the back edge"]})[0].text)
+check("a plan already using [enclosure] is silent",
+      design_checks._enclosure_findings({"steps": [
+          "1. [enclosure] 90 x 61 x 25, closure screws",
+          "2. [face_pocket] ports through the -Y side of 'Base'"]}) == [])
+check("a revolved vessel with a cap is not a box — silent",
+      design_checks._enclosure_findings({"steps": [
+          "1. [revolve_profile] bottle body", "2. [shell_body] hollow it",
+          "3. a screw lid on the neck"]}) == [])
+check("a part that is only a lid, or a box with no cavity, is silent",
+      design_checks._enclosure_findings({"steps": ["1. a lid 90 x 61 x 2"]}) == []
+      and design_checks._enclosure_findings({"steps": [
+          "1. [extrude_rectangle] solid base block", "2. a lid on top"]}) == [])
+
+section("lid holes drilled again after [enclosure] closure screws drilled them")
+_ENC = "2. [enclosure] base and lid: length=90, width=61, height=22, wall_mm=2, lid_mm=2, closure=screws, center_x_mm=45, center_y_mm=30.5"
+_rd = design_checks._enclosure_redrill_findings({"steps": [
+    "1. [user_parameters] sizes", _ENC,
+    "3. [hole] clearance holes through lid_body at (5,5), (85,5), (5,56), (85,56)"]})
+check("re-drilling the lid after a screwed [enclosure] is blocked, with the "
+      "enclosure's OWN hole positions",
+      len(_rd) == 1 and _rd[0].blocking and "(3.94, 3.94)" in _rd[0].text
+      and "(86.06, 57.06)" in _rd[0].text, [x.text for x in _rd])
+check("  ...a counterbore cut as a face_pocket on the lid counts too",
+      len(design_checks._enclosure_redrill_findings({"steps": [
+          _ENC, "3. [face_pocket] counterbore for the screw heads on Lid"]})) == 1)
+check("  ...a hole in the BASE (a port, a vent) is silent",
+      design_checks._enclosure_redrill_findings({"steps": [
+          _ENC, "3. [hole] vent holes through the Base floor"]}) == [])
+check("  ...and so is a lid hole after an enclosure that is NOT screwed",
+      design_checks._enclosure_redrill_findings({"steps": [
+          _ENC.replace("screws", "lip"), "3. [hole] a finger hole in the lid"]}) == [])
+
+section("an [enclosure] not closed with screws, then screwed shut by hand")
+_PLAIN = "2. [enclosure] base and lid: length_mm=90, width_mm=61, height_mm=34"
+_hs = design_checks._enclosure_hand_screws_findings({"steps": [
+    "1. [user_parameters] sizes", _PLAIN,
+    "3. bosses: [rod] axis Z, diameter 6.4, joined to 'Base' at the corners",
+    "4. [hole] clearance holes 3.2 through 'Lid' at the corners"]},
+    "a screw on lid for m3 screws")
+check("hand-built bosses and lid holes on a plain [enclosure] are sent to "
+      "closure screws",
+      len(_hs) == 1 and _hs[0].blocking and "closure screws" in _hs[0].text
+      and "steps 3, 4" in _hs[0].text, [x.text[:120] for x in _hs])
+check("  ...an [enclosure] already closed with screws is silent",
+      design_checks._enclosure_hand_screws_findings({"steps": [
+          _PLAIN + ", closure=screws", "3. [rod] boss"]}, "m3 screws") == [])
+check("  ...as is a plain one for a [hinge] with no screw in sight",
+      design_checks._enclosure_hand_screws_findings({"steps": [
+          _PLAIN, "3. [hinge] on the back edge"]}, "a hinged box") == [])
+
+section("an [enclosure]'s rounded corners are finished edges, not 'sharp on every edge'")
+_TL = {"timeline": [{"entity_type": "ExtrudeFeature", "name": "Extrude1"},
+                    {"entity_type": "ShellFeature", "name": "Shell1"}],
+       "bodies": [{"name": "Base", "tangent_edges": 8}]}
+_EP = {"steps": ["1. [enclosure] 91 x 62 x 29, closure screws"]}
+check("a box from [enclosure] with smooth corners in the state is not D1",
+      design_checks._finishing_findings(_TL, _EP) == [])
+check("  ...but naming the action proves nothing without the smooth edges",
+      len(design_checks._finishing_findings(
+          {**_TL, "bodies": [{"name": "Base", "tangent_edges": 0}]}, _EP)) == 1)
+check("  ...nor does an [enclosure] told corner_r_mm 0",
+      len(design_checks._finishing_findings(
+          _TL, {"steps": ["1. [enclosure] 91 x 62 x 29, corner_r_mm=0"]})) == 1)
+check("  ...and a hand-built box with no fillet is still D1",
+      len(design_checks._finishing_findings(
+          _TL, {"steps": ["1. [extrude_rectangle] box", "2. [shell_body]"]})) == 1)
+
+raise SystemExit(report(min_checks=870))

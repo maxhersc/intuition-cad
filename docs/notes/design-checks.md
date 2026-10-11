@@ -21,6 +21,8 @@ Sections in this file:
 - A holder has to let the article out again
 - The article had nowhere to live, so its size became the part's
 - One re-review, not two — the design phase was most of a run
+- Positions measured from a corner, on a body built round the origin
+- A box and its lid composed by hand, when [enclosure] builds both
 
 
 ## Design quality (the thing this system is actually for)
@@ -2250,4 +2252,75 @@ up"`. `plan_repair._access_not_closed` already removed an access entry naming a
 lid; it now also removes one whose text says nothing closes it, which is the
 planner describing its own opening in the wrong list. An entry naming a wall
 "with an opening" is still left for the gate.
+## Positions measured from a corner, on a body built round the origin
+
+`[enclosure]` and `[extrude_rectangle]` build centred on the origin unless
+told otherwise; a device's drawing — and most people — measure from a corner.
+A live 2026-10-10 Pi 5 case built its box at x -45..45 and put its bosses at
+(10, 10) ... (84, 51), straight off the board's drawing: the boss at x = 84
+stood outside the box, its join reported "2 separate pieces", and the build
+stalled with nothing. Swept over the record, the same mismatch is in three
+runs' plans (7 of 181 plans): the 2026-10-04 Pi case put mounting holes at
+(85, 5) and (85, 55) on a body spanning -45..45, and a six-cell AA stand the
+builder happened to translate.
+
+`_frame_findings` (blocking, D9) fires when the first body step is one of those
+two and says nothing about where it sits, at least two positions stated in
+later steps lie off its centred footprint, and every position fits the
+corner-origin one. It writes both fixes: centre the body on (L/2, W/2), or
+subtract that from every position. A plan in one frame throughout is silent
+either way, as is one with a negative position (not a corner frame), one stray
+point, a body placed by centre or by corner, and a plan whose body is not a
+centred-default action. The `[enclosure]` planner note now says it is centred
+and how to place corner-measured positions. (The new position regex is
+`_XY_POINT`: a first draft named it `_POINT`, silently replacing the 3-D one
+the handle checks use, and eleven handle checks failed — the suite caught it.)
+## A box and its lid composed by hand, when [enclosure] builds both
+
+`[enclosure]` was added because 21 of 49 ledgered runs were boxes with lids and
+the gate kept finding the same faults in them. Its planner note says to use it
+for any case, box or enclosure with a lid. Since it landed, 7 of the 9 lidded
+plans on record composed the box anyway, and a live 2026-10-10 Pi 5 case shows
+what that costs: its screw bosses hung from the lid plane, touching nothing,
+and would not join (the step was set aside), and its lid was built 89.6 x 60.6
+for an 85.8 x 56.8 opening. The post-build review found both, after 38 minutes.
+
+`_enclosure_findings` (blocking, D3) fires on a plan that names a lid, builds
+a box/base/case round a cavity, and uses no `[enclosure]`; it names the closure
+the plan was reaching for (`screws` if it mentions screws, M-sizes or bosses,
+`lip`, else `plain` for a [hinge]) and the order of the steps that follow.
+Silent for a plan already using the action, a part that is only a lid, a box
+with no cavity, and a revolved vessel with a cap (the sweep's one non-box hit
+was a water bottle). Swept over the record it fires on 22 runs' plans — every
+hinged box and every Pi case, and nothing else.
+
+**And once it is used, the lid is not drilled twice.** The next live Pi 5 case
+used `[enclosure] closure=screws` — then drilled four more lid holes at its own
+guess of the corners, (5, 5) to (85, 56), and counterbored them. They landed
+off the bosses ("0 new hole(s)"), and the builder spent much of a 28-minute
+build failing at them. `_enclosure_redrill_findings` (blocking) catches a
+`[hole]`/`[counterbore]`, or a counterbore cut as `[face_pocket]`, on the lid
+after a screwed `[enclosure]`, and names where the enclosure's holes already
+are — computed with `fusion_actions.enclosure_layout` from the step's own
+name=value slots, e.g. (3.94, 3.94) ... (86.06, 57.06). It fires on 2 of the 4
+runs whose plans use the action, both genuine.
+
+**Nor screwed shut by hand on a plain one.** The Pi 5 case that finally ran to
+completion used `[enclosure]` with closure `plain`, then hung four rods from
+the rim as bosses and drilled the lid above them: bosses with no pilot hole
+for a screw to bite, and a lid held by nothing. `_enclosure_hand_screws_findings`
+(blocking) catches an `[enclosure]` whose step does not ask for screws when the
+plan or brief is about screws and a later step builds a boss, standoff or pilot
+or drills the lid, and sends the plan to closure `screws`. It fires on the two
+Pi runs that did this.
+
+**And its corners are already rounded.** A live Pi 5 case built entirely
+with `[enclosure]` was failed D1 twice — "no fillet or chamfer feature
+anywhere, sharp on every edge" — because the action draws its outline with
+rounded vertical corners (R3 by default) and no fillet FEATURE appears; a
+second fillet on those corners cannot form, so the rebuild could not satisfy
+it. `_rounded_by_construction` silences that D1 only with evidence from both
+sides: the plan builds with `[enclosure]` without zeroing `corner_r_mm`, AND a
+built body reports smooth (tangent) edges. A hand-built box with no fillet is
+still D1.
 

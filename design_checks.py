@@ -1609,6 +1609,10 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _signature_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {})
         findings += _article_spec_findings(intent, requirements)
+        findings += _frame_findings(plan or {}, intent)
+        findings += _enclosure_findings(plan or {})
+        findings += _enclosure_redrill_findings(plan or {})
+        findings += _enclosure_hand_screws_findings(plan or {}, brief)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -5116,6 +5120,233 @@ def _article_spec_findings(intent: dict, requirements) -> list[Finding]:
             f"side but the opening.",
             blocking=False))
     return findings
+#: A position stated in a step: "(84, 10)" or "at (7, 27, 5.5)".
+_XY_POINT = re.compile(r"\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)"
+                    r"(?:\s*,\s*-?\d+(?:\.\d+)?)?\s*\)")
+#: A step that says where its body sits rather than taking the centred default.
+_PLACED = re.compile(r"cent(?:er|re)_?[xy]|cent(?:er|re)d? (?:at|on) \(|"
+                     r"corner|from \(0|origin at|x\s*=?\s*0\s*(?:\.\.|to)",
+                     re.I)
+#: Slack before a position counts as off the centred footprint.
+FRAME_SLACK_MM = 1.0
+
+
+def _frame_findings(plan: dict, intent: dict) -> list[Finding]:
+    """Positions measured from a CORNER on a body built round the ORIGIN.
+
+    `[enclosure]` and `[extrude_rectangle]` build centred on the origin unless
+    told otherwise, while a device's drawing — and most people — measure from
+    a corner. A live 2026-10-10 Pi 5 case built its box at x -45..45 and put
+    its bosses at (10, 10) ... (84, 51), straight off the board's drawing: the
+    bosses at x = 84 stood outside the box and would not join, and the build
+    stalled. A six-cell AA stand earlier the same day did the same, and the
+    builder happened to translate it.
+
+    Fires only when the FIRST body step is one of those two, says nothing
+    about where it sits, and at least two positions stated in later steps lie
+    off its centred footprint while every position fits the corner-origin one
+    — a plan in one frame throughout is silent either way. Read off the steps'
+    own "(x, y)" text; a position given by parameter name is not judged.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(s) for s in raw] if isinstance(raw, list) else []
+    first = next((i for i, st in enumerate(steps)
+                  if re.search(r"\[(enclosure|extrude_rectangle)\]", st)), None)
+    if first is None or _PLACED.search(steps[first]):
+        return []
+    env = intent.get("envelope_mm") if isinstance(intent, dict) else None
+    if not isinstance(env, dict):
+        return []
+    w, d = _number(env.get("width")), _number(env.get("depth"))
+    if not w or not d:
+        return []
+    points = [(float(x), float(y)) for st in steps[first + 1:]
+              for x, y in _XY_POINT.findall(st)]
+    if not points:
+        return []
+    off = [(x, y) for x, y in points
+           if abs(x) > w / 2 + FRAME_SLACK_MM or abs(y) > d / 2 + FRAME_SLACK_MM]
+    corner = all(-FRAME_SLACK_MM <= x <= w + FRAME_SLACK_MM
+                 and -FRAME_SLACK_MM <= y <= d + FRAME_SLACK_MM
+                 for x, y in points)
+    if len(off) < 2 or not corner:
+        return []
+    shown = ", ".join(f"({x:g}, {y:g})" for x, y in off[:4])
+    return [Finding(
+        "D9",
+        f"Step {first + 1} builds the body CENTRED on the origin, so its "
+        f"footprint runs x {-w / 2:g}..{w / 2:g}, y {-d / 2:g}..{d / 2:g} — and "
+        f"later steps place features at {shown}, which are measured from a "
+        f"CORNER and land outside it. Use one frame: either give step "
+        f"{first + 1} center_x_mm={w / 2:g} and center_y_mm={d / 2:g} so the "
+        f"body runs 0..{w:g} x 0..{d:g}, or subtract ({w / 2:g}, {d / 2:g}) "
+        f"from every position.",
+        blocking=True)]
+
+
+_LID = re.compile(r"\blid\b", re.I)
+_BOX_WORDS = re.compile(r"\b(?:base|box|case|enclosure|container|housing|tray)\b",
+                        re.I)
+_HOLLOWED = re.compile(r"\[(?:shell_body|clear_void|cut_pocket|face_pocket)\]|"
+                       r"\bshell|\bhollow|\bcavity\b", re.I)
+
+
+def _enclosure_findings(plan: dict) -> list[Finding]:
+    """A box and its lid composed from primitives, when one action builds both.
+
+    `[enclosure]` exists because 21 of 49 ledgered runs were boxes with lids
+    and the gate found the same faults in them a different way each time. Its
+    planner note says to use it for any case, box or enclosure with a lid, and
+    since it landed 7 of the 9 lidded plans on record composed the box anyway:
+    a live 2026-10-10 Pi 5 case hung its screw bosses from the lid plane where
+    they touched nothing and would not join, and sized its lid larger than the
+    opening it sat in. `[enclosure]` puts a boss with a pilot hole in each
+    inside corner and the lid on the rim, from four numbers.
+
+    Blocking, and narrow: a plan that names a lid, builds a box or base round
+    a cavity, and uses no `[enclosure]`. A plan whose part IS only a lid, and
+    any plan already using the action, are silent.
+    """
+    raw = (plan or {}).get("steps")
+    text = "\n".join(map(str, raw)) if isinstance(raw, list) else str(raw or "")
+    if "[enclosure]" in text or not _LID.search(text):
+        return []
+    # A REVOLVED vessel with a cap — a bottle, a jar — is not a box: the
+    # sweep's one non-box hit was "Design a usable water bottle".
+    if re.search(r"\[revolve_|\brevolve (?:the|a|its) (?:profile|body)|\bbottle\b|\bjar\b", text, re.I):
+        return []
+    if not (_BOX_WORDS.search(text) and _HOLLOWED.search(text)):
+        return []
+    closure = ("screws" if re.search(r"\bscrew|\bM\d\b|\bboss", text, re.I)
+               else "lip" if re.search(r"\blip\b|press|snap", text, re.I)
+               else "plain")
+    return [Finding(
+        "D3",
+        f"This plan composes a box and its lid from separate steps. "
+        f"[enclosure] builds both in ONE step — the base hollowed open at the "
+        f"top and the lid standing on its rim — with closure `{closure}`"
+        + (" putting a boss with a pilot hole in each inside corner and a "
+           "clearance hole through the lid above it" if closure == "screws"
+           else "")
+        + ", and every piece keeps the outcome guard it was proved with. "
+          "Composed by hand, the bosses, the lid's size and the hole positions "
+          "are each a place to go wrong, and they have: replace the box and "
+          "lid steps with one [enclosure] (length, width, CLOSED height, wall, "
+          "lid), then the port cut-outs as [face_pocket] through=yes on the "
+          "base's sides, edge breaks, any [hinge], and [make_component] for "
+          "the base (grounded) and the lid.",
+        blocking=True)]
+
+
+#: `name=value` in a step's text, the way plans state an action's slots.
+_SLOT_TEXT = re.compile(r"\b([a-z_]+)\s*=\s*(-?\d+(?:\.\d+)?|[A-Za-z][\w.]*)")
+_SLOT_SPELLINGS = {"length": "length_mm", "width": "width_mm",
+                   "height": "height_mm", "wall": "wall_mm", "lid": "lid_mm",
+                   "wall_thickness": "wall_mm", "lid_thickness": "lid_mm"}
+
+
+def _enclosure_slots(step: str) -> dict | None:
+    """The `[enclosure]` slots a step states as name=value, or None."""
+    import fusion_actions                      # the catalog, read lazily
+    action = fusion_actions.get("enclosure")
+    names = {sl.name for sl in action.slots}
+    args: dict = {}
+    for name, value in _SLOT_TEXT.findall(step):
+        name = _SLOT_SPELLINGS.get(name, name)
+        if name in names:
+            num = _number(value)
+            args[name] = num if num is not None else value
+    if not {"length_mm", "width_mm", "height_mm"} <= set(args):
+        return None
+    full = fusion_actions.normalise_args(action, args)
+    for sl in action.slots:
+        full.setdefault(sl.name, sl.default)
+    return full
+
+
+_HAND_BOSS = re.compile(r"\bboss|\[rod\]|\bpilot\b|\bstandoff", re.I)
+
+
+def _enclosure_hand_screws_findings(plan: dict, brief) -> list[Finding]:
+    """An `[enclosure]` NOT closed with screws, then screwed shut by hand.
+
+    The live Pi 5 case that finally completed on 2026-10-10 used `[enclosure]`
+    with closure `plain`, then hung four rods from the rim as bosses and
+    drilled the lid above them: bosses with NO pilot hole for a screw to bite,
+    six millimetres of them under the lid, and a lid held by nothing. Closure
+    `screws` builds each of those pieces, sized from the screw, in one step.
+
+    Blocking when the plan uses `[enclosure]` whose step does not ask for
+    screws, the plan or the brief is about screws, and a later step builds a
+    boss, a standoff or a pilot, or drills the lid.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    at = next((i for i, st in enumerate(steps) if "[enclosure]" in st), None)
+    if at is None or re.search(r"\bscrews\b", steps[at]):
+        return []
+    text = "\n".join(steps)
+    if not re.search(r"\bscrew|\bM\d\b", text + " " + str(brief or ""), re.I):
+        return []
+    later = [i for i, st in enumerate(steps[at + 1:], at + 2)
+             if _HAND_BOSS.search(st)
+             or (re.search(r"\[(?:hole|counterbore)\]", st)
+                 and re.search(r"\blid", st, re.I))]
+    if not later:
+        return []
+    return [Finding(
+        "D3",
+        f"Step {at + 1}'s [enclosure] is not closed with screws, and steps "
+        f"{', '.join(map(str, later))} screw the lid on by hand — bosses, "
+        f"pilots or lid holes built one by one. Give step {at + 1} closure "
+        f"screws (and the screw size) and drop those steps: it puts a boss "
+        f"with a pilot hole in each inside corner and a clearance hole through "
+        f"the lid above it, sized from the screw. Hand-built, the bosses on "
+        f"record had no pilot for the screw to bite.",
+        blocking=True)]
+
+
+def _enclosure_redrill_findings(plan: dict) -> list[Finding]:
+    """Lid holes drilled again after `[enclosure] closure=screws` drilled them.
+
+    A live 2026-10-10 Pi 5 case used `[enclosure]` with screws — a boss in each
+    inside corner and a clearance hole through the lid above it — and then
+    drilled four more lid holes at its own guess of the corners, (5, 5) to
+    (85, 56). They landed off the bosses, "0 new hole(s)", and the builder
+    spent much of a 28-minute build failing at them. The positions are
+    `enclosure_layout`'s, computed here from the step's own numbers.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    at = next((i for i, st in enumerate(steps)
+               if "[enclosure]" in st and re.search(r"\bscrews\b", st)), None)
+    if at is None:
+        return []
+    redrill = [i for i, st in enumerate(steps[at + 1:], at + 2)
+               if (re.search(r"\[(?:hole|counterbore)\]", st)
+                   or (re.search(r"\[face_pocket\]", st)
+                       and re.search(r"counterbore|screw", st, re.I)))
+               and re.search(r"\blid", st, re.I)]
+    if not redrill:
+        return []
+    where = ""
+    slots = _enclosure_slots(steps[at])
+    if slots is not None:
+        import fusion_actions
+        try:
+            bosses = fusion_actions.enclosure_layout(slots)["bosses"]
+            where = (" — at " + ", ".join(f"({x:g}, {y:g})" for x, y in bosses))
+        except Exception:                                   # noqa: BLE001
+            where = ""
+    return [Finding(
+        "D9",
+        f"Step {at + 1}'s [enclosure] with closure screws already drills a "
+        f"clearance hole through the lid above each corner boss{where}. "
+        f"Step{'s' if len(redrill) > 1 else ''} "
+        f"{', '.join(map(str, redrill))} drill{'' if len(redrill) > 1 else 's'} "
+        f"the lid again: drop {'them' if len(redrill) > 1 else 'it'}, or, for a "
+        f"counterbore for the screw heads, centre it on exactly those positions.",
+        blocking=True)]
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:
@@ -5998,7 +6229,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
 
-    findings += _finishing_findings(state)
+    findings += _finishing_findings(state, plan)
     findings += _body_count_findings(bodies, plan, requirements)
     findings += _consumed_gear_findings(state)
     findings += _hollow_findings(bodies, fam_name, fam)
@@ -6450,9 +6681,30 @@ def _finishing_ran(state: dict) -> bool | None:
         for e in timeline if isinstance(e, dict) and _applied(e))
 
 
-def _finishing_findings(state: dict) -> list[Finding]:
+def _rounded_by_construction(state: dict, plan) -> bool:
+    """Are the outside edges rounded by the body's own shape, not a fillet?
+
+    `[enclosure]` draws its base and lid with rounded vertical corners (R3
+    unless told `corner_r_mm` 0), so a case built with it is rounded where a
+    hand meets it and has no fillet FEATURE to show for it. A live 2026-10-10
+    Pi 5 case was failed D1 — "sharp on every edge" — twice for that, and a
+    second fillet on the same corners cannot form, so the rebuild could not
+    satisfy it. Both sides are asked: the plan builds with `[enclosure]` and
+    does not zero its radius, AND a built body really has smooth (tangent)
+    edges — so a plan that merely names the action proves nothing.
+    """
+    raw = (plan or {}).get("steps") if isinstance(plan, dict) else None
+    text = "\n".join(map(str, raw)) if isinstance(raw, list) else str(raw or "")
+    if "[enclosure]" not in text or re.search(r"corner_r(?:_mm)?\s*[=:]?\s*0\b",
+                                               text):
+        return False
+    return any(isinstance(b, dict) and (b.get("tangent_edges") or 0) >= 4
+               for b in state.get("bodies") or [])
+
+
+def _finishing_findings(state: dict, plan=None) -> list[Finding]:
     ran = _finishing_ran(state)
-    if ran is not False:
+    if ran is not False or _rounded_by_construction(state, plan):
         return []
     timeline = state.get("timeline")
     return [Finding(
