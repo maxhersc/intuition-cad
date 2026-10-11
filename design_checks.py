@@ -1632,6 +1632,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
             blocking=True))
     findings += _overlapping_opening_findings(plan or {})
     findings += _connector_findings(plan or {}, requirements, brief)
+    findings += _device_mount_findings(plan or {})
     findings += _boss_clearance_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
@@ -5779,6 +5780,58 @@ def raise_device_height(requirements: dict | None,
     fixed["article"] = dict(art, size_mm=fixed_dims)
     fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
     return fixed, note
+
+
+#: A step that holds a board in place: standoffs or posts at its mounting
+#: holes, a ledge or rails it rests on, or screws through it.
+_BOARD_MOUNT = re.compile(
+    r"stand[- ]?offs?|spacers?|pillars?|\bledges?\b|\brails?\b|"
+    r"\bmounting[ -]?(?:holes?|posts?|bosses?|pattern|points?)|"
+    r"\b(?:board|pcb)[ -]?(?:mounts?|supports?|posts?|bosses?|holes?|screws?)\b|"
+    r"\bmount(?:s|ed|ing)?\s+(?:the\s+)?(?:board|pcb|device)\b|\bm2(?:\.5)?\b",
+    re.I)
+
+
+def _device_mount_findings(plan: dict | None) -> list[Finding]:
+    """A case for a board that nothing in it holds.
+
+    Of the 38 logged plans for a case around a circuit board, one mounted the
+    board: 20261011_024959's four M2.5 holes. Every other one built walls, a
+    lid, its screws and its openings, and left the board to slide about on
+    the floor. A Pi 5 case run (20261011_051812) completed and passed every
+    check with nothing to hold the Pi, and with its Ethernet opening cut down
+    into the floor, where a board lying flat would put the jack. The word
+    "boss" is no evidence by itself: every one of those plans had four,
+    for the lid's screws.
+
+    Blocking when the plan encloses a device (`_DEVICE_WORDS` in what it
+    holds) and no step but the box itself stands the board on anything.
+    """
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if not isinstance(fn, dict) or str(fn.get("mode") or "").lower() != "encloses":
+        return []
+    holds = str(fn.get("holds") or "")
+    if not _DEVICE_WORDS.search(holds) or _connectors_named(holds) and not \
+            re.search(r"\b(?:board|pcb|raspberry|arduino|esp32|pi\s*\d|computer|"
+                      r"router|controller|module)\b", holds, re.I):
+        return []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    if any(_BOARD_MOUNT.search(st) for st in steps
+           if fusion_actions.step_action(st) != "enclosure"):
+        return []
+    return [Finding(
+        "D3",
+        f"Nothing in this plan holds {holds or 'the device'}: it would lie "
+        f"loose on the floor of its case, and slide whenever a plug goes in. "
+        f"A board stands on STANDOFFS at its own mounting holes (look the "
+        f"pattern up — it is a fact about the board): a [rod] along z, about "
+        f"Ø6, 3 to 5 mm tall from the floor, joined to the base, with a [hole] "
+        f"pilot for the board's screw in each. Then every port opening is "
+        f"centred at floor + standoff + board + half the connector's height, "
+        f"never cut down into the floor.",
+        blocking=True)]
 
 
 def _fmt_size(size: tuple[float, float], round_: bool) -> str:

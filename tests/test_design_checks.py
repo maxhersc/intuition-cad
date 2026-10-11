@@ -5101,4 +5101,44 @@ check("check_plan carries it",
       any("screw bosses" in f.text for f in design_checks.check_plan(_boxed(_rj))))
 
 
-raise SystemExit(report(min_checks=908))
+section("a case for a board holds the board")
+# 35 of the 38 logged board-case plans built walls, lid, screws and openings
+# and nothing to stand the board on. 20261011_051812 completed that way.
+_dm = design_checks._device_mount_findings
+
+
+def _board_case(*extra, holds="Raspberry Pi 5 board, 85 x 56 x 17 mm"):
+    return {"design_intent": {"function": {"mode": "encloses", "holds": holds,
+                                            "article_mm": [85, 56, 17]}},
+            "steps": ["1. [enclosure] Base and lid, closure=screws, with M3 "
+                      "bosses in the corners and holes through the lid."]
+            + [f"{i}. {e}" for i, e in enumerate(extra, 2)]}
+
+
+_f = _dm(_board_case("[face_pocket] USB-C opening on the -Y wall, 12.5 x 7, "
+                     "through=yes."))
+check("a board case with nothing holding the board is blocked",
+      len(_f) == 1 and _f[0].blocking and "STANDOFFS" in _f[0].text, _f)
+check("  ...the lid's screw bosses are not standoffs",
+      len(_dm(_board_case("[rod] Four M3 bosses in the corners for the lid "
+                          "screws."))) == 1)
+for _how in ("[rod] Four standoffs, Ø6, 4 mm tall at the board's holes.",
+             "[hole] Four M2.5 mounting holes through the floor.",
+             "[extrude_rectangle] A 1.5 mm ledge round the inside the board "
+             "rests on.",
+             "[rod] Four board posts with pilots."):
+    check(f"held: {_how[:44]}", _dm(_board_case(_how)) == [])
+_m25 = _board_case()
+_m25["steps"][0] = ("1. [enclosure] Base and lid, closure=screws, screw=M2.5, "
+                    "mounting the lid on corner bosses.")
+check("the box's own lid screws, even at M2.5, do not hold the board",
+      len(_dm(_m25)) == 1, _m25)
+check("a case for something that is not a device is not this check's",
+      _dm(_board_case(holds="a deck of playing cards")) == [])
+check("a holder for a cable's plug is not a board",
+      _dm(_board_case(holds="an HDMI cable's plug end")) == [])
+check("check_plan carries it",
+      any("STANDOFFS" in f.text for f in design_checks.check_plan(_board_case())))
+
+
+raise SystemExit(report(min_checks=919))

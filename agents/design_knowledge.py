@@ -185,6 +185,10 @@ and a case built round a bare 1.6 mm board is a case the device does not fit.
 Every connector the user plugs into sits on an edge and needs its own opening
 in the wall it faces, the connector's size plus clearance; a header pointing
 UP is reached through the lid, never through a side wall.
+The board stands on STANDOFFS at its own mounting holes, 3 to 5 mm off the
+floor, with a pilot for each screw; a board left loose slides about whenever a
+plug goes in. Its openings are then centred at floor + standoff + board + half
+the connector's height.
 
 ANYTHING THAT TURNS HAS AN AXIS, AND THE AXIS IS HALF THE FIT. Say which way
 it runs before choosing a sketch plane — "the roll turns about X" — because a
