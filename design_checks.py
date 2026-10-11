@@ -5872,7 +5872,8 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
         if not hit:
             continue
         if sl.kind == "enum":
-            slots[sl.name] = hit.group(1).strip("'\"`")
+            # "closure=screws." ends its sentence; the full stop is not the value
+            slots[sl.name] = hit.group(1).strip("'\"`.,;)(")
         elif sl.kind in ("mm", "coord"):
             val = _plan_value(hit.group(1), params)
             if val is not None:
@@ -5922,7 +5923,7 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
         key = next(g for g in face.groups() if g).lower()
         along = 1 if key in ("+x", "-x", "left", "right") else 0
         coords = _top_level_split(centre.group(1))
-        width = _plan_value(_size_expr(st, "width") or "", params)
+        width, _ = _opening_sizes(st, params)
         if len(coords) < 2 or not width:
             continue
         c = _plan_value(coords[along], params)

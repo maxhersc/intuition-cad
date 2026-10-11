@@ -5090,6 +5090,10 @@ check("  ...naming where the bosses stand and the span the wall can take",
       and "between x -37.26 and 37.26" in _f[0].text, _f)
 check("  ...and where to centre it instead",
       bool(_f) and "centre it between -29.01 and 29.01" in _f[0].text, _f)
+_dot = _boxed(_rj)
+_dot["steps"][0] = _dot["steps"][0].replace("closure='screws'.", "closure=screws.")
+check("a box step that ends its sentence on the closure is still read",
+      len(_bc(_dot)) == 1, _dot["steps"][0])
 check("an opening clear of the bosses is silent",
       _bc(_boxed(_rj.replace("rj_x", "20"))) == [])
 check("a box held by a lip has no bosses to hit",
