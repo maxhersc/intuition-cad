@@ -5983,6 +5983,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
             _instructions("analysisAgent")
             + _intent_block(ctx, phase)
             + _mechanism_block(ctx.state)
+            + _assembled_size_block(ctx)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _qa_block(qa)
             + _hr("YOUR TASK")
@@ -6024,6 +6025,57 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
                "measured": measured, "dropped": dropped}
     emit("verdict", phase=phase, passed=passed, issues=issues)
     return verdict
+
+
+def _assembled_size_block(ctx: PipelineContext) -> str:
+    """The whole part's measured size against the planned envelope.
+
+    20261011_070636 built a Pi 5 case exactly to plan — a 90 x 61 x 22 box,
+    the base 20 tall and the 2 mm lid standing on it — and the inspector
+    failed it: "The base is 20.0 mm high instead of the required 22.0 mm".
+    The critic passed that on, the builder rewound to before the box and
+    rebuilt it taller, and the part that had been right came out 24 mm. A
+    reviewer handed each body's size and the envelope compares one part with
+    the whole; nothing told it what the whole measured. This says it, from
+    the state, and only when there is more than one body to add up.
+    """
+    bodies = [b for b in ((ctx.state or {}).get("bodies") or [])
+              if isinstance(b, dict) and isinstance(b.get("bounding_box_mm"), dict)]
+    if len(bodies) < 2:
+        return ""
+    try:
+        lows = [b["bounding_box_mm"]["min"] for b in bodies]
+        highs = [b["bounding_box_mm"]["max"] for b in bodies]
+        lo = [min(v[i] for v in lows) for i in range(3)]
+        hi = [max(v[i] for v in highs) for i in range(3)]
+    except (KeyError, TypeError, IndexError):
+        return ""
+    size = [round(hi[i] - lo[i], 2) for i in range(3)]
+    parts = "; ".join(
+        f"{b.get('name', '?')} "
+        + " x ".join(f"{b['bounding_box_mm']['max'][i] - b['bounding_box_mm']['min'][i]:g}"
+                     for i in range(3))
+        for b in bodies[:6])
+    intent = (ctx.plan or {}).get("design_intent")
+    env = design_checks._envelope(intent) if isinstance(intent, dict) else None
+    verdict = ""
+    if env:
+        planned = sorted([env["width"], env["depth"]]) + [env["height"]]
+        built = sorted(size[:2]) + [size[2]]
+        if all(abs(a - b) <= 0.5 for a, b in zip(planned, built)):
+            verdict = (f" The planned envelope is {env['width']:g} x "
+                       f"{env['depth']:g} x {env['height']:g}: it MATCHES.")
+        else:
+            verdict = (f" The planned envelope is {env['width']:g} x "
+                       f"{env['depth']:g} x {env['height']:g}: it does not "
+                       f"match.")
+    return (_hr("ASSEMBLED SIZE (measured by the harness)") + "\n"
+            f"All {len(bodies)} bodies together span "
+            f"{size[0]:g} x {size[1]:g} x {size[2]:g} mm.{verdict} "
+            f"Each body on its own: {parts}. A part of an assembly is smaller "
+            f"than the whole by design — a base is the box's height less its "
+            f"lid — so judge one part's size against what the plan builds "
+            f"for THAT part, never against the envelope of the whole.")
 
 
 def _mechanism_block(state: dict | None) -> str:
@@ -6173,6 +6225,7 @@ def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> 
             + _intent_block(ctx, phase)
             + _approved_plan_block(ctx, phase)
             + _mechanism_block(ctx.state)
+            + _assembled_size_block(ctx)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _hr("INSPECTOR'S ISSUES") + "\n" + "\n".join(f"- {i}" for i in issues)
             + _qa_block(qa)
