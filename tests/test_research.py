@@ -2222,6 +2222,20 @@ for _q in ("How long should the case be?", "What height do you want the stand?",
            "Would you like the lid hinged or screwed?"):
     check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
 
+section("where things are on a named object is a world fact too")
+for _q in ("Please describe the layout of the Raspberry Pi 5 board: which edges "
+           "host the USB-C power connector, the two micro-HDMI ports and the "
+           "Ethernet port?",
+           "What are the positions of the mounting holes on an Arduino Uno?",
+           "What is the pinout of the 40-pin header?",
+           "Which side of the board is the SD card slot located on?",
+           "What are the X and Y coordinates (in mm) of the four mounting "
+           "holes on the Raspberry Pi 5 board?"):
+    check(f"  researchable: {_q!r}", research.pause_is_researchable(_q))
+for _q in ("Should the GPIO header be reachable with the lid on?",
+           "Where is the box going to sit?",
+           "Which side should the hinge be on?"):
+    check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
 
 
 def _sees_drawing(agent, prompt, image_path=None, status=""):
@@ -2502,4 +2516,5 @@ check("the harness searches for the device's connector layout beside its size",
 check("  ...and asks the researcher which EDGE each connector is on",
       _dp and "WHICH EDGE each connector" in _dp[0])
 
-raise SystemExit(report(min_checks=60))
+
+raise SystemExit(report(min_checks=251))
