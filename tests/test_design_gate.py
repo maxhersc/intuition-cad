@@ -864,6 +864,38 @@ _c, _calls = _gate([vary(BAD, 1), vary(BAD, 2), vary(BAD, 3)], plan={
 check("arithmetic that still blocks after the fold reaches the builder as it always did",
       any("D1:" in n for n in _c.design_notes), _c.design_notes)
 
+# THE FOLD GETS MORE THAN ONE PASS WHILE IT IS MAKING PROGRESS. It used to
+# get one, and a Pi 5 case whose last replan cleared most of what the gate
+# measured but not all went to the builder with the rest as notes and spent
+# all 60 builder steps there (20261011_080957, 20261011_103849).
+#: BAD with its shell put back: D4 cleared, D1 (no finishing) still blocks.
+HALF = json.loads(json.dumps(PLAN))
+HALF["design_intent"]["finishing"] = "none"
+HALF["steps"] = PLAN["steps"][:4]
+_BAD_PLAN = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
+#: One unfixed replan per review round, so the fold is what fixes it, however
+#: many rounds the gate has.
+_REVS = [vary(BAD, i) for i in range(1, pipeline.MAX_DESIGN_REVISIONS + 1)]
+_c, _calls = _gate(_REVS + [vary(HALF, 3), vary(PLAN, 4)], plan=_BAD_PLAN)
+check("a fold that clears some of what blocks gets another pass, and finishes",
+      any(p.get("name") == "aux4" for p in _c.plan["parameters"])
+      and _c.design_notes == [] and _calls.count("designPlannerAgent")
+      == pipeline.MAX_DESIGN_REVISIONS + 2,
+      ([p.get("name") for p in _c.plan["parameters"]], _calls))
+check("  ...and its second pass is shown only what still blocked",
+      "FAIL  D1" in PROMPTS["designPlannerAgent"][-1]
+      and "FAIL  D4" not in PROMPTS["designPlannerAgent"][-1])
+_c, _calls = _gate(_REVS + [vary(HALF, 3), vary(BAD, 4)], plan=_BAD_PLAN)
+check("a pass that goes backwards stops the fold on the best plan so far",
+      any(p.get("name") == "aux3" for p in _c.plan["parameters"])
+      and not any(p.get("name") == "aux4" for p in _c.plan["parameters"])
+      and len(_c.design_notes) == 1 and "D1" in _c.design_notes[0],
+      ([p.get("name") for p in _c.plan["parameters"]], _c.design_notes))
+check("the fold never spends more than MAX_FOLD_ROUNDS planner calls",
+      _gate([vary(BAD, i) for i in range(1, 10)], plan=_BAD_PLAN)[1].count(
+          "designPlannerAgent") <= pipeline.MAX_DESIGN_REVISIONS
+      + pipeline.MAX_FOLD_ROUNDS)
+
 section("the gate remembers what it asked for across a builder bounce")
 # 20261002_145745's first gate asked for a lip and groove to hold the lid on.
 # The builder then sent the plan back, the gate ran again with no memory of

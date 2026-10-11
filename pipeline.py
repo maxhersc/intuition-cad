@@ -3845,6 +3845,12 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     return {"pass": True, "issues": []}  # unreachable; the loop always returns
 
 
+#: Planner calls the final fold may spend while measured findings still block
+#: and each call clears more of them than it introduces. Arithmetic only, no
+#: reviewer: each round is one planner call and a `check_plan`.
+MAX_FOLD_ROUNDS = 3
+
+
 def _fold_final_review(ctx: PipelineContext, issues: list[str], findings: list,
                        seen_substance: set[str], log) -> None:
     """Out of review rounds with findings standing: put them INTO the plan.
@@ -3857,39 +3863,66 @@ def _fold_final_review(ctx: PipelineContext, issues: list[str], findings: list,
     three times; its second build applied a note asking for one more fillet
     in an order the kernel cannot do, and tore the whole part down four times
     over it. The planner is the only agent that can act on a finding about a
-    plan, so it gets one last pass and the builder gets ONE artifact.
+    plan, so it gets the last word and the builder gets ONE artifact.
 
-    One planner call and NO further review: the arithmetic is re-run on the
-    result, and that is all. What still blocks goes to the builder as the
-    notes always did. Three ways it keeps the plan it had, each with the
-    notes exactly as before: the replan is unreadable, it changes nothing the
-    builder executes, or it fails a check the reviewed plan passed.
+    NO further review: the arithmetic is re-run on each result, and that is
+    all. A replan is kept when it leaves fewer blocking findings than the best
+    plan so far, or as many with none new. While measured findings still
+    block and the last round made progress, the planner gets another round
+    (`MAX_FOLD_ROUNDS`), shown only what still blocks. It used to get ONE, and
+    one that cleared three findings and introduced a fourth was thrown away
+    whole: Pi 5 cases on 2026-10-11 (20261011_080957, 20261011_103849) went to
+    the builder with openings the gate had measured running into corner
+    bosses and off the ends of their walls, and spent all 60 builder steps
+    there. Whatever still blocks goes to the builder as the notes always did.
     """
     reviewed = ctx.plan
-    before = set(design_checks.blocking_texts(findings))
-
-    def keep(why: str) -> None:
-        ctx.plan = reviewed
+    best_plan, best = reviewed, set(design_checks.blocking_texts(findings))
+    revised = False          # whether best_plan is a replan, not the reviewed one
+    feedback, shown = issues, findings
+    why = ""
+    for _round in range(MAX_FOLD_ROUNDS):
+        if _replans_left(ctx) <= 0:
+            why = "this run has spent its replans"
+            break
+        try:
+            stage_plan(ctx, feedback=feedback + _invented_action_note(feedback),
+                       log=log, findings=shown)
+        except PipelineError as exc:
+            why = f"the last replan came back unreadable: {str(exc)[:100]}"
+            break
+        substance = _plan_substance(ctx.plan)
+        if substance in seen_substance:
+            why = "the last replan changed no parameter, step or envelope"
+            break
+        seen_substance.add(substance)
+        measured = design_checks.check_plan(
+            ctx.plan, ctx.requirements, brief=ctx.brief,
+            evidenced=ctx.has_reference_evidence())
+        after = set(design_checks.blocking_texts(measured))
+        if not (len(after) < len(best) or (len(after) == len(best)
+                                            and not after - best)):
+            why = ("the last replan failed a check the reviewed plan passed"
+                   if not revised else
+                   "the last replan blocked on more than the plan before it")
+            break
+        best_plan, best, revised = ctx.plan, after, True
+        if not after:
+            break
+        emit("note", text=f"still {len(after)} measured problem(s) in the "
+                          f"revised plan — giving the planner another pass")
+        feedback = sorted(after)
+        shown = [f for f in measured if f.blocking]
+    ctx.plan = best_plan
+    if not revised:
         ctx.design_notes = issues
         emit("note", text=f"building anyway — design revision cap reached ({why})")
-
-    if _replans_left(ctx) <= 0:
-        return keep("this run has spent its replans")
-    try:
-        stage_plan(ctx, feedback=issues + _invented_action_note(issues),
-                   log=log, findings=findings)
-    except PipelineError as exc:
-        return keep(f"the last replan came back unreadable: {str(exc)[:100]}")
-    if _plan_substance(ctx.plan) in seen_substance:
-        return keep("the last replan changed no parameter, step or envelope")
-    after = design_checks.blocking_texts(design_checks.check_plan(
-        ctx.plan, ctx.requirements, brief=ctx.brief,
-        evidenced=ctx.has_reference_evidence()))
-    if set(after) - before:
-        return keep("the last replan failed a check the reviewed plan passed")
-    ctx.design_notes = after
+        return
+    ctx.design_notes = sorted(best)
     emit("note", text="building the revised plan — the last review's "
-                      f"{len(issues)} point(s) were written into it")
+                      f"{len(issues)} point(s) were written into it"
+                      + (f"; {len(best)} measured problem(s) still stand"
+                         if best else ""))
 
 
 # ═══════════════════════════════════════════════════════════════════════════

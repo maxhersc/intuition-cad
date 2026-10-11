@@ -53,6 +53,7 @@ what it was load-bearing for.
   table and asserts they match — and where they disagree the **prose wins**,
   for the same reason the table beats the general rules.
 - **`design_checks.py`** — those rules as arithmetic the harness performs
+- The last replan got one try, and a try that mostly worked was thrown away
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -2671,3 +2672,25 @@ to the corner and cut into the boss there. Whatever the cause, such an
 opening cannot be built, so it is reported with the wall's extent, the box's
 centre in case the position was measured from a corner, and the span the wall
 can take.
+
+
+## The last replan got one try, and a try that mostly worked was thrown away
+
+Out of review rounds, `_fold_final_review` gives the planner one call to write
+the standing findings into the plan, re-runs the arithmetic, and keeps the
+reviewed plan if the replan fails any check it passed. That is right for a
+replan that only made things worse. It is wrong for one that cleared three
+measured findings and introduced a fourth, and it gave no second try to a
+plan that was nearly there. Pi 5 cases on 2026-10-11 (20261011_080957,
+20261011_103849) went to the builder with openings the gate had MEASURED
+running into corner bosses and off the ends of their walls. Each spent all 60
+builder steps on them.
+
+The fold now keeps a replan that leaves FEWER blocking findings than the best
+plan so far, or as many with none new (the old rule). While measured findings
+still block and the last pass made progress, the planner gets another pass,
+shown only what still blocks, up to `MAX_FOLD_ROUNDS` (3). These are planner calls only:
+no reviewer call is added, and each round still draws on `MAX_RUN_REPLANS`. A
+pass that goes backwards, comes back unreadable, or changes nothing stops it
+on the best plan so far. `test_design_gate` drives a two-pass convergence and a
+backwards pass, and cutting the rounds to one fails it.
