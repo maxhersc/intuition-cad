@@ -3929,7 +3929,16 @@ def _eval_coord(text: str, params: dict) -> float | None:
             return float(node.value) if isinstance(node.value, (int, float)) \
                 and not isinstance(node.value, bool) else None
         if isinstance(node, ast.Name):
-            return _number(params.get(_dim_name(node.id)))
+            # A COORDINATE MAY BE ZERO OR NEGATIVE. This read through
+            # `_number`, which only passes a positive size, so on a box built
+            # round the origin a parameter like `usb_c_y = 0` or `eth_x = -20`
+            # was unreadable: the builder's `center_y_mm: "usb_c_y"` was
+            # refused as not a number (20261011_080957), and every point
+            # naming one was dropped from the checks without a word.
+            found = params.get(_dim_name(node.id))
+            if isinstance(found, bool) or not isinstance(found, (int, float)):
+                return None
+            return float(found) if found == found and abs(found) != float("inf") else None
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd,
                                                                  ast.USub)):
             inner = walk(node.operand)
