@@ -6,6 +6,7 @@ Sections in this file:
 - Research — the only source of numbers that describes THIS object
 - A vague word was searched for, three times — 2026-10-10
 - A holder is researched by what it holds, and a last look becomes an answer — 2026-10-10
+- A case for a device is located by its connectors — 2026-10-10
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -438,4 +439,26 @@ things went wrong before the planner ever asked, and each is general:
 
 `test_research` drives all three through the real stage; each fails with its
 fix removed.
+
+
+## A case for a device is located by its connectors — 2026-10-10
+
+Every Pi 5 case on record researched the board's outline and guessed its port
+openings. The best live run of the day — `[enclosure]` with screws, the frame
+right, the cavity sized for a 17 mm board — cut "two long slots, front and
+rear" for a board whose USB and Ethernet stack sits on a short end. Nothing in
+the research asked where the connectors were; the outline was the only thing
+anyone looked up.
+
+`Targets.device` (`_device`) names the device a case, mount, housing, bracket
+or dock is built round, when the brief names one — a token with a digit, or a
+known device family (Raspberry, Arduino, ESP32, ...). A named device now
+triggers research by itself (a lowercase "make a case for a raspberry pi 5"
+triggered nothing before: no capitalised name, and "case" is a known object),
+the harness runs a second pre-search for the device's connector layout, and the
+researcher is asked which EDGE each connector is on — one fact per connector,
+its value naming the edge in words, its quote saying so — with millimetres only
+where a page states them in words. `_search` now falls back to shops only when
+the pass has read nothing readable, so that second search does not pull in
+marketplace pages beside the ones already read.
 

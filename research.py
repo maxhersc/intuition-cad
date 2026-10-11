@@ -280,9 +280,15 @@ class Targets:
     #: it is what the harness searches first. It never triggers research on
     #: its own: "a mug for coffee" is still a mug the tables describe.
     article: str = ""
+    #: The DEVICE a case, mount or housing in the brief is built round, when
+    #: the brief names one — "Raspberry Pi 5" in "a case for a raspberry pi
+    #: 5". Such a part is located by the device's connectors as much as sized
+    #: by its outline, so its research asks which edge each connector is on.
+    device: str = ""
 
     def __bool__(self) -> bool:
-        return bool(self.urls or self.subjects or self.unfamiliar or self.question)
+        return bool(self.urls or self.subjects or self.unfamiliar or self.question
+                    or self.device)
 
     def why(self) -> str:
         bits = []
@@ -505,6 +511,26 @@ def _article_phrase(brief: str) -> str:
     return " ".join(words)
 
 
+#: A part built round a device rather than holding a loose article.
+_DEVICE_PART = re.compile(r"\b(?:case|enclosure|housing|mount|bracket|cover|"
+                          r"shell|box|stand|dock)\b", re.I)
+#: The device must be one: a word with a digit or a model-shaped token, or a
+#: named product. "a case for a phone" is an article, not a named device.
+_DEVICE_NAMED = re.compile(r"\d|\b(?:raspberry|arduino|esp32|esp8266|jetson|"
+                           r"pico|beaglebone|steam deck|switch|ipad|iphone|"
+                           r"pixel|galaxy|kindle|gopro)\b", re.I)
+
+
+def _device(brief: str, subjects: list[str], article: str) -> str:
+    """The named device a case or mount in *brief* is built round, or ""."""
+    if not _DEVICE_PART.search(brief or ""):
+        return ""
+    for candidate in [*subjects, article]:
+        if candidate and _DEVICE_NAMED.search(candidate):
+            return candidate
+    return ""
+
+
 def _unfamiliar(brief: str) -> list[str]:
     """The object kind this brief names that the knowledge cannot describe.
 
@@ -561,9 +587,11 @@ def targets(brief: str) -> Targets:
             unique.append(url)
     without_urls = _URL_RE.sub(" ", text)
     without_urls = _BARE_URL_RE.sub(" ", without_urls)
-    return Targets(urls=unique[:4], subjects=_subjects(without_urls),
-                   unfamiliar=_unfamiliar(without_urls),
-                   article=_article_phrase(without_urls))
+    subjects = _subjects(without_urls)
+    article = _article_phrase(without_urls)
+    return Targets(urls=unique[:4], subjects=subjects,
+                   unfamiliar=_unfamiliar(without_urls), article=article,
+                   device=_device(without_urls, subjects, article))
 
 
 def should_research(brief: str) -> Targets | None:

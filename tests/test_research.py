@@ -2274,4 +2274,35 @@ check("  ...and the answer it gives is kept, verified against the page",
       == ["length"], _gc.research and _gc.research.facts)
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=262))
+section("a case for a named device researches where its connectors are")
+# Every Pi 5 case on record researched its outline and guessed its port
+# openings — "two long slots, front and rear" — for a board whose USB and
+# Ethernet stack is on a short end.
+check("a case, mount or housing for a named device names the device",
+      research.targets("make a case for a raspberry pi 5").device == "raspberry pi 5"
+      and research.targets("a wall mount for an Arduino Uno").device == "Arduino Uno")
+check("  ...and a lowercase brief naming one now triggers research at all",
+      bool(research.targets("make a case for a raspberry pi 5")))
+check("  ...while a holder for an unnamed article, a mug, an SD holder do not "
+      "name a device",
+      not research.targets("Design a holder for a TV remote control.").device
+      and not research.targets("Design a phone stand").device
+      and not research.targets("make an sd card holder").device
+      and not research.targets("Design a standard coffee mug").device)
+_dq: list[str] = []
+_dp: list[str] = []
+_saved_d = (research.search, pipeline.get_agent_decision)
+research.search = lambda q: (_dq.append(q) or [])
+pipeline.get_agent_decision = lambda agent, prompt, **k: (
+    _dp.append(prompt) or {"thought": "t", "tool": "skip", "reason": "x"})
+try:
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a protective case for a Raspberry Pi 5."))
+finally:
+    research.search, pipeline.get_agent_decision = _saved_d
+check("the harness searches for the device's connector layout beside its size",
+      any("ports connectors layout" in q and "Raspberry Pi 5" in q for q in _dq), _dq)
+check("  ...and asks the researcher which EDGE each connector is on",
+      _dp and "WHICH EDGE each connector" in _dp[0])
+
+raise SystemExit(report(min_checks=267))

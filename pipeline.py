@@ -2204,6 +2204,16 @@ def _research_task_block(targets: research.Targets,
     parts.append(f"Names in the brief: {', '.join(targets.subjects) or '(none)'}")
     parts.append("No dimension table for: "
                  + (", ".join(targets.unfamiliar) or "(none)"))
+    if targets.device and not targets.question:
+        parts.append(
+            f"A case or mount for a DEVICE: {targets.device}. Its openings go "
+            f"where its connectors are, so besides the outline and the "
+            f"mounting holes, report WHICH EDGE each connector the user plugs "
+            f"into is on — one fact per connector or group, its `field` naming "
+            f"the connector (\"usb_ethernet_edge\"), its `value` naming the "
+            f"edge in words (\"one short edge\", \"the long edge opposite the "
+            f"GPIO header\"), and a `quote` from a page saying so. Give a "
+            f"position in mm only where a page states it in words.")
     if targets.article:
         parts.append(
             f"Built around: {targets.article} — the brief names this as what "
@@ -2564,8 +2574,12 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
                 and not url.lower().split("?")[0].endswith(".pdf")]
         # A marketplace or an aggregator is read only when nothing else was
         # found: see `research.WEAK_HOSTS` for the page that earned this.
-        urls = ([u for u in urls if not research.weak_source(u)]
-                or urls)[:RESEARCH_PREFETCH]
+        # ...and only when this pass has nothing readable yet: a second
+        # search (the device layout one) offering only shops beside pages
+        # already read is not a reason to read the shops.
+        strong = [u for u in urls if not research.weak_source(u)]
+        urls = (strong or ([] if any(s.ok for s in sources) else urls)
+                )[:RESEARCH_PREFETCH]
         if not urls:
             return
         with concurrent.futures.ThreadPoolExecutor(len(urls)) as pool:
@@ -2596,6 +2610,13 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         if query:
             raise_if_cancelled()
             _search(query)
+        # A CASE FOR A DEVICE IS LOCATED BY ITS CONNECTORS. Every Pi 5 case on
+        # record had its outline researched and its port openings guessed —
+        # "two long slots, front and rear", for a board whose USB and Ethernet
+        # are on a short end. The layout is searched for beside the size.
+        if targets.device and not targets.question:
+            raise_if_cancelled()
+            _search(f"{targets.device} ports connectors layout which side")
 
     # ONE ANSWER-ONLY TURN when the last one was spent looking. 2026-10-10's
     # researcher read eight pages — two of them answering "how long is a
