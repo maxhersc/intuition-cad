@@ -885,6 +885,19 @@ check("a pass that goes backwards stops the fold on the best plan so far",
       and not any(p.get("name") == "aux4" for p in _c.plan["parameters"])
       and len(_c.design_notes) == 1 and "D1" in _c.design_notes[0],
       ([p.get("name") for p in _c.plan["parameters"]], _c.design_notes))
+# 20261011_175555: the fold's first replan was worse than the reviewed plan,
+# the fold stopped there, and a case with no port openings was built. A worse
+# pass is now followed by another, and the best plan is what gets built.
+_c, _calls = _gate(_REVS[:-1] + [vary(HALF, 7), vary(BAD, 8), vary(PLAN, 9)],
+                   plan=_BAD_PLAN)
+check("a worse pass is followed by another, and the plan that clears it is built",
+      any(p.get("name") == "aux9" for p in _c.plan["parameters"])
+      and _c.design_notes == [],
+      ([p.get("name") for p in _c.plan["parameters"]], _c.design_notes))
+check("a finding that a whole part is missing outweighs two flaws",
+      pipeline._fold_score({"D9: The brief wants the device's connectors "
+                            "reachable and no step cuts an opening for them."})
+      > pipeline._fold_score({"D9: openings overlap", "D9: hangs off its end"}))
 check("the fold never spends more than MAX_FOLD_ROUNDS planner calls",
       _gate([vary(BAD, i) for i in range(1, 10)], plan=_BAD_PLAN)[1].count(
           "designPlannerAgent") <= pipeline.MAX_DESIGN_REVISIONS
@@ -928,4 +941,4 @@ check("the reviewer is told to report every defect at once, and to check the cat
       and "EVERY ACTION DOES ONLY WHAT ITS CATALOG ENTRY SAYS"
       in pipeline.agents.INSTRUCTIONS["designReviewAgent"])
 
-raise SystemExit(report(min_checks=126))
+raise SystemExit(report(min_checks=128))
