@@ -4738,4 +4738,19 @@ for _cut in ("4. [face_pocket] cut a pocket through the -Y wall to expose the "
 check("  ...and a brief with no ports in it is not judged",
       design_checks._named_part_findings(_SHUT, "a sealed box") == [])
 
+section("a case for a device, sized for its bare circuit board")
+def _dev(article, holds="Raspberry Pi 5 board", brief="a case, all the plugs accessible"):
+    intent = {"function": {"mode": "encloses", "holds": holds, "article_mm": article}}
+    return design_checks._device_height_findings(intent, {}, None, brief)
+
+
+_dh = _dev([85, 56, 1.6])
+check("a board with plugs, sized at its PCB thickness, is blocked",
+      len(_dh) == 1 and _dh[0].blocking and "TALLEST CONNECTOR" in _dh[0].text)
+check("  ...the device at its real height is silent", _dev([85, 56, 17]) == [])
+check("  ...a low board (5 mm) clears the floor", _dev([65, 30, 5]) == [])
+check("  ...an SD card is not a board", _dev([32, 24, 2.1], holds="SD card") == [])
+check("  ...and with no connectors anywhere in sight it is not judged",
+      _dev([85, 56, 1.6], brief="a sleeve for a circuit board, sealed") == [])
+
 raise SystemExit(report(min_checks=60))
