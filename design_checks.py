@@ -5182,9 +5182,13 @@ def _connector_findings(plan: dict | None, requirements,
     context = " ".join([str(brief or ""), json.dumps(req, default=str)])
     findings: list[Finding] = []
 
-    openings = [(n, st) for n, st in enumerate(steps, 1)
-                if _OPENING_STEP.search(st) and re.search(r"\bthrough\b|\bcut\b",
-                                                         st, re.I)]
+    # Each lettered item of a step is its own opening (`_opening_items`);
+    # a [hole] step is one.
+    openings = [(n, st) for n, st, whole in _opening_items(steps)
+                if re.search(r"\bthrough\b|\bcut\b", whole, re.I)]
+    openings += [(n, st) for n, st in enumerate(steps, 1)
+                 if "[hole]" in st and not _OPENING_MARK.search(st)
+                 and re.search(r"\bthrough\b|\bcut\b", st, re.I)]
     for n, st in openings:
         named = _connectors_named(st)
         if len(named) != 1:

@@ -4781,6 +4781,11 @@ check("a round audio opening is judged by its diameter",
                     "3"), None, _ports_brief)) == 1
       and _cf(_case("[hole] audio jack opening through the +Y wall, diameter "
                     "7"), None, _ports_brief) == [])
+check("each lettered opening of one step is held to its own connector",
+      len(_cf(_case("[face_pocket] Add the port cutouts (through):\n"
+                    "   a. USB-C on the -Y wall: face_pocket, width 12.5, height 7\n"
+                    "   b. Ethernet on the -Y wall: face_pocket, width 14, height 6"),
+              None, _ports_brief)) == 1)
 check("one opening for two connectors is not held to either's size",
       _cf(_case("[face_pocket] USB-A and Ethernet opening through the +X "
                 "wall: width 20, height 6"), None, _ports_brief) == [])
@@ -4872,4 +4877,4 @@ finally:
     _plr.get_agent_decision = _saved_decide
 
 
-raise SystemExit(report(min_checks=912))
+raise SystemExit(report(min_checks=913))
