@@ -6,6 +6,7 @@ Sections in this file:
 - Builder reliability
 - One run, thirteen causes — 20261002_145745, "make a case for a pi5"
 - Materials: a name from a list, then one fixed script — 20261007_232546
+- A failure that is only "it is already there" is counted built — 2026-10-10
 
 
 ## Builder reliability
@@ -1262,3 +1263,26 @@ The sentence still opens exactly as before, so nothing that reads it changes. A
 run whose reviews passed reads the same as it always did.
 
 The cause of that run's stall is in `action-catalog.md` (the same date).
+
+
+## A failure that is only "it is already there" is counted built — 2026-10-10
+
+A live Pi 5 case cut its front port slot at builder step 12 (100% of the
+expected volume removed). Two rewinds and two rolled-back batches later the
+builder had lost track of it and re-sent the IDENTICAL cut five times. Each
+"removed nothing" — the opening was already there — each counted as a
+failure, the stall guard fired, and the set-aside (see above) recorded as
+unbuildable a step that was in the part; the summary told the user the front
+slot was missing.
+
+`ctx.recipe` is every catalog action this build ran that is still applied: a
+failed batch's undo and a rewind both strike theirs out (`_forget_from`). So
+when an action FAILS and an identical one — same action, same slots — is still
+in the recipe, it can only have failed by finding its own work done, and the
+failed script was rolled back. `_execute` records it as a success marked
+`already_built`, tells the builder ALREADY BUILT and to move on, and does not
+add it to the recipe again. Only failures are reinterpreted, so a duplicate
+that SUCCEEDS is untouched, and after a rewind removes the original the same
+action's failures are real failures again. `test_retry_escalation` drives both
+through the real builder.
+

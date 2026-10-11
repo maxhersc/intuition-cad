@@ -5382,6 +5382,32 @@ def run_builder(
                 note = llm.stale_addin_note(stale)
                 emit("note", text=note)
 
+        # A FAILURE THAT IS ONLY "IT IS ALREADY THERE". `ctx.recipe` is every
+        # catalog action this build ran that is still applied — a failed
+        # batch's undo and a rewind both strike theirs out (`_forget_from`).
+        # An action identical to one of them, slot for slot, can only fail by
+        # finding its own work already done, and the failed script was rolled
+        # back, so nothing changed. A live 2026-10-10 Pi 5 case cut its front
+        # port slot at its 12th step, lost track of it through two rewinds,
+        # and re-sent the identical cut five more times; each "removed
+        # nothing", each counted as a failure, and the harness set aside as
+        # unbuildable a step that was in the part. Read as what it is.
+        if status != "success" and (extra or {}).get("action"):
+            same = next((entry for entry in ctx.recipe
+                         if entry.get("action") == extra["action"]
+                         and entry.get("args") == extra.get("action_args")),
+                        None)
+            if same is not None:
+                stdout_text = (
+                    f"ALREADY BUILT — this {extra['action']} with these exact "
+                    f"slots is in the design from build step {same['seq'] + 1}, "
+                    f"and nothing has undone it; sent again it found its work "
+                    f"already done. The design is unchanged. Do not send it "
+                    f"again: go on to the next unbuilt step.")
+                emit("note", detail=True, text=f"{extra['action']} was already "
+                                               f"in the design — counted as built")
+                status, error_text = "success", None
+                extra = {**extra, "already_built": True}
         emit("script_result", ok=status == "success",
              stdout=stdout_text, error=error_text)
         emit("state", state=ctx.state, state_text=ctx.state_text)
@@ -5403,6 +5429,7 @@ def run_builder(
         })
         log(agent_name, decision, response)
         if status == "success" and (extra or {}).get("action") \
+                and not (extra or {}).get("already_built") \
                 and before_len is not None:
             seq = ctx.build_seq
             ctx.build_seq += 1
