@@ -18,6 +18,7 @@ Sections in this file:
 - A grip is not a loop, and half of every D3 this system ever measured was a false alarm
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
+- A case for a device, sized for its bare circuit board
 
 
 ## Design quality (the thing this system is actually for)
@@ -2148,4 +2149,22 @@ round 20261008_181909 spent on exactly that.
 The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
+
+
+## A case for a device, sized for its bare circuit board
+
+FUNCTIONAL_FIT says in capitals that a case is sized by the device and that a
+device is not its circuit board, and nothing measured it. A live 2026-10-10 Pi
+5 run whose brief said "it needs all the plugs accessible" recorded the board
+as 85 x 56 x 1.6 ("typical PCB thickness", assumed) and planned a case 6 mm
+tall over a 2 mm cavity; the board with its USB and Ethernet stack stands about
+17.
+
+`_device_height_findings` (blocking, D3) fires when the part encloses an
+article that is a board (`_BOARD`), the brief, the article or the spec talk
+about its connectors (`_CONNECTORS`), and the article's smallest size is under
+`DEVICE_MIN_HEIGHT_MM` (4.5: a 1.6 board plus the lowest connector a user plugs
+into). Silent for the device at its real height, a low board such as a 5 mm
+one, an SD card, and a board with no connectors in sight. Over 198 logged plans
+it fires on that run's plan alone.
 

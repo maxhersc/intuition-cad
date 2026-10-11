@@ -4572,4 +4572,19 @@ check("  ...while the same box built as a block still is",
               "2. [fillet_edges] Fillet the top edges of 'Base' R1"]))))
 
 
-raise SystemExit(report(min_checks=846))
+section("a case for a device, sized for its bare circuit board")
+def _dev(article, holds="Raspberry Pi 5 board", brief="a case, all the plugs accessible"):
+    intent = {"function": {"mode": "encloses", "holds": holds, "article_mm": article}}
+    return design_checks._device_height_findings(intent, {}, None, brief)
+
+
+_dh = _dev([85, 56, 1.6])
+check("a board with plugs, sized at its PCB thickness, is blocked",
+      len(_dh) == 1 and _dh[0].blocking and "TALLEST CONNECTOR" in _dh[0].text)
+check("  ...the device at its real height is silent", _dev([85, 56, 17]) == [])
+check("  ...a low board (5 mm) clears the floor", _dev([65, 30, 5]) == [])
+check("  ...an SD card is not a board", _dev([32, 24, 2.1], holds="SD card") == [])
+check("  ...and with no connectors anywhere in sight it is not judged",
+      _dev([85, 56, 1.6], brief="a sleeve for a circuit board, sealed") == [])
+
+raise SystemExit(report(min_checks=851))

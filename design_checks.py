@@ -1483,6 +1483,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {})
+        findings += _device_height_findings(intent, plan or {}, requirements,
+                                            brief)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -5387,6 +5389,55 @@ def _constraint_findings(plan, requirements, envelope, fam) -> list[Finding]:
             f"constraint is one the user has since revised.",
             blocking=False))
     return findings
+
+
+#: How tall a device with plugs on it is, at the least. A bare circuit board
+#: is 1.6 mm; the lowest board-edge connector a user plugs into (USB-C) adds
+#: about 3.2 on top, and a USB-A or Ethernet jack 7 to 13.
+DEVICE_MIN_HEIGHT_MM = 4.5
+_CONNECTORS = re.compile(r"\b(?:ports?|plugs?|connectors?|usb|hdmi|ethernet|"
+                         r"jack|sockets?|headers?|gpio)\b", re.I)
+_BOARD = re.compile(r"\b(?:board|pcb|raspberry|arduino|esp32|module|"
+                    r"controller|pi \d)\b", re.I)
+
+
+def _device_height_findings(intent: dict, plan: dict, requirements,
+                            brief) -> list[Finding]:
+    """A case for a device, sized for its bare circuit board.
+
+    "A CASE IS SIZED BY THE DEVICE, AND A DEVICE IS NOT ITS CIRCUIT BOARD" is in
+    FUNCTIONAL_FIT in capitals, and nothing measured it. A live 2026-10-10 Pi 5
+    run — the brief: "it needs all the plugs accessible" — recorded the board as
+    85 x 56 x 1.6 ("typical PCB thickness", assumed), and planned a case 6 mm
+    tall over a 2 mm cavity: a Pi 5 with its USB and Ethernet stack stands
+    about 17.
+
+    Blocking when the part encloses an article that is a board, the brief or
+    spec talks about its connectors, and the article's smallest size is under
+    `DEVICE_MIN_HEIGHT_MM` — less than a board with the lowest connector on it.
+    """
+    fn = intent.get("function")
+    if not isinstance(fn, dict) or str(fn.get("mode") or "").lower() != "encloses":
+        return []
+    article = _three_dims(fn.get("article_mm"))
+    holds = str(fn.get("holds") or "")
+    if article is None or min(article) >= DEVICE_MIN_HEIGHT_MM:
+        return []
+    context = " ".join([str(brief or ""), holds,
+                        json.dumps(requirements or {}, default=str)])
+    if not (_BOARD.search(holds) and _CONNECTORS.search(context)):
+        return []
+    return [Finding(
+        "D3",
+        f"The part is a case for a device with connectors, and it is sized "
+        f"for {holds or 'the device'} at {min(article):g} mm — the bare "
+        f"circuit board. A device stands as tall as its TALLEST CONNECTOR "
+        f"(a USB-A or Ethernet jack is 7-13 mm above the board) plus whatever "
+        f"it stands on, so a cavity built round the board alone leaves no room "
+        f"for the plugs it exists to expose. Use the device's height with its "
+        f"connectors — look it up — and size the cavity and the openings from "
+        f"that.",
+        blocking=True)]
 
 
 def _family_feature_findings(plan, requirements, fam_name,
