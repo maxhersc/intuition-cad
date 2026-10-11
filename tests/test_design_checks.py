@@ -4756,4 +4756,54 @@ check("check_plan carries it",
           for f in design_checks.check_plan(_lid, None, _ports_brief)))
 
 
-raise SystemExit(report(min_checks=900))
+# 20261011_041913: the spec named an RJ45 opening 16.5 x 14 and declared the
+# Pi it was for 85 x 56 x 2 — the bare board — and the gate then held the plan
+# to both. The floor is certain, so the harness raises the spec, once.
+_dev_spec = {"part": "case for a Raspberry Pi 5",
+             "article": {"what": "Raspberry Pi 5 board", "size_mm": [85, 56, 2],
+                         "count": 1, "source": "research"},
+             "features": [{"type": "opening", "for": "RJ45 Ethernet",
+                           "face": "-Y", "width_mm": 16.5, "height_mm": 14}],
+             "assumptions": ["board 2 mm thick"]}
+_raised = design_checks.raise_device_height(_dev_spec, "a pi 5 case")
+check("a device declared as its bare board is raised to its connectors",
+      _raised is not None and _raised[0]["article"]["size_mm"] == [85, 56, 15.1],
+      _raised)
+check("  ...and the spec says so in its assumptions",
+      _raised is not None and "raised from 2 to 15.1" in
+      _raised[0]["assumptions"][-1] and "RJ45" in _raised[1], _raised)
+check("  ...without touching the spec it was given",
+      _dev_spec["article"]["size_mm"] == [85, 56, 2])
+check("a device already that tall is left alone",
+      design_checks.raise_device_height(
+          dict(_dev_spec, article=dict(_dev_spec["article"],
+                                       size_mm=[85, 56, 17])), "a pi case")
+      is None)
+check("a size the user gave is never overruled",
+      design_checks.raise_device_height(_dev_spec,
+                                        "a case for my 85 x 56 x 2 mm board")
+      is None)
+check("a spec with no article has nothing to raise",
+      design_checks.raise_device_height({"part": "a box"}, "a box") is None)
+check("an article that is not a device is not sized by plugs",
+      design_checks.raise_device_height(
+          dict(_dev_spec, article={"what": "patch cables",
+                                   "size_mm": [5, 5, 100]}), "cable comb")
+      is None)
+
+import pipeline as _plr  # noqa: E402
+_saved_decide = _plr.get_agent_decision
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps(
+            {"thought": "s", "tool": "requirements", "spec": _dev_spec}), agent)
+    _ctxr = _plr.PipelineContext(brief="make a case for a raspberry pi 5")
+    _plr.stage_requirements(_ctxr)
+    check("the REAL requirements stage raises the device before planning",
+          _ctxr.requirements["article"]["size_mm"][2] == 15.1,
+          _ctxr.requirements.get("article"))
+finally:
+    _plr.get_agent_decision = _saved_decide
+
+
+raise SystemExit(report(min_checks=908))

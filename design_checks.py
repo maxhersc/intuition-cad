@@ -5174,30 +5174,86 @@ def _connector_findings(plan: dict | None, requirements,
                 blocking=True))
 
     article = _three_dims(fn.get("article_mm"))
-    holds = str(fn.get("holds") or "")
-    if article is not None and encloses and _DEVICE_WORDS.search(holds):
-        held = set(_connectors_named(holds))
-        named = [nm for nm in _connectors_named(context + " " + " ".join(steps))
-                 if nm not in held]
-        if named:
-            tallest = max(named, key=lambda nm: CONNECTORS[nm].above_board_mm)
-            need_h = CONNECTORS[tallest].above_board_mm + BOARD_THICKNESS_MM
-            if min(article) < need_h - 0.5:
-                findings.append(Finding(
-                    "D3",
-                    f"The device is planned {min(article):g} mm tall, and it "
-                    f"has {_article(tallest)} {tallest} on it, which stands "
-                    f"{CONNECTORS[tallest].above_board_mm:g} above its "
-                    f"{BOARD_THICKNESS_MM:g} board: the device is at least "
-                    f"{need_h:g}, before whatever it stands on. Size "
-                    f"article_mm and the cavity from that height, and the "
-                    f"openings from the connectors' heights in it.",
-                    blocking=True))
+    floor = device_height_floor(str(fn.get("holds") or ""),
+                                context + " " + " ".join(steps))
+    if article is not None and encloses and floor:
+        need_h, tallest = floor
+        if min(article) < need_h - 0.5:
+            findings.append(Finding(
+                "D3",
+                f"The device is planned {min(article):g} mm tall, and it "
+                f"has {_article(tallest)} {tallest} on it, which stands "
+                f"{CONNECTORS[tallest].above_board_mm:g} above its "
+                f"{BOARD_THICKNESS_MM:g} board: the device is at least "
+                f"{need_h:g}, before whatever it stands on. Size "
+                f"article_mm and the cavity from that height, and the "
+                f"openings from the connectors' heights in it.",
+                blocking=True))
     return findings
 
 
 def _article(word: str) -> str:
     return "an" if word[:1].upper() in "AEIOU" or word.startswith(("RJ", "HDMI", "SD")) else "a"
+
+
+def device_height_floor(holds: str, context: str) -> tuple[float, str] | None:
+    """How tall a held DEVICE is at the least, and the connector that says so.
+
+    None unless `holds` is a device (a board, not a card or a cable) and the
+    context names a connector on it other than the article itself. The floor
+    is the tallest named connector plus the board it is soldered to.
+    """
+    if not _DEVICE_WORDS.search(holds or ""):
+        return None
+    held = set(_connectors_named(holds))
+    named = [nm for nm in _connectors_named(context) if nm not in held]
+    if not named:
+        return None
+    tallest = max(named, key=lambda nm: CONNECTORS[nm].above_board_mm)
+    return CONNECTORS[tallest].above_board_mm + BOARD_THICKNESS_MM, tallest
+
+
+def raise_device_height(requirements: dict | None,
+                        brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec with its held device as tall as its connectors, and a note.
+
+    20261011_041913: the spec named every port of a Pi 5 with its standard
+    size and face — an RJ45 opening 16.5 x 14 among them — and declared the
+    device it was for `size_mm: [85, 56, 2]`, the bare board. The gate then
+    held the plan to that article exactly, and to the connectors' height, and
+    no plan could satisfy both; the run built the one the gate had rejected.
+    The floor is certain — the jack stands on the board — so the harness
+    raises the article's height to it rather than spending a round asking.
+    Like `widen_frame`, never over a size the user gave.
+    """
+    spec = requirements or {}
+    if _BRIEF_MEASUREMENT.search(brief or ""):
+        return None
+    art = spec.get("article")
+    if not isinstance(art, dict):
+        return None
+    dims = _three_dims(art.get("size_mm"))
+    if dims is None:
+        return None
+    context = " ".join([str(brief or ""), json.dumps(spec, default=str)])
+    floor = device_height_floor(str(art.get("what") or ""), context)
+    if floor is None:
+        return None
+    need, tallest = floor
+    low = min(range(3), key=lambda i: dims[i])
+    if dims[low] >= need - 0.5:
+        return None
+    fixed_dims = list(dims)
+    fixed_dims[low] = need
+    note = (f"the {art.get('what') or 'device'} raised from {dims[low]:g} to "
+            f"{need:g} mm tall by the harness: its {tallest} stands "
+            f"{CONNECTORS[tallest].above_board_mm:g} above a "
+            f"{BOARD_THICKNESS_MM:g} board, and a case is sized by the device, "
+            f"never by its bare board")
+    fixed = dict(spec)
+    fixed["article"] = dict(art, size_mm=fixed_dims)
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
 
 
 def _fmt_size(size: tuple[float, float], round_: bool) -> str:
