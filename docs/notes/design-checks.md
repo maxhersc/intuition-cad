@@ -20,6 +20,7 @@ Sections in this file:
 - Plans in an order that cannot run are repaired, not reviewed
 - Two openings that overlap are one opening
 - A wall opening cut into the screw boss behind it
+- An opening named for one wall and centred on another
 
 
 ## Design quality (the thing this system is actually for)
@@ -2211,3 +2212,32 @@ there `length` runs ALONG the face and `width` UP it, the action's own
 micro-HDMI openings, which met with no wall between them, came out "7 wide,
 no height" and were skipped. `_opening_sizes` reads either wording, and
 `_plan_value` drops a trailing "mm".
+
+
+## An opening named for one wall and centred on another
+
+20261011_055920 put a Pi 5's USB-C, both micro-HDMI and the audio jack "on
+back face (-Y)". `face_pocket` reads back as +Y, so the builder, which passes
+the word, cut the wrong wall. The same plan put the Ethernet "on right face
+(+X) ... center at (-15.0, 32.0, 14.0)". The right wall of that 93 x 64 box
+stands at x 46.5, and y 32 is the back wall. `face_pocket` cuts the face it
+is told at the point it is given, so it reported "no material under (46.50,
+32.00, 14.00)" and the builder spent the rest of its steps there. Of the 42
+logged steps that wrote both a face word and an axis, 13 contradicted
+themselves.
+
+`_face_position_findings` reads the walls of the plan's `[enclosure]` (through
+`_enclosure_box`, with its centre, so a corner-frame box is read in its own
+frame) and blocks two things on an opening step:
+- a face word and an axis that disagree ("back face (-Y)"), saying what each
+  word means here;
+- a three-number centre whose coordinate across the named wall is more than
+  the wall plus `FACE_PLANE_SLACK_MM` off it, naming the wall the point is on
+  when it is on one.
+
+A two-number centre says nothing across the wall and is left alone.
+`face_pocket`'s planner note now gives each face word its axis: front (-Y),
+back (+Y), left (-X), right (+X). Swept over the logs, it fires 41 times in
+four runs, all real. Writing it surfaced a bug in `_enclosure_box`, fixed in
+the same series: "closure=screws." ending its sentence was read as
+"screws.", so the box was not read at all.
