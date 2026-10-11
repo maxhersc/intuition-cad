@@ -3845,6 +3845,18 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     return {"pass": True, "issues": []}  # unreachable; the loop always returns
 
 
+#: A finding that says a whole part of the job is MISSING, rather than that
+#: something present is wrong. A plan with no port openings must not beat one
+#: whose openings overlap just because it has fewer findings.
+_MISSING_FINDING = re.compile(r"\bno step\b|\bnothing in this plan\b|\bleaves? out\b|"
+                              r"\bno opening\b|\bis missing\b", re.I)
+
+
+def _fold_score(blocking: set[str]) -> int:
+    """How bad a plan's blocking findings are: a missing part counts three."""
+    return sum(3 if _MISSING_FINDING.search(t) else 1 for t in blocking)
+
+
 #: Planner calls the final fold may spend while measured findings still block
 #: and each call clears more of them than it introduces. Arithmetic only, no
 #: reviewer: each round is one planner call and a `check_plan`.
@@ -3878,9 +3890,10 @@ def _fold_final_review(ctx: PipelineContext, issues: list[str], findings: list,
     """
     reviewed = ctx.plan
     best_plan, best = reviewed, set(design_checks.blocking_texts(findings))
+    best_score = _fold_score(best)
     revised = False          # whether best_plan is a replan, not the reviewed one
     feedback, shown = issues, findings
-    why = ""
+    why = "no replan blocked on less than the reviewed plan"
     for _round in range(MAX_FOLD_ROUNDS):
         if _replans_left(ctx) <= 0:
             why = "this run has spent its replans"
@@ -3900,15 +3913,16 @@ def _fold_final_review(ctx: PipelineContext, issues: list[str], findings: list,
             ctx.plan, ctx.requirements, brief=ctx.brief,
             evidenced=ctx.has_reference_evidence())
         after = set(design_checks.blocking_texts(measured))
-        if not (len(after) < len(best) or (len(after) == len(best)
-                                            and not after - best)):
-            why = ("the last replan failed a check the reviewed plan passed"
-                   if not revised else
-                   "the last replan blocked on more than the plan before it")
-            break
-        best_plan, best, revised = ctx.plan, after, True
+        score = _fold_score(after)
+        if score < best_score or (score == best_score and not after - best):
+            best_plan, best, best_score, revised = ctx.plan, after, score, True
         if not after:
             break
+        # A WORSE PASS IS NOT THE END. 20261011_175555's reviewed plan cut no
+        # port openings at all; the fold's replan cut them, overlapping and
+        # off the end of a wall, and was thrown away — so the case was built
+        # with no openings. The next pass is shown what still blocks in the
+        # LATEST plan, and the best of them is what gets built.
         emit("note", text=f"still {len(after)} measured problem(s) in the "
                           f"revised plan — giving the planner another pass")
         feedback = sorted(after)

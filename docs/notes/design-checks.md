@@ -2764,3 +2764,13 @@ cutouts: a. RJ45 ... b. USB-A ..."), with `face_pocket` unbracketed and later
 items giving "Z = same as above" (20261011_142659). `_opening_items` splits
 such a step so each item is an opening, and the overlap check carries the
 height down an item that says "same".
+
+**A worse pass is not the end, and a missing part weighs more than a flaw.**
+20261011_175555's reviewed plan cut no port openings at all. The fold's first
+replan cut them, but overlapping and off the end of a wall, so it scored as
+worse; the fold stopped there, and a case with no openings was built. The fold
+now goes on after a worse pass, shown what still blocks in the LATEST plan,
+and builds the best plan of all of them. Plans are compared by
+`_fold_score`, in which a finding that a whole part of the job is missing ("no
+step cuts an opening", "nothing in this plan holds") counts three and any
+other counts one.
