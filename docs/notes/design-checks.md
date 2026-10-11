@@ -2226,3 +2226,7 @@ to the corner and cut into the boss there. Whatever the cause, such an
 opening cannot be built, so it is reported with the wall's extent, the box's
 centre in case the position was measured from a corner, and the span the wall
 can take.
+
+A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
+z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
+names are dropped.
