@@ -376,6 +376,7 @@ _OTHER_EDGES = re.compile(r"\b(?:inner|inside|internal|interior|top|bottom|rim|"
                           re.I)
 _RADIUS = re.compile(r"\b(?:radius|r)\s*[=:]?\s*(\d+(?:\.\d+)?|[A-Za-z_]\w*)", re.I)
 _NAMED = re.compile(r"['\"`]([A-Za-z_][\w.\-]*)['\"`]|\b([A-Za-z]+_body)\b")
+_WALL_SLOT = re.compile(r"\bwall(?:_mm|\s+thickness)?\s*[=:]?\s*['\"`]?([\w.]+)", re.I)
 _CORNER_SLOT = re.compile(r"\bcorner_r(?:_mm)?\s*[=:]?\s*['\"`]?([\w.]+)", re.I)
 
 
@@ -432,7 +433,22 @@ def _rounded_by_enclosure(plan: dict) -> str:
     stated = _CORNER_SLOT.search(steps[box])
     set_radius = ""
     sharp = bool(stated) and re.fullmatch(r"0+(?:\.0*)?", stated.group(1)) is not None
-    if radius and (not stated or sharp):
+    # THE RADIUS GOES ON THE BOX ONLY WHERE THE BOX CAN TAKE IT. A rounded box
+    # is shelled by its wall, and a corner radius over 0 and no more than the
+    # wall leaves the hollow nothing to round: the kernel cannot build it
+    # (`enclosure_layout` refuses it). 20261011_135349 was handed corner_r
+    # 0.8 on a 0.8 wall by this repair and its box never got built.
+    table = {design_checks._dim_name(str(p.get("name"))): p.get("value_mm")
+             for p in (plan.get("parameters") or []) if isinstance(p, dict)
+             and p.get("name") is not None}
+    wall_hit = _WALL_SLOT.search(steps[box])
+    wall = (design_checks._eval_coord(wall_hit.group(1), table)
+            if wall_hit else None) or 2.0
+    value = design_checks._eval_coord(radius, table) if radius else None
+    fits = value is not None and value > wall
+    if sharp and not fits:
+        return ""          # the corners are square, and this fillet is real
+    if radius and fits and (not stated or sharp):
         line = steps[box]
         if stated:
             line = line[:stated.start(1)] + radius + line[stated.end(1):]

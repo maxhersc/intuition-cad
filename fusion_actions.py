@@ -1846,6 +1846,17 @@ def enclosure_layout(a: dict) -> dict:
         raise ActionError(
             f"corner_r_mm {r:g} has to be 0 or more and under half the "
             f"shorter side ({short / 2.0:g} mm)")
+    if 0 < r <= wall:
+        # A rounded box shelled by its own wall or more has NO radius left on
+        # the inside corner, and the kernel's shell returns a null shape for
+        # every such pair (measured: wall 0.8 fails for r 0.3-0.8, wall 2 for
+        # r 0.3-2.0; both shell for r just over the wall). 20261011_135349's
+        # box was given corner_r 0.8 on a 0.8 wall and never got built.
+        raise ActionError(
+            f"corner_r_mm {r:g} is more than 0 and no more than the {wall:g} mm "
+            f"wall, so the hollow's inside corners would have no radius left "
+            f"and the box cannot be shelled. Use 0 for square corners, or a "
+            f"radius over {wall:g} (the default is 3)")
     base_h = height - lid
     depth = base_h - wall
     if depth < 2.0:
