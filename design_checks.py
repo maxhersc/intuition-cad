@@ -5288,9 +5288,7 @@ def _standoff_boss_findings(plan: dict) -> list[Finding]:
               "+y": sl["center_y_mm"] + sl["width_mm"] / 2.0}
     slack = float(sl["wall_mm"]) + FACE_PLANE_SLACK_MM
     findings: list[Finding] = []
-    for n, st in enumerate(steps, 1):
-        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st):
-            continue
+    for n, st, _whole in _opening_items(steps):
         clash = _WORD_THEN_AXIS.search(st) or _AXIS_THEN_WORD.search(st)
         if clash:
             a, b = clash.groups()
