@@ -982,8 +982,11 @@ check("  ...the builder is told so",
       len(_p_ab) > 2 and "ALREADY BUILT" in _p_ab[2], _p_ab[2][-600:] if len(_p_ab) > 2 else "")
 check("  ...and it is not recorded in the recipe a second time",
       [e["action"] for e in _c_ab.recipe] == ["extrude_rectangle"], _c_ab.recipe)
-_c_rw, _o_rw, _ = _ab_drive([_CUT, {"thought": "again", "tool": "rewind",
-                                    "plan_step": 1}, _CUT, _CUT, _FIN])
+# Sent twice: a rewind that would empty the design is refused once and
+# honoured when asked again (the rewind guard), and on its own the second
+# asking finds nothing left to rewind — either way the slot is gone after it.
+_RW = {"thought": "again", "tool": "rewind", "plan_step": 1}
+_c_rw, _o_rw, _ = _ab_drive([_CUT, _RW, _RW, _CUT, _CUT, _FIN])
 check("after a REWIND took it out, the same action's failures are REAL failures",
       _o_rw.failures >= 1 and _c_rw.recipe == [], (_o_rw.failures, _c_rw.recipe))
 
