@@ -573,6 +573,8 @@ _WORLD_FACT_MARKERS = (
     # run put "What is the thickness (height) of the Raspberry Pi 5 board?"
     # to the user: none of the markers above said "thickness".
     "thickness of", "thickness (", "height of", "length of", "width of",
+    "dimensions (", "external dimensions", "outer dimensions",
+    "overall dimensions", "outside dimensions",
     "depth of", "how thick", "how tall", "how long is", "how wide",
     "how deep", "how high",
 )

@@ -2084,11 +2084,13 @@ pipeline.get_agent_decision = _saved_decision
 
 section("a single measurement of a named thing is a world fact too")
 for _q in ("What is the thickness (height) of the Raspberry Pi 5 board?",
-           "How tall is a Raspberry Pi 5 with its connectors?"):
+           "How tall is a Raspberry Pi 5 with its connectors?",
+           "What are the external dimensions (length, width, height) of the "
+           "Raspberry Pi 5 that the case should accommodate, in millimetres?"):
     check(f"  researchable: {_q!r}", research.pause_is_researchable(_q))
 for _q in ("How long should the case be?", "What height do you want the stand?",
            "Would you like the lid hinged or screwed?"):
     check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
 
-raise SystemExit(report(min_checks=242))
+raise SystemExit(report(min_checks=243))
 
