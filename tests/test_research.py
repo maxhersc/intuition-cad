@@ -2249,7 +2249,10 @@ for _q in ("Please describe where each connector sits on the Raspberry Pi 5 "
           and not research.pause_is_researchable(_q))
 for _q in ("Would you like the Raspberry Pi 5 case in black?",
            "Should the Raspberry Pi 5's GPIO header be reachable?",
-           "Is the case for a Raspberry Pi 5 or a Raspberry Pi 4?"):
+           "Is the case for a Raspberry Pi 5 or a Raspberry Pi 4?",
+           "What is the intended external height (or internal cavity height) "
+           "of the Raspberry Pi 5 enclosure?",
+           "How thick should the walls of the Raspberry Pi 5 case be?"):
     check(f"  still the user's, subject or not: {_q!r}",
           not research.pause_is_researchable(_q, "Raspberry Pi 5"))
 import pipeline as _pl_subject  # noqa: E402
@@ -2538,4 +2541,4 @@ check("  ...and asks the researcher which EDGE each connector is on",
       _dp and "WHICH EDGE each connector" in _dp[0])
 
 
-raise SystemExit(report(min_checks=258))
+raise SystemExit(report(min_checks=260))

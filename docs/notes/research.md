@@ -578,8 +578,12 @@ on/of", "location(s) of" and "short or long edge" now do. The list kept
 losing to the next wording, so a second rule sits beside it:
 `pause_is_researchable(question, subject)` also treats a question as a fact
 when it names the real object this run researched (`ctx.research.subject`,
-via `_research_subject`), unless it carries an ask-the-user marker or offers a
-choice (" or ") (the same run went on to ask for "the X and Y coordinates of the
+via `_research_subject`), unless it carries an ask-the-user marker, offers a
+choice (" or "), or is about the PART rather than the object
+(`_ABOUT_THE_PART`: "intended", "enclosure", "case", "lid" and the like). The
+first version missed that last case. 20261011_093121 sent "the intended
+external height of the Raspberry Pi 5 enclosure" to research, a design
+decision no page states (the same run went on to ask for "the X and Y coordinates of the
 four mounting holes on the Raspberry Pi 5 board"). "Where is the" is left out on
 purpose, since it is as often about the user's own desk. "Which side should
 the hinge be on?" is still the user's question, because "should the" is an

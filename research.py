@@ -699,6 +699,13 @@ _WORLD_FACT_MARKERS = (
 )
 
 
+#: A question about the part being designed, or about what someone wants of
+#: it — never a fact about the object the part is for.
+_ABOUT_THE_PART = re.compile(
+    r"\b(?:intended|desired|preferred|target|enclosure|case|housing|holder|"
+    r"lid|box|cover|stand|mount|bracket)\b", re.I)
+
+
 def pause_is_researchable(question: str, subject: str | None = None) -> bool:
     """True when a `pause` question is a fact research could answer instead.
 
@@ -728,9 +735,13 @@ def pause_is_researchable(question: str, subject: str | None = None) -> bool:
     # each sent to a user who knows the board no better than the model. When
     # the question names the real object research was run on (`subject`) and
     # asks for no preference, it is asking what that object IS.
-    # A choice between options ("the Pi 5 or the Pi 4?") stays the user's.
+    # A choice between options ("the Pi 5 or the Pi 4?") stays the user's,
+    # and so does a question about the PART being designed round the object:
+    # "the intended external height of the Raspberry Pi 5 enclosure" names
+    # the Pi and asks a design decision (20261011_093121).
     named = (subject or "").strip().lower()
-    if len(named) >= 4 and named in text and " or " not in text:
+    if (len(named) >= 4 and named in text and " or " not in text
+            and not _ABOUT_THE_PART.search(text)):
         return True
     return any(marker in text for marker in _WORLD_FACT_MARKERS)
 
