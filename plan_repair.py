@@ -454,6 +454,9 @@ def _rounded_by_enclosure(plan: dict) -> str:
 #: only where it stands against a number or an axis letter.
 _MINUS_LIKE = re.compile("[\u2010\u2011\u2012\u2212]")
 _EN_DASH_SIGN = re.compile("\u2013(?=[0-9XYZxyz.])")
+#: Spaces that are a space in everything but their code point: no-break,
+#: figure, thin and narrow no-break (planners write "44\u202fmm").
+_ODD_SPACE = re.compile("[\u00a0\u2007\u2009\u202f]")
 
 
 def _ascii_minus(plan: dict) -> str:
@@ -475,7 +478,8 @@ def _ascii_minus(plan: dict) -> str:
         nonlocal count
         out, n1 = _MINUS_LIKE.subn("-", text)
         out, n2 = _EN_DASH_SIGN.subn("-", out)
-        count += n1 + n2
+        out, n3 = _ODD_SPACE.subn(" ", out)
+        count += n1 + n2 + n3
         return out
 
     def walk(value):
@@ -493,6 +497,7 @@ def _ascii_minus(plan: dict) -> str:
             plan[key] = walk(plan[key])
     if not count:
         return ""
-    return (f"wrote {count} minus sign{'s' if count > 1 else ''} and "
-            f"hyphen{'s' if count > 1 else ''} typed as other characters as "
-            f"'-', so every check and the builder read the same text")
+    return (f"wrote {count} minus sign{'s' if count > 1 else ''}, "
+            f"hyphen{'s' if count > 1 else ''} and space{'s' if count > 1 else ''} "
+            f"typed as other characters as plain ones, so every check and the "
+            f"builder read the same text")
