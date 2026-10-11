@@ -84,6 +84,11 @@ WHAT THE SPEC MUST COVER
                 constraint, its HEIGHT included (the tallest connector, not
                 the bare board), and each opening the user needs (a port, a
                 header, a vent) as a feature on the face it is reached from.
+                HOW THE LID IS HELD is a feature too, never an assumption
+                left for later: {"type": "closure", "by": "screws",
+                "screw": "M3"} when the user asked for screws. The
+                planner's box action builds the bosses and the lid holes
+                from that one line.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human

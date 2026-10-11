@@ -1564,6 +1564,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _wall_window_findings(plan)
     findings += _body_order_findings(plan)
     findings += _mechanism_findings(plan, requirements, brief)
+    findings += _asked_closure_findings(plan, requirements, brief)
     return findings
 
 
@@ -3345,6 +3346,89 @@ def _says(text: str, words) -> list[str]:
     """
     return [w for w in words
             if re.search(r"\b" + re.escape(w), text)]
+
+
+_SCREWED = re.compile(r"\bscrew(?:s|ed)?\b|\bbolt(?:s|ed)?\b|\bm(?:2|2\.5|3|4)\b", re.I)
+_LID_WORD = re.compile(r"\b(?:lids?|covers?|closure)\b", re.I)
+_THREADED = re.compile(r"\bthread(?:s|ed)?\b|\bscrew[- ]?(?:top|cap)\b", re.I)
+_CLOSURE_SLOT = re.compile(r"\bclosure\b\W{0,4}(plain|lip|screws)\b", re.I)
+_SCREW_SIZE = re.compile(r"\bm(2\.5|2|3|4)\b", re.I)
+_SCREW_SLOT = re.compile(r"\bscrew\s*[=:]?\s*`?m(2\.5|2|3|4)\b", re.I)
+
+
+def _asked_lid_screws(requirements, brief) -> tuple[str, str | None] | None:
+    """The sentence asking for a screwed-down lid, and the screw size it names."""
+    req = requirements if isinstance(requirements, dict) else {}
+    spec = req.get("spec") if isinstance(req.get("spec"), dict) else req
+    pieces = [str(brief or "")]
+    for key in ("part", "constraints", "features"):
+        val = spec.get(key)
+        pieces += ([json.dumps(v, default=str) if not isinstance(v, str) else v
+                    for v in val] if isinstance(val, list) else [str(val or "")])
+    for piece in pieces:
+        for sentence in re.split(r"(?<=[.;!?])\s+|\n", piece):
+            screw, lid = _SCREWED.search(sentence), _LID_WORD.search(sentence)
+            if screw and lid and not _THREADED.search(sentence):
+                size = _SCREW_SIZE.search(sentence)
+                lo = max(0, min(screw.start(), lid.start()) - 25)
+                hi = max(screw.end(), lid.end()) + 25
+                lo = sentence.find(" ", lo) + 1 if lo else 0
+                hi = len(sentence) if sentence.find(" ", hi) < 0 else sentence.find(" ", hi)
+                quote = ("..." if lo else "") + sentence[lo:hi].strip() + (
+                    "..." if hi < len(sentence) else "")
+                return quote, (f"M{size.group(1)}" if size else None)
+    return None
+
+
+def _asked_closure_findings(plan: dict | None, requirements,
+                            brief) -> list[Finding]:
+    """A lid the user asked to be screwed down, built held by something else.
+
+    A live 2026-10-11 Pi 5 run, brief: "a screw on lid on the top for m3
+    screws". The spec carried it — "removable top lid secured by M3 screws" —
+    and the plan built `[enclosure] ... closure=lip`. The reviewer spent its
+    one round on the lip's depth. Nothing measured the plan against the one
+    requirement about how the part goes together, and `[enclosure]` has a
+    `screws` closure that builds exactly what was asked.
+
+    Blocking: an `[enclosure]` step whose closure is not `screws`, when the
+    brief or the spec has a sentence pairing the lid with screws or bolts (a
+    THREADED screw-top is a different closure and is left alone).
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    asked = _asked_lid_screws(requirements, brief)
+    if asked is None:
+        return []
+    sentence, size = asked
+    findings: list[Finding] = []
+    for n, st in enumerate(steps, 1):
+        if "[enclosure]" not in st:
+            continue
+        hit = _CLOSURE_SLOT.search(st)
+        closure = hit.group(1).lower() if hit else None
+        if closure == "screws":
+            named = _SCREW_SLOT.search(st)
+            built = f"M{named.group(1)}" if named else "M3"   # the slot default
+            if size and built != size:
+                findings.append(Finding(
+                    "D9",
+                    f"Step {n} screws the lid down with {built}, and the user "
+                    f"asked for {size} "
+                    f"(\"{sentence}\"). Set screw={size}.",
+                    blocking=True))
+            continue
+        findings.append(Finding(
+            "D9",
+            f"Step {n} builds the box with closure "
+            f"{closure or 'unstated'}, and the user asked for the lid to be "
+            f"screwed down (\"{sentence}\"). Set closure=screws"
+            f"{f' and screw={size}' if size else ''} on the [enclosure] step: "
+            f"it builds the corner bosses with their pilot holes and the "
+            f"clearance holes through the lid. A lid held some other way is "
+            f"not the part that was asked for.",
+            blocking=True))
+    return findings
 
 
 def _mechanism_findings(plan: dict | None,
