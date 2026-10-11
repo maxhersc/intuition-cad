@@ -832,6 +832,35 @@ def _strip_comments_and_trailing_commas(text: str) -> str:
     return "".join(out)
 
 
+#: An arithmetic expression of numbers alone, up to the next `,` `}` or `]`.
+_ARITHMETIC = re.compile(r"[-+(]*\s*\d[\d.\s+\-*/()]*(?=\s*[,}\]])")
+
+
+def _arithmetic_value(text: str) -> float | None:
+    """The value of a numbers-and-operators expression, or None."""
+    import ast
+    import operator
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub,
+           ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+    def walk(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.BinOp) and type(node.op) in ops:
+            return ops[type(node.op)](walk(node.left), walk(node.right))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -walk(node.operand)
+        raise ValueError(type(node).__name__)
+
+    try:
+        tree = ast.parse(text.strip(), mode="eval")
+        if not isinstance(tree.body, (ast.BinOp, ast.UnaryOp)):
+            return None               # a bare number already parses as JSON
+        return round(walk(tree.body), 6)
+    except (SyntaxError, ValueError, ZeroDivisionError, RecursionError):
+        return None
+
+
 #: Closing braces `_mend_json` may insert into one reply before giving up.
 MAX_JSON_MENDS = 5
 
@@ -862,6 +891,29 @@ def _mend_json(text: str):
         try:
             return json.loads(mended)
         except json.JSONDecodeError as exc:
+            # ARITHMETIC WHERE A NUMBER BELONGS: `"value_mm": 85 + 2*2.5`. It
+            # has one value, and a planner deriving every figure from the ones
+            # beside it — which its prompt asks for — writes exactly this; a
+            # live 2026-10-10 Pi 5 run lost its first plan to it twice, the
+            # repair pass included, since that pass is told to keep every
+            # value as it was. Numbers and operators only: a NAME in the
+            # expression has no value here, and is left for the repair.
+            start = None
+            if exc.msg.startswith("Expecting value"):
+                start = exc.pos              # "(85 + 4)" fails at its first char
+            elif (exc.msg.startswith("Expecting ',' delimiter")
+                    and mended[exc.pos:exc.pos + 1] in ("+", "-", "*", "/")):
+                start = exc.pos              # "85 + 4" fails at the operator,
+                while start > 0 and mended[start - 1] in "0123456789. ":
+                    start -= 1               # ...after JSON read the 85
+            if start is not None:
+                arith = _ARITHMETIC.match(mended, start)
+                value = _arithmetic_value(arith.group(0)) if arith else None
+                if value is not None:
+                    pad = " " if mended[start - 1:start] == ":" else ""
+                    mended = (mended[:start] + pad + format(value, "g")
+                              + mended[arith.end():])
+                    continue
             # The brace that was missing mid-object, typed at the very END
             # instead — which is where that run put it. What follows a
             # complete object is then only closers, and they close nothing.
@@ -1123,6 +1175,16 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
     return obj
 
 
+def _near(raw: str, error: Exception) -> str:
+    """The line of *raw* a JSON error points at, for the message that reports
+    it — so the next unreadable answer can be diagnosed from the summary."""
+    found = re.search(r"line (\d+) column (\d+)", str(error))
+    lines = (raw or "").splitlines()
+    if not found or not 0 < int(found.group(1)) <= len(lines):
+        return ""
+    return f" — near: {lines[int(found.group(1)) - 1].strip()[:160]!r}"
+
+
 def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
     """Ask the model to repair an invalid agent output."""
     spec = AGENT_TOOL_SPECS[agent_name]
@@ -1305,11 +1367,27 @@ def get_agent_decision(
             try:
                 return parse_agent_output(repaired, agent_name)
             except PipelineError as second_error:
-                raise PipelineError(
-                    f"{agent_name} failed to produce valid output after repair.\n"
-                    f"  first:  {first_error}\n"
-                    f"  repair: {second_error}"
-                ) from second_error
+                # ONE FRESH ANSWER BEFORE THE RUN IS LOST. A repair is asked to
+                # keep every value as it was, so a slip inside a value survives
+                # it — a live 2026-10-10 Pi 5 run lost its first plan, and the
+                # run with it, that way. A new sample of the same prompt
+                # usually does not repeat the slip; it costs one call, and only
+                # when two have already failed.
+                emit("note", detail=True,
+                     text=f"{agent_name}'s answer and its repair were both "
+                          f"unreadable — asking once more")
+                fresh = call_vision_model(prompt, image_path,
+                                          text_model=model_for(agent_name))
+                try:
+                    return parse_agent_output(fresh, agent_name)
+                except PipelineError as third_error:
+                    raise PipelineError(
+                        f"{agent_name} failed to produce valid output after "
+                        f"repair and a fresh answer.\n"
+                        f"  first:  {first_error}{_near(raw, first_error)}\n"
+                        f"  repair: {second_error}{_near(repaired, second_error)}\n"
+                        f"  fresh:  {third_error}{_near(fresh, third_error)}"
+                    ) from third_error
 
 
 # ═══════════════════════════════════════════════════════════════════════════

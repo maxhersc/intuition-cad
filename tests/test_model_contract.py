@@ -754,4 +754,42 @@ except llm.PipelineError as _exc:
 check("the original decoder error is what is reported, not the mend's",
       "Expecting ',' delimiter" in _reported, _reported)
 
-raise SystemExit(report(min_checks=110))
+section("arithmetic where a number belongs is evaluated; a run is not lost "
+        "to one unreadable answer")
+# 2026-10-10: a Pi 5 run lost its first plan, and the run with it, to an
+# unreadable answer that its repair pass reproduced.
+_ar = pipeline._try_loads('{"parameters": [{"name": "outer", "value_mm": 85 + 2*2.5}, '
+                          '{"name": "h", "value_mm": (17+3)/2}, {"name": "n", "value_mm": -4}]}')
+check("numbers-only arithmetic in a value is evaluated",
+      [q["value_mm"] for q in _ar["parameters"]] == [90, 10, -4], _ar)
+try:
+    pipeline._try_loads('{"value_mm": board_length + 4}')
+    _named_ok = False
+except json.JSONDecodeError:
+    _named_ok = True
+check("  ...but an expression with a NAME in it is not guessed at", _named_ok)
+_answers = iter(['{"thought": "t", "tool": "verdict", "pass": ', 'still not json',
+                 '{"thought": "t", "tool": "verdict", "pass": true, "issues": []}'])
+_saved_v, _saved_t = pipeline.call_vision_model, llm.call_text_model
+pipeline.call_vision_model = lambda *a, **k: next(_answers)
+llm.call_text_model = lambda *a, **k: next(_answers)
+try:
+    _fresh = pipeline.get_agent_decision("designReviewAgent", "review this")
+finally:
+    pipeline.call_vision_model, llm.call_text_model = _saved_v, _saved_t
+check("an answer AND its repair both unreadable: one fresh answer is asked for",
+      _fresh.get("pass") is True, _fresh)
+_bad3 = iter(['{"a": 1 "b"}', '{"a": 2 "b"}', '{"a": 3 "b"}'])
+pipeline.call_vision_model = lambda *a, **k: next(_bad3)
+llm.call_text_model = lambda *a, **k: next(_bad3)
+try:
+    pipeline.get_agent_decision("designReviewAgent", "review this")
+    _msg = ""
+except llm.PipelineError as _e:
+    _msg = str(_e)
+finally:
+    pipeline.call_vision_model, llm.call_text_model = _saved_v, _saved_t
+check("  ...and if that fails too, the error QUOTES the line it choked on",
+      "a fresh answer" in _msg and "near: '{\"a\": 1 \"b\"}'" in _msg, _msg)
+
+raise SystemExit(report(min_checks=114))

@@ -1289,3 +1289,17 @@ parses, and anything a mend gets structurally wrong still has to pass
 `parse_agent_output`'s shape validation, so it takes the model repair exactly
 as before. `test_model_contract` replays both outputs.
 
+**Arithmetic, and one fresh answer.** A later live Pi 5 run lost its first
+plan — and the whole run, at the Design stage — to "Expecting value ... column
+42" in the planner's answer and again in its repair: a value written as
+arithmetic (`"value_mm": 85 + 2*2.5`) is the likely shape, since the planner is
+told to derive every figure from the ones beside it, and the repair is told to
+keep every value as it was. `_mend_json` now evaluates a numbers-and-operators
+expression in a value position (`_arithmetic_value`, an `ast` walk over + - * /
+and parentheses only); one with a NAME in it is left for the model. And when
+the answer AND its repair are both unreadable, `get_agent_decision` asks for
+ONE fresh answer to the same prompt before raising; the error that remains
+quotes the line each attempt choked on (`_near`), so the next one can be
+diagnosed from the summary. `test_contracts` counts three call sites routed
+through `model_for` now: first call, repair, fresh answer.
+
