@@ -4662,6 +4662,12 @@ check("  ...and openings written that way are compared",
           "X = +44 mm, Y = 10 mm, Z = 19.1 mm, operation cut, through yes.",
           "10. [face_pocket] USB-C: face +X, width 12.5 mm, height 7 mm, center "
           "X = +44 mm, Y = 20 mm, Z = 19.1 mm, operation cut, through yes."]})) == 1)
+check("a centre tuple that names its axes inside the brackets is read",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "7. [face_pocket] USB-A #1: face +Y, width 15 mm, height 8 mm, "
+          "through=yes, centre at (x=-30, y=+30.5, z=10).",
+          "8. [face_pocket] USB-A #2: face +Y, width 15 mm, height 8 mm, "
+          "through=yes, centre at (x=-18, y=+30.5, z=10)."]})) == 1)
 check("a hole step is not read as an opening on a face",
       design_checks._overlapping_opening_findings({"steps": [
           "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
@@ -4690,4 +4696,4 @@ check("blind pockets are not openings through the wall",
           "-Y face, centre at (25, 0, 6)"]}) == [])
 
 
-raise SystemExit(report(min_checks=865))
+raise SystemExit(report(min_checks=866))

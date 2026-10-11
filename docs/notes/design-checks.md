@@ -2188,3 +2188,6 @@ Centres come two ways too. 20261011_095845 wrote every opening "center X =
 +44 mm, Y = 19.15 mm, Z = 15.1 mm + (8/2) = 19.1 mm", and every check reading a
 centre skipped it. `_centre_parts` reads a tuple or named X, Y, Z, taking the
 last "= value" of each, since the planner shows its sum.
+A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
+z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
+names are dropped.
