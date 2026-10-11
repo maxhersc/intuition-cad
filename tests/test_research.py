@@ -2551,6 +2551,22 @@ check("the harness searches for the device's connector layout beside its size",
       any("ports connectors layout" in q and "Raspberry Pi 5" in q for q in _dq), _dq)
 check("  ...and asks the researcher which EDGE each connector is on",
       _dp and "WHICH EDGE each connector" in _dp[0])
+section("a device the knowledge already holds gets no layout search")
+# Where design_knowledge carries board footprints (`board_named`), a case for
+# one of those boards needs no search for where its connectors are.
+from agents import design_knowledge as _dk_dev  # noqa: E402
+_had = getattr(_dk_dev, "board_named", None)
+_dk_dev.board_named = lambda text: object() if "raspberry pi" in str(text).lower() else None
+try:
+    check("a known board is not searched for its layout",
+          research.targets("make a case for a raspberry pi 5 with all the plugs").device == "")
+    check("  ...an unknown device still is",
+          bool(research.targets("make a case for a Jetson Nano with all the plugs").device))
+finally:
+    if _had is None:
+        del _dk_dev.board_named
+    else:
+        _dk_dev.board_named = _had
 
 
-raise SystemExit(report(min_checks=260))
+raise SystemExit(report(min_checks=269))
