@@ -34,6 +34,8 @@ Sections in this file:
 
 - An opening named for one wall and centred on another
 
+- One part judged against the size of the whole
+
 
 ## Design quality (the thing this system is actually for)
 
@@ -2618,3 +2620,25 @@ back (+Y), left (-X), right (+X). Swept over the logs, it fires 41 times in
 four runs, all real. Writing it surfaced a bug in `_enclosure_box`, fixed in
 the same series: "closure=screws." ending its sentence was read as
 "screws.", so the box was not read at all.
+
+
+## One part judged against the size of the whole
+
+20261011_070636 built a Pi 5 case to plan: a 90 x 61 x 22 `[enclosure]`, the
+base 20 tall with the 2 mm lid standing on it. The inspector failed it,
+saying "the base is 20.0 mm high instead of the required 22.0 mm, causing it
+to lie on its side". The objection cites numbers, so `_rebuild_warranted`
+bought a critique, the critic passed it on, and the builder rewound to before
+the box and rebuilt it taller. The part had been right, and the "fix" would
+have made it 24 mm. The inspector is shown every body's size and the planned
+envelope, and compared one with the other; nothing told it what the WHOLE
+measured.
+
+`_assembled_size_block` gives the inspector and the critic, ahead of the
+state, the bounding box of all the bodies together, set against
+`envelope_mm` (footprint either way round, height on Z), with a plain
+"it MATCHES" or "it does not match", each body's own size, and the rule that a
+part of an assembly is smaller than the whole by design. It is measured from
+the state the inspector already reads, so it adds no call, and it says
+nothing for a one-body part. `test_actions` drives both real prompts, and
+dropping it from either fails.

@@ -9990,6 +9990,57 @@ for _agent in ("analysisAgent", "critiqueAgent"):
           "the call site, not just the function")
 
 
+# 20261011_070636: a 90 x 61 x 22 box built to plan, the base 20 tall under a
+# 2 mm lid. The inspector failed it for "20.0 mm instead of the required 22.0",
+# and the rebuild made the box 24. Nothing told it what the WHOLE measured.
+_two = {"bodies": [
+    {"name": "Base", "bounding_box_mm": {"min": [-45, -30.5, 0], "max": [45, 30.5, 20]}},
+    {"name": "Lid", "bounding_box_mm": {"min": [-45, -30.5, 20], "max": [45, 30.5, 22]}}]}
+_ctx_as = _pl.PipelineContext(brief="a pi case")
+_ctx_as.state = _two
+_ctx_as.plan = {"design_intent": {"envelope_mm": {"width": 90, "depth": 61, "height": 22}}}
+_asb = _pl._assembled_size_block(_ctx_as)
+check("the whole part's size is measured and set against the envelope",
+      "span 90 x 61 x 22 mm" in _asb and "it MATCHES" in _asb
+      and "Base 90 x 61 x 20" in _asb and "Lid 90 x 61 x 2" in _asb, _asb)
+_ctx_as.plan = {"design_intent": {"envelope_mm": {"width": 90, "depth": 61, "height": 24}}}
+check("  ...and says so when it does not match",
+      "does not match" in _pl._assembled_size_block(_ctx_as))
+_ctx_as.state = {"bodies": _two["bodies"][:1]}
+check("  ...and is not said of a one-body part",
+      _pl._assembled_size_block(_ctx_as) == "")
+
+def _review_prompts_with(state, plan):
+    seen = {}
+    saved = (_pl.run_stage_with_pause, _pl.review_image)
+
+    def fake(agent, build, **kw):
+        seen[agent] = build([])
+        return {"pass": True, "issues": [], "fixes": []}
+    _pl.run_stage_with_pause, _pl.review_image = fake, (lambda *a, **k: None)
+    try:
+        ctx = _pl.PipelineContext(brief="a pi case")
+        ctx.state, ctx.state_text = state, "STATE"
+        ctx.refresh_state = lambda: None
+        ctx.plan = plan
+        _pl.stage_analysis(ctx, "geometry", lambda *a, **k: None)
+        try:
+            _pl.stage_critique(ctx, "geometry", ["x"], lambda *a, **k: None)
+        except Exception:
+            pass
+    finally:
+        _pl.run_stage_with_pause, _pl.review_image = saved
+    return seen
+
+
+_rp2 = _review_prompts_with(_two, {"steps": [], "parameters": [], "design_intent": {
+    "envelope_mm": {"width": 90, "depth": 61, "height": 22}}})
+for _agent in ("analysisAgent", "critiqueAgent"):
+    check(f"{_agent} is handed the assembled size, ahead of the state",
+          "ASSEMBLED SIZE" in _rp2.get(_agent, "")
+          and _rp2[_agent].index("ASSEMBLED SIZE") < _rp2[_agent].index("CURRENT FUSION"))
+
+
 section("a lid and a pin are not the box with no base — 20261002_071405")
 # Its inspector failed a hinged box on D6, "no flat base (base 0 mm2)", about
 # a state where the box measured 4578.56 mm2 and only the lid and the pin
