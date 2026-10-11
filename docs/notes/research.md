@@ -46,6 +46,7 @@ the corrected source is written back with a note.
 Six things are load-bearing:
 
 - **The trigger is deterministic and costs nothing.** `should_research` reads
+- A board the knowledge already holds is not researched
   the brief for a link, a proper noun, or **an object the knowledge has no
   entry for**, with no LLM call, because asking a model "is there anything to
   research here?" spends 60-1000 s to answer "no" on most runs.
@@ -589,3 +590,13 @@ purpose, since it is as often about the user's own desk. "Which side should
 the hinge be on?" is still the user's question, because "should the" is an
 ask-the-user marker.
 
+## A board the knowledge already holds is not researched
+
+A named product is a research subject, and "Raspberry Pi 5" is always one.
+20261011_161108 spent over half an hour in research on the board's size and
+connector layout, on pages that answered 403 or quoted bare numbers. All of it
+is in `design_knowledge.BOARDS` (footprint, holes, connector edges), and the
+board's height follows from the connector table. `targets` now drops a subject
+`design_knowledge.board_named` recognises. A link the user gives is still
+read, and a product the table does not know is still researched. Tests that
+used the Pi 5 as their stand-in for any named product now use a Jetson Nano.

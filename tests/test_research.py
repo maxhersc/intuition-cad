@@ -89,8 +89,8 @@ section("...and fires on a brief that names something real")
 SPECIFIC = {
     "copy this vase https://example.com/vases/berakna-22":
         ("https://example.com/vases/berakna-22", None),
-    "Design a bracket for a Raspberry Pi 5":
-        (None, "Raspberry Pi 5"),
+    "Design a bracket for a Jetson Nano":
+        (None, "Jetson Nano"),
     "a mount for a GoPro Hero 12":
         (None, "GoPro Hero 12"),
     "make a lid that fits a Mason Ball jar":
@@ -1017,7 +1017,7 @@ check("  ...and it is still described as theirs",
 # planner and the gate were moved onto the vision model to look at it.
 _saved_search_p = research.search
 research.search = lambda q: [("Board page", "https://example.com/board")]
-found = pipeline.PipelineContext(brief="make a case for a Raspberry Pi 5")
+found = pipeline.PipelineContext(brief="make a case for a Jetson Nano")
 seen_image.clear()
 pipeline.stage_research(found)
 research.search = _saved_search_p
@@ -2045,7 +2045,7 @@ _saved_search2, research.search = research.search, lambda q: list(_MIXED)
 _saved_fetch3, research.fetch = research.fetch, _record_fetch
 try:
     pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Raspberry Pi 5"))
+        brief="make a case for a Jetson Nano"))
     check("the harness reads the pages that SPECIFY, never the shop beside them",
           sorted(_read) == ["https://example.com/d.pdf", "https://example.com/spec",
                             "https://example.org/blog"],
@@ -2053,13 +2053,13 @@ try:
     _read.clear()
     research.search = lambda q: _MIXED[:1] + _MIXED[2:3]
     pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Raspberry Pi 5"))
+        brief="make a case for a Jetson Nano"))
     check("  ...unless a search found nothing else to read",
           sorted(_read) == ["https://www.aliexpress.com/a", "https://www.amazon.com/b"],
           _read)
     research.search = lambda q: list(_MIXED)
     pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Raspberry Pi 5"))
+        brief="make a case for a Jetson Nano"))
 finally:
     research.search, research.fetch = _saved_search2, _saved_fetch3
 check("pages that state different sizes are set side by side for the researcher",
@@ -2221,6 +2221,18 @@ for _q in ("What is the thickness (height) of the Raspberry Pi 5 board?",
 for _q in ("How long should the case be?", "What height do you want the stand?",
            "Would you like the lid hinged or screwed?"):
     check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
+section("a board the knowledge already holds is not researched")
+# 20261011_161108 spent over half an hour researching a Pi 5's size and
+# layout — the board table has both. A link the user gives is still read.
+check("a Raspberry Pi 5 named in a brief is not a research subject",
+      not research.targets("make a case for a raspberry pi 5").subjects)
+check("  ...nor a Pi Zero",
+      not research.targets("a case for a pi zero 2 w").subjects)
+check("  ...but a link beside it is still read",
+      research.targets("a case for a Raspberry Pi 5 https://example.com/x").urls
+      == ["https://example.com/x"])
+check("  ...and a product the table does not know is still researched",
+      bool(research.targets("a holder for an Anker PowerCore 10000").subjects))
 
 section("where things are on a named object is a world fact too")
 for _q in ("Please describe the layout of the Raspberry Pi 5 board: which edges "

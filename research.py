@@ -593,6 +593,15 @@ def targets(brief: str) -> Targets:
     return Targets(urls=unique[:4], subjects=subjects,
                    unfamiliar=_unfamiliar(without_urls), article=article,
                    device=_device(without_urls, subjects, article))
+    # A BOARD THE KNOWLEDGE ALREADY HAS IS NOT A SUBJECT. `design_knowledge.
+    # BOARDS` holds its footprint, holes and connector edges, and the
+    # connector table its height; a live Pi 5 run (20261011_161108) spent
+    # over half an hour in research on exactly those, on pages that answered
+    # 403 or quoted bare numbers. A link the user gave is still read.
+    subjects = [s for s in _subjects(without_urls)
+                if design_knowledge.board_named(s) is None]
+    return Targets(urls=unique[:4], subjects=subjects,
+                   unfamiliar=_unfamiliar(without_urls))
 
 
 def should_research(brief: str) -> Targets | None:
