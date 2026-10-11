@@ -4814,6 +4814,12 @@ _unknown = {"parameters": [], "steps": [
     "centre at (12, 0, 5)."]}
 check("a width the plan never defines is not guessed",
       design_checks._overlapping_opening_findings(_unknown) == [])
+check("a face written as a quoted slot value is read",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "1. [face_pocket] Cut A: face='-Y', width=12, height=7, centre at "
+          "(-10, -30.5, 7), through=yes.",
+          "2. [face_pocket] Cut B: face='-Y', width=12, height=7, centre at "
+          "(0, -30.5, 7), through=yes."]})) == 1)
 check("a hole step is not read as an opening on a face",
       design_checks._overlapping_opening_findings({"steps": [
           "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
@@ -5047,6 +5053,52 @@ try:
           _ctxr.requirements.get("article"))
 finally:
     _plr.get_agent_decision = _saved_decide
+section("a wall opening is kept clear of the screw bosses behind it")
+# 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
+# wide centred at x 35 on the -Y wall. The boss in that corner stands behind
+# the wall from x 37.76, and the cut opened nothing four times running.
+_bc = design_checks._boss_clearance_findings
+
+
+def _boxed(*openings, closure="screws", centre=""):
+    return {"parameters": [{"name": "external_length", "value_mm": 90},
+                           {"name": "rj_x", "value_mm": 35}],
+            "steps": [f"1. [enclosure] Build base and lid: length="
+                      f"external_length, width=61, height=20, wall=2, lid=2, "
+                      f"closure='{closure}'{centre}."]
+            + [f"{i}. {o}" for i, o in enumerate(openings, 2)]}
+
+
+_rj = ("[face_pocket] Cut RJ45 opening on Base: face='-Y', width=16.5, "
+       "height=14, centre at (rj_x, -30.5), through=yes.")
+_f = _bc(_boxed(_rj))
+check("an opening running into a corner boss is blocked",
+      len(_f) == 1 and _f[0].blocking and "26.75 to 43.25" in _f[0].text, _f)
+check("  ...naming where the bosses stand and the span the wall can take",
+      bool(_f) and "37.76 to 44.36" in _f[0].text
+      and "between x -37.26 and 37.26" in _f[0].text, _f)
+check("  ...and where to centre it instead",
+      bool(_f) and "centre it between -29.01 and 29.01" in _f[0].text, _f)
+check("an opening clear of the bosses is silent",
+      _bc(_boxed(_rj.replace("rj_x", "20"))) == [])
+check("a box held by a lip has no bosses to hit",
+      _bc(_boxed(_rj, closure="lip")) == [])
+check("a box in the corner frame is read in its own frame",
+      len(_bc(_boxed(_rj.replace("rj_x", "10").replace("-30.5", "0"),
+                     centre=", center_x_mm=45, center_y_mm=30.5"))) == 1
+      and _bc(_boxed(_rj.replace("rj_x", "45").replace("-30.5", "0"),
+                     centre=", center_x_mm=45, center_y_mm=30.5")) == [])
+check("a side wall is read along Y",
+      len(_bc(_boxed("[face_pocket] HDMI opening: face='+X', width=17, "
+                     "height=8, centre at (45, 18), through=yes."))) == 1)
+check("an opening off the face altogether is the frame check's business",
+      _bc(_boxed(_rj.replace("rj_x", "70"))) == [])
+_wide = _bc(_boxed("[face_pocket] Vent: face='-Y', width=80, height=4, "
+                   "centre at (0, -30.5), through=yes."))
+check("an opening wider than the wall can take is told to narrow",
+      len(_wide) == 1 and "narrow it to 74.52 or less" in _wide[0].text, _wide)
+check("check_plan carries it",
+      any("screw bosses" in f.text for f in design_checks.check_plan(_boxed(_rj))))
 
 
 raise SystemExit(report(min_checks=908))

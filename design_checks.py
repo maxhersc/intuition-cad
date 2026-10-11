@@ -1632,6 +1632,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
             blocking=True))
     findings += _overlapping_opening_findings(plan or {})
     findings += _connector_findings(plan or {}, requirements, brief)
+    findings += _boss_clearance_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -5782,6 +5783,109 @@ def raise_device_height(requirements: dict | None,
 
 def _fmt_size(size: tuple[float, float], round_: bool) -> str:
     return f"Ø{size[0]:g}" if round_ else f"{size[0]:g} x {size[1]:g}"
+
+
+#: Space left between an opening and the boss behind its wall.
+BOSS_CLEARANCE_MM = 0.5
+_ENCLOSURE_SLOT = r"\b{name}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.+\-*/()]+)"
+
+
+def _enclosure_box(step: str, params: dict) -> dict | None:
+    """The numbers an `[enclosure]` step builds, through `enclosure_layout`."""
+    import fusion_actions
+    act = fusion_actions.get("enclosure")
+    slots = {sl.name: sl.default for sl in act.slots if not sl.required}
+    for sl in act.slots:
+        key = sl.name[:-3] if sl.name.endswith("_mm") else sl.name
+        hit = re.search(_ENCLOSURE_SLOT.format(name=re.escape(key)), step, re.I)
+        if not hit:
+            continue
+        if sl.kind == "enum":
+            slots[sl.name] = hit.group(1).strip("'\"`")
+        elif sl.kind in ("mm", "coord"):
+            val = _plan_value(hit.group(1), params)
+            if val is not None:
+                slots[sl.name] = val
+    if not all(k in slots for k in ("length_mm", "width_mm", "height_mm",
+                                    "closure")):
+        return None
+    if str(slots["closure"]).lower() not in ("plain", "lip", "screws"):
+        return None
+    slots["closure"] = str(slots["closure"]).lower()
+    if slots.get("screw") not in fusion_actions.ENCLOSURE_SCREWS:
+        slots["screw"] = "M3"
+    try:
+        return dict(fusion_actions.enclosure_layout(slots), slots=slots)
+    except (fusion_actions.ActionError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _boss_clearance_findings(plan: dict) -> list[Finding]:
+    """A wall opening cut where `[enclosure]` stands a screw boss behind it.
+
+    20261011_041913 planned an RJ45 opening 16.5 wide centred 35 along the -Y
+    wall of a 90 mm box closed with screws. The opening ran to 43.25. The
+    M3 boss in that corner stands behind the wall from 37.8, so every cut
+    went 2 mm through the wall and into the boss: "opened no passage", four
+    times over, each one rolling its batch back. The action's own note says
+    to keep mounted parts clear of the corners. Nothing checked it, and the
+    numbers to check it with are `enclosure_layout`'s own.
+
+    Blocking, with the span the face can take and where to move the opening.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    box = next((b for b in (_enclosure_box(st, params) for st in steps
+                            if "[enclosure]" in st) if b), None)
+    if not box or box.get("closure") != "screws":
+        return []
+    sl = box["slots"]
+    findings: list[Finding] = []
+    for n, st in enumerate(steps, 1):
+        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
+            continue
+        face, centre = _OPENING_FACE.search(st), _CENTRE_TUPLE.search(st)
+        if not (face and centre):
+            continue
+        key = next(g for g in face.groups() if g).lower()
+        along = 1 if key in ("+x", "-x", "left", "right") else 0
+        coords = _top_level_split(centre.group(1))
+        width = _plan_value(_size_expr(st, "width") or "", params)
+        if len(coords) < 2 or not width:
+            continue
+        c = _plan_value(coords[along], params)
+        if c is None:
+            continue
+        mid = sl["center_y_mm"] if along else sl["center_x_mm"]
+        half = (sl["width_mm"] if along else sl["length_mm"]) / 2.0
+        reach = half - box["inset"] - box["boss_dia"] / 2.0 - BOSS_CLEARANCE_MM
+        lo, hi = c - width / 2.0, c + width / 2.0
+        if lo >= mid - reach and hi <= mid + reach:
+            continue
+        if lo < mid - half or hi > mid + half:
+            continue      # off the face altogether: a frame mistake, not a boss
+        axis = "y" if along else "x"
+        edge = round(half - box["inset"] + box["boss_dia"] / 2.0, 2)
+        inner = round(half - box["inset"] - box["boss_dia"] / 2.0, 2)
+        if width > 2 * reach:
+            fix = f"narrow it to {2 * reach:g} or less"
+        else:
+            room = reach - width / 2.0
+            fix = f"centre it between {mid - room:g} and {mid + room:g}"
+        findings.append(Finding(
+            "D9",
+            f"Step {n} cuts a {width:g} wide opening through the {key} wall "
+            f"at {axis} {lo:g} to {hi:g}, and the box's {sl['screw']} screw "
+            f"bosses (Ø{box['boss_dia']:g}, one in each inside corner) "
+            f"stand behind that wall at {axis} {mid - edge:g} to "
+            f"{mid - inner:g} and {mid + inner:g} to {mid + edge:g}: the cut "
+            f"runs into a boss, carving away what a lid screw bites, and "
+            f"where it meets the boss square on it opens no passage at all. "
+            f"An opening on this wall fits between {axis} "
+            f"{mid - reach:g} and {mid + reach:g}; {fix}.",
+            blocking=True))
+    return findings
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:

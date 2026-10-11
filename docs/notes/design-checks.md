@@ -29,6 +29,7 @@ Sections in this file:
 - Two openings that overlap are one opening
 - A lid the user asked to be screwed down, built held by something else
 - Connectors are standards, and the agents guessed them
+- A wall opening cut into the screw boss behind it
 
 
 ## Design quality (the thing this system is actually for)
@@ -2502,3 +2503,30 @@ run built the plan the gate had rejected. `raise_device_height` runs in
 `Spec corrected:` note and an assumption saying why. The floor is certain,
 because the jack stands on the board. Like `widen_frame`, it never overrules a
 size the user gave.
+
+
+## A wall opening cut into the screw boss behind it
+
+20261011_041913 planned a 90 x 61 `[enclosure]` closed with M3 screws, and an
+RJ45 opening 16.5 wide centred at x 35 on its -Y wall, so the opening ran to
+x 43.25. `enclosure_layout` stands an M3 boss (Ø6.6) on the diagonal of each
+inside corner, behind that wall from x 37.76 to 44.36. Every cut went 2 mm
+through the wall and into the boss. The kernel's guard said "opened no
+passage", the batch rolled back, and the builder spent four turns re-sending
+it at different depths. The action's planner note already said "keep mounted
+parts clear of the corners". Nothing checked it, though the numbers are
+`enclosure_layout`'s own.
+
+`_boss_clearance_findings` reads the `[enclosure]` step's slots through the
+plan's parameters (`_enclosure_box`, which calls `enclosure_layout` itself,
+so the check and the build cannot disagree about where a boss is). For each
+through-opening on a side wall, it blocks a span that reaches past
+`half - inset - boss/2 - BOSS_CLEARANCE_MM` from the box's centre, and gives
+the span the wall can take and where to centre the opening, or how narrow it
+has to be. Only `screws` closures have bosses. An opening off the face
+altogether is a frame mistake, which `_frame_findings` reports, and this
+check stays out of it.
+
+Swept over the logged `[enclosure]` plans it fires nine times in five plans,
+all real: the two plans of that run, two Pi cases of 20261011_024959 and one
+of 20261010_162526. Making the reach ignore the bosses fails the tests.
