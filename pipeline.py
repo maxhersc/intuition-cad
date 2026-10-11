@@ -724,7 +724,12 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
             # Same diagnosis as the text path: an empty reply here is usually a
             # reasoning model, not an outage, and the fallback below would
             # otherwise hide that behind "vision model unavailable" forever.
-            return llm.message_text(response, llm.VISION_MODEL)
+            # And the same second sample: one empty reply is not the model.
+            try:
+                return llm.message_text(response, llm.VISION_MODEL)
+            except llm.EmptyReply:
+                response = llm.call_interruptibly(_do_call)
+                return llm.message_text(response, llm.VISION_MODEL)
         except PipelineCancelled:
             raise  # a stop request is not a vision failure — don't degrade, propagate
         except Exception:  # noqa: BLE001 — degrade to text-only, don't abort
