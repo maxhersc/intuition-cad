@@ -2249,3 +2249,18 @@ opening by `along_mm` (along its wall from the case's centre line) and `z_mm`
 (above the floor). `CONNECTOR_OPENINGS` tells the planner the `face_pocket`
 centre is three world coordinates, with the wall's own coordinate where the
 wall is and the height at floor + standoff + board + half the connector.
+
+Plans that copy `face_pocket`'s own slots write "length=12.5mm, width=7.0mm":
+there `length` runs ALONG the face and `width` UP it, the action's own
+`_axes`. Read as "width along, height up", 20261011_055920's USB-C and
+micro-HDMI openings, which met with no wall between them, came out "7 wide,
+no height" and were skipped. `_opening_sizes` reads either wording, and
+`_plan_value` drops a trailing "mm".
+
+Centres come two ways too. 20261011_095845 wrote every opening "center X =
++44 mm, Y = 19.15 mm, Z = 15.1 mm + (8/2) = 19.1 mm", and every check reading a
+centre skipped it. `_centre_parts` reads a tuple or named X, Y, Z, taking the
+last "= value" of each, since the planner shows its sum.
+A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
+z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
+names are dropped.
