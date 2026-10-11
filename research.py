@@ -589,7 +589,7 @@ _WORLD_FACT_MARKERS = (
 )
 
 
-def pause_is_researchable(question: str) -> bool:
+def pause_is_researchable(question: str, subject: str | None = None) -> bool:
     """True when a `pause` question is a fact research could answer instead.
 
     Deterministic and cheap on purpose, the same bargain `_unfamiliar` above
@@ -612,6 +612,16 @@ def pause_is_researchable(question: str) -> bool:
         return False
     if any(marker in text for marker in _ASK_THE_USER_MARKERS):
         return False
+    # A QUESTION ABOUT THE OBJECT THIS RUN RESEARCHED IS A FACT ABOUT IT. The
+    # markers below kept losing to new wordings — "describe the layout of",
+    # then "the location of each connector ... on the Raspberry Pi 5 board" —
+    # each sent to a user who knows the board no better than the model. When
+    # the question names the real object research was run on (`subject`) and
+    # asks for no preference, it is asking what that object IS.
+    # A choice between options ("the Pi 5 or the Pi 4?") stays the user's.
+    named = (subject or "").strip().lower()
+    if len(named) >= 4 and named in text and " or " not in text:
+        return True
     return any(marker in text for marker in _WORLD_FACT_MARKERS)
 
 

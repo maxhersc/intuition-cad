@@ -2110,5 +2110,25 @@ for _q in ("Should the GPIO header be reachable with the lid on?",
            "Which side should the hinge be on?"):
     check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
 
-raise SystemExit(report(min_checks=252))
+section("a question naming the object this run researched is about that object")
+for _q in ("Please describe where each connector sits on the Raspberry Pi 5 "
+           "board.",
+           "How far apart are the Raspberry Pi 5's mounting holes?"):
+    check(f"  researchable with the subject: {_q!r}",
+          research.pause_is_researchable(_q, "Raspberry Pi 5")
+          and not research.pause_is_researchable(_q))
+for _q in ("Would you like the Raspberry Pi 5 case in black?",
+           "Should the Raspberry Pi 5's GPIO header be reachable?",
+           "Is the case for a Raspberry Pi 5 or a Raspberry Pi 4?"):
+    check(f"  still the user's, subject or not: {_q!r}",
+          not research.pause_is_researchable(_q, "Raspberry Pi 5"))
+import pipeline as _pl_subject  # noqa: E402
+_ctx_subject = _pl_subject.PipelineContext(brief="a pi case")
+_ctx_subject.research = research.Research(subject="Raspberry Pi 5")
+check("the pause redirect is handed the run's research subject",
+      _pl_subject._research_subject(_ctx_subject) == "Raspberry Pi 5"
+      and _pl_subject._research_subject(None) == "")
+
+
+raise SystemExit(report(min_checks=258))
 

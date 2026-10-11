@@ -384,7 +384,12 @@ connector, the two micro-HDMI ports, ...", which is the content of a published
 drawing, and no marker matched. "layout of", "which edge", "which side of
 the", "position of the", "positions of", "pinout", "connector layout", "port
 layout", "located on", "located at", "coordinates of" and "mounting holes
-on/of", "location(s) of" and "short or long edge" now do (the same run went on to ask for "the X and Y coordinates of the
+on/of", "location(s) of" and "short or long edge" now do. The list kept
+losing to the next wording, so a second rule sits beside it:
+`pause_is_researchable(question, subject)` also treats a question as a fact
+when it names the real object this run researched (`ctx.research.subject`,
+via `_research_subject`), unless it carries an ask-the-user marker or offers a
+choice (" or ") (the same run went on to ask for "the X and Y coordinates of the
 four mounting holes on the Raspberry Pi 5 board"). "Where is the" is left out on
 purpose, since it is as often about the user's own desk. "Which side should
 the hinge be on?" is still the user's question, because "should the" is an
