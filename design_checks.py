@@ -5095,6 +5095,9 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
             val = _plan_value(hit.group(1), params)
             if val is not None:
                 slots[sl.name] = val
+    if "closure" not in slots and re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?m\d", step, re.I):
+        # "screw M3" with no closure named is a screwed box (20261011_142659).
+        slots["closure"] = "screws"
     if not all(k in slots for k in ("length_mm", "width_mm", "height_mm",
                                     "closure")):
         return None

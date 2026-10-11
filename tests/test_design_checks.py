@@ -4726,6 +4726,10 @@ _dot = _boxed(_rj)
 _dot["steps"][0] = _dot["steps"][0].replace("closure='screws'.", "closure=screws.")
 check("a box step that ends its sentence on the closure is still read",
       len(_bc(_dot)) == 1, _dot["steps"][0])
+_named_screw = _boxed(_rj)
+_named_screw["steps"][0] = _named_screw["steps"][0].replace("closure='screws'", "screw M3")
+check("a box that names its screw size and no closure is a screwed box",
+      len(_bc(_named_screw)) == 1, _named_screw["steps"][0])
 check("an opening clear of the bosses is silent",
       _bc(_boxed(_rj.replace("rj_x", "20"))) == [])
 check("a box held by a lip has no bosses to hit",
@@ -4776,4 +4780,4 @@ check("check_plan carries it",
           for f in design_checks.check_plan(_posts(-40, -25.5))))
 
 
-raise SystemExit(report(min_checks=878))
+raise SystemExit(report(min_checks=879))
