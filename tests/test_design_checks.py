@@ -4632,6 +4632,42 @@ _unknown = {"parameters": [], "steps": [
     "centre at (12, 0, 5)."]}
 check("a width the plan never defines is not guessed",
       design_checks._overlapping_opening_findings(_unknown) == [])
+check("a face written as a quoted slot value is read",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "1. [face_pocket] Cut A: face='-Y', width=12, height=7, centre at "
+          "(-10, -30.5, 7), through=yes.",
+          "2. [face_pocket] Cut B: face='-Y', width=12, height=7, centre at "
+          "(0, -30.5, 7), through=yes."]})) == 1)
+# 20261011_055920 wrote face_pocket's own slots: `length` along the face,
+# `width` up it. USB-C at x -16.25..-3.75 and micro-HDMI at -3.75..6.25 met
+# with no wall between them, and both read as "7 wide, no height" — skipped.
+check("openings written in face_pocket's own slots (length along, width up)",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "11. [face_pocket] USB-C opening on the -Y face: length=12.5mm, "
+          "width=7.0mm, depth=2, center at (-10.0, -32.0, 14.0) -> cut through "
+          "'Base'.",
+          "12. [face_pocket] Micro-HDMI 1 opening on the -Y face: length=10.0mm, "
+          "width=7.0mm, depth=2, center at (1.25, -32.0, 14.0) -> cut through "
+          "'Base'."]})) == 1)
+# 20261011_095845 wrote every centre "center X = +44 mm, Y = 19.15 mm, Z =
+# 15.1 mm + (8/2) = 19.1 mm" — and every check reading a centre skipped it.
+check("a centre written as named coordinates, with its sum shown, is read",
+      design_checks._centre_parts(
+          "center X = +44 mm, Y = +34.9 mm, Z = 22.6 mm + (7/2) = 26.1 mm, "
+          "operation cut") == ["+44 mm", "+34.9 mm", "26.1 mm"]
+      and design_checks._plan_value("+34.9 mm", {}) == 34.9)
+check("  ...and openings written that way are compared",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "9. [face_pocket] HDMI: face +X, width 17 mm, height 8 mm, center "
+          "X = +44 mm, Y = 10 mm, Z = 19.1 mm, operation cut, through yes.",
+          "10. [face_pocket] USB-C: face +X, width 12.5 mm, height 7 mm, center "
+          "X = +44 mm, Y = 20 mm, Z = 19.1 mm, operation cut, through yes."]})) == 1)
+check("a centre tuple that names its axes inside the brackets is read",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "7. [face_pocket] USB-A #1: face +Y, width 15 mm, height 8 mm, "
+          "through=yes, centre at (x=-30, y=+30.5, z=10).",
+          "8. [face_pocket] USB-A #2: face +Y, width 15 mm, height 8 mm, "
+          "through=yes, centre at (x=-18, y=+30.5, z=10)."]})) == 1)
 check("a hole step is not read as an opening on a face",
       design_checks._overlapping_opening_findings({"steps": [
           "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
