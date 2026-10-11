@@ -361,6 +361,40 @@ check("left alone: a fillet before the box exists",
 check("left alone: no [enclosure] at all",
       not any("already rounds" in n for n in plan_repair.repair(
           {"steps": [_box_plan["steps"][3]]})[1]))
+section("a minus sign typed as another character is written '-'")
+# 20261011_051812: "Cut the first USB-A opening on the \u2011Y face ... centre
+# at (\u201120,0)". To every regex in design_checks that names no face and no
+# centre, so each check reading the step was silently skipped.
+_dash = {"parameters": [{"name": "x0", "value_mm": -20,
+                         "description": "\u2212X end of the slot"}],
+         "design_intent": {"function": {"closed_by": {"\u2011Y": "the wall"}}},
+         "steps": ["1. [face_pocket] Cut the USB\u2011A opening on the \u2011Y "
+                   "face: width 15, centre at (\u201120, 0), through=yes \u2014 "
+                   "for the plug, 3\u20135 mm deep at \u20132 mm"]}
+_fixed, _notes = plan_repair.repair(_dash)
+check("U+2011 and U+2212 in steps, parameters and intent become '-'",
+      "-Y face" in _fixed["steps"][0] and "(-20, 0)" in _fixed["steps"][0]
+      and "USB-A" in _fixed["steps"][0]
+      and _fixed["parameters"][0]["description"].startswith("-X")
+      and "-Y" in _fixed["design_intent"]["function"]["closed_by"], _fixed)
+check("an en dash against a number is a minus; the em dash is prose and stays",
+      "at -2 mm" in _fixed["steps"][0] and "\u2014" in _fixed["steps"][0]
+      and "3-5 mm" in _fixed["steps"][0], _fixed["steps"][0])
+check("  ...with a note counting them",
+      any("minus sign" in n for n in _notes), _notes)
+check("  ...and the plan it was given is untouched",
+      "\u2011Y" in _dash["steps"][0])
+check("a plan with nothing to rewrite gets no note",
+      not any("minus sign" in n for n in plan_repair.repair(
+          {"steps": ["1. [extrude_rectangle] a plate \u2014 4 mm thick"]})[1]))
+
+import re as _re_minus  # noqa: E402
+import agents as _agents_minus  # noqa: E402
+# The planner copied it from its own worked example ("body_height \u2212 one
+# wall"); a prompt that types a minus another way teaches every plan to.
+for _name, _mod in _agents_minus.AGENTS.items():
+    check(f"{_name}'s prompt types every minus as '-'",
+          not _re_minus.search("[\u2010\u2011\u2012\u2212]", _mod.INSTRUCTIONS))
 
 
 raise SystemExit(report(min_checks=55))

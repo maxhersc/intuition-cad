@@ -68,7 +68,7 @@ EXAMPLE_PLAN = {
         {"name": "body_dia", "value_mm": 85, "description": "Outer diameter at the rim"},
         {"name": "body_height", "value_mm": 95, "description": "Overall height"},
         {"name": "wall", "value_mm": 3.5, "description": "Wall thickness — body_dia/25 = 3.4, rounded"},
-        {"name": "cavity_depth", "value_mm": 91.5, "description": "body_height − one wall of floor; Ø78 at the rim tapering to Ø65 = 368 ml brim-full"},
+        {"name": "cavity_depth", "value_mm": 91.5, "description": "body_height - one wall of floor; Ø78 at the rim tapering to Ø65 = 368 ml brim-full"},
         {"name": "handle_span", "value_mm": 66, "description": "Clear opening, VERTICAL — two fingers need 45, and the span follows the depth: a half-circle arc puts the ends 2 x (depth + half-section) apart, which is what stops the swept end's leaning cut face eating the overlap"},
         {"name": "handle_depth", "value_mm": 35, "description": "Clear opening, HORIZONTAL — fingers need 25"},
         {"name": "handle_section", "value_mm": 11, "description": "Handle rod diameter — wall x 3"},

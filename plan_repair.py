@@ -95,6 +95,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
         return plan, []
     fixed = copy.deepcopy(plan)
     notes: list[str] = []
+    note = _ascii_minus(fixed)
+    if note:
+        notes.append(note)
 
     current = list(fixed["steps"])         # the texts, in their current order
     order = list(range(len(current)))      # where each one started
@@ -444,3 +447,52 @@ def _rounded_by_enclosure(plan: dict) -> str:
             f"[enclosure] (step {box + 1}) already rounds the box's four "
             f"vertical outside corners at corner_r_mm, so there is no edge left "
             f"there to fillet{set_radius}")
+# ─── Characters every reader has to agree on ─────────────────────────────────
+
+#: Dashes that are a minus sign or a hyphen in everything but their code
+#: point. The em dash is prose punctuation and stays; the en dash is a minus
+#: only where it stands against a number or an axis letter.
+_MINUS_LIKE = re.compile("[\u2010\u2011\u2012\u2212]")
+_EN_DASH_SIGN = re.compile("\u2013(?=[0-9XYZxyz.])")
+
+
+def _ascii_minus(plan: dict) -> str:
+    """Write every minus sign and hyphen the plan types as '-'.
+
+    23 of the 219 logged plans write a minus or a hyphen as U+2011 (the
+    non-breaking hyphen) or U+2212 (the minus sign): "Cut the opening on the
+    \u2011Y face ... centre at (\u201120, 0)" (20261011_051812). To every
+    regex in `design_checks` that step names no face and has no centre, so
+    each check reading it is silently skipped, and the builder copies a
+    "\u201120" that is not a number. Nothing about the plan's meaning changes;
+    every reader starts agreeing what it says. The planner's own worked
+    example taught it: `EXAMPLE_PLAN` wrote "body_height \u2212 one wall", and
+    so did two formulas in `FUNCTIONAL_FIT`; all three are '-' now.
+    """
+    count = 0
+
+    def fix(text: str) -> str:
+        nonlocal count
+        out, n1 = _MINUS_LIKE.subn("-", text)
+        out, n2 = _EN_DASH_SIGN.subn("-", out)
+        count += n1 + n2
+        return out
+
+    def walk(value):
+        if isinstance(value, str):
+            return fix(value)
+        if isinstance(value, dict):          # `closed_by` is keyed "-Y"
+            return {walk(k) if isinstance(k, str) else k: walk(v)
+                    for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    for key in ("steps", "parameters", "design_intent"):
+        if key in plan:
+            plan[key] = walk(plan[key])
+    if not count:
+        return ""
+    return (f"wrote {count} minus sign{'s' if count > 1 else ''} and "
+            f"hyphen{'s' if count > 1 else ''} typed as other characters as "
+            f"'-', so every check and the builder read the same text")
