@@ -4668,6 +4668,16 @@ check("a centre tuple that names its axes inside the brackets is read",
           "through=yes, centre at (x=-30, y=+30.5, z=10).",
           "8. [face_pocket] USB-A #2: face +Y, width 15 mm, height 8 mm, "
           "through=yes, centre at (x=-18, y=+30.5, z=10)."]})) == 1)
+# 20261011_142659: five openings in one step, `face_pocket` unbracketed,
+# later items "Z = same as above".
+_five = {"steps": ["4. Add the port cutouts on the base side faces (through holes):\n"
+                   "   a. RJ45 on +X face: face_pocket, face +X, centre at (X = 44, "
+                   "Y = 10, Z = 10), width 16.5, height 14, through=yes.\n"
+                   "   b. USB-A on +X face: face_pocket, face +X, centre at (X = 44, "
+                   "Y = -2, Z = same as above), width 15, height 8, through=yes."]}
+check("openings listed as lettered items of one step are each read",
+      len(design_checks._opening_items(_five["steps"])) == 2
+      and len(design_checks._overlapping_opening_findings(_five)) == 1)
 check("a hole step is not read as an opening on a face",
       design_checks._overlapping_opening_findings({"steps": [
           "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
@@ -4771,6 +4781,11 @@ check("a round audio opening is judged by its diameter",
                     "3"), None, _ports_brief)) == 1
       and _cf(_case("[hole] audio jack opening through the +Y wall, diameter "
                     "7"), None, _ports_brief) == [])
+check("each lettered opening of one step is held to its own connector",
+      len(_cf(_case("[face_pocket] Add the port cutouts (through):\n"
+                    "   a. USB-C on the -Y wall: face_pocket, width 12.5, height 7\n"
+                    "   b. Ethernet on the -Y wall: face_pocket, width 14, height 6"),
+              None, _ports_brief)) == 1)
 check("one opening for two connectors is not held to either's size",
       _cf(_case("[face_pocket] USB-A and Ethernet opening through the +X "
                 "wall: width 20, height 6"), None, _ports_brief) == [])

@@ -2318,3 +2318,9 @@ of a hole. A plan that does not is BLOCKING, and the finding gives the
 positions for the board centred in the box. It flags all six of those logged
 runs. A board the table does not know, or a single post, is not judged. If
 the match accepts any spacing, three tests fail.
+
+A step may also hold several openings as lettered items ("4. Add the port
+cutouts: a. RJ45 ... b. USB-A ..."), with `face_pocket` unbracketed and later
+items giving "Z = same as above" (20261011_142659). `_opening_items` splits
+such a step so each item is an opening, and the overlap check carries the
+height down an item that says "same".
