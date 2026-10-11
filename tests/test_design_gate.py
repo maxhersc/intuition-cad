@@ -867,8 +867,10 @@ HALF = json.loads(json.dumps(PLAN))
 HALF["design_intent"]["finishing"] = "none"
 HALF["steps"] = PLAN["steps"][:4]
 _BAD_PLAN = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
-_c, _calls = _gate([vary(BAD, 1), vary(BAD, 2), vary(HALF, 3), vary(PLAN, 4)],
-                   plan=_BAD_PLAN)
+#: One unfixed replan per review round, so the fold is what fixes it, however
+#: many rounds the gate has.
+_REVS = [vary(BAD, i) for i in range(1, pipeline.MAX_DESIGN_REVISIONS + 1)]
+_c, _calls = _gate(_REVS + [vary(HALF, 3), vary(PLAN, 4)], plan=_BAD_PLAN)
 check("a fold that clears some of what blocks gets another pass, and finishes",
       any(p.get("name") == "aux4" for p in _c.plan["parameters"])
       and _c.design_notes == [] and _calls.count("designPlannerAgent")
@@ -877,8 +879,7 @@ check("a fold that clears some of what blocks gets another pass, and finishes",
 check("  ...and its second pass is shown only what still blocked",
       "FAIL  D1" in PROMPTS["designPlannerAgent"][-1]
       and "FAIL  D4" not in PROMPTS["designPlannerAgent"][-1])
-_c, _calls = _gate([vary(BAD, 1), vary(BAD, 2), vary(HALF, 3), vary(BAD, 4)],
-                   plan=_BAD_PLAN)
+_c, _calls = _gate(_REVS + [vary(HALF, 3), vary(BAD, 4)], plan=_BAD_PLAN)
 check("a pass that goes backwards stops the fold on the best plan so far",
       any(p.get("name") == "aux3" for p in _c.plan["parameters"])
       and not any(p.get("name") == "aux4" for p in _c.plan["parameters"])
