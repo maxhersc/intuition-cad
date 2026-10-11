@@ -525,8 +525,14 @@ def _device(brief: str, subjects: list[str], article: str) -> str:
     """The named device a case or mount in *brief* is built round, or ""."""
     if not _DEVICE_PART.search(brief or ""):
         return ""
+    # A board the knowledge already holds (its footprint, holes and connector
+    # edges, where `design_knowledge.BOARDS` exists) needs no layout search:
+    # a Pi 5 run spent over half an hour on one (20261011_161108).
+    known = getattr(design_knowledge, "board_named", None)
     for candidate in [*subjects, article]:
         if candidate and _DEVICE_NAMED.search(candidate):
+            if known is not None and known(candidate) is not None:
+                return ""
             return candidate
     return ""
 
