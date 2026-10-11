@@ -49,7 +49,7 @@ from typing import NamedTuple
 
 import fusion_actions
 from agents.design_knowledge import (BOARD_THICKNESS_MM, CONNECTORS, FAMILIES,
-                                     Family)
+                                     Family, board_named)
 from agents.designPlannerAgent import EXAMPLE_PLAN, INTENT_PROSE_FIELDS
 
 
@@ -1500,6 +1500,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _overlapping_opening_findings(plan or {})
     findings += _connector_findings(plan or {}, requirements, brief)
     findings += _device_mount_findings(plan or {})
+    findings += _board_hole_findings(plan or {}, requirements, brief)
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -5367,6 +5368,105 @@ def _device_mount_findings(plan: dict | None) -> list[Finding]:
         f"pilot for the board's screw in each. Then every port opening is "
         f"centred at floor + standoff + board + half the connector's height, "
         f"never cut down into the floor.",
+        blocking=True)]
+
+
+_POST_WORDS = re.compile(r"stand[- ]?offs?|\bposts?\b|spacers?|pillars?|"
+                         r"\bmounting\b|\bboard\s+(?:screws?|holes?)", re.I)
+_TUPLE = re.compile(r"\(((?:[^()]|\([^()]*\))*)\)")
+_BOX_CENTRE = r"\bcent(?:er|re)_{axis}(?:_mm)?\s*[=:]?\s*([\w.+\-*/()]+)"
+#: How far a post may sit from the hole it is under.
+BOARD_HOLE_SLACK_MM = 1.5
+
+
+def _post_points(steps: list[str], params: dict) -> list[tuple[float, float]]:
+    """Where the plan stands the board's posts: every x, y it gives them."""
+    points: list[tuple[float, float]] = []
+    for st in steps:
+        if "[enclosure]" in st or not _POST_WORDS.search(st):
+            continue
+        for tup in _TUPLE.finditer(st):
+            parts = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", p)
+                     for p in _top_level_split(tup.group(1))]
+            if len(parts) not in (2, 3):
+                continue
+            options = []
+            for part in parts[:2]:
+                part = part.strip()
+                if part.startswith(("±", "+-", "+/-")):
+                    bare = re.sub(r"^(?:±|\+/?-)\s*", "", part)
+                    value = _plan_value(bare, params)
+                    options.append([value, -value] if value is not None else [None])
+                else:
+                    options.append([_plan_value(part, params)])
+            for x in options[0]:
+                for y in options[1]:
+                    if x is not None and y is not None:
+                        points.append((round(x, 2), round(y, 2)))
+    return sorted(set(points))
+
+
+def _board_hole_findings(plan: dict | None, requirements,
+                         brief) -> list[Finding]:
+    """A known board's standoffs, against the holes the board actually has.
+
+    Four live Pi 5 cases guessed where the board's standoffs go — research
+    could not read the mounting pattern — and one put them at the corners of
+    the box, inside the lid's screw bosses (20261011_123828). For a board in
+    `design_knowledge.BOARDS` the pattern is published, so the posts the plan
+    gives are compared with it: under some flip or quarter turn of the
+    board, and some shift (the board need not be centred), every post must
+    sit within `BOARD_HOLE_SLACK_MM` of a hole. Blocking, with the positions
+    for the board centred in the box.
+    """
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    holds = str(fn.get("holds") or "") if isinstance(fn, dict) else ""
+    req = requirements if isinstance(requirements, dict) else {}
+    board = board_named(holds, req.get("part"), json.dumps(req.get("article") or ""),
+                        brief)
+    if board is None:
+        return []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    posts = _post_points(steps, params)
+    if len(posts) < 2:
+        return []
+    half_l, half_w = board.size_mm[0] / 2.0, board.size_mm[1] / 2.0
+    holes = [(x - half_l, y - half_w) for x, y in board.holes_mm]
+    best = None
+    for swap in (False, True):
+        for sx in (1, -1):
+            for sy in (1, -1):
+                laid = [((y if swap else x) * sx, (x if swap else y) * sy)
+                        for x, y in holes]
+                for hx, hy in laid:
+                    tx, ty = posts[0][0] - hx, posts[0][1] - hy
+                    worst = max(min(math.hypot(px - (lx + tx), py - (ly + ty))
+                                    for lx, ly in laid) for px, py in posts)
+                    best = worst if best is None else min(best, worst)
+    if best is not None and best <= BOARD_HOLE_SLACK_MM:
+        return []
+    box = next((st for st in steps if "[enclosure]" in st), "")
+    cx, cy = (_plan_value(m.group(1), params) if (m := re.search(
+        _BOX_CENTRE.format(axis=a), box, re.I)) else 0.0 for a in "xy")
+    cx, cy = cx or 0.0, cy or 0.0
+    want = ", ".join(f"({x + cx:g}, {y + cy:g})" for x, y in holes)
+    xs = sorted({p[0] for p in posts})
+    ys = sorted({p[1] for p in posts})
+    spread = f"{xs[-1] - xs[0]:g} x {ys[-1] - ys[0]:g}"
+    pattern = (f"{max(h[0] for h in board.holes_mm) - min(h[0] for h in board.holes_mm):g}"
+               f" x {max(h[1] for h in board.holes_mm) - min(h[1] for h in board.holes_mm):g}")
+    return [Finding(
+        "D3",
+        f"The board's posts stand at {', '.join(f'({x:g}, {y:g})' for x, y in posts[:6])} "
+        f"— {spread} apart — and a {board.name} board's {board.screw} "
+        f"holes are {pattern} apart, at {', '.join(f'({x:g}, {y:g})' for x, y in board.holes_mm)} "
+        f"from its corner. A post that is not under a hole holds nothing. "
+        f"With the board centred in the box they go at {want} (mirror them "
+        f"if the board's X = 0 edge faces the other way), each with a pilot "
+        f"for an {board.screw} screw.",
         blocking=True)]
 
 

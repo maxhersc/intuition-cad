@@ -16,8 +16,8 @@ tables (see design_knowledge.py) — without them it invents plausible-looking
 sizes that are wrong for the object.
 """
 
-from .design_knowledge import (CONNECTOR_OPENINGS, HUMAN_FACTORS, PROCESS_RULES,
-                               PROPORTION_LIBRARY)
+from .design_knowledge import (BOARD_FOOTPRINTS, CONNECTOR_OPENINGS,
+                               HUMAN_FACTORS, PROCESS_RULES, PROPORTION_LIBRARY)
 
 NAME = "requirementsAgent"
 
@@ -137,6 +137,7 @@ everything) mean you skipped steps 4 and 5. Record every choice in
 """ + f"""
 {PROPORTION_LIBRARY}
 {CONNECTOR_OPENINGS}
+{BOARD_FOOTPRINTS}
 {HUMAN_FACTORS}
 {PROCESS_RULES}
 """ + """

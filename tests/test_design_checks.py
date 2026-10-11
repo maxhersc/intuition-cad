@@ -4902,4 +4902,57 @@ check("check_plan carries it",
       any("STANDOFFS" in f.text for f in design_checks.check_plan(_board_case())))
 
 
-raise SystemExit(report(min_checks=919))
+section("a known board's standoffs go under its own holes")
+# Every logged Pi case that gave its posts a position put them wrong — 80 x 50,
+# 76 x 47, 75 x 46, 64 x 35, 85 x 56 apart against the board's 58 x 49 — and
+# 20261011_123828 put them inside the lid's screw bosses.
+from agents.design_knowledge import BOARDS, BOARD_FOOTPRINTS, board_named  # noqa: E402
+_bh = design_checks._board_hole_findings
+_PI = "make a case for a raspberry pi 5 with a screw-on lid"
+
+
+def _on(points, more=""):
+    return {"steps": ["1. [enclosure] Build base and lid: length 90, width 61, "
+                      f"height 24, wall 2, lid 2, closure screws{more}."]
+            + [f"{i}. [rod] standoff {i}, Ø6 x 4, along Z, starting at "
+               f"({x}, {y}, 2)" for i, (x, y) in enumerate(points, 2)]}
+
+
+_f = _bh(_on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)
+check("posts at the box corners are not under a Pi's holes",
+      len(_f) == 1 and _f[0].blocking and "58 x 49 apart" in _f[0].text
+      and "(-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)" in _f[0].text, _f)
+check("posts at the suggested positions are",
+      _bh(_on([(-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)]), None, _PI) == [])
+check("  ...and so is the same board shifted, and turned end for end",
+      _bh(_on([(-14, -20), (44, -20), (-14, 29), (44, 29)]), None, _PI) == []
+      and _bh(_on([(39, -24.5), (-19, -24.5), (39, 24.5), (-19, 24.5)]), None, _PI) == [])
+check("  ...and a quarter turn",
+      _bh(_on([(-24.5, -39), (24.5, -39), (-24.5, 19), (24.5, 19)]), None, _PI) == [])
+check("posts written +-name are read both ways round",
+      design_checks._post_points(["[rod] standoffs at (±sx, ±sy, 2)"],
+                                 {"sx": 29.0, "sy": 24.5})
+      == [(-29.0, -24.5), (-29.0, 24.5), (29.0, -24.5), (29.0, 24.5)])
+check("a Pi Zero is held to its own pattern",
+      len(_bh(_on([(-39, -24.5), (-39, 24.5)]), None, "a pi zero case")) == 1
+      and _bh(_on([(-29, -11.5), (29, -11.5), (-29, 11.5), (29, 11.5)]), None,
+              "a pi zero case") == [])
+check("an Arduino Uno is held to its own pattern",
+      _bh(_on([(14, 2.5), (15.3, 50.7), (66.1, 7.6), (66.1, 35.5)]), None,
+          "an arduino uno enclosure") == [])
+check("a board the table does not know is not judged",
+      _bh(_on([(-40, -25.5), (40, 25.5)]), None, "a case for my custom pcb") == [])
+check("a single post says nothing about a pattern",
+      _bh(_on([(-40, -25.5)]), None, _PI) == [])
+check("the planner and the spec are shown the table",
+      all(b.name in BOARD_FOOTPRINTS for b in BOARDS.values())
+      and "BOARDS A CASE IS BUILT ROUND" in agents.designPlannerAgent.INSTRUCTIONS)
+check("a Zero is not read as a model B",
+      board_named("raspberry pi zero 2 w").name == "Raspberry Pi Zero")
+check("check_plan carries it",
+      any("holds nothing" in f.text and "58 x 49" in f.text
+          for f in design_checks.check_plan(
+              _on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)))
+
+
+raise SystemExit(report(min_checks=932))

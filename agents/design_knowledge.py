@@ -273,6 +273,71 @@ CONNECTORS: dict[str, Connector] = {c.name: c for c in (
 BOARD_THICKNESS_MM = 1.6
 
 
+@dataclass(frozen=True)
+class Board:
+    """A widely used circuit board's published footprint.
+
+    `holes_mm` are the mounting-hole centres measured from the corner where
+    the board's X and Y edges meet, X along `size_mm[0]`. `edges` says which
+    connectors sit on which edge, in that same frame.
+    """
+    name: str
+    pattern: str            # regex naming it in a brief or spec
+    size_mm: tuple[float, float]
+    holes_mm: tuple[tuple[float, float], ...]
+    screw: str
+    edges: str
+
+
+#: Footprints a case is most often built around. Published mechanical
+#: drawings; the same on every board of the family. Research could not read
+#: them reliably — the Pi drawing's PDF text is bare numbers, and keyless
+#: search rarely reaches it — so a Pi 5 case was designed on four live runs
+#: with its standoffs guessed, once at the corners of the box where they
+#: merged into the lid's screw bosses (20261011_123828).
+BOARDS: dict[str, Board] = {b.name: b for b in (
+    Board("Raspberry Pi model B (Pi 2, 3, 4, 5)",
+          r"raspberry\s*pi\s*(?:[2-5]|model\s*b)\b|\bpi\s*[2-5]\b",
+          (85.0, 56.0), ((3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)),
+          "M2.5",
+          "USB-A and RJ45 Ethernet on the X = 85 short edge; USB-C power and "
+          "two micro-HDMI (Pi 4, 5) on the Y = 0 long edge; the 40-pin GPIO "
+          "header along the Y = 56 long edge, pins up"),
+    Board("Raspberry Pi Zero",
+          r"raspberry\s*pi\s*zero|\bpi\s*zero\b",
+          (65.0, 30.0), ((3.5, 3.5), (61.5, 3.5), (3.5, 26.5), (61.5, 26.5)),
+          "M2.5",
+          "mini-HDMI and two micro-USB on the Y = 0 long edge; the GPIO "
+          "header along the Y = 30 edge"),
+    Board("Arduino Uno",
+          r"arduino\s*uno\b",
+          (68.6, 53.3), ((14.0, 2.5), (15.3, 50.7), (66.1, 7.6), (66.1, 35.5)),
+          "M3",
+          "USB-B and the DC barrel jack on the X = 0 short edge; the headers "
+          "along both long edges, pins up"),
+)}
+
+
+def board_named(*texts: str | None) -> Board | None:
+    """The board a brief or spec names, if it is one in `BOARDS`."""
+    text = " ".join(str(t or "") for t in texts)
+    # A Zero is also "a Raspberry Pi": test the narrower name first.
+    for key in ("Raspberry Pi Zero", "Raspberry Pi model B (Pi 2, 3, 4, 5)",
+                "Arduino Uno"):
+        if re.search(BOARDS[key].pattern, text, re.I):
+            return BOARDS[key]
+    return None
+
+
+def _board_table() -> str:
+    rows = []
+    for b in BOARDS.values():
+        holes = ", ".join(f"({x:g}, {y:g})" for x, y in b.holes_mm)
+        rows.append(f"    {b.name}: {b.size_mm[0]:g} x {b.size_mm[1]:g} mm; "
+                    f"{b.screw} holes at {holes}. {b.edges}.")
+    return "\n".join(rows)
+
+
 def _connector_table() -> str:
     rows = []
     for c in CONNECTORS.values():
@@ -289,6 +354,16 @@ def _connector_table() -> str:
         rows.append(f"    {c.name:<20} cut {size:<10} never under {least:<11} "
                     f"stands {c.above_board_mm:<5g} {reach}")
     return "\n".join(rows)
+
+
+BOARD_FOOTPRINTS = f"""
+BOARDS A CASE IS BUILT ROUND — THEIR HOLES AND EDGES ARE PUBLISHED
+The board stands on a standoff under EACH of its mounting holes, never at the
+corners of the box (that is where the lid's screws go). Hole centres are from
+the board's own corner, X along its length; set the board in the cavity and
+add its offset. The edges say which wall each port opening goes in.
+{_board_table()}
+"""
 
 
 CONNECTOR_OPENINGS = f"""
@@ -1555,6 +1630,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,
     CONNECTOR_OPENINGS,
+    BOARD_FOOTPRINTS,
     MECHANISM_METHODS,
     ATTACHMENT,
     MEMBER_STRENGTH,
@@ -1596,6 +1672,10 @@ __all__ = [
     "FUNCTIONAL_FIT",
     "CONNECTORS",
     "CONNECTOR_OPENINGS",
+    "BOARDS",
+    "BOARD_FOOTPRINTS",
+    "Board",
+    "board_named",
     "Connector",
     "MECHANISM_METHODS",
     "ATTACHMENT",

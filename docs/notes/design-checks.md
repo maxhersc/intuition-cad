@@ -21,6 +21,7 @@ Sections in this file:
 - Two openings that overlap are one opening
 - Connectors are standards, and the agents guessed them
 - A case for a board, and nothing in it holds the board
+- A known board's standoffs, against its published holes
 
 
 ## Design quality (the thing this system is actually for)
@@ -2290,3 +2291,30 @@ last "= value" of each, since the planner shows its sum.
 A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
 z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
 names are dropped.
+
+
+## A known board's standoffs, against its published holes
+
+With standoffs required, the next live Pi 5 case built four, at the corners of
+the box, inside the lid's screw bosses (20261011_123828). Every logged Pi case
+that gave its posts a position put them wrong: 80 x 50, 76 x 47, 75 x 46,
+64 x 35 and 85 x 56 apart, against the board's 58 x 49. The mounting pattern
+is a fact about the board, and research could not supply it: the Pi drawing's
+PDF text is bare numbers, and keyless search rarely reaches it.
+
+`design_knowledge.BOARDS` holds the published footprints of the boards cases
+are most often built round. These are the Raspberry Pi model B (Pi 2 to 5),
+the Pi Zero and the Arduino Uno: size, hole centres, screw, and which
+connectors sit on which edge. `BOARD_FOOTPRINTS` is the prose rendered from
+it, given to the planner (through `DESIGN_KNOWLEDGE`) and to
+`requirementsAgent`. It is deliberately short: it covers boards whose drawings
+do not change between revisions, not a catalogue.
+
+`_board_hole_findings` reads the posts a plan gives
+(`_post_points`: every x, y in a step about standoffs or posts, through the
+parameters, "±name" both ways) and asks whether, under some flip or quarter
+turn and some shift of the board, every post is within `BOARD_HOLE_SLACK_MM`
+of a hole. A plan that does not is BLOCKING, and the finding gives the
+positions for the board centred in the box. It flags all six of those logged
+runs. A board the table does not know, or a single post, is not judged. If
+the match accepts any spacing, three tests fail.
