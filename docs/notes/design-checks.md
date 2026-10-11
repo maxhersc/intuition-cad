@@ -2238,6 +2238,9 @@ run built the plan the gate had rejected. `raise_device_height` runs in
 `Spec corrected:` note and an assumption saying why. The floor is certain,
 because the jack stands on the board. Like `widen_frame`, it never overrules a
 size the user gave.
+It also drops a case height in `dimensions_mm` that is under the raised
+device. 20261011_093121 got a 15.1 mm Pi in an 11 mm box and stopped to ask
+which was meant, so the planner now derives the case height from the device.
 
 **An opening's position is named, never a bare pair.** 20261011_070636's spec
 gave each opening as `positions_mm: [[0, -30]]`, and its builder paused to ask

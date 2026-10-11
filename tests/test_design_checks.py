@@ -4782,6 +4782,18 @@ check("  ...and the spec says so in its assumptions",
       _raised[0]["assumptions"][-1] and "RJ45" in _raised[1], _raised)
 check("  ...without touching the spec it was given",
       _dev_spec["article"]["size_mm"] == [85, 56, 2])
+_cased = design_checks.raise_device_height(
+    dict(_dev_spec, dimensions_mm={"length": 90, "width": 61, "height": 11}),
+    "a pi 5 case")
+check("a case height under the raised device is left for the planner",
+      _cased is not None and "height" not in _cased[0]["dimensions_mm"]
+      and _cased[0]["dimensions_mm"]["length"] == 90
+      and "left for the planner" in _cased[1], _cased)
+_tall_case = design_checks.raise_device_height(
+    dict(_dev_spec, dimensions_mm={"length": 90, "width": 61, "height": 24}),
+    "a pi 5 case")
+check("  ...and one tall enough for it is kept",
+      _tall_case is not None and _tall_case[0]["dimensions_mm"]["height"] == 24)
 check("a device already that tall is left alone",
       design_checks.raise_device_height(
           dict(_dev_spec, article=dict(_dev_spec["article"],
@@ -4814,4 +4826,4 @@ finally:
     _plr.get_agent_decision = _saved_decide
 
 
-raise SystemExit(report(min_checks=910))
+raise SystemExit(report(min_checks=912))
