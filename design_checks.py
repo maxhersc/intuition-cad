@@ -1499,6 +1499,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _overlapping_opening_findings(plan or {})
     findings += _boss_clearance_findings(plan or {})
     findings += _face_position_findings(plan or {})
+    findings += _standoff_boss_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -4940,7 +4941,10 @@ def _centre_parts(step: str) -> list[str] | None:
     """
     tup = _CENTRE_TUPLE.search(step)
     if tup:
-        return _top_level_split(tup.group(1))
+        # "(x=-30, y=+outer_width/2, z=10)" names each axis inside the brackets
+        # (20261011_123828), and "x=-30" is not a number.
+        return [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", part)
+                for part in _top_level_split(tup.group(1))]
     at = re.search(r"\bcent(?:re|er)(?:d)?\b", step, re.I)
     if not at:
         return None
@@ -4973,6 +4977,29 @@ def _opening_sizes(step: str, params: dict) -> tuple[float | None, float | None]
         if length is not None and width is not None:
             return length, width
     return width, height
+
+
+_OPENING_MARK = re.compile(r"\[(?:face_pocket|slot_cut)\]|\bface_pocket\b|\bslot_cut\b")
+_SUB_ITEM = re.compile(r"\n\s*[a-z][.)]\s+")
+
+
+def _opening_items(steps: list[str]) -> list[tuple[int, str, str]]:
+    """Every opening a plan cuts: (step number, its own text, the whole step).
+
+    One step is usually one opening. 20261011_142659 wrote five in one —
+    "4. Add the port cutouts ... a. RJ45 ... b. USB-A ... c. USB-C ..." — with
+    `face_pocket` unbracketed, so every check reading openings saw at most
+    the first. A step is split at its lettered items, each an opening.
+    """
+    out: list[tuple[int, str, str]] = []
+    for n, st in enumerate(steps, 1):
+        if not _OPENING_MARK.search(st):
+            continue
+        parts = _SUB_ITEM.split(st)
+        items = [p for p in parts[1:] if _OPENING_MARK.search(p)
+                 or _OPENING_FACE.search(p)] if len(parts) > 1 else []
+        out += [(n, item, st) for item in (items or [st])]
+    return out
 
 
 def _top_level_split(text: str) -> list[str]:
@@ -5032,8 +5059,9 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
     params = dict(_parameters(plan or {}))
     by_face: dict[str, list[tuple[float, float, float, float, int]]] = {}
-    for n, st in enumerate(steps, 1):
-        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
+    last_z: dict[int, float] = {}
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
             continue
         face = _OPENING_FACE.search(st)
         coords = _centre_parts(st)
@@ -5044,6 +5072,10 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
         w, h = _opening_sizes(st, params)
         c = _plan_value(coords[along], params)
         z = _plan_value(coords[2], params)
+        if z is None and re.search(r"\bsame\b", coords[2], re.I):
+            z = last_z.get(n)          # "Z = same as above"
+        if z is not None:
+            last_z[n] = z
         if None in (w, h, c, z) or w <= 0 or h <= 0:
             continue
         by_face.setdefault(key, []).append((c - w / 2, c + w / 2, z - h / 2, z + h / 2, n))
@@ -5093,6 +5125,9 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
             val = _plan_value(hit.group(1), params)
             if val is not None:
                 slots[sl.name] = val
+    if "closure" not in slots and re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?m\d", step, re.I):
+        # "screw M3" with no closure named is a screwed box (20261011_142659).
+        slots["closure"] = "screws"
     if not all(k in slots for k in ("length_mm", "width_mm", "height_mm",
                                     "closure")):
         return None
@@ -5129,12 +5164,11 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
         return []
     sl = box["slots"]
     findings: list[Finding] = []
-    for n, st in enumerate(steps, 1):
-        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
             continue
         face = _OPENING_FACE.search(st)
-        tup = _CENTRE_TUPLE.search(st)
-        coords = (_top_level_split(tup.group(1)) if tup else _centre_parts(st))
+        coords = _centre_parts(st)
         if not (face and coords):
             continue
         key = next(g for g in face.groups() if g).lower()
@@ -5220,6 +5254,22 @@ def _face_position_findings(plan: dict | None) -> list[Finding]:
     Blocking, for an `[enclosure]` plan's side-wall openings: a face word and
     an axis that disagree; and a centre whose coordinate across the named
     wall is not on that wall, naming the wall it IS on when it is on one.
+_START_TUPLE = re.compile(r"\bstart(?:ing)?\s*(?:at|point)?\s*[=:]?\s*"
+                          r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
+
+
+def _standoff_boss_findings(plan: dict) -> list[Finding]:
+    """A standoff for the board put where the lid's screw boss already stands.
+
+    20261011_123828 planned four standoffs at (+-40, +-25.5) in a 90 x 61 box
+    closed with M3 screws. `enclosure_layout` stands the lid's bosses at
+    (+-41.06, +-26.56), Ø6.6, so each standoff was swallowed by a boss: the
+    finished case had four corner columns and nothing at the board's own
+    holes. A board's mounting pattern is a fact about the board; the corners
+    of the box are where its lid screws go.
+
+    Blocking, for a vertical `[rod]` step that starts inside a screws box and
+    whose axis comes within the two radii of a boss.
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
@@ -5289,6 +5339,38 @@ def _face_position_findings(plan: dict | None) -> list[Finding]:
             f"nothing or opens the wrong wall. Name the wall the connector "
             f"faces and put the centre on it ({name} = {planes[axis]:g}).",
             blocking=True))
+    box = next((b for b in (_enclosure_box(st, params) for st in steps
+                            if "[enclosure]" in st) if b), None)
+    if not box or box.get("closure") != "screws":
+        return []
+    findings: list[Finding] = []
+    for n, st in enumerate(steps, 1):
+        if "[rod]" not in st or not re.search(r"\b(?:axis\s*=?\s*z|along\s+z)\b", st, re.I):
+            continue
+        start = _START_TUPLE.search(st)
+        if not start:
+            continue
+        coords = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", c)
+                  for c in _top_level_split(start.group(1))]
+        if len(coords) < 2:
+            continue
+        x, y = (_plan_value(c, params) for c in coords[:2])
+        dia = _plan_value(_size_expr(st, r"(?:diameter|dia)") or "", params) or 0.0
+        if x is None or y is None:
+            continue
+        for bx, by in box["bosses"]:
+            gap = math.hypot(x - bx, y - by)
+            if gap < (box["boss_dia"] + dia) / 2.0:
+                findings.append(Finding(
+                    "D3",
+                    f"Step {n} stands a post at ({x:g}, {y:g}), inside the "
+                    f"lid's {box['slots']['screw']} screw boss at ({bx:g}, "
+                    f"{by:g}) (Ø{box['boss_dia']:g}): it merges into the boss "
+                    f"and holds nothing. A board's standoffs go under ITS OWN "
+                    f"mounting holes — a fact about the board to look up — "
+                    f"and the box's corners are where the lid screws go.",
+                    blocking=True))
+                break
     return findings
 
 

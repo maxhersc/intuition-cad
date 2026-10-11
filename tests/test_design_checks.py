@@ -4662,6 +4662,22 @@ check("  ...and openings written that way are compared",
           "X = +44 mm, Y = 10 mm, Z = 19.1 mm, operation cut, through yes.",
           "10. [face_pocket] USB-C: face +X, width 12.5 mm, height 7 mm, center "
           "X = +44 mm, Y = 20 mm, Z = 19.1 mm, operation cut, through yes."]})) == 1)
+check("a centre tuple that names its axes inside the brackets is read",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "7. [face_pocket] USB-A #1: face +Y, width 15 mm, height 8 mm, "
+          "through=yes, centre at (x=-30, y=+30.5, z=10).",
+          "8. [face_pocket] USB-A #2: face +Y, width 15 mm, height 8 mm, "
+          "through=yes, centre at (x=-18, y=+30.5, z=10)."]})) == 1)
+# 20261011_142659: five openings in one step, `face_pocket` unbracketed,
+# later items "Z = same as above".
+_five = {"steps": ["4. Add the port cutouts on the base side faces (through holes):\n"
+                   "   a. RJ45 on +X face: face_pocket, face +X, centre at (X = 44, "
+                   "Y = 10, Z = 10), width 16.5, height 14, through=yes.\n"
+                   "   b. USB-A on +X face: face_pocket, face +X, centre at (X = 44, "
+                   "Y = -2, Z = same as above), width 15, height 8, through=yes."]}
+check("openings listed as lettered items of one step are each read",
+      len(design_checks._opening_items(_five["steps"])) == 2
+      and len(design_checks._overlapping_opening_findings(_five)) == 1)
 check("a hole step is not read as an opening on a face",
       design_checks._overlapping_opening_findings({"steps": [
           "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
@@ -4720,6 +4736,10 @@ _dot = _boxed(_rj)
 _dot["steps"][0] = _dot["steps"][0].replace("closure='screws'.", "closure=screws.")
 check("a box step that ends its sentence on the closure is still read",
       len(_bc(_dot)) == 1, _dot["steps"][0])
+_named_screw = _boxed(_rj)
+_named_screw["steps"][0] = _named_screw["steps"][0].replace("closure='screws'", "screw M3")
+check("a box that names its screw size and no closure is a screwed box",
+      len(_bc(_named_screw)) == 1, _named_screw["steps"][0])
 check("an opening clear of the bosses is silent",
       _bc(_boxed(_rj.replace("rj_x", "20"))) == [])
 check("a box held by a lip has no bosses to hit",
@@ -4797,6 +4817,30 @@ check("check_plan carries it",
       any("calls one wall two things" in f.text for f in design_checks.check_plan(
           _walls("[face_pocket] USB-C opening on back face (-Y): length=12.5, "
                  "width=7, center at (-10, -32, 14) -> cut through 'Base'."))))
+section("a board's standoff is not put inside the lid's screw boss")
+# 20261011_123828: standoffs at (+-40, +-25.5) in a 90 x 61 screws box, whose
+# bosses stand at (+-41.06, +-26.56): four corner columns, nothing under the board.
+_sb = design_checks._standoff_boss_findings
+
+
+def _posts(x, y, closure="screws"):
+    return {"steps": [
+        f"1. [enclosure] Build base and lid: length 90, width 61, height 24, "
+        f"wall 2, lid 2, closure {closure}.",
+        f"2. [rod] Join a rod of diameter 6, length 3.8, along Z, starting at "
+        f"( {x}, {y}, 2 ) -> 'standoff1' joined to 'base_body'."]}
+
+
+_f = _sb(_posts(-40, -25.5))
+check("a standoff inside a corner boss is blocked",
+      len(_f) == 1 and _f[0].blocking and "(-41.06, -26.56)" in _f[0].text, _f)
+check("a standoff under the board's own hole, clear of the bosses, is not",
+      _sb(_posts(-29, -24.5)) == [])
+check("a box with no screws has no bosses to stand in",
+      _sb(_posts(-40, -25.5, closure="lip")) == [])
+check("check_plan carries it",
+      any("screw boss" in f.text and "holds nothing" in f.text
+          for f in design_checks.check_plan(_posts(-40, -25.5))))
 
 
 raise SystemExit(report(min_checks=884))

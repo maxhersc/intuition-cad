@@ -2256,3 +2256,22 @@ to the corner and cut into the boss there. Whatever the cause, such an
 opening cannot be built, so it is reported with the wall's extent, the box's
 centre in case the position was measured from a corner, and the span the wall
 can take.
+
+A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
+z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
+names are dropped.
+
+
+**A board's standoff is not put inside the lid's screw boss.** 20261011_123828
+planned four standoffs at (+-40, +-25.5) in a 90 x 61 box closed with M3
+screws, and `enclosure_layout` stands the lid's bosses at (+-41.06, +-26.56),
+Ø6.6. Each standoff merged into a boss, so the finished case had four corner
+columns and nothing under the board's own holes. `_standoff_boss_findings`
+blocks a vertical `[rod]` whose axis comes within the two radii of a boss.
+Swept over the logs, it fires on that plan's four standoffs and nothing else.
+
+A step may also hold several openings as lettered items ("4. Add the port
+cutouts: a. RJ45 ... b. USB-A ..."), with `face_pocket` unbracketed and later
+items giving "Z = same as above" (20261011_142659). `_opening_items` splits
+such a step so each item is an opening, and the overlap check carries the
+height down an item that says "same".
