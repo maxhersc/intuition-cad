@@ -5154,6 +5154,55 @@ check("a holder for a cable's plug is not a board",
       _dm(_board_case(holds="an HDMI cable's plug end")) == [])
 check("check_plan carries it",
       any("STANDOFFS" in f.text for f in design_checks.check_plan(_board_case())))
+section("an opening is cut in the wall it names, at a point on that wall")
+# 20261011_055920: "USB-C opening on back face (-Y)" — back is +Y — and
+# "Ethernet opening on right face (+X) ... center at (-15.0, 32.0, 14.0)" on a
+# 93 x 64 box whose right wall is at x 46.5; y 32 is the back wall.
+_fp = design_checks._face_position_findings
+
+
+def _walls(*openings, centre=""):
+    return {"steps": ["1. [enclosure] Build base and lid: length=93, width=64, "
+                      f"height=28, wall=2, lid=2, closure=screws{centre}."]
+            + [f"{i}. {o}" for i, o in enumerate(openings, 2)]}
+
+
+_f = _fp(_walls("[face_pocket] USB-C opening on back face (-Y): length=12.5, "
+                "width=7, center at (-10, -32, 14) -> cut through 'Base'."))
+check("a face word and an axis that disagree are blocked",
+      len(_f) == 1 and _f[0].blocking and 'write "front (-Y)"' in _f[0].text, _f)
+check("  ...and ones that agree are not",
+      _fp(_walls("[face_pocket] USB-C opening on front face (-Y): length=12.5, "
+                 "width=7, center at (-10, -32, 14) -> cut through 'Base'.")) == [])
+_f = _fp(_walls("[face_pocket] Ethernet opening on right face (+X): "
+                "length=16.5, width=14, center at (-15.0, 32.0, 14.0) -> cut "
+                "through 'Base'."))
+check("a centre on another wall than the one named is blocked, naming it",
+      len(_f) == 1 and "stands at x = 46.5" in _f[0].text
+      and "on the +Y wall" in _f[0].text, _f)
+check("a centre on the wall's inside face is on the wall",
+      _fp(_walls("[face_pocket] Ethernet opening on the +X face: length=16.5, "
+                 "width=14, center at (44.5, 0, 14), through=yes.")) == [])
+check("a box in the corner frame is read in its own frame",
+      _fp(_walls("[face_pocket] Ethernet opening on the +X face: length=16.5, "
+                 "width=14, center at (93, 32, 14), through=yes.",
+                 centre=", center_x_mm=46.5, center_y_mm=32")) == []
+      and len(_fp(_walls("[face_pocket] Ethernet opening on the +X face: "
+                         "length=16.5, width=14, center at (46.5, 32, 14), "
+                         "through=yes.",
+                         centre=", center_x_mm=46.5, center_y_mm=32"))) == 1)
+check("a face given as a slot value is read",
+      len(_fp(_walls("[face_pocket] USB-A: face='-Y', length=15, width=8, "
+                     "center at (0, 20, 14), through=yes."))) == 1)
+check("a two-number centre says nothing across the wall: silent",
+      _fp(_walls("[face_pocket] USB-A on the -Y face: length=15, width=8, "
+                 "centre at (0, 14), through=yes.")) == [])
+check("no [enclosure]: no walls to place against",
+      _fp({"steps": ["1. [face_pocket] on the +X face: centre at (-15, 32, 14)"]}) == [])
+check("check_plan carries it",
+      any("calls one wall two things" in f.text for f in design_checks.check_plan(
+          _walls("[face_pocket] USB-C opening on back face (-Y): length=12.5, "
+                 "width=7, center at (-10, -32, 14) -> cut through 'Base'."))))
 
 
 raise SystemExit(report(min_checks=919))

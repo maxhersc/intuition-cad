@@ -1634,6 +1634,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _connector_findings(plan or {}, requirements, brief)
     findings += _device_mount_findings(plan or {})
     findings += _boss_clearance_findings(plan or {})
+    findings += _face_position_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -5858,6 +5859,7 @@ def _fmt_size(size: tuple[float, float], round_: bool) -> str:
 
 #: Space left between an opening and the boss behind its wall.
 BOSS_CLEARANCE_MM = 0.5
+_CLOSURE_WORD = re.compile(r"\bclosure\b", re.I)
 _ENCLOSURE_SLOT = r"\b{name}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.+\-*/()]+)"
 
 
@@ -5956,6 +5958,112 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
             f"where it meets the boss square on it opens no passage at all. "
             f"An opening on this wall fits between {axis} "
             f"{mid - reach:g} and {mid + reach:g}; {fix}.",
+            blocking=True))
+    return findings
+
+
+#: The face each word names, the way `face_pocket` turns it into a direction.
+_FACE_WORD_AXIS = {"front": "-y", "back": "+y", "left": "-x", "right": "+x",
+                   "top": "+z", "bottom": "-z"}
+_WORD_THEN_AXIS = re.compile(r"\b(front|back|left|right)\s+(?:face|wall|side)?\s*"
+                             r"\(\s*([+-][XY])\s*\)", re.I)
+_AXIS_THEN_WORD = re.compile(r"(?<![\w(,])([+-][XY])\s*(?:face|wall|side)?\s*"
+                             r"\(\s*(front|back|left|right)\s*\)", re.I)
+_AXIS_FACE = re.compile(r"(?<![\w(,])([+-][XY])\s+(?:face|wall|side)\b|\bface\s*[=:]?"
+                        r"\s*[\x22\x27`]?([+-][XY])\b|\(\s*([+-][XY])\s*\)", re.I)
+_WORD_FACE = re.compile(r"\b(front|back|left|right)\s+(?:face|wall|side)\b|\bface\s*"
+                        r"[=:]?\s*[\x22\x27`]?(front|back|left|right)\b", re.I)
+#: How far off its wall's outside plane an opening's centre may sit — the wall
+#: itself, and a little: a centre on the inside face or mid-wall is fine.
+FACE_PLANE_SLACK_MM = 1.5
+
+
+def _face_position_findings(plan: dict | None) -> list[Finding]:
+    """An opening named for one wall of a box and centred on another.
+
+    20261011_055920 put a Pi 5's USB-C "on back face (-Y)" — back is +Y in
+    `face_pocket`, so the builder cut the wrong wall — and its Ethernet "on
+    right face (+X) ... center at (-15.0, 32.0, 14.0)": the right wall of a
+    93 x 64 box is at x 46.5, and y 32 is the BACK wall. `face_pocket` cuts
+    the face it is told at the point it is given; with the two disagreeing it
+    opens nothing ("no material under (46.50, 32.00, 14.00)") and the builder
+    spent the run on it. 13 of the 42 logged steps that wrote both a face word
+    and an axis contradicted themselves.
+
+    Blocking, for an `[enclosure]` plan's side-wall openings: a face word and
+    an axis that disagree; and a centre whose coordinate across the named
+    wall is not on that wall, naming the wall it IS on when it is on one.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    box_step = next((st for st in steps if "[enclosure]" in st), None)
+    if box_step is None:
+        return []
+    with_closure = box_step if _CLOSURE_WORD.search(box_step) else box_step + ", closure=plain"
+    box = _enclosure_box(with_closure, params)
+    if not box:
+        return []
+    sl = box["slots"]
+    planes = {"-x": sl["center_x_mm"] - sl["length_mm"] / 2.0,
+              "+x": sl["center_x_mm"] + sl["length_mm"] / 2.0,
+              "-y": sl["center_y_mm"] - sl["width_mm"] / 2.0,
+              "+y": sl["center_y_mm"] + sl["width_mm"] / 2.0}
+    slack = float(sl["wall_mm"]) + FACE_PLANE_SLACK_MM
+    findings: list[Finding] = []
+    for n, st in enumerate(steps, 1):
+        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st):
+            continue
+        clash = _WORD_THEN_AXIS.search(st) or _AXIS_THEN_WORD.search(st)
+        if clash:
+            a, b = clash.groups()
+            word, axis = (a, b) if a.lower() in _FACE_WORD_AXIS else (b, a)
+            if _FACE_WORD_AXIS[word.lower()] != axis.lower():
+                right_word = next(w for w, ax in _FACE_WORD_AXIS.items()
+                                  if ax == axis.lower())
+                findings.append(Finding(
+                    "D9",
+                    f"Step {n} calls one wall two things: \"{clash.group(0)}\". "
+                    f"In this system {word.lower()} is "
+                    f"{_FACE_WORD_AXIS[word.lower()].upper()} — front -Y, back "
+                    f"+Y, left -X, right +X — so the builder cuts the other "
+                    f"wall. If {axis.upper()} is meant, write \"{right_word} "
+                    f"({axis.upper()})\".",
+                    blocking=True))
+                continue
+        hit = _AXIS_FACE.search(st)
+        axis = next((g for g in hit.groups() if g), "").lower() if hit else ""
+        if not axis:
+            word = _WORD_FACE.search(st)
+            axis = _FACE_WORD_AXIS[next(g for g in word.groups() if g).lower()] if word else ""
+        centre = _CENTRE_TUPLE.search(st)
+        if axis not in planes or not centre:
+            continue
+        coords = _top_level_split(centre.group(1))
+        if len(coords) != 3:
+            continue
+        across = 0 if axis[1] == "x" else 1
+        value = _plan_value(coords[across], params)
+        if value is None or abs(value - planes[axis]) <= slack:
+            continue
+        on = next((k for k, v in planes.items()
+                   if k[1] == axis[1] and abs(value - v) <= slack), None)
+        if on is None:
+            other = 1 - across
+            other_value = _plan_value(coords[other], params)
+            on = next((k for k, v in planes.items() if k[1] != axis[1]
+                       and other_value is not None
+                       and abs(other_value - v) <= slack), None)
+        name = "xy"[across]
+        where = (f" — that point is on the {on.upper()} wall" if on else "")
+        findings.append(Finding(
+            "D9",
+            f"Step {n} cuts through the {axis.upper()} wall, which stands at "
+            f"{name} = {planes[axis]:g}, and centres the opening at "
+            f"{name} = {value:g}{where}. face_pocket cuts the face it is told "
+            f"at the point it is given, so with the two disagreeing it opens "
+            f"nothing or opens the wrong wall. Name the wall the connector "
+            f"faces and put the centre on it ({name} = {planes[axis]:g}).",
             blocking=True))
     return findings
 
