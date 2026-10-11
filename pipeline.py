@@ -5888,6 +5888,42 @@ def run_builder(
             log(agent_name, decision, {"status": "failure", "error": message})
             return
         marker, params, seq = point
+        # A REWIND THAT LEAVES NOTHING IS STARTING OVER, NOT FIXING A STEP.
+        # 2026-10-10: a remote holder's builder had the base, the pocket and
+        # the lip built and two screw holes failing; it rewound to before plan
+        # step 1 "to fix the screw hole placement", which deleted every body,
+        # and then stalled — the run ended with an empty design after 36
+        # minutes, and nothing left that a skipped step could have saved.
+        # Refused ONCE, with the narrower moves named, the way a first
+        # `unknown_action` on a build that has built something is; asked again,
+        # it is honoured, because the first body really can be what is wrong.
+        geometry_kept = any(entry.get("seq", seq) < seq
+                            and entry.get("action") != "user_parameters"
+                            for entry in ctx.recipe)
+        built_now = bool((ctx.state or {}).get("bodies"))
+        asked_before = any(s.get("refused_wipe") for s in steps)
+        if built_now and not geometry_kept and not asked_before:
+            failing = sorted({s.get("plan_step") for s in _scripts(steps)
+                              if s.get("status") == "failure"
+                              and isinstance(s.get("plan_step"), int)})
+            message = (
+                f"REFUSED ONCE — rewinding to plan step {which} deletes EVERY "
+                f"body in the design: that is starting over, not fixing a "
+                f"step. Rewind only as far as the step that is actually wrong"
+                + (f" (the failing step{'s' if len(failing) > 1 else ''} "
+                   f"{', '.join(map(str, failing))})" if failing else "")
+                + f" — steps you can rewind to: {known} — or build that step a "
+                  f"different way on what is already there. If the very first "
+                  f"body really is what is wrong, send this rewind again and it "
+                  f"will run.")
+            steps.append({"tool": "rewind", "thought": thought,
+                          "status": "failure", "error": message,
+                          "preflight": True, "refused_wipe": True})
+            log(agent_name, decision, {"status": "refused", "error": message})
+            emit("note", detail=True,
+                 text=f"rewind to step {which} refused once — it would empty "
+                      f"the design")
+            return
         response = revert_design_to(marker, params,
                                     str((ctx.state or {}).get("design_name") or ""))
         log(agent_name, decision, response)

@@ -8,6 +8,7 @@ Sections in this file:
 - Materials: a name from a list, then one fixed script — 20261007_232546
 - A JSON slip with one reading is mended, not sent back to the model — 2026-10-10
 - A stalled build that left nothing is not reviewed — 2026-10-10
+- A rewind that empties the design is refused once — 2026-10-10
 
 
 ## Builder reliability
@@ -1350,4 +1351,21 @@ issue is the stall itself ("The build left no geometry at all: ..."), and the
 reason the user reads says there is no part to review. A stalled build that
 did leave a part is reviewed exactly as before. `test_retry_escalation` drives
 both through the real `build_and_review`.
+## A rewind that empties the design is refused once — 2026-10-10
+
+A kernel run (a wall holder for a TV remote) had its base, pocket and lip built
+and two screw holes failing. The builder rewound to before plan step 1 "to fix
+the screw hole placement" — deleting every body and the parameters with them —
+and then stalled. After 36 minutes the run ended with an empty design, and
+nothing was left that setting the failing step aside could have saved.
+
+`_rewind` now refuses, ONCE, a rewind that would leave the design with no
+geometry: one where every recorded action before the rewind point is
+`[user_parameters]` while bodies exist now. The refusal names the failing plan
+steps and the steps it can rewind to, and says to rewind only as far as the
+step that is wrong or build it another way on what is there. Asked again, it
+runs — the first body really can be what is wrong — the way a first
+`unknown_action` on a build that has built something is refused once and then
+honoured. `test_actions` covers the refusal, the second asking, a rewind that
+keeps geometry (runs at once), and one that would leave only parameters.
 
