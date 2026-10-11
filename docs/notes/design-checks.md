@@ -27,6 +27,7 @@ Sections in this file:
 - A part the user named, that no step builds
 - A case for a device, sized for its bare circuit board
 - Two openings that overlap are one opening
+- A lid the user asked to be screwed down, built held by something else
 
 
 ## Design quality (the thing this system is actually for)
@@ -2413,3 +2414,29 @@ two plans of that Pi 5 run and two of 20261010_162526, which put two 12.5 mm
 slots 5 mm apart on one face. The first draft fired on two more, both the
 corner-as-face mistake above; `tests/test_design_checks.py` holds both
 false positives, the stacked-port case and the blind-recess case to silence.
+
+## A lid the user asked to be screwed down, built held by something else
+
+The Pi 5 brief this system has been run against most — "a screw on lid on the
+top for m3 screws" — came out with a lid on a lip, or a plain lid with nothing
+holding it, in eight of the nineteen logged `[enclosure]` plans, across four
+runs, and the gate passed every one. The spec carried the request each time
+("removable top lid secured by M3 screws"); in 20261011_033724 it also
+recorded "screw holes not modeled as features per spec; assumed to be added
+later", and the reviewer spent its one round on the depth of the lip.
+`[enclosure]` has a `screws` closure that builds the corner bosses, their
+pilot holes and the clearance holes through the lid. Nothing compared the
+closure the plan chose with the one the user asked for.
+
+`_asked_closure_findings` does that comparison. A sentence in the brief, or in the spec's part,
+constraints or features, that pairs a lid (`lid`, `cover`, `closure`) with
+screws or bolts is a request. An `[enclosure]` step whose closure is anything
+other than `screws` is then BLOCKING, and so is a `screws` closure at a size
+other than the one named (the slot defaults to M3). A threaded screw-top is a
+different closure and is left alone. Neither "top" nor "cap" counts as a lid word, since
+"on top of standoffs" and "cap screws" are not about the lid. Swept over the
+logs it fires on exactly those eight plans and nothing else.
+
+`requirementsAgent` is told that how the lid is held is a feature
+(`{"type": "closure", "by": "screws", "screw": "M3"}`), not an assumption
+left for a later stage.

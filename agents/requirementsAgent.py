@@ -84,6 +84,11 @@ WHAT THE SPEC MUST COVER
                 constraint, its HEIGHT included (the tallest connector, not
                 the bare board), and each opening the user needs (a port, a
                 header, a vent) as a feature on the face it is reached from.
+                HOW THE LID IS HELD is a feature too, never an assumption
+                left for later: {"type": "closure", "by": "screws",
+                "screw": "M3"} when the user asked for screws. The
+                planner's box action builds the bosses and the lid holes
+                from that one line.
                 A PART THAT HOLDS SOMETHING A HAND TAKES IN AND OUT (a card,
                 a battery, a tool, a phone) records the ARTICLE — its three
                 real sizes and how many — in `article` (below), and says in

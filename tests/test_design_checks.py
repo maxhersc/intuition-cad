@@ -4840,6 +4840,69 @@ check("blind pockets are not openings through the wall",
           "-Y face, centre at (20, 0, 6)",
           "2. [face_pocket] Logo recess: width 13, height 6, depth 0.5 on the "
           "-Y face, centre at (25, 0, 6)"]}) == [])
+section("a lid the user asked to be screwed down is built with screws")
+# Eight of the nineteen logged [enclosure] plans, all of them Pi 5 cases whose
+# brief said "a screw on lid on the top for m3 screws", built the lid plain or
+# on a lip, and the gate passed every one.
+_pi_brief = ("make a case for a raspberry pi 5, it needs all the plugs "
+             "accessible, and a screw on lid on the top for m3 screws.")
+_pi_spec = {"part": "protective enclosure for Raspberry Pi 5",
+            "constraints": ["removable top lid secured by M3 screws"]}
 
 
-raise SystemExit(report(min_checks=861))
+def _box(slots):
+    return {"steps": ["1. [user_parameters] Create the parameters.",
+                      f"2. [enclosure] Build the base and lid: length 93, width "
+                      f"64, height 30, {slots}.",
+                      "3. [make_component] File base_body as 'Base'."]}
+
+
+for _cl in ("closure=lip", "closure `plain`", "wall_mm 2"):
+    _f = design_checks._asked_closure_findings(_box(_cl), _pi_spec, _pi_brief)
+    check(f"a screwed lid asked for, built with {_cl!r}: blocked",
+          len(_f) == 1 and _f[0].blocking and "closure=screws" in _f[0].text
+          and "screw=M3" in _f[0].text, _f)
+check("the finding quotes what the user asked",
+      "m3 screws" in design_checks._asked_closure_findings(
+          _box("closure=lip"), None, _pi_brief)[0].text)
+check("the spec alone is enough to ask",
+      len(design_checks._asked_closure_findings(_box("closure=lip"), _pi_spec,
+                                                "a pi 5 case")) == 1)
+check("closure=screws at the asked size is silent",
+      design_checks._asked_closure_findings(
+          _box("closure=screws, screw=M3"), _pi_spec, _pi_brief) == [])
+check("closure=screws at the default size, which is the asked M3, is silent",
+      design_checks._asked_closure_findings(
+          _box("closure `screws`"), _pi_spec, _pi_brief) == [])
+_wrong = design_checks._asked_closure_findings(
+    _box("closure=screws, screw=M2.5"), None, _pi_brief)
+check("screws of the wrong size are named",
+      len(_wrong) == 1 and "M2.5" in _wrong[0].text
+      and "screw=M3" in _wrong[0].text, _wrong)
+_m4 = design_checks._asked_closure_findings(
+    _box("closure=screws"), None, "a box whose lid is held by four M4 bolts")
+check("a different size asked, and the slot left at its M3 default",
+      len(_m4) == 1 and "screw=M4" in _m4[0].text, _m4)
+check("no screws asked for: silent",
+      design_checks._asked_closure_findings(
+          _box("closure=lip"), None, "a box with a lid for my pencils") == [])
+check("a threaded screw-top lid is a different closure: silent",
+      design_checks._asked_closure_findings(
+          _box("closure=lip"), None, "a jar with a screw-top lid") == [])
+check("screws that mount the board, not the lid: silent",
+      design_checks._asked_closure_findings(
+          _box("closure=lip"), None,
+          "a case with a lid. Mount the board on top of standoffs with M2.5 "
+          "screws.") == [])
+check("cap screws are not a cap: silent",
+      design_checks._asked_closure_findings(
+          _box("closure=lip"), None, "fixed to the wall with M3 cap screws") == [])
+check("a plan with no [enclosure] step is not this check's business",
+      design_checks._asked_closure_findings(
+          {"steps": ["1. [extrude_rectangle] a plate"]}, None, _pi_brief) == [])
+check("check_plan carries it",
+      any("screwed down" in f.text for f in design_checks.check_plan(
+          _box("closure=lip"), _pi_spec, _pi_brief)))
+
+
+raise SystemExit(report(min_checks=862))
