@@ -2658,3 +2658,13 @@ Centres come two ways too. 20261011_095845 wrote every opening "center X =
 +44 mm, Y = 19.15 mm, Z = 15.1 mm + (8/2) = 19.1 mm", and every check reading a
 centre skipped it. `_centre_parts` reads a tuple or named X, Y, Z, taking the
 last "= value" of each, since the planner shows its sum.
+
+**An opening that hangs off the end of its wall is blocked too.** The check
+first left an opening off the face altogether to `_frame_findings`, as a
+corner-frame mistake. 20261011_095845 then centred a USB-C opening at y 34.9
+on a wall that ends at 30.5, and a 50.8 mm GPIO slot from y -41.15. No frame
+check caught either, the gate passed them, and the builder clamped the USB-C
+to the corner and cut into the boss there. Whatever the cause, such an
+opening cannot be built, so it is reported with the wall's extent, the box's
+centre in case the position was measured from a corner, and the span the wall
+can take.
