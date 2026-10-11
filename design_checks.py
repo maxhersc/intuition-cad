@@ -48,7 +48,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import fusion_actions
-from agents.design_knowledge import FAMILIES, Family
+from agents.design_knowledge import (BOARD_THICKNESS_MM, CONNECTORS, FAMILIES,
+                                     Family)
 from agents.designPlannerAgent import EXAMPLE_PLAN, INTENT_PROSE_FIELDS
 
 
@@ -1630,6 +1631,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
             f"an object, as the output protocol shows it.",
             blocking=True))
     findings += _overlapping_opening_findings(plan or {})
+    findings += _connector_findings(plan or {}, requirements, brief)
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -5549,6 +5551,181 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
             f"move them at least {OPENING_WEB_MM:g} mm apart.",
             blocking=True))
     return findings
+
+
+#: Each connector's name as plans and briefs write it, most specific first:
+#: "micro-HDMI" must not be read as HDMI, nor "USB-C" as USB-A.
+_CONNECTOR_NAMES: tuple[tuple[str, re.Pattern], ...] = tuple(
+    (name, re.compile(rx, re.I)) for name, rx in (
+        ("micro-HDMI", r"\bmicro[- ]?hdmi\b|\bhdmi[- ]?(?:type[- ]?)?d\b"),
+        ("mini-HDMI", r"\bmini[- ]?hdmi\b"),
+        ("HDMI", r"\bhdmi\b"),
+        ("USB-C", r"\busb[- ]?c\b|\btype[- ]?c\b"),
+        ("micro-USB", r"\bmicro[- ]?usb\b"),
+        ("USB-A stacked pair", r"\b(?:stacked|dual|double)\s+usb\b|\busb[- ]?a?\s+stack"),
+        ("USB-A", r"\busb[- ]?a\b|\btype[- ]?a\b"),
+        ("RJ45 Ethernet", r"\bethernet\b|\brj[- ]?45\b"),
+        ("3.5 mm audio jack", r"\baudio\b|\bheadphone\b|\b3\.5\s*mm\s+jack\b"),
+        ("DC barrel jack", r"\bbarrel\b|\bdc[- ](?:jack|in)\b"),
+        ("pin header", r"\bgpio\b|\bpin header\b|\bheader\b"),
+    ))
+_PORT_WORDS = re.compile(r"\bports?\b|\bplugs?\b|\bconnectors?\b|\bsockets?\b",
+                         re.I)
+_ON_LID = re.compile(r"\blid(?:_body)?\b|\+z\s*face|\btop\s+face\b", re.I)
+_ON_WALL = re.compile(r"\b(?:side\s+)?walls?\b|\bsides?\b|(?<![\w(,])[+-][XY]\b|"
+                      r"\b(?:front|back|left|right)\b", re.I)
+_OPENING_STEP = re.compile(r"\[(?:face_pocket|slot_cut|hole)\]")
+#: What a device is: a thing with a board in it, which connectors stand on —
+#: never a card or a cable, which are articles in their own right.
+_DEVICE_WORDS = re.compile(r"\b(?:board|pcb|raspberry|arduino|esp32|module|"
+                           r"controller|computer|router|pi\s*\d|device)\b", re.I)
+
+
+def _connectors_named(text: str) -> list[str]:
+    """Every connector the text names, each once, most specific reading."""
+    found, rest = [], str(text or "")
+    for name, rx in _CONNECTOR_NAMES:
+        if rx.search(rest):
+            found.append(name)
+            rest = rx.sub(" ", rest)
+    return found
+
+
+def _opening_size(step: str, params: dict) -> tuple[float, ...] | None:
+    """The opening's two sizes, or its diameter, resolved through the plan."""
+    dia = _plan_value(_size_expr(step, r"(?:diameter|dia)") or "", params)
+    if dia:
+        return (dia,)
+    pair = []
+    for word in ("width", "height", "length"):
+        val = _plan_value(_size_expr(step, word) or "", params)
+        if val:
+            pair.append(val)
+    return tuple(pair[:2]) if len(pair) >= 2 else None
+
+
+def _connector_findings(plan: dict | None, requirements,
+                        brief) -> list[Finding]:
+    """A case's port openings, against the standard connectors they are for.
+
+    A live 2026-10-11 Pi 5 run (20261011_033724) — brief: "it needs all the
+    plugs accessible" — cut seven openings, every one through the LID, at
+    sizes the spec had guessed: 14 x 6 for an RJ45 jack that is 16 x 13.5,
+    12 x 3 for a USB-A plug whose shell alone is 12 x 4.5. And it sized the
+    device 10 mm tall: the Ethernet jack alone stands 13.5. Plug sizes are
+    published standards, `CONNECTORS` holds them, and every one of these is
+    arithmetic over the plan:
+
+    * an opening that names an EDGE connector and is cut through the lid —
+      that plug goes in sideways, through the wall the connector faces;
+    * an opening that names one connector and is smaller than its plug;
+    * a case whose brief is about ports, with two or more openings cut
+      through it, none of them in a side wall;
+    * a device whose stated height is under its tallest named connector plus
+      the board it stands on.
+
+    All blocking. Anything the plan does not name, or sizes it cannot
+    resolve, are left alone.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    req = requirements if isinstance(requirements, dict) else {}
+    context = " ".join([str(brief or ""), json.dumps(req, default=str)])
+    findings: list[Finding] = []
+
+    openings = [(n, st) for n, st in enumerate(steps, 1)
+                if _OPENING_STEP.search(st) and re.search(r"\bthrough\b|\bcut\b",
+                                                         st, re.I)]
+    for n, st in openings:
+        named = _connectors_named(st)
+        if len(named) != 1:
+            continue
+        con = CONNECTORS[named[0]]
+        if con.entry == "edge" and _ON_LID.search(st) and not _ON_WALL.search(
+                _ON_LID.sub(" ", st)):
+            findings.append(Finding(
+                "D3",
+                f"Step {n} cuts the {con.name} opening through the lid. A "
+                f"{con.name} plug goes in sideways, from the board's edge, so "
+                f"its opening goes through the SIDE WALL that edge faces, "
+                f"{_fmt_size(con.size_mm, con.round)} and centred on the "
+                f"connector's height above the floor.",
+                blocking=True))
+            continue
+        size = _opening_size(st, params)
+        if size is None or not con.min_mm[0]:
+            continue
+        need = sorted(con.min_mm)
+        have = sorted(size) if len(size) == 2 else [size[0], size[0]]
+        if con.round and len(size) == 1:
+            short = size[0] < con.min_mm[0]
+        else:
+            short = have[0] < need[0] or have[1] < need[1]
+        if short:
+            findings.append(Finding(
+                "D3",
+                f"Step {n} cuts the {con.name} opening "
+                f"{' x '.join(f'{v:g}' for v in size)}, and {_article(con.name)} {con.name} "
+                f"plug's shell does not pass anything under "
+                f"{_fmt_size(con.min_mm, con.round)}. Cut it "
+                f"{_fmt_size(con.size_mm, con.round)}, which also clears a "
+                f"moulded plug body.",
+                blocking=True))
+
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    fn = fn if isinstance(fn, dict) else {}
+    encloses = str(fn.get("mode") or "").lower() == "encloses"
+    is_case = encloses or any("[enclosure]" in st for st in steps)
+    asks_ports = bool(_PORT_WORDS.search(context) or _connectors_named(context))
+    through = [(n, st) for n, st in openings if re.search(r"\bthrough\b", st, re.I)]
+    if is_case and asks_ports and len(through) >= 2:
+        on_lid = [n for n, st in through if _ON_LID.search(st)]
+        on_wall = [n for n, st in through
+                   if _ON_WALL.search(_ON_LID.sub(" ", st))]
+        if len(on_lid) == len(through) and not on_wall:
+            findings.append(Finding(
+                "D3",
+                f"Every opening in this case (steps "
+                f"{', '.join(map(str, on_lid))}) goes through the lid, and a "
+                f"device's ports sit on the EDGES of its board: a plug goes "
+                f"in sideways, through the side wall the connector faces. "
+                f"Only pins pointing up (a header) are reached through the "
+                f"lid. Cut each port's opening in its wall — [face_pocket] "
+                f"through=yes on the base's side — naming the connector, at "
+                f"the size CONNECTORS gives.",
+                blocking=True))
+
+    article = _three_dims(fn.get("article_mm"))
+    holds = str(fn.get("holds") or "")
+    if article is not None and encloses and _DEVICE_WORDS.search(holds):
+        held = set(_connectors_named(holds))
+        named = [nm for nm in _connectors_named(context + " " + " ".join(steps))
+                 if nm not in held]
+        if named:
+            tallest = max(named, key=lambda nm: CONNECTORS[nm].above_board_mm)
+            need_h = CONNECTORS[tallest].above_board_mm + BOARD_THICKNESS_MM
+            if min(article) < need_h - 0.5:
+                findings.append(Finding(
+                    "D3",
+                    f"The device is planned {min(article):g} mm tall, and it "
+                    f"has {_article(tallest)} {tallest} on it, which stands "
+                    f"{CONNECTORS[tallest].above_board_mm:g} above its "
+                    f"{BOARD_THICKNESS_MM:g} board: the device is at least "
+                    f"{need_h:g}, before whatever it stands on. Size "
+                    f"article_mm and the cavity from that height, and the "
+                    f"openings from the connectors' heights in it.",
+                    blocking=True))
+    return findings
+
+
+def _article(word: str) -> str:
+    return "an" if word[:1].upper() in "AEIOU" or word.startswith(("RJ", "HDMI", "SD")) else "a"
+
+
+def _fmt_size(size: tuple[float, float], round_: bool) -> str:
+    return f"Ø{size[0]:g}" if round_ else f"{size[0]:g} x {size[1]:g}"
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:

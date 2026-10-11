@@ -4903,6 +4903,100 @@ check("a plan with no [enclosure] step is not this check's business",
 check("check_plan carries it",
       any("screwed down" in f.text for f in design_checks.check_plan(
           _box("closure=lip"), _pi_spec, _pi_brief)))
+section("a case's port openings, against the connectors they are for")
+from agents.design_knowledge import CONNECTOR_OPENINGS, CONNECTORS  # noqa: E402
+
+for _c in CONNECTORS.values():
+    check(f"{_c.name}: the opening to cut is at least the plug's",
+          all(a >= b for a, b in zip(_c.size_mm, _c.min_mm)))
+    check(f"{_c.name}: in the table the agents are shown",
+          _c.name in CONNECTOR_OPENINGS)
+check("every connector the table holds can be named",
+      {n for n, _ in design_checks._CONNECTOR_NAMES} == set(CONNECTORS))
+
+_ports_brief = "make a case for a raspberry pi 5, it needs all the plugs accessible"
 
 
-raise SystemExit(report(min_checks=862))
+def _case(*openings, article=(85, 56, 20)):
+    return {"design_intent": {"function": {
+        "mode": "encloses", "holds": "Raspberry Pi 5 board",
+        "article_mm": list(article)}},
+        "parameters": [{"name": "usbc_w", "value_mm": 12.5},
+                       {"name": "usbc_h", "value_mm": 7}],
+        "steps": ["1. [enclosure] base and lid, closure=screws"]
+        + [f"{i}. {o}" for i, o in enumerate(openings, 2)]}
+
+
+_cf = design_checks._connector_findings
+# 20261011_033724: seven openings, all through the lid, none named.
+_lid = _case(*["[face_pocket] Cut a through slot on the lid's outer face: "
+               f"width=12 mm, height=3 mm, center at X={x} mm, Y=-20 mm"
+               for x in (-30, 0, 30)])
+_f = _cf(_lid, None, _ports_brief)
+check("a port case whose every opening goes through the lid is blocked",
+      len(_f) == 1 and _f[0].blocking and "side wall" in _f[0].text, _f)
+check("one opening in a wall clears it",
+      _cf(_case(_lid["steps"][1][3:], _lid["steps"][2][3:],
+                "[face_pocket] Cut a through slot on base_body's -Y face: "
+                "width=12, height=7, centre at (0, -30, 10)"),
+          None, _ports_brief) == [])
+check("a brief with no ports in it: openings in the lid are its business",
+      _cf(_lid, None, "a box with a lid for my pencils") == [])
+
+_f = _cf(_case("[face_pocket] USB-C opening through the lid: width 12.5, "
+               "height 7"), None, _ports_brief)
+check("a named edge connector cut through the lid is blocked",
+      len(_f) == 1 and "USB-C" in _f[0].text and "sideways" in _f[0].text, _f)
+check("a header reached through the lid is right",
+      _cf(_case("[face_pocket] GPIO header opening through the lid: width 52, "
+                "height 6"), None, _ports_brief) == [])
+
+_f = _cf(_case("[face_pocket] Ethernet opening through the -X wall: width 14, "
+               "height 6, centre at (-45, 0, 10)"), None, _ports_brief)
+check("an RJ45 opening of 14 x 6 is too small, and the size to cut is given",
+      len(_f) == 1 and "12.5 x 11.5" in _f[0].text and "16.5 x 14" in _f[0].text,
+      _f)
+check("sizes are resolved through the plan's parameters",
+      _cf(_case("[face_pocket] USB-C opening through the -Y wall: width usbc_w, "
+                "height usbc_h"), None, _ports_brief) == [])
+check("the opening's two sizes may come either way round",
+      _cf(_case("[face_pocket] USB-C opening through the -Y wall: width 4, "
+                "height 10"), None, _ports_brief) == [])
+check("a micro-HDMI opening is not judged as a full HDMI one",
+      _cf(_case("[face_pocket] micro-HDMI opening through the -Y wall: width "
+                "10, height 7"), None, _ports_brief) == [])
+check("a round audio opening is judged by its diameter",
+      len(_cf(_case("[hole] audio jack opening through the +Y wall, diameter "
+                    "3"), None, _ports_brief)) == 1
+      and _cf(_case("[hole] audio jack opening through the +Y wall, diameter "
+                    "7"), None, _ports_brief) == [])
+check("one opening for two connectors is not held to either's size",
+      _cf(_case("[face_pocket] USB-A and Ethernet opening through the +X "
+                "wall: width 20, height 6"), None, _ports_brief) == [])
+
+# The device's height: 6, 1.6 and 10 mm Pi 5s were planned, and the Ethernet
+# jack alone stands 13.5 over its board.
+_tall = _cf(_case(article=(85, 56, 10)), None,
+            "a Pi case with access to the USB, Ethernet and HDMI ports")
+check("a device planned under its tallest connector is blocked",
+      len(_tall) == 1 and "RJ45 Ethernet" in _tall[0].text
+      and "15.1" in _tall[0].text, _tall)
+check("a device tall enough for it is silent",
+      _cf(_case(article=(85, 56, 17)), None,
+          "a Pi case with access to the USB, Ethernet and HDMI ports") == [])
+check("a holder for a connector's own cable is sized by the cable",
+      _cf({"design_intent": {"function": {
+          "mode": "encloses", "holds": "an HDMI cable's plug end",
+          "article_mm": [21, 11, 40]}}, "steps": []},
+          None, "a dock that holds an HDMI plug") == [])
+check("a part holding something that is not a device is not sized by plugs",
+      _cf({"design_intent": {"function": {
+          "mode": "encloses", "holds": "a bundle of patch cables",
+          "article_mm": [5, 5, 100]}}, "steps": []},
+          None, "a comb that keeps my Ethernet leads tidy") == [])
+check("check_plan carries it",
+      any("goes through the lid" in f.text
+          for f in design_checks.check_plan(_lid, None, _ports_brief)))
+
+
+raise SystemExit(report(min_checks=900))

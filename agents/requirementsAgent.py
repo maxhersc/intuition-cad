@@ -16,7 +16,8 @@ tables (see design_knowledge.py) — without them it invents plausible-looking
 sizes that are wrong for the object.
 """
 
-from .design_knowledge import HUMAN_FACTORS, PROCESS_RULES, PROPORTION_LIBRARY
+from .design_knowledge import (CONNECTOR_OPENINGS, HUMAN_FACTORS, PROCESS_RULES,
+                               PROPORTION_LIBRARY)
 
 NAME = "requirementsAgent"
 
@@ -83,7 +84,12 @@ WHAT THE SPEC MUST COVER
                 A CASE FOR A DEVICE lists the device's outside size as a
                 constraint, its HEIGHT included (the tallest connector, not
                 the bare board), and each opening the user needs (a port, a
-                header, a vent) as a feature on the face it is reached from.
+                header, a vent) as a feature on the face it is reached from,
+                naming the connector and sized from CONNECTORS below:
+                {"type": "opening", "for": "USB-C", "face": "-Y",
+                "width_mm": 12.5, "height_mm": 7}. A connector on the
+                board's edge is reached through the SIDE WALL it faces, never
+                the lid.
                 HOW THE LID IS HELD is a feature too, never an assumption
                 left for later: {"type": "closure", "by": "screws",
                 "screw": "M3"} when the user asked for screws. The
@@ -154,6 +160,7 @@ everything) mean you skipped steps 4 and 5. Record every choice in
 "assumptions" with its source.
 """ + f"""
 {PROPORTION_LIBRARY}
+{CONNECTOR_OPENINGS}
 {HUMAN_FACTORS}
 {PROCESS_RULES}
 """ + """
