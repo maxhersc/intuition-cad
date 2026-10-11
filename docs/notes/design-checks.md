@@ -2149,3 +2149,13 @@ The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
 
+**A box whose corner the plan puts at the origin is built there.**
+`[enclosure]` centres the box on `center_x_mm`, `center_y_mm` (default 0, 0).
+20261011_191256 wrote "extrude a rectangle outer_length_x by outer_width_y
+... with one corner at origin (0,0,0)" and measured every later position from
+that corner. The box was built centred, so its standoffs landed half outside
+it as loose bodies and an opening went on the wrong wall.
+`_box_at_its_corner` sets the centre the plan's own frame implies (half the
+length and width, in its parameter names) on a box step that says so and
+states no centre.
+

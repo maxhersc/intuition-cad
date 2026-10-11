@@ -267,4 +267,27 @@ check("the log records the repairs",
 check("the run's loop trail says a repair happened",
       any("repaired without a model call" in t for t in ctx.trail), ctx.trail)
 
-raise SystemExit(report(min_checks=40))
+section("a box whose corner the plan puts at the origin is built there")
+# 20261011_191256: "[enclosure] ... extrude a rectangle outer_length_x by
+# outer_width_y ... with one corner at origin (0,0,0)", every later position
+# from that corner, and the box built centred on it.
+_corner = {"steps": [
+    "1. [user_parameters] Create parameters.",
+    "2. [enclosure] Build base and lid: extrude a rectangle outer_length_x by "
+    "outer_width_y by outer_height_z with one corner at origin (0,0,0), closure "
+    "`screws`.",
+    "3. [rod] standoff at (9.1, 9.1, 1.6)"]}
+_fixed, _notes = plan_repair.repair(_corner)
+check("the box is given the centre that puts its corner at the origin",
+      "center_x_mm=outer_length_x/2, center_y_mm=outer_width_y/2" in _fixed["steps"][1]
+      and any("corner at the origin" in n for n in _notes), _fixed["steps"][1])
+_stated = copy.deepcopy(_corner)
+_stated["steps"][1] = _stated["steps"][1].replace("closure", "center_x_mm=45, closure")
+check("  ...and a box that states its centre is left alone",
+      plan_repair.repair(_stated)[0]["steps"][1] == _stated["steps"][1])
+check("  ...as is one that says nothing about its corner",
+      not any("corner at the origin" in n for n in plan_repair.repair({"steps": [
+          "2. [enclosure] Build base and lid: length 90, width 61, closure screws."]})[1]))
+
+
+raise SystemExit(report(min_checks=43))

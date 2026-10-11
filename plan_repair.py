@@ -110,6 +110,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _access_not_closed(fixed)
     if note:
         notes.append(note)
+    note = _box_at_its_corner(fixed)
+    if note:
+        notes.append(note)
     return fixed, notes
 
 
@@ -342,3 +345,47 @@ def _access_not_closed(plan: dict) -> str:
     return (f"removed {direction} from design_intent.function.closed_by — it is "
             f"the access, where the article goes in once the lid is off, and "
             f"cannot also be listed as closed")
+
+
+# ─── Where the box stands ────────────────────────────────────────────────────
+
+_CORNER_AT_ORIGIN = re.compile(r"corner\s+at\s+(?:the\s+)?origin|corner\s+at\s+\(\s*0\s*,\s*0",
+                               re.I)
+_HAS_CENTRE = re.compile(r"\bcent(?:er|re)_?[xy]", re.I)
+_BOX_SIDES = (
+    re.compile(r"\brectangle\s+([\w.]+)\s+(?:by|x|×)\s+([\w.]+)", re.I),
+    re.compile(r"\blength(?:_mm)?\s*[=:]?\s*([\w.]+).*?\bwidth(?:_mm)?\s*[=:]?\s*([\w.]+)",
+               re.I | re.S),
+)
+
+
+def _box_at_its_corner(plan: dict) -> str:
+    """Give `[enclosure]` the centre that puts its corner where the plan says.
+
+    `[enclosure]` stands the box centred on `center_x_mm`, `center_y_mm`
+    (default 0, 0). 20261011_191256 wrote "extrude a rectangle outer_length_x
+    by outer_width_y ... with one corner at origin (0,0,0)" and gave every
+    later position from that corner: standoffs at (9.1, 9.1), openings at
+    x = outer_length_x. The box was built centred, so the standoffs landed
+    half outside it as loose bodies and an opening went on the wrong wall.
+    The plan states its frame, so the centre follows: half the box's length
+    and width, written in the plan's own parameter names.
+    """
+    steps = plan["steps"]
+    for i, step in enumerate(steps):
+        if fusion_actions.step_action(step) != "enclosure":
+            continue
+        if not _CORNER_AT_ORIGIN.search(step) or _HAS_CENTRE.search(step):
+            return ""
+        sides = next((m for m in (rx.search(step) for rx in _BOX_SIDES) if m), None)
+        if not sides:
+            return ""
+        length, width = sides.group(1), sides.group(2)
+        end = step.rstrip()
+        tail = "." if end.endswith(".") else ""
+        steps[i] = ((end[:-1] if tail else end)
+                    + f", center_x_mm={length}/2, center_y_mm={width}/2" + tail)
+        return (f"set center_x_mm={length}/2, center_y_mm={width}/2 on step "
+                f"{i + 1}: it puts the box's corner at the origin, and "
+                f"[enclosure] otherwise builds the box centred there")
+    return ""
