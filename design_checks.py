@@ -4976,6 +4976,29 @@ def _opening_sizes(step: str, params: dict) -> tuple[float | None, float | None]
     return width, height
 
 
+_OPENING_MARK = re.compile(r"\[(?:face_pocket|slot_cut)\]|\bface_pocket\b|\bslot_cut\b")
+_SUB_ITEM = re.compile(r"\n\s*[a-z][.)]\s+")
+
+
+def _opening_items(steps: list[str]) -> list[tuple[int, str, str]]:
+    """Every opening a plan cuts: (step number, its own text, the whole step).
+
+    One step is usually one opening. 20261011_142659 wrote five in one —
+    "4. Add the port cutouts ... a. RJ45 ... b. USB-A ... c. USB-C ..." — with
+    `face_pocket` unbracketed, so every check reading openings saw at most
+    the first. A step is split at its lettered items, each an opening.
+    """
+    out: list[tuple[int, str, str]] = []
+    for n, st in enumerate(steps, 1):
+        if not _OPENING_MARK.search(st):
+            continue
+        parts = _SUB_ITEM.split(st)
+        items = [p for p in parts[1:] if _OPENING_MARK.search(p)
+                 or _OPENING_FACE.search(p)] if len(parts) > 1 else []
+        out += [(n, item, st) for item in (items or [st])]
+    return out
+
+
 def _top_level_split(text: str) -> list[str]:
     parts, depth, cur = [], 0, ""
     for ch in text:
@@ -5033,8 +5056,9 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
     params = dict(_parameters(plan or {}))
     by_face: dict[str, list[tuple[float, float, float, float, int]]] = {}
-    for n, st in enumerate(steps, 1):
-        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
+    last_z: dict[int, float] = {}
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
             continue
         face = _OPENING_FACE.search(st)
         coords = _centre_parts(st)
@@ -5045,6 +5069,10 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
         w, h = _opening_sizes(st, params)
         c = _plan_value(coords[along], params)
         z = _plan_value(coords[2], params)
+        if z is None and re.search(r"\bsame\b", coords[2], re.I):
+            z = last_z.get(n)          # "Z = same as above"
+        if z is not None:
+            last_z[n] = z
         if None in (w, h, c, z) or w <= 0 or h <= 0:
             continue
         by_face.setdefault(key, []).append((c - w / 2, c + w / 2, z - h / 2, z + h / 2, n))

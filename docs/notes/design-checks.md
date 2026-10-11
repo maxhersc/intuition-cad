@@ -2191,3 +2191,8 @@ last "= value" of each, since the planner shows its sum.
 A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
 z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
 names are dropped.
+A step may also hold several openings as lettered items ("4. Add the port
+cutouts: a. RJ45 ... b. USB-A ..."), with `face_pocket` unbracketed and later
+items giving "Z = same as above" (20261011_142659). `_opening_items` splits
+such a step so each item is an opening, and the overlap check carries the
+height down an item that says "same".
