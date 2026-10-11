@@ -302,7 +302,10 @@ goes in sideways, so the opening goes through the SIDE WALL the connector
 faces, never the lid; "lid" means pins pointing up.
 {_connector_table()}
 Name the connector in the step that cuts its opening ("USB-C opening on the
--Y wall, 12.5 x 7"), so the size can be checked against this table.
+-Y wall, 12.5 x 7"), so the size can be checked against this table, and give
+its centre as THREE world coordinates: on a -Y or +Y wall (x along the wall,
+the wall's own y, z), on a -X or +X wall (the wall's own x, y along it, z),
+where z = floor + standoff + board + half the connector's "stands" height.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
