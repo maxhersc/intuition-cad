@@ -267,4 +267,81 @@ check("the log records the repairs",
 check("the run's loop trail says a repair happened",
       any("repaired without a model call" in t for t in ctx.trail), ctx.trail)
 
-raise SystemExit(report(min_checks=40))
+section("a fillet of corners [enclosure] already rounded is dropped")
+# 20261011_041913: [enclosure] closure screws, then "Fillet all external
+# vertical edges of Base and Lid at R2mm". The kernel found no edge there to
+# fillet, and the builder spent nine turns walking the radius down to 0.1.
+_box_plan = {
+    "design_intent": {"function": {"closed_by": {"-X": "the wall (step 2)",
+                                                 "-Y": "the wall (step 4)"}}},
+    "parameters": [{"name": "w", "value_mm": 2,
+                    "description": "rounded in step 4"}],
+    "steps": [
+        "1. [user_parameters] Create the parameters.",
+        "2. [enclosure] Build base and lid: length=90, width=61, height=20, "
+        "closure='screws', base_body='Base', lid_body='Lid'.",
+        "3. [face_pocket] Cut USB-C opening on Base: face='-Y', width=12.5, "
+        "height=7, centre at (0, -30.5, 8), through=yes.",
+        "4. [fillet_edges] Fillet all external vertical edges of Base and Lid "
+        "at R2mm.",
+        "5. [fillet_edges] Fillet the top edge of 'Lid' at R1 (where=top).",
+        "6. [make_component] File 'Base' as part 'BasePart' (grounded)."]}
+_fixed, _notes = plan_repair.repair(_box_plan)
+check("the outer-vertical fillet after [enclosure] is removed",
+      len(_fixed["steps"]) == 5
+      and not any("vertical" in s for s in _fixed["steps"]), _fixed["steps"])
+check("  ...its radius goes to the box's corner_r_mm",
+      "corner_r_mm=2" in _fixed["steps"][1], _fixed["steps"][1])
+check("  ...the steps after it are renumbered",
+      _fixed["steps"][3].startswith("4. [fillet_edges] Fillet the top edge")
+      and _fixed["steps"][4].startswith("5. [make_component]"), _fixed["steps"])
+check("  ...and a citation of the removed step now cites the box",
+      _fixed["parameters"][0]["description"] == "rounded in step 2"
+      and _fixed["design_intent"]["function"]["closed_by"]["-Y"]
+      == "the wall (step 2)", _fixed)
+check("  ...with a note saying why",
+      any("already rounds the box's four vertical outside corners" in n
+          for n in _notes), _notes)
+check("  ...and the plan it was given is untouched",
+      len(_box_plan["steps"]) == 6)
+
+_stated = copy.deepcopy(_box_plan)
+_stated["steps"][1] = _stated["steps"][1].replace("closure=", "corner_r_mm=5, closure=")
+check("a corner radius the box already states is kept",
+      "corner_r_mm=5" in plan_repair.repair(_stated)[0]["steps"][1]
+      and len(plan_repair.repair(_stated)[0]["steps"]) == 5)
+_sharp = copy.deepcopy(_box_plan)
+_sharp["steps"][1] = _sharp["steps"][1].replace("closure=", "corner_r_mm=0, closure=")
+check("a box stated sharp takes the fillet's radius instead",
+      "corner_r_mm=2," in plan_repair.repair(_sharp)[0]["steps"][1])
+_slot = copy.deepcopy(_box_plan)
+_slot["steps"][3] = ("4. [fillet_edges] where = outer_vertical radius=0.5 "
+                     "target='Base'")
+check("written as slots, with the radius after the where",
+      "corner_r_mm=0.5" in plan_repair.repair(_slot)[0]["steps"][1])
+
+for _why, _line in (
+        ("a step that also breaks the top edges",
+         "4. [fillet_edges] Fillet the outer vertical and top edges of Base at R2"),
+        ("inner edges",
+         "4. [fillet_edges] Fillet the inner vertical edges of Base at R1"),
+        ("a body the box did not make",
+         "4. [fillet_edges] Fillet the outer vertical edges of 'Bracket' at R2"),
+        ("edges round an opening",
+         "4. [fillet_edges] Fillet the outer vertical edges of the port opening at R1"),
+        ("vertical edges that are not the outside",
+         "4. [fillet_edges] Fillet the vertical edges of Base at R2")):
+    _p = copy.deepcopy(_box_plan)
+    _p["steps"][3] = _line
+    check(f"left alone: {_why}",
+          len(plan_repair.repair(_p)[0]["steps"]) == 6)
+_before = copy.deepcopy(_box_plan)
+_before["steps"][1], _before["steps"][3] = _box_plan["steps"][3], _box_plan["steps"][1]
+check("left alone: a fillet before the box exists",
+      not any("already rounds" in n for n in plan_repair.repair(_before)[1]))
+check("left alone: no [enclosure] at all",
+      not any("already rounds" in n for n in plan_repair.repair(
+          {"steps": [_box_plan["steps"][3]]})[1]))
+
+
+raise SystemExit(report(min_checks=55))

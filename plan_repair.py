@@ -25,7 +25,10 @@ WHAT IS CERTAIN IS NARROW, and every repair here refuses rather than guesses.
 Moving a step changes nothing the step builds; it changes only whether it
 CAN run. A repair that would need a judgement — which part a quoted word is,
 whether a second fillet is redundant, which direction the article really goes
-in — is left to the gate, which still checks the repaired plan in full.
+in — is left to the gate, which still checks the repaired plan in full. The
+one step this module REMOVES is a fillet of corners `[enclosure]` has already
+rounded: there is nothing there to fillet, so the step cannot do anything but
+fail, and its radius is kept on the box (`_rounded_by_enclosure`).
 
 No model and no Fusion, like `design_checks` whose parsing it shares: a step
 PERFORMS its first marker (`fusion_actions.step_action`), and the root-scoped
@@ -108,6 +111,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
                          f"other step in the plan is marked")
 
     note = _access_not_closed(fixed)
+    if note:
+        notes.append(note)
+    note = _rounded_by_enclosure(fixed)
     if note:
         notes.append(note)
     return fixed, notes
@@ -242,7 +248,8 @@ def _numbers(indices: list[int]) -> str:
     return ", ".join(str(i + 1) for i in indices)
 
 
-def _renumber(plan: dict, order: list[int], steps: list[str]) -> None:
+def _renumber(plan: dict, order: list[int], steps: list[str],
+              alias: dict[int, int] | None = None) -> None:
     """Install *steps* (already in *order*), renumbered, every "step N" following.
 
     A plan cites its own steps everywhere — `closed_by` names the step that
@@ -251,6 +258,9 @@ def _renumber(plan: dict, order: list[int], steps: list[str]) -> None:
     pointing at the wrong one.
     """
     new_of = {old + 1: new + 1 for new, old in enumerate(order)}
+    # A step that was REMOVED is cited as the step that now does its job.
+    for gone, kept in (alias or {}).items():
+        new_of[gone + 1] = new_of[kept + 1]
 
     def remap(text: str) -> str:
         def one(match: re.Match) -> str:
@@ -342,3 +352,86 @@ def _access_not_closed(plan: dict) -> str:
     return (f"removed {direction} from design_intent.function.closed_by — it is "
             f"the access, where the article goes in once the lid is off, and "
             f"cannot also be listed as closed")
+
+
+# ─── What [enclosure] already built ──────────────────────────────────────────
+
+_VERTICAL = re.compile(r"\bvertical\b|outer_vertical", re.I)
+_OUTSIDE = re.compile(r"\b(?:outer|outside|external|exterior)\b|outer_vertical", re.I)
+_OTHER_EDGES = re.compile(r"\b(?:inner|inside|internal|interior|top|bottom|rim|"
+                          r"horizontal|all edges|every edge|lip|opening|slot|"
+                          r"hole|port|pocket|notch)\b|where\s*=(?!\s*outer_vertical)",
+                          re.I)
+_RADIUS = re.compile(r"\b(?:radius|r)\s*[=:]?\s*(\d+(?:\.\d+)?|[A-Za-z_]\w*)", re.I)
+_NAMED = re.compile(r"['\"`]([A-Za-z_][\w.\-]*)['\"`]|\b([A-Za-z]+_body)\b")
+_CORNER_SLOT = re.compile(r"\bcorner_r(?:_mm)?\s*[=:]?\s*['\"`]?([\w.]+)", re.I)
+
+
+def _rounded_by_enclosure(plan: dict) -> str:
+    """Drop a fillet of the box's outer vertical edges; [enclosure] made them.
+
+    `[enclosure]` builds the base and the lid on ONE rounded footprint, its
+    four vertical outside corners at `corner_r_mm` (default 3). Every one of
+    the 21 logged plans that used it then filleted "all outer vertical edges
+    of the base and lid" anyway. There is nothing left there to fillet: the
+    kernel answers "There are no suitable edges for chamfer or fillet", and
+    20261011_041913 spent nine builder turns stepping the radius down to
+    0.1 mm before giving up on it. The corners the step asks for are already
+    there, so the step is removed and its radius goes to `corner_r_mm` when
+    the box did not state one. That changes how round the corners are
+    — to what the plan asked for — and nothing else.
+
+    Narrow on purpose. Only a fillet step whose every word is about the box's
+    own outer vertical edges: one that also names a top, a bottom, an inner
+    edge, a rim, an opening or any body the box did not make is left alone,
+    and so is one before the box exists.
+    """
+    steps = plan["steps"]
+    box = next((i for i, s in enumerate(steps)
+                if fusion_actions.step_action(s) == "enclosure"), None)
+    if box is None:
+        return ""
+    names = {"base", "lid", "base_body", "lid_body"}
+    for slot in ("base_body", "lid_body"):
+        hit = re.search(rf"\b{slot}\s*[=:]\s*['\"`]?([\w.\-]+)", steps[box], re.I)
+        if hit:
+            names.add(hit.group(1).lower())
+    drop: list[int] = []
+    radius: str | None = None
+    for i, step in enumerate(steps):
+        if i <= box or fusion_actions.step_action(step) != "fillet_edges":
+            continue
+        body = _NUMBER_PREFIX.sub("", step, count=1).replace("[fillet_edges]", " ")
+        if not (_VERTICAL.search(body) and _OUTSIDE.search(body)):
+            continue
+        if _OTHER_EDGES.search(body):
+            continue
+        named = {(a or b).lower() for a, b in _NAMED.findall(body)}
+        if named - names:
+            continue
+        drop.append(i)
+        hit = _RADIUS.search(body)
+        if hit and radius is None:
+            radius = hit.group(1)
+    if not drop:
+        return ""
+    stated = _CORNER_SLOT.search(steps[box])
+    set_radius = ""
+    sharp = bool(stated) and re.fullmatch(r"0+(?:\.0*)?", stated.group(1)) is not None
+    if radius and (not stated or sharp):
+        line = steps[box]
+        if stated:
+            line = line[:stated.start(1)] + radius + line[stated.end(1):]
+        else:
+            end = line.rstrip().rstrip(";,")
+            tail = "." if end.endswith(".") else ""
+            line = (end[:-1] if tail else end) + f", corner_r_mm={radius}" + tail
+        steps[box] = line
+        set_radius = f" and set corner_r_mm={radius} on it"
+    kept = [i for i in range(len(steps)) if i not in drop]
+    _renumber(plan, kept, [steps[i] for i in kept],
+              alias={i: box for i in drop})
+    return (f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)} — "
+            f"[enclosure] (step {box + 1}) already rounds the box's four "
+            f"vertical outside corners at corner_r_mm, so there is no edge left "
+            f"there to fillet{set_radius}")

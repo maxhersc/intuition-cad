@@ -2149,3 +2149,18 @@ The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
 
+**One repair removes a step, and it is the one step that cannot run.**
+`[enclosure]` builds the base and the lid on one rounded footprint, its four
+vertical outside corners at `corner_r_mm` (default 3). Every one of the 21
+logged `[enclosure]` plans then filleted "all outer vertical edges of the base
+and lid" anyway. There is no edge left there to fillet. The kernel answers "There
+are no suitable edges for chamfer or fillet", and 20261011_041913 spent nine
+builder turns walking the radius down to 0.1 mm before giving up.
+`_rounded_by_enclosure` drops such a step, and sets its radius as the box's
+`corner_r_mm` when the box stated none (or stated 0). Citations of the removed
+step are pointed at the box. A step that also names a top, bottom, inner edge,
+rim, opening or any body the box did not make is left alone, and so is one
+before the box. Replayed over the 216 logged plans, it repairs 17 of
+those 21. The other four mix other edges into the same step and are left to
+the gate.
+
