@@ -5162,12 +5162,11 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
         return []
     sl = box["slots"]
     findings: list[Finding] = []
-    for n, st in enumerate(steps, 1):
-        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
             continue
         face = _OPENING_FACE.search(st)
-        tup = _CENTRE_TUPLE.search(st)
-        coords = (_top_level_split(tup.group(1)) if tup else _centre_parts(st))
+        coords = _centre_parts(st)
         if not (face and coords):
             continue
         key = next(g for g in face.groups() if g).lower()
