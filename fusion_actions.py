@@ -312,6 +312,15 @@ SLOT_ALIASES = {
 }
 
 
+#: A face named by the axis it looks along, for an action that names faces by
+#: word. The plan, the design intent and the spec all say "-Y"; `face_pocket`
+#: says "front", and refused "-Y" outright (20261011_041913) — one model call
+#: spent on a spelling. The mapping is the one the action's own template
+#: turns a word back into: front looks along -Y, right along +X.
+FACE_BY_AXIS = {"+z": "top", "-z": "bottom", "-y": "front", "+y": "back",
+                "-x": "left", "+x": "right"}
+
+
 def normalise_args(action: Action, args: dict) -> dict:
     """*args* with the slips whose meaning is certain repaired.
 
@@ -325,6 +334,8 @@ def normalise_args(action: Action, args: dict) -> dict:
       * an alias in `SLOT_ALIASES`, onto a slot the action has and was not given;
       * `body_name` for an action whose slot is `body_names`, as a list of one;
       * an enum in the wrong case, and a yes/no enum given a boolean;
+      * a face named by the axis it looks along (`FACE_BY_AXIS`): '-Y' is
+        `front`, exactly as the action's template reads it back;
       * `center_z_mm` for a body-maker that stands on `base_z_mm`, as the base
         that centre implies (centre - height/2), when both are numbers;
       * `radius_mm` for an action that takes `dia_mm`, or a polygon's
@@ -393,6 +404,12 @@ def normalise_args(action: Action, args: dict) -> dict:
                       if c.lower() == value.strip().lower()]
             if len(folded) == 1:
                 out[slot.name] = folded[0]
+            elif set(FACE_BY_AXIS.values()) <= set(slot.choices):
+                axis = re.sub(r"\s+|face$", "", value.strip().lower())
+                axis = {"x+": "+x", "x-": "-x", "y+": "+y", "y-": "-y",
+                        "z+": "+z", "z-": "-z"}.get(axis, axis)
+                if axis in FACE_BY_AXIS:
+                    out[slot.name] = FACE_BY_AXIS[axis]
     return out
 
 
