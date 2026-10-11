@@ -2158,4 +2158,7 @@ word, the same vacuity `min_checks` guards against in the tests.
 `_ascii_minus` runs first, over the steps, the parameters and the intent:
 U+2010, U+2011, U+2012 and U+2212 always become `-`, and an en dash only where
 it stands against a number or an axis letter. The em dash is prose and stays.
+No-break, figure, thin and narrow no-break spaces become plain spaces too:
+20261011_095845 wrote "center X = +44\u202fmm", and every size and centre read
+stopped at the narrow no-break space.
 

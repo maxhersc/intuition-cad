@@ -288,6 +288,13 @@ check("an en dash against a number is a minus; the em dash is prose and stays",
       and "3-5 mm" in _fixed["steps"][0], _fixed["steps"][0])
 check("  ...with a note counting them",
       any("minus sign" in n for n in _notes), _notes)
+# 20261011_095845: "center X = +44\u202fmm, Y = +34.9\u202fmm" — a narrow no-break
+# space between number and unit, and every size and centre read stopped there.
+_spaced = plan_repair.repair({"steps": [
+    "1. [face_pocket] USB-C: width 12.5\u202fmm, center X = +44\u00a0mm"]})[0]
+check("a no-break space between a number and its unit is a plain space",
+      "12.5 mm" in _spaced["steps"][0] and "+44 mm" in _spaced["steps"][0],
+      _spaced["steps"][0])
 check("  ...and the plan it was given is untouched",
       "\u2011Y" in _dash["steps"][0])
 check("a plan with nothing to rewrite gets no note",
@@ -303,4 +310,4 @@ for _name, _mod in _agents_minus.AGENTS.items():
           not _re_minus.search("[\u2010\u2011\u2012\u2212]", _mod.INSTRUCTIONS))
 
 
-raise SystemExit(report(min_checks=55))
+raise SystemExit(report(min_checks=56))
