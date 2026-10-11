@@ -309,7 +309,27 @@ SLOT_ALIASES = {
     "diameter_mm": "dia_mm",
     "side_count": "sides", "num_sides": "sides", "n_sides": "sides",
     "body": "body_name", "name": "body_name",
+    # `combine` names its two bodies differently from every other action, and
+    # a builder reaching for it outside the plan's marked actions sees only its
+    # index line: 2026-10-10 sent `body_name` and `tool_body_name`. Applied
+    # only to an action that has no `body_name` and does have the target.
+    "body_name": "target_body", "target_body_name": "target_body",
+    "target": "target_body", "tool_body_name": "tool_body", "tool": "tool_body",
+    # A base height by any other name (`base_mm`, 2026-10-10).
+    "base_mm": "base_z_mm", "base_z": "base_z_mm", "z_base_mm": "base_z_mm",
 }
+
+#: A slot an action does not have, given the value that slot would mean
+#: "nothing" on the actions that do have it. Square corners are what an action
+#: with no corner radius already makes, so `corner_r_mm: 0` on one is a
+#: restatement of its default, not a request — 2026-10-10 sent it to
+#: `slot_cut` and was refused for it.
+NOOP_SLOTS = {"corner_r_mm": 0}
+
+#: Actions that go straight through along Z, so a Z centre cannot change what
+#: they do. `hole` was sent `center_z_mm` three times on 2026-10-10 alone, each
+#: one a refusal and a model call.
+THROUGH_Z = ("hole",)
 
 
 def normalise_args(action: Action, args: dict) -> dict:
@@ -330,6 +350,9 @@ def normalise_args(action: Action, args: dict) -> dict:
       * `radius_mm` for an action that takes `dia_mm`, or a polygon's
         `across_mm` measured across its corners.
 
+    And a slot the action does not have, given the value that means "nothing"
+    on the actions that do (`NOOP_SLOTS`), is dropped.
+
     Anything else, or any case where the target slot was ALSO given, is left
     alone for `render` to refuse as before: two values for one slot is a
     conflict, and choosing between them would be a guess.
@@ -347,6 +370,15 @@ def normalise_args(action: Action, args: dict) -> dict:
 
     for old, new in SLOT_ALIASES.items():
         take(old, new)
+    if action.id in THROUGH_Z and "center_z_mm" not in names:
+        out.pop("center_z_mm", None)
+    for slot_name, nothing in NOOP_SLOTS.items():
+        if slot_name in out and slot_name not in names:
+            try:
+                if float(out[slot_name]) == nothing:
+                    out.pop(slot_name)
+            except (TypeError, ValueError):
+                pass
     if ("body_name" in out and "body_name" not in names
             and "body_names" in names and "body_names" not in out):
         value = out.pop("body_name")
