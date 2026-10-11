@@ -96,6 +96,55 @@ check("  ...but does NOT blame a reasoning model it has no evidence of",
 check("  ...and still says how to check the model",
       "model_bench.py" in (err or ""))
 
+section("one empty reply is a sample, not the model")
+# The default reasoning model answers in `content` on nearly every call, and
+# now and then leaves it empty. A live Pi 5 run's builder did that once, at
+# its 31st call, and the PipelineError ended a run that was building.
+
+
+class _FakeCompletions:
+    def __init__(self, replies):
+        self.replies, self.calls = list(replies), 0
+
+    def create(self, **_kw):
+        self.calls += 1
+        return FakeResponse(self.replies[min(self.calls, len(self.replies)) - 1])
+
+
+def _with_replies(replies):
+    fake = _FakeCompletions(replies)
+    client = type("Client", (), {"chat": type("Chat", (), {"completions": fake})()})()
+    return fake, client
+
+
+_saved_client = llm._get_client
+try:
+    _fake, _client = _with_replies([FakeMessage(content=None, reasoning_content="hm"),
+                                    FakeMessage(content='{"tool": "done"}')])
+    llm._get_client = lambda: _client
+    try:
+        _got = llm.call_text_model("p", model="some/model")
+    except llm.PipelineError as exc:
+        _got = f"raised: {exc}"
+    check("an empty reply is asked once more, and its answer used",
+          _got == '{"tool": "done"}' and _fake.calls == 2, (_got[:80], _fake.calls))
+    _fake, _client = _with_replies([FakeMessage(content=None, reasoning_content="hm")])
+    llm._get_client = lambda: _client
+    try:
+        llm.call_text_model("p", model="some/model")
+        _raised = ""
+    except llm.PipelineError as exc:
+        _raised = str(exc)
+    check("a model that ALWAYS answers empty is still diagnosed, after two",
+          "REASONING model" in _raised and _fake.calls == 2, (_raised, _fake.calls))
+    _fake, _client = _with_replies([FakeMessage(content="answer")])
+    llm._get_client = lambda: _client
+    check("a good first reply costs no second call",
+          llm.call_text_model("p", model="some/model") == "answer"
+          and _fake.calls == 1)
+finally:
+    llm._get_client = _saved_client
+
 section("the /no_think escape has to EXIST, not just be recommended")
 # The diagnosis above was unfollowable for as long as it stood. It told the
 # user to send a "/no_think" system turn; call_text_model sent a single user
@@ -698,4 +747,4 @@ try:
 finally:
     llm.REVIEW_SHEET_PATH, llm.RENDER_PATH = _saved_sheet, _saved_render
 
-raise SystemExit(report(min_checks=104))
+raise SystemExit(report(min_checks=107))
