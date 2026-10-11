@@ -222,7 +222,7 @@ _OPENING_PARAM = re.compile(
 #: opening (`opening2_height_mm` — a port cut-out in a case wall) or a
 #: coordinate (`opening1_z_mm`, `opening_x_center`). Every blocking firing of
 #: the rule above in the logged plans was one of these — 21 of them, across Pi
-#: case plans, the last of which (20261011_182842) went to the builder with
+#: case plans, the last of which (20261011_182839) went to the builder with
 #: "opening1_z_mm is 1 mm, 25 mm is the floor" standing against it.
 _NOT_A_HAND_GAP = re.compile(
     r"opening_?\d|(?:^|_)[xyz](?:_|$)|cent(?:er|re)|(?:^|_)pos(?:ition)?(?:_|$)|offset",

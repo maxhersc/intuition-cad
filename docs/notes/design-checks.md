@@ -2157,7 +2157,7 @@ The gate still checks the repaired plan in full; nothing here removes a check.
 `HUMAN_FACTORS` gives for a gap fingers pass through. Every blocking firing in
 the logged plans, 21 of them, was a port cut-out's size or position in a case
 wall: `opening2_height_mm` 7, `opening1_z_mm` 1. The last Pi case
-(20261011_182842) was built with two of them standing as blocking issues
+(20261011_182839) was built with two of them standing as blocking issues
 against it, and they made a plan with no defects score worse than one with
 some. `_NOT_A_HAND_GAP` excludes a numbered opening and a coordinate (`_x`,
 `_y`, `_z`, centre, position, offset). The real hand openings on record
