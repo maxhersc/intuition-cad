@@ -87,9 +87,13 @@ WHAT THE SPEC MUST COVER
                 header, a vent) as a feature on the face it is reached from,
                 naming the connector and sized from CONNECTORS below:
                 {"type": "opening", "for": "USB-C", "face": "-Y",
-                "width_mm": 12.5, "height_mm": 7}. A connector on the
-                board's edge is reached through the SIDE WALL it faces, never
-                the lid.
+                "along_mm": -20, "z_mm": 9, "width_mm": 12.5,
+                "height_mm": 7} — along_mm is the centre's distance ALONG
+                that wall from the case's centre line, z_mm its height above
+                the case's floor. Never a bare pair of numbers: nobody
+                downstream can tell which two axes a pair means. A connector
+                on the board's edge is reached through the SIDE WALL it
+                faces, never the lid.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human

@@ -2264,3 +2264,11 @@ pilot in each. It also says where the openings then go: floor + standoff +
 board + half the connector's height. `FUNCTIONAL_FIT` now says the same
 sentence to the planner. Counting the enclosure step's own bosses as a mount
 fails the tests.
+
+**An opening's position is named, never a bare pair.** 20261011_070636's spec
+gave each opening as `positions_mm: [[0, -30]]`, and its builder paused to ask
+the user which two axes the pair meant. The requirements prompt now places an
+opening by `along_mm` (along its wall from the case's centre line) and `z_mm`
+(above the floor). `CONNECTOR_OPENINGS` tells the planner the `face_pocket`
+centre is three world coordinates, with the wall's own coordinate where the
+wall is and the height at floor + standoff + board + half the connector.

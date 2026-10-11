@@ -4668,6 +4668,14 @@ for _c in CONNECTORS.values():
           all(a >= b for a, b in zip(_c.size_mm, _c.min_mm)))
     check(f"{_c.name}: in the table the agents are shown",
           _c.name in CONNECTOR_OPENINGS)
+# 20261011_070636: the spec gave openings as bare pairs ("[[0,-30]]") and the
+# builder paused to ask the USER which two axes they were.
+import agents.requirementsAgent as _req  # noqa: E402
+check("the spec places an opening by named coordinates, never a bare pair",
+      '"along_mm"' in _req.INSTRUCTIONS and '"z_mm"' in _req.INSTRUCTIONS
+      and "bare pair" in _req.INSTRUCTIONS)
+check("the planner is told an opening's centre is three world coordinates",
+      "THREE world coordinates" in CONNECTOR_OPENINGS)
 check("every connector the table holds can be named",
       {n for n, _ in design_checks._CONNECTOR_NAMES} == set(CONNECTORS))
 
