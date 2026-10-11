@@ -73,6 +73,7 @@ be true and so "succeeded" having done nothing.
   audience is the builder and no instruction to the builder can conjure an
   action.
 - **Slot rendering is a security property, not a nicety.** Names are `repr`'d,
+- A window beside a window was refused for opening nothing
   never spliced. A body name carrying a quote and a statement would otherwise
   terminate the literal and become executable — handing free-form Python back
   through the side door and defeating the entire mechanism. Tested in both
@@ -5099,3 +5100,25 @@ happened rather than in the prompt alone:
 planner writes `operation` cut where it used to write a tool and a combine is
 untested.
 
+
+## A window beside a window was refused for opening nothing
+
+The kernel's `face_pocket` judges a through-cut by the part's hole count
+(genus): a window must add exactly one passage. A window cut across or beside
+an opening already there JOINS it, so the count does not move, and the cut was
+refused: "opened no passage (3 -> 3): depth_mm 2.0 stops inside the material".
+That is true of no depth, so the builder could not get past it.
+20261011_024959, 20261011_070636 and 20261011_080957 each spent the rest of a
+Pi 5 build re-sending a USB-A opening beside its Ethernet opening at depths of
+2, 2.2, 3, 4 and 5 mm; the last ran out of its 60 steps there.
+
+`_merged_window` accepts such a cut when part of its footprint was ALREADY
+open through the wall, and afterwards every point of the footprint, sampled
+on a 5 x 5 grid, is open at the cut's depth and just beyond it. A cut short
+of the wall, or into a boss standing behind it, still leaves material there
+and is still refused. `test_kernel` drives both against the real kernel, and
+refusing every merge fails it. The gate's `_overlapping_opening_findings`
+still asks the planner for one merged opening. This change only means a
+plan that reaches the builder anyway can still be built.
+
+The Fusion template does not count holes this way, so this is kernel-only.
