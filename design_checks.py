@@ -1496,6 +1496,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
             f"none of them can be read. Re-emit the plan with design_intent as "
             f"an object, as the output protocol shows it.",
             blocking=True))
+    findings += _overlapping_opening_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -4909,6 +4910,121 @@ def _spec_dims(requirements) -> dict[str, float]:
             if value is not None:
                 out[_dim_name(name)] = value
     return out
+
+
+#: The thinnest strip of wall worth leaving between two openings in one face.
+OPENING_WEB_MM = 1.5
+
+_OPENING_FACE = re.compile(r"(?<![\w(,])([+-][XY])\s+face\b|\bface\s*[=:]?\s*([+-][XY]|front|"
+                        r"back|left|right)\b|\b(front|back|left|right)\s+face\b", re.I)
+_THROUGH = re.compile(r"\bthrough\b", re.I)
+_SIZE_EXPR = r"\b{word}\s*(?:_mm)?\s*[=:]?\s*([\w.+\-*/ ()]+?)(?=\s*(?:,|;|$)|\s+(?:{stop})\b)"
+_STOPS = "width|height|depth|length|through|on|centre|center|at|operation"
+_CENTRE_TUPLE = re.compile(r"\bcent(?:re|er)(?:d)?\s*(?:at)?\s*[=:]?\s*"
+                           r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
+
+
+def _size_expr(step: str, word: str) -> str | None:
+    hit = re.search(_SIZE_EXPR.format(word=word, stop=_STOPS), step, re.I)
+    return hit.group(1) if hit else None
+
+
+def _top_level_split(text: str) -> list[str]:
+    parts, depth, cur = [], 0, ""
+    for ch in text:
+        depth += ch == "("
+        depth -= ch == ")"
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return parts + [cur]
+
+
+def _plan_value(expr: str, params: dict) -> float | None:
+    """A step's number: a literal, a parameter, or arithmetic over them."""
+    text = str(expr or "").strip()
+    if not text:
+        return None
+    for name in sorted(params, key=len, reverse=True):
+        text = re.sub(rf"\b{re.escape(name)}\b", f"({params[name]:g})", text)
+    num = _number(text)
+    if num is not None:
+        return num
+    import ast
+    try:
+        node = ast.parse(text, mode="eval")
+    except SyntaxError:
+        return None
+    if not all(isinstance(n, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant,
+                              ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub))
+               for n in ast.walk(node)):
+        return None
+    try:
+        return float(eval(compile(node, "<plan>", "eval"), {"__builtins__": {}}))
+    except (ZeroDivisionError, TypeError, ValueError):
+        return None
+
+
+def _overlapping_opening_findings(plan: dict) -> list[Finding]:
+    """Openings cut through one face that overlap, or leave no wall between.
+
+    A live 2026-10-10 Pi 5 case planned eight port slots along one long wall
+    — at x 6.75-13.25, 15.5-28.5, 27.5-40.5, 39.5-52.5, ... — each overlapping
+    or touching the next. Each cut after the first found part of its space
+    already gone: "removed 0 of 260", "opened no passage", and the builder spent
+    its steps on them. Two openings that overlap are one opening, and the
+    numbers to make it are in the plan.
+
+    Read off `[face_pocket]`/`[slot_cut]` steps that state a face, a width and a
+    centre, resolved through the plan's own parameters; grouped by face and
+    compared along the face. Blocking: the arithmetic is certain.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    by_face: dict[str, list[tuple[float, float, float, float, int]]] = {}
+    for n, st in enumerate(steps, 1):
+        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
+            continue
+        face = _OPENING_FACE.search(st)
+        centre = _CENTRE_TUPLE.search(st)
+        if not (face and centre):
+            continue
+        coords = _top_level_split(centre.group(1))
+        if len(coords) != 3:
+            continue
+        key = next(g for g in face.groups() if g).lower()
+        along = 1 if key in ("+x", "-x", "left", "right") else 0
+        w = _plan_value(_size_expr(st, "width") or "", params)
+        h = _plan_value(_size_expr(st, "height") or "", params)
+        c = _plan_value(coords[along], params)
+        z = _plan_value(coords[2], params)
+        if None in (w, h, c, z) or w <= 0 or h <= 0:
+            continue
+        by_face.setdefault(key, []).append((c - w / 2, c + w / 2, z - h / 2, z + h / 2, n))
+    findings: list[Finding] = []
+    for key, spans in by_face.items():
+        spans.sort()
+        clash = [(a, b) for i, a in enumerate(spans) for b in spans[i + 1:]
+                 if b[0] - a[1] < OPENING_WEB_MM
+                 and min(a[3], b[3]) - max(a[2], b[2]) > -OPENING_WEB_MM]
+        if not clash:
+            continue
+        pairs = "; ".join(f"steps {a[4]} and {b[4]} ({a[0]:g}-{a[1]:g} and "
+                          f"{b[0]:g}-{b[1]:g})" for a, b in clash[:4])
+        lo = min(a[0] for a, _ in clash)
+        hi = max(b[1] for _, b in clash)
+        findings.append(Finding(
+            "D9",
+            f"Openings cut through the {key} face overlap or leave less than "
+            f"{OPENING_WEB_MM:g} mm of wall between them: {pairs}. Each cut "
+            f"after the first finds part of its space already gone. Merge them "
+            f"into one opening spanning {lo:g} to {hi:g} along the face, or "
+            f"move them at least {OPENING_WEB_MM:g} mm apart.",
+            blocking=True))
+    return findings
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:

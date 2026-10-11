@@ -4572,4 +4572,92 @@ check("  ...while the same box built as a block still is",
               "2. [fillet_edges] Fillet the top edges of 'Base' R1"]))))
 
 
-raise SystemExit(report(min_checks=846))
+section("openings through one face that overlap are one opening")
+# The live 2026-10-10 Pi 5 case: eight port slots along -Y, each running into
+# the next. Every cut after the first found its space gone and failed.
+_ports = {"parameters": [
+    {"name": "wall_thickness", "value_mm": 2},
+    {"name": "port_slot_height", "value_mm": 10},
+    {"name": "slot1_width", "value_mm": 6.5}, {"name": "slot1_x", "value_mm": 10},
+    {"name": "slot2_width", "value_mm": 13}, {"name": "slot2_x", "value_mm": 22},
+    {"name": "slot3_width", "value_mm": 13}, {"name": "slot3_x", "value_mm": 34},
+    {"name": "slot_z", "value_mm": 8}],
+    "steps": [
+        "1. [enclosure] Build base and lid: length 90, width 60, height 25",
+        "2. [face_pocket] Cut port slot 1: width slot1_width, height "
+        "port_slot_height, depth wall_thickness, through=yes on base_body's -Y "
+        "face, centre at (slot1_x, wall_thickness/2, slot_z).",
+        "3. [face_pocket] Cut port slot 2: width slot2_width, height "
+        "port_slot_height, depth wall_thickness, through=yes on base_body's -Y "
+        "face, centre at (slot2_x, wall_thickness/2, slot_z).",
+        "4. [face_pocket] Cut port slot 3: width slot3_width, height "
+        "port_slot_height, depth wall_thickness, through=yes on base_body's -Y "
+        "face, centre at (slot3_x, wall_thickness/2, slot_z)."]}
+_ov = design_checks._overlapping_opening_findings(_ports)
+check("overlapping slots on one face are found", len(_ov) == 1, _ov)
+check("the finding blocks", bool(_ov) and _ov[0].blocking, _ov)
+check("it names the clashing steps and their spans",
+      bool(_ov) and "steps 3 and 4 (15.5-28.5 and 27.5-40.5)" in _ov[0].text, _ov)
+check("it gives the merged span", bool(_ov) and "15.5 to 40.5" in _ov[0].text, _ov)
+check("slots 1 and 2 are 2.25 mm apart, which is wall enough",
+      bool(_ov) and "steps 2 and 3" not in _ov[0].text, _ov)
+check("check_plan carries it",
+      any("overlap" in f.text for f in design_checks.check_plan(_ports)))
+
+# Silence: spaced apart, on different faces, or numbers that cannot be read.
+_spaced = json.loads(json.dumps(_ports))
+_spaced["parameters"][7]["value_mm"] = 40          # slot3_x: 33.5-46.5
+_spaced["parameters"][5]["value_mm"] = 24          # slot2_x: 17.5-30.5
+check("openings 3 mm apart are silent",
+      design_checks._overlapping_opening_findings(_spaced) == [])
+_faces = json.loads(json.dumps(_ports))
+_faces["steps"][2] = _faces["steps"][2].replace("-Y face", "+Y face")
+check("the same span on opposite faces is silent",
+      all("steps 2 and 3" not in f.text and "steps 3 and 4" not in f.text
+          for f in design_checks._overlapping_opening_findings(_faces)))
+_side = {"parameters": [], "steps": [
+    "1. [face_pocket] Cut slot: width 10, height 4, through on the +X face, "
+    "centre at (0, 10, 5).",
+    "2. [face_pocket] Cut slot: width 10, height 4, through on the +X face, "
+    "centre at (0, 30, 5)."]}
+check("a side face is read along Y: 20 mm apart is silent",
+      design_checks._overlapping_opening_findings(_side) == [])
+_side["steps"][1] = _side["steps"][1].replace("(0, 30, 5)", "(0, 18, 5)")
+check("a side face is read along Y: 8 mm apart with 10 mm widths overlaps",
+      len(design_checks._overlapping_opening_findings(_side)) == 1)
+_unknown = {"parameters": [], "steps": [
+    "1. [face_pocket] Cut slot: width w_unknown, through on the -Y face, "
+    "centre at (10, 0, 5).",
+    "2. [face_pocket] Cut slot: width w_unknown, through on the -Y face, "
+    "centre at (12, 0, 5)."]}
+check("a width the plan never defines is not guessed",
+      design_checks._overlapping_opening_findings(_unknown) == [])
+check("a hole step is not read as an opening on a face",
+      design_checks._overlapping_opening_findings({"steps": [
+          "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
+          "2. [hole] width 5 on the -Y face, centre at (11, 0, 5)"]}) == [])
+
+# The 2026-10-11 sweep's two false positives: a corner written "(-X,-Y)" read
+# as a face, against a port on that face. And openings stacked one above the
+# other share a span along the face without touching.
+check("a corner written (-X,-Y) is not a face",
+      design_checks._overlapping_opening_findings({"steps": [
+          "3. [face_pocket] Cut lip-recess pocket on boss at (-X,-Y): width 6, "
+          "height 6, through, center at (-40, -25, 22).",
+          "8. [face_pocket] Cut port access on -X face: width 20, height 10, "
+          "through, center at (-45, -24, 22)."]}) == [])
+check("openings stacked at different heights are silent",
+      design_checks._overlapping_opening_findings({"steps": [
+          "1. [face_pocket] USB upper: width 13, height 6, through the -Y face, "
+          "centre at (20, 0, 6)",
+          "2. [face_pocket] USB lower: width 13, height 6, through the -Y face, "
+          "centre at (20, 0, 14)"]}) == [])
+check("blind pockets are not openings through the wall",
+      design_checks._overlapping_opening_findings({"steps": [
+          "1. [face_pocket] Label recess: width 13, height 6, depth 0.5 on the "
+          "-Y face, centre at (20, 0, 6)",
+          "2. [face_pocket] Logo recess: width 13, height 6, depth 0.5 on the "
+          "-Y face, centre at (25, 0, 6)"]}) == [])
+
+
+raise SystemExit(report(min_checks=861))
