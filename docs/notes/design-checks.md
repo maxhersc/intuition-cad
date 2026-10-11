@@ -20,6 +20,7 @@ Sections in this file:
 - Plans in an order that cannot run are repaired, not reviewed
 - A holder has to let the article out again
 - The article had nowhere to live, so its size became the part's
+- One re-review, not two — the design phase was most of a run
 
 
 ## Design quality (the thing this system is actually for)
@@ -2225,4 +2226,28 @@ pointed out to the planner (advisory: derive the envelope from the article).
 Silent for every spec without the field, which is every spec on record, so the
 replay over the logs is trivially silent; the coverage is the fixture set in
 `test_function_logic`.
+## One re-review, not two — the design phase was most of a run
+
+A 2026-10-10 baseline on the kernel ("a desk holder that keeps six AA batteries
+standing upright...") spent **693 of its 858 working seconds** in planning and
+review — five planner calls at 76 s and three reviews at 105 s — against 92 s
+for the entire build. That was not unusual: of 75 logged gates, 125 verdicts
+were rejections and 37 passes, and most runs went the full three reviews.
+
+The rounds after the first could not buy what they looked like they bought. A
+NEW objection after round 1 is set aside by design (`convergence.fresh`), so a
+later round only re-checks that round 1's points were done, while
+`_fold_final_review` already writes the last review into the plan and re-runs
+the arithmetic on it with no reviewer at all. `MAX_DESIGN_REVISIONS` is now 1:
+one review, one replan, one re-review, the fold. That drops a reviewer call and
+a planner call — about three minutes — from a typical run and keeps the
+re-check of the first round's points. `test_design_gate`'s fold section is now
+written in terms of the cap, so it holds at any value.
+
+Of that baseline's six round-1/round-2 objections, two were the same one: its
+`closed_by` listed the access as `"+Z": "none — the opening faces straight
+up"`. `plan_repair._access_not_closed` already removed an access entry naming a
+lid; it now also removes one whose text says nothing closes it, which is the
+planner describing its own opening in the wrong list. An entry naming a wall
+"with an opening" is still left for the gate.
 

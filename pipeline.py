@@ -183,7 +183,19 @@ MAX_BUILDER_STEPS      = 60   # build/get_state calls per build attempt
 # first build plus a half-length remedial pass — scaled to the new floor.
 MAX_PHASE_BUILDER_STEPS = 90
 MAX_REVIEW_ITERATIONS  = 2    # analysis passes per review loop before escalating
-MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before building
+# Replans the design gate may demand before building — ONE re-review, then
+# the fold. It was 2, and the design phase became the most expensive part of
+# a run: 75 logged gates rejected 125 times and passed 37, most runs went the
+# full three reviews, and a 2026-10-10 baseline (a six-cell AA holder) spent
+# 693 of its 858 working seconds in planning and review against 92 in the
+# whole build. The rounds after the first cannot buy what they look like they
+# buy: a new objection there is set aside by design ("THE FIRST REVIEW IS THE
+# REVIEW", `convergence.fresh`), so a later round can only re-check that the
+# first round's points were done — and `_fold_final_review` already writes
+# the last review into the plan and re-runs the arithmetic on it for free.
+# One re-review keeps that check for the first round's points and drops a
+# reviewer call and a planner call (about three minutes) from a typical run.
+MAX_DESIGN_REVISIONS   = 1
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 # fetch/search turns the researcher gets before the harness takes what it has.
 # Small, and for the same reason every other budget here is: an agent call is
