@@ -2214,3 +2214,13 @@ plan or brief is about screws and a later step builds a boss, standoff or pilot
 or drills the lid, and sends the plan to closure `screws`. It fires on the two
 Pi runs that did this.
 
+**And its corners are already rounded.** A live Pi 5 case built entirely
+with `[enclosure]` was failed D1 twice — "no fillet or chamfer feature
+anywhere, sharp on every edge" — because the action draws its outline with
+rounded vertical corners (R3 by default) and no fillet FEATURE appears; a
+second fillet on those corners cannot form, so the rebuild could not satisfy
+it. `_rounded_by_construction` silences that D1 only with evidence from both
+sides: the plan builds with `[enclosure]` without zeroing `corner_r_mm`, AND a
+built body reports smooth (tangent) edges. A hand-built box with no fillet is
+still D1.
+

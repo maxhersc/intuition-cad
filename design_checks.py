@@ -6024,7 +6024,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
 
-    findings += _finishing_findings(state)
+    findings += _finishing_findings(state, plan)
     findings += _body_count_findings(bodies, plan, requirements)
     findings += _consumed_gear_findings(state)
     findings += _hollow_findings(bodies, fam_name, fam)
@@ -6476,9 +6476,30 @@ def _finishing_ran(state: dict) -> bool | None:
         for e in timeline if isinstance(e, dict) and _applied(e))
 
 
-def _finishing_findings(state: dict) -> list[Finding]:
+def _rounded_by_construction(state: dict, plan) -> bool:
+    """Are the outside edges rounded by the body's own shape, not a fillet?
+
+    `[enclosure]` draws its base and lid with rounded vertical corners (R3
+    unless told `corner_r_mm` 0), so a case built with it is rounded where a
+    hand meets it and has no fillet FEATURE to show for it. A live 2026-10-10
+    Pi 5 case was failed D1 — "sharp on every edge" — twice for that, and a
+    second fillet on the same corners cannot form, so the rebuild could not
+    satisfy it. Both sides are asked: the plan builds with `[enclosure]` and
+    does not zero its radius, AND a built body really has smooth (tangent)
+    edges — so a plan that merely names the action proves nothing.
+    """
+    raw = (plan or {}).get("steps") if isinstance(plan, dict) else None
+    text = "\n".join(map(str, raw)) if isinstance(raw, list) else str(raw or "")
+    if "[enclosure]" not in text or re.search(r"corner_r(?:_mm)?\s*[=:]?\s*0\b",
+                                               text):
+        return False
+    return any(isinstance(b, dict) and (b.get("tangent_edges") or 0) >= 4
+               for b in state.get("bodies") or [])
+
+
+def _finishing_findings(state: dict, plan=None) -> list[Finding]:
     ran = _finishing_ran(state)
-    if ran is not False:
+    if ran is not False or _rounded_by_construction(state, plan):
         return []
     timeline = state.get("timeline")
     return [Finding(

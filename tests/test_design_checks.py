@@ -4679,4 +4679,21 @@ check("  ...as is a plain one for a [hinge] with no screw in sight",
       design_checks._enclosure_hand_screws_findings({"steps": [
           _PLAIN, "3. [hinge] on the back edge"]}, "a hinged box") == [])
 
-raise SystemExit(report(min_checks=866))
+section("an [enclosure]'s rounded corners are finished edges, not 'sharp on every edge'")
+_TL = {"timeline": [{"entity_type": "ExtrudeFeature", "name": "Extrude1"},
+                    {"entity_type": "ShellFeature", "name": "Shell1"}],
+       "bodies": [{"name": "Base", "tangent_edges": 8}]}
+_EP = {"steps": ["1. [enclosure] 91 x 62 x 29, closure screws"]}
+check("a box from [enclosure] with smooth corners in the state is not D1",
+      design_checks._finishing_findings(_TL, _EP) == [])
+check("  ...but naming the action proves nothing without the smooth edges",
+      len(design_checks._finishing_findings(
+          {**_TL, "bodies": [{"name": "Base", "tangent_edges": 0}]}, _EP)) == 1)
+check("  ...nor does an [enclosure] told corner_r_mm 0",
+      len(design_checks._finishing_findings(
+          _TL, {"steps": ["1. [enclosure] 91 x 62 x 29, corner_r_mm=0"]})) == 1)
+check("  ...and a hand-built box with no fillet is still D1",
+      len(design_checks._finishing_findings(
+          _TL, {"steps": ["1. [extrude_rectangle] box", "2. [shell_body]"]})) == 1)
+
+raise SystemExit(report(min_checks=870))
