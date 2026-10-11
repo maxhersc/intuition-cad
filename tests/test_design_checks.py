@@ -5392,6 +5392,22 @@ check("a standoff written 'at (x, y, z)' is read",
 check("check_plan carries it",
       any("does not fit between" in f.text
           for f in design_checks.check_plan(_pi_box())))
+section("a numbered port opening, or its coordinate, is not a hand opening")
+# Every blocking firing of the 25 mm opening floor in the logs was a port
+# cut-out's size or position: opening2_height_mm 7, opening1_z_mm 1. The last
+# Pi case went to the builder with two of them standing against it.
+def _op_params(**vals):
+    return {"parameters": [{"name": k, "value_mm": v} for k, v in vals.items()]}
+
+
+check("opening1_z_mm 1 and opening2_height_mm 7 are not under-size hand openings",
+      not any("is the floor" in f.text or "floor on either" in f.text
+              for f in design_checks._parameter_findings(
+                  _op_params(opening1_z_mm=1, opening2_height_mm=7,
+                             opening_x_center=5), None, None)))
+check("a handle opening under 25 mm still is",
+      any("floor on either" in f.text for f in design_checks._parameter_findings(
+          _op_params(handle_opening=20), None, None)))
 
 
 raise SystemExit(report(min_checks=933))

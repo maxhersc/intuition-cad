@@ -57,6 +57,8 @@ what it was load-bearing for.
 - The last replan got one try, and a try that mostly worked was thrown away
 
 - A device the screw bosses leave no room for, and openings through the rim
+
+- A port opening read as a hand opening
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -2804,3 +2806,16 @@ Two parsing fixes came with it:
   matches as "lid" plus the rest of the word.
 - `_standoff_boss_findings` reads a post given "at (x, y, z)", not only
   "starting at (x, y, z)".
+
+
+## A port opening read as a hand opening
+
+`_OPENING_PARAM` flags a parameter named "opening" under 25 mm, the floor
+`HUMAN_FACTORS` gives for a gap fingers pass through. Every blocking firing in
+the logged plans, 21 of them, was a port cut-out's size or position in a case
+wall: `opening2_height_mm` 7, `opening1_z_mm` 1. The last Pi case
+(20261011_182839) was built with two of them standing as blocking issues
+against it, and they made a plan with no defects score worse than one with
+some. `_NOT_A_HAND_GAP` excludes a numbered opening and a coordinate (`_x`,
+`_y`, `_z`, centre, position, offset). The real hand openings on record
+(`handle_opening`, `neck_opening_dia`) are still read.

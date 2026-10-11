@@ -219,6 +219,15 @@ _MULTI_BODY = re.compile(
 #: 2 mm lid. A finger word counts only with an opening noun attached.
 _OPENING_PARAM = re.compile(
     r"opening|finger_(?:gap|loop|hole|clear)|grip_gap|clear_gap", re.I)
+#: An "opening" parameter that is no gap a hand passes through: a numbered
+#: opening (`opening2_height_mm` — a port cut-out in a case wall) or a
+#: coordinate (`opening1_z_mm`, `opening_x_center`). Every blocking firing of
+#: the rule above in the logged plans was one of these — 21 of them, across Pi
+#: case plans, the last of which (20261011_182839) went to the builder with
+#: "opening1_z_mm is 1 mm, 25 mm is the floor" standing against it.
+_NOT_A_HAND_GAP = re.compile(
+    r"opening_?\d|(?:^|_)[xyz](?:_|$)|cent(?:er|re)|(?:^|_)pos(?:ition)?(?:_|$)|offset",
+    re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
 #: Parameters naming the INSIDE of a vessel — the dimension that decides
 #: whether it works, and the one no logged plan has ever stated. An interior
@@ -4425,7 +4434,7 @@ def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
             blocking=True))
     else:
         for name, value in _parameters(plan):
-            if not _OPENING_PARAM.search(name):
+            if not _OPENING_PARAM.search(name) or _NOT_A_HAND_GAP.search(name):
                 continue
             if abs(value - clear_span) > 1.0:
                 findings.append(Finding(
@@ -7102,7 +7111,8 @@ def _family_feature_findings(plan, requirements, fam_name,
 def _parameter_findings(plan, fam_name, fam) -> list[Finding]:
     findings: list[Finding] = []
     for name, value in _parameters(plan):
-        if _OPENING_PARAM.search(name) and value < MIN_OPENING:
+        if (_OPENING_PARAM.search(name) and not _NOT_A_HAND_GAP.search(name)
+                and value < MIN_OPENING):
             findings.append(Finding(
                 "D3",
                 f"Parameter '{name}' is {value:g} mm. {MIN_OPENING:g} mm is the "
