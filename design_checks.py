@@ -1498,6 +1498,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
             blocking=True))
     findings += _overlapping_opening_findings(plan or {})
     findings += _boss_clearance_findings(plan or {})
+    findings += _standoff_boss_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -5187,6 +5188,61 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
             f"An opening on this wall fits between {axis} "
             f"{mid - reach:g} and {mid + reach:g}; {fix}.",
             blocking=True))
+    return findings
+
+
+_START_TUPLE = re.compile(r"\bstart(?:ing)?\s*(?:at|point)?\s*[=:]?\s*"
+                          r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
+
+
+def _standoff_boss_findings(plan: dict) -> list[Finding]:
+    """A standoff for the board put where the lid's screw boss already stands.
+
+    20261011_123828 planned four standoffs at (+-40, +-25.5) in a 90 x 61 box
+    closed with M3 screws. `enclosure_layout` stands the lid's bosses at
+    (+-41.06, +-26.56), Ø6.6, so each standoff was swallowed by a boss: the
+    finished case had four corner columns and nothing at the board's own
+    holes. A board's mounting pattern is a fact about the board; the corners
+    of the box are where its lid screws go.
+
+    Blocking, for a vertical `[rod]` step that starts inside a screws box and
+    whose axis comes within the two radii of a boss.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    box = next((b for b in (_enclosure_box(st, params) for st in steps
+                            if "[enclosure]" in st) if b), None)
+    if not box or box.get("closure") != "screws":
+        return []
+    findings: list[Finding] = []
+    for n, st in enumerate(steps, 1):
+        if "[rod]" not in st or not re.search(r"\b(?:axis\s*=?\s*z|along\s+z)\b", st, re.I):
+            continue
+        start = _START_TUPLE.search(st)
+        if not start:
+            continue
+        coords = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", c)
+                  for c in _top_level_split(start.group(1))]
+        if len(coords) < 2:
+            continue
+        x, y = (_plan_value(c, params) for c in coords[:2])
+        dia = _plan_value(_size_expr(st, r"(?:diameter|dia)") or "", params) or 0.0
+        if x is None or y is None:
+            continue
+        for bx, by in box["bosses"]:
+            gap = math.hypot(x - bx, y - by)
+            if gap < (box["boss_dia"] + dia) / 2.0:
+                findings.append(Finding(
+                    "D3",
+                    f"Step {n} stands a post at ({x:g}, {y:g}), inside the "
+                    f"lid's {box['slots']['screw']} screw boss at ({bx:g}, "
+                    f"{by:g}) (Ø{box['boss_dia']:g}): it merges into the boss "
+                    f"and holds nothing. A board's standoffs go under ITS OWN "
+                    f"mounting holes — a fact about the board to look up — "
+                    f"and the box's corners are where the lid screws go.",
+                    blocking=True))
+                break
     return findings
 
 

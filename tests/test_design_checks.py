@@ -4750,4 +4750,30 @@ check("check_plan carries it",
       any("screw bosses" in f.text for f in design_checks.check_plan(_boxed(_rj))))
 
 
-raise SystemExit(report(min_checks=874))
+section("a board's standoff is not put inside the lid's screw boss")
+# 20261011_123828: standoffs at (+-40, +-25.5) in a 90 x 61 screws box, whose
+# bosses stand at (+-41.06, +-26.56): four corner columns, nothing under the board.
+_sb = design_checks._standoff_boss_findings
+
+
+def _posts(x, y, closure="screws"):
+    return {"steps": [
+        f"1. [enclosure] Build base and lid: length 90, width 61, height 24, "
+        f"wall 2, lid 2, closure {closure}.",
+        f"2. [rod] Join a rod of diameter 6, length 3.8, along Z, starting at "
+        f"( {x}, {y}, 2 ) -> 'standoff1' joined to 'base_body'."]}
+
+
+_f = _sb(_posts(-40, -25.5))
+check("a standoff inside a corner boss is blocked",
+      len(_f) == 1 and _f[0].blocking and "(-41.06, -26.56)" in _f[0].text, _f)
+check("a standoff under the board's own hole, clear of the bosses, is not",
+      _sb(_posts(-29, -24.5)) == [])
+check("a box with no screws has no bosses to stand in",
+      _sb(_posts(-40, -25.5, closure="lip")) == [])
+check("check_plan carries it",
+      any("screw boss" in f.text and "holds nothing" in f.text
+          for f in design_checks.check_plan(_posts(-40, -25.5))))
+
+
+raise SystemExit(report(min_checks=878))
