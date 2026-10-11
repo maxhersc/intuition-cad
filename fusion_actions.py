@@ -326,6 +326,11 @@ SLOT_ALIASES = {
 #: `slot_cut` and was refused for it.
 NOOP_SLOTS = {"corner_r_mm": 0}
 
+#: Actions that go straight through along Z, so a Z centre cannot change what
+#: they do. `hole` was sent `center_z_mm` three times on 2026-10-10 alone, each
+#: one a refusal and a model call.
+THROUGH_Z = ("hole",)
+
 
 def normalise_args(action: Action, args: dict) -> dict:
     """*args* with the slips whose meaning is certain repaired.
@@ -365,6 +370,8 @@ def normalise_args(action: Action, args: dict) -> dict:
 
     for old, new in SLOT_ALIASES.items():
         take(old, new)
+    if action.id in THROUGH_Z and "center_z_mm" not in names:
+        out.pop("center_z_mm", None)
     for slot_name, nothing in NOOP_SLOTS.items():
         if slot_name in out and slot_name not in names:
             try:

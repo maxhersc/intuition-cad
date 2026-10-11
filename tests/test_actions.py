@@ -1521,6 +1521,11 @@ check("  ...a real one is left for render to refuse — it asked for something",
 check("  ...and an action that HAS the slot keeps its zero",
       _n(fusion_actions.get("extrude_rectangle"), {"corner_r_mm": 0})
       == {"corner_r_mm": 0})
+check("a Z centre on a hole that goes straight through along Z is dropped",
+      _n(fusion_actions.get("hole"), {"body_name": "Lid", "center_x_mm": 5,
+                                      "center_y_mm": 5, "center_z_mm": 21,
+                                      "dia_mm": 3.2})
+      == {"body_name": "Lid", "center_x_mm": 5, "center_y_mm": 5, "dia_mm": 3.2})
 check("every alias lands on a slot some action really has",
       all(any(new in {sl.name for sl in fusion_actions.get(i).slots}
               for i in fusion_actions.ids())
@@ -10468,4 +10473,4 @@ check("the planner is told height includes the lid, and not to list the lid "
 
 # 1560 -> 1520: the recipe and topic trimming checks were removed with the
 # machinery (the builder is actions-only, so there is no script sheet to trim).
-raise SystemExit(report(min_checks=1527))
+raise SystemExit(report(min_checks=1528))
