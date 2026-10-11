@@ -24,6 +24,7 @@ Sections in this file:
 - Positions measured from a corner, on a body built round the origin
 - A box and its lid composed by hand, when [enclosure] builds both
 - A reviewer whose answer cannot be read has no opinion; it does not end the run
+- A part the user named, that no step builds
 
 
 ## Design quality (the thing this system is actually for)
@@ -2341,4 +2342,30 @@ still blocked. A cancel is not a PipelineError and still stops the run.
 `test_design_gate` drives both: a clean plan passes, a plan the arithmetic
 blocks is still replanned, and the inspector returns a verdict rather than
 raising.
+## A part the user named, that no step builds
+
+A live 2026-10-10 Pi 5 case brief said "a screw on lid on the top for m3
+screws". The approved plan built an open box: no lid, and no step that so much
+as said the word. Every check passed it — they measure what a plan builds
+against the knowledge — and `_dropped_requirement_findings` reads only the
+spec's `features`, while the lid lived in its `constraints`.
+
+`_named_part_findings` (blocking, D9) compares the plan with the BRIEF for a
+short list of separate parts (`NAMED_PARTS`: lid, hinge, handle, drawer, door):
+when the user's words name one, without negating it ("no lid", "lidless"), and
+the plan uses none of the words a plan building one would use, the plan is
+blocked, quoting the brief. Swept over 87 logged runs (brief against final
+plan) it fires once — that lidless Pi case.
+
+**And the openings the brief asks for.** A later live run ("it needs all the
+plugs accessible") was approved with `[enclosure]` closure screws — bosses,
+pilots, lid holes, all right — and not one opening. When the brief wants
+ports, plugs, connectors or sockets reachable, the plan must have a step that
+CUTS and says what it lets through (`_CUTTING` and `_EXPOSING` in the same
+step): "cut a pocket ... to expose the HDMI/USB/Ethernet connectors", "cut the
+port cutouts", "cut port slots" all count; a lid-recess pocket or a screw hole
+does not. A first version matched words across the whole plan and was fooled
+by "hollowed OPEN at the top" (the shared-prefix matcher read it as
+"opening"), and then missed plans that said "pocket ... to expose"; judged
+step by step, over 91 logged runs it fires on that run alone.
 

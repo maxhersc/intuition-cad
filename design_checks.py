@@ -1613,6 +1613,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _enclosure_findings(plan or {})
         findings += _enclosure_redrill_findings(plan or {})
         findings += _enclosure_hand_screws_findings(plan or {}, brief)
+        findings += _named_part_findings(plan or {}, brief)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -5825,6 +5826,93 @@ def _constraint_findings(plan, requirements, envelope, fam) -> list[Finding]:
             f"constraint is one the user has since revised.",
             blocking=False))
     return findings
+
+
+#: Parts a user names that a plan can quietly leave out, and the words a plan
+#: building one would use. Deliberately few, and each one a separate PIECE or a
+#: mechanism, never a quality: "a lid" is checkable; "sturdy" is not.
+NAMED_PARTS = {
+    "lid": ("lid", "lids", "cover", "cap", "enclosure", "hinge"),
+    "hinge": ("hinge", "hinged", "knuckle", "pivot"),
+    "handle": ("handle", "grip", "loop"),
+    "drawer": ("drawer", "drawers"),
+    "door": ("door", "doors", "flap"),
+}
+
+#: A brief that wants a device's connectors reachable, and the words a plan
+#: cutting openings for them would use. A live 2026-10-10 Pi 5 run ("it needs
+#: all the plugs accessible") was approved with no opening at all: the lid,
+#: the bosses and the screw holes were all there, the ports were not.
+_WANTS_ACCESS = re.compile(r"\b(?:ports?|plugs?|connectors?|sockets?)\b", re.I)
+_CUTTING = re.compile(r"\bcut|pocket|slot_cut|\bslot|operation[ =:]*cut", re.I)
+_EXPOSING = re.compile(r"\bports?\b|\bplugs?\b|connector|\busb|\bhdmi|ethernet|"
+                       r"\bjack|socket|expose|access|opening|cut-?outs?|window|"
+                       r"aperture|\bslots?\b", re.I)
+
+
+def _named_part_findings(plan, brief) -> list[Finding]:
+    """A part the USER named, that no step of the plan builds.
+
+    A live 2026-10-10 Pi 5 case brief said "a screw on lid on the top for m3
+    screws"; the approved plan built an open box — no lid, no step that so much
+    as said the word — and every check passed it, because they measure what a
+    plan builds against the knowledge and nothing compared it with what the
+    user asked for by name. `_dropped_requirement_findings` reads the spec's
+    `features`, and a lid lives in its `constraints`, where the plan is free.
+
+    Blocking, and narrow on purpose: only the parts in `NAMED_PARTS`, only when
+    the brief's own words name one (an explicit "no lid" / "lidless" silences
+    it, see `_negated`), and only when the plan uses none of the words a plan
+    building one would use. Silent when no brief is supplied.
+    """
+    if not brief:
+        return []
+    text = str(brief)
+    plan_words, _ = _plan_vocabulary(plan)
+    findings: list[Finding] = []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else [str(raw or "")]
+    # An opening is a step that CUTS and says what it lets through. Judged
+    # step by step: "cut a pocket ... to expose the HDMI/USB/Ethernet
+    # connectors", "cut the port cutouts", "cut port slots" all count, and a
+    # lid-recess pocket or a screw hole does not.
+    opens = any(_CUTTING.search(st) and _EXPOSING.search(st) for st in steps)
+    if (_WANTS_ACCESS.search(text) and not _negated("port", text)
+            and not opens):
+        findings.append(Finding(
+            "D9",
+            f"The brief wants the device's connectors reachable "
+            f"(\"{_brief_quote(text, _WANTS_ACCESS.search(text).group(0))}\") "
+            f"and no step cuts an opening for them. Cut them through the "
+            f"walls they face — [face_pocket] through=yes on the base's sides — "
+            f"sized generously where a connector's exact position is not "
+            f"established.",
+            blocking=True))
+    for part, words in NAMED_PARTS.items():
+        if not re.search(rf"\b{part}s?\b", text, re.I) or _negated(part, text):
+            continue
+        if _shares_a_word(set(words), plan_words):
+            continue
+        findings.append(Finding(
+            "D9",
+            f"The brief asks for a {part} (\"{_brief_quote(text, part)}\") and no "
+            f"step or parameter in this plan builds one — nothing in it says "
+            f"{', '.join(words[:3])}. The user named it, so the part is not "
+            f"finished without it: add the steps that make it"
+            + (" ([enclosure] builds a box and its lid together, closure "
+               "`screws` for a screwed lid)" if part == "lid" else "")
+            + ".",
+            blocking=True))
+    return findings
+
+
+def _brief_quote(text: str, word: str, span: int = 50) -> str:
+    """The stretch of the brief around *word*, for a finding to quote."""
+    found = re.search(rf"\b{word}s?\b", text, re.I)
+    if not found:
+        return ""
+    start = max(0, found.start() - span // 2)
+    return " ".join(text[start:found.end() + span // 2].split())
 
 
 def _family_feature_findings(plan, requirements, fam_name,
