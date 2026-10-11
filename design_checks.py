@@ -4915,7 +4915,7 @@ def _spec_dims(requirements) -> dict[str, float]:
 #: The thinnest strip of wall worth leaving between two openings in one face.
 OPENING_WEB_MM = 1.5
 
-_OPENING_FACE = re.compile(r"(?<![\w(,])([+-][XY])\s+face\b|\bface\s*[=:]?\s*([+-][XY]|front|"
+_OPENING_FACE = re.compile(r"(?<![\w(,])([+-][XY])\s+face\b|\bface\s*[=:]?\s*[\x22\x27`]?([+-][XY]|front|"
                         r"back|left|right)\b|\b(front|back|left|right)\s+face\b", re.I)
 _THROUGH = re.compile(r"\bthrough\b", re.I)
 _SIZE_EXPR = r"\b{word}\s*(?:_mm)?\s*[=:]?\s*([\w.+\-*/ ()]+?)(?=\s*(?:,|;|$)|\s+(?:{stop})\b)"

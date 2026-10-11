@@ -4632,6 +4632,12 @@ _unknown = {"parameters": [], "steps": [
     "centre at (12, 0, 5)."]}
 check("a width the plan never defines is not guessed",
       design_checks._overlapping_opening_findings(_unknown) == [])
+check("a face written as a quoted slot value is read",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "1. [face_pocket] Cut A: face='-Y', width=12, height=7, centre at "
+          "(-10, -30.5, 7), through=yes.",
+          "2. [face_pocket] Cut B: face='-Y', width=12, height=7, centre at "
+          "(0, -30.5, 7), through=yes."]})) == 1)
 check("a hole step is not read as an opening on a face",
       design_checks._overlapping_opening_findings({"steps": [
           "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
@@ -4660,4 +4666,4 @@ check("blind pockets are not openings through the wall",
           "-Y face, centre at (25, 0, 6)"]}) == [])
 
 
-raise SystemExit(report(min_checks=861))
+raise SystemExit(report(min_checks=862))
