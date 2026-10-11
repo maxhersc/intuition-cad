@@ -2277,12 +2277,14 @@ pipeline.get_agent_decision = _saved_decision
 section("a case for a named device researches where its connectors are")
 # Every Pi 5 case on record researched its outline and guessed its port
 # openings — "two long slots, front and rear" — for a board whose USB and
-# Ethernet stack is on a short end.
+# Ethernet stack is on a short end. (Fixtures name boards design_knowledge
+# does not hold: a board it holds is not researched at all.)
 check("a case, mount or housing for a named device names the device",
-      research.targets("make a case for a raspberry pi 5").device == "raspberry pi 5"
-      and research.targets("a wall mount for an Arduino Uno").device == "Arduino Uno")
+      research.targets("make a case for a jetson nano").device == "jetson nano"
+      and research.targets("a wall mount for a BeagleBone Black").device
+      == "BeagleBone Black")
 check("  ...and a lowercase brief naming one now triggers research at all",
-      bool(research.targets("make a case for a raspberry pi 5")))
+      bool(research.targets("make a case for a jetson nano")))
 check("  ...while a holder for an unnamed article, a mug, an SD holder do not "
       "name a device",
       not research.targets("Design a holder for a TV remote control.").device
@@ -2297,11 +2299,11 @@ pipeline.get_agent_decision = lambda agent, prompt, **k: (
     _dp.append(prompt) or {"thought": "t", "tool": "skip", "reason": "x"})
 try:
     pipeline.stage_research(pipeline.PipelineContext(
-        brief="Design a protective case for a Raspberry Pi 5."))
+        brief="Design a protective case for a Jetson Nano."))
 finally:
     research.search, pipeline.get_agent_decision = _saved_d
 check("the harness searches for the device's connector layout beside its size",
-      any("ports connectors layout" in q and "Raspberry Pi 5" in q for q in _dq), _dq)
+      any("ports connectors layout" in q and "Jetson Nano" in q for q in _dq), _dq)
 check("  ...and asks the researcher which EDGE each connector is on",
       _dp and "WHICH EDGE each connector" in _dp[0])
 
