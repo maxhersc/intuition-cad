@@ -148,11 +148,11 @@ first and derive the outside from it; a part sized from the outside in comes
 out looking right and doing nothing.
 
 A VESSEL IS ITS CAVITY. Derive it in this order, and state every line:
-    inner_dia    = outer_dia − 2 × wall
+    inner_dia    = outer_dia - 2 × wall
     floor        = wall        (a shell with the top face removed leaves
                                 exactly one wall under the cavity — thicken it
                                 only on purpose, never past 0.2 × height)
-    cavity_depth = height − floor
+    cavity_depth = height - floor
     capacity_ml  = π/4 × inner_dia² × cavity_depth ÷ 1000
 Then check that capacity against what the object is FOR, brim-full:
     coffee mug ≥ 250 ml   tumbler ≥ 250   bowl ≥ 400

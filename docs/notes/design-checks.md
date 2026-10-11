@@ -2149,3 +2149,13 @@ The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
 
+**A minus sign typed as another character is written `-` first.** 23 of the
+219 logged plans type a minus or a hyphen as U+2011 (the non-breaking hyphen)
+or U+2212 (the minus sign). 20261011_051812 wrote "on the \u2011Y face ... centre
+at (\u201120,0)". Every regex in `design_checks` reads that as a step with no face
+and no centre, so each check that should have read it was skipped without a
+word, the same vacuity `min_checks` guards against in the tests.
+`_ascii_minus` runs first, over the steps, the parameters and the intent:
+U+2010, U+2011, U+2012 and U+2212 always become `-`, and an en dash only where
+it stands against a number or an axis letter. The em dash is prose and stays.
+
