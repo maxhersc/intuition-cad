@@ -481,7 +481,14 @@ def targets(brief: str) -> Targets:
             unique.append(url)
     without_urls = _URL_RE.sub(" ", text)
     without_urls = _BARE_URL_RE.sub(" ", without_urls)
-    return Targets(urls=unique[:4], subjects=_subjects(without_urls),
+    # A BOARD THE KNOWLEDGE ALREADY HAS IS NOT A SUBJECT. `design_knowledge.
+    # BOARDS` holds its footprint, holes and connector edges, and the
+    # connector table its height; a live Pi 5 run (20261011_161108) spent
+    # over half an hour in research on exactly those, on pages that answered
+    # 403 or quoted bare numbers. A link the user gave is still read.
+    subjects = [s for s in _subjects(without_urls)
+                if design_knowledge.board_named(s) is None]
+    return Targets(urls=unique[:4], subjects=subjects,
                    unfamiliar=_unfamiliar(without_urls))
 
 
