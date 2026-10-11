@@ -26,6 +26,7 @@ Sections in this file:
 - A reviewer whose answer cannot be read has no opinion; it does not end the run
 - A part the user named, that no step builds
 - A case for a device, sized for its bare circuit board
+- Two openings that overlap are one opening
 
 
 ## Design quality (the thing this system is actually for)
@@ -2386,3 +2387,29 @@ into). Silent for the device at its real height, a low board such as a 5 mm
 one, an SD card, and a board with no connectors in sight. Over 198 logged plans
 it fires on that run's plan alone.
 
+
+## Two openings that overlap are one opening
+
+A live Pi 5 case (20261011_024959) planned eight port slots along its -Y wall,
+spaced by the connectors' centres and sized by their widths, so each ran into
+the next: 15.5-28.5, 27.5-40.5, 39.5-52.5 and on. The first cut went through.
+Every one after it found part of its space already gone, came back "removed
+0" or "opened no passage", and the builder spent the rest of the run
+rewinding, re-sending and asking `get_state` what it was looking at. Nothing
+upstream had added the numbers up, though every one of them was in the plan.
+
+`_overlapping_opening_findings` does that sum. It reads every
+`[face_pocket]`/`[slot_cut]` step that says THROUGH, names its side face
+(`-Y face`, `face=front`, `front face`; a corner written `(-X,-Y)` is not a
+face), and states a width, a height and a three-coordinate centre, all resolved
+through the plan's own parameters. Openings on one face whose spans along it
+come within `OPENING_WEB_MM` of each other and whose heights overlap are
+reported, BLOCKING, with the merged span to cut instead. Anything it cannot
+resolve it leaves alone: a guessed width would be worse than none.
+
+It runs whether or not the intent is well-formed, since it reads only steps
+and parameters. Swept over 211 logged plans it fires on four, all real: the
+two plans of that Pi 5 run and two of 20261010_162526, which put two 12.5 mm
+slots 5 mm apart on one face. The first draft fired on two more, both the
+corner-as-face mistake above; `tests/test_design_checks.py` holds both
+false positives, the stacked-port case and the blind-recess case to silence.
