@@ -20,6 +20,7 @@ Sections in this file:
 - Plans in an order that cannot run are repaired, not reviewed
 - Two openings that overlap are one opening
 - Connectors are standards, and the agents guessed them
+- A case for a board, and nothing in it holds the board
 
 
 ## Design quality (the thing this system is actually for)
@@ -2238,3 +2239,28 @@ run built the plan the gate had rejected. `raise_device_height` runs in
 `Spec corrected:` note and an assumption saying why. The floor is certain,
 because the jack stands on the board. Like `widen_frame`, it never overrules a
 size the user gave.
+
+
+## A case for a board, and nothing in it holds the board
+
+A Pi 5 case run on the integration branch (20261011_051812) completed and passed every check, and the
+part, probed in the kernel afterwards, was complete as far as the checks went:
+four corner bosses with open pilots, four lid holes above them, seven
+standard-size openings through the walls. Nothing in it held the Pi. The
+board would lie loose on the floor and slide whenever a plug went in, and
+the Ethernet opening ran down into the floor, because that is where a board
+lying flat puts its jack. The sweep found the same in 35 of the 38 logged
+plans for a case around a board. The one that mounted it (20261011_024959)
+drilled M2.5 holes. Every plan had four bosses, for the lid's screws, so the
+word "boss" is not evidence of anything.
+
+`_device_mount_findings` blocks a plan that encloses a device (the `holds`
+text names a board or a device) when no step except the `[enclosure]` itself
+stands the board on anything: standoffs, posts, spacers, a ledge, rails,
+mounting holes, board screws, or an M2/M2.5 screw. The finding says how:
+standoffs at the board's own mounting holes (a fact to look up), a `[rod]`
+along z about Ø6 and 3 to 5 mm tall, joined to the base, with a `[hole]`
+pilot in each. It also says where the openings then go: floor + standoff +
+board + half the connector's height. `FUNCTIONAL_FIT` now says the same
+sentence to the planner. Counting the enclosure step's own bosses as a mount
+fails the tests.
