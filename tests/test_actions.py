@@ -1624,14 +1624,17 @@ for _label, _actions in (
 # TOO MANY IS RUN AS FAR AS THE CAP, AND SAID SO. It used to be refused whole,
 # and 20261002_145745 spent three model calls, minutes each, being told to
 # send the first five — which is what it then sent.
-_many = [_A1, _A2, _A3, _A1, _A2, _A3, _A1]
+# Two past whatever the cap is, so this holds when the cap moves.
+_CAP = pipeline.MAX_ACTIONS_PER_TURN
+_many = ([_A1, _A2, _A3] * (_CAP // 3 + 2))[:_CAP + 2]
+_unsent = ", ".join(a["action"] for a in _many[_CAP:])
 _ov, _ovs, _ovp = _drive([{"tool": "run_actions", "actions": _many},
-                          {"tool": "get_state"}, _DONE], max_steps=12)
+                          {"tool": "get_state"}, _DONE], max_steps=_CAP + 7)
 check("a batch longer than the cap runs its first MAX_ACTIONS_PER_TURN",
       len(_ovs) == pipeline.MAX_ACTIONS_PER_TURN, f"{len(_ovs)} script(s)")
 check("  ...and the next prompt NAMES the ones that were not run",
       len(_ovp) > 1 and "NOT RUN" in _ovp[1]
-      and "hole, fillet_edges; send those next" in _ovp[1],
+      and f"{_unsent}; send those next" in _ovp[1],
       _ovp[1][-900:] if len(_ovp) > 1 else "")
 check("  ...and each of them still spent one of the phase's steps",
       _ov.scripts_run == pipeline.MAX_ACTIONS_PER_TURN)

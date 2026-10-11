@@ -602,7 +602,7 @@ action performs it, and the prose is what tells the builder what to fill in.
 
 MARKERS ARE FREE ON A SHORT PLAN AND ARE WHAT MAKES A LONG ONE AFFORDABLE, and
 that is the whole reason to prefer them. A prose step costs the builder ONE
-model call; marked steps are batched up to 5 to a call, and the builder gets
+model call; marked steps are batched up to 15 to a call, and the builder gets
 full slot detail only for the actions your plan names. On a six-step
 mug the difference is nothing. On the twenty- or thirty-step plan a genuinely
 complex object needs, it is the difference between a run that reaches the end

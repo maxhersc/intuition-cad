@@ -320,7 +320,9 @@ order given. Seven things are load-bearing, and all 7 mutations of them fail
   part the agent never asked for — the silent-wrong-success shape this file
   keeps paying for, from `shell_body`'s thirteen cheerful failures to
   `pattern_rectangular`'s 6-for-2.
-- **`MAX_ACTIONS_PER_TURN` is 5 and has no run behind it.** Stated plainly
+- **`MAX_ACTIONS_PER_TURN` was 5 and had no run behind it** (it is now 15 —
+  see **The batch cap was cutting off plans the builder had already
+  decided** at the end of this file). Stated plainly
   because this file's own rule is that an unmeasured threshold is a
   hypothesis: what bounds the risk here is not the number but the templates'
   outcome guards, and **setting it to 1 reproduces the previous behaviour
@@ -5098,4 +5100,27 @@ happened rather than in the prompt alone:
 **Not verified:** no live design run has used any of this yet, so whether the
 planner writes `operation` cut where it used to write a tool and a combine is
 untested.
+
+
+## The batch cap was cutting off plans the builder had already decided
+
+`MAX_ACTIONS_PER_TURN` was set to 5 with no run behind it. Across the logged
+`run_actions` batches (93 distinct ones by 2026-10-10), **12 asked for more than
+5** — 8, 11, 12, 22, 27 and 28 actions — and were cut off at the fifth, with
+the rest named as NOT RUN for the next call; **14 more sat exactly at 5**,
+which is where a builder that has been cut off once learns to stop. The builder
+was already trying to send whole plans, and the cap charged it a model call
+(11–60 s on the record) for every five actions it had already decided on,
+against about a second of bridge time per action.
+
+It is 15 now, which covers every plan step of most logged plans in one call,
+and the builder is TOLD the number (`@MAX_ACTIONS_PER_TURN@` in its protocol,
+filled in by `pipeline._builder_instructions`) and told to send every step it
+can fill in on its first call. The risk argument above is unchanged and is what
+makes the raise safe: every template verifies its own outcome, and a failed
+batch is all or nothing (`_undo_batch`), so a long batch that fails at action
+12 leaves the design exactly where it stood and is resent with that one fixed.
+The phase budget is still spent per script, so a longer batch buys calls, not a
+bigger cap. The planner's "batched up to N to a call" stays pinned to the
+constant by `test_contracts`.
 

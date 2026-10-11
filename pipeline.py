@@ -269,17 +269,24 @@ MAX_RUN_REPLANS        = 4
 # (0.5) plus the script — under 2% of a model call — so executing four actions
 # in one turn costs about one call instead of four.
 #
-# 5 has no run behind it and is deliberately modest. What bounds the risk is
-# not this number but the actions themselves: every template verifies its own
-# outcome and raises, so a batch stops at the first thing that did not do what
-# it said. Setting it to 1 reproduces the previous behaviour exactly, which is
-# the honest way to read it — a ceiling on how far ahead of the state the
-# builder may run, not a claim about the right amount.
+# It was 5, "with no run behind it and deliberately modest". The runs are in
+# now: of 93 logged batches, 12 asked for MORE than 5 (8, 11, 12, 22, 27, 28
+# actions) and were cut off at the fifth, and 14 more sat exactly at 5 — the
+# builder was already trying to send whole plans, and the cap made it pay a
+# model call (11-60 s) per five actions it had already decided on. 15 covers
+# every plan step in most logged plans in one call. What bounds the risk is
+# still not this number but the actions themselves: every template verifies
+# its own outcome and raises, and a failed batch is ALL OR NOTHING
+# (`_undo_batch`), so a long batch that fails at action 12 leaves the design
+# exactly where it was and the builder resends it with that one fixed.
+# Setting it to 1 still reproduces the one-action-per-call behaviour exactly.
+# The builder is told the number (`_builder_instructions`), so it does not
+# have to discover it by being cut off.
 #
 # Only ACTIONS batch. A `run_script` carries no outcome guard, so batching raw
 # code would remove the one thing that makes stopping at the right element
 # possible.
-MAX_ACTIONS_PER_TURN   = 5
+MAX_ACTIONS_PER_TURN   = 15
 
 # ─── Per-agent output contract: tool -> {required field: expected type} ───────
 #
@@ -1579,7 +1586,8 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
     no logged plan has ever carried a marker, so it is the ordinary case, and a
     plan written in plain prose must be no worse off than before this existed.
     """
-    text = _instructions(agent_name)
+    text = _instructions(agent_name).replace("@MAX_ACTIONS_PER_TURN@",
+                                             str(MAX_ACTIONS_PER_TURN))
     if fusion_actions.CATALOG_MARK not in text:
         return text          # any agent with no catalog
     focus = fusion_actions.focus_from_plan(ctx.plan)
