@@ -219,6 +219,8 @@ MAX_RESEARCH_REQUESTS  = 2
 #: Search results the harness reads for the researcher, together, after a
 #: search. Three pages of about 8 KB are what one researcher prompt carries.
 RESEARCH_PREFETCH      = 3
+# Documents an earlier research pass read, carried into a requested one.
+RESEARCH_CARRIED_DOCS  = 2
 MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
 #: How long the lead's pre-turn read of the document may take. That read is a
 #: convenience, not a stage: with the add-in stopped but its response file
@@ -2705,6 +2707,16 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     #: every logged run before this fix did every single time.
     refusals: list[str] = []
     result = research.Research()
+    # A REQUEST STARTS WITH THE DOCUMENTS THIS RUN ALREADY READ. Each pass
+    # used to start with no pages, so a 2026-10-10 Pi 5 run read the board's
+    # official mechanical drawing in its first pass, and the planner's later
+    # request for the connector positions — which are on that same page —
+    # searched again, found forum posts, and paused to ask the user. The
+    # documents (PDFs: a datasheet or a drawing) are carried in, at most
+    # `RESEARCH_CARRIED_DOCS`, so the first turn has them; nothing is fetched.
+    if targets.question and ctx.research is not None:
+        carried = [s for s in ctx.research.sources if s.ok and s.pdf]
+        sources.extend(carried[:RESEARCH_CARRIED_DOCS])
 
     def _photo_from(source: research.Source) -> None:
         """Fetch this page's own product photo, at most once per run.
@@ -2715,6 +2727,14 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         already the thing this project measures in wall-clock minutes.
         """
         if not research.IMAGES or any(p.ok for p in photos) or not source.ok:
+            return
+        if source.pdf:
+            # NOT RENDERED, on measurement. A drawing's page shown as a picture
+            # moves this call to the vision model, and on 2026-10-10 the
+            # configured one read the Raspberry Pi 5 drawing into 25 VERIFIED
+            # facts with invented meanings ("l9_outer_diameter 13.3"); the text
+            # model, given the same PDF's text alone, labelled what it reported
+            # correctly. See docs/notes/research.md.
             return
         candidate = research.best_photo_url(source)
         if not candidate:
@@ -2760,15 +2780,14 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         brief after search itself was fixed, it picked a PDF, a 403 and a
         page that timed out, and was out of turns with nothing. The top
         results are fetched here, together, so the turn after a search has
-        pages in it. A PDF is skipped: the fetcher cannot read one.
+        pages in it. A PDF is read like any page (`research.pdf_text`): it is
+        where a maker publishes a device's mechanical drawing.
         """
         results = research.search(query)
         hits.append((query, results))
         emit("note", detail=True, text=f"searched: {query}")
         have = {s.url for s in sources} | {s.final_url for s in sources}
-        urls = [url for _title, url in results
-                if url not in have
-                and not url.lower().split("?")[0].endswith(".pdf")]
+        urls = [url for _title, url in results if url not in have]
         # A marketplace or an aggregator is read only when nothing else was
         # found: see `research.WEAK_HOSTS` for the page that earned this.
         # ...and only when this pass has nothing readable yet: a second

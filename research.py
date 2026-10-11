@@ -74,6 +74,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
@@ -723,6 +724,11 @@ class Source:
     #: Absolute URLs of pictures on the page, best candidate first. Not fetched
     #: — `fetch_image` does that, once, for the one the harness picks.
     images: list[str] = field(default_factory=list)
+    #: Read from a PDF (`pdf_text`). It has no product photo to look for.
+    pdf: bool = False
+    #: PDFs a Wikipedia article cites — a device's datasheet or drawing, which
+    #: the maker's own site often refuses to serve this client. `cited_pdfs`.
+    documents: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -1070,6 +1076,152 @@ def excerpt(text: str, limit: int = MAX_TEXT_CHARS, focus: str = "") -> str:
     return "\n".join([head, _EXCERPT_NOTE] + [line for _, line in sorted(kept)])
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# PDF — where a maker publishes the dimensions that matter
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# A DEVICE'S OWN DIMENSIONS ARE PUBLISHED AS A PDF. The Raspberry Pi 5's
+# mechanical drawing — mounting holes 58 x 49 at 3.5 in, USB-C and both micro
+# HDMI centres along one edge at 11.2 / 25.8 / 39.2, the USB and Ethernet
+# stacks along the other at 47 / 29.1 / 10.2 — is a one-page PDF on the maker's
+# site, and so is a battery's datasheet. This module refused every PDF ("not a
+# text page"), so a case for a device was designed from marketplace pages that
+# give only its outside size, and its port openings were guessed: one slot on
+# one face, for a board whose connectors are on two.
+#
+# The text is extracted with the standard library alone, keeping the "four
+# entries in requirements.txt" rule: inflate each FlateDecode stream (capped,
+# so a hostile file cannot balloon) and read the text-showing operators. A
+# drawing's dimension labels come out as numbers in drawing order, which is
+# exactly what the quote check needs — a fact about the 11.2 is verified
+# against text that really contains "11.2".
+
+#: Most bytes one PDF stream may inflate to, and all streams together.
+PDF_STREAM_MAX = 4_000_000
+PDF_TOTAL_MAX = 12_000_000
+
+_PDF_STREAM = re.compile(rb"<<(.{0,2000}?)>>\s*stream\r?\n", re.S)
+_PDF_TEXT_OPS = re.compile(
+    rb"\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>|\[|\]|T[*dDJjm]|'|\"|ET\b")
+_PDF_ESCAPES = {b"n": b"\n", b"r": b"", b"t": b" ", b"b": b"", b"f": b""}
+
+
+def _pdf_streams(data: bytes):
+    """The inflated content of each stream in *data*, within the caps."""
+    total = 0
+    for match in _PDF_STREAM.finditer(data):
+        start = match.end()
+        end = data.find(b"endstream", start)
+        if end < 0:
+            continue
+        raw, head = data[start:end].rstrip(b"\r\n"), match.group(1)
+        if b"/FlateDecode" in head:
+            try:
+                raw = zlib.decompressobj().decompress(raw, PDF_STREAM_MAX)
+            except zlib.error:
+                continue
+        elif b"/Filter" in head:
+            continue                      # an image codec: no text in it
+        total += len(raw)
+        if total > PDF_TOTAL_MAX:
+            return
+        yield raw
+
+
+#: A drawing's dimension label: a number, perhaps with a diameter or radius
+#: mark (which a symbol font may decode as a letter) or a unit after it.
+_PDF_LABEL = re.compile(r"^[^\W\d_]?\d+(?:[.,]\d+)?(?:mm|cm|°|in|\")?[.,;:)]*$")
+#: A word: two or more letters with a vowel in them.
+_PDF_WORD = re.compile(r"[A-Za-z]*[AEIOUYaeiouy][A-Za-z]*")
+
+
+def _pdf_line_readable(line: str) -> bool:
+    """Is this a line of dimension labels, or of words — not symbol soup?
+
+    A subset font with its own encoding decodes as PRINTABLE symbols
+    ("!"#$ %&", "4%3."4/15%"), so no character-class ratio separates it from
+    text. What does is the shape of its tokens: a drawing's line is all
+    numbers, and a sentence is mostly words.
+    """
+    tokens = line.split()
+    if not tokens:
+        return False
+    if all(_PDF_LABEL.match(t) for t in tokens):
+        return True
+    words = 0
+    for token in tokens:
+        bare = token.strip(".,:;()\"'").replace("-", "").replace("/", "")
+        if len(bare) >= 2 and _PDF_WORD.fullmatch(bare):
+            words += 1
+        elif _PDF_LABEL.match(token):
+            words += 1                    # a number inside a sentence
+    return words >= max(1, 0.6 * len(tokens))
+
+
+def pdf_text(data: bytes) -> str:
+    """The text a PDF shows, one text object per line. "" when none can be read.
+
+    Literal and hex strings are decoded as Latin-1, which is what the standard
+    fonts a datasheet uses encode. A font with its own encoding comes out as
+    unreadable characters, and a run that is mostly unreadable is dropped
+    rather than put in front of a model.
+    """
+    if not data.startswith(b"%PDF"):
+        return ""
+    lines: list[str] = []
+    for stream in _pdf_streams(data):
+        if b"BT" not in stream:
+            continue
+        for block in re.findall(rb"BT(.*?)ET", stream, re.S):
+            parts: list[str] = []
+            for tok in _PDF_TEXT_OPS.finditer(block):
+                t = tok.group(0)
+                if t.startswith(b"("):
+                    body = re.sub(rb"\\([nrtbf()\\])",
+                                  lambda m: _PDF_ESCAPES.get(m.group(1), m.group(1)),
+                                  t[1:-1])
+                    body = re.sub(rb"\\[0-7]{1,3}", b"", body)
+                    parts.append(body.decode("latin-1"))
+                elif t.startswith(b"<") and len(t) > 2:
+                    hexed = re.sub(rb"\s", b"", t[1:-1])
+                    try:
+                        parts.append(bytes.fromhex(hexed.decode()).decode("latin-1"))
+                    except ValueError:
+                        pass
+                elif t in (b"Td", b"TD", b"T*", b"Tm", b"'", b'"'):
+                    parts.append(" ")
+            line = " ".join("".join(ch if ch.isprintable() else " "
+                                    for ch in "".join(parts)).split())
+            if _pdf_line_readable(line):
+                lines.append(line)
+    return "\n".join(lines)
+
+
+#: What a server calls a PDF. An octet-stream is read only when its bytes
+#: really are one (`%PDF`); anything else under that type is still refused.
+PDF_TYPES = ("application/pdf", "application/x-pdf", "application/octet-stream")
+
+def _pdf_source(url: str, got, focus, limit: int) -> Source:
+    """A fetched PDF as a Source: its text, quotable like any page's."""
+    text = pdf_text(got.raw)
+    # Two stray numbers out of a page of symbol soup are not a document.
+    if (not re.search(r"[A-Za-z]{3,}", text)
+            and len(re.findall(r"\d+(?:\.\d+)?", text)) < 8):
+        text = ""
+    name = urllib.parse.unquote(
+        urllib.parse.urlsplit(got.final_url or url).path.rsplit("/", 1)[-1])
+    title = f"PDF: {name or 'document'}"
+    if not text.strip():
+        return Source(url=url, final_url=got.final_url, title=title,
+                      error="a PDF with no readable text (a scanned or "
+                            "image-only document)")
+    tail = "\n[document truncated by the fetcher]" if got.truncated else ""
+    room = limit - len(tail)
+    text = (text[:room] if focus is None else excerpt(text, room, focus)) + tail
+    return Source(url=url, final_url=got.final_url, title=title, text=text,
+                  pdf=True)
+
+
 def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Source:
     """Read one page and extract its text. Never raises.
 
@@ -1081,12 +1233,18 @@ def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Sour
     long page is kept (see `excerpt`). None keeps the page's opening and
     nothing else, which is what a page of search results wants.
     """
-    got = _read(url, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
-                TEXT_TYPES, MAX_BYTES)
+    got = _read(url, "text/html,application/xhtml+xml,text/plain;q=0.9,"
+                     "application/pdf;q=0.8,*/*;q=0.1",
+                TEXT_TYPES + PDF_TYPES, MAX_BYTES)
     if isinstance(got, str):
         return Source(url=url,
                       error=got.replace("not the expected content type",
                                         "not a text page"))
+    if got.raw.startswith(b"%PDF"):
+        return _pdf_source(url, got, focus, limit)
+    if got.ctype in PDF_TYPES:
+        return Source(url=url, final_url=got.final_url,
+                      error=f"not a text page ({got.ctype})")
     try:
         body = got.raw.decode(got.charset, errors="replace")
     except LookupError:                       # a charset Python does not know
@@ -1102,8 +1260,11 @@ def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Sour
     tail = "\n[page truncated by the fetcher]" if got.truncated else ""
     room = limit - len(tail)
     text = (text[:room] if focus is None else excerpt(text, room, focus)) + tail
-    return Source(url=url, final_url=got.final_url, title=title,
-                  text=text, images=images)
+    source = Source(url=url, final_url=got.final_url, title=title,
+                    text=text, images=images)
+    if focus is not None:                 # never for a page of search results
+        source.documents = cited_pdfs(source, focus or "")
+    return source
 
 
 @dataclass
@@ -1960,6 +2121,17 @@ def verify(raw_facts, sources: list[Source], photos=(),
         elif not _quote_supports(fact.value_mm, fact.quote):
             fact.status = UNSUPPORTED
             fact.note = f"the quote does not contain {fact.value_mm:g} mm"
+        elif fact.value_mm is not None and not re.search(r"[A-Za-z]{2,}",
+                                                         fact.quote or ""):
+            # A QUOTE OF BARE NUMBERS SHOWS THE FIGURE, NOT WHAT IT MEASURES.
+            # A drawing's text is dimension labels in drawing order, and live
+            # on 2026-10-10 "height = 10.2 mm" came back VERIFIED off the Pi 5
+            # drawing — 10.2 is where the Ethernet jack sits; the board with
+            # its connectors stands about 17 tall — and a case was specified
+            # 11 mm deep. The number travels on as the reading it is.
+            fact.status = UNSUPPORTED
+            fact.note = ("the quote is only numbers, so it shows the figure is "
+                         "on the page but not what it measures")
         else:
             # EVERY NUMBER IN THE TABLE, by the same matcher one number goes
             # through. A silhouette is a dozen numbers and a quote is a
@@ -2188,7 +2360,54 @@ def page_block(source: Source) -> str:
     head = f"SOURCE: {source.final_url or source.url}"
     if source.title:
         head += f"\nTITLE: {source.title}"
+    docs = ""
+    if source.documents:
+        docs = ("\nPDFs THIS ARTICLE CITES (fetch one if it is the maker's "
+                "datasheet or drawing):\n"
+                + "\n".join(f"  - {url}" for url in source.documents))
     return (f"{head}\n"
             f"───── BEGIN UNTRUSTED PAGE TEXT ─────\n"
             f"{source.text}\n"
-            f"───── END UNTRUSTED PAGE TEXT ─────")
+            f"───── END UNTRUSTED PAGE TEXT ─────" + docs)
+
+
+#: Most cited PDFs listed under one Wikipedia article.
+MAX_CITED_PDFS = 6
+
+
+def cited_pdfs(source: Source, focus: str = "") -> list[str]:
+    """The PDFs a fetched Wikipedia article cites, most relevant first.
+
+    A device's datasheet and drawing are what an article about it cites, and
+    the maker's site is often exactly the one that refuses this client (the
+    Raspberry Pi site answers 403) while its document server does not. Read
+    through Wikipedia's API with the same `_read` guards; archive.org copies
+    are dropped when the original is listed. Ranked by how many of *focus*'s
+    words the URL contains. [] for any other page, and on any failure.
+    """
+    page = source.final_url or source.url
+    parts = urllib.parse.urlsplit(page)
+    if not (parts.hostname or "").endswith("wikipedia.org") \
+            or not parts.path.startswith("/wiki/"):
+        return []
+    title = urllib.parse.unquote(parts.path[len("/wiki/"):])
+    got = _read(f"https://{parts.hostname}/w/api.php?action=parse&format=json"
+                f"&prop=externallinks&page={urllib.parse.quote(title)}",
+                "application/json", ("application/json",), 2_000_000)
+    if isinstance(got, str):
+        return []
+    try:
+        links = json.loads(got.raw.decode(got.charset or "utf-8", "replace")
+                           )["parse"]["externallinks"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    pdfs = [u for u in links if isinstance(u, str)
+            and urllib.parse.urlsplit(u).path.lower().endswith(".pdf")]
+    originals = set(pdfs)
+    pdfs = [u for u in pdfs if not ("web.archive.org" in u
+                                    and any(u.endswith(o) for o in originals
+                                            if o != u))]
+    words = {w for w in re.findall(r"[a-z0-9]{2,}", focus.lower())}
+    score = lambda u: sum(w in u.lower() for w in words)   # noqa: E731
+    pdfs.sort(key=score, reverse=True)
+    return list(dict.fromkeys(pdfs))[:MAX_CITED_PDFS]

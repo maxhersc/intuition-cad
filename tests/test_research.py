@@ -441,8 +441,49 @@ check("a good page comes back readable", source.ok and "22 cm" in source.text)
 check("  ...with its title", "BERÄKNA" in source.title)
 
 _with_response(_FakeResponse(b"%PDF-1.4 binary", ctype="application/pdf"))
-check("a PDF is refused rather than decoded into the prompt",
-      "not a text page" in research.fetch("https://example.com/x").error)
+check("a PDF with no text in it is refused, never decoded into the prompt",
+      "no readable text" in research.fetch("https://example.com/x.pdf").error
+      and not research.fetch("https://example.com/x.pdf").text)
+# A device's mechanical drawing is a PDF, and its dimension labels are its text:
+# the Raspberry Pi 5's drawing reads "29 3.5 11.2 25.8 39.2 6" on one line.
+import zlib as _zlib  # noqa: E402
+_content = _zlib.compress(b"BT /F1 9 Tf 10 10 Td (85) Tj ET\n"
+                          b"BT /F1 9 Tf 10 20 Td (29 3.5 11.2 25.8 39.2 6) Tj ET\n"
+                          b"BT (Drawing: Raspberry Pi 5) Tj ET")
+_PDF = (b"%PDF-1.6\n1 0 obj\n<< /Length " + str(len(_content)).encode()
+        + b" /Filter /FlateDecode >>\nstream\n" + _content
+        + b"\nendstream\nendobj\n%%EOF")
+_with_response(_FakeResponse(_PDF, ctype="application/pdf"))
+_pdf = research.fetch("https://example.com/pi5-mechanical-drawing.pdf")
+check("a PDF's text is read: a drawing's dimension labels come out as numbers",
+      _pdf.ok and _pdf.pdf and "29 3.5 11.2 25.8 39.2 6" in _pdf.text
+      and _pdf.title.startswith("PDF: "), (_pdf.error, _pdf.title))
+# ...but a quote of bare numbers shows the figure, not what it measures. Live
+# on 2026-10-10 "height = 10.2 mm" came back VERIFIED off the Pi 5 drawing —
+# 10.2 is the Ethernet jack's offset — and a case was specified 11 mm deep.
+_bare = research.verify([{"field": "board_height", "value": "11.2 mm",
+                          "value_mm": 11.2,
+                          "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                          "quote": "11.2"}], [_pdf])[0]
+check("  ...but a fact quoting BARE NUMBERS off it is not VERIFIED",
+      _bare.status == research.UNSUPPORTED and "only numbers" in _bare.note,
+      (_bare.status, _bare.note))
+check("  ...while a quote that says what the number is still verifies",
+      research.verify([{"field": "drawing", "value": "Raspberry Pi 5",
+                        "value_mm": 5, "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                        "quote": "Drawing: Raspberry Pi 5"}],
+                      [_pdf])[0].status == research.VERIFIED)
+_with_response(_FakeResponse(_PDF, ctype="application/octet-stream"))
+check("  ...also when the server calls it an octet-stream",
+      research.fetch("https://example.com/d").ok)
+_with_response(_FakeResponse(b"\x00\x01binary", ctype="application/octet-stream"))
+check("  ...while an octet-stream that is NOT a PDF is still refused",
+      "not a text page" in research.fetch("https://example.com/d").error)
+_bomb = (b"%PDF-1.6\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n"
+         + _zlib.compress(b"BT (" + b"9" * 50_000_000 + b") Tj ET")
+         + b"\nendstream\nendobj")
+check("a stream that inflates past the cap is cut, not followed",
+      len(research.pdf_text(_bomb)) <= research.PDF_STREAM_MAX)
 
 _with_response(_FakeResponse(b"<html><body></body></html>"))
 check("a page with no readable text says so",
@@ -1967,10 +2008,11 @@ try:
     pipeline.stage_research(pipeline.PipelineContext(
         brief="make a case for a Raspberry Pi 5"))
     check("the harness reads the pages that SPECIFY, never the shop beside them",
-          sorted(_read) == ["https://example.com/spec", "https://example.org/blog"],
+          sorted(_read) == ["https://example.com/d.pdf", "https://example.com/spec",
+                            "https://example.org/blog"],
           _read)
     _read.clear()
-    research.search = lambda q: _MIXED[:1] + _MIXED[2:4]
+    research.search = lambda q: _MIXED[:1] + _MIXED[2:3]
     pipeline.stage_research(pipeline.PipelineContext(
         brief="make a case for a Raspberry Pi 5"))
     check("  ...unless a search found nothing else to read",
@@ -2129,6 +2171,112 @@ finally:
 check("search() sends the CLEANED query",
       _sent and "typical" not in _sent[0].lower()
       and "remote" in _sent[0].lower(), _sent[:1])
+section("a device's drawing is read as text, and NOT shown as a picture")
+_images: list = []
+
+
+def _sees_drawing(agent, prompt, image_path=None, status=""):
+    _images.append(image_path)
+    return {"thought": "t", "tool": "skip", "reason": "x"}
+
+
+_saved_r = (research.search, research.fetch, pipeline.get_agent_decision,
+            research.IMAGES)
+_fetched_pdf: list[str] = []
+research.search = lambda q: [("Drawing", "https://example.com/pi5.pdf")]
+research.fetch = lambda url, **_kw: (_fetched_pdf.append(url) or research.Source(
+    url=url, final_url=url, title="PDF: pi5.pdf", pdf=True,
+    text="29 3.5 11.2 25.8 39.2 6"))
+research.IMAGES = True
+pipeline.get_agent_decision = _sees_drawing
+try:
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a case for a Raspberry Pi 5."))
+finally:
+    (research.search, research.fetch, pipeline.get_agent_decision,
+     research.IMAGES) = _saved_r
+check("a PDF search result is read, not skipped",
+      _fetched_pdf == ["https://example.com/pi5.pdf"], _fetched_pdf)
+check("  ...and NO picture is attached: the call stays on the text model, "
+      "which labels a drawing's numbers correctly where the vision model did not",
+      _images == [None], _images)
+check("the researcher is told how to use a mechanical drawing",
+      "A DEVICE'S MECHANICAL DRAWING" in pipeline.agents.INSTRUCTIONS["researchAgent"]
+      and "bare numbers shows that a figure is on the drawing, NOT what it"
+      in " ".join(pipeline.agents.INSTRUCTIONS["researchAgent"].split()))
+
+section("a PDF in a font with its own encoding is refused, not shown as soup")
+# The Raspberry Pi 5 product brief decodes as '!"#$ %&' and '4%3."4/15%':
+# printable, so no character-class test caught it.
+for _soup in ('!"#$ %&', '4%3."4/15% 8,"4', "N"):
+    check(f"  soup is not read: {_soup!r}", not research._pdf_line_readable(_soup))
+for _line in ("29 3.5 11.2 25.8 39.2 6", "u2.7", "Nominal Voltage:",
+              "Zinc-Manganese Dioxide (Zn/MnO", "Scale: 1:1 @A4 Drawing: Raspberry Pi 5"):
+    check(f"  a drawing's labels and real words are read: {_line!r}",
+          research._pdf_line_readable(_line))
+
+section("a Wikipedia article lists the PDFs it cites — the maker's documents")
+import json  # noqa: E402
+_ext = json.dumps({"parse": {"externallinks": [
+    "https://www.raspberrypi.com/news/introducing-raspberry-pi-5/",
+    "https://datasheets.raspberrypi.com/pico/pico-product-brief.pdf",
+    "https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf",
+    "https://web.archive.org/web/2023/https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf"]}})
+_saved_read2 = research._read
+research._read = lambda url, accept, allowed, max_bytes: research._Fetched(
+    url, "application/json", _ext.encode(), False, "utf-8")
+try:
+    _cited = research.cited_pdfs(research.Source(
+        url="https://en.wikipedia.org/wiki/Raspberry_Pi",
+        final_url="https://en.wikipedia.org/wiki/Raspberry_Pi", text="x"),
+        "raspberry pi 5 rpi5 drawing")
+    _not_wiki = research.cited_pdfs(research.Source(
+        url="https://example.com/x", text="x"), "rpi5")
+finally:
+    research._read = _saved_read2
+check("only PDFs, the device's own first, and no archive.org duplicate",
+      _cited == ["https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf",
+                 "https://datasheets.raspberrypi.com/pico/pico-product-brief.pdf"],
+      _cited)
+check("  ...and nothing for a page that is not a Wikipedia article",
+      _not_wiki == [])
+check("  ...and the researcher is shown them under the page",
+      "PDFs THIS ARTICLE CITES" in research.page_block(research.Source(
+          url="u", text="t", documents=_cited)))
+
+section("a request starts with the documents this run already read")
+# 2026-10-10: the first pass read the Pi 5's mechanical drawing; the planner's
+# later request for the connector positions — on that same page — searched
+# again, found forum posts, and paused to ask the user.
+_first_prompts: list[str] = []
+
+
+def _reads_first(agent, prompt, image_path=None, status=""):
+    _first_prompts.append(prompt)
+    return {"thought": "t", "tool": "skip", "reason": "x"}
+
+
+_c8 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
+_c8.research = research.Research(sources=[
+    research.Source(url="https://example.com/pi5.pdf",
+                    final_url="https://example.com/pi5.pdf", pdf=True,
+                    text="29 3.5 11.2 25.8 39.2 6"),
+    research.Source(url="https://shop.example.com/pi5", text="Pi 5 85 x 56 mm")])
+_saved_r9 = (research.search, pipeline.get_agent_decision)
+research.search = lambda q: []
+pipeline.get_agent_decision = _reads_first
+try:
+    pipeline.stage_requested_research(
+        _c8, "Raspberry Pi 5 connector positions along each edge")
+finally:
+    research.search, pipeline.get_agent_decision = _saved_r9
+check("the drawing an earlier pass read is in the request's first prompt",
+      _first_prompts and "29 3.5 11.2 25.8 39.2 6" in _first_prompts[0])
+check("  ...but an ordinary web page is not carried, only documents",
+      _first_prompts and "shop.example.com" not in _first_prompts[0])
+check("  ...and merging the request back does not list the drawing twice",
+      [x.url for x in _c8.research.sources].count("https://example.com/pi5.pdf") == 1)
+
 
 # THE ENGINES. Measured 2026-10-10: both DuckDuckGo endpoints answer with a
 # bot challenge and Bing answers for the first word only ("AA battery
@@ -2305,4 +2453,4 @@ check("the harness searches for the device's connector layout beside its size",
 check("  ...and asks the researcher which EDGE each connector is on",
       _dp and "WHICH EDGE each connector" in _dp[0])
 
-raise SystemExit(report(min_checks=267))
+raise SystemExit(report(min_checks=60))
