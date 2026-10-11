@@ -545,6 +545,10 @@ class PipelineContext:
     #: asks again — and counting the record would then let one refusal spend a
     #: slot it never used.
     research_spent: int = 0
+    #: World-fact questions the harness answered with "estimate it" because
+    #: research was spent (`ESTIMATE_INSTEAD`). Asked again, they go to the
+    #: user: the stage has said twice that it cannot proceed without one.
+    estimated: list[str] = field(default_factory=list)
     state: dict = field(default_factory=dict)
     state_text: str = "(no state read yet)"
     reference_image: Path | None = None
@@ -1612,6 +1616,20 @@ def ask_user(question: str) -> str:
     return answer
 
 
+#: What a stage is told when it asks for a world fact research has already
+#: failed to establish — see `run_stage_with_pause`.
+ESTIMATE_INSTEAD = (
+    "(Answered by the harness, not the user.) Research has already been spent "
+    "on this and could not establish it, and the user is not expected to know "
+    "a published figure better than you do. Do not ask again. Proceed on your "
+    "best estimate — the research block, the tables, and what you recall, in "
+    "that order — and make the design TOLERANT of the estimate being off: "
+    "size any opening, cut-out or clearance that depends on it a few "
+    "millimetres generous, and prefer one larger opening over several tight "
+    "ones where the position is uncertain. Record each estimate, and that it "
+    "is one, in `assumptions` or in the parameter's description.")
+
+
 def run_stage_with_pause(
     agent_name: str,
     build_prompt,
@@ -1684,6 +1702,29 @@ def run_stage_with_pause(
         if tool != "pause":
             _thought(decision["thought"])
             return decision
+        # A WORLD FACT RESEARCH HAS ALREADY FAILED ON IS NOT THE USER'S TO
+        # SUPPLY. Once the research budget is spent, a question like "the
+        # positions of each connector on the Raspberry Pi 5" used to go to the
+        # user — who is no more likely to know it than the model is, which is
+        # this function's own premise — and an unattended run sat on it
+        # (twice on 2026-10-10). The stage is answered by the harness instead:
+        # proceed on its best estimate, sized to absorb the uncertainty, and
+        # say so. The user sees a note naming the assumption; a question about
+        # what THEY want is never caught here (`pause_is_researchable`).
+        if (ctx is not None and ctx.research_spent >= MAX_RESEARCH_REQUESTS
+                and research.pause_is_researchable(question)
+                and question not in ctx.estimated):
+            _thought(decision["thought"])
+            ctx.estimated.append(question)
+            answer = ESTIMATE_INSTEAD
+            emit("note", text="not asked — research could not establish it and "
+                              "it is not something you would know: proceeding "
+                              f"on an estimate for: {_clip(question, 160)}")
+            if log:
+                log(agent_name, decision, {"answered_by": "harness",
+                                           "answer": answer})
+            qa.append((question, answer))
+            continue
         # Logged BEFORE the block on `ask_user`, not after it resolves. Every
         # other step writes its record only once the turn is over, which is
         # fine for a research or builder call that finishes in seconds — but

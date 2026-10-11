@@ -8,6 +8,7 @@ Sections in this file:
 - A holder is researched by what it holds, and a last look becomes an answer — 2026-10-10
 - A case for a device is located by its connectors — 2026-10-10
 - A device's drawing is a PDF, and research could not read one — 2026-10-10
+- A world fact research could not find is estimated, not asked — 2026-10-10
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -526,4 +527,32 @@ with the edge in the field name. `test_research` builds a real compressed PDF,
 checks the quote verifies, the octet-stream and bomb cases, the soup filter,
 the cited list, and that the loop reads a PDF result without attaching a
 picture.
+## A world fact research could not find is estimated, not asked — 2026-10-10
+
+`run_stage_with_pause` redirects a `pause` that asks for a world fact to
+research, on the premise that the user is no more likely to know a published
+figure than the model is. But once `MAX_RESEARCH_REQUESTS` was spent, it sent
+the very same question to the user "exactly as it always did" — the premise
+abandoned at the point it matters most. Two unattended Pi 5 runs on 2026-10-10
+sat on "the positions (distance from board edges) of each connector" after
+research had verified the board and its holes but not the connectors.
+
+Past the budget, a question `pause_is_researchable` classes as a world fact is
+answered by the harness with `ESTIMATE_INSTEAD`: proceed on the best estimate
+(research block, then tables, then recall), make the design TOLERANT of it —
+openings and clearances a few millimetres generous, one larger opening over
+several tight ones where a position is uncertain — and record the estimate in
+`assumptions` or a parameter description. The user sees a note naming what was
+estimated. Asked a second time (`ctx.estimated`), the question does go to the
+user: the stage has twice said it cannot proceed. A question about what the
+user wants is never caught (`pause_is_researchable` refuses preference
+markers). `test_research` pins the estimate, the generous wording, and the
+second-ask fallback.
+
+The classifier also missed single measurements: "What is the thickness
+(height) of the Raspberry Pi 5 board?" went to the user on a live run, because
+no marker said "thickness". `_WORLD_FACT_MARKERS` now includes "thickness of",
+"height of", "length of", "width of", "depth of" and "how thick / tall / long
+is / wide / deep / high". A question about what the user wants ("How long
+should the case be?", "What height do you want?") is still theirs.
 
