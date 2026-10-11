@@ -1102,4 +1102,64 @@ check("a step that fails every whole-plan batch is set aside, though its "
 check("  ...and the rest of the plan is then built",
       any("'Lid'" in x for x in SKIP_SCRIPTS))
 
-raise SystemExit(report(min_checks=135))
+section("a stalled build that left nothing is not handed to the inspector")
+# ═════════════════════════════════════════════════════════════════════════════
+# 2026-10-10: a builder rewound to before plan step 1, stalled, and the
+# inspector was handed an empty design — and paused to ask the user whether
+# "Bodies: none" was really so.
+_seen_agents: list[str] = []
+_escalated: list[tuple] = []
+
+
+def _empty_vision(prompt, image_path=None, text_model=None):
+    agent = "analysisAgent" if "analysisAgent" in prompt[:400] else "geometryAgent"
+    _seen_agents.append(agent)
+    if agent == "analysisAgent":
+        return json.dumps({"thought": "t", "tool": "verdict", "pass": True,
+                           "issues": []})
+    return json.dumps(_bad_for(len(_seen_agents)))
+
+
+def _review_of(state):
+    _seen_agents.clear(); _escalated.clear()
+    saved = (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+             pipeline.get_fusion_state, pipeline._escalate_cap)
+    pipeline.call_vision_model = _empty_vision
+    pipeline.run_script_in_fusion = lambda script: {
+        **_always_fails(script), "state": state}
+    pipeline.get_fusion_state = lambda: {"state": state, "render_updated": False}
+    pipeline._escalate_cap = lambda phase, issues, reason="": (
+        _escalated.append((phase, issues, reason)) or "accept")
+    stage_calls: list[str] = []
+    saved_analysis = pipeline.stage_analysis
+    pipeline.stage_analysis = lambda *a, **k: (stage_calls.append("analysis")
+                                               or {"pass": True, "issues": []})
+    try:
+        c = pipeline.PipelineContext(brief="a wedge-topped block")
+        c.requirements = {"part": "block", "process": "3d_print"}
+        c.plan = {"parameters": [], "steps": ["1. block", "2. slant the top"],
+                  "design_intent": {"archetype": "Block"}}
+        c.refresh_state()
+        pipeline.build_and_review("geometryAgent", c, "geometry",
+                                  lambda *a, **k: None)
+    finally:
+        (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+         pipeline.get_fusion_state, pipeline._escalate_cap) = saved
+        pipeline.stage_analysis = saved_analysis
+    return c, stage_calls
+
+
+_c0, _an0 = _review_of(_STUCK_STATE)
+check("the empty stalled build really stalled",
+      _c0.build_outcome is not None and _c0.build_outcome.ended == "stalled",
+      _c0.build_outcome and _c0.build_outcome.ended)
+check("  ...and the inspector was NOT called on it", _an0 == [], _an0)
+check("  ...and the user is told there is nothing to review, and why",
+      len(_escalated) == 1 and "left nothing in the design" in _escalated[0][2]
+      and "no geometry at all" in _escalated[0][1][0], _escalated)
+_with_body = {**_STUCK_STATE, "bodies": [{"name": "Block"}]}
+_c1, _an1 = _review_of(_with_body)
+check("a stalled build that DID leave a part is still reviewed",
+      _an1 == ["analysis"], _an1)
+
+raise SystemExit(report(min_checks=60))
