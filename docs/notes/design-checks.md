@@ -2204,3 +2204,10 @@ check stays out of it.
 Swept over the logged `[enclosure]` plans it fires nine times in five plans,
 all real: the two plans of that run, two Pi cases of 20261011_024959 and one
 of 20261010_162526. Making the reach ignore the bosses fails the tests.
+
+Plans that copy `face_pocket`'s own slots write "length=12.5mm, width=7.0mm":
+there `length` runs ALONG the face and `width` UP it, the action's own
+`_axes`. Read as "width along, height up", 20261011_055920's USB-C and
+micro-HDMI openings, which met with no wall between them, came out "7 wide,
+no height" and were skipped. `_opening_sizes` reads either wording, and
+`_plan_value` drops a trailing "mm".
