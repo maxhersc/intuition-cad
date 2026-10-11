@@ -2166,3 +2166,15 @@ the plan uses none of the words a plan building one would use, the plan is
 blocked, quoting the brief. Swept over 87 logged runs (brief against final
 plan) it fires once — that lidless Pi case.
 
+**And the openings the brief asks for.** A later live run ("it needs all the
+plugs accessible") was approved with `[enclosure]` closure screws — bosses,
+pilots, lid holes, all right — and not one opening. When the brief wants
+ports, plugs, connectors or sockets reachable, the plan must have a step that
+CUTS and says what it lets through (`_CUTTING` and `_EXPOSING` in the same
+step): "cut a pocket ... to expose the HDMI/USB/Ethernet connectors", "cut the
+port cutouts", "cut port slots" all count; a lid-recess pocket or a screw hole
+does not. A first version matched words across the whole plan and was fooled
+by "hollowed OPEN at the top" (the shared-prefix matcher read it as
+"opening"), and then missed plans that said "pocket ... to expose"; judged
+step by step, over 91 logged runs it fires on that run alone.
+

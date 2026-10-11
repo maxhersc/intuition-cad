@@ -4594,4 +4594,24 @@ check("  ...and a hinge or a handle the brief names is held to the same",
 check("  ...silent with no brief at all",
       design_checks._named_part_findings(_OPEN_BOX, None) == [])
 
-raise SystemExit(report(min_checks=851))
+section("a brief that wants the plugs reachable, and a plan that cuts no opening")
+_SHUT = {"steps": ["1. [enclosure] 91 x 62 x 29, closure screws",
+                   "2. [face_pocket] lip-recess pocket on each boss",
+                   "3. [fillet_edges] outer vertical edges R1"]}
+_op = design_checks._named_part_findings(
+    _SHUT, "a case for a raspberry pi 5, it needs all the plugs accessible")
+check("no opening for the plugs the brief wants reachable is blocked",
+      len(_op) == 1 and _op[0].blocking and "connectors reachable" in _op[0].text,
+      [x.text[:120] for x in _op])
+for _cut in ("4. [face_pocket] cut a pocket through the -Y wall to expose the "
+             "HDMI/USB/Ethernet connectors",
+             "4. Cut the port cutouts as four holes",
+             "4. Cut port slots in the front face: USB-A slot_cut 12 x 4.5"):
+    check(f"  ...a step that cuts an opening is enough: {_cut[3:40]!r}",
+          design_checks._named_part_findings(
+              {"steps": _SHUT["steps"] + [_cut]},
+              "a case, all the plugs accessible") == [])
+check("  ...and a brief with no ports in it is not judged",
+      design_checks._named_part_findings(_SHUT, "a sealed box") == [])
+
+raise SystemExit(report(min_checks=856))

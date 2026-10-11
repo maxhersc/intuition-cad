@@ -5401,6 +5401,16 @@ NAMED_PARTS = {
     "door": ("door", "doors", "flap"),
 }
 
+#: A brief that wants a device's connectors reachable, and the words a plan
+#: cutting openings for them would use. A live 2026-10-10 Pi 5 run ("it needs
+#: all the plugs accessible") was approved with no opening at all: the lid,
+#: the bosses and the screw holes were all there, the ports were not.
+_WANTS_ACCESS = re.compile(r"\b(?:ports?|plugs?|connectors?|sockets?)\b", re.I)
+_CUTTING = re.compile(r"\bcut|pocket|slot_cut|\bslot|operation[ =:]*cut", re.I)
+_EXPOSING = re.compile(r"\bports?\b|\bplugs?\b|connector|\busb|\bhdmi|ethernet|"
+                       r"\bjack|socket|expose|access|opening|cut-?outs?|window|"
+                       r"aperture|\bslots?\b", re.I)
+
 
 def _named_part_findings(plan, brief) -> list[Finding]:
     """A part the USER named, that no step of the plan builds.
@@ -5422,6 +5432,24 @@ def _named_part_findings(plan, brief) -> list[Finding]:
     text = str(brief)
     plan_words, _ = _plan_vocabulary(plan)
     findings: list[Finding] = []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else [str(raw or "")]
+    # An opening is a step that CUTS and says what it lets through. Judged
+    # step by step: "cut a pocket ... to expose the HDMI/USB/Ethernet
+    # connectors", "cut the port cutouts", "cut port slots" all count, and a
+    # lid-recess pocket or a screw hole does not.
+    opens = any(_CUTTING.search(st) and _EXPOSING.search(st) for st in steps)
+    if (_WANTS_ACCESS.search(text) and not _negated("port", text)
+            and not opens):
+        findings.append(Finding(
+            "D9",
+            f"The brief wants the device's connectors reachable "
+            f"(\"{_brief_quote(text, _WANTS_ACCESS.search(text).group(0))}\") "
+            f"and no step cuts an opening for them. Cut them through the "
+            f"walls they face — [face_pocket] through=yes on the base's sides — "
+            f"sized generously where a connector's exact position is not "
+            f"established.",
+            blocking=True))
     for part, words in NAMED_PARTS.items():
         if not re.search(rf"\b{part}s?\b", text, re.I) or _negated(part, text):
             continue
