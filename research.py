@@ -585,7 +585,7 @@ _WORLD_FACT_MARKERS = (
     "layout of", "which edge", "which side of the", "position of the",
     "positions of", "pinout", "connector layout", "port layout",
     "located on", "located at", "coordinates of", "mounting holes on",
-    "mounting holes of",
+    "mounting holes of", "location of", "locations of", "short or long edge",
 )
 
 

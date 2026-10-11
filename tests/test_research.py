@@ -2100,12 +2100,15 @@ for _q in ("Please describe the layout of the Raspberry Pi 5 board: which edges 
            "What is the pinout of the 40-pin header?",
            "Which side of the board is the SD card slot located on?",
            "What are the X and Y coordinates (in mm) of the four mounting "
-           "holes on the Raspberry Pi 5 board?"):
+           "holes on the Raspberry Pi 5 board?",
+           "Please describe the location of each connector (GPIO header, USB "
+           "ports, Ethernet port) on the Raspberry Pi 5 board relative to its "
+           "edges (e.g., which short or long edge each is on)."):
     check(f"  researchable: {_q!r}", research.pause_is_researchable(_q))
 for _q in ("Should the GPIO header be reachable with the lid on?",
            "Where is the box going to sit?",
            "Which side should the hinge be on?"):
     check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
 
-raise SystemExit(report(min_checks=251))
+raise SystemExit(report(min_checks=252))
 
