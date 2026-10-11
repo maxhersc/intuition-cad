@@ -5476,7 +5476,10 @@ def _centre_parts(step: str) -> list[str] | None:
     """
     tup = _CENTRE_TUPLE.search(step)
     if tup:
-        return _top_level_split(tup.group(1))
+        # "(x=-30, y=+outer_width/2, z=10)" names each axis inside the brackets
+        # (20261011_123828), and "x=-30" is not a number.
+        return [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", part)
+                for part in _top_level_split(tup.group(1))]
     at = re.search(r"\bcent(?:re|er)(?:d)?\b", step, re.I)
     if not at:
         return None

@@ -2694,3 +2694,7 @@ no reviewer call is added, and each round still draws on `MAX_RUN_REPLANS`. A
 pass that goes backwards, comes back unreadable, or changes nothing stops it
 on the best plan so far. `test_design_gate` drives a two-pass convergence and a
 backwards pass, and cutting the rounds to one fails it.
+
+A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
+z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
+names are dropped.
