@@ -4661,4 +4661,22 @@ check("  ...and so is a lid hole after an enclosure that is NOT screwed",
       design_checks._enclosure_redrill_findings({"steps": [
           _ENC.replace("screws", "lip"), "3. [hole] a finger hole in the lid"]}) == [])
 
-raise SystemExit(report(min_checks=863))
+section("an [enclosure] not closed with screws, then screwed shut by hand")
+_PLAIN = "2. [enclosure] base and lid: length_mm=90, width_mm=61, height_mm=34"
+_hs = design_checks._enclosure_hand_screws_findings({"steps": [
+    "1. [user_parameters] sizes", _PLAIN,
+    "3. bosses: [rod] axis Z, diameter 6.4, joined to 'Base' at the corners",
+    "4. [hole] clearance holes 3.2 through 'Lid' at the corners"]},
+    "a screw on lid for m3 screws")
+check("hand-built bosses and lid holes on a plain [enclosure] are sent to "
+      "closure screws",
+      len(_hs) == 1 and _hs[0].blocking and "closure screws" in _hs[0].text
+      and "steps 3, 4" in _hs[0].text, [x.text[:120] for x in _hs])
+check("  ...an [enclosure] already closed with screws is silent",
+      design_checks._enclosure_hand_screws_findings({"steps": [
+          _PLAIN + ", closure=screws", "3. [rod] boss"]}, "m3 screws") == [])
+check("  ...as is a plain one for a [hinge] with no screw in sight",
+      design_checks._enclosure_hand_screws_findings({"steps": [
+          _PLAIN, "3. [hinge] on the back edge"]}, "a hinged box") == [])
+
+raise SystemExit(report(min_checks=866))

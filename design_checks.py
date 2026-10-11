@@ -1486,6 +1486,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _frame_findings(plan or {}, intent)
         findings += _enclosure_findings(plan or {})
         findings += _enclosure_redrill_findings(plan or {})
+        findings += _enclosure_hand_screws_findings(plan or {}, brief)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -5056,6 +5057,48 @@ def _enclosure_slots(step: str) -> dict | None:
     for sl in action.slots:
         full.setdefault(sl.name, sl.default)
     return full
+
+
+_HAND_BOSS = re.compile(r"\bboss|\[rod\]|\bpilot\b|\bstandoff", re.I)
+
+
+def _enclosure_hand_screws_findings(plan: dict, brief) -> list[Finding]:
+    """An `[enclosure]` NOT closed with screws, then screwed shut by hand.
+
+    The live Pi 5 case that finally completed on 2026-10-10 used `[enclosure]`
+    with closure `plain`, then hung four rods from the rim as bosses and
+    drilled the lid above them: bosses with NO pilot hole for a screw to bite,
+    six millimetres of them under the lid, and a lid held by nothing. Closure
+    `screws` builds each of those pieces, sized from the screw, in one step.
+
+    Blocking when the plan uses `[enclosure]` whose step does not ask for
+    screws, the plan or the brief is about screws, and a later step builds a
+    boss, a standoff or a pilot, or drills the lid.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    at = next((i for i, st in enumerate(steps) if "[enclosure]" in st), None)
+    if at is None or re.search(r"\bscrews\b", steps[at]):
+        return []
+    text = "\n".join(steps)
+    if not re.search(r"\bscrew|\bM\d\b", text + " " + str(brief or ""), re.I):
+        return []
+    later = [i for i, st in enumerate(steps[at + 1:], at + 2)
+             if _HAND_BOSS.search(st)
+             or (re.search(r"\[(?:hole|counterbore)\]", st)
+                 and re.search(r"\blid", st, re.I))]
+    if not later:
+        return []
+    return [Finding(
+        "D3",
+        f"Step {at + 1}'s [enclosure] is not closed with screws, and steps "
+        f"{', '.join(map(str, later))} screw the lid on by hand — bosses, "
+        f"pilots or lid holes built one by one. Give step {at + 1} closure "
+        f"screws (and the screw size) and drop those steps: it puts a boss "
+        f"with a pilot hole in each inside corner and a clearance hole through "
+        f"the lid above it, sized from the screw. Hand-built, the bosses on "
+        f"record had no pilot for the screw to bite.",
+        blocking=True)]
 
 
 def _enclosure_redrill_findings(plan: dict) -> list[Finding]:

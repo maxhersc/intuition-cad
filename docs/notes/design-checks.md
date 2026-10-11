@@ -2205,3 +2205,12 @@ are — computed with `fusion_actions.enclosure_layout` from the step's own
 name=value slots, e.g. (3.94, 3.94) ... (86.06, 57.06). It fires on 2 of the 4
 runs whose plans use the action, both genuine.
 
+**Nor screwed shut by hand on a plain one.** The Pi 5 case that finally ran to
+completion used `[enclosure]` with closure `plain`, then hung four rods from
+the rim as bosses and drilled the lid above them: bosses with no pilot hole
+for a screw to bite, and a lid held by nothing. `_enclosure_hand_screws_findings`
+(blocking) catches an `[enclosure]` whose step does not ask for screws when the
+plan or brief is about screws and a later step builds a boss, standoff or pilot
+or drills the lid, and sends the plan to closure `screws`. It fires on the two
+Pi runs that did this.
+
