@@ -4,6 +4,9 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 
 Sections in this file:
 - Research — the only source of numbers that describes THIS object
+- A vague word was searched for, three times — 2026-10-10
+- A holder is researched by what it holds, and a last look becomes an answer — 2026-10-10
+- A case for a device is located by its connectors — 2026-10-10
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -346,4 +349,116 @@ end: an unsourced guess on turn one is refused and the same object's fact
 comes back genuinely VERIFIED once the agent actually fetches a page, and the
 identical unsourced guess on the run's last turn is accepted rather than
 refused into a dead loop.
+
+
+## A vague word was searched for, three times — 2026-10-10
+
+A wall-mounted TV-remote holder. The planner did the right thing and asked
+research for the article's size: "typical TV remote control dimensions length
+width height mm". The harness searched it and read the top results — the
+Cambridge, Merriam-Webster and Free Dictionary definitions of *typical*, and a
+YouTube channel called TypicalGamer. The researcher then sent the identical
+query twice more and got the same pages, skipped, and the planner invented a
+remote of 44 x 168 x 14 mm — smaller than the one the user described — so that
+it would fit the holder the spec had sized.
+
+Three harness fixes, none of them a prompt:
+
+- `research.clean_query` drops words that change nothing about which page
+  states a size and that an engine reads as the subject (`QUERY_NOISE`:
+  typical, average, common, usual, normal, generic, approximate…). "standard"
+  is deliberately kept — "standard SD card" names a standard. `search` sends
+  every query through it.
+- `research.reference_source` drops dictionary and video hosts from search
+  results (`REFERENCE_HOSTS`). They are not ranked low like `WEAK_HOSTS`, they
+  are removed: a dictionary defines the word and a video page has no text, so
+  the quote check could never accept a dimension from either, and reading one
+  spends a fetch and a turn.
+- `_run_research` refuses a `search` whose cleaned words match one already run
+  this pass. The same words return the same pages; the researcher is told so
+  under THE HARNESS DID NOT ACCEPT YOUR LAST ANSWER and keeps the turn for
+  different words, a fetch, or an answer.
+
+`test_research` covers all three, including the real loop, and each fails with
+its fix removed.
+
+**And the engine was answering the first word.** Probing the endpoints the
+same evening: both DuckDuckGo endpoints now answer this client with a bot
+challenge ("Unfortunately, bots use DuckDuckGo too"), Mojeek with a JavaScript
+challenge, and Bing — where every search had therefore been landing — serves a
+scripted client results for the FIRST WORD of the query only, whatever the
+phrasing or market parameters: "AA battery diameter length" returned American
+Airlines and Alcoholics Anonymous, "standard AA battery…" a newspaper called the
+Standard. That, more than the vague word, is why the remote run read
+dictionaries. `WIKIPEDIA_SEARCH` — Wikipedia's own search API, keyless and
+meant for programs — is now tried before Bing (`_wikipedia_hits`, through the
+same `_read` guards, dropping titles that name a work such as a film or an
+album). It is on target for exactly what a design is built around: "AA
+battery", "SD card", "Raspberry Pi". A challenge is never worked around; a page
+that lists no results is skipped.
+
+**A question is not a query.** The after-run the same day, with the above in
+place, asked "What are the diameter and length of a standard AA battery in
+millimeters?" — searched verbatim, that returned Wikipedia's article on
+*Diameter* and a maths explainer. `clean_query` now turns a question into
+keywords with its subject first: the words after "of/for/on a|an|the" (or
+"is/are a|an|the") lead, interrogatives and articles and units are dropped,
+and "how big/long/wide…" becomes the measurement it asks for — "standard AA
+battery diameter length", "Raspberry Pi 5 size". A query already written as
+keywords is left as it was.
+
+## A holder is researched by what it holds, and a last look becomes an answer — 2026-10-10
+
+The same remote-holder run, earlier in it: the brief-triggered pass. Three
+things went wrong before the planner ever asked, and each is general:
+
+- **"TV" was read as a product name.** `_MODEL_TOKEN_RE` takes any run of
+  capitals as a designator, so the harness's first search was "TV dimensions
+  mm" — three TV screen-size charts. Acronyms that name a KIND of thing (TV,
+  USB, AA, SD, LED, PLA…) are now in `_NOT_A_NAME`.
+- **The holder was searched, not what it holds.** `_object_phrase` stops at
+  "for", so the only class it could name was "wall-mounted holder". A holder,
+  case, stand or rack is sized by its article, and a search for the holder
+  finds holders. `Targets.article` (`_article_phrase`) reads "for a Y", "that
+  holds/keeps/stores/fits Y" after the object phrase — skipping counts, ending
+  at a participle ("six AA batteries STANDING upright") — and the pre-search
+  now looks for the article before the unfamiliar class (a named product still
+  comes first). The researcher's task block says what it is built around. It
+  never triggers research on its own: "a mug for coffee" is a mug the tables
+  describe. The same regex fix stops "make an sd card holder" being read as
+  "n sd card holder".
+- **The last turn was spent looking, and everything read was lost.** The
+  researcher read eight pages over its four turns, two of them answering "how
+  long is a remote control", and sent another search on its last turn despite
+  THIS IS YOUR LAST TURN. When the last turn is a `fetch`/`search` and a
+  readable page is in hand, that look is not run and the researcher gets ONE
+  answer-only turn (`grace`); a look on that turn ends research as before. A
+  research call is seconds; a design built round a guessed article costs the
+  run. With nothing readable there is no extra turn, since there is nothing to
+  quote.
+
+`test_research` drives all three through the real stage; each fails with its
+fix removed.
+
+
+## A case for a device is located by its connectors — 2026-10-10
+
+Every Pi 5 case on record researched the board's outline and guessed its port
+openings. The best live run of the day — `[enclosure]` with screws, the frame
+right, the cavity sized for a 17 mm board — cut "two long slots, front and
+rear" for a board whose USB and Ethernet stack sits on a short end. Nothing in
+the research asked where the connectors were; the outline was the only thing
+anyone looked up.
+
+`Targets.device` (`_device`) names the device a case, mount, housing, bracket
+or dock is built round, when the brief names one — a token with a digit, or a
+known device family (Raspberry, Arduino, ESP32, ...). A named device now
+triggers research by itself (a lowercase "make a case for a raspberry pi 5"
+triggered nothing before: no capitalised name, and "case" is a known object),
+the harness runs a second pre-search for the device's connector layout, and the
+researcher is asked which EDGE each connector is on — one fact per connector,
+its value naming the edge in words, its quote saying so — with millimetres only
+where a page states them in words. `_search` now falls back to shops only when
+the pass has read nothing readable, so that second search does not pull in
+marketplace pages beside the ones already read.
 

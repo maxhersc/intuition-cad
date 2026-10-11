@@ -106,9 +106,29 @@ SEARCH_URL = (os.environ.get("AI_CAD_SEARCH_URL")
 #: The default used to be DuckDuckGo's `html` endpoint alone. Measured
 #: 2026-10-02: it answers this client 202 with an empty challenge page, so a
 #: search returned nothing whatever the query. `lite` answers 200.
+#:
+#: MEASURED 2026-10-10: BOTH DuckDuckGo endpoints now answer this client with
+#: a bot challenge ("Unfortunately, bots use DuckDuckGo too"), and Mojeek with
+#: a JavaScript challenge, so every search fell through to Bing — which serves a
+#: scripted client results for the FIRST WORD of the query only: "AA battery
+#: diameter length" returned American Airlines and Alcoholics Anonymous,
+#: "typical TV remote control dimensions" the dictionary definition of
+#: "typical", "standard AA battery..." a newspaper called the Standard. Every
+#: phrasing and every market parameter did the same. Research had been
+#: answering from pages about the first word of its query.
+#:
+#: Wikipedia's own search API is keyless, is meant for programs, and is on
+#: target for exactly the articles a design is built around — a battery size, a
+#: memory card, a single-board computer, a coin. It is tried before Bing, whose
+#: results now only serve when Wikipedia has none. A challenge is never worked
+#: around: a page that does not list results is skipped.
+WIKIPEDIA_SEARCH = ("https://en.wikipedia.org/w/api.php?action=query"
+                    "&list=search&format=json&srlimit=8&srsearch={q}")
+
 SEARCH_URLS = ((SEARCH_URL,) if os.environ.get("AI_CAD_SEARCH_URL") else
                (SEARCH_URL,
                 "https://html.duckduckgo.com/html/?q={q}",
+                WIKIPEDIA_SEARCH,
                 "https://www.bing.com/search?q={q}"))
 
 #: Seconds per request. Short on purpose: a hung fetch would sit in front of a
@@ -194,6 +214,12 @@ _NOT_A_NAME = {
     "front", "back", "left", "right", "up", "down", "over", "under", "about",
     "like", "similar", "copy", "replicate", "recreate", "same", "as", "but",
     "is", "are", "be", "has", "have", "must", "will", "so", "then", "if",
+    # Acronyms that name a KIND of thing, never one product. 2026-10-10 read
+    # "a holder for a TV remote control" as naming a product called "TV" and
+    # searched "TV dimensions mm": three TV screen-size charts.
+    "tv", "usb", "pc", "led", "lcd", "hdmi", "aa", "aaa", "sd", "diy", "cnc",
+    "3d", "fdm", "pla", "abs", "petg", "cpu", "gpu", "ssd", "hdd", "dvd", "cd",
+    "ac", "dc", "uk", "us", "eu", "id",
 }
 
 #: A model designator: a letter-led token containing a digit ("A1200",
@@ -247,9 +273,22 @@ class Targets:
     #: design needed — because until a stage could name the fact it was
     #: missing, there was nothing to compare them against.
     question: str = ""
+    #: What the object is BUILT AROUND, as the brief names it: "TV remote
+    #: control" in "a holder for a TV remote control", "AA batteries" in "a
+    #: holder that keeps six AA batteries upright". For a holder, a case or a
+    #: stand this — not the holder — is the thing with a size to look up, and
+    #: it is what the harness searches first. It never triggers research on
+    #: its own: "a mug for coffee" is still a mug the tables describe.
+    article: str = ""
+    #: The DEVICE a case, mount or housing in the brief is built round, when
+    #: the brief names one — "Raspberry Pi 5" in "a case for a raspberry pi
+    #: 5". Such a part is located by the device's connectors as much as sized
+    #: by its outline, so its research asks which edge each connector is on.
+    device: str = ""
 
     def __bool__(self) -> bool:
-        return bool(self.urls or self.subjects or self.unfamiliar or self.question)
+        return bool(self.urls or self.subjects or self.unfamiliar or self.question
+                    or self.device)
 
     def why(self) -> str:
         bits = []
@@ -375,7 +414,7 @@ def _accept_phrase(run: list[str]) -> list[str]:
 #: spend. "CAD model of" is skipped because three logged briefs open with it.
 _ASK_RE = re.compile(
     r"\b(?:design|make|create|build|model|draw|generate|need|want)s?\b\s+"
-    r"(?:me\s+)?(?:a|an|the|some)?\s*"
+    r"(?:me\s+)?(?:(?:a|an|the|some)\b)?\s*"
     r"(?:cad\s+)?(?:model|drawing)?\s*(?:of\s+)?(?:a|an|the)?\s*"
     r"([a-z][\w'’\-]*(?:\s+[a-z][\w'’\-]*){0,3})", re.I)
 
@@ -423,6 +462,73 @@ def _object_phrase(brief: str) -> str:
             break
         words.append(word)
     return " ".join(words)
+
+
+#: How a brief says what its object is built around: "a holder FOR a remote",
+#: "a stand that HOLDS a phone", "a rack that KEEPS six bottles".
+_ARTICLE_RE = re.compile(
+    r"\b(?:for|holds?|holding|keeps?|keeping|stores?|storing|carries|"
+    r"carrying|fits?|fitting|takes?|accepts?)\s+"
+    r"((?:[a-z0-9][\w'’\-]*\s*){1,8})", re.I)
+
+#: Words that count something rather than name it.
+_COUNT_WORDS = frozenset({
+    "a", "an", "the", "some", "my", "our", "your", "one", "two", "three",
+    "four", "five", "six", "seven", "eight", "nine", "ten", "twelve", "single",
+    "pair", "set", "several", "multiple", "up", "to", "standard", "typical",
+})
+
+
+def _article_phrase(brief: str) -> str:
+    """What the object a brief asks for is built around, or "".
+
+    Read only AFTER the object phrase, so "design a holder for a remote"
+    yields "remote" and never "holder". Counting words are skipped, and the
+    phrase ends where the sentence starts describing — at a `_PHRASE_END`
+    word, a comma, or a participle or adverb after its first word ("six AA
+    batteries STANDING upright"). Up to four words.
+    """
+    match = _ASK_RE.search(brief or "")
+    if not match:
+        return ""
+    found = _ARTICLE_RE.search(brief, match.start(1))
+    if not found:
+        return ""
+    words: list[str] = []
+    for raw in found.group(1).split():
+        word = raw.strip(".,;:!?'\"()[]")
+        lower = word.lower()
+        if not words and lower in _COUNT_WORDS or (not words and lower.isdigit()):
+            continue
+        if not word or lower in _PHRASE_END or (
+                words and (lower.endswith("ing") or lower.endswith("ly"))):
+            break
+        words.append(word)
+        if raw.rstrip().endswith((",", ".", ";", ":")) or len(words) == 4:
+            break
+    if not words or words[-1].lower() in _NOT_AN_OBJECT:
+        return ""
+    return " ".join(words)
+
+
+#: A part built round a device rather than holding a loose article.
+_DEVICE_PART = re.compile(r"\b(?:case|enclosure|housing|mount|bracket|cover|"
+                          r"shell|box|stand|dock)\b", re.I)
+#: The device must be one: a word with a digit or a model-shaped token, or a
+#: named product. "a case for a phone" is an article, not a named device.
+_DEVICE_NAMED = re.compile(r"\d|\b(?:raspberry|arduino|esp32|esp8266|jetson|"
+                           r"pico|beaglebone|steam deck|switch|ipad|iphone|"
+                           r"pixel|galaxy|kindle|gopro)\b", re.I)
+
+
+def _device(brief: str, subjects: list[str], article: str) -> str:
+    """The named device a case or mount in *brief* is built round, or ""."""
+    if not _DEVICE_PART.search(brief or ""):
+        return ""
+    for candidate in [*subjects, article]:
+        if candidate and _DEVICE_NAMED.search(candidate):
+            return candidate
+    return ""
 
 
 def _unfamiliar(brief: str) -> list[str]:
@@ -481,8 +587,11 @@ def targets(brief: str) -> Targets:
             unique.append(url)
     without_urls = _URL_RE.sub(" ", text)
     without_urls = _BARE_URL_RE.sub(" ", without_urls)
-    return Targets(urls=unique[:4], subjects=_subjects(without_urls),
-                   unfamiliar=_unfamiliar(without_urls))
+    subjects = _subjects(without_urls)
+    article = _article_phrase(without_urls)
+    return Targets(urls=unique[:4], subjects=subjects,
+                   unfamiliar=_unfamiliar(without_urls), article=article,
+                   device=_device(without_urls, subjects, article))
 
 
 def should_research(brief: str) -> Targets | None:
@@ -1086,18 +1195,97 @@ def best_photo_url(source: Source) -> str:
     return ""
 
 
+#: Words that change nothing about which page states a size, and that a search
+#: engine reads as the subject. A 2026-10-10 run asked for "typical TV remote
+#: control dimensions length width height mm" three times and was given the
+#: dictionary definition of "typical" every time — Cambridge, Merriam-Webster,
+#: The Free Dictionary, and a YouTube channel called TypicalGamer — and the
+#: planner then invented the remote's size. "standard" is deliberately NOT
+#: here: "standard SD card" names a standard.
+QUERY_NOISE = ("typical", "typically", "average", "common", "commonly",
+               "usual", "usually", "normal", "generic", "ordinary",
+               "approximate", "approximately", "approx")
+
+_QUERY_NOISE = re.compile(r"\b(?:" + "|".join(QUERY_NOISE) + r")\b", re.I)
+
+
+#: The scaffolding of a QUESTION, which a search engine reads as words to
+#: match. The 2026-10-10 after-run asked "What are the diameter and length of
+#: a standard AA battery in millimeters?" and was given Wikipedia's article on
+#: Diameter and a maths explainer.
+_QUESTION_WORDS = re.compile(
+    r"\b(?:what|which|how|is|are|was|were|does|do|the|of|a|an|and|in|its|"
+    r"their|please|tell|me|find|give|millimet(?:er|re)s?|mm|units?)\b|[?]",
+    re.I)
+
+#: "... of a standard AA battery": what the question is ABOUT, which is what a
+#: search has to lead with.
+_ABOUT = tuple(re.compile(
+    rf"\b(?:{words})\s+(?:a|an|the)\s+(.+?)\s*(?:\bin\b[^?]*)?\??$", re.I)
+    for words in ("of|for|on", "is|are"))
+
+
+#: "How long is ..." asks for a length: say the measurement, not the adverb.
+_HOW = {"big": "size", "large": "size", "long": "length", "wide": "width",
+        "tall": "height", "high": "height", "thick": "thickness",
+        "deep": "depth", "heavy": "weight"}
+
+
+def clean_query(query: str) -> str:
+    """*query* as a search: the words in `QUERY_NOISE` dropped, and a question
+    turned into keywords with its subject first. Unchanged if that would leave
+    nothing."""
+    text = " ".join((query or "").split())
+    if text.endswith("?") or re.match(r"(?i)(?:what|which|how)\b", text):
+        for asked, measure in _HOW.items():
+            text = re.sub(rf"(?i)\bhow\s+{asked}\b", measure, text)
+        about = next((m for m in (rx.search(text) for rx in _ABOUT) if m), None)
+        head = about.group(1) if about else ""
+        rest = text[:about.start()] if about else text
+        text = head + " " + _QUESTION_WORDS.sub(" ", rest)
+    cleaned = " ".join(_QUERY_NOISE.sub(" ", text).split())
+    return cleaned or " ".join((query or "").split())
+
+
+#: Hosts that never state the size of an object: a dictionary defines the
+#: WORD, and a video page has no text to quote. A search result on one of them
+#: is dropped, not ranked low — reading it spends a fetch and a turn on a page
+#: the quote check could never accept a dimension from.
+REFERENCE_HOSTS = ("dictionary.", "merriam-webster.", "thefreedictionary.",
+                   "wiktionary.", "collinsdictionary.", "vocabulary.com",
+                   "thesaurus.", "youtube.", "youtu.be", "tiktok.",
+                   "urbandictionary.", "britannica.com/dictionary")
+
+
+def reference_source(url: str) -> bool:
+    """Is *url* a dictionary or a video page — never a source for a size?"""
+    parts = urllib.parse.urlsplit(url)
+    where = ("." + (parts.hostname or "").lower()
+             + (parts.path or "").lower())
+    return any(("." + ref) in where or ref in where for ref in REFERENCE_HOSTS)
+
+
 def search(query: str) -> list[tuple[str, str]]:
     """(title, url) for a web search. Empty on any failure, including no network.
 
     Tries each of `SEARCH_URLS` until one returns results. A search page that
     loads and lists nothing is the engine declining the request, which is what
     the first endpoint did to every query this module ever sent it.
+
+    The query is sent through `clean_query`, and a hit on a dictionary or a
+    video page is dropped (`reference_source`).
     """
+    query = clean_query(query)
     for template in SEARCH_URLS:
         try:
             endpoint = template.format(q=urllib.parse.quote_plus(query))
         except (KeyError, IndexError):
             endpoint = template + urllib.parse.quote_plus(query)
+        if template == WIKIPEDIA_SEARCH:
+            hits = _wikipedia_hits(endpoint)[:MAX_SEARCH_HITS]
+            if hits:
+                return hits
+            continue
         page = fetch(endpoint, focus=None, limit=SEARCH_PAGE_CHARS)
         if not page.ok:
             continue
@@ -1125,6 +1313,39 @@ _ENGINE_HOSTS = ("duckduckgo.com", "google.", "bing.com", "microsoft.com",
 WEAK_HOSTS = ("aliexpress.", "alibaba.", "amazon.", "ebay.", "temu.",
               "walmart.", "etsy.", "pinterest.", "dhgate.", "made-in-china.",
               "wish.", "banggood.", "quora.", "reddit.")
+
+
+#: A Wikipedia title that names a work, not a thing: "Remote Control (1992
+#: film)" is the top hit for a TV remote's size.
+_WORK_TITLE = re.compile(
+    r"\((?:[^()]*\s)?(?:film|album|song|single|band|novel|book|TV series|"
+    r"television series|series|game|video game|play|musical|episode|"
+    r"magazine|newspaper|EP|soundtrack)\)\s*$", re.I)
+
+
+def _wikipedia_hits(endpoint: str) -> list[tuple[str, str]]:
+    """(title, article url) from Wikipedia's search API, or [] on any failure.
+
+    Read with `_read`, so it passes the same address, redirect and size guards
+    as every other request this module makes. Titles that name a work (a film,
+    an album) are dropped: they never state the size of an object.
+    """
+    got = _read(endpoint, "application/json", ("application/json",), 200_000)
+    if isinstance(got, str):
+        return []
+    try:
+        data = json.loads(got.raw.decode(got.charset or "utf-8", "replace"))
+        results = data["query"]["search"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    hits = []
+    for item in results:
+        title = str((item or {}).get("title") or "").strip()
+        if not title or _WORK_TITLE.search(title):
+            continue
+        hits.append((title, "https://en.wikipedia.org/wiki/"
+                     + urllib.parse.quote(title.replace(" ", "_"))))
+    return hits
 
 
 def weak_source(url: str) -> bool:
@@ -1183,6 +1404,8 @@ def _search_hits(text: str) -> list[tuple[str, str]]:
         host = urllib.parse.urlsplit(url).hostname or ""
         if any(engine in host for engine in _ENGINE_HOSTS):
             continue                          # the engine's own chrome, not a result
+        if reference_source(url):
+            continue                          # a dictionary or a video: no size
         if url in seen:
             continue
         seen.add(url)
