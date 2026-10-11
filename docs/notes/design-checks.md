@@ -2176,3 +2176,10 @@ two plans of that Pi 5 run and two of 20261010_162526, which put two 12.5 mm
 slots 5 mm apart on one face. The first draft fired on two more, both the
 corner-as-face mistake above; `tests/test_design_checks.py` holds both
 false positives, the stacked-port case and the blind-recess case to silence.
+
+Plans that copy `face_pocket`'s own slots write "length=12.5mm, width=7.0mm":
+there `length` runs ALONG the face and `width` UP it, the action's own
+`_axes`. Read as "width along, height up", 20261011_055920's USB-C and
+micro-HDMI openings, which met with no wall between them, came out "7 wide,
+no height" and were skipped. `_opening_sizes` reads either wording, and
+`_plan_value` drops a trailing "mm".

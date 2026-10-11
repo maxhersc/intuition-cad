@@ -4638,6 +4638,17 @@ check("a face written as a quoted slot value is read",
           "(-10, -30.5, 7), through=yes.",
           "2. [face_pocket] Cut B: face='-Y', width=12, height=7, centre at "
           "(0, -30.5, 7), through=yes."]})) == 1)
+# 20261011_055920 wrote face_pocket's own slots: `length` along the face,
+# `width` up it. USB-C at x -16.25..-3.75 and micro-HDMI at -3.75..6.25 met
+# with no wall between them, and both read as "7 wide, no height" — skipped.
+check("openings written in face_pocket's own slots (length along, width up)",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "11. [face_pocket] USB-C opening on the -Y face: length=12.5mm, "
+          "width=7.0mm, depth=2, center at (-10.0, -32.0, 14.0) -> cut through "
+          "'Base'.",
+          "12. [face_pocket] Micro-HDMI 1 opening on the -Y face: length=10.0mm, "
+          "width=7.0mm, depth=2, center at (1.25, -32.0, 14.0) -> cut through "
+          "'Base'."]})) == 1)
 check("a hole step is not read as an opening on a face",
       design_checks._overlapping_opening_findings({"steps": [
           "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
@@ -4666,4 +4677,4 @@ check("blind pockets are not openings through the wall",
           "-Y face, centre at (25, 0, 6)"]}) == [])
 
 
-raise SystemExit(report(min_checks=862))
+raise SystemExit(report(min_checks=863))
