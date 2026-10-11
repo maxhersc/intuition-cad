@@ -584,7 +584,8 @@ _WORLD_FACT_MARKERS = (
     # "where is the": that is as often about the user's own desk.
     "layout of", "which edge", "which side of the", "position of the",
     "positions of", "pinout", "connector layout", "port layout",
-    "located on", "located at",
+    "located on", "located at", "coordinates of", "mounting holes on",
+    "mounting holes of",
 )
 
 

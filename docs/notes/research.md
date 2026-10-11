@@ -383,7 +383,9 @@ layout of the Raspberry Pi 5 board: which edges host the USB-C power
 connector, the two micro-HDMI ports, ...", which is the content of a published
 drawing, and no marker matched. "layout of", "which edge", "which side of
 the", "position of the", "positions of", "pinout", "connector layout", "port
-layout", "located on" and "located at" now do. "Where is the" is left out on
+layout", "located on", "located at", "coordinates of" and "mounting holes
+on/of" now do (the same run went on to ask for "the X and Y coordinates of the
+four mounting holes on the Raspberry Pi 5 board"). "Where is the" is left out on
 purpose, since it is as often about the user's own desk. "Which side should
 the hinge be on?" is still the user's question, because "should the" is an
 ask-the-user marker.
