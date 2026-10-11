@@ -19,6 +19,7 @@ Sections in this file:
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
 - Two openings that overlap are one opening
+- Connectors are standards, and the agents guessed them
 
 
 ## Design quality (the thing this system is actually for)
@@ -2176,3 +2177,50 @@ two plans of that Pi 5 run and two of 20261010_162526, which put two 12.5 mm
 slots 5 mm apart on one face. The first draft fired on two more, both the
 corner-as-face mistake above; `tests/test_design_checks.py` holds both
 false positives, the stacked-port case and the blind-recess case to silence.
+
+
+## Connectors are standards, and the agents guessed them
+
+A live Pi 5 run (20261011_033724), brief "it needs all the plugs accessible",
+went to the build with seven port openings, every one cut through the LID.
+Their sizes came from the spec's own guesses: 14 x 6 for an RJ45 jack whose
+face is 16 x 13.5, and 12 x 3 for a USB-A plug whose metal shell alone is
+12 x 4.5. The device was planned 10 mm tall, but its Ethernet jack alone stands
+13.5. `FUNCTIONAL_FIT` already said that an edge connector needs an opening in
+the wall it faces, and nothing checked it. The knowledge held no connector
+size at all, so every number was a guess.
+
+`design_knowledge.CONNECTORS` holds the standard ones as data: the smallest
+opening the plug's shell passes (`min_mm`), the opening to cut for a moulded
+plug body (`size_mm`), how far the connector stands above its board, and
+whether it is reached from the board's EDGE or from the top (a pin header).
+`CONNECTOR_OPENINGS` is the prose table rendered from it, given to
+`requirementsAgent` and, through `DESIGN_KNOWLEDGE`, to the planner. Both are
+told to name the connector in the step that cuts its opening.
+
+`_connector_findings` reads the plan against that table, all BLOCKING:
+
+- an opening that names an edge connector and is cut through the lid;
+- an opening that names one connector and is smaller than its plug, with
+  the size to cut. Read through the plan's parameters, either way round, and
+  by diameter for the round ones. An opening named for two connectors is not
+  held to either's size;
+- a case whose brief or spec is about ports, with two or more openings cut
+  through it and none of them in a side wall;
+- a device (the `holds` text names a board or a device, and the connector
+  is not itself the article) planned shorter than its tallest named
+  connector plus `BOARD_THICKNESS_MM`.
+
+Names are matched most specific first: a micro-HDMI is not judged as an HDMI,
+and a USB-C is not judged as a USB-A. A bare "USB" names nothing, because
+whether it is A, C or micro is the whole question.
+
+Swept over 213 logged plans it fires on eight, all real: the two plans of
+that run (all through the lid, 10 mm), and Pi 5 cases planned 6 mm
+(20261010_162526) and 1.6 mm (20261010_221352) tall. Its first draft also fired
+on two card holders, reading the card as a connector on a device, and the
+card rows have since gone: a card slot is an article, which `_function_findings`
+already sizes, and `test_function_logic` keeps card vocabulary out of the
+planner's prompt on purpose. `tests/test_design_checks.py` holds a part
+holding cables, and a dock for a plug, to silence. Breaking the name order or
+the device rule fails the tests.

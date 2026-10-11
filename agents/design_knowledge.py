@@ -214,6 +214,94 @@ a derivation outranks a guess; and there is no tier below that a plan may use.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Connectors — the openings a case for a device has to leave
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# A case is sized by the device (FUNCTIONAL_FIT), and a device is reached
+# through its connectors. Their sizes are published standards, the same on
+# every board that carries them, and the agents guessed them: a live Pi 5
+# run (20261011_033724) cut a 14 x 6 opening for an RJ45 jack that is 16 x
+# 13.5, 12 x 3 for a USB-A plug whose shell alone is 12 x 4.5, and put every
+# one of them through the lid, where no edge connector is reached from. Data,
+# because `design_checks` does arithmetic with it; the prose below is rendered
+# from it so the two cannot drift.
+
+
+@dataclass(frozen=True)
+class Connector:
+    """One standard connector, as a case wall sees it.
+
+    `min_mm`  the smallest opening the PLUG's shell passes at all (plug
+              shell + about 0.5 a side). Under this nothing plugs in.
+    `size_mm` the opening to cut: room for a typical moulded plug body.
+    `above_board_mm` how far the connector stands above the board it is
+              soldered to — the device is at least this plus the board.
+    `entry`   `edge` (the plug goes in sideways, through the wall the
+              connector faces) or `top` (pins pointing up, reached through
+              the lid).
+    `round`   the opening is a hole, and the sizes are diameters.
+    """
+    name: str
+    min_mm: tuple[float, float]
+    size_mm: tuple[float, float]
+    above_board_mm: float
+    entry: str = "edge"
+    round: bool = False
+
+
+CONNECTORS: dict[str, Connector] = {c.name: c for c in (
+    Connector("USB-A", (13.0, 5.5), (15.0, 8.0), 7.0),
+    Connector("USB-A stacked pair", (13.0, 15.0), (15.0, 17.0), 16.0),
+    Connector("USB-C", (9.3, 3.4), (12.5, 7.0), 3.3),
+    Connector("micro-USB", (7.5, 2.8), (11.0, 7.0), 2.8),
+    Connector("HDMI", (14.5, 5.0), (17.0, 8.0), 6.0),
+    Connector("mini-HDMI", (11.0, 3.0), (13.0, 6.0), 3.5),
+    Connector("micro-HDMI", (6.9, 3.2), (10.0, 7.0), 3.5),
+    Connector("RJ45 Ethernet", (12.5, 11.5), (16.5, 14.0), 13.5),
+    Connector("3.5 mm audio jack", (4.0, 4.0), (7.0, 7.0), 6.0, round=True),
+    Connector("DC barrel jack", (6.0, 6.0), (9.0, 9.0), 11.0, round=True),
+    # Sized by its pin count, so no one opening: 2.54 per pin pair x 5.1,
+    # plus clearance. Here for its height and for which way it is reached.
+    Connector("pin header", (0.0, 0.0), (0.0, 0.0), 8.5, entry="top"),
+)}
+
+#: A circuit board, which a device's connectors stand on.
+BOARD_THICKNESS_MM = 1.6
+
+
+def _connector_table() -> str:
+    rows = []
+    for c in CONNECTORS.values():
+        if not c.size_mm[0]:
+            rows.append(f"    {c.name:<20} cut 2.54 per pin pair x 6, over the "
+                        f"whole header  stands {c.above_board_mm:g}  lid")
+            continue
+        shape = "Ø" if c.round else ""
+        size = (f"{shape}{c.size_mm[0]:g}" if c.round
+                else f"{c.size_mm[0]:g} x {c.size_mm[1]:g}")
+        least = (f"{shape}{c.min_mm[0]:g}" if c.round
+                 else f"{c.min_mm[0]:g} x {c.min_mm[1]:g}")
+        reach = "lid" if c.entry == "top" else "wall"
+        rows.append(f"    {c.name:<20} cut {size:<10} never under {least:<11} "
+                    f"stands {c.above_board_mm:<5g} {reach}")
+    return "\n".join(rows)
+
+
+CONNECTOR_OPENINGS = f"""
+CONNECTORS ARE STANDARD — LOOK THE OPENING UP HERE, NEVER GUESS IT
+A port opening is sized by the connector's PLUG, and plugs are published
+standards. "cut" is the opening to make (room for a moulded plug body);
+"never under" is where the plug's metal shell stops passing at all.
+"stands" is how far it rises above its board (mm) — the device is at least the
+tallest of these plus a {BOARD_THICKNESS_MM:g} board. "wall" means the plug
+goes in sideways, so the opening goes through the SIDE WALL the connector
+faces, never the lid; "lid" means pins pointing up.
+{_connector_table()}
+Name the connector in the step that cuts its opening ("USB-C opening on the
+-Y wall, 12.5 x 7"), so the size can be checked against this table.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Methods — how a part that holds something is made to work
 # ═══════════════════════════════════════════════════════════════════════════
 #
@@ -1459,6 +1547,7 @@ DESIGN_KNOWLEDGE = "\n".join([
     PROPORTION_BANDS,
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,
+    CONNECTOR_OPENINGS,
     MECHANISM_METHODS,
     ATTACHMENT,
     MEMBER_STRENGTH,
@@ -1498,6 +1587,9 @@ __all__ = [
     "DESIGN_METHOD",
     "DESIGN_DERIVATION",
     "FUNCTIONAL_FIT",
+    "CONNECTORS",
+    "CONNECTOR_OPENINGS",
+    "Connector",
     "MECHANISM_METHODS",
     "ATTACHMENT",
     "MEMBER_STRENGTH",
