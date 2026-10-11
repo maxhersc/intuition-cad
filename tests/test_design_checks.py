@@ -5350,6 +5350,48 @@ check("check_plan carries it",
       any("holds nothing" in f.text and "58 x 49" in f.text
           for f in design_checks.check_plan(
               _on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)))
+section("the device fits between the bosses, and openings leave the rim")
+# 20261011_182839: an 85 x 56 Pi in a 90 x 61 box closed with M3 screws — the
+# corner bosses sat on the board's corners — and two 45 x 25 port windows cut
+# from the floor up through the rim of a 26 mm base.
+_df = design_checks._device_fit_findings
+
+
+def _pi_box(L=90, W=61, more=()):
+    return {"design_intent": {"function": {"mode": "encloses",
+                                            "holds": "Raspberry Pi 5",
+                                            "article_mm": [85, 56, 17]}},
+            "steps": [f"2. [enclosure] Build base and lid: length_mm {L}, width_mm "
+                      f"{W}, height_mm 27, wall_mm 2, lid_thickness_mm 1, closure "
+                      f"screws."] + list(more)}
+
+
+_f = _df(_pi_box())
+check("a board whose corners sit on the screw bosses is blocked",
+      len(_f) == 1 and _f[0].blocking and "does not fit between" in _f[0].text
+      and "at least 101 long" in _f[0].text, _f)
+check("  ...and one in a box sized as the finding says is not",
+      _df(_pi_box(L=101)) == [] and _df(_pi_box(W=72)) == [])
+check("the box's lid is read from lid_thickness_mm, not from 'base and lid:'",
+      design_checks._enclosure_box(_pi_box()["steps"][0], {})["slots"]["lid_mm"] == 1)
+_notch = _df(_pi_box(L=101, more=[
+    "7. [face_pocket] USB opening: face -Y, center at (0, -30.5, 13.5), "
+    "width_mm 45, height_mm 25, through yes."]))
+check("an opening that runs up through the rim is blocked",
+      len(_notch) == 1 and "through the rim" in _notch[0].text, _notch)
+check("  ...a port opening clear of the rim is not, nor a small cable notch",
+      _df(_pi_box(L=101, more=[
+          "7. [face_pocket] USB-C: face -Y, center at (0, -30.5, 10), width_mm "
+          "12.5, height_mm 7, through yes.",
+          "8. [face_pocket] cable notch: face +Y, center at (0, 30.5, 24), "
+          "width_mm 6, height_mm 4, through yes."])) == [])
+check("a standoff written 'at (x, y, z)' is read",
+      len(design_checks._standoff_boss_findings(_pi_box(more=[
+          "3. [rod] Join a Ø6mm rod 3mm tall along Z at (-39, -24.5, 2) to "
+          "base_body"]))) == 1)
+check("check_plan carries it",
+      any("does not fit between" in f.text
+          for f in design_checks.check_plan(_pi_box())))
 
 
 raise SystemExit(report(min_checks=933))

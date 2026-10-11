@@ -55,6 +55,8 @@ what it was load-bearing for.
   for the same reason the table beats the general rules.
 - **`design_checks.py`** — those rules as arithmetic the harness performs
 - The last replan got one try, and a try that mostly worked was thrown away
+
+- A device the screw bosses leave no room for, and openings through the rim
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -2774,3 +2776,31 @@ and builds the best plan of all of them. Plans are compared by
 `_fold_score`, in which a finding that a whole part of the job is missing ("no
 step cuts an opening", "nothing in this plan holds") counts three and any
 other counts one.
+
+
+## A device the screw bosses leave no room for, and openings through the rim
+
+20261011_182839 built an 85 x 56 Pi into a 90 x 61 box closed with M3 screws.
+`enclosure_layout` stands a Ø6.6 boss in each inside corner, centred 3.94 in
+from the walls, so every boss sat on a corner of the board. The board could
+not go in, and its standoffs, placed under its real holes, were swallowed by
+the bosses. **Every screwed Pi case in the logs did the same**: 18 plans
+across 15 runs, all with a box of 89 to 91 by 60 to 62. The same plan cut two
+45 x 25 port windows in a 26 mm base, from the floor up through the rim,
+leaving the wall as prongs and the lid nothing to sit on.
+
+`_device_fit_findings` blocks both. It lays the device
+(`design_intent.function.article_mm`) along the box, centres it, and checks
+each boss circle plus `DEVICE_BOSS_CLEARANCE_MM`; the finding gives the box
+length or width that clears them (101 long for this one). It also blocks a
+side-wall opening taller than `RIM_NOTCH_SHARE` of the base that runs up to
+its rim. A small cable notch at the rim is left alone.
+
+Two parsing fixes came with it:
+- `_enclosure_box` read "Build base and lid: length 90" as the lid slot and
+  made the lid 90 mm thick, so the box failed to lay out and every check on it
+  went quiet. A numeric slot whose value is another slot's name is now prose,
+  `lid_thickness_mm` is read for the lid, and "lid_thickness" no longer
+  matches as "lid" plus the rest of the word.
+- `_standoff_boss_findings` reads a post given "at (x, y, z)", not only
+  "starting at (x, y, z)".
