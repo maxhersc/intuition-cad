@@ -1485,6 +1485,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _function_findings(intent, plan or {})
         findings += _frame_findings(plan or {}, intent)
         findings += _enclosure_findings(plan or {})
+        findings += _enclosure_redrill_findings(plan or {})
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -5028,6 +5029,75 @@ def _enclosure_findings(plan: dict) -> list[Finding]:
           "lid), then the port cut-outs as [face_pocket] through=yes on the "
           "base's sides, edge breaks, any [hinge], and [make_component] for "
           "the base (grounded) and the lid.",
+        blocking=True)]
+
+
+#: `name=value` in a step's text, the way plans state an action's slots.
+_SLOT_TEXT = re.compile(r"\b([a-z_]+)\s*=\s*(-?\d+(?:\.\d+)?|[A-Za-z][\w.]*)")
+_SLOT_SPELLINGS = {"length": "length_mm", "width": "width_mm",
+                   "height": "height_mm", "wall": "wall_mm", "lid": "lid_mm",
+                   "wall_thickness": "wall_mm", "lid_thickness": "lid_mm"}
+
+
+def _enclosure_slots(step: str) -> dict | None:
+    """The `[enclosure]` slots a step states as name=value, or None."""
+    import fusion_actions                      # the catalog, read lazily
+    action = fusion_actions.get("enclosure")
+    names = {sl.name for sl in action.slots}
+    args: dict = {}
+    for name, value in _SLOT_TEXT.findall(step):
+        name = _SLOT_SPELLINGS.get(name, name)
+        if name in names:
+            num = _number(value)
+            args[name] = num if num is not None else value
+    if not {"length_mm", "width_mm", "height_mm"} <= set(args):
+        return None
+    full = fusion_actions.normalise_args(action, args)
+    for sl in action.slots:
+        full.setdefault(sl.name, sl.default)
+    return full
+
+
+def _enclosure_redrill_findings(plan: dict) -> list[Finding]:
+    """Lid holes drilled again after `[enclosure] closure=screws` drilled them.
+
+    A live 2026-10-10 Pi 5 case used `[enclosure]` with screws — a boss in each
+    inside corner and a clearance hole through the lid above it — and then
+    drilled four more lid holes at its own guess of the corners, (5, 5) to
+    (85, 56). They landed off the bosses, "0 new hole(s)", and the builder
+    spent much of a 28-minute build failing at them. The positions are
+    `enclosure_layout`'s, computed here from the step's own numbers.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    at = next((i for i, st in enumerate(steps)
+               if "[enclosure]" in st and re.search(r"\bscrews\b", st)), None)
+    if at is None:
+        return []
+    redrill = [i for i, st in enumerate(steps[at + 1:], at + 2)
+               if (re.search(r"\[(?:hole|counterbore)\]", st)
+                   or (re.search(r"\[face_pocket\]", st)
+                       and re.search(r"counterbore|screw", st, re.I)))
+               and re.search(r"\blid", st, re.I)]
+    if not redrill:
+        return []
+    where = ""
+    slots = _enclosure_slots(steps[at])
+    if slots is not None:
+        import fusion_actions
+        try:
+            bosses = fusion_actions.enclosure_layout(slots)["bosses"]
+            where = (" — at " + ", ".join(f"({x:g}, {y:g})" for x, y in bosses))
+        except Exception:                                   # noqa: BLE001
+            where = ""
+    return [Finding(
+        "D9",
+        f"Step {at + 1}'s [enclosure] with closure screws already drills a "
+        f"clearance hole through the lid above each corner boss{where}. "
+        f"Step{'s' if len(redrill) > 1 else ''} "
+        f"{', '.join(map(str, redrill))} drill{'' if len(redrill) > 1 else 's'} "
+        f"the lid again: drop {'them' if len(redrill) > 1 else 'it'}, or, for a "
+        f"counterbore for the screw heads, centre it on exactly those positions.",
         blocking=True)]
 
 

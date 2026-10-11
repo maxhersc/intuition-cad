@@ -4642,4 +4642,23 @@ check("a part that is only a lid, or a box with no cavity, is silent",
       and design_checks._enclosure_findings({"steps": [
           "1. [extrude_rectangle] solid base block", "2. a lid on top"]}) == [])
 
-raise SystemExit(report(min_checks=859))
+section("lid holes drilled again after [enclosure] closure screws drilled them")
+_ENC = "2. [enclosure] base and lid: length=90, width=61, height=22, wall_mm=2, lid_mm=2, closure=screws, center_x_mm=45, center_y_mm=30.5"
+_rd = design_checks._enclosure_redrill_findings({"steps": [
+    "1. [user_parameters] sizes", _ENC,
+    "3. [hole] clearance holes through lid_body at (5,5), (85,5), (5,56), (85,56)"]})
+check("re-drilling the lid after a screwed [enclosure] is blocked, with the "
+      "enclosure's OWN hole positions",
+      len(_rd) == 1 and _rd[0].blocking and "(3.94, 3.94)" in _rd[0].text
+      and "(86.06, 57.06)" in _rd[0].text, [x.text for x in _rd])
+check("  ...a counterbore cut as a face_pocket on the lid counts too",
+      len(design_checks._enclosure_redrill_findings({"steps": [
+          _ENC, "3. [face_pocket] counterbore for the screw heads on Lid"]})) == 1)
+check("  ...a hole in the BASE (a port, a vent) is silent",
+      design_checks._enclosure_redrill_findings({"steps": [
+          _ENC, "3. [hole] vent holes through the Base floor"]}) == [])
+check("  ...and so is a lid hole after an enclosure that is NOT screwed",
+      design_checks._enclosure_redrill_findings({"steps": [
+          _ENC.replace("screws", "lip"), "3. [hole] a finger hole in the lid"]}) == [])
+
+raise SystemExit(report(min_checks=863))

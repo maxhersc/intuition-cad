@@ -2194,3 +2194,14 @@ with no cavity, and a revolved vessel with a cap (the sweep's one non-box hit
 was a water bottle). Swept over the record it fires on 22 runs' plans — every
 hinged box and every Pi case, and nothing else.
 
+**And once it is used, the lid is not drilled twice.** The next live Pi 5 case
+used `[enclosure] closure=screws` — then drilled four more lid holes at its own
+guess of the corners, (5, 5) to (85, 56), and counterbored them. They landed
+off the bosses ("0 new hole(s)"), and the builder spent much of a 28-minute
+build failing at them. `_enclosure_redrill_findings` (blocking) catches a
+`[hole]`/`[counterbore]`, or a counterbore cut as `[face_pocket]`, on the lid
+after a screwed `[enclosure]`, and names where the enclosure's holes already
+are — computed with `fusion_actions.enclosure_layout` from the step's own
+name=value slots, e.g. (3.94, 3.94) ... (86.06, 57.06). It fires on 2 of the 4
+runs whose plans use the action, both genuine.
+
