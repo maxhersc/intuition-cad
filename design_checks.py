@@ -5806,6 +5806,23 @@ def raise_device_height(requirements: dict | None,
             f"never by its bare board")
     fixed = dict(spec)
     fixed["article"] = dict(art, size_mm=fixed_dims)
+    # THE CASE'S OWN HEIGHT WAS SIZED FROM THE BOARD TOO. Raising the device
+    # and leaving `dimensions_mm` at 11 handed the planner a 15.1 mm Pi in an
+    # 11 mm box; it stopped to ask which was meant (20261011_093121). A case
+    # height under the device is not a height the case can have, so it is
+    # dropped and the planner derives it from the device, as the spec
+    # instructions already allow ("leave the overall size out").
+    dims_mm = spec.get("dimensions_mm")
+    if isinstance(dims_mm, dict):
+        tall = [k for k, v in dims_mm.items()
+                if re.search(r"height|^h$|^z$", str(k), re.I)
+                and _number(v) is not None and _number(v) < need]
+        if tall:
+            fixed["dimensions_mm"] = {k: v for k, v in dims_mm.items()
+                                      if k not in tall}
+            note += (f"; the case height ({', '.join(f'{dims_mm[k]:g}' for k in tall)} "
+                     f"mm) was shorter than the device and is left for the "
+                     f"planner to derive")
     fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
     return fixed, note
 
