@@ -4831,6 +4831,19 @@ check("openings written in face_pocket's own slots (length along, width up)",
           "12. [face_pocket] Micro-HDMI 1 opening on the -Y face: length=10.0mm, "
           "width=7.0mm, depth=2, center at (1.25, -32.0, 14.0) -> cut through "
           "'Base'."]})) == 1)
+# 20261011_095845 wrote every centre "center X = +44 mm, Y = 19.15 mm, Z =
+# 15.1 mm + (8/2) = 19.1 mm" — and every check reading a centre skipped it.
+check("a centre written as named coordinates, with its sum shown, is read",
+      design_checks._centre_parts(
+          "center X = +44 mm, Y = +34.9 mm, Z = 22.6 mm + (7/2) = 26.1 mm, "
+          "operation cut") == ["+44 mm", "+34.9 mm", "26.1 mm"]
+      and design_checks._plan_value("+34.9 mm", {}) == 34.9)
+check("  ...and openings written that way are compared",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "9. [face_pocket] HDMI: face +X, width 17 mm, height 8 mm, center "
+          "X = +44 mm, Y = 10 mm, Z = 19.1 mm, operation cut, through yes.",
+          "10. [face_pocket] USB-C: face +X, width 12.5 mm, height 7 mm, center "
+          "X = +44 mm, Y = 20 mm, Z = 19.1 mm, operation cut, through yes."]})) == 1)
 check("a hole step is not read as an opening on a face",
       design_checks._overlapping_opening_findings({"steps": [
           "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",

@@ -2653,3 +2653,8 @@ opening by `along_mm` (along its wall from the case's centre line) and `z_mm`
 (above the floor). `CONNECTOR_OPENINGS` tells the planner the `face_pocket`
 centre is three world coordinates, with the wall's own coordinate where the
 wall is and the height at floor + standoff + board + half the connector.
+
+Centres come two ways too. 20261011_095845 wrote every opening "center X =
++44 mm, Y = 19.15 mm, Z = 15.1 mm + (8/2) = 19.1 mm", and every check reading a
+centre skipped it. `_centre_parts` reads a tuple or named X, Y, Z, taking the
+last "= value" of each, since the planner shows its sum.
