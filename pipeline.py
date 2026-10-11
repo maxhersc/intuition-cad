@@ -1623,6 +1623,12 @@ def ask_user(question: str) -> str:
 
 #: What a stage is told when it asks for a world fact research has already
 #: failed to establish — see `run_stage_with_pause`.
+def _research_subject(ctx: "PipelineContext | None") -> str:
+    """The real object this run researched, or "" — see `pause_is_researchable`."""
+    found = getattr(ctx, "research", None) if ctx is not None else None
+    return str(getattr(found, "subject", "") or "")
+
+
 ESTIMATE_INSTEAD = (
     "(Answered by the harness, not the user.) Research has already been spent "
     "on this and could not establish it, and the user is not expected to know "
@@ -1690,7 +1696,7 @@ def run_stage_with_pause(
             (tool == "research" and ctx is not None)
             or (tool == "pause" and ctx is not None
                 and ctx.research_spent < MAX_RESEARCH_REQUESTS
-                and research.pause_is_researchable(question))
+                and research.pause_is_researchable(question, _research_subject(ctx)))
         )
         if redirect:
             _thought(decision["thought"])
@@ -1717,7 +1723,7 @@ def run_stage_with_pause(
         # say so. The user sees a note naming the assumption; a question about
         # what THEY want is never caught here (`pause_is_researchable`).
         if (ctx is not None and ctx.research_spent >= MAX_RESEARCH_REQUESTS
-                and research.pause_is_researchable(question)
+                and research.pause_is_researchable(question, _research_subject(ctx))
                 and question not in ctx.estimated):
             _thought(decision["thought"])
             ctx.estimated.append(question)
