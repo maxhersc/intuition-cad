@@ -1496,6 +1496,31 @@ check("`radius_mm` on a polygon is its across-CORNERS size",
       _n(fusion_actions.get("extrude_polygon"),
          {"radius_mm": 3, "side_count": 6})
       == {"across_mm": 6.0, "measured_across": "corners", "sides": 6})
+# 20261011_041913: the plan, the intent and the spec all said face='-Y', and
+# face_pocket refused it for not being one of top/bottom/front/back/left/right.
+_fp = fusion_actions.get("face_pocket")
+for _axis, _word in (("-Y", "front"), ("+Y", "back"), ("+X", "right"),
+                     ("-x", "left"), ("+Z", "top"), ("-Z face", "bottom"),
+                     ("Y-", "front")):
+    check(f"a face named by its axis, {_axis!r}, is the face {_word!r}",
+          _n(_fp, {"face": _axis})["face"] == _word)
+check("a face word that is neither a face nor an axis is left to refuse",
+      _n(_fp, {"face": "sideways"})["face"] == "sideways"
+      and _n(_fp, {"face": "y"})["face"] == "y")
+# The mapping must be the one the action turns a word back into, on both
+# backends: front looks along -Y in the template and in the kernel's ops.
+import pathlib as _pathlib  # noqa: E402
+import re as _re_axes  # noqa: E402
+for _where, _src in (("the Fusion template", _fp.template),
+                     ("the kernel", (_pathlib.Path(__file__).resolve().parents[1]
+                                     / "kernel/athena_kernel/ops.py").read_text())):
+    for _axis, _word in fusion_actions.FACE_BY_AXIS.items():
+        _vec = _re_axes.search(rf'"{_word}":\s*\(([^)]*)\)', _src)
+        _comp = [float(v) for v in _vec.group(1).split(",")] if _vec else []
+        _i = "xyz".index(_axis[1])
+        check(f"{_axis} is {_word} in {_where}",
+              len(_comp) == 3 and _comp[_i] == (1.0 if _axis[0] == "+" else -1.0),
+              _comp)
 check("a slot given TWICE, once by alias, is left for render to refuse",
       "diameter_mm" in _n(fusion_actions.get("rod"),
                           {"diameter_mm": 4, "dia_mm": 5}))
@@ -10504,6 +10529,6 @@ check("the planner is told height includes the lid, and not to list the lid "
 
 # 1560 -> 1520: the recipe and topic trimming checks were removed with the
 # machinery (the builder is actions-only, so there is no script sheet to trim).
-raise SystemExit(report(min_checks=1524))
 
-raise SystemExit(report(min_checks=60))
+
+raise SystemExit(report(min_checks=1540))

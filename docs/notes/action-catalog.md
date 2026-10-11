@@ -28,6 +28,7 @@ Sections in this file:
 - A counterbore over a hole is not cutting air; a polygon can be placed — 20261008_144235
 - A box with a lid was a fifteen-step composition, and came out wrong a different way each time
 - A box with one slot took 52 timeline features — 20261008_181909
+- A face named by its axis was refused for its spelling
 
 
 ## The action catalog — the builder stops writing code
@@ -5141,3 +5142,20 @@ do, is dropped; a non-zero radius is still refused, because it asked for
 something. `test_actions` pins all of it, and that every alias lands on a slot
 some action really has.
 
+## A face named by its axis was refused for its spelling
+
+The plan, the design intent and the spec name a face by the axis it looks
+along. `closed_by` is keyed `-Y`, and the requirements stage writes an
+opening's `"face": "-Y"`. `face_pocket`'s `face` slot is `top`/`bottom`/
+`front`/`back`/`left`/`right`, and `render` refused `-Y` outright. In
+20261011_041913, a rebuild batching every step of the plan lost its first
+turn to it.
+
+`normalise_args` now maps an axis to its face word for any enum slot whose
+choices are the six faces (`FACE_BY_AXIS`): `-Y` is `front`, `+X` is `right`,
+and `Y-` and `-Z face` are read too. The mapping is not a convention chosen
+here. It is the one the action itself turns a word back into, and
+`tests/test_actions.py` reads the face vectors out of both the Fusion template
+and `kernel/athena_kernel/ops.py` and checks every pair against them.
+Swapping front and back fails seven checks. A bare `y`, which has no sign,
+is still refused.
