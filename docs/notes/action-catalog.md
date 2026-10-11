@@ -73,6 +73,7 @@ be true and so "succeeded" having done nothing.
   audience is the builder and no instruction to the builder can conjure an
   action.
 - **Slot rendering is a security property, not a nicety.** Names are `repr`'d,
+- A coordinate parameter of zero was not a number
   never spliced. A body name carrying a quote and a statement would otherwise
   terminate the literal and become executable — handing free-form Python back
   through the side door and defeating the entire mechanism. Tested in both
@@ -5099,3 +5100,17 @@ happened rather than in the prompt alone:
 planner writes `operation` cut where it used to write a tool and a combine is
 untested.
 
+
+## A coordinate parameter of zero was not a number
+
+`_resolve_slot_names` reads a slot written as a parameter's name off the plan's
+table, through `design_checks._eval_coord`, and the builder is told to write
+names (so a parametric edit can replay the step). `_eval_coord` looked every
+name up through `_number`, which passes only a POSITIVE size. A coordinate is
+routinely zero or negative on a box built round the origin, so
+20261011_080957's builder sent `center_y_mm: "usb_c_y"` with `usb_c_y = 0`,
+was refused ("must be a number"), and spent a turn on it. Every point a check
+read that named such a parameter was dropped without a word. A name now reads
+as its value whatever its sign; anything that is not a finite number is
+still unreadable. Replayed over the logged plans, the gate's findings do not
+change.

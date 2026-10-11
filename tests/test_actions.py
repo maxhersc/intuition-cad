@@ -7978,6 +7978,20 @@ check("  and a NAME slot is never resolved: 'rim_r' may be a body's name",
           _types.SimpleNamespace(plan={"parameters": _PARAMS}, state={})
       )["body_name"] == "rim_r")
 
+# A coordinate parameter can be zero or negative. 20261011_080957's builder
+# sent `center_y_mm: "usb_c_y"` with usb_c_y = 0 and was refused for it:
+# the name lookup only passed a POSITIVE size.
+_signed = pipeline._resolve_slot_names(
+    fusion_actions.get("face_pocket"),
+    {"center_x_mm": "-body_length/2", "center_y_mm": "usb_c_y",
+     "center_z_mm": "usb_c_z", "length_mm": 12.5},
+    _types.SimpleNamespace(plan={"parameters": [
+        {"name": "body_length", "value_mm": 90}, {"name": "usb_c_y", "value_mm": 0.0},
+        {"name": "usb_c_z", "value_mm": -1.5}]}, state={}))
+check("a coordinate parameter of zero, or below it, is read as its value",
+      _signed["center_y_mm"] == 0.0 and _signed["center_z_mm"] == -1.5
+      and _signed["center_x_mm"] == -45.0, _signed)
+
 # ── unknown_action on a build that has already built things ─────────────────
 # 20261002_145745's builder cut its GPIO opening another way at step 8, built
 # the rest of the plan, and at step 30 sent the plan back to the planner over
@@ -10444,4 +10458,4 @@ check("the planner is told height includes the lid, and not to list the lid "
 
 # 1560 -> 1520: the recipe and topic trimming checks were removed with the
 # machinery (the builder is actions-only, so there is no script sheet to trim).
-raise SystemExit(report(min_checks=1520))
+raise SystemExit(report(min_checks=1521))
