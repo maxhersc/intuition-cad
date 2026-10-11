@@ -610,8 +610,10 @@ decide = decide[:decide.index("\ndef ")]
 check("  ...and the rule itself is written exactly once",
       PIPELINE_SRC_REF.count("in BUILDER_AGENTS") == 1
       and "in BUILDER_AGENTS" in decide)
+# Three call sites: the first call, the repair pass, and the one fresh answer
+# asked for when both of those were unreadable — every one routed the same way.
 check("  ...which is the function get_agent_decision calls too",
-      PIPELINE_SRC_REF.count("model_for(agent_name)") == 2)
+      PIPELINE_SRC_REF.count("model_for(agent_name)") == 3)
 
 section("reviewers can be routed off the model that produced the work")
 # designReviewAgent judges a plan written by the same weights on NVIDIA_MODEL,

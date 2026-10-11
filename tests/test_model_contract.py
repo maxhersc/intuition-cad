@@ -698,4 +698,98 @@ try:
 finally:
     llm.REVIEW_SHEET_PATH, llm.RENDER_PATH = _saved_sheet, _saved_render
 
-raise SystemExit(report(min_checks=104))
+section("a slip in the JSON with one reading is mended, not sent back to the model")
+# 2026-10-10: the builder's output needed the repair pass — a whole model call
+# — twice in one build, both times for a mechanical slip.
+_MISSING_BRACE = """{
+  "thought": "lip, join, notch",
+  "tool": "run_actions",
+  "actions": [
+    {
+      "action": "extrude_rectangle",
+      "plan_step": 5,
+      "args": {"body_name": "Lip", "length_mm": 47, "width_mm": 10,
+               "height_mm": 0.8}
+      ,
+      {
+        "action": "combine",
+        "args": {"target_body": "Base", "tool_body": "Lip",
+                 "operation": "join"},
+      },
+      {"action": "fillet_edges", "args": {"body_name": "Base",
+                                          "radius_mm": 2}}
+    ]
+  }
+}"""
+_COMMENT = """{"thought": "notch", "tool": "run_actions", "actions": [
+  {"action": "extrude_rectangle", "args": {"body_name": "N",
+    "base_z_mm": "(0 - notch_depth)",  // outer face at Z=0
+    "length_mm": 10, "width_mm": 6, "height_mm": 2, "operation": "cut"}}
+  /* then the fillets */
+]}"""
+_mb = pipeline.parse_agent_output(_MISSING_BRACE, "geometryAgent")
+check("a missing closing brace, typed at the end instead, is mended",
+      [a["action"] for a in _mb["actions"]]
+      == ["extrude_rectangle", "combine", "fillet_edges"]
+      and _mb["actions"][0]["args"]["height_mm"] == 0.8, _mb)
+_cm = pipeline.parse_agent_output(_COMMENT, "geometryAgent")
+check("comments are dropped and the value before one is kept",
+      _cm["actions"][0]["args"]["base_z_mm"] == "(0 - notch_depth)", _cm)
+_url = pipeline._try_loads('{"a": "https://example.com/x", "b": [1, 2,],}')
+check("  ...a // INSIDE a string is content, not a comment; trailing commas go",
+      _url == {"a": "https://example.com/x", "b": [1, 2]}, _url)
+for _bad in ('{"thought": "t", "tool": "run_actions", "actions": [ {"action" }',
+             'not json at all', '{"thought": "t" "tool": "done"}'):
+    try:
+        pipeline.parse_agent_output(_bad, "geometryAgent")
+        _ok = False
+    except llm.PipelineError:
+        _ok = True
+    check(f"output with no certain reading still fails: {_bad[:40]!r}", _ok)
+try:
+    pipeline.parse_agent_output('{"thought": "t" "tool": "done"}', "geometryAgent")
+    _reported = ""
+except llm.PipelineError as _exc:
+    _reported = str(_exc)
+check("the original decoder error is what is reported, not the mend's",
+      "Expecting ',' delimiter" in _reported, _reported)
+
+section("arithmetic where a number belongs is evaluated; a run is not lost "
+        "to one unreadable answer")
+# 2026-10-10: a Pi 5 run lost its first plan, and the run with it, to an
+# unreadable answer that its repair pass reproduced.
+_ar = pipeline._try_loads('{"parameters": [{"name": "outer", "value_mm": 85 + 2*2.5}, '
+                          '{"name": "h", "value_mm": (17+3)/2}, {"name": "n", "value_mm": -4}]}')
+check("numbers-only arithmetic in a value is evaluated",
+      [q["value_mm"] for q in _ar["parameters"]] == [90, 10, -4], _ar)
+try:
+    pipeline._try_loads('{"value_mm": board_length + 4}')
+    _named_ok = False
+except json.JSONDecodeError:
+    _named_ok = True
+check("  ...but an expression with a NAME in it is not guessed at", _named_ok)
+_answers = iter(['{"thought": "t", "tool": "verdict", "pass": ', 'still not json',
+                 '{"thought": "t", "tool": "verdict", "pass": true, "issues": []}'])
+_saved_v, _saved_t = pipeline.call_vision_model, llm.call_text_model
+pipeline.call_vision_model = lambda *a, **k: next(_answers)
+llm.call_text_model = lambda *a, **k: next(_answers)
+try:
+    _fresh = pipeline.get_agent_decision("designReviewAgent", "review this")
+finally:
+    pipeline.call_vision_model, llm.call_text_model = _saved_v, _saved_t
+check("an answer AND its repair both unreadable: one fresh answer is asked for",
+      _fresh.get("pass") is True, _fresh)
+_bad3 = iter(['{"a": 1 "b"}', '{"a": 2 "b"}', '{"a": 3 "b"}'])
+pipeline.call_vision_model = lambda *a, **k: next(_bad3)
+llm.call_text_model = lambda *a, **k: next(_bad3)
+try:
+    pipeline.get_agent_decision("designReviewAgent", "review this")
+    _msg = ""
+except llm.PipelineError as _e:
+    _msg = str(_e)
+finally:
+    pipeline.call_vision_model, llm.call_text_model = _saved_v, _saved_t
+check("  ...and if that fails too, the error QUOTES the line it choked on",
+      "a fresh answer" in _msg and "near: '{\"a\": 1 \"b\"}'" in _msg, _msg)
+
+raise SystemExit(report(min_checks=114))

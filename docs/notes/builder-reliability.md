@@ -6,6 +6,7 @@ Sections in this file:
 - Builder reliability
 - One run, thirteen causes — 20261002_145745, "make a case for a pi5"
 - Materials: a name from a list, then one fixed script — 20261007_232546
+- A JSON slip with one reading is mended, not sent back to the model — 2026-10-10
 
 
 ## Builder reliability
@@ -1297,4 +1298,41 @@ is a plan for the planner), when the stuck step is the only one left, on an
 idle or no-progress stall (no step to name), or after `MAX_SKIPPED_PLAN_STEPS`
 (2) — then the stall ends the build exactly as before. `test_retry_escalation`
 drives the real builder through all four.
+## A JSON slip with one reading is mended, not sent back to the model — 2026-10-10
+
+`get_agent_decision`'s repair pass is a whole model call: the raw output and
+the error go back to the model to be retyped. Instrumented on a 2026-10-10
+kernel run, it fired twice in one build, both times for the builder, and both
+times for something with exactly one reading:
+
+- a `// outer face at Z=0` comment after a value;
+- an action object whose closing brace was missing before the next action
+  began (`"args": {...},` then `{"action": ...`), with the missing brace typed
+  at the very end of the reply instead, and a trailing comma in between.
+
+A baseline earlier the same day needed the pass three times out of 23 calls
+(twice for the planner, once for research), whose raw outputs were not kept.
+
+`_try_loads` now mends after the backslash fix (`_mend_json`): comments and
+trailing commas outside strings are dropped; after a comma inside an object a
+`{` cannot begin a key, so a `}` is inserted before that comma (at most
+`MAX_JSON_MENDS` times); and closers left over after a complete object are
+dropped. The original decoder error is still what is reported when nothing
+parses, and anything a mend gets structurally wrong still has to pass
+`parse_agent_output`'s shape validation, so it takes the model repair exactly
+as before. `test_model_contract` replays both outputs.
+
+**Arithmetic, and one fresh answer.** A later live Pi 5 run lost its first
+plan — and the whole run, at the Design stage — to "Expecting value ... column
+42" in the planner's answer and again in its repair: a value written as
+arithmetic (`"value_mm": 85 + 2*2.5`) is the likely shape, since the planner is
+told to derive every figure from the ones beside it, and the repair is told to
+keep every value as it was. `_mend_json` now evaluates a numbers-and-operators
+expression in a value position (`_arithmetic_value`, an `ast` walk over + - * /
+and parentheses only); one with a NAME in it is left for the model. And when
+the answer AND its repair are both unreadable, `get_agent_decision` asks for
+ONE fresh answer to the same prompt before raising; the error that remains
+quotes the line each attempt choked on (`_near`), so the next one can be
+diagnosed from the summary. `test_contracts` counts three call sites routed
+through `model_for` now: first call, repair, fresh answer.
 

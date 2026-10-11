@@ -815,20 +815,167 @@ def _escape_stray_backslashes(text: str) -> str:
     return "".join(out)
 
 
-def _try_loads(text: str):
-    """`json.loads`, retried once with stray backslashes escaped.
+def _strip_comments_and_trailing_commas(text: str) -> str:
+    """*text* without `//` and `/* */` comments or trailing commas, outside
+    strings. Neither carries content: a comment is a note to nobody and a comma
+    before `}` or `]` separates nothing."""
+    out: list[str] = []
+    in_string = escaped = False
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+        elif text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        elif ch in "}]":
+            j = len(out) - 1
+            while j >= 0 and out[j].isspace():
+                j -= 1
+            if j >= 0 and out[j] == ",":
+                del out[j]
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
-    Raises the ORIGINAL decode error when the escape fix changes nothing, so a
-    syntax error unrelated to backslashes still reports accurately — this is a
-    narrow repair for one observed failure, not a general JSON fixer.
+
+#: An arithmetic expression of numbers alone, up to the next `,` `}` or `]`.
+_ARITHMETIC = re.compile(r"[-+(]*\s*\d[\d.\s+\-*/()]*(?=\s*[,}\]])")
+
+
+def _arithmetic_value(text: str) -> float | None:
+    """The value of a numbers-and-operators expression, or None."""
+    import ast
+    import operator
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub,
+           ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+    def walk(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.BinOp) and type(node.op) in ops:
+            return ops[type(node.op)](walk(node.left), walk(node.right))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -walk(node.operand)
+        raise ValueError(type(node).__name__)
+
+    try:
+        tree = ast.parse(text.strip(), mode="eval")
+        if not isinstance(tree.body, (ast.BinOp, ast.UnaryOp)):
+            return None               # a bare number already parses as JSON
+        return round(walk(tree.body), 6)
+    except (SyntaxError, ValueError, ZeroDivisionError, RecursionError):
+        return None
+
+
+#: Closing braces `_mend_json` may insert into one reply before giving up.
+MAX_JSON_MENDS = 5
+
+
+def _mend_json(text: str):
+    """Parse a tool call with the slips whose repair is certain mended.
+
+    THE REPAIR PASS IS A WHOLE MODEL CALL, and the slips it was spent on were
+    mechanical. A 2026-10-10 run's builder needed it twice in one build: once
+    for a `// outer face at Z=0` comment after a value, once for an action
+    object whose closing brace was missing before the next action started
+    (`"args": {...},` then `{"action": ...`) with a trailing comma further on.
+    None of the three carries content, and each has one reading:
+
+      * comments and trailing commas are dropped (see above);
+      * after a comma inside an object, a `{` cannot begin a key, so the
+        object before it ended there — a `}` is inserted before that comma,
+        at most `MAX_JSON_MENDS` times;
+      * and closers left over after the complete object are dropped (the
+        model typed the missing brace at the end instead).
+
+    Whatever this produces still goes through `parse_agent_output`'s shape
+    validation, so a mend that guessed the structure wrong fails there and
+    takes the model repair exactly as before.
+    """
+    mended = _strip_comments_and_trailing_commas(text)
+    for _ in range(MAX_JSON_MENDS + 1):
+        try:
+            return json.loads(mended)
+        except json.JSONDecodeError as exc:
+            # ARITHMETIC WHERE A NUMBER BELONGS: `"value_mm": 85 + 2*2.5`. It
+            # has one value, and a planner deriving every figure from the ones
+            # beside it — which its prompt asks for — writes exactly this; a
+            # live 2026-10-10 Pi 5 run lost its first plan to it twice, the
+            # repair pass included, since that pass is told to keep every
+            # value as it was. Numbers and operators only: a NAME in the
+            # expression has no value here, and is left for the repair.
+            start = None
+            if exc.msg.startswith("Expecting value"):
+                start = exc.pos              # "(85 + 4)" fails at its first char
+            elif (exc.msg.startswith("Expecting ',' delimiter")
+                    and mended[exc.pos:exc.pos + 1] in ("+", "-", "*", "/")):
+                start = exc.pos              # "85 + 4" fails at the operator,
+                while start > 0 and mended[start - 1] in "0123456789. ":
+                    start -= 1               # ...after JSON read the 85
+            if start is not None:
+                arith = _ARITHMETIC.match(mended, start)
+                value = _arithmetic_value(arith.group(0)) if arith else None
+                if value is not None:
+                    pad = " " if mended[start - 1:start] == ":" else ""
+                    mended = (mended[:start] + pad + format(value, "g")
+                              + mended[arith.end():])
+                    continue
+            # The brace that was missing mid-object, typed at the very END
+            # instead — which is where that run put it. What follows a
+            # complete object is then only closers, and they close nothing.
+            if (exc.msg == "Extra data"
+                    and not mended[exc.pos:].strip(" \t\r\n}]")):
+                return json.loads(mended[:exc.pos])
+            if (not exc.msg.startswith("Expecting property name")
+                    or mended[exc.pos:exc.pos + 1] != "{"):
+                raise
+            j = exc.pos - 1
+            while j >= 0 and mended[j].isspace():
+                j -= 1
+            if j < 0 or mended[j] != ",":
+                raise
+            mended = mended[:j] + "}" + mended[j:]
+    return json.loads(mended)
+
+
+def _try_loads(text: str):
+    """`json.loads`, retried with stray backslashes escaped, then mended.
+
+    Raises the ORIGINAL decode error when neither repair parses, so a syntax
+    error neither one understands still reports accurately. Each repair is
+    narrow, for a failure the record shows; see `_escape_stray_backslashes`
+    and `_mend_json`.
     """
     try:
         return json.loads(text)
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as original:
         fixed = _escape_stray_backslashes(text)
-        if fixed == text:
-            raise
-        return json.loads(fixed)
+        if fixed != text:
+            try:
+                return json.loads(fixed)
+            except json.JSONDecodeError:
+                pass
+        try:
+            return _mend_json(fixed)
+        except json.JSONDecodeError:
+            raise original from None
 
 
 def _flatten_nested_tool(obj: dict) -> dict:
@@ -1051,6 +1198,16 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
     return obj
 
 
+def _near(raw: str, error: Exception) -> str:
+    """The line of *raw* a JSON error points at, for the message that reports
+    it — so the next unreadable answer can be diagnosed from the summary."""
+    found = re.search(r"line (\d+) column (\d+)", str(error))
+    lines = (raw or "").splitlines()
+    if not found or not 0 < int(found.group(1)) <= len(lines):
+        return ""
+    return f" — near: {lines[int(found.group(1)) - 1].strip()[:160]!r}"
+
+
 def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
     """Ask the model to repair an invalid agent output."""
     spec = AGENT_TOOL_SPECS[agent_name]
@@ -1233,11 +1390,27 @@ def get_agent_decision(
             try:
                 return parse_agent_output(repaired, agent_name)
             except PipelineError as second_error:
-                raise PipelineError(
-                    f"{agent_name} failed to produce valid output after repair.\n"
-                    f"  first:  {first_error}\n"
-                    f"  repair: {second_error}"
-                ) from second_error
+                # ONE FRESH ANSWER BEFORE THE RUN IS LOST. A repair is asked to
+                # keep every value as it was, so a slip inside a value survives
+                # it — a live 2026-10-10 Pi 5 run lost its first plan, and the
+                # run with it, that way. A new sample of the same prompt
+                # usually does not repeat the slip; it costs one call, and only
+                # when two have already failed.
+                emit("note", detail=True,
+                     text=f"{agent_name}'s answer and its repair were both "
+                          f"unreadable — asking once more")
+                fresh = call_vision_model(prompt, image_path,
+                                          text_model=model_for(agent_name))
+                try:
+                    return parse_agent_output(fresh, agent_name)
+                except PipelineError as third_error:
+                    raise PipelineError(
+                        f"{agent_name} failed to produce valid output after "
+                        f"repair and a fresh answer.\n"
+                        f"  first:  {first_error}{_near(raw, first_error)}\n"
+                        f"  repair: {second_error}{_near(repaired, second_error)}\n"
+                        f"  fresh:  {third_error}{_near(fresh, third_error)}"
+                    ) from third_error
 
 
 # ═══════════════════════════════════════════════════════════════════════════
