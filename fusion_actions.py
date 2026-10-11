@@ -6847,10 +6847,9 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
         purpose="Cut a pocket, or a window THROUGH a wall, into a picked "
                 "FACE of a body — a side, an end, the underside, the top.",
         planner_note="Every other cut in this catalog is sketched on a plane "
-                     "square to Z and driven down, so a recess in the SIDE of "
-                     "a part could not be expressed at all: a cable exit, a "
-                     "switch cut-out, a finger scallop, a socket in an end "
-                     "face, a lightening pocket underneath. Say which face by "
+                     "square to Z and driven down; this one cuts the SIDE of "
+                     "a part: a cable exit, a switch cut-out, a pocket "
+                     "underneath. Say which face by "
                      "which way it LOOKS — top (+Z), bottom (-Z), front (-Y), "
                      "back (+Y), left (-X), right (+X) — and give the pocket's centre in ordinary world "
                      "coordinates; the action finds the face, converts the "
