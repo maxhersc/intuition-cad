@@ -137,7 +137,8 @@ SIDEWAYS_OK = {"holds": "a flat key tag 30 x 12 x 2 mm", "mode": "encloses",
                            "the mouth (step 4)"}
 SIDEWAYS_STEPS = BASE_STEPS + [
     "4. Add a 0.3 mm detent bump to each side wall, 2 mm in from the mouth.",
-    "5. Cut the pocket 32 x 15 x 3.5 mm into the +Y face."]
+    "5. Cut the pocket 32 x 15 x 3.5 mm into the +Y face, with a 14 mm wide "
+    "thumb notch 6 mm into the roof at the mouth so the tag can be slid out."]
 check("a pocket entered from the SIDE is fine once something keeps the article in",
       blocking(SIDEWAYS_OK, steps=SIDEWAYS_STEPS) == [],
       [f.text[:100] for f in fn_findings(SIDEWAYS_OK, steps=SIDEWAYS_STEPS)])
@@ -385,9 +386,29 @@ check("an article that runs THROUGH the part is not judged",
 check("a cavity far wider than the article rattles — advisory, not a block",
       says(fit([32, 15, 8], steps=SIDEWAYS_STEPS + ["6. 8 deep."]), "rattle")
       and fits([32, 15, 8], steps=SIDEWAYS_STEPS + ["6. 8 deep."]) == [])
-check("an article barely inside its cavity is balanced, not held — advisory",
-      says(fit([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]), "balanced")
-      and fits([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]) == [])
+# It used to be ADVISORY that an article fits only barely inside — "balanced
+# in the mouth" — because the fit was judged in ANY orientation. A 2026-10-10
+# SD card holder then cut a 31.6 x 23.6 x 2.1 cavity for a 32 x 24 x 2.1 card
+# and passed, by standing the card on end in a 2.1 deep pocket. Only an
+# orientation that holds the article is judged now.
+check("an article that fits only standing barely inside is BLOCKED: it is not held",
+      says(fits([32, 2, 3.5], steps=SIDEWAYS_STEPS + ["6. 2 deep."]),
+           "in any way that holds it"))
+_SD = {**SIDEWAYS_OK, "holds": "a standard SD card 32 x 24 x 2.1 mm",
+       "access": "+Z", "article_mm": [32, 24, 2.1],
+       "closed_by": {"-Z": "the floor (step 2)", "sides": "the walls (step 2)"},
+       "retainer": "none — the opening faces straight up"}
+_sd = [f for f in check_plan(plan({**_SD, "cavity_mm": [31.6, 23.6, 2.1]},
+                                  steps=BASE_STEPS + ["4. pocket 31.6 x 23.6 x 2.1, "
+                                                      "with a thumb notch 14 x 6"]))
+       if f.blocking and "cannot go into" in f.text]
+check("a card pocket smaller than the card is blocked, not passed on end",
+      len(_sd) == 1 and "24 x 32" in _sd[0].text, [f.text[:160] for f in _sd])
+check("  ...and the same pocket with clearance is not",
+      [f for f in check_plan(plan({**_SD, "cavity_mm": [32.4, 24.4, 2.5]},
+                                  steps=BASE_STEPS + ["4. pocket 32.4 x 24.4 x 2.5, "
+                                                      "with a thumb notch 14 x 6"]))
+       if f.blocking and "cannot go into" in f.text] == [])
 check("a cavity bigger than the envelope with its walls is blocked",
       says(fits([39.5, 15, 3.5], steps=SIDEWAYS_STEPS + ["6. 39.5 wide."]),
            "does not fit inside the declared envelope"))
@@ -398,11 +419,13 @@ check("a cavity no step or parameter states is blocked: nothing builds it",
       says(fits([32, 15, 3.5], steps=BASE_STEPS), "nothing builds the space"))
 check("  ...and one built from only some of its numbers is advisory",
       says(fit([32, 15, 3.5],
-               steps=BASE_STEPS + ["4. 0.3 mm detent bump", "5. slot 32 wide."]),
+               steps=BASE_STEPS + ["4. 0.3 mm detent bump",
+                            "5. slot 32 wide, thumb notch 14 x 6."]),
            "no step or parameter states")
       and not any(f.blocking for f in fit(
           [32, 15, 3.5],
-          steps=BASE_STEPS + ["4. 0.3 mm detent bump", "5. slot 32 wide."])))
+          steps=BASE_STEPS + ["4. 0.3 mm detent bump",
+                            "5. slot 32 wide, thumb notch 14 x 6."])))
 check("  ...a cavity that leaves exactly one wall along the opening is fine",
       fits([32, 19, 3.5], steps=SIDEWAYS_STEPS + ["6. 19 deep."]) == [])
 LEAKY_AND_TIGHT = plan({**TUNNEL, "closed_by": {"-Z": "floor (step 2)"},
@@ -413,6 +436,166 @@ check("a plan that still leaks is told about the leak first, not also the fit",
       any("can leave by" in t for t in leak_msgs)
       and not any("cannot go into" in t for t in leak_msgs),
       [t[:60] for t in leak_msgs])
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("an article has to come OUT again: proud of the mouth, or a way in "
+        "for a finger")
+# 20261007_232546 cut a 2.5 mm pocket for a 2.1 mm SD card; a 2026-10-10
+# baseline run sank each 50 mm AA cell into a 52 mm hole for a brief that said
+# "pulled out with two fingers". Both fitted, so the fit check passed them.
+
+CELL = {"holds": "one AA cell, 14.5 x 14.5 x 50.5 mm", "mode": "encloses",
+        "access": "+Z", "down": "-Z", "article_mm": [14.5, 14.5, 50.5],
+        "closed_by": {"-Z": "the 3 mm floor (step 2)",
+                      "sides": "the 3 mm walls (step 2)"},
+        "retainer": "none — the opening faces straight up"}
+
+
+def release(depth, steps=None, params=None, **over):
+    fn = {**CELL, "cavity_mm": [15, 15, depth], **over}
+    p = plan(fn, steps=steps if steps is not None else BASE_STEPS + [
+        f"4. Cut a Ø15 hole {depth:g} mm deep into the top face."],
+        params=params)
+    p["design_intent"]["envelope_mm"] = {"width": 40, "depth": 40,
+                                         "height": 80}
+    return [f for f in check_plan(p) if "cannot be taken out" in f.text]
+
+
+def _one(found):
+    """The single finding's text, or "" — so a missing finding FAILS the
+    check that reads it rather than crashing the module."""
+    return found[0].text if len(found) == 1 and found[0].blocking else ""
+
+
+check("an article sunk below the mouth with no way in for a finger is blocked",
+      "BELOW the mouth" in _one(release(52)))
+check("  ...and the finding writes the depth that WOULD work",
+      "no deeper than 44.5 mm" in _one(release(52)), _one(release(52)))
+check("an article flush with the mouth is blocked too",
+      "flush" in _one(release(50.5)))
+check("one standing proud by less than a fingertip is blocked",
+      "3.5 mm proud" in _one(release(47)))
+check("one standing proud by enough to grip is silent",
+      release(44.5) == [] and release(30) == [])
+NOTCH = BASE_STEPS + ["4. Cut a Ø15 hole 52 mm deep into the top face.",
+                      "5. Cut a finger notch 14 mm wide and 8 mm deep through "
+                      "the wall at the mouth of each hole."]
+check("a sunk article with a finger notch that reaches it is silent",
+      release(52, steps=NOTCH) == [])
+SHALLOW = [{"name": "wall", "value_mm": 3, "description": "wall"},
+           {"name": "grip_depth", "value_mm": 0.5,
+            "description": "counterbore depth for easy finger grip"}]
+check("a named finger feature too shallow to reach the article is blocked, "
+      "and says so",
+      "reaches at most 0.5 mm" in _one(release(52, params=SHALLOW)))
+check("a step naming a notch with no size is taken at its word",
+      release(52, steps=BASE_STEPS + ["4. Cut a Ø15 hole 52 mm deep.",
+                                      "5. Cut a thumb notch at each mouth."])
+      == [])
+check("a step's own NUMBER is not read as the notch's size",
+      len(release(52, steps=BASE_STEPS + [
+          "4. Cut a Ø15 hole 52 mm deep.",
+          "12. Add a finger scoop 1 mm deep."])) == 1)
+check("an article that is INSTALLED (a magnet) sits flush on purpose",
+      release(50.5, holds="a disc magnet 14.5 x 14.5 x 50.5 mm") == [])
+check("a mouth a lid closes is silent: the article comes out when it is off",
+      release(52, steps=BASE_STEPS + ["4. Cut a Ø15 hole 52 mm deep.",
+                                      "5. Extrude the lid 2 mm on top."]) == [])
+_side = [f for f in check_plan(plan(
+    {**SIDEWAYS_OK}, steps=BASE_STEPS + [
+        "4. Add a 0.3 mm detent bump to each side wall, 2 mm in from the mouth.",
+        "5. Cut the pocket 32 x 15 x 3.5 mm into the +Y face."]))
+    if "cannot be taken out" in f.text]
+check("a sideways opening is judged along ITS axis: a tag slid fully into a "
+      "side pocket with nothing to push it out by is blocked",
+      "12 mm along Y in a cavity 15 mm deep" in _one(_side),
+      [f.text[:120] for f in _side])
+
+from agents.design_knowledge import MECHANISM_METHODS  # noqa: E402
+from agents.requirementsAgent import INSTRUCTIONS as REQ  # noqa: E402
+
+_flat = " ".join(MECHANISM_METHODS.split())
+check("the check's numbers are the ones the method TEACHES the planner",
+      f"at least {design_checks.RELEASE_MIN_PROUD_MM:g} mm of it standing proud"
+      in _flat
+      and f"at least {design_checks.RELEASE_NOTCH_WIDTH_MM:g} mm wide and "
+          f"{design_checks.RELEASE_NOTCH_DEPTH_MM:g} deep" in _flat)
+_req = " ".join(REQ.split())
+check("  ...and the ones requirementsAgent is told, since it writes the "
+      "pocket the planner then builds",
+      f"at least {design_checks.RELEASE_MIN_PROUD_MM:g} mm of the article "
+      f"standing proud" in _req
+      and f"at least {design_checks.RELEASE_NOTCH_WIDTH_MM:g} mm wide" in _req)
+section("the plan's article is the SPEC's article, at the spec's size")
+# 2026-10-10: a holder for "a TV remote control, about 45 mm wide, 20 mm thick
+# and 170 mm long". The spec put those numbers in dimensions_mm as the
+# holder's size, and the planner declared the remote as 44 x 168 x 14 so it
+# would fit — an article nobody stated.
+
+REMOTE = {"what": "TV remote control", "size_mm": [45, 20, 170],
+          "count": 1, "source": "user"}
+_REMOTE_FN = {"holds": "a TV remote", "mode": "encloses", "access": "+Z",
+              "down": "-Z", "article_mm": [45, 20, 170],
+              "closed_by": {"-Z": "the floor (step 2)",
+                            "sides": "the walls (step 2)"},
+              "retainer": "none — the opening faces straight up"}
+
+
+def article_findings(article_mm=None, spec_article=REMOTE, dims=None, **fn):
+    f = {**_REMOTE_FN, **fn}
+    if article_mm is None:
+        f.pop("article_mm")
+    else:
+        f["article_mm"] = article_mm
+    spec = {"part": "remote holder"}
+    if spec_article is not None:
+        spec["article"] = spec_article
+    if dims is not None:
+        spec["dimensions_mm"] = dims
+    return [x for x in design_checks._article_spec_findings(
+        {"function": f}, spec)]
+
+
+_shrunk = article_findings([44, 168, 14])
+check("an article DECLARED smaller than the spec's is blocked",
+      len(_shrunk) == 1 and _shrunk[0].blocking
+      and "44 x 168 x 14" in _shrunk[0].text and "45 x 20 x 170" in _shrunk[0].text,
+      [x.text[:140] for x in _shrunk])
+check("the spec's article, in any order, is silent",
+      article_findings([170, 45, 20]) == [])
+check("  ...and so is a rounding difference",
+      article_findings([45.2, 20, 170]) == [])
+_missing = article_findings(None)
+check("an enclosing plan that does not state the spec's article is told to copy it",
+      len(_missing) == 1 and _missing[0].blocking
+      and "[45, 20, 170]" in _missing[0].text)
+check("  ...but a part that only SUPPORTS it is not asked for article_mm",
+      article_findings(None, mode="supports") == [])
+check("a spec with no article — every spec before the field — is silent",
+      article_findings([44, 168, 14], spec_article=None) == [])
+check("  ...and so is one whose article has no readable size",
+      article_findings([44, 168, 14], spec_article={"what": "water"}) == [])
+_conflated = [x for x in article_findings(
+    [45, 20, 170], dims={"length": 170, "width": 45, "thickness": 20})
+    if not x.blocking]
+check("a spec whose PART is the article's own size is pointed out — advisory",
+      len(_conflated) == 1 and "larger than it" in _conflated[0].text)
+check("  ...and a part larger than its article is not",
+      [x for x in article_findings(
+          [45, 20, 170], dims={"length": 180, "width": 55, "thickness": 28})
+       if not x.blocking] == [])
+_full = check_plan(plan({**_REMOTE_FN, "article_mm": [44, 168, 14],
+                         "cavity_mm": [45, 15, 170]}),
+                   {"part": "remote holder", "article": REMOTE})
+check("the check is reached from check_plan with the spec",
+      any("not yours to change" in x.text and x.blocking for x in _full))
+
+from agents.requirementsAgent import INSTRUCTIONS as _REQ_TEXT  # noqa: E402
+from agents.designPlannerAgent import INSTRUCTIONS as _PLAN_TEXT  # noqa: E402
+check("requirementsAgent is told the article is not the part, and where it goes",
+      "THE ARTICLE IS NOT THE PART" in _REQ_TEXT and '"size_mm"' in _REQ_TEXT)
+check("  ...and the planner to copy it exactly",
+      "EXACTLY its size_mm" in _PLAN_TEXT)
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("a rejection carries the answer; the method is taught BEFORE the plan")
@@ -516,4 +699,6 @@ check("  ...and the corrected plan is what the builder gets",
       ctx.plan["design_intent"]["function"]["closed_by"].get("-Y") is not None
       and not ctx.design_notes)
 
-raise SystemExit(report(min_checks=48))
+raise SystemExit(report(min_checks=60))
+
+raise SystemExit(report(min_checks=76))

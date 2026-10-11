@@ -1027,6 +1027,36 @@ ARTICLE_LOOSE_MM = 3.0
 #: part for it to count as held rather than balanced in the mouth.
 ARTICLE_MIN_INSERTION = 0.25
 
+#: How much of a held article must stand proud of the mouth for a hand to take
+#: it out again with no other help — MECHANISM_METHODS line 6, "LET IT OUT
+#: AGAIN". Below this the plan has to cut a way in for a finger.
+RELEASE_MIN_PROUD_MM = 6.0
+
+#: A notch at the mouth that a fingertip can reach the article through —
+#: MECHANISM_METHODS line 6 again: at least 12 mm wide and 4 mm deep.
+RELEASE_NOTCH_WIDTH_MM = 12.0
+RELEASE_NOTCH_DEPTH_MM = 4.0
+
+#: Words in a step or a parameter that name a way for a finger to reach an
+#: article that does not stand proud. Matched in the BUILD (steps and
+#: parameters) and never in the function prose: "removed with two fingers" in
+#: `job` is the claim being checked, not a feature that delivers it.
+_RELEASE_WORDS = re.compile(
+    r"notch|finger|thumb|scoop|cut-?out|push[- ]?(?:hole|through|out)|"
+    r"eject|pull[- ]?tab|ribbon|lever|slot (?:in|through) the (?:side|wall)|"
+    r"grip (?:cut|recess|notch|slot)", re.I)
+
+#: An article that is INSTALLED rather than taken in and out by hand — a
+#: magnet, a nut, a bearing, a threaded insert — sits flush on purpose.
+_INSTALLED_ARTICLE = re.compile(
+    r"magnet|\bnut\b|bearing|insert|bushing|glued|permanent|press[- ]?fit",
+    re.I)
+
+#: A lid or cover over the mouth: the article comes out when that is removed,
+#: by its edges or its connectors, and a case is not the place for a notch.
+_COVERED_MOUTH = re.compile(r"\[(?:enclosure|hinge)\]|\blid\b|\bcover\b",
+                            re.I)
+
 _DIM_SPLIT = re.compile(r"\s*(?:x|×|by|\*)\s*", re.I)
 _DIMS_IN_TEXT = re.compile(
     r"(\d+(?:\.\d+)?)\s*(?:mm)?\s*(?:x|×|by)\s*(\d+(?:\.\d+)?)\s*(?:mm)?"
@@ -1076,6 +1106,88 @@ def cavity_hint(article: list[float], access: str) -> str:
             f"wall round that for the envelope.")
 
 
+def _release_findings(fn: dict, plan: dict, holds: str, access: str,
+                      length: float, depth: float) -> list[Finding]:
+    """Can a hand take the article OUT again? MECHANISM_METHODS line 6.
+
+    THE FIT CHECK ASKED WHETHER IT GOES IN AND NEVER WHETHER IT COMES OUT. An
+    SD card holder (20261007_232546) cut a 2.5 mm pocket for a 2.1 mm card:
+    the card lay below the top face with nothing to take hold of. An AA
+    battery stand (a 2026-10-10 baseline run) sank each 50 mm cell into a
+    52 mm hole for a brief that said "pulled out with two fingers". Both
+    passed every check here and three review rounds: the article fitted, and
+    a part that holds something for good is indistinguishable, on the fit
+    alone, from one that holds it for use.
+
+    So when less than `RELEASE_MIN_PROUD_MM` of the article stands proud of
+    the mouth, the BUILD has to name a way in for a finger — a notch, a scoop,
+    a thumb cut, a push-through hole. Silent for an article that is installed
+    rather than handled (a magnet, a nut, an insert), and for a mouth a lid or
+    cover closes: the article comes out by its edges once that is off.
+    """
+    proud = length - depth
+    if proud >= RELEASE_MIN_PROUD_MM:
+        return []
+    if _INSTALLED_ARTICLE.search(" ".join(
+            [holds, str(fn.get("retainer") or "")])):
+        return []
+    build_text = "\n".join([_steps_text(plan),
+                            json.dumps((plan or {}).get("parameters"),
+                                       default=str)])
+    if _COVERED_MOUTH.search(build_text):
+        return []
+    # A NAMED WAY IN HAS TO REACH THE ARTICLE. The battery stand above named
+    # one — a 0.5 mm counterbore "for easy finger grip" — and a word test
+    # passed it. A fingertip has to get RELEASE_NOTCH_DEPTH_MM below the
+    # article's top, so the feature's largest stated size must at least reach
+    # that far below the mouth. Read off the parameters and steps that name the
+    # feature; a step naming one with no number at all is taken at its word.
+    reach = max(RELEASE_NOTCH_DEPTH_MM, -proud + RELEASE_NOTCH_DEPTH_MM)
+    params = [q for q in ((plan or {}).get("parameters") or [])
+              if isinstance(q, dict)]
+    values = {str(q.get("name")): _number(q.get("value_mm")) for q in params}
+    sizes: list[float] = []
+    unsized = False
+    for q in params:
+        if _RELEASE_WORDS.search(f"{q.get('name')} {q.get('description')}"):
+            v = _number(q.get("value_mm"))
+            if v:
+                sizes.append(v)
+    raw_steps = (plan or {}).get("steps")
+    for step in (raw_steps if isinstance(raw_steps, list) else [raw_steps]):
+        text = re.sub(r"^\s*\d+[.)]\s*", "", str(step or ""))  # its number
+        if not _RELEASE_WORDS.search(text):
+            continue
+        named = [values[n] for n in values if n and n in text and values[n]]
+        numbers = sorted(_numbers(text)) + named
+        sizes += numbers
+        unsized = unsized or not numbers
+    if unsized or (sizes and max(sizes) >= reach):
+        return []
+    shallower = length - RELEASE_MIN_PROUD_MM
+    stands = (f"stands only {proud:g} mm proud of the mouth" if proud > 0 else
+              "sits flush with the mouth" if proud == 0 else
+              f"sits {-proud:g} mm BELOW the mouth")
+    named = (f"the finger feature this plan names reaches at most "
+             f"{max(sizes):g} mm, short of the {reach:g} mm below the mouth "
+             f"a fingertip needs to get under the article's top"
+             if sizes else "no step builds a way for a finger to reach it")
+    return [Finding(
+        "D3",
+        f"The {holds} cannot be taken out again: it is {length:g} mm along "
+        f"{access[1]} in a cavity {depth:g} mm deep, so it {stands}, and "
+        f"{named}. Either make the cavity "
+        f"no deeper than {shallower:g} mm, so {RELEASE_MIN_PROUD_MM:g} mm "
+        f"stands proud to grip (this holds even where the spec states a "
+        f"deeper pocket — a sunk article fails the brief), or cut a finger "
+        f"notch through the wall at the mouth, at least "
+        f"{RELEASE_NOTCH_WIDTH_MM:g} mm wide and reaching "
+        f"{RELEASE_NOTCH_DEPTH_MM:g} mm below the top of the article, in its "
+        f"own step ([extrude_rectangle] with operation cut, or a "
+        f"[face_pocket] on the side face).",
+        blocking=True)]
+
+
 def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
                           access: str, through: bool) -> list[Finding]:
     """Does the article actually go into the cavity the plan builds for it?
@@ -1121,20 +1233,32 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
     cross = sorted(c for i, c in enumerate(cavity) if i != axis)
     depth = cavity[axis]
 
+    # ONLY ORIENTATIONS THAT HOLD IT. A 2026-10-10 SD card holder cut a
+    # 31.6 x 23.6 x 2.1 cavity for a 32 x 24 x 2.1 card, and this passed it by
+    # standing the card ON END — the one orientation its cross-section fits —
+    # in a pocket 2.1 deep, 6% of it inside. An orientation that puts less than
+    # `ARTICLE_MIN_INSERTION` of the article in the cavity is not how the part
+    # holds it, so it is only considered when no orientation does.
+    holding = [i for i in range(3)
+               if depth >= ARTICLE_MIN_INSERTION * article[i]] or [0, 1, 2]
     best = None                                   # (slack, i)
-    for i in range(3):
+    for i in holding:
         rest = sorted(a for j, a in enumerate(article) if j != i)
         if all(c >= a + ARTICLE_MIN_CLEARANCE_MM for c, a in zip(cross, rest)):
             slack = sum(c - a for c, a in zip(cross, rest))
             if best is None or slack < best[0]:
                 best = (slack, i)
     if best is None:
-        narrowest = sorted(article)[:2]
+        # The smallest cross-section among the orientations that HOLD it —
+        # which, for a card in a shallow pocket, is the card lying flat.
+        narrowest = min((sorted(a for j, a in enumerate(article) if j != i)
+                         for i in holding), key=lambda pair: pair[0] * pair[1])
         findings.append(Finding(
             "D3",
-            f"The {holds} ({mm(article)} mm) cannot go into the cavity: through "
-            f"the {access} opening the cavity is {cross[0]:g} x {cross[1]:g} mm, "
-            f"and the article's smallest cross-section is {narrowest[0]:g} x "
+            f"The {holds} ({mm(article)} mm) cannot go into the cavity in any "
+            f"way that holds it: through the {access} opening the cavity is "
+            f"{cross[0]:g} x {cross[1]:g} mm and {depth:g} deep, and the "
+            f"article's cross-section that way is {narrowest[0]:g} x "
             f"{narrowest[1]:g} mm, which needs at least "
             f"{narrowest[0] + ARTICLE_MIN_CLEARANCE_MM:g} x "
             f"{narrowest[1] + ARTICLE_MIN_CLEARANCE_MM:g} mm with the "
@@ -1158,6 +1282,7 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
                 f"retainer that takes up the slack. "
                 f"{cavity_hint(article, access)}", blocking=False))
         length = article[i]
+        findings += _release_findings(fn, plan, holds, access, article[i], depth)
         if depth < ARTICLE_MIN_INSERTION * length:
             findings.append(Finding(
                 "D3",
@@ -1483,6 +1608,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {})
+        findings += _article_spec_findings(intent, requirements)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -4909,6 +5035,87 @@ def _spec_dims(requirements) -> dict[str, float]:
             if value is not None:
                 out[_dim_name(name)] = value
     return out
+
+
+#: How far the plan's `article_mm` may sit from the spec's `article.size_mm`
+#: on any one size before it counts as a different article. Rounding, not
+#: redesign: 44 for a 45 mm remote is the planner shrinking the article to fit.
+ARTICLE_SPEC_TOLERANCE_MM = 0.3
+
+
+def _article_spec_findings(intent: dict, requirements) -> list[Finding]:
+    """The plan's article has to be the SPEC's article, at the spec's size.
+
+    THE ARTICLE HAD NOWHERE TO LIVE BEFORE THE PLAN. A 2026-10-10 run was a
+    wall holder for "a TV remote control, about 45 mm wide, 20 mm thick and
+    170 mm long". The spec has no field for the thing being held, so those
+    numbers went into `dimensions_mm` as the HOLDER's size; the planner, told
+    the spec is authoritative, then declared the remote as 44 x 168 x 14 so it
+    would fit — an article nobody stated, smaller than the user's — and a
+    pocket the remote's own width with no clearance. FUNCTIONAL_FIT says in
+    capitals that a plan does not get to invent the article's size, and
+    nothing measured it.
+
+    `requirementsAgent` now records the article in `spec.article`, and this
+    holds the plan to it: `function.article_mm` must state it, at its size.
+    Blocking, because both failures are the plan contradicting a stated fact.
+    Silent when the spec names no sized article — a liquid, a hand, an
+    unsized thing — which is every spec written before the field existed.
+
+    And ADVISORY when the spec's own `dimensions_mm` is the article's size: a
+    part that holds something is larger than it, so a spec whose part and
+    article are the same size has put the article's numbers in the wrong
+    field. The planner is told to derive the envelope from the article.
+    """
+    article = (requirements or {}).get("article") if isinstance(
+        requirements, dict) else None
+    if not isinstance(article, dict):
+        return []
+    size = _three_dims(article.get("size_mm"))
+    if size is None:
+        return []
+    what = str(article.get("what") or "the article").strip() or "the article"
+    mm = lambda v: " x ".join(f"{d:g}" for d in v)         # noqa: E731
+    findings: list[Finding] = []
+    fn = intent.get("function")
+    stated = _three_dims(fn.get("article_mm")) if isinstance(fn, dict) else None
+    encloses = isinstance(fn, dict) and str(
+        fn.get("mode") or "").strip().lower() == "encloses"
+    if stated is None and encloses:
+        findings.append(Finding(
+            "D3",
+            f"The spec gives the article this part is built around — {what}, "
+            f"{mm(size)} mm — and design_intent.function.article_mm does not "
+            f"state it. Copy it there exactly, [{', '.join(f'{d:g}' for d in size)}], "
+            f"and size the cavity and the part from it: the article's size is "
+            f"what the part is sized from, and the fit is checked against it.",
+            blocking=True))
+    elif stated is not None and any(
+            abs(a - b) > ARTICLE_SPEC_TOLERANCE_MM
+            for a, b in zip(sorted(stated), sorted(size))):
+        findings.append(Finding(
+            "D3",
+            f"design_intent.function.article_mm is {mm(stated)} mm, and the "
+            f"spec gives {what} as {mm(size)} mm"
+            + (f" (from {article.get('source')})" if article.get("source") else "")
+            + ". The article is a real thing whose size was stated; it is not "
+              "yours to change to make it fit. Declare it at the spec's size "
+              "and make the cavity and the part larger instead.",
+            blocking=True))
+    dims = (requirements or {}).get("dimensions_mm")
+    part = sorted(_number(v) for v in dims.values()
+                  if _number(v)) if isinstance(dims, dict) else []
+    if len(part) == 3 and all(abs(a - b) <= ARTICLE_SPEC_TOLERANCE_MM
+                              for a, b in zip(part, sorted(size))):
+        findings.append(Finding(
+            "D3",
+            f"The spec's dimensions_mm ({mm(part)} mm) are the size of "
+            f"{what} itself. A part that holds something is larger than it: "
+            f"treat those numbers as the article's, and derive the envelope "
+            f"from it — the article plus its clearance plus a wall on every "
+            f"side but the opening.",
+            blocking=False))
+    return findings
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:
