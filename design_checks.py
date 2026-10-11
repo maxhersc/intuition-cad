@@ -5457,6 +5457,25 @@ def _size_expr(step: str, word: str) -> str | None:
     return hit.group(1) if hit else None
 
 
+def _opening_sizes(step: str, params: dict) -> tuple[float | None, float | None]:
+    """An opening's size ALONG its face and UP it, however the step words them.
+
+    Plans say "width 13, height 8", and plans that copy `face_pocket`'s own
+    slots say "length=12.5, width=7" — where the action's `length` runs along
+    the face and its `width` up it (`_axes` in the template: front is x then
+    z). 20261011_055920 wrote every opening the second way, so reading
+    `width` as the size along the face took a 7 mm height for the span and
+    found no height at all: two openings with no wall between them passed.
+    """
+    width = _plan_value(_size_expr(step, "width") or "", params)
+    height = _plan_value(_size_expr(step, "height") or "", params)
+    if height is None:
+        length = _plan_value(_size_expr(step, "length") or "", params)
+        if length is not None and width is not None:
+            return length, width
+    return width, height
+
+
 def _top_level_split(text: str) -> list[str]:
     parts, depth, cur = [], 0, ""
     for ch in text:
@@ -5472,7 +5491,7 @@ def _top_level_split(text: str) -> list[str]:
 
 def _plan_value(expr: str, params: dict) -> float | None:
     """A step's number: a literal, a parameter, or arithmetic over them."""
-    text = str(expr or "").strip()
+    text = re.sub(r"(?<=[\d.)])\s*mm\b", "", str(expr or "")).strip()
     if not text:
         return None
     for name in sorted(params, key=len, reverse=True):
@@ -5525,8 +5544,7 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
             continue
         key = next(g for g in face.groups() if g).lower()
         along = 1 if key in ("+x", "-x", "left", "right") else 0
-        w = _plan_value(_size_expr(st, "width") or "", params)
-        h = _plan_value(_size_expr(st, "height") or "", params)
+        w, h = _opening_sizes(st, params)
         c = _plan_value(coords[along], params)
         z = _plan_value(coords[2], params)
         if None in (w, h, c, z) or w <= 0 or h <= 0:

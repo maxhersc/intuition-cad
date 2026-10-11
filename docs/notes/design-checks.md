@@ -2580,3 +2580,10 @@ pilot in each. It also says where the openings then go: floor + standoff +
 board + half the connector's height. `FUNCTIONAL_FIT` now says the same
 sentence to the planner. Counting the enclosure step's own bosses as a mount
 fails the tests.
+
+Plans that copy `face_pocket`'s own slots write "length=12.5mm, width=7.0mm":
+there `length` runs ALONG the face and `width` UP it, the action's own
+`_axes`. Read as "width along, height up", 20261011_055920's USB-C and
+micro-HDMI openings, which met with no wall between them, came out "7 wide,
+no height" and were skipped. `_opening_sizes` reads either wording, and
+`_plan_value` drops a trailing "mm".
