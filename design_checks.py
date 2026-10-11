@@ -5516,6 +5516,29 @@ def _opening_sizes(step: str, params: dict) -> tuple[float | None, float | None]
     return width, height
 
 
+_OPENING_MARK = re.compile(r"\[(?:face_pocket|slot_cut)\]|\bface_pocket\b|\bslot_cut\b")
+_SUB_ITEM = re.compile(r"\n\s*[a-z][.)]\s+")
+
+
+def _opening_items(steps: list[str]) -> list[tuple[int, str, str]]:
+    """Every opening a plan cuts: (step number, its own text, the whole step).
+
+    One step is usually one opening. 20261011_142659 wrote five in one —
+    "4. Add the port cutouts ... a. RJ45 ... b. USB-A ... c. USB-C ..." — with
+    `face_pocket` unbracketed, so every check reading openings saw at most
+    the first. A step is split at its lettered items, each an opening.
+    """
+    out: list[tuple[int, str, str]] = []
+    for n, st in enumerate(steps, 1):
+        if not _OPENING_MARK.search(st):
+            continue
+        parts = _SUB_ITEM.split(st)
+        items = [p for p in parts[1:] if _OPENING_MARK.search(p)
+                 or _OPENING_FACE.search(p)] if len(parts) > 1 else []
+        out += [(n, item, st) for item in (items or [st])]
+    return out
+
+
 def _top_level_split(text: str) -> list[str]:
     parts, depth, cur = [], 0, ""
     for ch in text:
@@ -5573,8 +5596,9 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
     params = dict(_parameters(plan or {}))
     by_face: dict[str, list[tuple[float, float, float, float, int]]] = {}
-    for n, st in enumerate(steps, 1):
-        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
+    last_z: dict[int, float] = {}
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
             continue
         face = _OPENING_FACE.search(st)
         coords = _centre_parts(st)
@@ -5585,6 +5609,10 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
         w, h = _opening_sizes(st, params)
         c = _plan_value(coords[along], params)
         z = _plan_value(coords[2], params)
+        if z is None and re.search(r"\bsame\b", coords[2], re.I):
+            z = last_z.get(n)          # "Z = same as above"
+        if z is not None:
+            last_z[n] = z
         if None in (w, h, c, z) or w <= 0 or h <= 0:
             continue
         by_face.setdefault(key, []).append((c - w / 2, c + w / 2, z - h / 2, z + h / 2, n))
@@ -6033,6 +6061,9 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
             val = _plan_value(hit.group(1), params)
             if val is not None:
                 slots[sl.name] = val
+    if "closure" not in slots and re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?m\d", step, re.I):
+        # "screw M3" with no closure named is a screwed box (20261011_142659).
+        slots["closure"] = "screws"
     if not all(k in slots for k in ("length_mm", "width_mm", "height_mm",
                                     "closure")):
         return None
@@ -6069,12 +6100,11 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
         return []
     sl = box["slots"]
     findings: list[Finding] = []
-    for n, st in enumerate(steps, 1):
-        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
             continue
         face = _OPENING_FACE.search(st)
-        tup = _CENTRE_TUPLE.search(st)
-        coords = (_top_level_split(tup.group(1)) if tup else _centre_parts(st))
+        coords = _centre_parts(st)
         if not (face and coords):
             continue
         key = next(g for g in face.groups() if g).lower()
@@ -6178,9 +6208,7 @@ def _face_position_findings(plan: dict | None) -> list[Finding]:
               "+y": sl["center_y_mm"] + sl["width_mm"] / 2.0}
     slack = float(sl["wall_mm"]) + FACE_PLANE_SLACK_MM
     findings: list[Finding] = []
-    for n, st in enumerate(steps, 1):
-        if not re.search(r"\[(?:face_pocket|slot_cut)\]", st):
-            continue
+    for n, st, _whole in _opening_items(steps):
         clash = _WORD_THEN_AXIS.search(st) or _AXIS_THEN_WORD.search(st)
         if clash:
             a, b = clash.groups()
