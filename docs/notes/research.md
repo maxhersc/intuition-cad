@@ -397,6 +397,18 @@ So a drawing's text informs, and a datasheet's labelled lines ("Diameter:
 14.5 mm") verify. The researcher's drawing section says the same and tells it
 to leave out a number whose meaning it would be guessing.
 
+**A word claim needs its words in the quote, too.** The same hole was open
+for facts that are not numbers. 20261011_051812 came back with
+"usb_ethernet_edge = one short edge" and "gpio_header_edge = the short edge
+opposite the HDMI and power ports" both VERIFIED, quoting "6 49" off the
+drawing. Those two numbers say nothing about any edge, and the second claim
+is false: a Pi 5's header runs along a long edge. A word fact (no `value_mm`,
+no profile) is now UNSUPPORTED unless its quote carries at least one of the
+fact's content words (`_quote_says`; "edge" and "side" alone do not count,
+since every layout claim has one, and "left-hand" says "left"). This matters
+more than it looks, because a plan placing a port by a VERIFIED edge is
+trusting it over everything else it knows.
+
 **A request starts with the documents the run already read.** Each research
 pass used to start with no pages, so the live Pi 5 run read the official
 drawing in its first pass and the planner's later request for the connector

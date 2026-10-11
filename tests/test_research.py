@@ -470,6 +470,23 @@ check("  ...while a quote that says what the number is still verifies",
                         "value_mm": 5, "source": "https://example.com/pi5-mechanical-drawing.pdf",
                         "quote": "Drawing: Raspberry Pi 5"}],
                       [_pdf])[0].status == research.VERIFIED)
+# A WORD claim needs its words in the quote. 20261011_051812 came back
+# "usb_ethernet_edge = one short edge" VERIFIED off the drawing's "6" — and
+# "gpio_header_edge = the short edge opposite the HDMI", which is false.
+_edge = research.verify([{"field": "usb_ethernet_edge", "value": "one short edge",
+                          "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                          "quote": "29 3.5"}], [_pdf])[0]
+check("  ...and a WORD fact quoting bare numbers is not VERIFIED either",
+      _edge.status == research.UNSUPPORTED and "does not say it" in _edge.note,
+      (_edge.status, _edge.note))
+check("  ...while a word fact whose quote says it still verifies",
+      research.verify([{"field": "subject", "value": "the Raspberry Pi drawing",
+                        "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                        "quote": "Drawing: Raspberry Pi 5"}],
+                      [_pdf])[0].status == research.VERIFIED)
+check("  ...'edge' or 'side' alone is not saying which one",
+      not research._quote_says("one short edge", "on the edge of the board")
+      and research._quote_says("left", "on the left-hand side"))
 _with_response(_FakeResponse(_PDF, ctype="application/octet-stream"))
 check("  ...also when the server calls it an octet-stream",
       research.fetch("https://example.com/d").ok)
