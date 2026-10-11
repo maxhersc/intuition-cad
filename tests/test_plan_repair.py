@@ -338,6 +338,11 @@ _slot["steps"][3] = ("4. [fillet_edges] where = outer_vertical radius=0.5 "
                      "target='Base'")
 check("written as slots, with the radius after the where",
       "corner_r_mm=0.5" in plan_repair.repair(_slot)[0]["steps"][1])
+_quoted = copy.deepcopy(_box_plan)
+_quoted["steps"][3] = ("4. [fillet_edges] Fillet outer vertical edges of 'Base' "
+                       "at radius 2 (where='outer_vertical').")
+check("  ...and with the where quoted, as 20261011_123828 wrote it",
+      len(plan_repair.repair(_quoted)[0]["steps"]) == 5)
 
 for _why, _line in (
         ("a step that also breaks the top edges",
