@@ -2488,3 +2488,17 @@ already sizes, and `test_function_logic` keeps card vocabulary out of the
 planner's prompt on purpose. `tests/test_design_checks.py` holds a part
 holding cables, and a dock for a plug, to silence. Breaking the name order or
 the device rule fails the tests.
+
+**The spec is corrected too, because the gate alone could not win.** With the
+table in its prompt, the next live run (20261011_041913) got every opening
+right: named, at the table's size, on the face it is reached from. It also
+declared the device `85 x 56 x 2`, the bare board, beside a 16.5 x 14 RJ45
+opening. The gate then held the plan to that article exactly
+(`_article_spec_findings`) and to the connector's height (this check), and
+no plan could satisfy both. The fold's replan failed one of them, so the
+run built the plan the gate had rejected. `raise_device_height` runs in
+`stage_requirements` beside `widen_frame` and raises the spec's article to
+`device_height_floor` (the tallest named connector plus the board), with a
+`Spec corrected:` note and an assumption saying why. The floor is certain,
+because the jack stands on the board. Like `widen_frame`, it never overrules a
+size the user gave.

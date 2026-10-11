@@ -3294,6 +3294,10 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     if widened:
         ctx.requirements, note = widened
         emit("note", text="Spec corrected: " + note)
+    raised = design_checks.raise_device_height(ctx.requirements, ctx.brief)
+    if raised:
+        ctx.requirements, note = raised
+        emit("note", text="Spec corrected: " + note)
     emit("requirements", spec=ctx.requirements)
     if log:
         log("requirementsAgent", decision, {"spec": ctx.requirements})
