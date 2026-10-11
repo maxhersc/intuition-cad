@@ -4925,6 +4925,31 @@ _CENTRE_TUPLE = re.compile(r"\bcent(?:re|er)(?:d)?\s*(?:at)?\s*[=:]?\s*"
                            r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
 
 
+_NAMED_COORD = re.compile(r"\b([XYZ])\s*=\s*([^,;]+?)(?=\s*,\s*[XYZ]\s*=|\s*(?:,|;|$)|\s+(?:operation|through|depth|width|height|length)\b)",
+                          re.I)
+
+
+def _centre_parts(step: str) -> list[str] | None:
+    """An opening's centre as three coordinate expressions, however written.
+
+    "centre at (x, y, z)" and "center X = +44 mm, Y = +34.9 mm, Z = 22.6 mm +
+    (7/2) = 26.1 mm" (20261011_095845, where every opening was written the
+    second way and every check reading a centre skipped it). For a named
+    coordinate the LAST "= value" is the value: the planner shows its sum.
+    """
+    tup = _CENTRE_TUPLE.search(step)
+    if tup:
+        return _top_level_split(tup.group(1))
+    at = re.search(r"\bcent(?:re|er)(?:d)?\b", step, re.I)
+    if not at:
+        return None
+    named = {m.group(1).upper(): m.group(2).split("=")[-1].strip()
+             for m in _NAMED_COORD.finditer(step[at.end():])}
+    if not {"X", "Y", "Z"} <= set(named):
+        return None
+    return [named["X"], named["Y"], named["Z"]]
+
+
 def _size_expr(step: str, word: str) -> str | None:
     hit = re.search(_SIZE_EXPR.format(word=word, stop=_STOPS), step, re.I)
     return hit.group(1) if hit else None
@@ -4978,7 +5003,8 @@ def _plan_value(expr: str, params: dict) -> float | None:
     except SyntaxError:
         return None
     if not all(isinstance(n, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant,
-                              ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub))
+                              ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub,
+                              ast.UAdd))
                for n in ast.walk(node)):
         return None
     try:
@@ -5009,11 +5035,8 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
         if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
             continue
         face = _OPENING_FACE.search(st)
-        centre = _CENTRE_TUPLE.search(st)
-        if not (face and centre):
-            continue
-        coords = _top_level_split(centre.group(1))
-        if len(coords) != 3:
+        coords = _centre_parts(st)
+        if not (face and coords) or len(coords) != 3:
             continue
         key = next(g for g in face.groups() if g).lower()
         along = 1 if key in ("+x", "-x", "left", "right") else 0

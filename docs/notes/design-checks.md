@@ -2211,3 +2211,8 @@ there `length` runs ALONG the face and `width` UP it, the action's own
 micro-HDMI openings, which met with no wall between them, came out "7 wide,
 no height" and were skipped. `_opening_sizes` reads either wording, and
 `_plan_value` drops a trailing "mm".
+
+Centres come two ways too. 20261011_095845 wrote every opening "center X =
++44 mm, Y = 19.15 mm, Z = 15.1 mm + (8/2) = 19.1 mm", and every check reading a
+centre skipped it. `_centre_parts` reads a tuple or named X, Y, Z, taking the
+last "= value" of each, since the planner shows its sum.
