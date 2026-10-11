@@ -577,6 +577,14 @@ _WORLD_FACT_MARKERS = (
     "overall dimensions", "outside dimensions",
     "depth of", "how thick", "how tall", "how long is", "how wide",
     "how deep", "how high",
+    # Where things are on a named object. 20261011_055920 asked the user to
+    # "describe the layout of the Raspberry Pi 5 board: which edges host the
+    # USB-C power connector, the two micro-HDMI ports, ..." — a published
+    # drawing's content, and not a word above matched it. Deliberately not
+    # "where is the": that is as often about the user's own desk.
+    "layout of", "which edge", "which side of the", "position of the",
+    "positions of", "pinout", "connector layout", "port layout",
+    "located on", "located at",
 )
 
 
