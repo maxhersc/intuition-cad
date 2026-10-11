@@ -283,7 +283,7 @@ _box_plan = {
         "3. [face_pocket] Cut USB-C opening on Base: face='-Y', width=12.5, "
         "height=7, centre at (0, -30.5, 8), through=yes.",
         "4. [fillet_edges] Fillet all external vertical edges of Base and Lid "
-        "at R2mm.",
+        "at R4mm.",
         "5. [fillet_edges] Fillet the top edge of 'Lid' at R1 (where=top).",
         "6. [make_component] File 'Base' as part 'BasePart' (grounded)."]}
 _fixed, _notes = plan_repair.repair(_box_plan)
@@ -291,7 +291,7 @@ check("the outer-vertical fillet after [enclosure] is removed",
       len(_fixed["steps"]) == 5
       and not any("vertical" in s for s in _fixed["steps"]), _fixed["steps"])
 check("  ...its radius goes to the box's corner_r_mm",
-      "corner_r_mm=2" in _fixed["steps"][1], _fixed["steps"][1])
+      "corner_r_mm=4" in _fixed["steps"][1], _fixed["steps"][1])
 check("  ...the steps after it are renumbered",
       _fixed["steps"][3].startswith("4. [fillet_edges] Fillet the top edge")
       and _fixed["steps"][4].startswith("5. [make_component]"), _fixed["steps"])
@@ -313,12 +313,42 @@ check("a corner radius the box already states is kept",
 _sharp = copy.deepcopy(_box_plan)
 _sharp["steps"][1] = _sharp["steps"][1].replace("closure=", "corner_r_mm=0, closure=")
 check("a box stated sharp takes the fillet's radius instead",
-      "corner_r_mm=2," in plan_repair.repair(_sharp)[0]["steps"][1])
+      "corner_r_mm=4," in plan_repair.repair(_sharp)[0]["steps"][1])
+# A radius over 0 and no more than the wall cannot go on the box: the shell
+# leaves its inside corner nothing to round (20261011_135349, R0.8 on a 0.8
+# wall, never built).
+_thin = copy.deepcopy(_box_plan)
+_thin["steps"][1] = _thin["steps"][1].replace("closure=", "wall=0.8, closure=")
+_thin["steps"][3] = "4. [fillet_edges] Fillet all external vertical edges of Base at R0.8mm."
+_thin_fixed = plan_repair.repair(_thin)[0]
+check("a fillet no bigger than the wall is dropped, its radius NOT put on the box",
+      len(_thin_fixed["steps"]) == 5 and "corner_r_mm" not in _thin_fixed["steps"][1],
+      _thin_fixed["steps"][1])
+_thin_sharp = copy.deepcopy(_thin)
+_thin_sharp["steps"][1] = _thin_sharp["steps"][1].replace("closure=", "corner_r_mm=0, closure=")
+check("  ...and on a box stated square it is a real fillet, and stays",
+      len(plan_repair.repair(_thin_sharp)[0]["steps"]) == 6)
+import fusion_actions as _fa_r  # noqa: E402
+_args = {"length_mm": 89, "width_mm": 60, "height_mm": 20, "closure": "screws",
+         "wall_mm": 0.8, "lid_mm": 0.8, "corner_r_mm": 0.8, "center_x_mm": 0,
+         "center_y_mm": 0, "lip_mm": 1.5, "clearance_mm": 0.2, "screw": "M3",
+         "base_body": "Base", "lid_body": "Lid"}
+try:
+    _fa_r.enclosure_layout(_args)
+    _why = ""
+except _fa_r.ActionError as exc:
+    _why = str(exc)
+check("[enclosure] refuses a corner radius no bigger than its wall, and says why",
+      "no more than the 0.8 mm wall" in _why, _why)
+check("  ...and takes one just over it, or 0",
+      bool(_fa_r.enclosure_layout(dict(_args, corner_r_mm=1.0)))
+      and bool(_fa_r.enclosure_layout(dict(_args, corner_r_mm=0))))
 _slot = copy.deepcopy(_box_plan)
 _slot["steps"][3] = ("4. [fillet_edges] where = outer_vertical radius=0.5 "
                      "target='Base'")
 check("written as slots, with the radius after the where",
-      "corner_r_mm=0.5" in plan_repair.repair(_slot)[0]["steps"][1])
+      len(plan_repair.repair(_slot)[0]["steps"]) == 5
+      and "corner_r_mm" not in plan_repair.repair(_slot)[0]["steps"][1])
 _quoted = copy.deepcopy(_box_plan)
 _quoted["steps"][3] = ("4. [fillet_edges] Fillet outer vertical edges of 'Base' "
                        "at radius 2 (where='outer_vertical').")
@@ -349,4 +379,4 @@ check("left alone: no [enclosure] at all",
           {"steps": [_box_plan["steps"][3]]})[1]))
 
 
-raise SystemExit(report(min_checks=56))
+raise SystemExit(report(min_checks=60))

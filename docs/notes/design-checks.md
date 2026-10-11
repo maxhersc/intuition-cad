@@ -2164,3 +2164,14 @@ before the box. Replayed over the 216 logged plans, it repairs 17 of
 those 21. The other four mix other edges into the same step and are left to
 the gate.
 
+**The radius goes on the box only where the box can take it.** A rounded box
+is shelled by its wall, and FreeCAD returns a null shape whenever the corner
+radius is over 0 and no more than the wall (measured: a 0.8 mm wall fails for
+r 0.3 to 0.8, a 2 mm wall for r 0.3 to 2.0, and both shell just over the
+wall). 20261011_135349 planned a 0.8 mm wall. This repair moved its fillet's
+R0.8 onto the box, and the box never got built: the builder re-sent it four
+times and the step was set aside. The radius now moves only when it is over
+the wall. On a box stated square, a smaller fillet is a real step and stays.
+`enclosure_layout` refuses such a radius outright, saying why, so a planner or
+builder that writes one is told before the kernel fails on it.
+
