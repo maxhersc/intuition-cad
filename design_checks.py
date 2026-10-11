@@ -5254,22 +5254,6 @@ def _face_position_findings(plan: dict | None) -> list[Finding]:
     Blocking, for an `[enclosure]` plan's side-wall openings: a face word and
     an axis that disagree; and a centre whose coordinate across the named
     wall is not on that wall, naming the wall it IS on when it is on one.
-_START_TUPLE = re.compile(r"\bstart(?:ing)?\s*(?:at|point)?\s*[=:]?\s*"
-                          r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
-
-
-def _standoff_boss_findings(plan: dict) -> list[Finding]:
-    """A standoff for the board put where the lid's screw boss already stands.
-
-    20261011_123828 planned four standoffs at (+-40, +-25.5) in a 90 x 61 box
-    closed with M3 screws. `enclosure_layout` stands the lid's bosses at
-    (+-41.06, +-26.56), Ø6.6, so each standoff was swallowed by a boss: the
-    finished case had four corner columns and nothing at the board's own
-    holes. A board's mounting pattern is a fact about the board; the corners
-    of the box are where its lid screws go.
-
-    Blocking, for a vertical `[rod]` step that starts inside a screws box and
-    whose axis comes within the two radii of a boss.
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
@@ -5337,6 +5321,29 @@ def _standoff_boss_findings(plan: dict) -> list[Finding]:
             f"nothing or opens the wrong wall. Name the wall the connector "
             f"faces and put the centre on it ({name} = {planes[axis]:g}).",
             blocking=True))
+    return findings
+
+
+_START_TUPLE = re.compile(r"\bstart(?:ing)?\s*(?:at|point)?\s*[=:]?\s*"
+                          r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
+
+
+def _standoff_boss_findings(plan: dict) -> list[Finding]:
+    """A standoff for the board put where the lid's screw boss already stands.
+
+    20261011_123828 planned four standoffs at (+-40, +-25.5) in a 90 x 61 box
+    closed with M3 screws. `enclosure_layout` stands the lid's bosses at
+    (+-41.06, +-26.56), Ø6.6, so each standoff was swallowed by a boss: the
+    finished case had four corner columns and nothing at the board's own
+    holes. A board's mounting pattern is a fact about the board; the corners
+    of the box are where its lid screws go.
+
+    Blocking, for a vertical `[rod]` step that starts inside a screws box and
+    whose axis comes within the two radii of a boss.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
     box = next((b for b in (_enclosure_box(st, params) for st in steps
                             if "[enclosure]" in st) if b), None)
     if not box or box.get("closure") != "screws":
