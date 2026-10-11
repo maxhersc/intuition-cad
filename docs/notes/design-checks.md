@@ -23,6 +23,7 @@ Sections in this file:
 - One re-review, not two — the design phase was most of a run
 - Positions measured from a corner, on a body built round the origin
 - A box and its lid composed by hand, when [enclosure] builds both
+- A reviewer whose answer cannot be read has no opinion; it does not end the run
 
 
 ## Design quality (the thing this system is actually for)
@@ -2323,4 +2324,21 @@ it. `_rounded_by_construction` silences that D1 only with evidence from both
 sides: the plan builds with `[enclosure]` without zeroing `corner_r_mm`, AND a
 built body reports smooth (tangent) edges. A hand-built box with no fillet is
 still D1.
+## A reviewer whose answer cannot be read has no opinion; it does not end the run
+
+A live 2026-10-10 Pi 5 case reached its second design review — after the lead's
+lookup, research, requirements and two plans, with the arithmetic already run —
+and `designReviewAgent` answered with no tool, then (on the repair pass) a
+verdict with no `pass`. `get_agent_decision` raised, and the PipelineError
+took the whole run down at the design check. The post-build `analysisAgent`
+had the same exposure, after a whole build.
+
+Both call sites now catch it (`_unread_review`): the review counts as no
+objections, the user is told it was not read, and the measured checks decide
+exactly as they do beside a real verdict — the gate's `_merge_measured`, the
+inspector's `check_geometry` — so a plan or a part the arithmetic blocks is
+still blocked. A cancel is not a PipelineError and still stops the run.
+`test_design_gate` drives both: a clean plan passes, a plan the arithmetic
+blocks is still replanned, and the inspector returns a verdict rather than
+raising.
 
