@@ -4926,6 +4926,31 @@ _CENTRE_TUPLE = re.compile(r"\bcent(?:re|er)(?:d)?\s*(?:at)?\s*[=:]?\s*"
                            r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
 
 
+_NAMED_COORD = re.compile(r"\b([XYZ])\s*=\s*([^,;]+?)(?=\s*,\s*[XYZ]\s*=|\s*(?:,|;|$)|\s+(?:operation|through|depth|width|height|length)\b)",
+                          re.I)
+
+
+def _centre_parts(step: str) -> list[str] | None:
+    """An opening's centre as three coordinate expressions, however written.
+
+    "centre at (x, y, z)" and "center X = +44 mm, Y = +34.9 mm, Z = 22.6 mm +
+    (7/2) = 26.1 mm" (20261011_095845, where every opening was written the
+    second way and every check reading a centre skipped it). For a named
+    coordinate the LAST "= value" is the value: the planner shows its sum.
+    """
+    tup = _CENTRE_TUPLE.search(step)
+    if tup:
+        return _top_level_split(tup.group(1))
+    at = re.search(r"\bcent(?:re|er)(?:d)?\b", step, re.I)
+    if not at:
+        return None
+    named = {m.group(1).upper(): m.group(2).split("=")[-1].strip()
+             for m in _NAMED_COORD.finditer(step[at.end():])}
+    if not {"X", "Y", "Z"} <= set(named):
+        return None
+    return [named["X"], named["Y"], named["Z"]]
+
+
 def _size_expr(step: str, word: str) -> str | None:
     hit = re.search(_SIZE_EXPR.format(word=word, stop=_STOPS), step, re.I)
     return hit.group(1) if hit else None
@@ -4979,7 +5004,8 @@ def _plan_value(expr: str, params: dict) -> float | None:
     except SyntaxError:
         return None
     if not all(isinstance(n, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant,
-                              ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub))
+                              ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub,
+                              ast.UAdd))
                for n in ast.walk(node)):
         return None
     try:
@@ -5010,11 +5036,8 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
         if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
             continue
         face = _OPENING_FACE.search(st)
-        centre = _CENTRE_TUPLE.search(st)
-        if not (face and centre):
-            continue
-        coords = _top_level_split(centre.group(1))
-        if len(coords) != 3:
+        coords = _centre_parts(st)
+        if not (face and coords) or len(coords) != 3:
             continue
         key = next(g for g in face.groups() if g).lower()
         along = 1 if key in ("+x", "-x", "left", "right") else 0
@@ -5109,12 +5132,13 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
     for n, st in enumerate(steps, 1):
         if not re.search(r"\[(?:face_pocket|slot_cut)\]", st) or not _THROUGH.search(st):
             continue
-        face, centre = _OPENING_FACE.search(st), _CENTRE_TUPLE.search(st)
-        if not (face and centre):
+        face = _OPENING_FACE.search(st)
+        tup = _CENTRE_TUPLE.search(st)
+        coords = (_top_level_split(tup.group(1)) if tup else _centre_parts(st))
+        if not (face and coords):
             continue
         key = next(g for g in face.groups() if g).lower()
         along = 1 if key in ("+x", "-x", "left", "right") else 0
-        coords = _top_level_split(centre.group(1))
         width, _ = _opening_sizes(st, params)
         if len(coords) < 2 or not width:
             continue
@@ -5127,9 +5151,22 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
         lo, hi = c - width / 2.0, c + width / 2.0
         if lo >= mid - reach and hi <= mid + reach:
             continue
-        if lo < mid - half or hi > mid + half:
-            continue      # off the face altogether: a frame mistake, not a boss
         axis = "y" if along else "x"
+        if lo < mid - half or hi > mid + half:
+            # OFF THE END OF THE WALL. 20261011_095845 centred a USB-C opening
+            # at y 34.9 on a wall that ends at 30.5; the builder clamped it to
+            # the corner and cut into the boss there. The gate passed it.
+            findings.append(Finding(
+                "D9",
+                f"Step {n} cuts a {width:g} wide opening through the {key} "
+                f"wall at {axis} {lo:g} to {hi:g}, and that wall runs only "
+                f"from {axis} {mid - half:g} to {mid + half:g}: the opening "
+                f"hangs off its end. If the position was measured from a "
+                f"corner, the box is centred at {axis} {mid:g}. An opening "
+                f"on this wall fits between {axis} {mid - reach:g} and "
+                f"{mid + reach:g}, clear of the corner bosses.",
+                blocking=True))
+            continue
         edge = round(half - box["inset"] + box["boss_dia"] / 2.0, 2)
         inner = round(half - box["inset"] - box["boss_dia"] / 2.0, 2)
         if width > 2 * reach:
