@@ -36,6 +36,7 @@ what it was load-bearing for.
   table and asserts they match — and where they disagree the **prose wins**,
   for the same reason the table beats the general rules.
 - **`design_checks.py`** — those rules as arithmetic the harness performs
+- A port opening read as a hand opening
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -2149,3 +2150,15 @@ The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
 
+
+## A port opening read as a hand opening
+
+`_OPENING_PARAM` flags a parameter named "opening" under 25 mm, the floor
+`HUMAN_FACTORS` gives for a gap fingers pass through. Every blocking firing in
+the logged plans, 21 of them, was a port cut-out's size or position in a case
+wall: `opening2_height_mm` 7, `opening1_z_mm` 1. The last Pi case
+(20261011_182842) was built with two of them standing as blocking issues
+against it, and they made a plan with no defects score worse than one with
+some. `_NOT_A_HAND_GAP` excludes a numbered opening and a coordinate (`_x`,
+`_y`, `_z`, centre, position, offset). The real hand openings on record
+(`handle_opening`, `neck_opening_dia`) are still read.
