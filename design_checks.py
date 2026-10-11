@@ -5062,7 +5062,8 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
         if not hit:
             continue
         if sl.kind == "enum":
-            slots[sl.name] = hit.group(1).strip("'\"`")
+            # "closure=screws." ends its sentence; the full stop is not the value
+            slots[sl.name] = hit.group(1).strip("'\"`.,;)(")
         elif sl.kind in ("mm", "coord"):
             val = _plan_value(hit.group(1), params)
             if val is not None:
