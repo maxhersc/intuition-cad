@@ -1500,6 +1500,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _boss_clearance_findings(plan or {})
     findings += _face_position_findings(plan or {})
     findings += _standoff_boss_findings(plan or {})
+    findings += _device_fit_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -5113,9 +5114,27 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
     import fusion_actions
     act = fusion_actions.get("enclosure")
     slots = {sl.name: sl.default for sl in act.slots if not sl.required}
+    keys = [sl.name[:-3] if sl.name.endswith("_mm") else sl.name for sl in act.slots]
     for sl in act.slots:
         key = sl.name[:-3] if sl.name.endswith("_mm") else sl.name
-        hit = re.search(_ENCLOSURE_SLOT.format(name=re.escape(key)), step, re.I)
+        # "lid_thickness_mm 1" names the lid; "base and lid: length 90" does
+        # not, and read as the lid it made the lid 90 mm thick and the box
+        # unbuildable, so every check on it went quiet (20261011_182839). A
+        # value that is itself another slot's name is prose, not a value.
+        hit = None
+        for pattern in (_ENCLOSURE_SLOT.format(name=re.escape(key)),
+                        _ENCLOSURE_SLOT.format(name=re.escape(key) + "_thickness")):
+            for found in re.finditer(pattern, step, re.I):
+                word = found.group(1).lower()
+                if word.startswith("_"):
+                    continue    # "lid_thickness_mm": a longer name, read below
+                if sl.kind in ("mm", "coord") and any(
+                        word.startswith(k.lower()) for k in keys if k != key):
+                    continue
+                hit = found
+                break
+            if hit:
+                break
         if not hit:
             continue
         if sl.kind == "enum":
@@ -5324,7 +5343,7 @@ def _face_position_findings(plan: dict | None) -> list[Finding]:
     return findings
 
 
-_START_TUPLE = re.compile(r"\bstart(?:ing)?\s*(?:at|point)?\s*[=:]?\s*"
+_START_TUPLE = re.compile(r"\b(?:start(?:ing)?\s*(?:at|point)?|at)\s*[=:]?\s*"
                           r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
 
 
@@ -5376,6 +5395,92 @@ def _standoff_boss_findings(plan: dict) -> list[Finding]:
                     f"and the box's corners are where the lid screws go.",
                     blocking=True))
                 break
+    return findings
+
+
+#: Space to leave between the device and a boss, and the share of the base's
+#: height above which an opening that reaches the rim is a notch, not a port.
+DEVICE_BOSS_CLEARANCE_MM = 0.5
+RIM_NOTCH_SHARE = 0.5
+
+
+def _device_fit_findings(plan: dict) -> list[Finding]:
+    """The device a screwed box holds, against the bosses it closes with; and
+    openings that cut the rim away.
+
+    20261011_182839 built an 85 x 56 Pi into a 90 x 61 box closed with M3
+    screws. `enclosure_layout` stands a Ø6.6 boss in each inside corner,
+    centred 3.94 in from the walls, so each boss sat on a corner of the
+    board: the board could not go in, and its standoffs were swallowed by the
+    bosses. The same plan cut two 45 x 25 mm port windows in a 26 mm base,
+    from the floor up through the rim, leaving the walls as two prongs and
+    the lid nothing to sit on along them.
+
+    Both blocking. The first is the device (`design_intent.function.
+    article_mm`, laid along the box) centred in the box against each boss
+    circle; the finding gives the box that clears them. The second is a
+    side-wall opening taller than `RIM_NOTCH_SHARE` of the base that runs up
+    to its rim, so a small cable notch at the rim is left alone.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    box_step = next((st for st in steps if "[enclosure]" in st), None)
+    if box_step is None:
+        return []
+    box = _enclosure_box(box_step, params)
+    if not box:
+        return []
+    sl = box["slots"]
+    findings: list[Finding] = []
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    article = _three_dims(fn.get("article_mm")) if isinstance(fn, dict) else None
+    if box.get("closure") == "screws" and article is not None:
+        foot = sorted(article, reverse=True)[:2]
+        along_x = sl["length_mm"] >= sl["width_mm"]
+        half_a = (foot[0] if along_x else foot[1]) / 2.0
+        half_b = (foot[1] if along_x else foot[0]) / 2.0
+        r = box["boss_dia"] / 2.0 + DEVICE_BOSS_CLEARANCE_MM
+        hit = []
+        for bx, by in box["bosses"]:
+            dx = max(abs(bx - sl["center_x_mm"]) - half_a, 0.0)
+            dy = max(abs(by - sl["center_y_mm"]) - half_b, 0.0)
+            if math.hypot(dx, dy) < r:
+                hit.append((bx, by))
+        if hit:
+            need_l = 2 * (half_a + r + box["inset"]) if along_x else 2 * (half_b + r + box["inset"])
+            need_w = 2 * (half_b + r + box["inset"]) if along_x else 2 * (half_a + r + box["inset"])
+            findings.append(Finding(
+                "D3",
+                f"The {fn.get('holds') or 'device'} ({foot[0]:g} x {foot[1]:g}) does "
+                f"not fit between the lid's {sl['screw']} screw bosses: centred "
+                f"in this {sl['length_mm']:g} x {sl['width_mm']:g} box, its corners "
+                f"run into the Ø{box['boss_dia']:g} bosses at "
+                f"{', '.join(f'({x:g}, {y:g})' for x, y in hit[:4])}. Make the box "
+                f"at least {math.ceil(need_l):g} long, or at least "
+                f"{math.ceil(need_w):g} wide — then the corners and the board's "
+                f"own holes sit clear of the bosses.",
+                blocking=True))
+    base_h, floor = box["base_h"], float(sl["wall_mm"])
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole) or not _OPENING_FACE.search(st):
+            continue
+        coords = _centre_parts(st)
+        _w, h = _opening_sizes(st, params)
+        z = _plan_value(coords[2], params) if coords and len(coords) == 3 else None
+        if h is None or z is None:
+            continue
+        top = z + h / 2.0
+        if top >= base_h - 0.5 and h > RIM_NOTCH_SHARE * (base_h - floor):
+            findings.append(Finding(
+                "D3",
+                f"Step {n} cuts a {h:g} mm tall opening up to z {top:g}, through "
+                f"the rim of a {base_h:g} mm base: it leaves the wall as two "
+                f"prongs and the lid nothing to sit on there. Size it to the "
+                f"connectors behind it and keep it at least a wall below the "
+                f"rim (top under z {base_h - floor:g}).",
+                blocking=True))
     return findings
 
 
