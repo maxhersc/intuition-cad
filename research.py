@@ -2026,6 +2026,28 @@ def _profile_scale_problem(stations, quote: str) -> str:
     return ""
 
 
+_CLAIM_STOPWORDS = frozenset(
+    "the a an of on at in to and or is are its it this that with from for by "
+    "one two one's which side edge edges".split())
+
+
+def _quote_says(value, quote) -> bool:
+    """Whether a quote carries any of the words a non-numeric fact claims.
+
+    A word fact ("on the long edge", "USB-C") is supported by a sentence that
+    says at least one of its content words. "Edge" and "side" alone do not
+    count — every layout claim has one — so "one short edge" needs "short".
+    A value with no content word at all has nothing to check and passes.
+    """
+    words = {w for w in re.findall(r"[a-z0-9][a-z0-9\-]+", str(value or "").lower())
+             if w not in _CLAIM_STOPWORDS and not w.replace(".", "").isdigit()}
+    if not words:
+        return True
+    said = set(re.findall(r"[a-z0-9][a-z0-9\-]+", str(quote or "").lower()))
+    said |= {part for w in said for part in w.split("-") if part}
+    return bool(words & said)
+
+
 def verify(raw_facts, sources: list[Source], photos=(),
            trusted: tuple[str, ...] = ()) -> list[Fact]:
     """Grade each claimed fact against the pages the harness actually read.
@@ -2140,6 +2162,17 @@ def verify(raw_facts, sources: list[Source], photos=(),
             fact.status = UNSUPPORTED
             fact.note = ("the quote is only numbers, so it shows the figure is "
                          "on the page but not what it measures")
+        elif (fact.value_mm is None and fact.profile_mm is None
+              and not _quote_says(fact.value, fact.quote)):
+            # A WORD CLAIM NEEDS WORDS IN ITS QUOTE. 20261011_051812 came back
+            # "usb_ethernet_edge = one short edge" and "gpio_header_edge = the
+            # short edge opposite the HDMI" both VERIFIED, quoting "6 49" off
+            # the drawing — two numbers that say nothing about any edge, and
+            # the second claim is false. The quote was on the page, so the
+            # only test it had to pass was passed.
+            fact.status = UNSUPPORTED
+            fact.note = ("the quote does not say it: none of the words the "
+                         "fact claims are in the sentence quoted")
         else:
             # EVERY NUMBER IN THE TABLE, by the same matcher one number goes
             # through. A silhouette is a dozen numbers and a quote is a
