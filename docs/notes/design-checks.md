@@ -3040,3 +3040,13 @@ it as loose bodies and an opening went on the wrong wall.
 length and width, in its parameter names) on a box step that says so and
 states no centre.
 
+
+**A box's outline is a filled rectangle.** The inspector of 20261012_032709
+judged a finished Pi 5 case and read its OUTLINE cell, a solid black
+rectangle, as "completely black ... the silhouette could not be read". It
+raised that as a D1 and a D2 against a correct part, and was only overruled
+because its objections cited no measurement. From the front, anything with
+straight upright sides (a box, a case, an enclosure, a tray) IS a filled
+rectangle, port openings and all. A failed extraction never shows a cell at
+all (`llm._SILHOUETTE_COVERAGE` drops it). `analysisAgent` is now told both,
+and `test_contracts` pins the wording.
