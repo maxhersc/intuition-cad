@@ -1085,6 +1085,15 @@ def _board_case_layout(plan: dict) -> str:
         rf"\b{slot}\s*[=:]\s*[\x22\x27`]?([A-Za-z_][\w.\-]*)", tsteps[box_i], re.I)),
         default) for slot, default in (("base_body", sl["base_body"]),
                                         ("lid_body", sl["lid_body"])))
+    # THE NAMES THE LAID-OUT STEPS USE ARE WRITTEN IN THE BOX STEP. A box that
+    # leaves them to the action's defaults builds 'Base' and 'Lid', but the
+    # plan never says so, and a Pi 4 gate's reviewer rejected the header slot
+    # "on 'Lid', which is undefined" (20261012_151808).
+    missing = [f"{slot}='{name}'" for slot, name in (("base_body", base),
+                                                     ("lid_body", top))
+               if not re.search(rf"\b{slot}\s*[=:]", tsteps[box_i], re.I)]
+    if missing:
+        tsteps[box_i] = tsteps[box_i].rstrip().rstrip(".") + ", " + ", ".join(missing) + "."
     at = lambda bx, by: (round(cx + sgn * (bx - half_l), 2),   # noqa: E731
                          round(cy + sgn * (by - half_w), 2))
     pilot = fusion_actions.ENCLOSURE_SCREWS.get(board.screw, (2.0, 2.9))[0]

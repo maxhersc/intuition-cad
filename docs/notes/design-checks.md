@@ -3518,3 +3518,12 @@ width or height and no triple. Replayed over 83 logged `[enclosure]` plans it
 fires on exactly one, pi4f's first. `test_design_checks` covers it firing, and
 two silences.
 
+**The box step names the bodies (2026-10-12).** In 20261012_151808 the first
+plan was laid out from the drawing and the spec took the box's size before
+the gate (the chain above, end to end). The gate's reviewer then rejected
+it: the header slot was cut "on 'Lid', which is undefined". `[enclosure]`
+builds 'Base' and 'Lid' by default, but the plan never said so. The layout now
+writes the base and lid body names into the box step whenever the step leaves
+them to the defaults, so the names the laid-out steps use are in the plan.
+`test_plan_repair` checks the laid-out box step names both.
+

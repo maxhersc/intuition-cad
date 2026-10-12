@@ -662,6 +662,11 @@ _two = plan_repair.repair({
     "steps": ["1. [enclosure] Build base and lid, closure screws."]})[0]
 check("  ...but not when two parameters could be the length",
       "length_mm=" not in _two["steps"][0], _two["steps"][0])
+# 20261012_151808: the box left its body names to the action's defaults; the
+# laid-out header slot targeted 'Lid' and the gate's reviewer called it undefined.
+check("the box step names the bodies its laid-out steps build on",
+      "base_body='Base'" in _lay["steps"][1] and "lid_body='Lid'" in _lay["steps"][1],
+      _lay["steps"][1])
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -749,4 +754,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=99))
+raise SystemExit(report(min_checks=100))
