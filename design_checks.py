@@ -7093,6 +7093,63 @@ def box_size(plan: dict | None) -> dict | None:
             "height": box["slots"]["height_mm"]}
 
 
+_FACE_SIGN = {"right": "+X", "left": "-X", "front": "-Y", "back": "+Y",
+              "top": "+Z", "bottom": "-Z"}
+
+
+def spec_openings_from_layout(requirements: dict | None,
+                              plan: dict | None) -> tuple[dict, str] | None:
+    """The spec's openings made the ones the board layout placed, and a note.
+
+    20261012_155437's Pi 5 case was laid out from the board's drawing and
+    passed 83 of 83 checks against it as built. Its spec still listed every
+    opening at z 3.6 and the 40-pin header on the +Y wall, where the drawing
+    puts the pins UP, under a slot in the lid — and the inspector reads the
+    spec. The harness owns these openings once it has laid them out, so the
+    spec is told where they are: connector, face, place along the wall,
+    height of its centre above the floor, and size.
+    """
+    spec = requirements or {}
+    acts = [a for a in ((plan or {}).get("harness_actions") or [])
+            if isinstance(a, dict) and a.get("action") == "face_pocket"]
+    feats = spec.get("features")
+    if not acts or not isinstance(feats, list):
+        return None
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    wall = next((b["slots"].get("wall_mm") for b in (
+        _enclosure_box(st, params) for st in steps if "[enclosure]" in st) if b), 2.0)
+    laid = []
+    for a in acts:
+        args = a.get("args") or {}
+        face = _FACE_SIGN.get(str(args.get("face")))
+        i = a.get("plan_step")
+        text = steps[i - 1] if isinstance(i, int) and 0 < i <= len(steps) else ""
+        name = re.sub(r"^\s*\d+[.)]\s*\[face_pocket\]\s*", "", text)
+        name = re.split(r"\s+(?:opening|slot)\b", name, maxsplit=1)[0].strip() or "port"
+        if face is None:
+            continue
+        along = args.get("center_y_mm") if face in ("+X", "-X") else args.get("center_x_mm")
+        feat = {"type": "opening", "for": name, "face": face,
+                "along_mm": along, "width_mm": args.get("length_mm"),
+                "height_mm": args.get("width_mm"), "source": "board drawing"}
+        if face != "+Z":
+            feat["z_mm"] = round(float(args.get("center_z_mm", 0)) - float(wall), 2)
+        laid.append(feat)
+    if not laid:
+        return None
+    fixed = dict(spec, features=[f for f in feats if not (
+        isinstance(f, dict) and str(f.get("type") or "").lower() == "opening")] + laid)
+    note = (f"the case's {len(laid)} openings made the ones the harness laid out "
+            f"from the board's drawing (the header, pins up, through the lid)"
+            if any(f["face"] == "+Z" for f in laid) else
+            f"the case's {len(laid)} openings made the ones the harness laid out "
+            f"from the board's drawing")
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
 def spec_from_box(requirements: dict | None, plan: dict | None,
                   brief: str | None = None) -> tuple[dict, str] | None:
     """The spec's size made the approved [enclosure] box's, and a note.

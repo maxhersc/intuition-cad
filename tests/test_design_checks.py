@@ -5611,6 +5611,36 @@ check("  ...nor one that names it in words the reader cannot use",
       design_checks._unsized_box_findings({"parameters": [], "steps": [
           "1. [enclosure] Build base and lid: length outer_length, width "
           "outer_width, height outer_height, closure screws."]}) == [])
+section("the spec's openings follow the board's laid-out openings")
+# 20261012_155437: a Pi 5 case laid out from the drawing (83/83 as built)
+# kept a spec with every opening at z 3.6 and the header on the +Y wall.
+_pi5spec = {"part": "Raspberry Pi 5 case",
+            "features": [{"type": "opening", "for": "GPIO header", "face": "+Y",
+                          "z_mm": 3.6, "width_mm": 50.8, "height_mm": 2.5},
+                         {"type": "opening", "for": "RJ45 Ethernet", "face": "+X",
+                          "z_mm": 3.6},
+                         {"type": "closure", "by": "screws"}]}
+try:
+    _plr.get_agent_decision = (lambda reply: lambda agent, prompt, image_path=None,
+                               status="": _plr.parse_agent_output(
+                                   json.dumps(reply), agent))(_plan_reply(
+        ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
+         "height_mm=22, wall=2, lid=2, closure screws."], "a Raspberry Pi 5"))
+    _ctxo = _plr.PipelineContext(brief="make a case for a raspberry pi 5")
+    _ctxo.requirements = json.loads(json.dumps(_pi5spec))
+    _plr.stage_plan(_ctxo)
+    _ops = [f for f in _ctxo.requirements["features"] if f.get("type") == "opening"]
+    check("the REAL plan stage gives the spec the openings the layout placed",
+          len(_ops) == len([a for a in _ctxo.plan["harness_actions"]
+                            if a["action"] == "face_pocket"])
+          and any(f["face"] == "+Z" and "GPIO" in f["for"] for f in _ops)
+          and not any(f.get("z_mm") == 3.6 for f in _ops), _ops)
+    check("  ...keeping the spec's other features",
+          any(f.get("type") == "closure" for f in _ctxo.requirements["features"]))
+finally:
+    _plr.get_agent_decision = _saved_decide
+check("  ...and leaves a spec alone when nothing was laid out",
+      design_checks.spec_openings_from_layout(_pi5spec, {"steps": []}) is None)
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -6073,4 +6103,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1040))
+raise SystemExit(report(min_checks=1043))
