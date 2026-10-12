@@ -3542,3 +3542,15 @@ PROFILE (the widest point, a curve, symmetry) stands. Replayed, it drops
 exactly those 4. `test_design_checks` covers the three misreads and the
 profile objection kept.
 
+**The reviewer had the same loop (2026-10-12).** In the Pi 5 rerun
+20261012_155437 the gate's REVIEWER asked for "a fillet_edges step with radius
+2 mm on outer_vertical", because the intent said "R2 on all outer vertical
+corners" and no fillet step was left. `_rounded_by_enclosure` removed it again,
+and the reviewer asked again. R2 does not fit a 2 mm wall, so the box keeps
+its default 3 mm, and nothing the reviewer reads said any of that. The repair
+now says so where the reviewer looks. The box step ends "The box's own 3 mm
+rounded corners are the plan's finish for its four upright outside corners",
+and the intent's finishing line gains "The box step rounds its own upright
+corners at 3 mm". Neither uses a slot name, so no parser reads the sentence as
+a setting. `test_plan_repair` checks both.
+

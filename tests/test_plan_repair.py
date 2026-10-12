@@ -309,6 +309,17 @@ _fixed, _notes = plan_repair.repair(_box_plan)
 check("the outer-vertical fillet after [enclosure] is removed",
       len(_fixed["steps"]) == 5
       and not any("vertical" in s for s in _fixed["steps"]), _fixed["steps"])
+# 20261012_155437: with the fillet step gone, a gate reviewer read "R2 on all
+# outer vertical corners" in the intent, found no fillet, and asked for it back.
+check("  ...and the box step says its own rounding is that finish",
+      "the plan's finish for its four upright outside corners" in _fixed["steps"][1],
+      _fixed["steps"][1])
+_fin = copy.deepcopy(_box_plan)
+_fin["design_intent"] = {"finishing": "R2 on all outer vertical corners; no chamfers."}
+_fin_fixed = plan_repair.repair(_fin)[0]
+check("  ...as does the intent's finishing line",
+      "rounds its own upright corners" in _fin_fixed["design_intent"]["finishing"],
+      _fin_fixed["design_intent"])
 check("  ...its radius goes to the box's corner_r_mm",
       "corner_r_mm=4" in _fixed["steps"][1], _fixed["steps"][1])
 check("  ...the steps after it are renumbered",
@@ -754,4 +765,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=100))
+raise SystemExit(report(min_checks=102))
