@@ -765,6 +765,12 @@ def combine(target_body, tool_body, operation, result_name=None):
         print(f"{tool_body!r} is a copy of the pattern of {went!r}, and was "
               f"already {operation}{'ed' if operation != 'cut' else ''} with it — nothing "
               f"left to do; this step is done.")
+        # The step still owes its name. The AA-cell holder chained
+        # result_name AfterCut1 -> AfterCut2 -> ... over the copies; with the
+        # rename skipped here, the next cut found no 'AfterCut2'.
+        if result_name is not None and result_name != target_body:
+            model.rename_body(target, result_name)
+            print(f"result named {result_name!r}")
         return
     missing = target_body if target is None else tool_body if tool is None else None
     hit = re.match(r"^(.+)_(\d+)$", missing or "")

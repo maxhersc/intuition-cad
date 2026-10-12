@@ -2369,6 +2369,19 @@ check("  ...and the cut that follows still makes every hole",
       body(_cut["state"], "Block")["through_holes"] == 6
       and names(_cut["state"]) == ["Block"],
       (body(_cut["state"], "Block")["through_holes"], names(_cut["state"])))
+# Then it chained a result_name through every copy: Block -> AfterCut1 ->
+# AfterCut2 -> ... The "already done" answer returned before the rename, so
+# the third cut found no 'AfterCut2' and the step was set aside.
+_holes_block()
+for _i, _tool in enumerate(["Tool", "Tool_2", "Tool_3"]):
+    _chain = run(fusion_actions.render(fusion_actions.get("combine"), {
+        "target_body": "Block" if _i == 0 else f"AfterCut{_i}",
+        "tool_body": _tool, "operation": "cut",
+        "result_name": f"AfterCut{_i + 1}"}))
+check("  ...a cut chained through the copies by result_name still renames",
+      _chain["status"] == "success" and names(_chain["state"]) == ["AfterCut3"]
+      and body(_chain["state"], "AfterCut3")["through_holes"] == 6,
+      (_chain["status"], (_chain.get("error") or "")[-160:]))
 if _os_pat is None:
     os.environ.pop("AI_CAD_BACKEND")
 else:
@@ -2379,4 +2392,4 @@ for took, script in SLOW:
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=357))
+raise SystemExit(report(min_checks=358))

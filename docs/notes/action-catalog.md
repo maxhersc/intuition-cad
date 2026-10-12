@@ -5261,3 +5261,11 @@ should be combined with it. Copies that do touch still fuse as before.
 `test_kernel` drives both: `Tool_1`, then a join of `Tool` with `Tool_2` and
 another of `Tool_3` with `Tool_4`, then the cut, which still makes six holes.
 All three new checks fail on the code before this change.
+
+The same run then chained a `result_name` through the copies (`BaseBlock` ->
+`AfterCut1` -> `AfterCut2` -> ...). The first cut took every copy. The second
+was answered "already done", but that answer returned before the rename, so
+the third cut found no `AfterCut2`. Five scripts failed and the step was set
+aside. The no-op now still renames the target. `test_kernel` chains three cuts
+this way and ends with one body, `AfterCut3`, with six holes. Without the
+rename it fails.
