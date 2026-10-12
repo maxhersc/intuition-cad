@@ -7028,6 +7028,46 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
         return None
 
 
+def spec_from_box(requirements: dict | None, plan: dict | None,
+                  brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec's size made the approved [enclosure] box's, and a note.
+
+    20261012_135202's Pi 4 case passed 92 of 92 checks against the board's
+    drawing; the inspector failed it for "built 101x69 mm, spec requires
+    93x64". The harness had grown the box itself (`plan_repair` clears the
+    screw bosses and lays the board out), the gate approved it, and the spec
+    still held the size the requirements stage guessed first. The approved
+    box is the size; the spec is told so. Never over a size the user gave.
+    """
+    spec = requirements or {}
+    dims = spec.get("dimensions_mm")
+    if not isinstance(dims, dict) or _BRIEF_MEASUREMENT.search(brief or ""):
+        return None
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    box = next((b for b in (_enclosure_box(st, params) for st in steps
+                            if "[enclosure]" in st) if b), None)
+    if box is None:
+        return None
+    built = {"length": box["slots"]["length_mm"], "width": box["slots"]["width_mm"],
+             "height": box["slots"]["height_mm"]}
+    changed = {}
+    for k, v in dims.items():
+        axis = next((a for a in built if re.search(rf"^{a}$|{a}", str(k), re.I)),
+                    None)
+        if axis and _number(v) is not None and abs(_number(v) - built[axis]) > 0.5:
+            changed[k] = (v, built[axis])
+    if not changed:
+        return None
+    fixed = dict(spec, dimensions_mm={**dims, **{k: n for k, (_, n) in changed.items()}})
+    note = ("the case's size made the approved box's by the harness: "
+            + ", ".join(f"{k} {n:g} (was {o:g})" for k, (o, n) in changed.items())
+            + " — the plan grew it to fit what it holds, and the gate approved it")
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
 def _boss_clearance_findings(plan: dict) -> list[Finding]:
     """A wall opening cut where `[enclosure]` stands a screw boss behind it.
 

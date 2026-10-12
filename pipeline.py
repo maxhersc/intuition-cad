@@ -3630,6 +3630,12 @@ def stage_design_gate(ctx: PipelineContext, log, light: bool = False) -> dict:
     """
     verdict = _light_gate(ctx, log) if light else _design_gate_rounds(ctx, log)
     ctx.gated = _plan_substance(ctx.plan)
+    # The approved box is the case's size: the inspector reads the spec, and
+    # held a Pi 4 case the harness had grown to 101x69 to the spec's 93x64.
+    resized = design_checks.spec_from_box(ctx.requirements, ctx.plan, ctx.brief)
+    if resized:
+        ctx.requirements, note = resized
+        emit("note", text="Spec corrected: " + note)
     return verdict
 
 

@@ -5486,6 +5486,40 @@ try:
           _ctxn.requirements.get("assumptions"))
 finally:
     _plr.get_agent_decision = _saved_decide
+section("the spec's size follows the box the gate approved")
+# 20261012_135202: a Pi 4 case grown by the harness to 101 x 69 was failed by
+# the inspector for not being the spec's first guess, 93 x 64.
+_grown = {"parameters": [{"name": "outer_length", "value_mm": 101},
+                         {"name": "outer_width", "value_mm": 69},
+                         {"name": "outer_height", "value_mm": 27}],
+          "steps": ["2. [enclosure] Build base and lid: length outer_length, "
+                    "width outer_width, height_mm outer_height, wall_mm 2, "
+                    "lid_mm 2, closure screws."]}
+_first = {"part": "Pi 4 case", "dimensions_mm": {"length": 93, "width": 64,
+                                                  "height": 16}}
+_sb = design_checks.spec_from_box(_first, _grown, "make a case for a raspberry pi 4")
+check("the spec takes the approved box's length, width and height",
+      _sb is not None and _sb[0]["dimensions_mm"] == {"length": 101, "width": 69,
+                                                      "height": 27}, _sb)
+check("  ...not over a size the user gave",
+      design_checks.spec_from_box(_first, _grown, "a pi 4 case 93 x 64 mm") is None)
+check("  ...nothing when they already agree",
+      design_checks.spec_from_box(dict(_first, dimensions_mm={
+          "length": 101, "width": 69, "height": 27}), _grown, "a pi 4 case") is None)
+check("  ...nor for a plan with no box",
+      design_checks.spec_from_box(_first, {"steps": ["1. [extrude_rectangle] x"]},
+                                  "a block") is None)
+_saved_lg = _plr._light_gate
+try:
+    _plr._light_gate = lambda ctx, log: {"pass": True, "issues": []}
+    _ctxg = _plr.PipelineContext(brief="make a case for a raspberry pi 4")
+    _ctxg.requirements, _ctxg.plan = dict(_first), _grown
+    _plr.stage_design_gate(_ctxg, lambda *a, **k: None, light=True)
+    check("the REAL gate stage writes it once the plan is approved",
+          _ctxg.requirements["dimensions_mm"]["length"] == 101,
+          _ctxg.requirements.get("dimensions_mm"))
+finally:
+    _plr._light_gate = _saved_lg
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5948,4 +5982,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1023))
+raise SystemExit(report(min_checks=1028))
