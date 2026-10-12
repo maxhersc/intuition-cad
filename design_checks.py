@@ -2801,6 +2801,28 @@ def spec_findings(requirements: dict | None,
             f"it. Size the {frame.group(1)} to span every tip circle with a "
             f"margin; the gears' face width is their THICKNESS, not the "
             f"{frame.group(1)}'s width.", blocking=True))
+    if (_HOLDER_BRIEF.search(brief or "") and _spec_cavities(spec)
+            and not isinstance(spec.get("article"), dict)):
+        findings.append(Finding(
+            "D9",
+            "the brief asks for a part that holds something and the spec "
+            "records no `article`, so nothing downstream can size a pocket "
+            "against it or check it can be taken out. Record what it holds "
+            "in `article`: its three real sizes (the LARGEST a real one comes "
+            "in — the upper end where the research gives a range) and how "
+            "many.", blocking=True))
+    height = _spec_height(spec)
+    floorless = [f for f in _spec_cavities(spec)
+                 if height and _number(f["depth_mm"]) >= height - 0.05]
+    if floorless:
+        deep = max(_number(f["depth_mm"]) for f in floorless)
+        findings.append(Finding(
+            "D9",
+            f"{len(floorless)} blind pocket(s) are {deep:g} mm deep in a part "
+            f"{height:g} mm tall, so they leave no floor: whatever stands in "
+            f"them falls through. Make the part taller than its deepest "
+            f"pocket by a floor (2 mm or more), or the pockets shallower.",
+            blocking=True))
     return findings
 
 
@@ -6096,6 +6118,110 @@ def raise_device_height(requirements: dict | None,
                      f"mm) was shorter than the device and is left for the "
                      f"planner to derive")
     fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
+#: A spec feature that is a blind cavity cut into the part.
+_SPEC_CAVITY = re.compile(r"pocket|hole|cavity|recess|bore|socket|well", re.I)
+#: A brief for a part that holds things a hand takes in and out.
+_HOLDER_BRIEF = re.compile(
+    r"\b(holders?|holds?|holding|racks?|organi[sz]ers?|caddy|caddies|docks?|"
+    r"cradles?)\b", re.I)
+#: Shortest article a shallower pocket still holds by more than half.
+SINK_LESS_MIN_ARTICLE_MM = 2.0 * RELEASE_MIN_PROUD_MM
+
+
+def _spec_cavities(spec: dict) -> list[dict]:
+    """The spec's blind cavity features that state a depth, drilled from +Z."""
+    feats = spec.get("features")
+    out = []
+    for f in feats if isinstance(feats, list) else []:
+        if not isinstance(f, dict) or _number(f.get("depth_mm")) is None:
+            continue
+        if not _SPEC_CAVITY.search(str(f.get("type") or "")):
+            continue
+        if re.search(r"through|yes|true", str(f.get("through") or ""), re.I):
+            continue
+        face = str(f.get("face") or "+Z")
+        if not re.search(r"\+?z|top", face, re.I):
+            continue
+        out.append(f)
+    return out
+
+
+def _spec_height(spec: dict) -> float | None:
+    dims = spec.get("dimensions_mm")
+    if not isinstance(dims, dict):
+        return None
+    for k, v in dims.items():
+        if re.search(r"height|^h$|^z$", str(k), re.I) and _number(v):
+            return _number(v)
+    return None
+
+
+def _holds_upright(f: dict, art: list[float]) -> bool:
+    """Whether cavity *f* is sized for the article standing on its end."""
+    short = sorted(art)[:2]
+    d = _number(f.get("diameter_mm"))
+    if d is not None:
+        return short[1] - 0.01 <= d < max(art)
+    sides = sorted(v for v in (_number(f.get("length_mm")),
+                               _number(f.get("width_mm"))) if v)
+    return (len(sides) == 2 and sides[0] >= short[0] - 0.01
+            and sides[1] >= short[1] - 0.01 and sides[1] < max(art))
+
+
+def sink_less(requirements: dict | None,
+              brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec with its article-holding pockets shallow enough to grip.
+
+    20261012_093056 (six AA cells, upright) specified a 48 mm block with
+    every pocket 48 mm deep, "to leave 2 mm of battery protruding for grip",
+    against the prompt's own rule of 6 mm. The gate held the plan to the
+    rule and the build cut 44 mm; the inspector then held the BUILD to the
+    spec's 48, the critic proposed it, and the builder cut through the
+    floor twice and stopped twice to ask. The spec is what every stage
+    after the gate still reads, so it is corrected where it is written.
+    Only for a pocket sized for the article stood on end, with the article
+    long enough to be held by most of its length; a short or flat article
+    needs a finger notch instead, which is the gate's to ask for. Never
+    over a size the user gave, an installed article, a closed mouth, or a
+    finger feature the spec already lists.
+    """
+    spec = requirements or {}
+    if _BRIEF_MEASUREMENT.search(brief or ""):
+        return None
+    art = spec.get("article")
+    if not isinstance(art, dict):
+        return None
+    dims = _three_dims(art.get("size_mm"))
+    if dims is None or max(dims) < SINK_LESS_MIN_ARTICLE_MM:
+        return None
+    feats_text = json.dumps(spec.get("features"), default=str)
+    if (_INSTALLED_ARTICLE.search(str(art.get("what") or ""))
+            or spec_closures(spec) or _RELEASE_WORDS.search(feats_text)):
+        return None
+    length = max(dims)
+    grip = round(length - RELEASE_MIN_PROUD_MM, 1)
+    cavities = _spec_cavities(spec)
+
+    def sunk(f) -> bool:
+        return (isinstance(f, dict) and f in cavities and _holds_upright(f, dims)
+                and _number(f["depth_mm"]) > grip + 0.05)
+
+    was = sorted({_number(f["depth_mm"]) for f in spec["features"] if sunk(f)})
+    if not was:
+        return None
+    fixed = dict(spec)
+    fixed["features"] = [dict(f, depth_mm=grip) if sunk(f) else f
+                         for f in spec["features"]]
+    note = (f"the {art.get('what') or 'article'} pockets made {grip:g} mm deep "
+            f"(were {', '.join(f'{w:g}' for w in was)}) by the harness: a "
+            f"{length:g} mm article must stand {RELEASE_MIN_PROUD_MM:g} mm "
+            f"proud of its pocket to be pulled out by hand. This depth is "
+            f"the spec's; build and inspect to it")
+    fixed["assumptions"] = [a for a in (spec.get("assumptions") or [])
+                            if not re.search(r"depth", str(a), re.I)] + [note]
     return fixed, note
 
 
