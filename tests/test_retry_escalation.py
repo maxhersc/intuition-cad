@@ -1242,4 +1242,36 @@ _c_rw, _o_rw, _ = _ab_drive([_CUT, _RW, _RW, _CUT, _CUT, _FIN])
 check("after a REWIND took it out, the same action's failures are REAL failures",
       _o_rw.failures >= 1 and _c_rw.recipe == [], (_o_rw.failures, _c_rw.recipe))
 
-raise SystemExit(report(min_checks=60))
+
+section("a finishing step refused twice is set aside at once, even when last")
+# 20261012_032709 built a Pi 5 case in 0.2 min and spent eight more on the
+# plan's own fillets — R1, R2, R0.8 on a shelled 1.8 mm box, each refused with
+# "resending this cannot succeed" — before the stall guard set one aside.
+
+
+def _fillet(radius, n):
+    return {"thought": f"round the edges at R{radius}", "tool": "run_action",
+            "action": "fillet_edges", "plan_step": 2,
+            "args": {"body_name": "Bad", "radius_mm": radius, "where": "all"}}
+
+
+def _fin_turns(n):
+    if n == 1:
+        return _rect("Base", 1)
+    if n in (2, 3, 4):
+        return _fillet({2: 1.0, 3: 0.8, 4: 0.5}[n], n)
+    return {"thought": "finished", "tool": "done", "summary": "the block, unrounded"}
+
+
+_PLAN_FIN = ["1. [extrude_rectangle] 'Base'", "2. [fillet_edges] 'Bad' all edges R1"]
+_fctx, _fout = _drive_skip(_PLAN_FIN, _fin_turns)
+check("a fillet refused twice is set aside, though it is the plan's last step",
+      [n for n, _ in _fout.skipped] == [2] and _fout.ended == "done",
+      (_fout.skipped, _fout.ended, _fout.stall_reason))
+check("  ...after two attempts, not the four or five a stall takes: the "
+      "builder's very next prompt says so",
+      len(SKIP_PROMPTS) >= 4 and "Do NOT attempt step 2 again" in SKIP_PROMPTS[3]
+      and "Do NOT attempt step 2 again" not in SKIP_PROMPTS[2],
+      [("Do NOT attempt step 2 again" in p) for p in SKIP_PROMPTS])
+
+raise SystemExit(report(min_checks=62))
