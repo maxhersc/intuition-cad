@@ -755,6 +755,15 @@ def pause_is_researchable(question: str, subject: str | None = None) -> bool:
     if (len(named) >= 4 and named in text and " or " not in text
             and not _ABOUT_THE_PART.search(text)):
         return True
+    # A board the knowledge holds is never researched (`targets`), so there
+    # is no subject for the rule above to match — and 20261011_22xx paused,
+    # asking the user where the Pi 5's USB and Ethernet sit along their edge,
+    # which the board table answers. Its facts are researchable by the same
+    # guards: no choice, nothing about the part being designed.
+    known = getattr(design_knowledge, "board_answer", None)
+    if (known is not None and " or " not in text
+            and not _ABOUT_THE_PART.search(text) and known(question)):
+        return True
     return any(marker in text for marker in _WORLD_FACT_MARKERS)
 
 
