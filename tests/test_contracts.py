@@ -1919,4 +1919,14 @@ for _mod, _fn in _SENDERS.items():
           "here instead of run")
 
 
-raise SystemExit(report(min_checks=460))
+# A box's silhouette from the front IS a filled rectangle. 20261012_032709's
+# inspector read a Pi 5 case's correct OUTLINE as "completely black ... the
+# silhouette could not be read", and raised it twice as a D1 and a D2. The
+# cell is dropped when extraction fails (`llm._SILHOUETTE_COVERAGE`), so a
+# black rectangle that is shown is always a real outline.
+import agents.analysisAgent as _aa  # noqa: E402
+check("the inspector is told a box's outline is a filled rectangle, not a missing one",
+      "IS a filled black rectangle" in _aa.INSTRUCTIONS
+      and "only when there is no OUTLINE cell at all" in _aa.INSTRUCTIONS)
+
+raise SystemExit(report(min_checks=461))

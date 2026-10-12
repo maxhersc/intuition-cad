@@ -51,9 +51,14 @@ WHAT YOU RECEIVE
   detail at all by construction, so never read a missing fillet, a missing
   flute or a missing label off it; those belong to the shaded views. Nor
   anything that faces UP: a gear lying on its plate shows its teeth only in
-  the TOP view, and from the front it is a plain rectangle. When it is
-  absent the silhouette could not be read from the render, which is not a fault
-  in the part — say you judged the profile from the shaded views instead.
+  the TOP view, and from the front it is a plain rectangle. So is anything with
+  straight upright sides — a box, a case, an enclosure, a tray, a block: its
+  outline from the front IS a filled black rectangle, port openings and all
+  (through them you see the inside, which is still the part). A black
+  rectangle there is that part's silhouette, correct, never a missing one.
+  The outline is absent only when there is no OUTLINE cell at all: then the
+  silhouette could not be read from the render, which is not a fault in the
+  part — say you judged the profile from the shaded views instead.
   A cell labelled WANTED is the user's own reference photo of what they asked
   for — it is NOT a render of your part. When it is present, the first question
   is whether the built part reads as that object: compare silhouette,
