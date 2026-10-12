@@ -139,6 +139,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _corner_over_wall(fixed)
     if note:
         notes.append(note)
+    note = _bodies_named_as_slots(fixed)
+    if note:
+        notes.append(note)
     note = _closure_from_screw(fixed)
     if note:
         notes.append(note)
@@ -747,6 +750,40 @@ def _box_at_its_corner(plan: dict) -> str:
 
 
 # ─── Room for the device ─────────────────────────────────────────────────────
+
+def _bodies_named_as_slots(plan: dict) -> str:
+    """Name the box's bodies what the plan calls them, when it calls them by
+    their SLOT names.
+
+    20261012's AA-cell holder wrote "[enclosure] ... -> base_body, lid_body"
+    and then "Cut 'LidInner' from 'lid_body'": the box was built as 'Base'
+    and 'Lid' (the slots' defaults), and every step naming 'lid_body' or
+    'base_body' was refused — "combine needs two EXISTING bodies". A quoted
+    slot name in a later step of an `[enclosure]` plan can only mean the
+    box's own body, so the box step is given those names.
+    """
+    steps = plan["steps"]
+    box = next((i for i, st in enumerate(steps)
+                if fusion_actions.step_action(st) == "enclosure"), None)
+    if box is None:
+        return ""
+    later = " ".join(steps[box + 1:])
+    named = []
+    for slot in ("base_body", "lid_body"):
+        if re.search(rf"\b{slot}\s*[=:]", steps[box], re.I):
+            continue                          # the step names it already
+        if re.search(rf"['\"`]{slot}['\"`]", later):
+            named.append(slot)
+    if not named:
+        return ""
+    end = steps[box].rstrip()
+    tail = "." if end.endswith(".") else ""
+    steps[box] = ((end[:-1] if tail else end)
+                  + "".join(f", {slot}='{slot}'" for slot in named) + tail)
+    return (f"set {', '.join(f'{n}={n!r}' for n in named)} on step {box + 1}: "
+            f"later steps call the box's bodies by those names, and the box "
+            f"would otherwise build them as 'Base' and 'Lid'")
+
 
 def _closure_from_screw(plan: dict) -> str:
     """Close with screws a box step that names its screw and no closure.
