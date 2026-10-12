@@ -5531,6 +5531,14 @@ _negposts["parameters"] = [{"name": "p1x", "value_mm": -37.5},
                            {"name": "p2y", "value_mm": 23}]
 check("posts placed by negative parameters are all read, and judged",
       len(_bh(_negposts, None, _PI)) == 1, _bh(_negposts, None, _PI))
+_negp = _ports([("ax", "ay"), ("bx", "ay"), ("ax", "by"), ("bx", "by")],
+               [("USB-A", "-Y")])
+_negp["parameters"] = [{"name": "ax", "value_mm": -39}, {"name": "bx", "value_mm": 19},
+                       {"name": "ay", "value_mm": -24.5}, {"name": "by", "value_mm": 24.5}]
+_npf = _pe(_negp, None, _PI)
+check("posts placed by negative parameters still fix how the board lies",
+      len(_npf) == 1 and "faces +X" in _npf[0].text
+      and "faces +X or" not in _npf[0].text, _npf)
 
 
-raise SystemExit(report(min_checks=947))
+raise SystemExit(report(min_checks=951))

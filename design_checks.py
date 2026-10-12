@@ -6187,7 +6187,7 @@ def _port_edge_findings(plan: dict | None, requirements,
         return []
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = dict(_parameters(plan or {}))
+    params = _plan_params(plan or {})
     posts = _post_points(steps, params)
     box = next((st for st in steps if "[enclosure]" in st), "")
     sides = [_plan_value(m.group(1), params) if (m := re.search(
@@ -6300,7 +6300,7 @@ def _port_height_findings(plan: dict | None) -> list[Finding]:
     box = next((st for st in steps if "[enclosure]" in st), None)
     if box is None:
         return []
-    params = dict(_parameters(plan or {}))
+    params = _plan_params(plan or {})
     hit = re.search(_BOX_SIDE.format(name="wall"), box, re.I)
     floor = (_plan_value(hit.group(1), params) if hit else None) or 2.0
     top = _post_top(steps, params, floor)
