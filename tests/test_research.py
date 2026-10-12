@@ -810,6 +810,25 @@ check("  ...and none of them come back verified",
 check("verify with no sources at all still returns", research.verify(
     [{"field": "h", "value_mm": 1, "source": "u", "quote": "q"}], []) != [])
 check("verify(None) is empty, not an error", research.verify(None, []) == [])
+# 20261012_114328: the lead's rewrite of a Pi 4 case listed "USB, Ethernet,
+# HDMI, audio/jack, power, GPIO"; "GPIO" was researched, as it had been on 20
+# logged Pi 5 cases. The board table answers its own parts.
+_PI4 = ("Design a protective enclosure for a Raspberry Pi 4 single-board "
+        "computer that provides openings for all ports (USB, Ethernet, HDMI, "
+        "audio/jack, power, GPIO, etc.) and includes a removable lid that is "
+        "secured with screws.\n\nThe user's own words:\nmake a case for a "
+        "raspberry pi 4 with every port reachable and a lid held on with screws")
+_t4 = research.targets(_PI4)
+check("a known board's own parts are not research subjects",
+      not (_t4 and _t4.subjects), _t4)
+_t5 = research.targets("Design a protective enclosure for a Raspberry Pi 5 that "
+                       "leaves the Ethernet GPIO and USB-C ports reachable.")
+check("  ...nor a run of them", not (_t5 and _t5.subjects), _t5)
+_tj = research.targets("Design a case for a Jetson Nano that leaves its GPIO "
+                       "header reachable.")
+check("  ...while a board the table does not hold is still researched",
+      bool(_tj) and bool(_tj.subjects or _tj.device), _tj)
+
 # 20261012_105938: "Length: 1.5 to 3 inches" was on the page, and 38.1 mm
 # came back UNSUPPORTED because the unit is written once, after the 3.
 _USBPAGE = research.Source(url="https://example.com/usb", final_url="https://example.com/usb",
@@ -2715,4 +2734,4 @@ check("  ...a brief with no quoted words is read as before",
       research.targets("design a holder for a TV remote").article == "TV remote")
 
 
-raise SystemExit(report(min_checks=283))
+raise SystemExit(report(min_checks=286))

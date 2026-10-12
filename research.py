@@ -526,6 +526,13 @@ _DEVICE_NAMED = re.compile(r"\d|\b(?:raspberry|arduino|esp32|esp8266|jetson|"
                            r"pixel|galaxy|kindle|gopro)\b", re.I)
 
 
+#: A part OF a board — a connector, the header — never a product to look up.
+_BOARD_PART = re.compile(r"^(?:\W*(?:gpio|usb(?:[- ]?[abc0-9.]+)?|hdmi|"
+                         r"micro[- ]?hdmi|ethernet|rj-?45|poe|pcie|csi|dsi|sd|"
+                         r"microsd|audio|header|jack|power|fan|and)\b)+\W*$",
+                         re.I)
+
+
 def _device(brief: str, subjects: list[str], article: str) -> str:
     """The named device a case or mount in *brief* is built round, or ""."""
     if not _DEVICE_PART.search(brief or ""):
@@ -605,6 +612,13 @@ def targets(brief: str) -> Targets:
     # 403 or quoted bare numbers. A link the user gave is still read.
     subjects = [s for s in _subjects(without_urls)
                 if design_knowledge.board_named(s) is None]
+    # NOR ARE THE BOARD'S OWN PARTS. The lead's rewrite of "a case for a
+    # raspberry pi 4" listed "USB, Ethernet, HDMI, audio/jack, power, GPIO",
+    # "GPIO" read as a product, and the run searched "GPIO dimensions mm"
+    # and read an Arduino page (20261012_114328). On a board the table
+    # holds, its connectors and header are the table's to answer.
+    if design_knowledge.board_named(without_urls) is not None:
+        subjects = [s for s in subjects if not _BOARD_PART.search(s)]
     # THE USER'S OWN WORDS NAME THE ARTICLE FIRST. The lead rewrites the brief
     # and quotes the user's words under it; its rewrite of "an sd card holder
     # for 4 full-size sd cards" ended "to hold each card securely", the phrase
