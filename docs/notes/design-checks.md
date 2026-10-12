@@ -2175,6 +2175,15 @@ the wall. On a box stated square, a smaller fillet is a real step and stays.
 `enclosure_layout` refuses such a radius outright, saying why, so a planner or
 builder that writes one is told before the kernel fails on it.
 
+**A radius the planner writes itself is raised the same way.**
+20261011_214700 wrote "wall=wall_thickness (2) ... corner_r=2" on its own. The
+box could not be built, and every check that reads the box through
+`enclosure_layout` (the bosses, the rim, the device fit) went quiet on it. So
+the one plan that most needed the fit check, an 85 x 56 Pi in an 89 x 60 box
+with screw bosses in its corners, passed it. `_corner_over_wall` raises a
+stated radius over 0 and no more than the wall to one millimetre over the wall.
+That is the action's own default for its default wall.
+
 **A step that asks for the corners AND other edges loses only the corner
 clause.** 20261011_191256 wrote "Fillet the outer vertical edges of Base and
 Lid with radius fillet_R2, and the lid's top outer edges with radius
