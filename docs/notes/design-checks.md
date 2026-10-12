@@ -3527,3 +3527,18 @@ writes the base and lid body names into the box step whenever the step leaves
 them to the defaults, so the names the laid-out steps use are in the plan.
 `test_plan_repair` checks the laid-out box step names both.
 
+**And an OUTLINE misread (2026-10-12).** `analysisAgent` is told in so many
+words, since #272, that the OUTLINE cell is a front silhouette with no surface
+detail, and that a box's outline is a filled rectangle with its port
+openings included. It still failed parts on it. Of 253 logged inspector
+objections, 4 read surface detail off the outline: "a solid black rectangle
+with no openings", "edges appear sharp in the OUTLINE view", "the OUTLINE view
+is missing — a solid black rectangle", and "the absence of a visible
+silhouette". pi4c's destructive rebuild began with the first. `refuted_issues`
+now drops an objection that cites the outline or silhouette for an opening, a
+port, a hole, an edge break or fillet, "a black rectangle", or a missing
+outline, because the cell's definition answers it. An objection about the
+PROFILE (the widest point, a curve, symmetry) stands. Replayed, it drops
+exactly those 4. `test_design_checks` covers the three misreads and the
+profile objection kept.
+
