@@ -524,4 +524,39 @@ for _r in ("corner_r=0", "corner_r_mm=4", "corner_r=2.5"):
           plan_repair.repair(_ok)[0]["steps"][1] == _ok["steps"][1])
 
 
-raise SystemExit(report(min_checks=71))
+section("a screwed box the device cannot go into grows to the size that clears")
+# 20261012_003449: an 85 x 56 Pi 5 in a 93 x 61 box closed with screws. The
+# gate said "Make the box at least 101 long" and the planner kept 93 through
+# two replans: the spec had sized the box as the board plus its walls.
+def _pibox(length="outer_length", closure="screws", params=None):
+    return {"design_intent": {"function": {"mode": "encloses",
+                                           "article_mm": [85, 56, 17.6]}},
+            "parameters": params if params is not None else [
+                {"name": "outer_length", "value_mm": 93},
+                {"name": "outer_width", "value_mm": 61}],
+            "steps": ["1. [user_parameters] Create the parameters.",
+                      f"2. [enclosure] Build base and lid: length_mm={length}, "
+                      f"width_mm=outer_width, height_mm=28, wall=2, lid=2, "
+                      f"closure {closure}."]}
+
+
+_g, _gn = plan_repair.repair(_pibox())
+check("the box's length parameter is set to the length that clears the bosses",
+      {p["name"]: p["value_mm"] for p in _g["parameters"]}["outer_length"] == 101
+      and any("set outer_length to 101 (was 93)" in n for n in _gn), _gn)
+check("  ...after which the gate finds nothing to say about the fit",
+      not design_checks._device_fit_findings(_g))
+_lit = plan_repair.repair(_pibox(length="93"))[0]
+check("  ...a length written as a number is rewritten",
+      "length_mm=101," in _lit["steps"][1], _lit["steps"][1])
+for _why, _plan in (
+        ("a box already big enough", _pibox(params=[
+            {"name": "outer_length", "value_mm": 105},
+            {"name": "outer_width", "value_mm": 61}])),
+        ("a box closed without screws", _pibox(closure="plain")),
+        ("a length it cannot rewrite", _pibox(length="(outer_width + 32)"))):
+    check(f"left alone: {_why}",
+          not any("screw bosses" in n for n in plan_repair.repair(_plan)[1]))
+
+
+raise SystemExit(report(min_checks=77))

@@ -2894,6 +2894,18 @@ with screw bosses in its corners, passed it. `_corner_over_wall` raises a
 stated radius over 0 and no more than the wall to one millimetre over the wall.
 That is the action's own default for its default wall.
 
+**A screwed box the device cannot go into grows to the size that clears it.**
+`_device_fit_findings` blocks a box whose corner bosses the device runs into,
+and gives the size that clears them. 20261012_003449's planner kept its 93 x 61
+box through two replans with that finding in front of it: the spec had sized
+the box as the board plus its walls, and the planner held to the spec. The
+size is arithmetic, now shared as `design_checks.device_boss_clash`.
+`_box_round_device` grows the box along whichever side needs less, either
+through the parameter the box step names or the number it writes, and keeps
+the change only when the clash is then gone. Swept over 257 logged plans, it
+fires on 35 across 18 runs: every screwed Pi case on record, each grown to
+100 or 101 mm long.
+
 **A step that asks for the corners AND other edges loses only the corner
 clause.** 20261011_191256 wrote "Fillet the outer vertical edges of Base and
 Lid with radius fillet_R2, and the lid's top outer edges with radius

@@ -6644,6 +6644,47 @@ DEVICE_BOSS_CLEARANCE_MM = 0.5
 RIM_NOTCH_SHARE = 0.5
 
 
+def device_boss_clash(plan: dict | None) -> dict | None:
+    """A screwed `[enclosure]`'s corner bosses against the device it holds.
+
+    The device (`design_intent.function.article_mm`, its two largest sizes
+    laid along the box) is centred in the box and tested against each boss
+    circle widened by `DEVICE_BOSS_CLEARANCE_MM`. Returns the box's slots,
+    the device's footprint, the bosses it runs into, and the length and the
+    width that each, on its own, would clear them; None when there is no
+    screwed box or no sized device. `_device_fit_findings` reports it and
+    `plan_repair` mends it, from the same arithmetic.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    box_step = next((st for st in steps if "[enclosure]" in st), None)
+    box = _enclosure_box(box_step, params) if box_step is not None else None
+    if not box or box.get("closure") != "screws":
+        return None
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    article = _three_dims(fn.get("article_mm")) if isinstance(fn, dict) else None
+    if article is None:
+        return None
+    sl = box["slots"]
+    foot = sorted(article, reverse=True)[:2]
+    along_x = sl["length_mm"] >= sl["width_mm"]
+    half_a = (foot[0] if along_x else foot[1]) / 2.0
+    half_b = (foot[1] if along_x else foot[0]) / 2.0
+    r = box["boss_dia"] / 2.0 + DEVICE_BOSS_CLEARANCE_MM
+    hit = []
+    for bx, by in box["bosses"]:
+        dx = max(abs(bx - sl["center_x_mm"]) - half_a, 0.0)
+        dy = max(abs(by - sl["center_y_mm"]) - half_b, 0.0)
+        if math.hypot(dx, dy) < r:
+            hit.append((bx, by))
+    need_l = 2 * (half_a + r + box["inset"]) if along_x else 2 * (half_b + r + box["inset"])
+    need_w = 2 * (half_b + r + box["inset"]) if along_x else 2 * (half_a + r + box["inset"])
+    return {"slots": sl, "foot": foot, "hit": hit,
+            "need_length": need_l, "need_width": need_w}
+
+
 def _device_fit_findings(plan: dict) -> list[Finding]:
     """The device a screwed box holds, against the bosses it closes with; and
     openings that cut the rim away.
@@ -6675,22 +6716,11 @@ def _device_fit_findings(plan: dict) -> list[Finding]:
     findings: list[Finding] = []
     intent = (plan or {}).get("design_intent")
     fn = intent.get("function") if isinstance(intent, dict) else None
-    article = _three_dims(fn.get("article_mm")) if isinstance(fn, dict) else None
-    if box.get("closure") == "screws" and article is not None:
-        foot = sorted(article, reverse=True)[:2]
-        along_x = sl["length_mm"] >= sl["width_mm"]
-        half_a = (foot[0] if along_x else foot[1]) / 2.0
-        half_b = (foot[1] if along_x else foot[0]) / 2.0
-        r = box["boss_dia"] / 2.0 + DEVICE_BOSS_CLEARANCE_MM
-        hit = []
-        for bx, by in box["bosses"]:
-            dx = max(abs(bx - sl["center_x_mm"]) - half_a, 0.0)
-            dy = max(abs(by - sl["center_y_mm"]) - half_b, 0.0)
-            if math.hypot(dx, dy) < r:
-                hit.append((bx, by))
+    clash = device_boss_clash(plan)
+    if clash is not None:
+        foot, hit, need_l, need_w = (clash["foot"], clash["hit"],
+                                     clash["need_length"], clash["need_width"])
         if hit:
-            need_l = 2 * (half_a + r + box["inset"]) if along_x else 2 * (half_b + r + box["inset"])
-            need_w = 2 * (half_b + r + box["inset"]) if along_x else 2 * (half_a + r + box["inset"])
             findings.append(Finding(
                 "D3",
                 f"The {fn.get('holds') or 'device'} ({foot[0]:g} x {foot[1]:g}) does "
