@@ -5195,6 +5195,18 @@ check("  ...the spec's own depth assumption is replaced by the reason",
       and "6 mm" in _sl[1], _sl and _sl[0]["assumptions"])
 check("  ...and the spec handed in is not changed in place",
       _cells(48.0)["features"][0]["depth_mm"] == 48.0)
+# 20261012_102504: 51 mm pockets in a 54 mm block were made 44.5 deep and the
+# block kept its 54 — a 9.5 mm floor where the spec had chosen 3.
+_tall = dict(_cells(51.0), dimensions_mm={"length": 53, "width": 36,
+                                          "height": 54.0})
+_kept = design_checks.sink_less(_tall, _HOLD)
+check("  ...and the part shrinks with them, keeping the spec's own floor",
+      _kept is not None and _kept[0]["dimensions_mm"]["height"] == 47.5
+      and _kept[0]["dimensions_mm"]["length"] == 53 and "47.5 mm tall" in _kept[1],
+      _kept and (_kept[0]["dimensions_mm"], _kept[1]))
+check("  ...but a part whose pockets left no floor keeps its height to be asked about",
+      _sl is not None and _sl[0]["dimensions_mm"]["height"] == 48.0)
+
 for _why, _spec, _brief in (
         ("already shallow enough", _cells(44.0), _HOLD),
         ("a size the user gave", _cells(48.0), _HOLD + ", pockets 48 mm deep"),
@@ -5714,4 +5726,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=986))
+raise SystemExit(report(min_checks=988))
