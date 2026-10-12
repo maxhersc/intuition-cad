@@ -3074,3 +3074,18 @@ outer face actually opens: the nearest one, under the notch. When the article
 stands less than `RELEASE_MIN_PROUD_MM` proud, any pocket no notch reaches is
 BLOCKING, and the finding names the outer walls that pocket does border. Swept
 over 272 logged plans, it fires on one: that plan.
+
+**The method lays a flat article flat, and notches each cavity through its own
+wall.** `MECHANISM_METHODS` line 4 said to stand an article's longest side along
+the opening with 40% inside. That is right for a pen or a cell, and it sent
+20261012_0xxx's planner to stand four cards on edge in one slot behind a 0.5 mm
+lip. Line 6 asked for a finger notch, but nothing said which wall. Two rules are
+added, without naming an object (the method is written by need):
+
+* a FLAT article lies flat in a pocket of its own, its footprint plus the fit
+  and its thickness plus 0.4 deep;
+* with several, every cavity needs its own way out: lay them in one row and
+  notch each through its own side wall, never through the row's ends.
+
+`_notch_reach_findings` blocks the second when it is broken, and this teaches
+it before it is.
