@@ -124,6 +124,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
                          f"declares parameters and builds nothing, and every "
                          f"other step in the plan is marked")
 
+    note = _box_size_from_parameters(fixed)
+    if note:
+        notes.append(note)
     note = _lid_is_on_top(fixed)
     if note:
         notes.append(note)
@@ -805,6 +808,50 @@ def _closure_from_screw(plan: dict) -> str:
     steps[box] = (end[:-1] if tail else end) + ", closure=screws" + tail
     return (f"set closure=screws on step {box + 1}: it names the screw the lid "
             f"is held by, and states no closure")
+
+
+#: A parameter that is plainly the box's outer size along one axis.
+_OUTER_SIZE = r"^(?:external|outer|overall|case|box|enclosure|total)_{axis}(?:_mm)?$"
+
+
+def _box_size_from_parameters(plan: dict) -> str:
+    """Name in an `[enclosure]` step the size parameters it never names.
+
+    20261012_150254, a Pi 4 case: the first plan followed the spec — one
+    `[enclosure]` step, no posts or ports of its own — and declared
+    external_length, external_width and external_height, but its box step
+    said only "hollowed open at the top with wall_thickness ... closure
+    screws". With no size in it the box read as nothing, so the board was
+    never laid out and no box check ran. Only when the step names no size
+    slot at all and exactly one parameter per axis is plainly the box's outer
+    size; kept only if the box then reads.
+    """
+    steps = plan["steps"]
+    box = next((i for i, st in enumerate(steps)
+                if fusion_actions.step_action(st) == "enclosure"), None)
+    if box is None:
+        return ""
+    params = design_checks._plan_params(plan)
+    if design_checks._enclosure_box(steps[box], params) is not None:
+        return ""
+    if re.search(r"\b(?:length|width|height)(?:_mm)?\s*[=:]", steps[box], re.I):
+        return ""
+    names = {}
+    for key in ("length", "width", "height"):
+        hits = [n for n in params if re.match(_OUTER_SIZE.format(axis=key), n, re.I)]
+        if len(hits) != 1:
+            return ""
+        names[key] = hits[0]
+    marker = steps[box].find("[enclosure]") + len("[enclosure]")
+    trial = (steps[box][:marker]
+             + f" length_mm={names['length']}, width_mm={names['width']}, "
+               f"height_mm={names['height']};" + steps[box][marker:])
+    if design_checks._enclosure_box(trial, params) is None:
+        return ""
+    steps[box] = trial
+    return (f"named the box's size in step {box + 1}: length_mm={names['length']}, "
+            f"width_mm={names['width']}, height_mm={names['height']} — the plan "
+            f"declared them and the [enclosure] step never said which they were")
 
 
 def _set_box_slot(plan: dict, key: str, value: float) -> str | None:

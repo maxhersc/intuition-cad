@@ -632,6 +632,36 @@ check("a box sized by parameters named as its slots is read, grown and laid out"
                                            "height": 28.0}
       and len(_slotted.get("harness_actions") or []) == 16,
       (design_checks.box_size(_slotted), len(_slotted.get("harness_actions") or []), _sn))
+# 20261012_144610: the box step named no size; the plan declared
+# external_length/_width/_height and never said they were the box's.
+_unsized, _un = plan_repair.repair({
+    "design_intent": {"archetype": "A Raspberry Pi 4 case",
+                      "function": {"mode": "encloses", "holds": "Raspberry Pi 4",
+                                   "access": "+Z", "article_mm": [85, 56, 17.6]}},
+    "parameters": [{"name": "external_length", "value_mm": 89},
+                   {"name": "external_width", "value_mm": 60},
+                   {"name": "external_height", "value_mm": 30},
+                   {"name": "wall_thickness", "value_mm": 2},
+                   {"name": "lid_thickness", "value_mm": 2}],
+    "steps": ["1. [user_parameters] external_length, external_width, "
+              "external_height, wall_thickness, lid_thickness.",
+              "2. [enclosure] Build base_body and lid_body: base_body hollowed "
+              "open at the top with wall_thickness, lid_body thickness "
+              "lid_thickness, closure screws M3, base centered at origin."]})
+check("a box step that names no size takes the plan's own outer-size parameters",
+      "length_mm=external_length" in _unsized["steps"][1]
+      and design_checks.box_size(_unsized) is not None
+      and len(_unsized.get("harness_actions") or []) == 16,
+      (_unsized["steps"][1][:160], len(_unsized.get("harness_actions") or []), _un))
+_two = plan_repair.repair({
+    "design_intent": {"archetype": "a box", "function": {"holds": "parts"}},
+    "parameters": [{"name": "external_length", "value_mm": 89},
+                   {"name": "outer_length", "value_mm": 80},
+                   {"name": "external_width", "value_mm": 60},
+                   {"name": "external_height", "value_mm": 30}],
+    "steps": ["1. [enclosure] Build base and lid, closure screws."]})[0]
+check("  ...but not when two parameters could be the length",
+      "length_mm=" not in _two["steps"][0], _two["steps"][0])
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -719,4 +749,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=97))
+raise SystemExit(report(min_checks=99))
