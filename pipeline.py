@@ -3089,6 +3089,13 @@ def stage_requested_research(ctx: PipelineContext, question: str,
     asked = (question or "").strip()
     if not asked:
         return "REFUSED — the request named no question."
+    # A board the tables hold is answered from them, before any budget is
+    # spent: 20261011_211124's planner asked for the Pi 5's thickness, which
+    # the gate had just quoted to it, and got nothing verified back.
+    known = agents.design_knowledge.board_answer(asked)
+    if known:
+        return (f"ANSWERED FROM THE BOARD TABLE, no search needed — {known} "
+                f"These are the published figures; use them as given.")
     if ctx.research_spent >= MAX_RESEARCH_REQUESTS:
         # Refused rather than quietly answered, and the refusal says what to do
         # instead. A cap that still answers describes nothing; a refusal with

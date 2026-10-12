@@ -300,7 +300,8 @@ BOARDS: dict[str, Board] = {b.name: b for b in (
           r"raspberry\s*pi\s*(?:[2-5]|model\s*b)\b|\bpi\s*[2-5]\b",
           (85.0, 56.0), ((3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)),
           "M2.5",
-          "USB-A and RJ45 Ethernet on the X = 85 short edge; USB-C power and "
+          "two USB-A stacked pairs and the RJ45 Ethernet on the X = 85 short "
+          "edge; USB-C power and "
           "two micro-HDMI (Pi 4, 5) on the Y = 0 long edge; the 40-pin GPIO "
           "header along the Y = 56 long edge, pins up"),
     Board("Raspberry Pi Zero",
@@ -327,6 +328,38 @@ def board_named(*texts: str | None) -> Board | None:
         if re.search(BOARDS[key].pattern, text, re.I):
             return BOARDS[key]
     return None
+
+
+#: What the board table can answer: a question about any of these on a board
+#: it holds is answered from it, and anything else still goes to research.
+_BOARD_FACT = re.compile(r"dimension|size|footprint|length|width|thick|height|"
+                         r"tall|hole|mount|standoff|screw|connector|port|edge|"
+                         r"layout|position|location|where|header|gpio|usb|hdmi|"
+                         r"ethernet|rj45", re.I)
+
+
+def board_answer(question: str) -> str:
+    """What the tables say about the board *question* asks about, or "".
+
+    A planner on 20261011_211124 was told by the gate that the Pi's Ethernet
+    stands "13.5 above its 1.6 board", and asked research for the board's
+    thickness anyway: a search, two unreadable PDFs and nothing verified.
+    Every figure below is one the run already had.
+    """
+    board = board_named(question)
+    if board is None or not _BOARD_FACT.search(question or ""):
+        return ""
+    holes = ", ".join(f"({x:g}, {y:g})" for x, y in board.holes_mm)
+    on = [c for c in CONNECTORS.values()
+          if re.search(rf"(?<![\w-]){re.escape(c.name)}s?(?![\w-])", board.edges, re.I)
+          or (c.entry == "top" and re.search(r"\bheaders?\b", board.edges, re.I))]
+    on = [c for c in on if not any(c.name != o.name and c.name in o.name for o in on)]
+    heights = ", ".join(f"{c.name} {c.above_board_mm:g}" for c in on)
+    return (f"{board.name}: board {board.size_mm[0]:g} x {board.size_mm[1]:g} "
+            f"x {BOARD_THICKNESS_MM:g} mm thick; {board.screw} mounting holes "
+            f"at {holes}, from the corner where its X and Y edges meet, X "
+            f"along its length. {board.edges[0].upper()}{board.edges[1:]}. "
+            f"Above the board, in mm: {heights}.")
 
 
 def _board_table() -> str:
