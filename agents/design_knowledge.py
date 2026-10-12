@@ -76,9 +76,12 @@ PROPORTION AND STANCE
   object the table does not list, and pick the class that matches the form
   rather than lumping all vessels together, because they genuinely differ:
       mug-like (handled, squat)   H/Ø 0.9–1.4
-      tall cup / tumbler / holder H/Ø 1.0–2.0
+      tall cup / tumbler / pen pot H/Ø 1.0–2.0
       bowl                        H/Ø 0.3–0.6
       bottle / vase (necked)      H/Ø 2.0–4.5
+  These are VESSELS. A holder sized by the articles it holds (cards, cells,
+  tools, a device) is not one: its proportions are its pockets plus their
+  walls, and no class band applies to it.
   A part inside its family's range is CORRECT even if it sits outside the class
   range; do not report it as off-proportion for that alone.
   THE CONVERSE IS NOT TRUE, AND THAT IS THE HALF THAT COSTS A ROUND. A part

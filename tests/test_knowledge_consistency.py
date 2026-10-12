@@ -37,7 +37,7 @@ def rule_range(label):
 
 
 MUGLIKE = rule_range(r"mug-like \(handled, squat\)")
-TALL = rule_range(r"tall cup / tumbler / holder")
+TALL = rule_range(r"tall cup / tumbler / pen pot")
 BOWL = rule_range("bowl")
 NECKED = rule_range(r"bottle / vase \(necked\)")
 
@@ -1039,6 +1039,12 @@ _margin = _dc.RATIO_MARGIN
 _outside = [n for n, cls in _CLASSES.items()
             if cls and (cls[0] < _banded[n][0] * (1 - _margin)
                         or cls[1] > _banded[n][1] * (1 + _margin))]
+# 20261012_053609: "tall cup / tumbler / holder" made an SD-card holder a
+# vessel, and the gate rejected it for a 2.18 H/Ø against the band's 2.0.
+check("a holder of articles is not named as a vessel class",
+      not re.search(r"tumbler / holder", design_knowledge.DESIGN_KNOWLEDGE)
+      and "is not one: its proportions are its pockets"
+      in design_knowledge.DESIGN_KNOWLEDGE)
 check("the class bands really do reach outside 4 of the 6 family bands",
       len(_outside) == 4 and len(_CLASSES) == 6, str(_outside))
 check("  ...and PROPORTION says so where the class bands are printed",
@@ -1134,4 +1140,4 @@ check("  ...while a plan with no hinge at all is still told it dropped it",
           {"steps": ["1. [extrude_rectangle] the box 80 x 60 -> 'Box'",
                      "2. [shell_body] shell 'Box' 2 mm"]}, _HINGE_SPEC)))
 
-raise SystemExit(report(min_checks=343))
+raise SystemExit(report(min_checks=344))
