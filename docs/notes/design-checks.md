@@ -59,6 +59,7 @@ what it was load-bearing for.
 - A device the screw bosses leave no room for, and openings through the rim
 
 - A port opening read as a hand opening
+- A lid nobody asked for, dropped from the spec — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3107,3 +3108,43 @@ pockets. `MECHANISM_METHODS` line 8 already settles it: the envelope is derived
 from the cavities and the walls. `designReviewAgent` now says so beside its
 pause rule. It rejects with the outer size that keeps every wall, and the user
 is not asked to do sums.
+
+## A lid nobody asked for, dropped from the spec — 2026-10-12
+
+20261012_073018 asked for "a holder for 6 AA batteries standing upright, in
+two rows of three". `requirementsAgent` added `{"type": "closure", "by":
+"snap fit"}` so that the holder would "prevent batteries from moving
+vertically". It also assumed a 2 mm lid and made the pockets 0.2 mm shallower
+than the cell. Every plan after that carried the lid, and the planner spent
+its replans on it rather than on the pockets. First came a revolve and a
+pattern with a lid plate, then six face pockets with a lid plate, then an
+`[enclosure]` with its lid. That is what "the planner drifts between very
+different designs" looked like in this run: the drift came from a requirement
+the user never stated. The prompt's line "HOW THE LID IS HELD is a feature
+too" is written for a case and was read as a reason to add one.
+
+`design_checks.drop_unasked_closure` runs in `stage_requirements` after
+`raise_device_height`. It removes every `closure` feature when nothing the
+user said gives a reason for a lid, and says so in the spec's assumptions:
+"Build no lid, no lid plate and no [enclosure]". What counts as said is the
+brief, the user's own answers to this stage (not the harness's estimates), and
+a change the user asked for. Any of these keeps the closure (`_ASKS_FOR_A_LID`):
+
+- a lid, cover or cap;
+- closing, sealing, screws, a snap, a latch, a hinge or a lock;
+- a thing that is closed by nature: a case, box, enclosure, housing,
+  container or tin;
+- dust or protection.
+
+A spec being changed that already had a closure keeps it, because it was kept
+before. A false keep costs what it always did; a false drop removes a lid the
+user wanted, so the word list errs wide. `test_design_checks` covers:
+
+- the AA brief, which drops the closure;
+- eight phrasings that keep it;
+- the real `stage_requirements`, both dropping the closure and keeping one
+  through a change.
+
+With the call removed, the stage check fails; with the keep-on-change guard
+removed, the change check fails.
+
