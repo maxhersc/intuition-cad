@@ -29,6 +29,7 @@ Sections in this file:
 - A box with a lid was a fifteen-step composition, and came out wrong a different way each time
 - A box with one slot took 52 timeline features — 20261008_181909
 - A face named by its axis was refused for its spelling
+- The box action tells the planner a board's case is always it — 2026-10-12
 
 
 ## The action catalog — the builder stops writing code
@@ -5284,3 +5285,18 @@ the third cut found no `AfterCut2`. Five scripts failed and the step was set
 aside. The no-op now still renames the target. `test_kernel` chains three cuts
 this way and ends with one body, `AfterCut3`, with six holes. Without the
 rename it fails.
+
+## The box action tells the planner a board's case is always it — 2026-10-12
+
+In all three Pi 4 case runs (20261012_114328, _120658 and the run after it),
+the planner's first plan built its own box: extrude, shell, a lid plate, and
+its own posts and port openings. The board layout (`plan_repair.
+_board_case_layout`) only runs on an `[enclosure]` step, and since #295 the
+gate sends such a plan back. That costs a gate round and a replan, a few
+minutes on this provider, every time. `enclosure`'s planner note now says it
+is the action for a board's case (a Raspberry Pi, an Arduino) ALWAYS, and
+that the plan adds no posts or ports of its own. It was paid for inside the
+gate's 32,000-character budget by cutting the corner-offset sentence to its
+first alternative, so the reviewer view is 31,985 characters. `test_actions`
+pins the line.
+

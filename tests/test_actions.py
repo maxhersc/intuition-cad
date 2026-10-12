@@ -9091,6 +9091,11 @@ check("  ...and every action with a note has it",
 # 32,000 on 2026-10-09 for `operation` on [extrude_rectangle] and
 # [extrude_polygon]: the gate has to know a block can cut or join in one step,
 # or it keeps prescribing a tool body and a [combine].
+# 20261012: three of three Pi 4 case plans built their own box, so the board
+# layout (which reads [enclosure]) never ran until the gate sent them back.
+check("the box action tells the planner a board's case is ALWAYS it",
+      "for a board's case" in fusion_actions.get("enclosure").planner_note
+      and "harness lays those out" in fusion_actions.get("enclosure").planner_note)
 check("  ...and it stays within the gate's budget", len(_RV) < 32_000,
       f"{len(_RV):,}")
 
@@ -10596,4 +10601,4 @@ check("the planner is told height includes the lid, and not to list the lid "
 # machinery (the builder is actions-only, so there is no script sheet to trim).
 
 
-raise SystemExit(report(min_checks=1540))
+raise SystemExit(report(min_checks=1541))
