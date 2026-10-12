@@ -820,8 +820,16 @@ def _set_box_slot(plan: dict, key: str, value: float) -> str | None:
         rf"\b{key}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.]+)", steps[box], re.I)
         if not m.group(1).startswith("_")), None)
     if hit is None:
-        return None
-    word = hit.group(1)
+        # "length_mm, width_mm, height_mm" naming parameters called exactly
+        # that (20261012_142145): the parameter is the slot's value.
+        word = next((n for n in (f"{key}_mm", key)
+                     if any(isinstance(p, dict) and str(p.get("name")) == n
+                            for p in plan.get("parameters") or [])
+                     and re.search(rf"(?<![\w]){n}(?![\w])", steps[box])), None)
+        if word is None:
+            return None
+    else:
+        word = hit.group(1)
     named = [p for p in plan.get("parameters") or []
              if isinstance(p, dict) and str(p.get("name")) == word]
     if named:

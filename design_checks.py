@@ -7003,6 +7003,18 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
             if hit:
                 break
         if not hit:
+            # A PARAMETER NAMED AS THE SLOT IS ITS VALUE. A Pi 4 replan wrote
+            # "length_mm, width_mm, height_mm, wall_mm, lid_thickness_mm" with
+            # parameters of exactly those names; read as prose, the box was
+            # nothing, and the board layout and every box check went quiet
+            # (20261012_142145).
+            if sl.kind in ("mm", "coord"):
+                named = next((n for n in (sl.name, key + "_thickness_mm",
+                                          key + "_thickness")
+                              if n in params and re.search(
+                                  rf"(?<![\w]){re.escape(n)}(?![\w])", step)), None)
+                if named is not None:
+                    slots[sl.name] = params[named]
             continue
         if sl.kind == "enum":
             # "closure=screws." ends its sentence; the full stop is not the value
@@ -7011,6 +7023,15 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
             val = _plan_value(hit.group(1), params)
             if val is not None:
                 slots[sl.name] = val
+    # "length×width×height", "base external dimensions 90×61×12 mm": the
+    # three sizes as one triple, in that order, where no slot names them.
+    if not all(k in slots for k in ("length_mm", "width_mm", "height_mm")):
+        trip = re.search(r"([\w.]+)\s*(?:mm)?\s*[×xX\*]\s*([\w.]+)\s*(?:mm)?\s*"
+                         r"[×xX\*]\s*([\w.]+)", step)
+        vals = [_plan_value(g, params) for g in trip.groups()] if trip else []
+        if len(vals) == 3 and all(v is not None and v > 0 for v in vals):
+            for k, v in zip(("length_mm", "width_mm", "height_mm"), vals):
+                slots.setdefault(k, v)
     if "closure" not in slots and re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?m\d", step, re.I):
         # "screw M3" with no closure named is a screwed box (20261011_142659).
         slots["closure"] = "screws"

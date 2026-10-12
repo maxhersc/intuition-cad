@@ -70,6 +70,7 @@ what it was load-bearing for.
 - An inspector objection the plan itself answers — 2026-10-12
 - A known board's case is told, in its spec, that it is [enclosure] — 2026-10-12
 - The spec's size follows the box the gate approved — 2026-10-12
+- A box step's sizes are read however the plan writes them — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3451,4 +3452,32 @@ takes the new size at once, before any review reads it. A size the planner
 chose on its own is left alone, because judging that against the spec is the
 reviewer's job. `test_design_checks` drives the real `stage_plan` both ways.
 With the comparison removed, the grown-box check fails.
+
+## A box step's sizes are read however the plan writes them — 2026-10-12
+
+The Pi 4 replan in 20261012_142145 wrote its box as "outer dimensions
+length_mm, width_mm, height_mm, wall_mm, lid_thickness_mm", with parameters of
+exactly those names. `_enclosure_box` skips a value that begins "_" (to stay
+off "lid_thickness_mm" when reading "lid"), so it read nothing. The box was
+unreadable, and everything that reads it went quiet:
+
+- the board layout, so the laid-out steps the replan had copied from the
+  previous plan stayed at the old box's walls (ports at x 50.5 on a wall at
+  46.5);
+- every boss, port and fit check;
+- `spec_from_box`.
+
+`plan_repair._set_box_slot` could not grow it either, for the same reason.
+Both now take a parameter that is named as the slot, or as `<slot>_thickness`,
+and named in the step, as the slot's value. `_enclosure_box` also reads the
+three sizes from a triple when no slot names them ("length×width×height", "base
+external dimensions 90×61×22 mm"). On the logged plan, the repair now grows the
+box to 101 x 69 x 28, lays the board out again (16 steps), and leaves 0
+blocking findings, where the live run had 3. Of 79 logged `[enclosure]` plans,
+61 are now read, against 56 before. The remainder are mostly boxes
+`enclosure_layout` itself refuses (a corner radius the wall leaves no room
+for, no closure), or parameters a plan never defined. Those are not parser
+gaps. `test_plan_repair` covers the slot-named plan end to end, and
+`test_design_checks` covers the three spellings. On the old parsers, the
+end-to-end check fails.
 

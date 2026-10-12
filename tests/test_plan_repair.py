@@ -610,6 +610,28 @@ check("  ...each laid-out step is also an exact action, for the harness to build
               for a in _lay["harness_actions"]), _lay.get("harness_actions", [])[:1])
 check("  ...the device is the board with its connectors on it",
       _lay["design_intent"]["function"]["article_mm"] == [85.0, 56.0, 17.6])
+# 20261012_142145: a replan named its parameters after the box's slots —
+# "length_mm, width_mm, height_mm, wall_mm, lid_thickness_mm" — the box read
+# as nothing, and neither the layout nor any box check ran on it.
+_slotted, _sn = plan_repair.repair({
+    "design_intent": {"archetype": "A Raspberry Pi 4 case",
+                      "function": {"mode": "encloses", "holds": "a Raspberry Pi 4",
+                                   "access": "+Z", "article_mm": [85, 56, 17.6]}},
+    "parameters": [{"name": "length_mm", "value_mm": 93},
+                   {"name": "width_mm", "value_mm": 64},
+                   {"name": "height_mm", "value_mm": 24},
+                   {"name": "wall_mm", "value_mm": 2},
+                   {"name": "lid_thickness_mm", "value_mm": 2}],
+    "steps": ["1. [user_parameters] length_mm, width_mm, height_mm, wall_mm, "
+              "lid_thickness_mm.",
+              "2. [enclosure] Build base_body and lid_body: outer dimensions "
+              "length_mm, width_mm, height_mm, wall_mm, lid_thickness_mm, "
+              "closure screws (M3)."]})
+check("a box sized by parameters named as its slots is read, grown and laid out",
+      design_checks.box_size(_slotted) == {"length": 101.0, "width": 69.0,
+                                           "height": 28.0}
+      and len(_slotted.get("harness_actions") or []) == 16,
+      (design_checks.box_size(_slotted), len(_slotted.get("harness_actions") or []), _sn))
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -697,4 +719,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=96))
+raise SystemExit(report(min_checks=97))
