@@ -3007,6 +3007,16 @@ with a scripted builder that builds only the box and calls `done`. The harness
 builds all 15 steps, and a probe finds the posts, every port open and the
 header slot clear. With the hook switched off, both checks fail.
 
+**Parameters written as text are read.** The run after that (20261012_0xxx)
+wrote its parameters as `['outer_length=89', 'outer_width=60', ...]`, strings
+rather than `{name, value_mm}`. Every check that reads the plan's numbers
+found none, and so did the board-case layout, which stood aside: the plan went
+to the gate with its posts and ports hand-placed again.
+`plan_repair._parameters_from_strings` reads a "name=value" string, or
+"name: value mm" with a trailing note, as the object it is. A list holding
+anything else is left for `_parameters_shape_findings`. With it, that plan is
+laid out and has no blocking finding.
+
 **A step that asks for the corners AND other edges loses only the corner
 clause.** 20261011_191256 wrote "Fillet the outer vertical edges of Base and
 Lid with radius fillet_R2, and the lid's top outer edges with radius

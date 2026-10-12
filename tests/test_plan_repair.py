@@ -661,4 +661,22 @@ check("  ...and one that does not name a lid is left alone",
       == "-Y (a slot for the card)")
 
 
-raise SystemExit(report(min_checks=92))
+section("parameters written as \"name=value\" text are read as objects")
+# 20261012_0xxx: parameters ['outer_length=89', 'outer_width=60', ...]. Every
+# check reading the plan's numbers, and the board-case layout, found none.
+_txtp, _txtn = plan_repair.repair({"parameters": ["outer_length=89", "wall: 2 mm",
+                                                  "lid_t = 2.5 - the lid's thickness"],
+                                   "steps": ["1. [user_parameters] Create them."]})
+check("each \"name=value\" is a {name, value_mm}, its note kept",
+      _txtp["parameters"] == [{"name": "outer_length", "value_mm": 89.0},
+                              {"name": "wall", "value_mm": 2.0},
+                              {"name": "lid_t", "value_mm": 2.5,
+                               "description": "the lid's thickness"}]
+      and any("read 3 parameters" in n for n in _txtn), _txtp["parameters"])
+check("  ...and a list with text that is not one value is left for the gate",
+      plan_repair.repair({"parameters": ["outer_length is about 90 or so"],
+                          "steps": ["1. x"]})[0]["parameters"]
+      == ["outer_length is about 90 or so"])
+
+
+raise SystemExit(report(min_checks=94))
