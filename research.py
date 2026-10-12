@@ -1955,6 +1955,14 @@ def _normalise(text: str) -> str:
     """
     text = (text or "").replace("\xa0", " ").replace("’", "'")
     text = text.replace("–", "-").replace("—", "-").replace("×", "x")
+    # A FETCHED PAGE IS MARKDOWN, AND A QUOTE IS WHAT THE PAGE SAYS. Wikipedia
+    # on the AA cell reads "the button [terminal](https://...)—and 13.7–14.5
+    # mm ... in diameter.[9]"; the researcher quoted "[terminal]—and", and the
+    # one fact a pocket is sized from was graded MISQUOTED (20261012_102504).
+    # A link keeps its words, a reference mark goes, on both sides alike: the
+    # words and the numbers still have to match.
+    text = re.sub(r"\[([^\]]*)\]\([^)\s]*\)", r"\1", text)
+    text = re.sub(r"\[\d+\]", "", text).replace("[", "").replace("]", "")
     return re.sub(r"[\s|]+", " ", text).strip().lower()
 
 
