@@ -1852,6 +1852,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _face_position_findings(plan or {})
     findings += _standoff_boss_findings(plan or {})
     findings += _device_fit_findings(plan or {})
+    findings += _unsized_box_findings(plan or {})
     findings += _board_case_box_findings(plan or {}, requirements, brief)
     findings += _board_hole_findings(plan or {}, requirements, brief)
     findings += _port_edge_findings(plan or {}, requirements, brief)
@@ -6618,6 +6619,36 @@ def _board_poses(board, posts: list[tuple[float, float]],
                  ) -> list[tuple[bool, int, int]]:
     """The turns `_board_fits` allows, without where the board stands."""
     return sorted({fit[:3] for fit in _board_fits(board, posts, box)})
+
+
+def _unsized_box_findings(plan: dict) -> list[Finding]:
+    """An `[enclosure]` step that never says how big the box is.
+
+    20261012_144610's approved Pi 4 plan built its box from "hollowed open at
+    the top with wall_thickness ... closure screws" and nothing else: no
+    length, no width, no height. Every check that reads the box went quiet,
+    the board was never laid out, and the gate approved a case with no port
+    opening at all; it was built 93 x 64 with none. Blocking: a box nothing
+    can measure is a box nothing has checked.
+    """
+    raw = plan.get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    if box_size(plan) is not None:
+        return []
+    out = []
+    for i, st in enumerate(steps):
+        if fusion_actions.step_action(st) != "enclosure":
+            continue
+        if re.search(r"length|width|height|[\w.]+\s*[×xX]\s*[\w.]+\s*[×xX]", st, re.I):
+            continue
+        out.append(Finding(
+            "D3",
+            f"Step {i + 1} builds the box with [enclosure] and never says how "
+            f"big it is. Write its length_mm, width_mm and height_mm in that "
+            f"step, as numbers or the parameter names that hold them: without "
+            f"them nothing can check the box, fit what it holds, or lay out "
+            f"its openings.", blocking=True))
+    return out
 
 
 #: A part that closes round what it holds, as opposed to a mount or a plate.

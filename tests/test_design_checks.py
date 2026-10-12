@@ -5582,6 +5582,24 @@ check("  ...or of numbers",
           "2. [enclosure] Build base and lid: base external dimensions 90×61×22 mm, "
           "wall 2 mm, lid 2 mm, closure=screws."]})
       == {"length": 90.0, "width": 61.0, "height": 22.0})
+section("a box step that never says how big the box is")
+# 20261012_144610: "[enclosure] ... hollowed open at the top with wall_thickness
+# ... closure screws" and no size; approved, and built with no port at all.
+_nosize = {"design_intent": {"archetype": "a box"}, "parameters": [],
+           "steps": ["1. [enclosure] Build base_body and lid_body: base_body "
+                     "hollowed open at the top with wall_thickness, lid_body "
+                     "thickness lid_thickness, closure screws M3."]}
+check("an [enclosure] step with no size in it is sent back",
+      any("never says how big it is" in f.text and f.blocking
+          for f in design_checks.check_plan(_nosize)))
+check("  ...not one that names its size",
+      design_checks._unsized_box_findings({"steps": [
+          "1. [enclosure] Build base and lid: length_mm=90, width_mm=60, "
+          "height_mm=25, closure=screws."]}) == [])
+check("  ...nor one that names it in words the reader cannot use",
+      design_checks._unsized_box_findings({"parameters": [], "steps": [
+          "1. [enclosure] Build base and lid: length outer_length, width "
+          "outer_width, height outer_height, closure screws."]}) == [])
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -6044,4 +6062,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1033))
+raise SystemExit(report(min_checks=1036))
