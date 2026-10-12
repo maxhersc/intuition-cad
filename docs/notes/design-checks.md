@@ -3050,3 +3050,11 @@ straight upright sides (a box, a case, an enclosure, a tray) IS a filled
 rectangle, port openings and all. A failed extraction never shows a cell at
 all (`llm._SILHOUETTE_COVERAGE` drops it). `analysisAgent` is now told both,
 and `test_contracts` pins the wording.
+
+**An article too thin to stand proud is told only to cut a notch.**
+`_release_findings` offered two ways out for a sunk article: a shallower
+cavity, so `RELEASE_MIN_PROUD_MM` stands proud, or a finger notch. For a 2.1 mm
+SD card the shallower cavity works out at -3.9 mm, and 20261012_035555's gate
+told a planner to build exactly that. When the article is no taller than
+`RELEASE_MIN_PROUD_MM`, the finding now offers only the notch.
+

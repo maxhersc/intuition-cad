@@ -471,6 +471,13 @@ check("an article sunk below the mouth with no way in for a finger is blocked",
       "BELOW the mouth" in _one(release(52)))
 check("  ...and the finding writes the depth that WOULD work",
       "no deeper than 44.5 mm" in _one(release(52)), _one(release(52)))
+# A 2.1 mm SD card in a 2.5 mm pocket (20261012): the depth that would let
+# 6 mm stand proud is negative, and the gate told a planner to build it.
+_card = _one(release(2.5, holds="a full-size SD card, 32 x 24 x 2.1 mm",
+                     article_mm=[32, 24, 2.1], cavity_mm=[32.4, 24.4, 2.5]))
+check("an article too thin to stand proud is told only to cut a notch",
+      "BELOW the mouth" in _card and "cannot stand 6 mm proud" in _card
+      and "finger notch" in _card and "no deeper than -" not in _card, _card)
 check("an article flush with the mouth is blocked too",
       "flush" in _one(release(50.5)))
 check("one standing proud by less than a fingertip is blocked",
@@ -740,4 +747,4 @@ check("a holder with no lid still takes a share, and is told the holder's way",
       and "40% of its length" in _dc.cavity_hint([85, 56, 17.6], "+Z"))
 
 
-raise SystemExit(report(min_checks=76))
+raise SystemExit(report(min_checks=77))
