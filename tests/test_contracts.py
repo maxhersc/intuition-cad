@@ -1929,4 +1929,12 @@ check("the inspector is told a box's outline is a filled rectangle, not a missin
       "IS a filled black rectangle" in _aa.INSTRUCTIONS
       and "only when there is no OUTLINE cell at all" in _aa.INSTRUCTIONS)
 
-raise SystemExit(report(min_checks=461))
+# 20261012's AA-cell holder: the reviewer paused to ask the USER whether to
+# grow a 49 x 34 block or thin its walls round six 15 mm pockets — sums the
+# method already settles (the envelope follows the cavities and the walls).
+import agents.designReviewAgent as _dra  # noqa: E402
+check("the reviewer grows an outer size too small for its cavities, never asks",
+      "the user is not asked to do sums" in _dra.INSTRUCTIONS
+      and "derived from the cavities and the walls" in _dra.INSTRUCTIONS)
+
+raise SystemExit(report(min_checks=462))

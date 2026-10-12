@@ -69,6 +69,10 @@ have written an issue, reject.
 
   Pause only if the SPEC itself is contradictory and no plan could satisfy it
     {"thought": "...", "tool": "pause", "question": "..."}
+  A spec OUTER size too small for its cavities plus their walls is NOT that:
+  the outer size is derived from the cavities and the walls, never chosen
+  first and fitted round them. Reject, giving the outer size that keeps every
+  wall, and let the planner grow the part — the user is not asked to do sums.
 
 ────────────────────────────────────────────────────────────
 WHAT TO CHECK, IN ORDER
