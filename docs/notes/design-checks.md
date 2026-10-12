@@ -2936,6 +2936,43 @@ the change only when the clash is then gone. Swept over 257 logged plans, it
 fires on 35 across 18 runs: every screwed Pi case on record, each grown to
 100 or 101 mm long.
 
+**A known board's case is laid out by the harness, from its drawing.** Each
+check above caught one coordinate mistake, and the planner made a new one on
+every replan. Across nine live Pi 5 cases there was always at least one: posts
+off the holes, ports in the wrong wall, beside their connectors or below them,
+openings through the rim or into the corner bosses, positions measured from a
+corner of a box built round its centre. 20261012_003449 and 20261012_005621
+replanned four times each and never cleared them all. Every number the layout
+needs is published: `Board` gives the holes and each port's place along its
+edge, `CONNECTORS` gives the sizes and heights, `enclosure_layout` gives the
+box. So `plan_repair._board_case_layout` writes that part of the plan itself,
+around the planner's own `[enclosure]`:
+
+* The box grows where it must: clear of the corner bosses at the board's
+  corners and at every opening, and tall enough that the tallest opening stays
+  a wall below the rim.
+* The board lies centred along the box's length, on `BOARD_POST_MM` posts
+  under its own holes, each with a pilot for its screw. A post starts a
+  millimetre down in the floor, because the kernel refuses a join that only
+  touches.
+* Each edge connector gets a `face_pocket` through its wall, at the drawing's
+  place and centred on its height, sized from `CONNECTORS` plus
+  `_PORT_CLEARANCE_MM`. A header gets its slot through the lid.
+* The planner's own posts, mounting holes, port openings and lid screw holes
+  are replaced. Anything else it planned stays, and a side opening it kept on a
+  wall the box's growth moved goes with the wall (`_follow_walls`, also used by
+  `_box_round_device`).
+
+`_enclosure_hand_screws_findings` no longer counts a board's posts and pilots as
+screwing the lid on by hand. Replayed over the 46 logged plans the layout
+applies to, the plans that passed every layout check went from 8 to 26; what
+blocks the rest is the planner's own choices, such as no edge break or a lid
+not closed with screws. `test_kernel` builds a laid-out Pi 5 case on the real
+kernel, every step of it, and probes the result: posts under the holes with
+pilots, each plug footprint open through its wall, the header clear through
+the lid, and the board fitting. Built from 20261012_005621's plan, the case
+passed all 83 checks of a probe against the drawing.
+
 **A step that asks for the corners AND other edges loses only the corner
 clause.** 20261011_191256 wrote "Fillet the outer vertical edges of Base and
 Lid with radius fillet_R2, and the lid's top outer edges with radius
