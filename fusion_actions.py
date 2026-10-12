@@ -4726,7 +4726,8 @@ print(f"deleted {{len(names)}}: {{names}}; root bodies {{before}} -> {{after}}")
         purpose="Repeat a body in a grid — a row or a rectangular array.",
         planner_note="For bolt holes, fins, a row of slots. State how many "
                      "each way and the spacing between them. One direction is "
-                     "count_y = 1.",
+                     "count_y = 1. Never name the copies; write 'the patterned "
+                     "body and every copy'.",
         expect="the body count goes up by (count_x * count_y - 1)",
         tags=("pattern",),
         slots=(

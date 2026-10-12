@@ -2339,6 +2339,36 @@ check("  ...and a builder that then cuts each copy itself is told it is done",
       _again["status"] == "success" and "already" in (_again.get("stdout") or "")
       and body(_again["state"], "Block")["through_holes"] == 6,
       (_again["status"], (_again.get("stdout") or _again.get("error") or "")[-160:]))
+# The same run, after that fix: the plan named the copies "PocketTool_1 ..
+# PocketTool_6", and the builder joined the original with "_1", which a
+# pattern never makes. The error has to name the copies it did make.
+_holes_block()
+_one = run(fusion_actions.render(fusion_actions.get("combine"), {
+    "target_body": "Tool", "tool_body": "Tool_1", "operation": "join"}))
+check("  ...a copy named from 1 is answered with the names the pattern made",
+      _one["status"] != "success" and "'Tool_2'" in (_one.get("error") or "")
+      and "directly" in (_one.get("error") or ""),
+      (_one["status"], (_one.get("error") or "")[-200:]))
+# Then, with the right names, it joined Tool with Tool_2 to "make one tool"
+# before the cut. Copies spaced apart cannot fuse; the join was refused as
+# "move the tool INTO the target", and the batch rolled back twice.
+_join = run(fusion_actions.render(fusion_actions.get("combine"), {
+    "target_body": "Tool", "tool_body": "Tool_2", "operation": "join"}))
+check("  ...joining a pattern's own copies that stand apart is a no-op, not a failure",
+      _join["status"] == "success" and "need not be" in (_join.get("stdout") or "")
+      and len(names(_join["state"])) == 7,
+      (_join["status"], (_join.get("stdout") or _join.get("error") or "")[-200:]))
+_join = run(fusion_actions.render(fusion_actions.get("combine"), {
+    "target_body": "Tool_3", "tool_body": "Tool_4", "operation": "join"}))
+check("  ...between two copies as well",
+      _join["status"] == "success" and len(names(_join["state"])) == 7,
+      (_join["status"], (_join.get("stdout") or _join.get("error") or "")[-200:]))
+_cut = ok(fusion_actions.render(fusion_actions.get("combine"), {
+    "target_body": "Block", "tool_body": "Tool", "operation": "cut"}))
+check("  ...and the cut that follows still makes every hole",
+      body(_cut["state"], "Block")["through_holes"] == 6
+      and names(_cut["state"]) == ["Block"],
+      (body(_cut["state"], "Block")["through_holes"], names(_cut["state"])))
 if _os_pat is None:
     os.environ.pop("AI_CAD_BACKEND")
 else:
@@ -2349,4 +2379,4 @@ for took, script in SLOW:
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=353))
+raise SystemExit(report(min_checks=357))

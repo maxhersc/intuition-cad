@@ -19,6 +19,7 @@ A raise leaves the document exactly as it was: the server runs each script in
 a transaction and aborts it.
 """
 import math
+import re
 
 import Part
 
@@ -765,6 +766,20 @@ def combine(target_body, tool_body, operation, result_name=None):
               f"already {operation}{'ed' if operation != 'cut' else ''} with it — nothing "
               f"left to do; this step is done.")
         return
+    missing = target_body if target is None else tool_body if tool is None else None
+    hit = re.match(r"^(.+)_(\d+)$", missing or "")
+    copies = _PATTERN_COPIES.get((model.doc().Name, hit.group(1))) if hit else None
+    if copies is not None and model.find_body(hit.group(1)) is not None:
+        # 20261012's AA-cell holder planned "six cylinder bodies (PocketTool_1
+        # .. PocketTool_6)" and the builder joined PocketTool with _1.._5;
+        # a pattern keeps its original's name and numbers the copies from 2.
+        raise KernelError(
+            f"{missing!r} does not exist: the pattern of {hit.group(1)!r} kept "
+            f"the original as {hit.group(1)!r} and named its copies "
+            f"{', '.join(repr(c) for c in copies)}. There is nothing to join "
+            f"first — a cut or a join with {hit.group(1)!r} takes every copy of "
+            f"its pattern with it, so combine {target_body if target is not None else '<target>'!r} "
+            f"with {hit.group(1)!r} directly")
     if target is None or tool is None:
         raise KernelError(
             f"combine needs two EXISTING bodies; the design holds "
@@ -791,6 +806,18 @@ def combine(target_body, tool_body, operation, result_name=None):
     bodies_before = len(model.bodies())
     if operation == "join":
         result = helpers.one_solid(a.fuse(b))
+        pattern = _one_pattern(target_body, tool_body)
+        if pattern is not None and (result.isNull() or len(result.Solids) != 1):
+            # The same AA-cell holder, once its copies had the right names,
+            # joined PocketTool with PocketTool_2 to "make one tool" before
+            # the cut. Copies spaced apart cannot fuse, and they need not:
+            # a combine with the original already takes every copy.
+            print(f"{target_body!r} and {tool_body!r} are the same pattern of "
+                  f"{pattern!r}, and its copies stand apart, so they cannot be "
+                  f"fused — and need not be: a cut or a join with {pattern!r} "
+                  f"takes every copy of its pattern with it. Nothing changed; "
+                  f"this step is done. Combine the target with {pattern!r}.")
+            return
         if result.isNull() or not result.isValid() or len(result.Solids) != 1:
             raise KernelError(
                 f"the join did not fuse anything: {target_body!r} and "
@@ -1902,6 +1929,14 @@ def groove(body_name, center_z_mm, width_mm, depth_mm, operation="cut",
 _PATTERN_COPIES: dict = {}
 #: (document, copy) -> the original it went with into a combine.
 _WENT_WITH: dict = {}
+
+
+def _one_pattern(a, b):
+    """The original whose pattern both bodies belong to, or None."""
+    for (doc, name), copies in _PATTERN_COPIES.items():
+        if doc == model.doc().Name and {a, b} <= {name, *copies}:
+            return name
+    return None
 
 
 def _copies(body_name, shapes):
