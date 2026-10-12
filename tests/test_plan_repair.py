@@ -679,4 +679,22 @@ check("  ...and a list with text that is not one value is left for the gate",
       == ["outer_length is about 90 or so"])
 
 
-raise SystemExit(report(min_checks=94))
+section("a box's bodies called by their slot names are given those names")
+# 20261012's AA-cell holder: "[enclosure] ... -> base_body, lid_body", then
+# "Cut 'LidInner' from 'lid_body'" — the box was built as 'Base' and 'Lid',
+# and every step naming 'lid_body' was refused.
+_slots, _slot_notes = plan_repair.repair({"steps": [
+    "1. [enclosure] Length 50, width 34, height 60, closure plain -> base_body, lid_body.",
+    "2. [combine] Cut 'LidInner' from 'lid_body' -> solid 'LidWithLip'.",
+    "3. [face_pocket] Cut a pocket on the +Z face of 'base_body'."]})
+check("the box step names its bodies as the plan calls them",
+      "base_body='base_body', lid_body='lid_body'" in _slots["steps"][0]
+      and any("call the box's bodies" in n for n in _slot_notes), _slots["steps"][0])
+check("  ...a box step that names them already is left alone",
+      not any("call the box's bodies" in n for n in plan_repair.repair({"steps": [
+          "1. [enclosure] Length 50, width 34, height 60, closure plain, "
+          "base_body='Tray', lid_body='Cover'.",
+          "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
+
+
+raise SystemExit(report(min_checks=96))

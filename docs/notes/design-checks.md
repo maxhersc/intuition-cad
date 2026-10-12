@@ -3089,3 +3089,12 @@ added, without naming an object (the method is written by need):
 
 `_notch_reach_findings` blocks the second when it is broken, and this teaches
 it before it is.
+
+**A box's bodies called by their slot names are given those names.** An
+AA-cell holder (20261012_073018) wrote "[enclosure] ... -> base_body,
+lid_body", then "Cut 'LidInner' from 'lid_body'". The box was built as 'Base'
+and 'Lid', the slots' defaults, and every step that named 'lid_body' or
+'base_body' was refused ("combine needs two EXISTING bodies") until the build
+stalled. In an `[enclosure]` plan, a quoted slot name in a later step can only
+mean the box's own body. `plan_repair._bodies_named_as_slots` gives the box
+step those names. Swept over 289 logged plans, it fires on 7 across 5 runs.
