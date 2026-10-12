@@ -14,6 +14,7 @@ Sections in this file:
 - The summary claimed a lid that was never built — 20261008_144235
 - A step that will not build is set aside, not the build — 20261008_144235
 - The harness's laid-out steps find the box's real bodies — 2026-10-12
+- A rewind hands the laid-out steps back to the harness — 2026-10-12
 
 
 ## Builder reliability
@@ -1435,4 +1436,26 @@ otherwise it uses the one body whose name contains it, so 'Base' finds
 drives the real `run_builder` against the real kernel with a builder that
 names the box 'BaseBody'/'LidBody': all 15 laid-out steps build. Without the
 lookup, 15 of 15 fail, which is the live failure exactly.
+
+## A rewind hands the laid-out steps back to the harness — 2026-10-12
+
+The Pi 4 case 20261012_124230 passed 92 of 92 checks against the board's
+drawing after its first build. The inspector then failed it on three false
+objections, and the critique asked for screw bosses and port openings that
+were already there. The builder rewound to before plan step 11, the first
+port opening. The laid-out steps are the harness's to build, and it only
+built them once the box step had been claimed in the same run. A rebuild
+never claims the box (it is already standing), so nothing rebuilt the ports.
+The builder failed five scripts in a row trying, the stall guard stopped it,
+and the part it finished with passed 20 of the 92.
+
+A successful rewind now queues every laid-out step at or after the step it
+rewound to. When the box step comes before that point (the box is still
+standing), they run on the very next turn whatever this run has claimed.
+When the box was rewound too, they wait for it as they do on a first build.
+`test_kernel_pipeline` builds a Pi 5 case in the real kernel, then runs a
+second `run_builder` on the same context whose builder rewinds to the first
+port and calls done. Every post, port and the header slot come back. Without
+the queueing the probe reads posts True, ports and header False, which is
+the live failure exactly.
 
