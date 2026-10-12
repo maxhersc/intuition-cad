@@ -99,6 +99,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _ascii_minus(fixed)
     if note:
         notes.append(note)
+    note = _parameters_from_strings(fixed)
+    if note:
+        notes.append(note)
 
     current = list(fixed["steps"])         # the texts, in their current order
     order = list(range(len(current)))      # where each one started
@@ -605,6 +608,44 @@ def _without_box_corners(text: str, names: set[str]) -> tuple[str, str]:
         return "", ""
     rest[0] = re.sub(r"^(?:also\s+)?fillet\s+", "", rest[0], flags=re.I)
     return "Fillet " + ", and ".join(rest) + ".", "; ".join(corner)
+
+
+# ─── Parameters written as text ──────────────────────────────────────────────
+
+_PARAM_TEXT = re.compile(r"^\s*([A-Za-z_]\w*)\s*[=:]\s*(-?\d+(?:\.\d+)?)\s*(?:mm)?\s*"
+                         r"(?:[-—–(,;]\s*(.*?)\)?)?\s*$", re.S)
+
+
+def _parameters_from_strings(plan: dict) -> str:
+    """Read `parameters` written as "name=value" text as the objects they are.
+
+    `parameters` is a list of {name, value_mm}. 20261012_0xxx's planner wrote
+    ['outer_length=89', 'outer_width=60', ...]: every check reading the
+    plan's numbers, and the case layout for a known board, found none and
+    stood aside, and the gate could only say the list could not be read.
+    "name=value" (or "name: value mm", with a trailing note) has one reading.
+    Anything that is not exactly that is left for the gate.
+    """
+    raw = plan.get("parameters")
+    if not isinstance(raw, list) or not any(isinstance(p, str) for p in raw):
+        return ""
+    out, read = [], 0
+    for item in raw:
+        if isinstance(item, str):
+            hit = _PARAM_TEXT.match(item)
+            if not hit:
+                return ""
+            entry = {"name": hit.group(1), "value_mm": float(hit.group(2))}
+            if hit.group(3):
+                entry["description"] = hit.group(3).strip()
+            out.append(entry)
+            read += 1
+        else:
+            out.append(item)
+    plan["parameters"] = out
+    return (f"read {read} parameter{'s' if read != 1 else ''} written as "
+            f"\"name=value\" text as {{name, value_mm}}, so every check and the "
+            f"builder can use them")
 
 
 # ─── Characters every reader has to agree on ─────────────────────────────────
