@@ -9670,6 +9670,46 @@ def render(findings: list[Finding], clean_note: str,
     return body
 
 
+#: An objection that, in its own words, finds nothing wrong.
+_SELF_CLEARED = re.compile(
+    r"\b(?:is|are|was)\s+not\s+(?:a\s+)?(?:failure|violated|defect)\b|"
+    r"\bnot a failure\b|\bD\d\b[^.]*\bis satisfied\b", re.I)
+#: An objection that the base and the lid are apart.
+_LID_APART = re.compile(r"\bjoint|disjoint|separate bod|not attached|"
+                        r"disconnected|fall(?:s)? apart", re.I)
+
+
+def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]]:
+    """The inspector's objections the plan itself answers, each with why.
+
+    Two kinds, both certain, and the cost of not dropping them is measured:
+    20261012_124230's Pi 4 case passed 92 of 92 checks against the board's
+    drawing, was failed on three objections — one a "D6 ... is not violated",
+    one "the base and lid are two separate bodies with no joint" — and the
+    rebuild the critique asked for left it passing 20. Across the logged
+    inspections, 16 of 245 objections called a box's base and lid disjoint.
+
+      * an objection that says, in its own words, there is no failure;
+      * "the base and lid are apart" on a plan whose `[enclosure]` builds
+        them as two parts on purpose, unless the plan also has a `[hinge]`
+        (then a missing hinge is a real claim) or the objection names one.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    boxed = any(fusion_actions.step_action(st) == "enclosure" for st in steps)
+    hinged = any(fusion_actions.step_action(st) == "hinge" for st in steps)
+    out = []
+    for issue in issues:
+        text = str(issue)
+        if _SELF_CLEARED.search(text):
+            out.append((text, "it says itself that nothing fails"))
+        elif (boxed and not hinged and re.search(r"\blid\b", text, re.I)
+              and _LID_APART.search(text) and not re.search(r"hinge", text, re.I)):
+            out.append((text, "[enclosure] builds the base and the lid as two "
+                              "parts on purpose: the lid lifts off"))
+    return out
+
+
 def blocking_texts(findings: list[Finding]) -> list[str]:
     """The findings the harness enforces, as review issues."""
     return [f"{f.code}: {f.text}" for f in findings if f.blocking]

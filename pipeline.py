@@ -6770,7 +6770,18 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     # inspector's own pass is otherwise the last word on D1/D4/D5/D6, all of
     # which are absences — no fillet, no shell, no flat base — and noticing an
     # absence in a wall of state text is the least reliable thing it does.
-    issues = _merge_measured(measured, verdict.get("issues", []) or [])
+    # AN OBJECTION THE PLAN ITSELF ANSWERS IS NOT ACTED ON. A Pi 4 case that
+    # passed 92/92 against its drawing was failed for "base and lid with no
+    # joint" and a "D6 ... is not violated", and the rebuild left it at 20.
+    refuted = (design_checks.refuted_issues(verdict.get("issues", []) or [], ctx.plan)
+               if phase == "geometry" else [])
+    if refuted:
+        emit("note", text=f"{len(refuted)} objection(s) the plan itself answers "
+                          "were not acted on: "
+                          + "; ".join(f"{_clip(i, 100)} ({why})" for i, why in refuted))
+    gone = {i for i, _ in refuted}
+    own = [i for i in (verdict.get("issues", []) or []) if i not in gone]
+    issues = _merge_measured(measured, own)
     dropped: list[str] = []
     if earlier:
         dropped = convergence.fresh([i for i in issues if i not in measured],
@@ -6783,7 +6794,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     # A part whose every remaining objection was a new opinion is not failed by
     # them, the same reading the design gate gives a rejection whose reasons
     # have all been withdrawn. A measurement still fails it whatever else is so.
-    cleared = bool(dropped) and not issues
+    cleared = bool(dropped or refuted) and not issues
     passed = (bool(verdict.get("pass")) or cleared) and not measured
     verdict = {**verdict, "pass": passed, "issues": issues,
                "measured": measured, "dropped": dropped}

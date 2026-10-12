@@ -5439,6 +5439,26 @@ check("  ...but not a box built with square corners and no fillet",
                "2. [make_component] Base -> 'Base'."])) == 1)
 check("  ...nor a plan with no box and no fillet",
       len(_d1(["1. [extrude_rectangle] Block 40 x 30 x 10 mm -> 'Block'."])) == 1)
+section("an inspector objection the plan itself answers")
+_ENC = {"steps": ["1. [enclosure] Build base and lid: length_mm=60, width_mm=40, "
+                  "height_mm=30, closure='screws'."]}
+_J = "D5: Base and Lid are separate bodies with no joint relationship"
+check("'base and lid have no joint' on an [enclosure] plan is answered by it",
+      [i for i, _ in design_checks.refuted_issues([_J], _ENC)] == [_J])
+check("  ...but not on a hinged box, where a missing hinge is a real claim",
+      design_checks.refuted_issues([_J], {"steps": _ENC["steps"] + [
+          "2. [hinge] Hinge the lid to the base along the back edge."]}) == [])
+check("  ...nor on a plan that composed its own box",
+      design_checks.refuted_issues([_J], {"steps": [
+          "1. [extrude_rectangle] Base 60 x 40 x 28.",
+          "2. [extrude_rectangle] Lid 60 x 40 x 2."]}) == [])
+check("an objection that says itself nothing fails is answered by itself",
+      len(design_checks.refuted_issues(
+          ["D6: base_span is 101 mm, so D6 (wrong stance) is not violated"],
+          {"steps": []})) == 1)
+check("  ...while a real objection on the same plan stands",
+      design_checks.refuted_issues(
+          ["D2: the USB-C opening is 3 mm short of the plug"], _ENC) == [])
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5901,4 +5921,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1013))
+raise SystemExit(report(min_checks=1018))

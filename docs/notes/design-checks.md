@@ -67,6 +67,7 @@ what it was load-bearing for.
 - A case for a known board builds its box with [enclosure] — 2026-10-12
 - A case for a known board records the board as its article — 2026-10-12
 - A box whose corners [enclosure] rounds has broken its edges — 2026-10-12
+- An inspector objection the plan itself answers — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3354,4 +3355,42 @@ runs, this one and a Pi 5 case (20261011_211124), each a needless block.
 `test_design_checks` covers the enclosure-only plan passing, and a
 square-cornered box and a plain block still failing. On the old code, the
 first check fails.
+
+## An inspector objection the plan itself answers — 2026-10-12
+
+The Pi 4 case 20261012_124230 passed 92 of 92 checks against the board's
+drawing after its first build. The inspector failed it on three objections:
+
+- the OUTLINE was a filled rectangle, so it concluded the ports were missing;
+- "the base and lid are two separate bodies with no stated joint";
+- a D6 that ended "so D6 (wrong stance) is not violated".
+
+The critique turned these into a rebuild that left the part passing 20. A
+companion change (in the builder-reliability notes) makes a rewind restore
+the laid-out steps. This one stops two of the three objections from being
+acted on at all.
+
+`design_checks.refuted_issues` drops, with a stated reason, an objection that
+the plan itself answers. There are two kinds, both certain:
+
+- **An objection that says, in its own words, nothing fails.** "Is not
+  violated", "is not a failure", "D5 is satisfied".
+- **"The base and the lid are apart" on a plan whose `[enclosure]` builds
+  them as two parts on purpose.** The lid lifts off. This is dropped only
+  when the plan has no `[hinge]`, because then a missing hinge is a real claim,
+  and only when the objection names none.
+
+`stage_analysis` applies it before merging the measured findings, tells the
+user which objections were set aside and why, and counts a review whose only
+objections were refuted as passed, the way it already counts one whose
+objections were all new opinions. D5's rubric line now says that a lid that
+lifts off, screws or clips on is a second part by design.
+
+**Replayed over 245 logged inspector objections:** it drops 5, and all 5 are
+correct. The other 11 "lid joint" objections are on plans without
+`[enclosure]`, several of them hinged boxes, and stand. The outline misreading
+is not handled here: it is a judgement about an image, not a claim the plan
+answers. `test_design_checks` covers the unit cases, and `test_design_gate`
+drives the real `stage_analysis`: two objections dropped, the real one kept,
+and the note. With the call removed, both stage checks fail.
 
