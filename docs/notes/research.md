@@ -12,6 +12,7 @@ Sections in this file:
 - A board the knowledge already holds is not researched
 - The article is read from the user's own words first
 - A verified range is a tolerance, and a pocket takes its upper end — 2026-10-12
+- A quote across a link on the page is still the page — 2026-10-12
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -651,4 +652,25 @@ verified fact states a range, so every other block is unchanged.
 `test_research` renders the AA facts and checks for both upper ends, and
 checks that the vase block stays silent. Without the call, the range check
 fails.
+
+## A quote across a link on the page is still the page — 2026-10-12
+
+The rerun after the range fix (20261012_102504) quoted Wikipedia's AA sentence
+word for word. The quote was graded MISQUOTED, so the range never reached the
+spec. The page text the harness fetches is markdown, and the sentence reads
+"the button [terminal](https://en.wikipedia.org/wiki/Battery_terminal)—and
+13.7–14.5 mm … in diameter.[9]". The researcher quoted what a reader sees,
+"[terminal]—and". `_normalise` kept the link target, so the quote could never
+be found in the page.
+
+`_normalise` now reduces `[text](url)` to `text`, drops reference marks such
+as `[9]`, and removes leftover brackets. It does this to both the page and the
+quote, so the words and the numbers still have to match. Across the 368 facts
+in the logs this session, 77 were graded MISQUOTED. Most of those are invented
+sentences the verifier is right to refuse, and 3 cross a bracket. The case
+fixed here is the one that mattered: a range a pocket is sized from.
+`test_research` verifies the quote with the link and with no brackets, and
+still refuses it with a changed number. On the old code, both verifying
+checks fail. Against the live page, the exact quote from the run now
+verifies.
 

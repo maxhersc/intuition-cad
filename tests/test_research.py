@@ -810,6 +810,38 @@ check("  ...and none of them come back verified",
 check("verify with no sources at all still returns", research.verify(
     [{"field": "h", "value_mm": 1, "source": "u", "quote": "q"}], []) != [])
 check("verify(None) is empty, not an error", research.verify(None, []) == [])
+# 20261012_102504: Wikipedia's AA sentence, as the harness fetched it, holds
+# a markdown link and a reference mark; the researcher quoted the link's words.
+_WIKI = research.Source(
+    url="https://en.wikipedia.org/wiki/AA_battery",
+    final_url="https://en.wikipedia.org/wiki/AA_battery", title="AA battery",
+    text="An AA cell measures 49.5–50.5 mm (1.95–1.99 in) in length, "
+         "including the button [terminal](https://en.wikipedia.org/wiki/"
+         "Battery_terminal)—and 13.7–14.5 mm (0.54–0.57 in) in diameter.[9] "
+         "The positive terminal button should be a minimum 1 mm high.")
+_wq = research.verify([{
+    "field": "diameter_range_mm", "value": "13.7–14.5", "value_mm": 13.7,
+    "source": "https://en.wikipedia.org/wiki/AA_battery",
+    "quote": "AA cell measures 49.5–50.5 mm (1.95–1.99 in) in length, "
+             "including the button [terminal]—and 13.7–14.5 mm (0.54–0.57 "
+             "in) in diameter.[9]"}], [_WIKI])[0]
+check("a quote across a markdown link on the page is the page's sentence",
+      _wq.status == research.VERIFIED, (_wq.status, _wq.note))
+_wq2 = research.verify([{
+    "field": "diameter", "value": "13.7–14.5", "value_mm": 13.7,
+    "source": "https://en.wikipedia.org/wiki/AA_battery",
+    "quote": "the button terminal—and 13.7–14.5 mm (0.54–0.57 in) in diameter."}],
+    [_WIKI])[0]
+check("  ...and so is one without the brackets or the reference mark",
+      _wq2.status == research.VERIFIED, (_wq2.status, _wq2.note))
+_wq3 = research.verify([{
+    "field": "diameter", "value": "14.9", "value_mm": 14.9,
+    "source": "https://en.wikipedia.org/wiki/AA_battery",
+    "quote": "the button [terminal]—and 13.7–14.9 mm (0.54–0.57 in) in diameter."}],
+    [_WIKI])[0]
+check("  ...but a changed number is still not the page's sentence",
+      _wq3.status == research.MISQUOTED, (_wq3.status, _wq3.note))
+
 check("a failed source is never quotable",
       research.verify([{"field": "h", "source": "u", "quote": "q"}],
                       [research.Source(url="u", error="HTTP 404")])[0].status
@@ -2667,4 +2699,4 @@ check("  ...a brief with no quoted words is read as before",
       research.targets("design a holder for a TV remote").article == "TV remote")
 
 
-raise SystemExit(report(min_checks=278))
+raise SystemExit(report(min_checks=281))
