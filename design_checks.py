@@ -5322,7 +5322,15 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
     # step that files the parts, where no fillet can reach them.
     trained = any(fusion_actions.step_action(ln) == "gear_train"
                   for ln in steps.splitlines())
-    if not _FINISHING.search(steps) and not trained:
+    # [ENCLOSURE] ROUNDS ITS OWN CORNERS (corner_r_mm, 3 by default), and
+    # `plan_repair._rounded_by_enclosure` removes a fillet of them. Asking for
+    # one anyway made a loop: 20261012_124230's planner added "fillet the
+    # outer vertical edges", the repair removed it, this blocked, and the
+    # planner added it again — two planner calls for nothing.
+    boxed = any(fusion_actions.step_action(ln) == "enclosure"
+                and not re.search(r"corner_r(?:_mm)?\s*[=:]\s*0(?:\.0*)?\b", ln)
+                for ln in steps.splitlines())
+    if not _FINISHING.search(steps) and not trained and not boxed:
         findings.append(Finding(
             "D1",
             "No step in this plan breaks any edge. The planner's own rule is "
@@ -5330,8 +5338,9 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
             "all-sharp model is the loudest signal a part was machine-"
             "generated. Add a fillet/chamfer step naming edges and radii.",
             blocking=True))
-    elif not (_FINISHING.search(lines[-1])
-              or fusion_actions.step_action(lines[-1]) == "gear_train"):
+    elif _FINISHING.search(steps) and not (
+            _FINISHING.search(lines[-1])
+            or fusion_actions.step_action(lines[-1]) == "gear_train"):
         findings.append(Finding(
             "D1",
             "The plan breaks edges, but not in its last GEOMETRY step. "
