@@ -5461,8 +5461,10 @@ def _enclosure_hand_screws_findings(plan: dict, brief) -> list[Finding]:
     text = "\n".join(steps)
     if not re.search(r"\bscrew|\bM\d\b", text + " " + str(brief or ""), re.I):
         return []
+    # A board's posts and their pilots hold the BOARD, not the lid: the case
+    # `plan_repair` lays out for a known board has both, closure or none.
     later = [i for i, st in enumerate(steps[at + 1:], at + 2)
-             if _HAND_BOSS.search(st)
+             if (_HAND_BOSS.search(st) and not re.search(r"\bboard\b", st, re.I))
              or (re.search(r"\[(?:hole|counterbore)\]", st)
                  and re.search(r"\blid", st, re.I))]
     if not later:

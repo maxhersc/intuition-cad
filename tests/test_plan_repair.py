@@ -559,4 +559,71 @@ for _why, _plan in (
           not any("screw bosses" in n for n in plan_repair.repair(_plan)[1]))
 
 
-raise SystemExit(report(min_checks=77))
+section("a known board's case is laid out from its drawing")
+# Nine live Pi 5 cases, one coordinate mistake or more in every one: posts off
+# the holes, ports in the wrong wall, beside or below their connectors,
+# through the rim, into the bosses. The table holds every number.
+_pi_plan = {
+    "design_intent": {"archetype": "A Raspberry Pi 5 case",
+                      "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
+                                   "access": "+Z", "article_mm": [85, 56, 1.6]}},
+    "parameters": [{"name": "L", "value_mm": 91}, {"name": "W", "value_mm": 62},
+                   {"name": "H", "value_mm": 22}],
+    "steps": ["1. [user_parameters] Create L, W, H.",
+              "2. [enclosure] Build base and lid: length_mm=L, width_mm=W, "
+              "height_mm=H, wall=2, lid=2, closure screws.",
+              "3. [rod] Standoff 1 at (4.5, 4.5, 0), length 3, dia 6, join Base.",
+              "4. [face_pocket] Cut the USB-C opening on the -Y face: centre at "
+              "(0, -31, 3), width 12, height 6, through=yes.",
+              "5. [face_pocket] Cut a vent: face=-X, centre at (-45.5, 0, 10), "
+              "width 20, height 2, through=yes.",
+              "6. [fillet_edges] Fillet the lid's top edges, radius 1."]}
+_lay, _lay_notes = plan_repair.repair(copy.deepcopy(_pi_plan))
+_txt = "\n".join(_lay["steps"])
+check("the box grows to clear the bosses, the openings and the tallest jack",
+      {p["name"]: p["value_mm"] for p in _lay["parameters"]}["L"] == 101
+      and {p["name"]: p["value_mm"] for p in _lay["parameters"]}["W"] >= 68
+      and {p["name"]: p["value_mm"] for p in _lay["parameters"]}["H"] >= 27,
+      _lay["parameters"])
+check("  ...the board stands on four posts under its own holes, each with a pilot",
+      all(f"start at ({x:g}, {y:g}, 1)" in _txt for x, y in
+          ((-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)))
+      and _txt.count("[hole] Pilot for the board's M2.5") == 4, _txt)
+check("  ...every port opens at the drawing's place, at its connector's height",
+      "face=right (+X), centre at (50.5, -17.8, 13.35)" in _txt       # RJ45 at 10.2
+      and "face=right (+X), centre at (50.5, 1.1, 14.6)" in _txt      # USB at 29.1
+      and "face=front (-Y)" in _txt and "centre at (-31.3," in _txt,  # USB-C at 11.2
+      _txt)
+check("  ...and the header has its slot through the lid",
+      "40-pin GPIO header slot through the lid" in _txt and "face=top (+Z)" in _txt)
+check("  ...replacing the planner's own post and port, keeping its vent and fillet",
+      "Standoff 1 at (4.5" not in _txt and "width 12, height 6" not in _txt
+      and "Cut a vent" in _txt and "Fillet the lid's top edges" in _txt, _txt)
+check("  ...and the vent it kept moves with the wall the box's growth moved",
+      "Cut a vent: face=-X, centre at (-50.5, 0, 10)" in _txt, _txt)
+check("  ...the device is the board with its connectors on it",
+      _lay["design_intent"]["function"]["article_mm"] == [85.0, 56.0, 17.6])
+_PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
+_layout_checks = [
+    design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
+    design_checks._port_edge_findings(_lay, None, _PI_BRIEF),
+    design_checks._port_height_findings(_lay),
+    design_checks._boss_clearance_findings(_lay),
+    design_checks._standoff_boss_findings(_lay),
+    design_checks._device_fit_findings(_lay),
+    design_checks._overlapping_opening_findings(_lay),
+    design_checks._face_position_findings(_lay),
+    design_checks._connector_findings(_lay, None, _PI_BRIEF),
+    design_checks._device_mount_findings(_lay)]
+check("  ...and every check on posts, ports, bosses and fit is silent",
+      not any(f.blocking for found in _layout_checks for f in found),
+      [f.text[:120] for found in _layout_checks for f in found])
+for _why, _swap in (("a board whose drawing gives no places",
+                     ("Raspberry Pi 5", "Raspberry Pi 3")),
+                    ("no [enclosure]", ("[enclosure]", "[extrude_rectangle]"))):
+    _other = json.loads(json.dumps(_pi_plan).replace(*_swap))
+    check(f"left to the planner: {_why}",
+          not any("laid out" in n for n in plan_repair.repair(_other)[1]))
+
+
+raise SystemExit(report(min_checks=87))

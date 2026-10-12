@@ -136,6 +136,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _box_round_device(fixed)
     if note:
         notes.append(note)
+    note = _board_case_layout(fixed)
+    if note:
+        notes.append(note)
     return fixed, notes
 
 
@@ -673,6 +676,32 @@ def _box_at_its_corner(plan: dict) -> str:
 
 # ─── Room for the device ─────────────────────────────────────────────────────
 
+def _set_box_slot(plan: dict, key: str, value: float) -> str | None:
+    """Set the `[enclosure]` step's *key* (length, width, height) to *value*.
+
+    Through the parameter the step names, or the number it writes; None when
+    it is an expression this cannot rewrite. Returns what it did.
+    """
+    steps = plan["steps"]
+    box = next(i for i, st in enumerate(steps)
+               if fusion_actions.step_action(st) == "enclosure")
+    hit = next((m for m in re.finditer(
+        rf"\b{key}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.]+)", steps[box], re.I)
+        if not m.group(1).startswith("_")), None)
+    if hit is None:
+        return None
+    word = hit.group(1)
+    named = [p for p in plan.get("parameters") or []
+             if isinstance(p, dict) and str(p.get("name")) == word]
+    if named:
+        named[0]["value_mm"] = value
+        return f"set {word} to {value:g}"
+    if re.fullmatch(r"\d+(?:\.\d+)?", word):
+        steps[box] = steps[box][:hit.start(1)] + f"{value:g}" + steps[box][hit.end(1):]
+        return f"set the box's {key} to {value:g}"
+    return None
+
+
 def _box_round_device(plan: dict) -> str:
     """Grow a screwed box whose corner bosses the device it holds runs into.
 
@@ -697,32 +726,273 @@ def _box_round_device(plan: dict) -> str:
     if key is None:
         return ""
     value = math.ceil(need)
-    steps = plan["steps"]
-    box = next(i for i, st in enumerate(steps)
-               if fusion_actions.step_action(st) == "enclosure")
-    hit = next((m for m in re.finditer(
-        rf"\b{key}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.]+)", steps[box], re.I)
-        if not m.group(1).startswith("_")), None)
-    if hit is None:
-        return ""
-    word = hit.group(1)
     trial = copy.deepcopy(plan)
-    named = [p for p in trial.get("parameters") or []
-             if isinstance(p, dict) and str(p.get("name")) == word]
-    if named:
-        named[0]["value_mm"] = value
-        how = f"set {word} to {value:g}"
-    elif re.fullmatch(r"\d+(?:\.\d+)?", word):
-        trial["steps"][box] = (steps[box][:hit.start(1)] + f"{value:g}"
-                               + steps[box][hit.end(1):])
-        how = f"set the box's {key} to {value:g}"
-    else:
+    how = _set_box_slot(trial, key, value)
+    if how is None:
         return ""
     after = design_checks.device_boss_clash(trial)
     if after is None or after["hit"]:
         return ""
+    _follow_walls(trial["steps"], sl, after["slots"], float(sl.get("wall_mm") or 2.0))
     plan.clear()
     plan.update(trial)
     return (f"{how} (was {sl[key + '_mm']:g}): the {clash['foot'][0]:g} x "
             f"{clash['foot'][1]:g} device ran into the screw bosses in the "
             f"box's corners, and could not have gone in")
+
+
+def _follow_walls(steps: list[str], old: dict, new: dict, wall: float,
+                  skip: set[int] = frozenset()) -> None:
+    """Move each side opening that stood on a wall the box's growth moved.
+
+    An opening the plan centres on the old wall plane (within a wall) and
+    gives as a plain number is moved to the new plane; anything else is left
+    to the gate's own face check.
+    """
+    for i, st in enumerate(steps):
+        if i in skip or fusion_actions.step_action(st) not in ("face_pocket", "slot_cut"):
+            continue
+        face = design_checks._OPENING_FACE.search(st)
+        tup = design_checks._CENTRE_TUPLE.search(st)
+        if not face or not tup:
+            continue
+        word = next(g for g in face.groups() if g).lower()
+        key = design_checks._FACE_AXIS.get(word, word)
+        parts = design_checks._top_level_split(tup.group(1))
+        axis = 0 if key[1] == "x" else 1
+        if len(parts) != 3 or not re.fullmatch(r"\s*-?\d+(?:\.\d+)?\s*", parts[axis]):
+            continue
+        sign = 1 if key[0] == "+" else -1
+        span = ("length_mm", "width_mm")[axis]
+        centre = ("center_x_mm", "center_y_mm")[axis]
+        was = float(old[centre]) + sign * float(old[span]) / 2.0
+        now = float(new[centre]) + sign * float(new[span]) / 2.0
+        if abs(float(parts[axis]) - was) <= wall and abs(now - was) > 1e-6:
+            parts[axis] = f" {now:g}" if axis else f"{now:g}"
+            steps[i] = st[:tup.start(1)] + ",".join(parts) + st[tup.end(1):]
+
+
+# ─── A known board's case, laid out from its drawing ─────────────────────────
+
+#: The board's posts: how tall and how thick, unless the plan says.
+BOARD_POST_MM = 3.0
+BOARD_POST_DIA_MM = 6.0
+#: Room left round a laid-out port opening and the box's corner bosses.
+_PORT_CLEARANCE_MM = 0.5
+#: An opening for something on the board: replaced by the laid-out ones.
+_BOARD_PORT = re.compile(r"usb|hdmi|ethernet|rj-?45|\blan\b|power|header|gpio|"
+                         r"\bports?\b|connector|\bjack\b|micro-?sd|\bsd\b", re.I)
+#: What holds the board: replaced by the laid-out posts.
+_MOUNT_WORDS = re.compile(r"stand[- ]?offs?|\bposts?\b|\bmount(?:ing)?\s+holes?\b|"
+                          r"\bpilot\b|standoffrod", re.I)
+
+
+def _board_case_layout(plan: dict) -> str:
+    """Lay out the posts and port openings of a case for a board in the table.
+
+    Nine live Pi 5 cases on record, one problem in every one of them: the
+    planner had to turn a published drawing into coordinates in its own box,
+    and never managed all of it in one plan — posts off the holes, ports in
+    the wrong wall, beside their connectors, below them, through the rim,
+    into the corner bosses, or measured from a corner of a box built round
+    its centre. Every number is in `design_knowledge.BOARDS` and
+    `CONNECTORS`, and `enclosure_layout` gives the box, so the harness lays
+    the case out itself, around the planner's own `[enclosure]`:
+
+    * the box grows, where it must, to clear the corner bosses from the
+      board's corners and from every opening, and to be tall enough for the
+      tallest connector below the rim;
+    * the board lies centred, along the box's length, on posts under its own
+      holes, each with a pilot for its screw;
+    * every edge connector gets an opening through its wall, at the drawing's
+      place along it and centred on the connector's height, sized from
+      `CONNECTORS`; a header gets its slot through the lid.
+
+    The planner's own posts, mounting holes and port openings are replaced;
+    everything else it planned stays. Only for a board whose drawing gives
+    its ports' places (`Board.ports` with an `along`), a screwed or plain
+    `[enclosure]` along X, and a box `enclosure_layout` can build.
+    """
+    from agents.design_knowledge import BOARD_THICKNESS_MM, CONNECTORS, board_named
+    intent = plan.get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if not isinstance(fn, dict):
+        return ""
+    board = board_named(str(fn.get("holds") or ""), str(intent.get("archetype") or ""))
+    if board is None or not board.ports or any(a is None for _p, _e, a in board.ports):
+        return ""
+    steps = plan["steps"]
+    box_i = next((i for i, st in enumerate(steps)
+                  if fusion_actions.step_action(st) == "enclosure"), None)
+    if box_i is None:
+        return ""
+    params = design_checks._plan_params(plan)
+    box = design_checks._enclosure_box(steps[box_i], params)
+    if not box or box["slots"]["length_mm"] < box["slots"]["width_mm"]:
+        return ""
+    sl = box["slots"]
+    wall, lid = float(sl["wall_mm"]), float(sl["lid_mm"])
+    half_l, half_w = board.size_mm[0] / 2.0, board.size_mm[1] / 2.0
+    # Which way round: the planner's own USB/Ethernet wall, if it named one.
+    flip = any(fusion_actions.step_action(st) in ("face_pocket", "slot_cut")
+               and re.search(r"\bface\s*[=:]?\s*[\x22\x27`]?-X\b|\b-X\s+(?:face|wall)",
+                             st, re.I)
+               and re.search(r"usb-?a|rj45|ethernet", st, re.I) for st in steps)
+    sgn = -1.0 if flip else 1.0
+
+    def con_for(port: str):
+        name = "USB-A stacked pair" if port == "USB-A" and "stacked" in board.edges else port
+        return CONNECTORS.get(name), name
+
+    # The openings, in the board's frame: (connector, edge, along, w, h, above).
+    ports = []
+    for port, edge, along in board.ports:
+        con, name = con_for(port)
+        if con is None:
+            return ""
+        ports.append((name, edge, along, con.size_mm[0], con.size_mm[1],
+                      con.above_board_mm))
+    # The plan's own post height where it is one a board can stand on (a
+    # live plan gave 0.4 mm); the table's otherwise.
+    post_h = next((v for k, v in params.items()
+                   if re.search(r"stand[_-]?off.*(?:height|_h$)", k, re.I)
+                   and 2.0 <= v <= 8.0), BOARD_POST_MM)
+    board_top = wall + post_h + BOARD_THICKNESS_MM
+    tallest = max(board_top + above / 2.0 + (h + _PORT_CLEARANCE_MM) / 2.0
+                  for *_r, h, above in ports)
+
+    # The box that clears: boss circles off the board's corners and every
+    # opening, a rim above the tallest opening.
+    screwed = "boss_dia" in box
+    r = (box["boss_dia"] / 2.0 + design_checks.DEVICE_BOSS_CLEARANCE_MM
+         if screwed else 0.0)
+    inset = box.get("inset", 0.0)
+    cut = _PORT_CLEARANCE_MM / 2.0       # each opening is cut this much wider a side
+    span_x = max([half_l] + [abs(along - half_l) + w / 2.0 + cut
+                             for _n, e, along, w, _h, _a in ports if e[1] == "y"])
+    span_y = max([abs(along - half_w) + w / 2.0 + cut
+                  for _n, e, along, w, _h, _a in ports if e[1] == "x"] or [0.0])
+    need = {"length": math.ceil(2 * (span_x + r + inset)),
+            "width": math.ceil(2 * max(span_y + r + inset, half_w + wall + 0.2)),
+            "height": math.ceil(tallest + wall + lid)}
+    trial = copy.deepcopy(plan)
+    grown = []
+    for key in ("length", "width", "height"):
+        if need[key] > sl[key + "_mm"] + 1e-6:
+            how = _set_box_slot(trial, key, need[key])
+            if how is None:
+                return ""
+            grown.append(f"{how} (was {sl[key + '_mm']:g})")
+    tsteps = trial["steps"]
+    old_sl = sl
+    box = design_checks._enclosure_box(tsteps[box_i], design_checks._plan_params(trial))
+    if not box:
+        return ""
+    sl = box["slots"]
+    cx, cy = float(sl["center_x_mm"]), float(sl["center_y_mm"])
+    L, W, H = float(sl["length_mm"]), float(sl["width_mm"]), float(box["height"])
+    base, top = sl["base_body"], sl["lid_body"]
+    at = lambda bx, by: (round(cx + sgn * (bx - half_l), 2),   # noqa: E731
+                         round(cy + sgn * (by - half_w), 2))
+    pilot = fusion_actions.ENCLOSURE_SCREWS.get(board.screw, (2.0, 2.9))[0]
+    made = []
+    for k, (hx, hy) in enumerate(board.holes_mm, 1):
+        x, y = at(hx, hy)
+        # Started a millimetre down in the floor: a join that only touches
+        # is refused ("Start it INSIDE the body"). Its top is still the
+        # floor plus the post, where the board sits.
+        made.append(f"[rod] Board post {k} under the {board.name}'s mounting hole "
+                    f"{k}: body_name='{base}', axis=z, start at ({x:g}, {y:g}, "
+                    f"{wall - 1:g}), length_mm={post_h + 1:g}, "
+                    f"dia_mm={BOARD_POST_DIA_MM:g}, operation=join.")
+        made.append(f"[hole] Pilot for the board's {board.screw} screw in post "
+                    f"{k}: body_name='{base}', centre at ({x:g}, {y:g}), "
+                    f"dia_mm={pilot:g}.")
+    for name, edge, along, w, h, above in ports:
+        z = round(board_top + above / 2.0, 2)
+        if edge[1] == "x":
+            sign = (1 if edge[0] == "+" else -1) * sgn
+            face = "+X" if sign > 0 else "-X"
+            x, y = round(cx + sign * L / 2.0, 2), at(0, along)[1]
+        else:
+            sign = (1 if edge[0] == "+" else -1) * sgn
+            face = "+Y" if sign > 0 else "-Y"
+            x, y = at(along, 0)[0], round(cy + sign * W / 2.0, 2)
+        word = {"+X": "right", "-X": "left", "+Y": "back", "-Y": "front"}[face]
+        made.append(f"[face_pocket] {name} opening for the {board.name}: "
+                    f"body_name='{base}', face={word} ({face}), centre at ({x:g}, {y:g}, "
+                    f"{z:g}), length_mm={w + _PORT_CLEARANCE_MM:g}, "
+                    f"width_mm={h + _PORT_CLEARANCE_MM:g}, depth_mm={wall:g}, "
+                    f"through=yes — the drawing's {along:g} along its "
+                    f"{'X' if edge[1] == 'x' else 'Y'} = "
+                    f"{board.size_mm[0] if edge == '+x' else 0:g} edge.")
+    head = re.search(r"(\d+)-pin[^;]*?centred x ([\d.]+), y ([\d.]+)", board.edges)
+    if head:
+        pins, hx, hy = int(head.group(1)), float(head.group(2)), float(head.group(3))
+        x, y = at(hx, hy)
+        span = pins // 2 * 2.54 + 1.0
+        made.append(f"[face_pocket] {pins}-pin GPIO header slot through the lid: "
+                    f"body_name='{top}', face=top (+Z), centre at ({x:g}, {y:g}, {H:g}), "
+                    f"length_mm={span:g}, width_mm=6, depth_mm={lid:g}, through=yes.")
+
+    # Replace the planner's own posts, mounting holes and port openings.
+    # The bosses `[enclosure]` builds, which a hand-built boss or lid hole
+    # at the same place only repeats.
+    bosses = box.get("bosses") or []
+    drop = []
+    for i, st in enumerate(tsteps):
+        act = fusion_actions.step_action(st)
+        if i == box_i or act in ("user_parameters", "enclosure", "make_component"):
+            continue
+        if act in ("face_pocket", "slot_cut") and _BOARD_PORT.search(st):
+            drop.append(i)
+        elif _MOUNT_WORDS.search(st):
+            drop.append(i)
+        elif (screwed and act == "hole" and re.search(r"\blid", st, re.I)
+              and re.search(r"clearance|\bscrews?\b|\bM\d", st, re.I)):
+            drop.append(i)       # the lid's screw holes: [enclosure] drills them
+        elif act in ("hole", "rod") and bosses and any(
+                any(abs(float(x) - bx) <= 1.5 and abs(float(y) - by) <= 1.5
+                    for bx, by in bosses)
+                for x, y in re.findall(r"\(\s*(-?\d+(?:\.\d+)?)\s*,\s*"
+                                       r"(-?\d+(?:\.\d+)?)", st)):
+            drop.append(i)
+    _follow_walls(tsteps, old_sl, sl, wall, skip=set(drop))
+    kept = [i for i in range(len(tsteps)) if i not in drop]
+    order = kept[:kept.index(box_i) + 1] + [None] * len(made) + kept[kept.index(box_i) + 1:]
+    new_steps, it = [], iter(made)
+    for i in order:
+        new_steps.append(next(it) if i is None else tsteps[i])
+    # Renumber: the made steps take numbers after the box; citations of a
+    # dropped step point at the box.
+    out = []
+    for n, st in enumerate(new_steps, 1):
+        body = _NUMBER_PREFIX.sub("", st, count=1)
+        out.append(f"{n}. {body}")
+    trial["steps"] = out
+    cav = [L - 2 * wall, W - 2 * wall, float(box["base_h"]) - wall]
+    fn2 = trial["design_intent"]["function"]
+    fn2["cavity_mm"] = [round(v, 2) for v in cav]
+    # The device is the board with its connectors on it, not the bare board.
+    tall = round(BOARD_THICKNESS_MM + max(a for *_r, a in ports), 2)
+    fn2["article_mm"] = [board.size_mm[0], board.size_mm[1], tall]
+    fn2["holds"] = (f"{board.name}, {board.size_mm[0]:g} x {board.size_mm[1]:g} x "
+                    f"{tall:g} mm with its connectors")
+    trial["design_intent"]["envelope_mm"] = {"width": L, "depth": W, "height": H}
+    trial.setdefault("parameters", [])
+    have = {str(p.get("name")): p for p in trial["parameters"] if isinstance(p, dict)}
+    for name, v in zip(("cavity_length", "cavity_width", "cavity_height"), cav):
+        if name in have:
+            have[name]["value_mm"] = round(v, 2)
+        else:
+            trial["parameters"].append({"name": name, "value_mm": round(v, 2),
+                                        "description": f"inside of the {board.name} case"})
+    plan.clear()
+    plan.update(trial)
+    first = box_i + 2
+    return (f"laid out the {board.name}'s case from its drawing: "
+            f"{'; '.join(grown) + '; ' if grown else ''}"
+            f"{len(board.holes_mm)} posts and their pilots, {len(ports)} port "
+            f"openings{' and the header slot' if head else ''} as steps "
+            f"{first}-{first + len(made) - 1}, replacing "
+            f"{len(drop)} step{'s' if len(drop) != 1 else ''} of the plan's own")
