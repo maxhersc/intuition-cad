@@ -60,6 +60,7 @@ what it was load-bearing for.
 
 - A port opening read as a hand opening
 - A lid nobody asked for, dropped from the spec — 2026-10-12
+- The spec's pockets: a floor, the article proud, and the article recorded — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3147,4 +3148,48 @@ user wanted, so the word list errs wide. `test_design_checks` covers:
 
 With the call removed, the stage check fails; with the keep-on-change guard
 removed, the change check fails.
+
+## The spec's pockets: a floor, the article proud, and the article recorded — 2026-10-12
+
+20261012_093056 ("make a holder for 6 AA batteries standing upright") wrote a
+spec with a 48 mm block and six pockets 48 mm deep, "to leave 2 mm of battery
+protruding for grip". That is under the prompt's own 6 mm rule, and it leaves
+no floor. It recorded no `article`. The run then fought itself:
+
+1. The gate held the plan to the 6 mm rule, and the build cut 44 mm pockets,
+   which are correct.
+2. The inspector, which sees the spec and the design intent but never the
+   plan's parameters, held the build to the spec's 48 mm and called it "a
+   solid lump".
+3. The critic proposed 48 mm, "allowing 6 mm of battery protrusion", which is
+   arithmetic it never did.
+4. The builder cut through the floor twice and stopped twice to ask.
+
+The spec is what every stage after the gate still reads, so it is now made
+right where it is written:
+
+- **`sink_less`** (a correction, in `stage_requirements`). A blind pocket
+  sized for the article stood on end, which sinks it by less than
+  `RELEASE_MIN_PROUD_MM`, is made `length - 6` deep. Any assumption about
+  depth is replaced by the reason. It applies only to an article of at least
+  `SINK_LESS_MIN_ARTICLE_MM` (12 mm), so the pocket still holds most of it; a
+  short or flat article needs a finger notch, and asking for that is the
+  gate's job. It is never applied over a size the user gave, an installed
+  article, a closure, or a finger feature the spec already lists, the same
+  exemptions as `_release_findings`.
+- **No floor** (a `spec_findings` finding, sent back once). A blind pocket
+  drilled from the top whose depth is at least the part's height. Which way
+  to fix it, a taller part or a shallower pocket, is not certain, so it is
+  asked for, not corrected.
+- **A holder with no article** (a `spec_findings` finding). The brief asks
+  for a holder, rack, organiser, caddy, dock or cradle, the spec lists a
+  pocket, and there is no `article`. Without it neither `sink_less` nor the
+  gate's fit and release checks have anything to measure.
+
+**Replayed over every logged spec:** these fire on four, all true. They are
+this run, the 2026-10-10 AA holder (a 55 mm pocket in a 54 mm part, no
+article), and two SD-card holders with no article. Nothing else fires.
+`test_design_checks` drives the correction, its eight exemptions, the
+findings and their silences, and the real `stage_requirements`. With the
+call removed, the stage check fails.
 

@@ -5168,6 +5168,90 @@ try:
           _ctxl.requirements.get("features"))
 finally:
     _plr.get_agent_decision = _saved_decide
+section("a spec's pockets leave a floor and the article standing proud")
+# 20261012_093056: six AA cells, a 48 mm block, every pocket 48 mm deep "to
+# leave 2 mm of battery protruding for grip". The gate held the plan to 44;
+# the inspector held the build to the spec's 48 and the builder cut through
+# the floor twice. And the spec recorded no `article` at all.
+def _cells(depth, **extra):
+    return {"part": "Holder for six AA batteries",
+            "dimensions_mm": {"length": 51.2, "width": 34.8, "height": 48.0},
+            "features": [{"type": "pocket", "diameter_mm": 14.9,
+                          "depth_mm": depth, "positions_mm": [x, y]}
+                         for x in (-16.4, 0, 16.4) for y in (-8.2, 8.2)]
+            + [{"type": "fillet", "radius_mm": 2}],
+            "article": {"what": "AA battery", "size_mm": [14.5, 14.5, 50.5],
+                        "count": 6, "source": "research"},
+            "assumptions": ["pocket depth 48 mm to leave 2 mm proud"], **extra}
+_HOLD = "make a holder for 6 AA batteries standing upright"
+_sl = design_checks.sink_less(_cells(48.0), _HOLD)
+check("pockets that sink the article are made shallow enough to grip",
+      _sl is not None and {f.get("depth_mm") for f in _sl[0]["features"]
+                           if f["type"] == "pocket"} == {44.5}
+      and _sl[0]["features"][-1] == {"type": "fillet", "radius_mm": 2}, _sl)
+check("  ...the spec's own depth assumption is replaced by the reason",
+      _sl is not None and not any("2 mm proud" in a
+                                  for a in _sl[0]["assumptions"])
+      and "6 mm" in _sl[1], _sl and _sl[0]["assumptions"])
+check("  ...and the spec handed in is not changed in place",
+      _cells(48.0)["features"][0]["depth_mm"] == 48.0)
+for _why, _spec, _brief in (
+        ("already shallow enough", _cells(44.0), _HOLD),
+        ("a size the user gave", _cells(48.0), _HOLD + ", pockets 48 mm deep"),
+        ("an installed article", dict(_cells(48.0), article={
+            "what": "round magnet", "size_mm": [14.5, 14.5, 50.5]}), _HOLD),
+        ("a lid over the mouth", _cells(48.0, ), _HOLD + " with a lid"),
+        ("a finger notch the spec lists", dict(_cells(48.0), features=_cells(
+            48.0)["features"] + [{"type": "finger notch", "width_mm": 12}]),
+         _HOLD),
+        ("an article too short to stand 6 mm proud and be held",
+         dict(_cells(10.0), article={"what": "coin cell",
+                                     "size_mm": [10, 10, 11]}), _HOLD),
+        ("a pocket not sized for the article on end",
+         dict(_cells(48.0), article={"what": "AA battery",
+                                     "size_mm": [20, 20, 50.5]}), _HOLD),
+        ("no article", {k: v for k, v in _cells(48.0).items()
+                        if k != "article"}, _HOLD)):
+    if "lid" in _brief:
+        _spec = dict(_spec, features=_spec["features"]
+                     + [{"type": "closure", "by": "snap fit"}])
+    check(f"  ...left alone: {_why}",
+          design_checks.sink_less(_spec, _brief) is None)
+
+_floor = [f.text for f in design_checks.spec_findings(
+    _cells(48.0), _HOLD) if "no floor" in f.text]
+check("a blind pocket as deep as the part is sent back: it has no floor",
+      len(_floor) == 1 and "6 blind pocket" in _floor[0], _floor)
+check("  ...silent for pockets that leave one",
+      not [f for f in design_checks.spec_findings(_cells(44.0), _HOLD)
+           if "no floor" in f.text])
+check("  ...and for a pocket stated to go through",
+      not [f for f in design_checks.spec_findings(dict(_cells(48.0), features=[
+          dict(f, through="yes") for f in _cells(48.0)["features"]]), _HOLD)
+           if "no floor" in f.text])
+_no_art = {k: v for k, v in _cells(44.0).items() if k != "article"}
+check("a holder's spec with pockets and no article is sent back for one",
+      any("records no `article`" in f.text
+          for f in design_checks.spec_findings(_no_art, _HOLD)))
+check("  ...silent once it records one",
+      not any("records no `article`" in f.text
+              for f in design_checks.spec_findings(_cells(44.0), _HOLD)))
+check("  ...and for a part that holds nothing",
+      not any("records no `article`" in f.text
+              for f in design_checks.spec_findings(
+                  _no_art, "a paperweight with six decorative recesses")))
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps(
+            {"thought": "s", "tool": "requirements", "spec": _cells(48.0)}), agent)
+    _ctxs = _plr.PipelineContext(brief=_HOLD)
+    _plr.stage_requirements(_ctxs)
+    check("the REAL requirements stage hands the planner the grip depth",
+          {f.get("depth_mm") for f in _ctxs.requirements["features"]
+           if f["type"] == "pocket"} == {44.5},
+          _ctxs.requirements.get("features"))
+finally:
+    _plr.get_agent_decision = _saved_decide
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5630,4 +5714,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=969))
+raise SystemExit(report(min_checks=986))

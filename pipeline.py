@@ -3324,6 +3324,10 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     # lid the spec being changed already has stays, since it was kept before.
     said = " ".join([ctx.brief or "", instruction or "", user_words or ""]
                     + [a for _, a in answered if a != ESTIMATE_INSTEAD])
+    sunk = design_checks.sink_less(ctx.requirements, ctx.brief)
+    if sunk:
+        ctx.requirements, note = sunk
+        emit("note", text="Spec corrected: " + note)
     if not design_checks.spec_closures(previous):
         unasked = design_checks.drop_unasked_closure(ctx.requirements, said)
         if unasked:
