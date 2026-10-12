@@ -5522,6 +5522,15 @@ check("  ...and an opening centred by one",
       len(_bc({**_boxed(_rj.replace("rj_x", "ox")), "parameters": [
           {"name": "external_length", "value_mm": 90},
           {"name": "ox", "value_mm": -35}]})) == 1)
+# 20261011_214700 named three of its four posts by negative parameters, and
+# the check saw one post — too few to judge, so a 75 x 46 pattern passed.
+_negposts = _on([("p1x", "p1y"), ("p2x", "p1y"), ("p1x", "p2y"), ("p2x", "p2y")])
+_negposts["parameters"] = [{"name": "p1x", "value_mm": -37.5},
+                           {"name": "p2x", "value_mm": 37.5},
+                           {"name": "p1y", "value_mm": -23},
+                           {"name": "p2y", "value_mm": 23}]
+check("posts placed by negative parameters are all read, and judged",
+      len(_bh(_negposts, None, _PI)) == 1, _bh(_negposts, None, _PI))
 
 
 raise SystemExit(report(min_checks=947))

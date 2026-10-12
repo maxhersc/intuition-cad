@@ -6110,7 +6110,7 @@ def _board_hole_findings(plan: dict | None, requirements,
         return []
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = dict(_parameters(plan or {}))
+    params = _plan_params(plan or {})
     posts = _post_points(steps, params)
     if len(posts) < 2:
         return []
