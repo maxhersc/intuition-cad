@@ -434,7 +434,12 @@ def _rounded_by_enclosure(plan: dict) -> str:
              for p in (plan.get("parameters") or []) if isinstance(p, dict)
              and p.get("name") is not None}
     wall_hit = _WALL_SLOT.search(steps[box])
-    wall = (design_checks._eval_coord(wall_hit.group(1), table)
+    # "shell it with wall_thick" (20261011_191256): the word is the start of
+    # a parameter's name, and the name is the value.
+    wall_name = wall_hit and ("wall" + wall_hit.group(1)
+                              if wall_hit.group(1).startswith("_")
+                              else wall_hit.group(1))
+    wall = (design_checks._eval_coord(wall_name, table)
             if wall_hit else None) or 2.0
     value = design_checks._eval_coord(radius, table) if radius else None
     fits = value is not None and value > wall
