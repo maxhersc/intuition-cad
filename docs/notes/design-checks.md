@@ -65,6 +65,7 @@ what it was load-bearing for.
 - The article recorded from verified research when the spec will not — 2026-10-12
 - A pocket's width takes the largest article, its depth the shortest — 2026-10-12
 - A case for a known board builds its box with [enclosure] — 2026-10-12
+- A case for a known board records the board as its article — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3305,4 +3306,31 @@ one is a Raspberry Pi case planned without `[enclosure]`. Many of those runs
 are the ones that never finished. `test_design_checks` covers the Pi 4 plan,
 `check_plan` raising it, and three silences. With the wiring removed, the
 `check_plan` check fails.
+
+## A case for a known board records the board as its article — 2026-10-12
+
+The Pi 4 rerun (20261012_120658) was sent back to `[enclosure]` by the check
+above, took it, and got its posts, ports and header laid out from the drawing.
+Then the design reviewer stopped the run to ask how tall the case should be.
+The spec had recorded no `article` and sized the case from the bare board,
+90 x 61 x 7 mm. `raise_device_height` raises a held device to its tallest
+connector, but only a device the spec records, so it had nothing to act on.
+
+`article_from_board` runs in `stage_requirements` just before
+`raise_device_height`. For a spec that names a board `BOARDS` holds and has
+no article, it records the board as the article. The footprint comes from the
+table. The height is the board plus its tallest connector, with the same
+stacked-USB-A rule `_board_case_layout` uses: 17.6 mm for a Pi 4 or a Pi 5.
+A case height shorter than that is dropped for the planner to derive, unless
+the user gave a size.
+
+Replayed over the logged specs, it fires on 24 that had no article (22 Pi 5,
+2 Pi 4). It drops the impossible heights (7, 13 mm) and keeps the plausible
+ones. Writing its stage test turned up a crash: `sink_less` indexed
+`spec["features"]` on a spec with an article and no features, which this
+change would have made reachable live. It now reads the features
+defensively. `test_design_checks` covers the Pi 4 and Pi 5 heights, a size
+the user gave, the existing-article and unknown-board silences, the
+`sink_less` read, and the real stage. With the call removed, the stage check
+fails.
 
