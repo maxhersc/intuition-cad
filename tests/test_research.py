@@ -810,6 +810,22 @@ check("  ...and none of them come back verified",
 check("verify with no sources at all still returns", research.verify(
     [{"field": "h", "value_mm": 1, "source": "u", "quote": "q"}], []) != [])
 check("verify(None) is empty, not an error", research.verify(None, []) == [])
+# 20261012_105938: "Length: 1.5 to 3 inches" was on the page, and 38.1 mm
+# came back UNSUPPORTED because the unit is written once, after the 3.
+_USBPAGE = research.Source(url="https://example.com/usb", final_url="https://example.com/usb",
+                           title="USB drive sizes",
+                           text="Length: 1.5 to 3 inches\nWidth: 0.4 to 1 inch")
+_short = research.verify([{"field": "length", "value": "1.5 to 3 inches",
+                           "value_mm": 38.1, "source": "https://example.com/usb",
+                           "quote": "Length: 1.5 to 3 inches"}], [_USBPAGE])[0]
+check("a range's unit, written once, is the first number's unit too",
+      _short.status == research.VERIFIED, (_short.status, _short.note))
+_wrong = research.verify([{"field": "length", "value": "1.5 to 3 inches",
+                           "value_mm": 45.0, "source": "https://example.com/usb",
+                           "quote": "Length: 1.5 to 3 inches"}], [_USBPAGE])[0]
+check("  ...and a number the range does not state is still unsupported",
+      _wrong.status == research.UNSUPPORTED, (_wrong.status, _wrong.note))
+
 # 20261012_102504: Wikipedia's AA sentence, as the harness fetched it, holds
 # a markdown link and a reference mark; the researcher quoted the link's words.
 _WIKI = research.Source(
@@ -2699,4 +2715,4 @@ check("  ...a brief with no quoted words is read as before",
       research.targets("design a holder for a TV remote").article == "TV remote")
 
 
-raise SystemExit(report(min_checks=281))
+raise SystemExit(report(min_checks=283))

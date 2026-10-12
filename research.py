@@ -1921,6 +1921,13 @@ _NUM_UNIT_RE = re.compile(
     r"(\d+(?:[.,]\d+)?)\s*(mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|"
     r"met(?:er|re)s?|in\b|inch(?:es)?|\"|”)?", re.I)
 
+#: "1.5 to 3 inches", "13.7–14.5 mm": the unit after the second number is the
+#: first one's too.
+_RANGE_UNIT_RE = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*(?:to|–|—|-)\s*\d+(?:[.,]\d+)?\s*"
+    r"(mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|in\b|"
+    r"inch(?:es)?|\"|”)", re.I)
+
 
 @dataclass
 class Fact:
@@ -1983,6 +1990,17 @@ def _numbers_mm(quote: str) -> list[float]:
             # sometimes cm. Both readings are allowed rather than guessing,
             # because the alternative is rejecting a correct quote.
             values.extend((number, number * 10.0))
+    # A RANGE STATES ITS UNIT ONCE. "Length: 1.5 to 3 inches" is 38.1 to
+    # 76.2 mm, and the 1.5 was read as 1.5 or 15 mm only, so a true quote of
+    # the shortest USB drive came back UNSUPPORTED (20261012_105938) — and
+    # the shortest is what a pocket's depth has to let stand proud.
+    for match in _RANGE_UNIT_RE.finditer(quote):
+        unit = match.group(2).lower().rstrip(".")
+        try:
+            values.append(float(match.group(1).replace(",", "."))
+                          * _TO_MM.get(unit, 1.0))
+        except ValueError:
+            continue
     return values
 
 
