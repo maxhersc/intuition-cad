@@ -5264,6 +5264,65 @@ try:
           _ctxs.requirements.get("features"))
 finally:
     _plr.get_agent_decision = _saved_decide
+section("the article a holder holds is recorded from verified research")
+# 20261012_105938: five USB drives, a spec with five pockets and no article,
+# sent back for one and answered again without it. Research had verified the
+# sizes; the harness records them.
+import research as _rs  # noqa: E402
+
+
+def _fact(field, value, mm, status=_rs.VERIFIED):
+    return _rs.Fact(field=field, value=value, value_mm=mm, status=status)
+
+
+_USB_FACTS = [_fact("thickness", "Less than 0.5 inches", 12.7),
+              _fact("maximum_length", "3 inches", 76.2),
+              _fact("maximum_width", "1 inch", 25.4)]
+_USB_SPEC = {"dimensions_mm": {"length": 155, "width": 24.7, "height": 82.2},
+             "features": [{"type": "pocket", "width_mm": 27.4, "depth_mm": 60}]}
+_USB_BRIEF = ("A desk holder for five USB drives.\n\nThe user's own words:\n"
+              "make a desk holder for 5 USB flash drives standing upright")
+_rec = design_checks.article_from_research(_USB_SPEC, _USB_FACTS,
+                                           "USB flash drive", _USB_BRIEF)
+check("a holder's missing article is recorded from the verified sizes",
+      _rec is not None and _rec[0]["article"] == {
+          "what": "USB flash drive", "size_mm": [76.2, 25.4, 12.7],
+          "source": "research", "count": 5}, _rec and _rec[0].get("article"))
+_aa_facts = [_fact("diameter", "13.7–14.5", 13.7), _fact("length", "49.5–50.5", 49.5),
+             _fact("diameter_mm", "14.2", 14.2)]
+_rec_aa = design_checks.article_from_research(
+    {"features": [{"type": "pocket", "diameter_mm": 14.4, "depth_mm": 40}]},
+    _aa_facts, "AA battery", "make a holder for six AA batteries")
+check("  ...each size the largest the facts give: a range's upper end",
+      _rec_aa is not None and _rec_aa[0]["article"]["size_mm"] == [14.5, 14.5, 50.5]
+      and _rec_aa[0]["article"]["count"] == 6, _rec_aa and _rec_aa[0]["article"])
+check("  ...nothing when the facts lack a size",
+      design_checks.article_from_research(_USB_SPEC, _USB_FACTS[1:],
+                                          "USB flash drive", _USB_BRIEF) is None)
+check("  ...nothing from facts that were not verified",
+      design_checks.article_from_research(
+          _USB_SPEC, [_fact(f.field, f.value, f.value_mm, _rs.MISQUOTED)
+                      for f in _USB_FACTS], "USB flash drive", _USB_BRIEF) is None)
+check("  ...nothing when the spec already records one",
+      design_checks.article_from_research(
+          dict(_USB_SPEC, article={"what": "x", "size_mm": [1, 2, 3]}),
+          _USB_FACTS, "USB flash drive", _USB_BRIEF) is None)
+check("  ...nor for a part that holds nothing",
+      design_checks.article_from_research(
+          _USB_SPEC, _USB_FACTS, "USB flash drive",
+          "a paperweight with five decorative recesses") is None)
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps(
+            {"thought": "s", "tool": "requirements", "spec": _USB_SPEC}), agent)
+    _ctxu = _plr.PipelineContext(brief=_USB_BRIEF)
+    _ctxu.research = _rs.Research(subject="USB flash drive", facts=_USB_FACTS)
+    _plr.stage_requirements(_ctxu)
+    check("the REAL requirements stage records it when the agent will not",
+          (_ctxu.requirements.get("article") or {}).get("size_mm")
+          == [76.2, 25.4, 12.7], _ctxu.requirements.get("article"))
+finally:
+    _plr.get_agent_decision = _saved_decide
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5726,4 +5785,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=988))
+raise SystemExit(report(min_checks=995))
