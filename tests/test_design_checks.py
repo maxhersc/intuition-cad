@@ -5515,6 +5515,13 @@ check("openings centred by negative parameters are compared",
 check("  ...and sizes still read only what is positive",
       dict(design_checks._parameters(_neg)) == {"w": 12.0}
       and design_checks._plan_params(_neg) == {"a_y": -12.0, "b_y": -3.0, "w": 12.0})
+check("a standoff placed by negative parameters is read too (20261011_214700)",
+      len(_sb({**_posts("sx", "sy"), "parameters": [
+          {"name": "sx", "value_mm": -40}, {"name": "sy", "value_mm": -25.5}]})) == 1)
+check("  ...and an opening centred by one",
+      len(_bc({**_boxed(_rj.replace("rj_x", "ox")), "parameters": [
+          {"name": "external_length", "value_mm": 90},
+          {"name": "ox", "value_mm": -35}]})) == 1)
 
 
 raise SystemExit(report(min_checks=947))

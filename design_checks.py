@@ -6416,7 +6416,7 @@ def _boss_clearance_findings(plan: dict) -> list[Finding]:
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = dict(_parameters(plan or {}))
+    params = _plan_params(plan or {})
     box = next((b for b in (_enclosure_box(st, params) for st in steps
                             if "[enclosure]" in st) if b), None)
     if not box or box.get("closure") != "screws":
@@ -6602,7 +6602,7 @@ def _standoff_boss_findings(plan: dict) -> list[Finding]:
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = dict(_parameters(plan or {}))
+    params = _plan_params(plan or {})
     box = next((b for b in (_enclosure_box(st, params) for st in steps
                             if "[enclosure]" in st) if b), None)
     if not box or box.get("closure") != "screws":
