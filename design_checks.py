@@ -1502,6 +1502,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _device_mount_findings(plan or {})
     findings += _board_hole_findings(plan or {}, requirements, brief)
     findings += _port_edge_findings(plan or {}, requirements, brief)
+    findings += _port_height_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -5648,6 +5649,90 @@ def _port_edge_findings(plan: dict | None, requirements,
         f"it is a hole, and the port it was for is walled in. Cut each in the "
         f"face its edge looks out of, centred on where the port sits along "
         f"that edge ({board.edges}).",
+        blocking=True)]
+
+
+#: How far an opening may stop short of the connector it is for, top or bottom.
+PORT_HEIGHT_SLACK_MM = 1.0
+_STANDOFF_HEIGHT = re.compile(r"stand[_-]?off.*(?:height|_h$|len)", re.I)
+
+
+def _post_top(steps: list[str], params: dict, floor: float) -> float | None:
+    """The height the board's posts stand to: where a board on them sits."""
+    for st in steps:
+        if "[enclosure]" in st or not _POST_WORDS.search(st) or _NOT_A_POST.search(st):
+            continue
+        for tup in _TUPLE.finditer(st):
+            parts = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", p)
+                     for p in _top_level_split(tup.group(1))]
+            if len(parts) != 3:
+                continue
+            z0 = _plan_value(parts[2], params)
+            tall = next((v for w in ("length", "height") if (v := _plan_value(
+                _size_expr(st, w) or "", params)) is not None), None)
+            if z0 is not None and tall:
+                return z0 + tall
+    tall = next((v for k, v in params.items() if _STANDOFF_HEIGHT.search(k)), None)
+    return floor + tall if tall else None
+
+
+def _port_height_findings(plan: dict | None) -> list[Finding]:
+    """A port opening, against the height its connector actually stands at.
+
+    20261011_214700 stood a Pi on 3 mm posts on a 2 mm floor and centred
+    every port opening at z = 1.6 — the board's thickness, read as a height
+    — so each one ran down through the floor and stopped before the
+    connector it was for began: a 16 mm USB stack standing from 6.6 to 22.6
+    behind an opening from -6.9 to 10.1. On posts, the board sits at their
+    top, and every connector stands its `above_board_mm` over the board
+    (`CONNECTORS`). An edge connector's opening has to cover that, within
+    `PORT_HEIGHT_SLACK_MM`. Blocking; the finding gives the centre.
+
+    Only for a box `[enclosure]` builds (it stands on z = 0, its floor the
+    wall), with posts whose height the plan states, and openings naming one
+    connector with a centre and a height that resolve.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    box = next((st for st in steps if "[enclosure]" in st), None)
+    if box is None:
+        return []
+    params = dict(_parameters(plan or {}))
+    hit = re.search(_BOX_SIDE.format(name="wall"), box, re.I)
+    floor = (_plan_value(hit.group(1), params) if hit else None) or 2.0
+    top = _post_top(steps, params, floor)
+    if top is None or top <= floor:
+        return []
+    board = top + BOARD_THICKNESS_MM
+    wrong = []
+    for n, st, whole in _opening_items(steps):
+        named = _connectors_named(st)
+        if len(named) != 1 or not _OPENING_FACE.search(st):
+            continue
+        con = CONNECTORS[named[0]]
+        coords = _centre_parts(st)
+        if con.entry != "edge" or not coords or len(coords) != 3:
+            continue
+        z = _plan_value(coords[2], params)
+        up = _opening_sizes(st, params)[1]
+        if z is None or not up:
+            continue
+        lo, hi = z - up / 2.0, z + up / 2.0
+        need_lo, need_hi = board, board + con.above_board_mm
+        if lo <= need_lo + PORT_HEIGHT_SLACK_MM and hi >= need_hi - PORT_HEIGHT_SLACK_MM:
+            continue
+        wrong.append(f"step {n}'s {con.name} opening runs z {lo:g} to {hi:g}, "
+                     f"and the {con.name} stands from {need_lo:g} to "
+                     f"{need_hi:g}: centre it at z {(need_lo + need_hi) / 2:g}")
+    if not wrong:
+        return []
+    return [Finding(
+        "D3",
+        f"The board stands on posts {top - floor:g} tall on a {floor:g} mm "
+        f"floor, so it sits at z {top:g} to {board:g}, and each connector "
+        f"stands its own height above that. S{'; '.join(wrong)[1:]}. "
+        f"An opening that does not cover its connector leaves the plug "
+        f"striking the wall.",
         blocking=True)]
 
 
