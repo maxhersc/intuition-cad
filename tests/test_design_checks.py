@@ -5418,6 +5418,27 @@ try:
           _ctxb.requirements)
 finally:
     _plr.get_agent_decision = _saved_decide
+section("a box whose corners [enclosure] rounds has broken its edges")
+# 20261012_124230: the planner added "fillet the outer vertical edges", the
+# repair removed it ([enclosure] already rounds them), D1 then blocked for no
+# edge break, and the planner added it again — two planner calls for nothing.
+def _d1(steps):
+    plan = {"design_intent": {"archetype": "a box"}, "parameters": [],
+            "steps": steps}
+    return [f for f in design_checks.check_plan(plan)
+            if "breaks any edge" in f.text or "breaks edges, but" in f.text]
+
+
+_BOX = ("1. [enclosure] Build base and lid: length_mm=101, width_mm=69, "
+        "height_mm=28, wall=2, lid=2, closure='screws'.")
+check("a plan whose only edge treatment is [enclosure]'s rounding passes D1",
+      _d1([_BOX, "2. [make_component] Base -> 'Base'."]) == [],
+      [f.text[:80] for f in _d1([_BOX])])
+check("  ...but not a box built with square corners and no fillet",
+      len(_d1([_BOX.replace("closure=", "corner_r_mm=0, closure="),
+               "2. [make_component] Base -> 'Base'."])) == 1)
+check("  ...nor a plan with no box and no fillet",
+      len(_d1(["1. [extrude_rectangle] Block 40 x 30 x 10 mm -> 'Block'."])) == 1)
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5880,4 +5901,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1010))
+raise SystemExit(report(min_checks=1013))

@@ -66,6 +66,7 @@ what it was load-bearing for.
 - A pocket's width takes the largest article, its depth the shortest — 2026-10-12
 - A case for a known board builds its box with [enclosure] — 2026-10-12
 - A case for a known board records the board as its article — 2026-10-12
+- A box whose corners [enclosure] rounds has broken its edges — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3333,4 +3334,24 @@ defensively. `test_design_checks` covers the Pi 4 and Pi 5 heights, a size
 the user gave, the existing-article and unknown-board silences, the
 `sink_less` read, and the real stage. With the call removed, the stage check
 fails.
+
+## A box whose corners [enclosure] rounds has broken its edges — 2026-10-12
+
+In the Pi 4 run 20261012_124230, the planner added "fillet the outer vertical
+edges". `plan_repair._rounded_by_enclosure` removed that step, correctly,
+because `[enclosure]` already rounds those corners at `corner_r_mm` (3 by
+default). D1 then blocked the plan as "No step in this plan breaks any edge",
+and the planner added the same fillet again. The repair and the check
+disagreed about what `[enclosure]` builds, which cost two planner calls,
+about six minutes.
+
+D1 now counts an `[enclosure]` step as a finishing pass unless it sets
+`corner_r` to 0, as it already counts `[gear_train]`. The "not in its last
+step" note now fires only on a plan that actually has a fillet or chamfer
+step, so a boxed plan without one is not told it "breaks edges" elsewhere.
+Replayed over 315 logged plans, the blocking verdict changes on 6 plans in 2
+runs, this one and a Pi 5 case (20261011_211124), each a needless block.
+`test_design_checks` covers the enclosure-only plan passing, and a
+square-cornered box and a plain block still failing. On the old code, the
+first check fails.
 
