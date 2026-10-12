@@ -2785,6 +2785,21 @@ cannot face, is BLOCKING. Swept over 251 logged plans, it fires on 12, all of
 them Pi cases with a port in the wrong wall: USB-A or Ethernet in a long wall,
 or micro-HDMI in a short one.
 
+**And at the height their connectors stand.** 20261011_214700 had every port
+in its right wall. It stood the Pi on 3 mm posts on a 2 mm floor, then centred
+every opening at z = 1.6, the board's thickness read as a height. Each opening
+ran down through the floor and stopped before its connector began: a 16 mm USB
+stack standing from 6.6 to 22.6 sat behind an opening from -6.9 to 10.1.
+`_port_height_findings` takes the posts' top from the plan (a post step's start
+z plus its length, or a standoff-height parameter). The board sits there, and
+each edge connector stands its `above_board_mm` over the board. Its opening
+must cover that span to within `PORT_HEIGHT_SLACK_MM`. BLOCKING, and the
+finding gives each centre. It runs only for an `[enclosure]` box, which stands
+on z = 0 with the wall as its floor, and only when the post height is stated.
+Swept over 253 logged plans (hyphens normalised, as `plan_repair` does first),
+it fires on 7, each with an opening that leaves part of its connector walled
+in.
+
 A step may also hold several openings as lettered items ("4. Add the port
 cutouts: a. RJ45 ... b. USB-A ..."), with `face_pocket` unbracketed and later
 items giving "Z = same as above" (20261011_142659). `_opening_items` splits

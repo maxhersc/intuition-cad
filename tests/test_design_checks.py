@@ -5464,4 +5464,40 @@ check("check_plan carries it",
           _ports(_CENTRED, [("USB-A", "-Y")]), None, _PI)))
 
 
-raise SystemExit(report(min_checks=942))
+section("a port opening covers the height its connector stands at")
+# 20261011_214700 stood a Pi on 3 mm posts on a 2 mm floor and centred every
+# opening at z = 1.6, the board's thickness read as a height: each ran down
+# through the floor and stopped before its connector began.
+_ph = design_checks._port_height_findings
+
+
+def _tall(openings, post="starting at (-39, -24.5, 2), length 4"):
+    return {"steps": ["1. [enclosure] Build base and lid: length 95, width 66, "
+                      "height 30, wall 2, lid 2, closure screws.",
+                      f"2. [rod] standoff, Ø6, along Z, {post}."]
+            + [f"{i}. [face_pocket] Cut the {name} opening on the +X face: "
+               f"width 15, height {h}, centre at (47.5, 0, {z}), through=yes"
+               for i, (name, z, h) in enumerate(openings, 3)]}
+
+
+# Posts 2 to 6, the board 6 to 7.6: a USB-C (3.3) stands 7.6 to 10.9, an
+# RJ45 (13.5) 7.6 to 21.1.
+_f = _ph(_tall([("USB-C", 1.6, 7), ("RJ45 Ethernet", 10, 8)]))
+check("openings below their connectors are blocked, each with its centre",
+      len(_f) == 1 and _f[0].blocking and "USB-C opening runs z -1.9 to 5.1" in _f[0].text
+      and "centre it at z 9.25" in _f[0].text and "RJ45 Ethernet stands from 7.6 to 21.1"
+      in _f[0].text, _f)
+check("openings that cover their connectors pass",
+      _ph(_tall([("USB-C", 9.25, 7), ("RJ45 Ethernet", 14.35, 14)])) == [])
+check("  ...the post height read from a parameter too",
+      _ph({**_tall([("USB-C", 1.6, 7)], post="at (-39, -24.5)"),
+           "parameters": [{"name": "standoff_height", "value_mm": 4}]}) != [])
+check("posts with no stated height, a header, and an unnamed opening are left alone",
+      _ph(_tall([("USB-C", 1.6, 7)], post="at (-39, -24.5, 2)")) == []
+      and _ph(_tall([("pin header", 1.6, 7), ("vent", 1.6, 7)])) == [])
+check("check_plan carries it",
+      any("striking the wall" in f.text for f in design_checks.check_plan(
+          _tall([("USB-C", 1.6, 7)]), None, "a box")))
+
+
+raise SystemExit(report(min_checks=947))
