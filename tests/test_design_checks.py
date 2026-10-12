@@ -5410,4 +5410,58 @@ check("a handle opening under 25 mm still is",
           _op_params(handle_opening=20), None, None)))
 
 
-raise SystemExit(report(min_checks=933))
+section("a known board's port openings go in the walls its ports face")
+# 20261011_211124 stood a Pi 5 on posts exactly under its holes, then cut the
+# USB-A and Ethernet openings in the long -Y wall and two more USB-A in +Y:
+# the board has them on its short X = 85 edge, which there faces +X.
+_pe = design_checks._port_edge_findings
+_CENTRED = [(-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)]
+
+
+def _ports(points, openings, box="length 90, width 61"):
+    plan = _on(points)
+    plan["steps"][0] = plan["steps"][0].replace("length 90, width 61", box)
+    plan["steps"] += [f"{len(plan['steps']) + i}. [face_pocket] Cut the {name} "
+                      f"opening on the {face} face: width 15, height 8, centre at "
+                      f"(0, 0, 10), through=yes" for i, (name, face) in
+                      enumerate(openings, 1)]
+    return plan
+
+
+_f = _pe(_ports(_CENTRED, [("USB-A", "-Y"), ("RJ45 Ethernet", "-Y"),
+                           ("USB-C", "+Y")]), None, _PI)
+check("USB-A and Ethernet in a long wall of a Pi case are blocked",
+      len(_f) == 1 and _f[0].blocking and "USB-A opening in -Y" in _f[0].text
+      and "RJ45 Ethernet opening in -Y" in _f[0].text
+      and "faces +X" in _f[0].text and "faces +X or" not in _f[0].text
+      and "USB-C opening" not in _f[0].text, _f)
+_ee = _pe(_ports([(39, -24.5), (-19, -24.5), (39, 24.5), (-19, 24.5)],
+                 [("USB-A", "+X")]), None, _PI)
+check("  ...and the posts fix which end: a board turned end for end faces -X",
+      len(_ee) == 1 and "faces -X." in _ee[0].text.replace(" —", "."), _ee)
+check("every port in the wall its edge faces passes",
+      _pe(_ports(_CENTRED, [("USB-A", "+X"), ("RJ45 Ethernet", "+X"),
+                            ("USB-C", "-Y"), ("micro-HDMI", "-Y")]), None, _PI) == [])
+check("  ...the Y edge either way round: the holes are symmetric in Y",
+      _pe(_ports(_CENTRED, [("micro-HDMI", "+Y")]), None, _PI) == [])
+check("  ...and with the board a quarter turn round in a box set the other way",
+      _pe(_ports([(-24.5, -39), (24.5, -39), (-24.5, 19), (24.5, 19)],
+                 [("USB-A", "+Y"), ("USB-C", "-X")], box="length 61, width 90"),
+          None, _PI) == [])
+_f = _pe(_ports([], [("USB-A", "-Y"), ("USB-A", "-X")]), None, _PI)
+check("with no posts the board lies along the box: a short-edge port in a long "
+      "wall is blocked",
+      len(_f) == 1 and "USB-A opening in -Y" in _f[0].text
+      and "opening in -X" not in _f[0].text and "+X or -X" in _f[0].text, _f)
+check("  ...and a box near square, with nothing to go by, is left alone",
+      _pe(_ports([], [("USB-A", "-Y")], box="length 70, width 64"), None, _PI) == [])
+check("an opening naming no connector, and a board the table does not know, "
+      "are left alone",
+      _pe(_ports(_CENTRED, [("vent", "-Y")]), None, _PI) == []
+      and _pe(_ports(_CENTRED, [("USB-A", "-Y")]), None, "a case for my pcb") == [])
+check("check_plan carries it",
+      any("walled in" in f.text for f in design_checks.check_plan(
+          _ports(_CENTRED, [("USB-A", "-Y")]), None, _PI)))
+
+
+raise SystemExit(report(min_checks=942))

@@ -2763,6 +2763,28 @@ the wall. On a box stated square, a smaller fillet is a real step and stays.
 `enclosure_layout` refuses such a radius outright, saying why, so a planner or
 builder that writes one is told before the kernel fails on it.
 
+**The ports go in the walls their edges face.** 20261011_211124 stood a Pi 5
+on posts exactly under its holes. It then cut the USB-A and Ethernet openings
+in the long -Y wall, and two more USB-A in +Y. The board has them on its short
+X = 85 edge, which in that box faces +X. Every one of those openings was a
+hole with no port behind it, and the ports themselves were walled in. Each
+`Board` now carries `ports`, the same facts as `edges` written as (connector,
+edge) in the board's own frame. `_port_edge_findings` turns those edges with
+the board.
+
+* When the posts fix how the board lies, the check uses `_board_poses`: every
+  flip or quarter turn that puts a hole under each post, less any pose whose
+  board would stand out through a wall of the box. Posts alone fit a board
+  turned end for end, because two X values fit either way round; the box is
+  what tells the ends apart.
+* When the posts do not fix it, the board lies along the box's longer side,
+  and only the axis is checked. A box within 10 mm of square is left alone.
+
+An opening naming a connector the board has, in a face that connector's edge
+cannot face, is BLOCKING. Swept over 251 logged plans, it fires on 12, all of
+them Pi cases with a port in the wrong wall: USB-A or Ethernet in a long wall,
+or micro-HDMI in a short one.
+
 A step may also hold several openings as lettered items ("4. Add the port
 cutouts: a. RJ45 ... b. USB-A ..."), with `face_pocket` unbracketed and later
 items giving "Z = same as above" (20261011_142659). `_opening_items` splits
