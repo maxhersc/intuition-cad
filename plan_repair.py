@@ -129,6 +129,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _box_at_its_corner(fixed)
     if note:
         notes.append(note)
+    note = _corner_over_wall(fixed)
+    if note:
+        notes.append(note)
     return fixed, notes
 
 
@@ -485,6 +488,46 @@ def _rounded_by_enclosure(plan: dict) -> str:
             f"[enclosure] (step {box + 1}) already rounds the box's four "
             f"vertical outside corners at corner_r_mm, so there is no edge left "
             f"there to fillet{set_radius}")
+
+
+def _corner_over_wall(plan: dict) -> str:
+    """Raise a box's corner radius that its wall leaves no room for.
+
+    `enclosure_layout` refuses a corner radius over 0 and no more than the
+    wall: the shell leaves the hollow's inside corners nothing to round, and
+    the kernel cannot build it. 20261011_214700 wrote "wall=wall_thickness
+    (2) ... corner_r=2", so its box could not be made at all — and every
+    check that reads the box through `enclosure_layout` went quiet on it.
+    The radius goes to just over the wall: one millimetre more, the action's
+    own default for its default wall.
+    """
+    steps = plan["steps"]
+    box = next((i for i, s in enumerate(steps)
+                if fusion_actions.step_action(s) == "enclosure"), None)
+    if box is None:
+        return ""
+    stated = _CORNER_SLOT.search(steps[box])
+    if not stated:
+        return ""
+    table = {design_checks._dim_name(str(p.get("name"))): p.get("value_mm")
+             for p in (plan.get("parameters") or []) if isinstance(p, dict)
+             and p.get("name") is not None}
+    radius = design_checks._eval_coord(stated.group(1).rstrip(".,;"), table)
+    wall_hit = _WALL_SLOT.search(steps[box])
+    wall_name = wall_hit and ("wall" + wall_hit.group(1)
+                              if wall_hit.group(1).startswith("_")
+                              else wall_hit.group(1))
+    wall = (design_checks._eval_coord(wall_name, table)
+            if wall_hit else None) or 2.0
+    if radius is None or not 0 < radius <= wall:
+        return ""
+    new = f"{wall + 1:g}"
+    end = stated.start(1) + len(stated.group(1).rstrip(".,;"))
+    steps[box] = steps[box][:stated.start(1)] + new + steps[box][end:]
+    return (f"set corner_r_mm={new} on step {box + 1}: a corner radius of "
+            f"{radius:g} is no more than the {wall:g} mm wall, which leaves the "
+            f"hollow's inside corners nothing to round, and the box cannot be "
+            f"built")
 
 
 def _box_corners_only(text: str, names: set[str]) -> bool:

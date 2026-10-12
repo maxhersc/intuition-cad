@@ -498,4 +498,30 @@ check("a wall given by its parameter's name is read through it",
       plan_repair.repair(_named_wall)[0]["steps"][1])
 
 
-raise SystemExit(report(min_checks=66))
+section("a corner radius the wall leaves no room for is raised")
+# 20261011_214700: "wall=wall_thickness (2) ... corner_r=2" — a box the
+# kernel cannot shell, and one every check reading it went quiet on.
+_cw = {"parameters": [{"name": "wall_thickness", "value_mm": 2}],
+        "steps": ["1. [user_parameters] Create the parameters.",
+                  "2. [enclosure] length=89, width=60, height=20, "
+                  "wall=wall_thickness, lid=2, corner_r=2, closure=screws."]}
+_cw_fixed, _cw_notes = plan_repair.repair(_cw)
+check("a corner radius equal to the wall goes to just over it",
+      "corner_r=3," in _cw_fixed["steps"][1]
+      and any("cannot be built" in n for n in _cw_notes), _cw_fixed["steps"][1])
+import fusion_actions as _fa_cw  # noqa: E402
+check("  ...and the box it leaves is one [enclosure] builds",
+      bool(_fa_cw.enclosure_layout({"length_mm": 89, "width_mm": 60, "height_mm": 20,
+                                    "closure": "screws", "wall_mm": 2, "lid_mm": 2,
+                                    "corner_r_mm": 3, "center_x_mm": 0,
+                                    "center_y_mm": 0, "lip_mm": 1.5,
+                                    "clearance_mm": 0.2, "screw": "M3",
+                                    "base_body": "Base", "lid_body": "Lid"})))
+for _r in ("corner_r=0", "corner_r_mm=4", "corner_r=2.5"):
+    _ok = copy.deepcopy(_cw)
+    _ok["steps"][1] = _ok["steps"][1].replace("corner_r=2", _r)
+    check(f"left alone: {_r} on a 2 mm wall",
+          plan_repair.repair(_ok)[0]["steps"][1] == _ok["steps"][1])
+
+
+raise SystemExit(report(min_checks=71))
