@@ -5118,6 +5118,56 @@ try:
           _ctxr.requirements.get("article"))
 finally:
     _plr.get_agent_decision = _saved_decide
+section("a lid nobody asked for is dropped from the spec")
+# 20261012_073018: "a holder for 6 AA batteries standing upright" was given a
+# snap-fit lid by the spec, and the planner spent three gate rounds on it.
+_aa_spec = {"part": "Holder for six AA batteries",
+            "features": [{"type": "hole", "diameter_mm": 14.7, "depth_mm": 40},
+                         {"type": "closure", "by": "snap fit"}],
+            "assumptions": ["Lid thickness assumed 2 mm"]}
+_AA_BRIEF = ("A holder for six AA batteries arranged upright in two rows of "
+             "three, to securely hold the batteries in place.\n\nThe user's "
+             "own words:\nmake a holder for 6 AA batteries standing upright, "
+             "in two rows of three")
+_dropped = design_checks.drop_unasked_closure(_aa_spec, _AA_BRIEF)
+check("a holder the user never asked to close loses its closure",
+      _dropped is not None
+      and not design_checks.spec_closures(_dropped[0])
+      and len(_dropped[0]["features"]) == 1
+      and "no [enclosure]" in _dropped[0]["assumptions"][-1], _dropped)
+check("  ...and the spec it was handed is not changed in place",
+      len(_aa_spec["features"]) == 2)
+for _words in ("make a case for a raspberry pi 5",
+               "a box for my SD cards",
+               "an AA holder with a lid",
+               "a battery holder, closed with two M3 screws",
+               "a pill organiser that snaps shut",
+               "a dust cover for the board",
+               "an enclosure for a sensor",
+               "a hinged holder for 6 AA cells"):
+    check(f"  ...kept when the user said {_words!r}",
+          design_checks.drop_unasked_closure(_aa_spec, _words) is None)
+check("  ...a spec with no closure has nothing to drop",
+      design_checks.drop_unasked_closure(
+          {"features": [{"type": "hole"}]}, "a holder") is None)
+check("  ...nor does a spec with no features",
+      design_checks.drop_unasked_closure({"part": "x"}, "a holder") is None)
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps(
+            {"thought": "s", "tool": "requirements", "spec": _aa_spec}), agent)
+    _ctxl = _plr.PipelineContext(brief=_AA_BRIEF)
+    _plr.stage_requirements(_ctxl)
+    check("the REAL requirements stage drops it before planning",
+          not design_checks.spec_closures(_ctxl.requirements),
+          _ctxl.requirements.get("features"))
+    _ctxl.requirements = dict(_aa_spec)
+    _plr.stage_requirements(_ctxl, instruction="make the pockets 1 mm wider")
+    check("  ...but a lid the spec being changed already had is kept",
+          design_checks.spec_closures(_ctxl.requirements),
+          _ctxl.requirements.get("features"))
+finally:
+    _plr.get_agent_decision = _saved_decide
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5580,4 +5630,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=956))
+raise SystemExit(report(min_checks=969))

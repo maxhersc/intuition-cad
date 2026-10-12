@@ -3258,10 +3258,13 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     _stage_banner("Requirements", "requirementsAgent")
 
     has_ref = ctx.reference_image is not None and Path(ctx.reference_image).exists()
+    previous = ctx.requirements
 
     spec_issues: list[str] = []
+    answered: list[tuple[str, str]] = []
 
     def build(qa):
+        answered[:] = qa
         ref_note = ""
         if has_ref:
             ref_note = (
@@ -3316,6 +3319,16 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     if raised:
         ctx.requirements, note = raised
         emit("note", text="Spec corrected: " + note)
+    # A lid only the spec wanted. Everything the user said counts: the brief,
+    # each answer they gave this stage, and a change they asked for — and the
+    # lid the spec being changed already has stays, since it was kept before.
+    said = " ".join([ctx.brief or "", instruction or "", user_words or ""]
+                    + [a for _, a in answered if a != ESTIMATE_INSTEAD])
+    if not design_checks.spec_closures(previous):
+        unasked = design_checks.drop_unasked_closure(ctx.requirements, said)
+        if unasked:
+            ctx.requirements, note = unasked
+            emit("note", text="Spec corrected: " + note)
     emit("requirements", spec=ctx.requirements)
     if log:
         log("requirementsAgent", decision, {"spec": ctx.requirements})

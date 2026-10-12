@@ -6099,6 +6099,53 @@ def raise_device_height(requirements: dict | None,
     return fixed, note
 
 
+#: Words in what the user said that make a lid theirs to want: a lid named,
+#: something closed, or a thing that is closed by nature (a case, a box).
+_ASKS_FOR_A_LID = re.compile(
+    r"\b(lids?|covers?|covered|caps?|clos\w*|seal\w*|screws?|snap\w*|"
+    r"latch\w*|hinge\w*|cases?|enclos\w*|box\w*|housings?|containers?|"
+    r"tins?|dust\w*|protect\w*|lock\w*|shut)\b", re.I)
+
+
+def spec_closures(requirements: dict | None) -> list[dict]:
+    """The spec's `closure` features: how its lid is held, if it has one."""
+    feats = (requirements or {}).get("features")
+    return [f for f in feats if isinstance(f, dict)
+            and str(f.get("type") or "").strip().lower() == "closure"
+            ] if isinstance(feats, list) else []
+
+
+def drop_unasked_closure(requirements: dict | None,
+                         words: str | None) -> tuple[dict, str] | None:
+    """The spec without a lid nobody asked for, and a note; None if kept.
+
+    20261012_073018 asked for "a holder for 6 AA batteries standing upright".
+    The spec added `{"type": "closure", "by": "snap fit"}` to "prevent
+    the batteries moving vertically", and the planner then spent every
+    replan on the lid: a revolve and a pattern, then six pockets and a lid
+    plate, then an [enclosure] with its lid on screws, across three gate
+    rounds, for a part that holds by its pockets. A lid is the user's to
+    ask for. *words* is everything the user said (the brief, its answers,
+    a change they asked for), and a closure stays the moment any of it
+    names one or names a thing that is closed by nature.
+    """
+    spec = requirements or {}
+    closures = spec_closures(spec)
+    if not closures or _ASKS_FOR_A_LID.search(words or ""):
+        return None
+    how = ", ".join(str(f.get("by") or "a lid") for f in closures)
+    note = (f"the closure ({how}) dropped by the harness: nothing the user "
+            f"said asks for a lid, so the part is open and holds by its own "
+            f"shape. Build no lid, no lid plate and no [enclosure]")
+    fixed = dict(spec)
+    fixed["features"] = [f for f in spec["features"]
+                         if not (isinstance(f, dict)
+                                 and str(f.get("type") or "").strip().lower()
+                                 == "closure")]
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
 #: A step that holds a board in place: standoffs or posts at its mounting
 #: holes, a ledge or rails it rests on, or screws through it.
 _BOARD_MOUNT = re.compile(
