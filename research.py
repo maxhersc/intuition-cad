@@ -2381,7 +2381,8 @@ def _tolerance_lines(facts) -> list[str]:
             f"  • {fact.field} runs {lo:g}–{hi:g} mm: a pocket, slot or "
             f"sleeve that must take ANY real one is sized from {hi:g}, the "
             f"upper end, never a typical value; a peg that must fit INTO one, "
-            f"from {lo:g}.")
+            f"from {lo:g}; a pocket's DEPTH, from {lo:g} too, so even the "
+            f"shortest stands proud to be pulled out.")
     return (["\nRANGES ARE TOLERANCES — size to the end that always fits:"]
             + lines) if lines else []
 

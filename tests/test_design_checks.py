@@ -5296,6 +5296,23 @@ _rec_aa = design_checks.article_from_research(
 check("  ...each size the largest the facts give: a range's upper end",
       _rec_aa is not None and _rec_aa[0]["article"]["size_mm"] == [14.5, 14.5, 50.5]
       and _rec_aa[0]["article"]["count"] == 6, _rec_aa and _rec_aa[0]["article"])
+_rec_usb2 = design_checks.article_from_research(
+    _USB_SPEC, _USB_FACTS + [_fact("length", "1.5 to 3 inches", 38.1)],
+    "USB flash drive", _USB_BRIEF)
+check("  ...and the shortest a verified length range gives, for the depth",
+      _rec_usb2 is not None and _rec_usb2[0]["article"]["size_mm"][0] == 76.2
+      and _rec_usb2[0]["article"].get("shortest_mm") == 38.1,
+      _rec_usb2 and _rec_usb2[0]["article"])
+_usb_upright = {"dimensions_mm": {"length": 155, "width": 24.7, "height": 74.2},
+                "features": [{"type": "pocket", "length_mm": 27.4,
+                              "width_mm": 14.5, "depth_mm": 70.2}],
+                "article": {"what": "USB flash drive",
+                            "size_mm": [76.2, 25.4, 12.7], "shortest_mm": 38.1}}
+_sl_usb = design_checks.sink_less(_usb_upright, _USB_BRIEF)
+check("  ...which sink_less lets stand proud, not the longest",
+      _sl_usb is not None and _sl_usb[0]["features"][0]["depth_mm"] == 32.1
+      and _sl_usb[0]["dimensions_mm"]["height"] == 36.1,
+      _sl_usb and (_sl_usb[0]["features"], _sl_usb[0]["dimensions_mm"]))
 check("  ...nothing when the facts lack a size",
       design_checks.article_from_research(_USB_SPEC, _USB_FACTS[1:],
                                           "USB flash drive", _USB_BRIEF) is None)
@@ -5785,4 +5802,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=995))
+raise SystemExit(report(min_checks=997))

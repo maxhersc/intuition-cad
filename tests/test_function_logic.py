@@ -484,6 +484,27 @@ check("one standing proud by less than a fingertip is blocked",
       "3.5 mm proud" in _one(release(47)))
 check("one standing proud by enough to grip is silent",
       release(44.5) == [] and release(30) == [])
+# 20261012_105938: five USB drives "at most 3 in long" got 70 mm pockets, and
+# a 55 mm drive sank 15 mm under the rim. The cavity takes the longest; the
+# depth has to let the SHORTEST stand proud.
+def release_varied(depth, shortest):
+    fn = {**CELL, "cavity_mm": [15, 15, depth]}
+    p = plan(fn, steps=BASE_STEPS + [
+        f"4. Cut a Ø15 hole {depth:g} mm deep into the top face."])
+    p["design_intent"]["envelope_mm"] = {"width": 40, "depth": 40,
+                                         "height": 80}
+    req = {"article": {"what": "AA cell", "size_mm": [14.5, 14.5, 50.5],
+                       "shortest_mm": shortest}}
+    return [f for f in check_plan(p, req) if "cannot be taken out" in f.text]
+
+
+check("a depth the longest stands proud of, but the shortest sinks in, is blocked",
+      "no deeper than 34 mm" in _one(release_varied(44.5, 40.0)),
+      _one(release_varied(44.5, 40.0)))
+check("  ...and a depth the shortest stands proud of is silent",
+      release_varied(34, 40.0) == [])
+check("  ...as is the same depth when every real one is one length",
+      release(44.5) == [])
 NOTCH = BASE_STEPS + ["4. Cut a Ø15 hole 52 mm deep into the top face.",
                       "5. Cut a finger notch 14 mm wide and 8 mm deep through "
                       "the wall at the mouth of each hole."]
@@ -797,4 +818,4 @@ check("a FLAT article lies flat, opening up, one pocket per article",
 check("  ...and with several, each cavity's notch goes through its own side wall",
       "EVERY cavity needs its OWN way out" in _MM and "not through the row's ends" in _MM)
 
-raise SystemExit(report(min_checks=83))
+raise SystemExit(report(min_checks=86))

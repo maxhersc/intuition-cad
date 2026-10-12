@@ -63,6 +63,7 @@ what it was load-bearing for.
 - The spec's pockets: a floor, the article proud, and the article recorded — 2026-10-12
 - A holder of articles is not a vessel — 2026-10-12
 - The article recorded from verified research when the spec will not — 2026-10-12
+- A pocket's width takes the largest article, its depth the shortest — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3251,4 +3252,31 @@ On the two live cases, it gives USB 76.2 x 25.4 x 12.7 mm (count 5) and AA
 `test_design_checks` covers both, plus four silences (a missing size,
 unverified facts, an existing article, a non-holder) and the real stage. With
 the stage call removed, the stage check fails.
+
+## A pocket's width takes the largest article, its depth the shortest — 2026-10-12
+
+20261012_105938 built five pockets for USB drives, with openings of
+27.4 x 14.5 mm, which take even a 76 x 25 x 13 mm drive. They are 70.2 mm deep,
+which is "the longest drive minus 6", so the longest stands 6 mm proud. A
+typical 55 mm drive sinks 15 mm under the rim and cannot be pulled out. The
+inspector passed it. AA cells vary by 1 mm and hid this; USB drives run from
+38 to 76 mm and do not. A cavity's cross-section has to take the LARGEST real
+article, and its depth has to let the SHORTEST stand proud.
+
+- `article_from_research` records `shortest_mm` from a verified length range.
+  It is unit-aware: a "1.5 to 3 inches" fact carries 38.1 mm, and needed #292
+  before it could be verified at all.
+- `sink_less` grips by `shortest_mm` when that is at least 12 mm, and the
+  part's height follows.
+- The gate's release check (`_release_findings`, via `check_plan`'s
+  requirements and `_article_shortest`) judges the article's long axis by the
+  spec's shortest. A 44.5 mm pocket for cells known to run down to 40 mm is
+  now told "no deeper than 34 mm". It is silent when every real one is one
+  length.
+- `research.render`'s range line now says a pocket's depth comes from the
+  lower end. `requirementsAgent`'s `article` field names `shortest_mm`.
+
+`test_function_logic` covers the gate in both directions, and
+`test_design_checks` covers the recording and the correction. On the old code
+all three fail.
 

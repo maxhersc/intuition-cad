@@ -1376,7 +1376,8 @@ def _release_findings(fn: dict, plan: dict, holds: str, access: str,
 
 
 def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
-                          access: str, through: bool) -> list[Finding]:
+                          access: str, through: bool,
+                          shortest: float | None = None) -> list[Finding]:
     """Does the article actually go into the cavity the plan builds for it?
 
     The direction check asks whether the article can leave; this asks whether
@@ -1489,7 +1490,12 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
                 f"retainer that takes up the slack. "
                 f"{hint}", blocking=False))
         length = article[i]
-        findings += _release_findings(fn, plan, holds, access, article[i], depth)
+        # THE SHORTEST REAL ONE HAS TO STAND PROUD, not the size the cavity
+        # is cut to take. Five USB drives "at most 3 in long" had 70 mm
+        # pockets; a 55 mm drive sank 15 mm under the rim (20261012_105938).
+        grip = (shortest if shortest and article[i] == max(article)
+                and shortest < article[i] else article[i])
+        findings += _release_findings(fn, plan, holds, access, grip, depth)
         if not lidded and depth < ARTICLE_MIN_INSERTION * length:
             findings.append(Finding(
                 "D3",
@@ -1542,7 +1548,8 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
     return findings
 
 
-def _function_findings(intent: dict, plan: dict) -> list[Finding]:
+def _function_findings(intent: dict, plan: dict,
+                       shortest: float | None = None) -> list[Finding]:
     """Check what the part says it holds against how it says it holds it.
 
     ONE FINDING PER KIND OF PROBLEM, never a pile, and the structural ones come
@@ -1742,7 +1749,7 @@ def _function_findings(intent: dict, plan: dict) -> list[Finding]:
     if (mode == "encloses" and access is not None
             and not any(f.blocking for f in findings)):
         findings += _article_fit_findings(fn, intent, plan, holds, access,
-                                          bool(exempt))
+                                          bool(exempt), shortest)
 
     # What closes each direction has to be BUILT. Advisory: these entries are
     # mostly the base solid's own walls and floor, which a plan states in
@@ -1814,7 +1821,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     if well_formed:
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
-        findings += _function_findings(intent, plan or {})
+        findings += _function_findings(intent, plan or {},
+                                       _article_shortest(requirements))
         findings += _article_spec_findings(intent, requirements)
         findings += _frame_findings(plan or {}, intent)
         findings += _enclosure_findings(plan or {})
@@ -5382,6 +5390,14 @@ def _spec_dims(requirements) -> dict[str, float]:
 ARTICLE_SPEC_TOLERANCE_MM = 0.3
 
 
+def _article_shortest(requirements) -> float | None:
+    """The shortest a real article comes in along its long side, if known."""
+    art = (requirements or {}).get("article") if isinstance(
+        requirements, dict) else None
+    v = _number(art.get("shortest_mm")) if isinstance(art, dict) else None
+    return v if v and v > 0 else None
+
+
 def _article_spec_findings(intent: dict, requirements) -> list[Finding]:
     """The plan's article has to be the SPEC's article, at the spec's size.
 
@@ -6204,6 +6220,7 @@ def article_from_research(requirements: dict | None, facts, subject: str,
     if not needs_article(spec, brief) or not subject:
         return None
     best: dict[str, float] = {}
+    shortest: float | None = None
     for fact in facts or []:
         if str(getattr(fact, "status", "VERIFIED")) != "VERIFIED":
             continue                   # a recalled number is not a size
@@ -6212,12 +6229,19 @@ def article_from_research(requirements: dict | None, facts, subject: str,
             continue
         value = str(getattr(fact, "value", ""))
         hit = _FACT_RANGE.search(value)
+        low = None
         if hit and mm > 0:
             lo, hi = sorted((float(hit.group(1)), float(hit.group(2))))
-            if lo > 0 and abs(mm - lo) / lo < 0.02:
-                mm *= hi / lo                  # the same unit, its upper end
+            # value_mm is the range's low end in mm, whatever unit the page
+            # wrote: "1.5 to 3 inches" carries 38.1.
+            unit = next((k for k in (1.0, 10.0, 25.4, 1000.0)
+                         if lo > 0 and abs(mm - lo * k) / (lo * k) < 0.02), None)
+            if unit is not None:
+                low, mm = mm, hi * unit        # its upper end, in mm
         field = str(getattr(fact, "field", ""))
         role = next((r for r, pat in _FACT_ROLE if pat.search(field)), None)
+        if role == "length" and low is not None:
+            shortest = round(low if shortest is None else min(shortest, low), 1)
         if role is not None:
             best[role] = max(best.get(role, 0.0), round(mm, 1))
     if "dia" in best and "length" in best:
@@ -6228,6 +6252,8 @@ def article_from_research(requirements: dict | None, facts, subject: str,
     else:
         return None
     article = {"what": subject, "size_mm": size, "source": "research"}
+    if shortest is not None and shortest < max(size):
+        article["shortest_mm"] = shortest
     count = re.search(r"\b(\d+|" + "|".join(_COUNT_WORD) + r")\b",
                       (brief or "").split("own words:")[-1], re.I)
     if count:
@@ -6236,7 +6262,9 @@ def article_from_research(requirements: dict | None, facts, subject: str,
     fixed = dict(spec, article=article)
     note = (f"the article recorded by the harness from verified research: "
             f"{subject}, {' x '.join(f'{v:g}' for v in size)} mm — the "
-            f"largest each size comes in, so every pocket takes any real one")
+            f"largest each size comes in, so every pocket takes any real one"
+            + (f"; the shortest is {shortest:g} mm long, and a pocket's depth "
+               f"lets that one stand proud" if "shortest_mm" in article else ""))
     fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
     return fixed, note
 
@@ -6272,6 +6300,9 @@ def sink_less(requirements: dict | None,
             or spec_closures(spec) or _RELEASE_WORDS.search(feats_text)):
         return None
     length = max(dims)
+    short = _number(art.get("shortest_mm"))
+    if short and SINK_LESS_MIN_ARTICLE_MM <= short < length:
+        length = short          # the shortest real one has to stand proud too
     grip = round(length - RELEASE_MIN_PROUD_MM, 1)
     cavities = _spec_cavities(spec)
 
