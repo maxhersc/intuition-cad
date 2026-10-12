@@ -6190,6 +6190,19 @@ def run_builder(
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = format_state_for_prompt(ctx.state)
         _forget_from(ctx, seq)
+        # A REWIND TAKES THE LAID-OUT STEPS WITH IT, so the harness puts them
+        # back. 20261012_124230's Pi 4 case passed 92 of 92 checks against
+        # the drawing; a critique rewound it to before plan step 11, the port
+        # openings went, nothing rebuilt them, and the builder failed five
+        # scripts in a row trying: the part it finished with passed 20.
+        nonlocal harness_pending, harness_forced
+        again = [item for item in (ctx.plan or {}).get("harness_actions") or []
+                 if isinstance(item, dict) and item.get("action")
+                 and isinstance(item.get("plan_step"), int)
+                 and item["plan_step"] >= which]
+        if again:
+            harness_pending = again
+            harness_forced = isinstance(harness_after, int) and harness_after < which
         removed = (current - marker) if current is not None else None
         for step in steps:
             if (step.get("tool") == "run_script"
@@ -6233,6 +6246,9 @@ def run_builder(
     harness_pending = [item for item in (ctx.plan or {}).get("harness_actions") or []
                        if isinstance(item, dict) and item.get("action")]
     harness_after = (ctx.plan or {}).get("harness_after_step")
+    # Set by a rewind that left the box standing: its laid-out steps run
+    # again at once, whatever this run has or has not claimed.
+    harness_forced = False
 
     # THE BOX'S BODIES ARE WHAT THE BUILDER NAMED THEM. The layout targets the
     # names the [enclosure] step gives; a Pi 4 builder read "-> base body
@@ -6240,11 +6256,12 @@ def run_builder(
     # all 16 laid-out steps failed on 'Base' (20261012_120658). The one body
     # whose name holds the layout's is the one meant.
     def _run_harness_actions() -> None:
-        nonlocal harness_pending
+        nonlocal harness_pending, harness_forced
         claimed = _claimed_plan_steps(steps)
-        if not harness_pending or not claimed.get(harness_after):
+        if not harness_pending or not (claimed.get(harness_after)
+                                       or harness_forced):
             return
-        todo, harness_pending = harness_pending, []
+        todo, harness_pending, harness_forced = harness_pending, [], False
         built = 0
         for item in todo:
             if claimed.get(item.get("plan_step")):

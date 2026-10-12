@@ -461,7 +461,7 @@ check("the harness built every laid-out step under its own plan step",
       _laid == list(range(2, 2 + 15)) and _out.scripts_run == 16
       and _out.failures == 0 and not _out.unlabelled and _out.ended == "done",
       (_out.scripts_run, _out.failures, _out.unlabelled, _out.ended))
-_probe = KERNEL.request("execute_script", script=(
+_probe_script = (
     "from FreeCAD import Vector as V\n"
     "b, l = body('Base'), body('Lid')\n"
     "op = lambda s, x, y, z: not s.isInside(V(x, y, z), 0.01, True)\n"
@@ -473,10 +473,40 @@ _probe = KERNEL.request("execute_script", script=(
     "front = all(op(b, bx+a, yw, 6.6+u/2) for a, u in ((11.2,3.3),(25.8,3.5),(39.2,3.5)))\n"
     "lz = (l.BoundBox.ZMin + l.BoundBox.ZMax)/2\n"
     "header = all(op(l, bx+32.5+d, by+52.5, lz) for d in (-25,0,25))\n"
-    "print('LAID', posts, side, front, header)\n"), timeout=120)
+    "print('LAID', posts, side, front, header)\n")
+_probe = KERNEL.request("execute_script", script=_probe_script, timeout=120)
 check("  ...and the case holds the board on posts, every port open, the header clear",
       "LAID True True True True" in (_probe.get("stdout") or ""),
       _probe.get("stdout") or _probe.get("error"))
+
+# 20261012_124230: a critique's rebuild rewound a verified Pi 4 case to before
+# its first port opening; nothing rebuilt the laid-out steps, and the case it
+# finished with had no ports. A rewind now hands them back to the harness.
+_first_port = min(a["plan_step"] for a in _pi["harness_actions"]
+                  if a["action"] == "face_pocket")
+_rebuild = [{"tool": "rewind", "plan_step": _first_port},
+            {"tool": "done", "summary": "rebuilt"}]
+_at = {"i": 0}
+
+
+def _scripted(prompt, image_path=None, text_model=None):
+    i = min(_at["i"], len(_rebuild) - 1)
+    _at["i"] += 1
+    return json.dumps({"thought": "scripted", **_rebuild[i]})
+
+
+_real_model = pipeline.call_vision_model
+pipeline.call_vision_model = _scripted
+try:
+    _out3 = pipeline.run_builder("geometryAgent", _ctx, "body", ["fix the ports"],
+                                 lambda *a: None, max_steps=12)
+finally:
+    pipeline.call_vision_model = _real_model
+_probe3 = KERNEL.request("execute_script", script=_probe_script, timeout=120)
+check("a rebuild that rewinds past the laid-out ports gets them all back",
+      "LAID True True True True" in (_probe3.get("stdout") or "")
+      and _out3.failures == 0,
+      (_probe3.get("stdout") or _probe3.get("error"), _out3.failures))
 # 20261012_120658: the builder named the box's bodies from the step's prose,
 # 'BaseBody' and 'LidBody', and all 16 laid-out steps failed on 'Base'.
 _pi2, _ = plan_repair.repair({
@@ -497,4 +527,4 @@ check("  ...onto the box's own bodies when the builder named them otherwise",
       (_out2.scripts_run, _out2.failures, _out2.ended))
 
 KERNEL.stop()
-raise SystemExit(report(min_checks=53))
+raise SystemExit(report(min_checks=54))
