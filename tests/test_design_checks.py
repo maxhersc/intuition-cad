@@ -4788,6 +4788,32 @@ check("a box with no screws has no bosses to stand in",
 check("check_plan carries it",
       any("screw boss" in f.text and "holds nothing" in f.text
           for f in design_checks.check_plan(_posts(-40, -25.5))))
+section("a position named by a negative parameter is read")
+# 20261011_214700 centred its box on the origin and named every position:
+# `standoff1_x = -37.5`, `usb_a_y = -12`. `_parameters` keeps only positive
+# numbers (it is read as sizes), so each of those names resolved to nothing.
+_neg = {"parameters": [{"name": "a_y", "value_mm": -12},
+                       {"name": "b_y", "value_mm": -3},
+                       {"name": "w", "value_mm": 12}],
+        "steps": [
+            "1. [face_pocket] Cut slot: width w, height 4, through on the -X face, "
+            "centre at (-44.5, a_y, 5).",
+            "2. [face_pocket] Cut slot: width w, height 4, through on the -X face, "
+            "centre at (-44.5, b_y, 5)."]}
+check("openings centred by negative parameters are compared",
+      len(design_checks._overlapping_opening_findings(_neg)) == 1)
+check("  ...and sizes still read only what is positive",
+      dict(design_checks._parameters(_neg)) == {"w": 12.0}
+      and design_checks._plan_params(_neg) == {"a_y": -12.0, "b_y": -3.0, "w": 12.0})
 
 
-raise SystemExit(report(min_checks=879))
+check("a standoff placed by negative parameters is read too (20261011_214700)",
+      len(_sb({**_posts("sx", "sy"), "parameters": [
+          {"name": "sx", "value_mm": -40}, {"name": "sy", "value_mm": -25.5}]})) == 1)
+check("  ...and an opening centred by one",
+      len(_bc({**_boxed(_rj.replace("rj_x", "ox")), "parameters": [
+          {"name": "external_length", "value_mm": 90},
+          {"name": "ox", "value_mm": -35}]})) == 1)
+
+
+raise SystemExit(report(min_checks=883))
