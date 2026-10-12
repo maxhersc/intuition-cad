@@ -3481,3 +3481,19 @@ gaps. `test_plan_repair` covers the slot-named plan end to end, and
 `test_design_checks` covers the three spellings. On the old parsers, the
 end-to-end check fails.
 
+**A box step that names no size (2026-10-12).** The next Pi 4 run
+(20261012_144610) was the first whose first plan did exactly what the spec
+asked: one `[enclosure]` step and no posts or ports of its own. Its box step
+said only "hollowed open at the top with wall_thickness ... closure screws M3".
+It declared `external_length`, `external_width` and `external_height`, and
+never said they were the box's. With no size in it the box read as nothing,
+so the board was never laid out. The reviewer then paused to ask how 89 x 60
+x 30 could hold the board. `plan_repair._box_size_from_parameters` runs first
+among the box repairs. It applies only when the step names no size slot and
+exactly one parameter per axis is plainly the box's outer size
+(`external_`/`outer_`/`overall_`/`case_`/`box_`/`enclosure_`/`total_`). It
+writes them into the step, and keeps the change only if the box then reads.
+On the logged plan the layout then runs: the box grows to 101 x 69, 16
+laid-out steps, 0 blocking findings. `test_plan_repair` covers that plan,
+and the two-candidate silence.
+
