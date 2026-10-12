@@ -11,6 +11,9 @@ Sections in this file:
 - A rewind that empties the design is refused once — 2026-10-10
 - A failure that is only "it is already there" is counted built — 2026-10-10
 - A finishing step refused twice is set aside at once — 20261012_032709
+- The summary claimed a lid that was never built — 20261008_144235
+- A step that will not build is set aside, not the build — 20261008_144235
+- The harness's laid-out steps find the box's real bodies — 2026-10-12
 
 
 ## Builder reliability
@@ -20,8 +23,6 @@ One observed build spent 8 of 13 steps flailing and never reached the
 inspector at all. Two guards, both with tests:
 
 - **Nothing in the system knew how to give up, and that is why runs never
-- The summary claimed a lid that was never built — 20261008_144235
-- A step that will not build is set aside, not the build — 20261008_144235
   ended.** The builder's only exits were `done` and the 40-step cap, so an
   operation that simply could not be made to work consumed every remaining
   step: across the 18 logged geometry builds, **7 ended on 5 or more
@@ -1416,4 +1417,22 @@ and the builder's next prompt says so. `test_retry_escalation` drives the real
 builder with a last-step fillet that fails at R1, R0.8 and R0.5. The step is
 set aside after the second refusal and the build ends `done`; with the rule
 removed, nothing is set aside.
+
+## The harness's laid-out steps find the box's real bodies — 2026-10-12
+
+The Pi 4 rerun (20261012_120658) was the first case for a second board to get
+its posts, ports and header laid out from the drawing. Every one of the 16
+laid-out steps failed: "no body named 'Base'. The design holds ['BaseBody',
+'LidBody']". The plan's `[enclosure]` step read "-> base body 'BaseBody', lid
+body 'LidBody'". The builder passed those names as the box's base and lid body
+slots, while the layout had targeted the slots' defaults. The
+header slot was set aside, and the inspector failed the part for missing it.
+
+`_run_harness_actions` now resolves each laid-out step's `body_name` against
+the design as it stands (`_box_body`). It keeps the name if a body has it;
+otherwise it uses the one body whose name contains it, so 'Base' finds
+'BaseBody'. It never guesses between two candidates. `test_kernel_pipeline`
+drives the real `run_builder` against the real kernel with a builder that
+names the box 'BaseBody'/'LidBody': all 15 laid-out steps build. Without the
+lookup, 15 of 15 fail, which is the live failure exactly.
 
