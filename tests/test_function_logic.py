@@ -747,4 +747,42 @@ check("a holder with no lid still takes a share, and is told the holder's way",
       and "40% of its length" in _dc.cavity_hint([85, 56, 17.6], "+Z"))
 
 
-raise SystemExit(report(min_checks=77))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("every pocket of a holder has a notch that actually reaches it")
+# 20261012_035555, four SD cards in a row: all four notches cut through the
+# end faces. Only the outer two pockets were reached; the kernel refused the
+# two long notches meant for the inner ones, and two cards were left in
+# pockets nothing could get them out of.
+import design_checks as _dcn  # noqa: E402
+
+
+def _tray(notches):
+    return {"design_intent": {"function": {"article_mm": [32, 24, 2.1]}},
+            "parameters": [{"name": "pl", "value_mm": 32.4},
+                           {"name": "pw", "value_mm": 24.4},
+                           {"name": "pd", "value_mm": 2.5}],
+            "steps": ["1. [extrude_rectangle] length 36.4, width 107.6, height 4.5"]
+            + [f"{i}. [cut_pocket] Cut a pocket at center (0, {y}), length pl, "
+               f"width pw, depth pd." for i, y in enumerate((-39.6, -13.2, 13.2, 39.6), 2)]
+            + [f"{i}. [face_pocket] Cut a finger notch on the {face} face, centered "
+               f"at {at}, Z=2.3, length 12, through" for i, (face, at)
+               in enumerate(notches, 6)]}
+
+
+_ends = _dcn._notch_reach_findings(_tray([("-Y", "X=0"), ("-Y", "X=0"),
+                                          ("+Y", "X=0"), ("+Y", "X=0")]))
+check("notches all cut through the end faces leave the inner pockets unreached",
+      len(_ends) == 1 and _ends[0].blocking and "2 of the 4 pockets" in _ends[0].text
+      and "(0, -13.2) borders -X and +X" in _ends[0].text, _ends)
+check("  ...a notch through each pocket's own side wall is silent",
+      _dcn._notch_reach_findings(_tray([("+X", f"Y={y}") for y in
+                                        (-39.6, -13.2, 13.2, 39.6)])) == [])
+check("  ...and so is a holder whose card stands proud enough to grip",
+      _dcn._notch_reach_findings({**_tray([("-Y", "X=0")]), "design_intent": {
+          "function": {"article_mm": [32, 24, 12]}}}) == [])
+check("  ...and check_plan carries it",
+      any("cannot be emptied" in f.text for f in check_plan(_tray(
+          [("-Y", "X=0"), ("-Y", "X=0"), ("+Y", "X=0"), ("+Y", "X=0")]))))
+
+raise SystemExit(report(min_checks=81))

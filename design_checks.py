@@ -1153,6 +1153,130 @@ def cavity_hint(article: list[float], access: str, lidded: bool = False) -> str:
             f"wall round that for the envelope.")
 
 
+_POCKET_STEP = re.compile(r"\[(?:cut_pocket|clear_void)\]")
+_SIDE_BODY = re.compile(r"\[(?:extrude_rectangle|enclosure)\]")
+
+
+def _axis_value(step: str, axis: str, params: dict) -> float | None:
+    """A step's X or Y, from its centre tuple or a named "X = ..."."""
+    parts = _centre_parts(step)
+    if parts and len(parts) >= 2:
+        return _plan_value(parts["xy".index(axis)], params)
+    tup = re.search(r"\bcent(?:re|er)(?:ed)?\s*(?:at)?\s*\(([^()]*)\)", step, re.I)
+    if tup:
+        bits = _top_level_split(tup.group(1))
+        if len(bits) >= 2:
+            return _plan_value(bits["xy".index(axis)], params)
+    hit = re.search(rf"\b{axis}\s*=\s*([^,;)]+)", step, re.I)
+    return _plan_value(hit.group(1).split("=")[-1], params) if hit else None
+
+
+def _notch_reach_findings(plan: dict) -> list[Finding]:
+    """Each sunk pocket of a holder, against the notch that has to reach it.
+
+    20261012_035555, "an sd card holder for 4 full-size sd cards": four
+    pockets in a row along Y, each 2.5 deep for a 2.1 mm card, and a finger
+    notch for each — all four cut through the -Y and +Y END faces. A notch
+    through an outer face opens only the pocket nearest that face; the two
+    meant for the inner pockets had to cut through an outer pocket and the
+    wall beyond it, mostly air, and the kernel refused them ("the pocket
+    removed only 182.4 mm3 of the 528.0 it"). They were set aside, and the
+    finished holder kept two of its four cards in pockets nothing can get
+    them out of, while the release check passed the plan for naming notches.
+
+    Blocking, for two or more pockets cut into one body, when an article
+    sunk in them (standing less than `RELEASE_MIN_PROUD_MM` proud) has a
+    pocket that no notch reaches. The finding names the outer walls that
+    pocket does border, where its notch can go.
+    """
+    intent = plan.get("design_intent") if isinstance(plan, dict) else None
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    article = _three_dims(fn.get("article_mm")) if isinstance(fn, dict) else None
+    raw = plan.get("steps") if isinstance(plan, dict) else None
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    if article is None or not steps:
+        return []
+    params = _plan_params(plan)
+    body = next((st for st in steps if _SIDE_BODY.search(st)), None)
+    if body is None:
+        return []
+    size = [_plan_value(m.group(1), params) if (m := re.search(
+        rf"\b{k}(?:_mm)?\s*[=:]?\s*([\w.+\-*/()]+)", body, re.I)) else None
+        for k in ("length", "width")]
+    if None in size:
+        return []
+    pockets = []
+    for n, st in enumerate(steps, 1):
+        if not _POCKET_STEP.search(st) or _RELEASE_WORDS.search(st):
+            continue
+        x, y = _axis_value(st, "x", params), _axis_value(st, "y", params)
+        ln, wd, dp = (_plan_value((_size_expr(st, w) or "").rstrip(".,; "), params)
+                      for w in ("length", "width", "depth"))
+        if None in (x, y, ln, wd, dp):
+            continue
+        pockets.append({"step": n, "x": x, "y": y, "lx": ln / 2.0, "ly": wd / 2.0,
+                        "depth": dp, "reached": []})
+    if len(pockets) < 2:
+        return []
+    thin = min(article)
+    if thin - min(p["depth"] for p in pockets) >= RELEASE_MIN_PROUD_MM:
+        return []                     # the article stands proud enough to grip
+    notches = []
+    for n, st in enumerate(steps, 1):
+        if fusion_actions.step_action(st) not in ("face_pocket", "slot_cut") \
+                or not _RELEASE_WORDS.search(st):
+            continue
+        face = _OPENING_FACE.search(st)
+        if not face:
+            continue
+        word = next(g for g in face.groups() if g).lower()
+        key = _FACE_AXIS.get(word, word)
+        along = "x" if key[1] == "y" else "y"
+        a = _axis_value(st, along, params)
+        if a is None:
+            continue
+        notches.append((n, key, along, a))
+    if not notches:
+        return []                     # `_release_findings` says there is none
+    for n, key, along, a in notches:
+        normal, sign = key[1], (1 if key[0] == "+" else -1)
+        span = "lx" if along == "x" else "ly"
+        under = [p for p in pockets if abs(p[along] - a) <= p[span]]
+        if under:
+            near = max(under, key=lambda p: sign * p[normal])
+            near["reached"].append(n)
+
+    def faces_of(p):
+        out = []
+        for key in ("-x", "+x", "-y", "+y"):
+            normal, sign = key[1], (1 if key[0] == "+" else -1)
+            along = "y" if normal == "x" else "x"
+            span = "ly" if along == "y" else "lx"
+            between = [q for q in pockets if q["step"] != p["step"]
+                       and abs(q[along] - p[along]) < q[span] + p[span]
+                       and sign * (q[normal] - p[normal]) > 0]
+            if not between:
+                out.append(key.upper())
+        return out
+
+    lost = [p for p in pockets if not p["reached"]]
+    if not lost:
+        return []
+    by = ", ".join(f"step {n} through {k.upper()}" for n, k, _a, _v in notches)
+    where = "; ".join(
+        f"the pocket of step {p['step']} at ({p['x']:g}, {p['y']:g}) borders "
+        f"{' and '.join(faces_of(p)) or 'no outer wall'}" for p in lost)
+    return [Finding(
+        "D3",
+        f"{len(lost)} of the {len(pockets)} pockets cannot be emptied: no "
+        f"notch reaches them ({by}). A notch through an outer face opens only "
+        f"the pocket nearest that face; one meant for a pocket further in "
+        f"cuts through another pocket and the wall beyond it, which is mostly "
+        f"air and does not build. Cut each pocket's notch through a wall that "
+        f"pocket borders on the outside, centred on that pocket: {where}.",
+        blocking=True)]
+
+
 def _release_findings(fn: dict, plan: dict, holds: str, access: str,
                       length: float, depth: float) -> list[Finding]:
     """Can a hand take the article OUT again? MECHANISM_METHODS line 6.
@@ -1713,6 +1837,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
             f"an object, as the output protocol shows it.",
             blocking=True))
     findings += _overlapping_opening_findings(plan or {})
+    findings += _notch_reach_findings(plan or {})
     findings += _connector_findings(plan or {}, requirements, brief)
     findings += _device_mount_findings(plan or {})
     findings += _boss_clearance_findings(plan or {})

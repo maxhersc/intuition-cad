@@ -3058,3 +3058,19 @@ SD card the shallower cavity works out at -3.9 mm, and 20261012_035555's gate
 told a planner to build exactly that. When the article is no taller than
 `RELEASE_MIN_PROUD_MM`, the finding now offers only the notch.
 
+
+**Every pocket of a holder needs a notch that reaches it.** 20261012_035555 ("an
+sd card holder for 4 full-size sd cards") planned four 2.5 mm pockets in a row
+for 2.1 mm cards, with a finger notch for each, all cut through the two end
+faces. A notch through an outer face opens only the pocket nearest that face.
+The two meant for the inner pockets had to cut through an outer pocket and the
+wall beyond it, which is mostly air, so the kernel refused them ("the pocket
+removed only 182.4 mm3 of the 528.0 it") and they were set aside. Probed with
+FreeCAD, the finished tray held all four cards at the right clearance, but two
+of them sat 0.35 mm below a rim with no way for a finger in. The release check
+had passed the plan because it named notches, and the inspector passed the
+part. `_notch_reach_findings` works out which pocket each notch through an
+outer face actually opens: the nearest one, under the notch. When the article
+stands less than `RELEASE_MIN_PROUD_MM` proud, any pocket no notch reaches is
+BLOCKING, and the finding names the outer walls that pocket does border. Swept
+over 272 logged plans, it fires on one: that plan.
