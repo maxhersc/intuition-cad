@@ -5419,17 +5419,25 @@ _CENTRED = [(-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)]
 
 
 def _ports(points, openings, box="length 90, width 61"):
+    """Openings as (name, face) at (0, 0), or (name, face, (x, y))."""
     plan = _on(points)
     plan["steps"][0] = plan["steps"][0].replace("length 90, width 61", box)
-    plan["steps"] += [f"{len(plan['steps']) + i}. [face_pocket] Cut the {name} "
-                      f"opening on the {face} face: width 15, height 8, centre at "
-                      f"(0, 0, 10), through=yes" for i, (name, face) in
-                      enumerate(openings, 1)]
+    plan["steps"] += [f"{len(plan['steps']) + i}. [face_pocket] Cut the {o[0]} "
+                      f"opening on the {o[1]} face: width 15, height 8, centre at "
+                      f"({(o[2] if len(o) > 2 else (0, 0))[0]}, "
+                      f"{(o[2] if len(o) > 2 else (0, 0))[1]}, 10), through=yes"
+                      for i, o in enumerate(openings, 1)]
     return plan
 
 
+# A Pi 5 centred on _CENTRED's posts: its Ethernet at y -17.8 and USB at
+# 1.1 and 19 on +X, its USB-C at x -31.3 and micro-HDMI at -16.7 and -3.3 on
+# -Y (the drawing's 10.2, 29.1, 47, 11.2, 25.8, 39.2 less half the board).
+_RIGHT = [("RJ45 Ethernet", "+X", (45, -17.8)), ("USB-A", "+X", (45, 1.1)),
+          ("USB-A", "+X", (45, 19)), ("USB-C", "-Y", (-31.3, -30.5)),
+          ("micro-HDMI", "-Y", (-16.7, -30.5)), ("micro-HDMI", "-Y", (-3.3, -30.5))]
 _f = _pe(_ports(_CENTRED, [("USB-A", "-Y"), ("RJ45 Ethernet", "-Y"),
-                           ("USB-C", "+Y")]), None, _PI)
+                           _RIGHT[3]]), None, _PI)
 check("USB-A and Ethernet in a long wall of a Pi case are blocked",
       len(_f) == 1 and _f[0].blocking and "USB-A opening in -Y" in _f[0].text
       and "RJ45 Ethernet opening in -Y" in _f[0].text
@@ -5439,15 +5447,41 @@ _ee = _pe(_ports([(39, -24.5), (-19, -24.5), (39, 24.5), (-19, 24.5)],
                  [("USB-A", "+X")]), None, _PI)
 check("  ...and the posts fix which end: a board turned end for end faces -X",
       len(_ee) == 1 and "faces -X." in _ee[0].text.replace(" —", "."), _ee)
-check("every port in the wall its edge faces passes",
-      _pe(_ports(_CENTRED, [("USB-A", "+X"), ("RJ45 Ethernet", "+X"),
-                            ("USB-C", "-Y"), ("micro-HDMI", "-Y")]), None, _PI) == [])
-check("  ...the Y edge either way round: the holes are symmetric in Y",
-      _pe(_ports(_CENTRED, [("micro-HDMI", "+Y")]), None, _PI) == [])
-check("  ...and with the board a quarter turn round in a box set the other way",
+check("every port in its wall, centred on it, passes",
+      _pe(_ports(_CENTRED, _RIGHT), None, _PI) == [],
+      _pe(_ports(_CENTRED, _RIGHT), None, _PI))
+_mir = _pe(_ports(_CENTRED, [("micro-HDMI", "+Y")]), None, _PI)
+check("  ...and a mirror image is not a way a board lies: the micro-HDMI "
+      "edge faces -Y only", len(_mir) == 1 and "faces -Y —" in _mir[0].text, _mir)
+check("  ...with the board a quarter turn round in a box set the other way",
       _pe(_ports([(-24.5, -39), (24.5, -39), (-24.5, 19), (24.5, 19)],
-                 [("USB-A", "+Y"), ("USB-C", "-X")], box="length 61, width 90"),
-          None, _PI) == [])
+                 [("USB-A", "+Y", (-1.1, 45)), ("USB-C", "+X", (30.5, -31.3))],
+                 box="length 61, width 90"), None, _PI) == [])
+
+section("and in the right place along that wall")
+# 20261011_22xx paused to ask the user where the Pi 5's USB and Ethernet sit
+# along their edge: the table had the edge and not the place. Raspberry Pi
+# Ltd's drawing gives both.
+_f = _pe(_ports(_CENTRED, [("USB-C", "-Y", (0, -30.5)), _RIGHT[1]]), None, _PI)
+check("an opening on the right wall but beside its port is blocked",
+      len(_f) == 1 and _f[0].blocking
+      and "centres the USB-C opening at x 0, and the USB-C stands at x -31.3"
+      in _f[0].text, _f)
+_f = _pe(_ports(_CENTRED, [("USB-A", "+X", (45, 10))]), None, _PI)
+check("  ...an opening between two of the same ports names both",
+      len(_f) == 1 and "stand at y 1.1 or 19" in _f[0].text, _f)
+_wide = _ports(_CENTRED, [("USB-A", "+X", (45, 10))])
+_wide["steps"][-1] = _wide["steps"][-1].replace("width 15", "width 34")
+check("  ...and one opening wide enough for both stacks passes",
+      _pe(_wide, None, _PI) == [])
+check("a board whose drawing gives no places is held to its walls only",
+      _pe(_ports(_CENTRED, [("USB-A", "+X", (45, 10))]), None,
+          "a case for a raspberry pi 3") == [])
+check("the Pi 4 is not the Pi 5: its Ethernet is at the other end",
+      _pe(_ports(_CENTRED, [("RJ45 Ethernet", "+X", (45, -17.8))]), None,
+          "a raspberry pi 4 case") != []
+      and _pe(_ports(_CENTRED, [("RJ45 Ethernet", "+X", (45, 17.75))]), None,
+              "a raspberry pi 4 case") == [])
 _f = _pe(_ports([], [("USB-A", "-Y"), ("USB-A", "-X")]), None, _PI)
 check("with no posts the board lies along the box: a short-edge port in a long "
       "wall is blocked",
@@ -5546,4 +5580,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=951))
+raise SystemExit(report(min_checks=956))

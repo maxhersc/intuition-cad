@@ -2236,8 +2236,32 @@ try:
           _out_t.startswith("ANSWERED FROM THE BOARD TABLE") and "1.6 mm thick" in _out_t
           and _table_calls["n"] == 0, _out_t)
     check("  ...the answer carries the holes, the edges and the heights",
-          "(61.5, 52.5)" in _out_t and "RJ45 Ethernet on the X = 85" in _out_t
+          "(61.5, 52.5)" in _out_t and "RJ45 Ethernet (centre y 10.2)" in _out_t
+          and "X = 85 short edge" in _out_t
           and "RJ45 Ethernet 13.5" in _out_t and "USB-A stacked pair 16" in _out_t, _out_t)
+    # The question run 20261011_22xx paused on, word for word: the table had
+    # the edge and not the place, so it went to the user.
+    _asked = ("What are the Y coordinates (in mm from the board's Y=0 edge) of "
+              "the two USB-A stacked pairs and the RJ45 Ethernet connector on "
+              "the X=85 short edge of the Raspberry Pi 5 board?")
+    _out_p = pipeline.stage_requested_research(_ctx_t, _asked)
+    check("  ...and where each port sits along its edge, from the drawing",
+          _out_p.startswith("ANSWERED FROM THE BOARD TABLE")
+          and "y 29.1 and 47" in _out_p and "x 25.8 and 39.2" in _out_p, _out_p)
+    check("  ...which a pause asking it is sent to, not the user",
+          research.pause_is_researchable(_asked))
+    # The next run paused on the header's opening "on a Raspberry Pi 5 case":
+    # it names the case, and asks what a standard connector needs.
+    _hdr = ("What are the recommended width and height (in mm) of the opening "
+            "needed for the GPIO header on a Raspberry Pi 5 case to allow the "
+            "pins to pass through?")
+    check("  ...and so is the size of the opening a header needs, case or not",
+          research.pause_is_researchable(_hdr)
+          and "an opening through the lid for it is 51.8 x 6 mm"
+          in pipeline.stage_requested_research(_ctx_t, _hdr))
+    check("  ...while whether to have one stays the user's",
+          not research.pause_is_researchable(
+              "Should the Raspberry Pi 5 case have an opening for the GPIO header?"))
     check("  ...and spends none of the run's research budget",
           _ctx_t.research_spent == 0)
     check("a question about the board the table cannot answer is still researched",
@@ -2285,11 +2309,13 @@ for _q in ("Should the GPIO header be reachable with the lid on?",
     check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
 
 section("a question naming the object this run researched is about that object")
-for _q in ("Please describe where each connector sits on the Raspberry Pi 5 "
+# A board the table does not hold: a Pi 5's facts are researchable with no
+# subject at all now (the board table answers them).
+for _q in ("Please describe where each connector sits on the Jetson Nano "
            "board.",
-           "How far apart are the Raspberry Pi 5's mounting holes?"):
+           "How far apart are the Jetson Nano's mounting holes?"):
     check(f"  researchable with the subject: {_q!r}",
-          research.pause_is_researchable(_q, "Raspberry Pi 5")
+          research.pause_is_researchable(_q, "Jetson Nano")
           and not research.pause_is_researchable(_q))
 for _q in ("Would you like the Raspberry Pi 5 case in black?",
            "Should the Raspberry Pi 5's GPIO header be reachable?",
@@ -2603,4 +2629,4 @@ finally:
         _dk_dev.board_named = _had
 
 
-raise SystemExit(report(min_checks=269))
+raise SystemExit(report(min_checks=273))

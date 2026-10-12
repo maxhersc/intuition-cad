@@ -271,6 +271,8 @@ CONNECTORS: dict[str, Connector] = {c.name: c for c in (
 
 #: A circuit board, which a device's connectors stand on.
 BOARD_THICKNESS_MM = 1.6
+#: The pitch of a standard pin header.
+HEADER_PITCH_MM = 2.54
 
 
 @dataclass(frozen=True)
@@ -287,10 +289,15 @@ class Board:
     holes_mm: tuple[tuple[float, float], ...]
     screw: str
     edges: str
-    #: (connector, edge) for each edge connector: the edge in the board's own
-    #: frame, "+x" being the X = length edge and "-y" the Y = 0 edge. The
-    #: same facts as `edges`, as data a check can turn with the board.
-    ports: tuple[tuple[str, str], ...] = ()
+    #: (connector, edge, along) for each edge connector: the edge in the
+    #: board's own frame, "+x" being the X = length edge and "-y" the Y = 0
+    #: edge, and the connector's centre ALONG that edge (y on an x edge, x on
+    #: a y edge) where the drawing gives it, else None. The same facts as
+    #: `edges`, as data a check can turn with the board.
+    ports: tuple[tuple[str, str, float | None], ...] = ()
+
+
+_PI_HOLES = ((3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5))
 
 
 #: Footprints a case is most often built around. Published mechanical
@@ -300,30 +307,56 @@ class Board:
 #: with its standoffs guessed, once at the corners of the box where they
 #: merged into the lid's screw bosses (20261011_123828).
 BOARDS: dict[str, Board] = {b.name: b for b in (
-    Board("Raspberry Pi model B (Pi 2, 3, 4, 5)",
-          r"raspberry\s*pi\s*(?:[2-5]|model\s*b)\b|\bpi\s*[2-5]\b",
-          (85.0, 56.0), ((3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)),
-          "M2.5",
+    # Positions from Raspberry Pi Ltd's mechanical drawings (datasheets.
+    # raspberrypi.com, rpi5/ and rpi4/). The 5 and the 4 put the Ethernet at
+    # opposite ends of the same edge, so one row for both was wrong for one.
+    Board("Raspberry Pi 5",
+          r"raspberry\s*pi\s*5\b|\bpi\s*5\b",
+          (85.0, 56.0), _PI_HOLES, "M2.5",
+          "the RJ45 Ethernet (centre y 10.2) and two USB-A stacked pairs "
+          "(y 29.1 and 47) on the X = 85 short edge, standing 3 mm past it; "
+          "USB-C power (x 11.2) and two micro-HDMI (x 25.8 and 39.2) on the "
+          "Y = 0 long edge; the 40-pin GPIO header along the Y = 56 long "
+          "edge, centred x 32.5, y 52.5, pins up",
+          ports=(("RJ45 Ethernet", "+x", 10.2), ("USB-A", "+x", 29.1),
+                 ("USB-A", "+x", 47.0), ("USB-C", "-y", 11.2),
+                 ("micro-HDMI", "-y", 25.8), ("micro-HDMI", "-y", 39.2))),
+    Board("Raspberry Pi 4",
+          r"raspberry\s*pi\s*4\b|\bpi\s*4\b",
+          (85.0, 56.0), _PI_HOLES, "M2.5",
+          "two USB-A stacked pairs (centre y 9 and 27) and the RJ45 Ethernet "
+          "(y 45.75) on the X = 85 short edge; USB-C power (x 11.2), two "
+          "micro-HDMI (x 26 and 39.5) and the 3.5 mm audio jack (x 54) on "
+          "the Y = 0 long edge; the 40-pin GPIO header along the Y = 56 long "
+          "edge, centred x 32.5, y 52.5, pins up",
+          ports=(("USB-A", "+x", 9.0), ("USB-A", "+x", 27.0),
+                 ("RJ45 Ethernet", "+x", 45.75), ("USB-C", "-y", 11.2),
+                 ("micro-HDMI", "-y", 26.0), ("micro-HDMI", "-y", 39.5),
+                 ("3.5 mm audio jack", "-y", 54.0))),
+    Board("Raspberry Pi model B (Pi 2, 3)",
+          r"raspberry\s*pi\s*(?:[23]|model\s*b)\b|\bpi\s*[23]\b",
+          (85.0, 56.0), _PI_HOLES, "M2.5",
           "two USB-A stacked pairs and the RJ45 Ethernet on the X = 85 short "
-          "edge; USB-C power and "
-          "two micro-HDMI (Pi 4, 5) on the Y = 0 long edge; the 40-pin GPIO "
-          "header along the Y = 56 long edge, pins up",
-          ports=(("USB-A", "+x"), ("RJ45 Ethernet", "+x"), ("USB-C", "-y"),
-                 ("micro-HDMI", "-y"))),
+          "edge; micro-USB power, a full-size HDMI and the 3.5 mm audio jack "
+          "on the Y = 0 long edge; the 40-pin GPIO header along the Y = 56 "
+          "long edge, pins up",
+          ports=(("USB-A", "+x", None), ("RJ45 Ethernet", "+x", None),
+                 ("micro-USB", "-y", None), ("HDMI", "-y", None),
+                 ("3.5 mm audio jack", "-y", None))),
     Board("Raspberry Pi Zero",
           r"raspberry\s*pi\s*zero|\bpi\s*zero\b",
           (65.0, 30.0), ((3.5, 3.5), (61.5, 3.5), (3.5, 26.5), (61.5, 26.5)),
           "M2.5",
           "mini-HDMI and two micro-USB on the Y = 0 long edge; the GPIO "
           "header along the Y = 30 edge",
-          ports=(("mini-HDMI", "-y"), ("micro-USB", "-y"))),
+          ports=(("mini-HDMI", "-y", None), ("micro-USB", "-y", None))),
     Board("Arduino Uno",
           r"arduino\s*uno\b",
           (68.6, 53.3), ((14.0, 2.5), (15.3, 50.7), (66.1, 7.6), (66.1, 35.5)),
           "M3",
           "USB-B and the DC barrel jack on the X = 0 short edge; the headers "
           "along both long edges, pins up",
-          ports=(("DC barrel jack", "-x"),)),
+          ports=(("DC barrel jack", "-x", None),)),
 )}
 
 
@@ -331,7 +364,8 @@ def board_named(*texts: str | None) -> Board | None:
     """The board a brief or spec names, if it is one in `BOARDS`."""
     text = " ".join(str(t or "") for t in texts)
     # A Zero is also "a Raspberry Pi": test the narrower name first.
-    for key in ("Raspberry Pi Zero", "Raspberry Pi model B (Pi 2, 3, 4, 5)",
+    for key in ("Raspberry Pi Zero", "Raspberry Pi 5", "Raspberry Pi 4",
+                "Raspberry Pi model B (Pi 2, 3)",
                 "Arduino Uno"):
         if re.search(BOARDS[key].pattern, text, re.I):
             return BOARDS[key]
@@ -367,7 +401,20 @@ def board_answer(question: str) -> str:
             f"x {BOARD_THICKNESS_MM:g} mm thick; {board.screw} mounting holes "
             f"at {holes}, from the corner where its X and Y edges meet, X "
             f"along its length. {board.edges[0].upper()}{board.edges[1:]}. "
-            f"Above the board, in mm: {heights}.")
+            f"Above the board, in mm: {heights}.{_header_cut(board)}")
+
+
+def _header_cut(board: Board) -> str:
+    """The opening a board's pin header needs, from its pin count."""
+    hit = re.search(r"(\d+)-pin\b", board.edges)
+    if not hit:
+        return ""
+    pairs = int(hit.group(1)) // 2
+    span = pairs * HEADER_PITCH_MM
+    return (f" The {hit.group(1)}-pin header is {pairs} pin pairs at "
+            f"{HEADER_PITCH_MM:g} mm, {span:g} x {2 * HEADER_PITCH_MM:g} mm; "
+            f"an opening through the lid for it is {span + 1:g} x 6 mm, "
+            f"centred over it.")
 
 
 def _board_table() -> str:

@@ -2764,9 +2764,10 @@ is a fact about the board, and research could not supply it: the Pi drawing's
 PDF text is bare numbers, and keyless search rarely reaches it.
 
 `design_knowledge.BOARDS` holds the published footprints of the boards cases
-are most often built round. These are the Raspberry Pi model B (Pi 2 to 5),
-the Pi Zero and the Arduino Uno: size, hole centres, screw, and which
-connectors sit on which edge. `BOARD_FOOTPRINTS` is the prose rendered from
+are most often built round. These are the Raspberry Pi 5, the Pi 4, the
+Pi 2/3 model B, the Pi Zero and the Arduino Uno: size, hole centres, screw,
+and which connectors sit on which edge. For the Pi 5 and 4 the table also
+gives where each one sits along that edge. `BOARD_FOOTPRINTS` is the prose rendered from
 it, given to the planner (through `DESIGN_KNOWLEDGE`) and to
 `requirementsAgent`. It is deliberately short: it covers boards whose drawings
 do not change between revisions, not a catalogue.
@@ -2812,6 +2813,35 @@ An opening naming a connector the board has, in a face that connector's edge
 cannot face, is BLOCKING. Swept over 251 logged plans, it fires on 12, all of
 them Pi cases with a port in the wrong wall: USB-A or Ethernet in a long wall,
 or micro-HDMI in a short one.
+
+
+**And in the right place along that wall, from the drawing.** The next Pi 5
+run paused to ask the user where the USB and Ethernet sit along the board's
+edge. The table knew the edge and not the place, and a known board is no
+longer researched (#259), so there was no research subject for
+`pause_is_researchable` to match; the question went to the user. The answer
+is in Raspberry Pi Ltd's mechanical drawings (datasheets.raspberrypi.com):
+
+* Pi 5: Ethernet at y 10.2, USB stacks at 29.1 and 47 on the X = 85 edge,
+  standing 3 mm past it; USB-C at x 11.2, micro-HDMI at 25.8 and 39.2.
+* Pi 4: those swapped end for end (USB at 9 and 27, Ethernet at 45.75), the
+  micro-HDMI at 26 and 39.5, and the audio jack at 54.
+
+One row for "Pi 2 to 5" was therefore wrong for one of them, and the Pi 5
+and 4 now have rows of their own. `Board.ports` carries each connector's
+place along its edge (None where no drawing was read: the Pi 2/3, the Zero,
+the Uno). `_board_fits` returns where the board stands as well as how it is
+turned, so with the posts fixing both, `_port_edge_findings` checks that each
+opening's centre along its wall is within `PORT_ALONG_SLACK_MM` of a port of
+its kind, or within whatever its width leaves beside the plug. That check is
+BLOCKING, and the finding names the place.
+
+Turns only: a board cannot lie as its own mirror image, so a pose's signs are
+equal without a swap and opposite with one. The earlier tests had passed a
+micro-HDMI in +Y "because the holes are symmetric in Y", and a quarter-turned
+board's USB-C in -X. Both are mirror images. `research.pause_is_researchable`
+now also takes a question the board table answers, under the same guards as
+the subject rule (no choice, nothing about the part being designed).
 
 **And at the height their connectors stand.** 20261011_214700 had every port
 in its right wall. It stood the Pi on 3 mm posts on a 2 mm floor, then centred
