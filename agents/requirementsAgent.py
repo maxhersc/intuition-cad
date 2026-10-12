@@ -115,7 +115,9 @@ WHAT THE SPEC MUST COVER
                 170], "count": 1, "source": "user"} — source is user |
                 research | table | assumed. Each size is the LARGEST a real
                 one comes in (a researched range's upper end), so every real
-                one fits. THE ARTICLE IS NOT THE PART. A
+                one fits; when real ones vary in length, add "shortest_mm",
+                the shortest, so a pocket lets even that one stand proud.
+                THE ARTICLE IS NOT THE PART. A
                 size the user gives for the thing being held is the
                 ARTICLE's size and goes here, never into dimensions_mm: "a
                 holder for a remote about 45 wide and 170 long" describes the
