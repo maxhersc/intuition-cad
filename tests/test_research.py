@@ -852,6 +852,28 @@ check("render(None) is empty — nothing changes when the stage never ran",
 check("an empty result renders nothing",
       research.render(research.Research()) == "")
 
+# 20261012_093056 verified an AA cell as 14.2 mm AND 13.7-14.5 mm, the spec
+# took 14.2, and the pockets were too small for a 14.5 mm cell in the standard.
+_AA = research.Source(url="https://example.com/aa", final_url="https://example.com/aa",
+                      title="AA battery",
+                      text="AA battery\nDiameter 13.7–14.5 mm\nLength 49.5 to 50.5 mm\n"
+                           "Typical diameter 14.2 mm")
+_aa_block = research.render(research.Research(
+    subject="AA battery", facts=research.verify(
+        [{"field": "diameter", "value": "13.7–14.5 mm",
+          "source": "https://example.com/aa", "quote": "Diameter 13.7–14.5 mm"},
+         {"field": "length", "value": "49.5 to 50.5 mm",
+          "source": "https://example.com/aa", "quote": "Length 49.5 to 50.5 mm"},
+         {"field": "typical diameter", "value": "14.2 mm", "value_mm": 14.2,
+          "source": "https://example.com/aa", "quote": "Typical diameter 14.2 mm"}],
+        [_AA]), sources=[_AA]))
+check("a verified range says a pocket is sized from its upper end",
+      "RANGES ARE TOLERANCES" in _aa_block
+      and "diameter runs 13.7–14.5 mm" in _aa_block
+      and "sized from 14.5" in _aa_block and "sized from 50.5" in _aa_block,
+      _aa_block[-700:])
+check("  ...and a block with no range says nothing about tolerances",
+      "RANGES ARE TOLERANCES" not in block)
 page_text = research.page_block(SOURCE)
 check("a fetched page is framed as untrusted where it IS shown",
       "BEGIN UNTRUSTED PAGE TEXT" in page_text and "END UNTRUSTED" in page_text)
@@ -2645,4 +2667,4 @@ check("  ...a brief with no quoted words is read as before",
       research.targets("design a holder for a TV remote").article == "TV remote")
 
 
-raise SystemExit(report(min_checks=276))
+raise SystemExit(report(min_checks=278))
