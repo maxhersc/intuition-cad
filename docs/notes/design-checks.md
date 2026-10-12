@@ -61,6 +61,7 @@ what it was load-bearing for.
 - A port opening read as a hand opening
 - A lid nobody asked for, dropped from the spec — 2026-10-12
 - The spec's pockets: a floor, the article proud, and the article recorded — 2026-10-12
+- A holder of articles is not a vessel — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3204,4 +3205,23 @@ pockets, which leaves a 9.5 mm floor where the spec had chosen 3 mm. The
 correction now keeps the spec's own floor (height = new depth + old floor). A
 part whose pockets had no floor keeps its height, because that case is the
 no-floor finding's to ask about.
+
+## A holder of articles is not a vessel — 2026-10-12
+
+In sd45 (20261012_053609, a 4-card SD holder) the first gate round rejected
+the plan because "Holder proportions are off for tumbler/cup-like class. Height
+(37mm) / min(width,depth=17mm) = 2.18 > 2.0 class band upper limit". It
+prescribed a deeper back wall to bring the ratio into the band. PROPORTION's
+fallback table read "tall cup / tumbler / holder H/Ø 1.0–2.0", so the
+knowledge itself told the reviewer that every holder is a vessel. That one
+round started the run's replans moving between differently proportioned
+blocks, which is the drift the memory note recorded for sd45.
+
+The row now reads "tall cup / tumbler / pen pot", followed by one line: these
+are vessels, and a holder sized by the articles it holds takes its
+proportions from its pockets plus their walls, with no class band applying.
+No check in `design_checks` used the word, so only the prose changes.
+`test_knowledge_consistency` reads the row by its new name and checks the
+holder line is present. Among holder briefs in the logs, this is the only gate
+or inspector objection that applied a vessel band to a holder of articles.
 
