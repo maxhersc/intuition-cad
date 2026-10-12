@@ -5560,6 +5560,28 @@ for _label, _steps, _holds, _grows in (
                   _dims == _spec0["dimensions_mm"], (_dims, _box))
     finally:
         _plr.get_agent_decision = _saved_decide
+section("a box step's sizes are read however the plan writes them")
+check("sizes written as parameters named after the slots",
+      design_checks.box_size({"parameters": [
+          {"name": "length_mm", "value_mm": 93}, {"name": "width_mm", "value_mm": 64},
+          {"name": "height_mm", "value_mm": 24}, {"name": "wall_mm", "value_mm": 2},
+          {"name": "lid_thickness_mm", "value_mm": 2}],
+          "steps": ["2. [enclosure] Build base_body and lid_body: outer dimensions "
+                    "length_mm, width_mm, height_mm, wall_mm, lid_thickness_mm, "
+                    "closure screws (M3)."]})
+      == {"length": 93.0, "width": 64.0, "height": 24.0})
+check("sizes written as one triple of parameters",
+      design_checks.box_size({"parameters": [
+          {"name": "length", "value_mm": 90}, {"name": "width", "value_mm": 61},
+          {"name": "height", "value_mm": 26}, {"name": "wall", "value_mm": 2}],
+          "steps": ["2. [enclosure] Build a block length×width×height, wall "
+                    "thickness wall, lid thickness 2, closure screws."]})
+      == {"length": 90.0, "width": 61.0, "height": 26.0})
+check("  ...or of numbers",
+      design_checks.box_size({"parameters": [], "steps": [
+          "2. [enclosure] Build base and lid: base external dimensions 90×61×22 mm, "
+          "wall 2 mm, lid 2 mm, closure=screws."]})
+      == {"length": 90.0, "width": 61.0, "height": 22.0})
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -6022,4 +6044,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1030))
+raise SystemExit(report(min_checks=1033))
