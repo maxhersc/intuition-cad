@@ -2819,3 +2819,17 @@ against it, and they made a plan with no defects score worse than one with
 some. `_NOT_A_HAND_GAP` excludes a numbered opening and a coordinate (`_x`,
 `_y`, `_z`, centre, position, offset). The real hand openings on record
 (`handle_opening`, `neck_opening_dia`) are still read.
+
+**A step that asks for the corners AND other edges loses only the corner
+clause.** 20261011_191256 wrote "Fillet the outer vertical edges of Base and
+Lid with radius fillet_R2, and the lid's top outer edges with radius
+fillet_R1". Because it names a top, the whole step was left alone. The
+builder kept failing the corner half, and the lid's top edges went with it.
+`_without_box_corners` splits such a step at its commas and semicolons, but
+only when every clause carries its own radius. "The outer vertical and top
+edges at R2" is one radius over both and is never split. The corner clause is
+dropped, its radius goes on the box under the same rule as above, and the rest
+of the step stays. Replayed over 276 logged plans, it fires in three runs
+(20261010_221352, 20261011_070636, 20261011_191256), and each split is the
+right one.
+
