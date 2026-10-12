@@ -433,6 +433,17 @@ def _finish(body_name, size, where, kind):
     shape = model.shape_of(obj)
     picked, desc = helpers.pick_edges(shape, where)
     if not picked:
+        # ALREADY ROUND IS NOT A FAILURE. When every edge the selection names
+        # is the seam of a round already there (an `[enclosure]` box's
+        # corners), there is nothing to break and the step's intent stands
+        # built: say so, change nothing, and let the build go on.
+        smooth, smooth_desc = helpers.pick_edges(shape, where, include_smooth=True)
+        if smooth:
+            print(f"already round: the {len(smooth)} edge(s) where={where!r} "
+                  f"selects on {body_name!r} ({smooth_desc}) are seams where "
+                  f"two faces already meet smoothly — nothing was {done}, and "
+                  f"there is nothing to {word}. This step is done.")
+            return
         raise KernelError(
             f"no edges matched where={where!r} ({desc}) on {body_name!r} — "
             f"nothing was {done}. The body has "

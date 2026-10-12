@@ -263,24 +263,50 @@ def cap_face(shape, which):
     return max(flat, key=key)
 
 
-def _real_edges(shape):
-    """Edges that bound two different faces: no seams, no degenerate edges."""
+#: Two faces whose normals along an edge are within this many degrees meet
+#: SMOOTHLY: the edge is the seam of a round already there, not a corner.
+SMOOTH_SEAM_DEG = 1.0
+
+
+def _smooth(edge, faces):
+    """Whether *faces* meet tangentially along *edge* (an existing round)."""
+    try:
+        point = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2.0)
+        normals = []
+        for face in faces:
+            u, v = face.Surface.parameter(point)
+            normals.append(face.normalAt(u, v))
+        cos = max(-1.0, min(1.0, normals[0].dot(normals[1])
+                            / (normals[0].Length * normals[1].Length)))
+        return math.degrees(math.acos(abs(cos))) < SMOOTH_SEAM_DEG
+    except Exception:
+        return False
+
+
+def _real_edges(shape, include_smooth=False):
+    """Edges that bound two different faces: no seams, no degenerate edges,
+    and — unless *include_smooth* — no edge where the faces already meet
+    tangentially. The vertical edges of an `[enclosure]` box are the seams of
+    its rounded corners; a fillet across one has nothing to round and always
+    fails, and every live run that asked for "the outer vertical edges" of an
+    enclosure hit exactly that (FreeCAD 1.1.4, every radius tried)."""
     out = []
     for edge in shape.Edges:
         if edge.Degenerated:
             continue
         faces = shape.ancestorsOfType(edge, Part.Face)
         if len(faces) == 2 and not faces[0].isSame(faces[1]):
-            out.append(edge)
+            if include_smooth or not _smooth(edge, faces):
+                out.append(edge)
     return out
 
 
 EDGE_CHOICES = ("all", "top", "bottom", "vertical", "outer_vertical")
 
 
-def pick_edges(shape, where):
+def pick_edges(shape, where, include_smooth=False):
     """(edges, description) for a `where` of the finishing actions."""
-    every = _real_edges(shape)
+    every = _real_edges(shape, include_smooth)
     box = model.bbox(shape)
     lo, hi = box.ZMin, box.ZMax
     tol = 1e-3
@@ -300,10 +326,17 @@ def pick_edges(shape, where):
         return vert, "the vertical edges (%d of %d edges)" % (len(vert),
                                                              len(every))
     cx, cy = (box.XMin + box.XMax) / 2.0, (box.YMin + box.YMax) / 2.0
-    rad = [math.hypot(e.BoundBox.Center.x - cx, e.BoundBox.Center.y - cy)
-           for e in vert]
-    far = max(rad)
-    keep = [e for e, r in zip(vert, rad) if r >= far - 0.05]
+    radius = lambda e: math.hypot(e.BoundBox.Center.x - cx,   # noqa: E731
+                                  e.BoundBox.Center.y - cy)
+    # "Outermost" is measured over EVERY vertical edge, the smooth seams of a
+    # rounded corner included: when those are the outermost, the outer
+    # corners are already round, and the next ring in (a boss against a
+    # wall) is not what "outer" asked for.
+    all_vert = [e for e in _real_edges(shape, True)
+                if e.BoundBox.ZLength > 1e-3 and e.BoundBox.XLength < 1e-3
+                and e.BoundBox.YLength < 1e-3]
+    far = max(radius(e) for e in all_vert)
+    keep = [e for e in vert if radius(e) >= far - 0.05]
     return keep, ("the outermost vertical edges (%d of %d vertical, at "
                   "r=%.1f mm from the axis)" % (len(keep), len(vert), far))
 

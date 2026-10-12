@@ -2262,9 +2262,49 @@ check("  ...the USB-C and both micro-HDMI too",
 check("  ...the header's pins are clear through the lid, and the board fits",
       _flags[10:12] == [True, True], _flags)
 
+section("the seams of a round already there are not edges to fillet")
+# Every live run that asked an [enclosure] for "the outer vertical edges" was
+# refused at every radius: those edges are the seams where the box's rounded
+# corners meet its sides, and FreeCAD cannot fillet a tangent seam. 38 of 80
+# finishing passes over an enclosure base and lid failed; 14 do now.
+_os_seam = os.environ.get("AI_CAD_BACKEND")
+os.environ["AI_CAD_BACKEND"] = "kernel"
+fresh()
+ok(fusion_actions.render(fusion_actions.get("enclosure"), {
+    "length_mm": 101, "width_mm": 69, "height_mm": 26, "closure": "screws",
+    "wall_mm": 1.8, "lid_mm": 1.8}))
+_before = body(K.request("get_state")["state"], "Base")
+_round = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
+                                   dict(body_name="Base", radius_mm=2,
+                                        where="outer_vertical")))
+_after = body(K.request("get_state")["state"], "Base")
+check("an already-round corner asked to be filleted is done, not refused",
+      _round["status"] == "success" and "already round" in (_round.get("stdout") or ""),
+      (_round["status"], (_round.get("stdout") or _round.get("error") or "")[-200:]))
+check("  ...and nothing about the part changed",
+      _before["volume_cm3"] == _after["volume_cm3"]
+      and _before["face_count"] == _after["face_count"], (_before, _after))
+_lid = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
+                                 dict(body_name="Lid", radius_mm=0.5, where="vertical")))
+check("  ...the lid's rounded corners the same",
+      _lid["status"] == "success" and "already round" in (_lid.get("stdout") or ""))
+fresh()
+ok(fusion_actions.render(fusion_actions.get("extrude_rectangle"), {
+    "body_name": "Sharp", "length_mm": 40, "width_mm": 30, "height_mm": 10}))
+_sharp = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
+                                   dict(body_name="Sharp", radius_mm=2,
+                                        where="outer_vertical")))
+check("a box with SHARP corners is still filleted, not skipped",
+      _sharp["status"] == "success" and "filleted 4 edges" in (_sharp.get("stdout") or ""),
+      (_sharp.get("stdout") or _sharp.get("error") or "")[-200:])
+if _os_seam is None:
+    os.environ.pop("AI_CAD_BACKEND")
+else:
+    os.environ["AI_CAD_BACKEND"] = _os_seam
+
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=347))
+raise SystemExit(report(min_checks=351))
