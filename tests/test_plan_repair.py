@@ -489,4 +489,13 @@ check("  ...as is one that says nothing about its corner",
           "2. [enclosure] Build base and lid: length 90, width 61, closure screws."]})[1]))
 
 
-raise SystemExit(report(min_checks=65))
+_named_wall = copy.deepcopy(_thin)
+_named_wall["parameters"] = [{"name": "wall_thick", "value_mm": 1.6}]
+_named_wall["steps"][1] = _named_wall["steps"][1].replace("wall=0.8", "shell with wall_thick")
+_named_wall["steps"][3] = "4. [fillet_edges] Fillet all external vertical edges of Base at R1.8mm."
+check("a wall given by its parameter's name is read through it",
+      "corner_r_mm=1.8" in plan_repair.repair(_named_wall)[0]["steps"][1],
+      plan_repair.repair(_named_wall)[0]["steps"][1])
+
+
+raise SystemExit(report(min_checks=66))
