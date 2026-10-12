@@ -616,3 +616,16 @@ run's research budget is spent. Anything else about that board, such as a
 cooler, still goes to research. The Pi row now says its USB-A ports are two
 stacked pairs (16 mm above the board), which is what every model B since the
 B+ has.
+
+## The article is read from the user's own words first
+
+20261012's SD card holder run searched "each card dimensions mm" and its first
+research pass reported ISO 7810 ID-1 credit cards (85.6 x 53.98 mm). The lead
+had rewritten "make an sd card holder for 4 full-size sd cards" as "...
+compartments to hold each card securely", and `_article_phrase` read the first
+article phrase after the object, which was "each card". The brief quotes the
+user's own words under the rewrite, and those name the article exactly.
+`targets` now reads the article from them first, and "each" and "every" are
+counting words. A later direct request found the right 32 x 24 x 2.1 mm, so
+the run recovered, but the first pass was a search for the wrong object, and
+its "verified" facts were about that object.
