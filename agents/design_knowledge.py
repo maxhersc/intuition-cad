@@ -1687,6 +1687,8 @@ meets the spec but exhibits any of them is NOT done:
                    just whether a hollow exists.
   D5 DISJOINT      Parts described as one object left as separate bodies, or
                    geometry floating without touching what it attaches to.
+                   A lid that lifts off, screws or clips on is a SECOND PART
+                   by design and needs no joint: never D5.
   D6 WRONG STANCE  Lying on its side when it should stand up, or a base too
                    small to keep it upright. A part with no flat bottom face
                    at all — a cone or wedge balanced on its point — fails
