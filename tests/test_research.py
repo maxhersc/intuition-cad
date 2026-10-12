@@ -1837,8 +1837,8 @@ pipeline.get_agent_decision = _counted
 research.reset_reachability()
 for _ in range(research.OUTAGE_AFTER):
     research._note_transport("URLError: CERTIFICATE_VERIFY_FAILED")
-_ctx3 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
-_out3 = pipeline.stage_requested_research(_ctx3, "Raspberry Pi 5 board dimensions")
+_ctx3 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
+_out3 = pipeline.stage_requested_research(_ctx3, "Jetson Nano board dimensions")
 check("with the web unreachable a pass makes NO agent call", _calls["n"] == 0, _calls)
 check("  and says why, in the outcome the asking stage reads",
       "could not be reached" in _out3 and "CERTIFICATE_VERIFY_FAILED" in _out3, _out3)
@@ -1903,8 +1903,8 @@ pipeline.get_agent_decision = _gives_up_then_fetches
 _saved_search2, research.search = research.search, lambda q: list(_HITS)
 _saved_fetch3, research.fetch = research.fetch, _only_the_fourth_reads
 try:
-    _ctx4 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
-    _out4 = pipeline.stage_requested_research(_ctx4, "Raspberry Pi 5 board thickness")
+    _ctx4 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
+    _out4 = pipeline.stage_requested_research(_ctx4, "Jetson Nano board thickness")
 finally:
     research.search, research.fetch = _saved_search2, _saved_fetch3
 check("the harness searched and read the top results before the first call",
@@ -2038,8 +2038,8 @@ def _skips_after_an_empty_search(agent, prompt, image_path=None, status=""):
 pipeline.get_agent_decision = _skips_after_an_empty_search
 _saved_search2, research.search = research.search, lambda q: []
 try:
-    _ctx6 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
-    _out6 = pipeline.stage_requested_research(_ctx6, "Raspberry Pi 5 board thickness")
+    _ctx6 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
+    _out6 = pipeline.stage_requested_research(_ctx6, "Jetson Nano board thickness")
 finally:
     research.search = _saved_search2
 check("a search that came back EMPTY is an answer: the skip costs one call",
@@ -2059,6 +2059,31 @@ pipeline.stage_research(_ctx5)
 check("a brief-triggered pass may still skip on its first turn",
       _generic["n"] == 1, _generic)
 pipeline.get_agent_decision = _saved_decision
+
+section("a request about a board the tables hold is answered from them")
+# 20261011_211124: the gate told the planner the Pi's Ethernet stands "13.5
+# above its 1.6 board", and it asked research for the thickness anyway — a
+# search, two unreadable PDFs, nothing verified.
+_table_calls = {"n": 0}
+_saved_tbl = pipeline.get_agent_decision
+pipeline.get_agent_decision = lambda *a, **k: _table_calls.__setitem__(
+    "n", _table_calls["n"] + 1) or {"tool": "skip", "reason": "x"}
+try:
+    _ctx_t = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
+    _out_t = pipeline.stage_requested_research(_ctx_t, "Raspberry Pi 5 board thickness")
+    check("a Pi 5 question is answered from the board table, with no agent call",
+          _out_t.startswith("ANSWERED FROM THE BOARD TABLE") and "1.6 mm thick" in _out_t
+          and _table_calls["n"] == 0, _out_t)
+    check("  ...the answer carries the holes, the edges and the heights",
+          "(61.5, 52.5)" in _out_t and "RJ45 Ethernet on the X = 85" in _out_t
+          and "RJ45 Ethernet 13.5" in _out_t and "USB-A stacked pair 16" in _out_t, _out_t)
+    check("  ...and spends none of the run's research budget",
+          _ctx_t.research_spent == 0)
+    check("a question about the board the table cannot answer is still researched",
+          not design_knowledge.board_answer("Raspberry Pi 5 active cooler fan noise")
+          and not design_knowledge.board_answer("Jetson Nano board thickness"))
+finally:
+    pipeline.get_agent_decision = _saved_tbl
 
 section("a board the knowledge already holds is not researched")
 # 20261011_161108 spent over half an hour researching a Pi 5's size and
@@ -2080,5 +2105,5 @@ check("  ...but a link beside it is still read",
 check("  ...and a product the table does not know is still researched",
       bool(research.targets("a holder for an Anker PowerCore 10000").subjects))
 
-raise SystemExit(report(min_checks=240))
+raise SystemExit(report(min_checks=244))
 

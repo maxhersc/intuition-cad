@@ -359,3 +359,19 @@ board's height follows from the connector table. `targets` now drops a subject
 `design_knowledge.board_named` recognises. A link the user gives is still
 read, and a product the table does not know is still researched. Tests that
 used the Pi 5 as their stand-in for any named product now use a Jetson Nano.
+
+**A request about such a board is answered from the tables too.** The first
+run after this (20261011_211124) still researched the Pi twice. The lead
+rewrote the brief with "Raspberry Pi 5" in capitals, and a merge had left the
+filter above unreachable; the test that should have caught that used the
+user's lower-case words, which never make a subject, and now uses the lead's.
+Then the planner, told by the gate that the Ethernet stands "13.5 above its
+1.6 board", asked research for the board's thickness: a search, two
+unreadable PDFs, nothing verified. `stage_requested_research` now asks
+`design_knowledge.board_answer` first. A question naming a board in `BOARDS`
+and asking for something the tables hold (size, thickness, holes, ports and
+their edges, connector heights) is answered from them, before any of the
+run's research budget is spent. Anything else about that board, such as a
+cooler, still goes to research. The Pi row now says its USB-A ports are two
+stacked pairs (16 mm above the board), which is what every model B since the
+B+ has.
