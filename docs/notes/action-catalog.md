@@ -5240,3 +5240,24 @@ copy itself is told that copy went with its original and the step is done,
 rather than being refused for a missing body. `test_kernel` cuts a 3 x 2
 pattern of a tool with the original: six through holes. Without the change,
 one.
+
+The rerun then failed twice more on the same pattern. First, the plan named the
+copies "PocketTool_1 .. PocketTool_6" and the builder joined the original with
+`PocketTool_1`, a name a pattern never makes (the original keeps its name; the
+copies are numbered from 2). That was refused as "combine needs two EXISTING
+bodies", which says nothing about why. `combine` now answers a missing
+`<name>_N` of a patterned body with the names the pattern really made, and
+says to combine with the original directly. The `pattern_rectangular` planner
+note now says never to name the copies and to write "the patterned body and
+every copy" instead. It is worded for both backends, because on Fusion the
+copies stay separate bodies and the combine template takes one tool.
+Second, with the right names, the builder joined `PocketTool` with
+`PocketTool_2` to "make one tool" before the cut. Copies spaced apart cannot
+fuse, and the join was refused with "move the tool INTO the target", which is
+the wrong advice for a pattern. The batch rolled back twice. A join of two
+bodies of one pattern (`_one_pattern`) that comes out in pieces is now a
+no-op. It says the copies already go with the original, and that the target
+should be combined with it. Copies that do touch still fuse as before.
+`test_kernel` drives both: `Tool_1`, then a join of `Tool` with `Tool_2` and
+another of `Tool_3` with `Tool_4`, then the cut, which still makes six holes.
+All three new checks fail on the code before this change.
