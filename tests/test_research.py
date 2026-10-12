@@ -2063,15 +2063,22 @@ pipeline.get_agent_decision = _saved_decision
 section("a board the knowledge already holds is not researched")
 # 20261011_161108 spent over half an hour researching a Pi 5's size and
 # layout — the board table has both. A link the user gives is still read.
+# Capitalised, as the lead rewrites every brief ("Design a case for a
+# Raspberry Pi 5 ..."): lower case is never a subject at all, so a check on
+# the user's own lower-case words passed with the filter removed.
 check("a Raspberry Pi 5 named in a brief is not a research subject",
-      not research.targets("make a case for a raspberry pi 5").subjects)
+      not research.targets("Design a case for a Raspberry Pi 5.").subjects,
+      research.targets("Design a case for a Raspberry Pi 5.").subjects)
 check("  ...nor a Pi Zero",
-      not research.targets("a case for a pi zero 2 w").subjects)
+      not research.targets("A case for a Raspberry Pi Zero 2 W.").subjects)
+check("  ...and the whole stage is skipped for it",
+      research.should_research("Design a case for a Raspberry Pi 5 with a "
+                               "screw-on lid.") is None)
 check("  ...but a link beside it is still read",
       research.targets("a case for a Raspberry Pi 5 https://example.com/x").urls
       == ["https://example.com/x"])
 check("  ...and a product the table does not know is still researched",
       bool(research.targets("a holder for an Anker PowerCore 10000").subjects))
 
-raise SystemExit(report(min_checks=239))
+raise SystemExit(report(min_checks=240))
 
