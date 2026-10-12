@@ -96,6 +96,55 @@ check("  ...but does NOT blame a reasoning model it has no evidence of",
 check("  ...and still says how to check the model",
       "model_bench.py" in (err or ""))
 
+section("one empty reply is a sample, not the model")
+# The default reasoning model answers in `content` on nearly every call, and
+# now and then leaves it empty. A live Pi 5 run's builder did that once, at
+# its 31st call, and the PipelineError ended a run that was building.
+
+
+class _FakeCompletions:
+    def __init__(self, replies):
+        self.replies, self.calls = list(replies), 0
+
+    def create(self, **_kw):
+        self.calls += 1
+        return FakeResponse(self.replies[min(self.calls, len(self.replies)) - 1])
+
+
+def _with_replies(replies):
+    fake = _FakeCompletions(replies)
+    client = type("Client", (), {"chat": type("Chat", (), {"completions": fake})()})()
+    return fake, client
+
+
+_saved_client = llm._get_client
+try:
+    _fake, _client = _with_replies([FakeMessage(content=None, reasoning_content="hm"),
+                                    FakeMessage(content='{"tool": "done"}')])
+    llm._get_client = lambda: _client
+    try:
+        _got = llm.call_text_model("p", model="some/model")
+    except llm.PipelineError as exc:
+        _got = f"raised: {exc}"
+    check("an empty reply is asked once more, and its answer used",
+          _got == '{"tool": "done"}' and _fake.calls == 2, (_got[:80], _fake.calls))
+    _fake, _client = _with_replies([FakeMessage(content=None, reasoning_content="hm")])
+    llm._get_client = lambda: _client
+    try:
+        llm.call_text_model("p", model="some/model")
+        _raised = ""
+    except llm.PipelineError as exc:
+        _raised = str(exc)
+    check("a model that ALWAYS answers empty is still diagnosed, after two",
+          "REASONING model" in _raised and _fake.calls == 2, (_raised, _fake.calls))
+    _fake, _client = _with_replies([FakeMessage(content="answer")])
+    llm._get_client = lambda: _client
+    check("a good first reply costs no second call",
+          llm.call_text_model("p", model="some/model") == "answer"
+          and _fake.calls == 1)
+finally:
+    llm._get_client = _saved_client
+
 section("the /no_think escape has to EXIST, not just be recommended")
 # The diagnosis above was unfollowable for as long as it stood. It told the
 # user to send a "/no_think" system turn; call_text_model sent a single user
@@ -698,4 +747,99 @@ try:
 finally:
     llm.REVIEW_SHEET_PATH, llm.RENDER_PATH = _saved_sheet, _saved_render
 
-raise SystemExit(report(min_checks=104))
+section("a slip in the JSON with one reading is mended, not sent back to the model")
+# 2026-10-10: the builder's output needed the repair pass — a whole model call
+# — twice in one build, both times for a mechanical slip.
+_MISSING_BRACE = """{
+  "thought": "lip, join, notch",
+  "tool": "run_actions",
+  "actions": [
+    {
+      "action": "extrude_rectangle",
+      "plan_step": 5,
+      "args": {"body_name": "Lip", "length_mm": 47, "width_mm": 10,
+               "height_mm": 0.8}
+      ,
+      {
+        "action": "combine",
+        "args": {"target_body": "Base", "tool_body": "Lip",
+                 "operation": "join"},
+      },
+      {"action": "fillet_edges", "args": {"body_name": "Base",
+                                          "radius_mm": 2}}
+    ]
+  }
+}"""
+_COMMENT = """{"thought": "notch", "tool": "run_actions", "actions": [
+  {"action": "extrude_rectangle", "args": {"body_name": "N",
+    "base_z_mm": "(0 - notch_depth)",  // outer face at Z=0
+    "length_mm": 10, "width_mm": 6, "height_mm": 2, "operation": "cut"}}
+  /* then the fillets */
+]}"""
+_mb = pipeline.parse_agent_output(_MISSING_BRACE, "geometryAgent")
+check("a missing closing brace, typed at the end instead, is mended",
+      [a["action"] for a in _mb["actions"]]
+      == ["extrude_rectangle", "combine", "fillet_edges"]
+      and _mb["actions"][0]["args"]["height_mm"] == 0.8, _mb)
+_cm = pipeline.parse_agent_output(_COMMENT, "geometryAgent")
+check("comments are dropped and the value before one is kept",
+      _cm["actions"][0]["args"]["base_z_mm"] == "(0 - notch_depth)", _cm)
+_url = pipeline._try_loads('{"a": "https://example.com/x", "b": [1, 2,],}')
+check("  ...a // INSIDE a string is content, not a comment; trailing commas go",
+      _url == {"a": "https://example.com/x", "b": [1, 2]}, _url)
+for _bad in ('{"thought": "t", "tool": "run_actions", "actions": [ {"action" }',
+             'not json at all', '{"thought": "t" "tool": "done"}'):
+    try:
+        pipeline.parse_agent_output(_bad, "geometryAgent")
+        _ok = False
+    except llm.PipelineError:
+        _ok = True
+    check(f"output with no certain reading still fails: {_bad[:40]!r}", _ok)
+try:
+    pipeline.parse_agent_output('{"thought": "t" "tool": "done"}', "geometryAgent")
+    _reported = ""
+except llm.PipelineError as _exc:
+    _reported = str(_exc)
+check("the original decoder error is what is reported, not the mend's",
+      "Expecting ',' delimiter" in _reported, _reported)
+
+section("arithmetic where a number belongs is evaluated; a run is not lost "
+        "to one unreadable answer")
+# 2026-10-10: a Pi 5 run lost its first plan, and the run with it, to an
+# unreadable answer that its repair pass reproduced.
+_ar = pipeline._try_loads('{"parameters": [{"name": "outer", "value_mm": 85 + 2*2.5}, '
+                          '{"name": "h", "value_mm": (17+3)/2}, {"name": "n", "value_mm": -4}]}')
+check("numbers-only arithmetic in a value is evaluated",
+      [q["value_mm"] for q in _ar["parameters"]] == [90, 10, -4], _ar)
+try:
+    pipeline._try_loads('{"value_mm": board_length + 4}')
+    _named_ok = False
+except json.JSONDecodeError:
+    _named_ok = True
+check("  ...but an expression with a NAME in it is not guessed at", _named_ok)
+_answers = iter(['{"thought": "t", "tool": "verdict", "pass": ', 'still not json',
+                 '{"thought": "t", "tool": "verdict", "pass": true, "issues": []}'])
+_saved_v, _saved_t = pipeline.call_vision_model, llm.call_text_model
+pipeline.call_vision_model = lambda *a, **k: next(_answers)
+llm.call_text_model = lambda *a, **k: next(_answers)
+try:
+    _fresh = pipeline.get_agent_decision("designReviewAgent", "review this")
+finally:
+    pipeline.call_vision_model, llm.call_text_model = _saved_v, _saved_t
+check("an answer AND its repair both unreadable: one fresh answer is asked for",
+      _fresh.get("pass") is True, _fresh)
+_bad3 = iter(['{"a": 1 "b"}', '{"a": 2 "b"}', '{"a": 3 "b"}'])
+pipeline.call_vision_model = lambda *a, **k: next(_bad3)
+llm.call_text_model = lambda *a, **k: next(_bad3)
+try:
+    pipeline.get_agent_decision("designReviewAgent", "review this")
+    _msg = ""
+except llm.PipelineError as _e:
+    _msg = str(_e)
+finally:
+    pipeline.call_vision_model, llm.call_text_model = _saved_v, _saved_t
+check("  ...and if that fails too, the error QUOTES the line it choked on",
+      "a fresh answer" in _msg and "near: '{\"a\": 1 \"b\"}'" in _msg, _msg)
+
+
+raise SystemExit(report(min_checks=114))

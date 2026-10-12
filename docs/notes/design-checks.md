@@ -19,6 +19,23 @@ Sections in this file:
 - Redesign loops did not end, and a part could pass without working
 - Plans in an order that cannot run are repaired, not reviewed
 - A holder has to let the article out again
+- The article had nowhere to live, so its size became the part's
+- One re-review, not two — the design phase was most of a run
+- Positions measured from a corner, on a body built round the origin
+- A box and its lid composed by hand, when [enclosure] builds both
+- A reviewer whose answer cannot be read has no opinion; it does not end the run
+- A part the user named, that no step builds
+- A case for a device, sized for its bare circuit board
+- Two openings that overlap are one opening
+- A lid the user asked to be screwed down, built held by something else
+- Connectors are standards, and the agents guessed them
+- A wall opening cut into the screw boss behind it
+- A case for a board, and nothing in it holds the board
+- A known board's standoffs, against its published holes
+
+- An opening named for one wall and centred on another
+
+- One part judged against the size of the whole
 
 
 ## Design quality (the thing this system is actually for)
@@ -37,6 +54,11 @@ what it was load-bearing for.
   table and asserts they match — and where they disagree the **prose wins**,
   for the same reason the table beats the general rules.
 - **`design_checks.py`** — those rules as arithmetic the harness performs
+- The last replan got one try, and a try that mostly worked was thrown away
+
+- A device the screw bosses leave no room for, and openings through the rim
+
+- A port opening read as a hand opening
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -2112,6 +2134,25 @@ rejection arrives, and neither is about any one object:
 live model: whether a planner that reads the method plans better is a question
 for a run, and the loop trail in `summary.txt` is where it would show.
 
+**A box with a lid holds all of its article, and is told so.** The hint above
+is a holder's answer. 20261011_214700 was a Pi 5 case (85 x 56 x 17.6) with a
+6.6 mm cavity, and the gate told it: "A workable cavity: 18 x 56.4 mm across
+... 34 mm deep — the article's longest side stood along the opening ... 40% of
+its length inside". That stands the board on its edge in a box with a lid. The
+depth rule beside it was the holder's too: 40% inside, advisory.
+
+`mode: encloses` cannot tell the two apart, because a pen cup and a key-tag
+holder enclose too, and hold only a share. A lid can: a plan with an
+`[enclosure]` step closes one over its article. For such a plan:
+
+* the hint lays the article flat, with a slip fit on every side and its full
+  thickness for depth, and says that whatever it stands on adds to that;
+* an orientation that puts all of it inside is preferred;
+* when none does, one BLOCKING finding says so and gives the lying-flat sizes.
+
+Holders are unchanged. Swept over 253 logged plans, the new finding fires on
+one: an 85 x 56 x 2 cavity for an 85 x 56 x 1.6 board, which has no clearance.
+
 
 ## Plans in an order that cannot run are repaired, not reviewed
 
@@ -2149,6 +2190,21 @@ round 20261008_181909 spent on exactly that.
 The gate still checks the repaired plan in full; nothing here removes a check.
 `tests/test_plan_repair.py` drives every repair and every stand-aside, and
 `stage_plan` through its real call site.
+
+**One repair removes a step, and it is the one step that cannot run.**
+`[enclosure]` builds the base and the lid on one rounded footprint, its four
+vertical outside corners at `corner_r_mm` (default 3). Every one of the 21
+logged `[enclosure]` plans then filleted "all outer vertical edges of the base
+and lid" anyway. There is no edge left there to fillet. The kernel answers "There
+are no suitable edges for chamfer or fillet", and 20261011_041913 spent nine
+builder turns walking the radius down to 0.1 mm before giving up.
+`_rounded_by_enclosure` drops such a step, and sets its radius as the box's
+`corner_r_mm` when the box stated none (or stated 0). Citations of the removed
+step are pointed at the box. A step that also names a top, bottom, inner edge,
+rim, opening or any body the box did not make is left alone, and so is one
+before the box. Replayed over the 216 logged plans, it repairs 17 of
+those 21. The other four mix other edges into the same step and are left to
+the gate.
 
 
 ## A holder has to let the article out again
@@ -2200,4 +2256,664 @@ lidded Pi cases, so the logs are not a false-positive sweep: the coverage is the
 fixture matrix in `test_function_logic`. Its "correct" sideways key-tag fixture
 turned out to slide a tag fully into a side pocket with nothing to push it out
 by — it now has a thumb notch, and the notch-less version is a blocking case.
+## The article had nowhere to live, so its size became the part's
+
+A 2026-10-10 run: "a wall-mounted holder for a TV remote control, about 45 mm
+wide, 20 mm thick and 170 mm long". The requirements spec has `part`,
+`dimensions_mm`, `features`, `constraints` and `assumptions` — nowhere to put
+the thing being held — so the remote's numbers went into `dimensions_mm` as the
+HOLDER's size. The planner, told the spec is authoritative, then declared the
+remote as `article_mm` 44 x 168 x 14 — smaller than the user's, a size nobody
+stated — so it would fit, and cut a pocket at the remote's own width with no
+clearance. Research for the real size had failed too (see `research.md`, the
+same date). Every fit check passed, because the fit was checked against an
+invented article.
+
+`spec.article` now holds it: `{"what", "size_mm", "count", "source"}`, and
+`requirementsAgent` is told THE ARTICLE IS NOT THE PART — a size the user gives
+for the thing held is the article's, and `dimensions_mm` is the larger part.
+`_article_spec_findings` holds the plan to it: an enclosing plan must state the
+spec's article as `article_mm` (blocking), at the spec's size within
+`ARTICLE_SPEC_TOLERANCE_MM` in any order (blocking — "not yours to change to
+make it fit"), and a spec whose `dimensions_mm` equal the article's size is
+pointed out to the planner (advisory: derive the envelope from the article).
+Silent for every spec without the field, which is every spec on record, so the
+replay over the logs is trivially silent; the coverage is the fixture set in
+`test_function_logic`.
+## One re-review, not two — the design phase was most of a run
+
+A 2026-10-10 baseline on the kernel ("a desk holder that keeps six AA batteries
+standing upright...") spent **693 of its 858 working seconds** in planning and
+review — five planner calls at 76 s and three reviews at 105 s — against 92 s
+for the entire build. That was not unusual: of 75 logged gates, 125 verdicts
+were rejections and 37 passes, and most runs went the full three reviews.
+
+The rounds after the first could not buy what they looked like they bought. A
+NEW objection after round 1 is set aside by design (`convergence.fresh`), so a
+later round only re-checks that round 1's points were done, while
+`_fold_final_review` already writes the last review into the plan and re-runs
+the arithmetic on it with no reviewer at all. `MAX_DESIGN_REVISIONS` is now 1:
+one review, one replan, one re-review, the fold. That drops a reviewer call and
+a planner call — about three minutes — from a typical run and keeps the
+re-check of the first round's points. `test_design_gate`'s fold section is now
+written in terms of the cap, so it holds at any value.
+
+Of that baseline's six round-1/round-2 objections, two were the same one: its
+`closed_by` listed the access as `"+Z": "none — the opening faces straight
+up"`. `plan_repair._access_not_closed` already removed an access entry naming a
+lid; it now also removes one whose text says nothing closes it, which is the
+planner describing its own opening in the wrong list. An entry naming a wall
+"with an opening" is still left for the gate.
+## Positions measured from a corner, on a body built round the origin
+
+`[enclosure]` and `[extrude_rectangle]` build centred on the origin unless
+told otherwise; a device's drawing — and most people — measure from a corner.
+A live 2026-10-10 Pi 5 case built its box at x -45..45 and put its bosses at
+(10, 10) ... (84, 51), straight off the board's drawing: the boss at x = 84
+stood outside the box, its join reported "2 separate pieces", and the build
+stalled with nothing. Swept over the record, the same mismatch is in three
+runs' plans (7 of 181 plans): the 2026-10-04 Pi case put mounting holes at
+(85, 5) and (85, 55) on a body spanning -45..45, and a six-cell AA stand the
+builder happened to translate.
+
+`_frame_findings` (blocking, D9) fires when the first body step is one of those
+two and says nothing about where it sits, at least two positions stated in
+later steps lie off its centred footprint, and every position fits the
+corner-origin one. It writes both fixes: centre the body on (L/2, W/2), or
+subtract that from every position. A plan in one frame throughout is silent
+either way, as is one with a negative position (not a corner frame), one stray
+point, a body placed by centre or by corner, and a plan whose body is not a
+centred-default action. The `[enclosure]` planner note now says it is centred
+and how to place corner-measured positions. (The new position regex is
+`_XY_POINT`: a first draft named it `_POINT`, silently replacing the 3-D one
+the handle checks use, and eleven handle checks failed — the suite caught it.)
+## A box and its lid composed by hand, when [enclosure] builds both
+
+`[enclosure]` was added because 21 of 49 ledgered runs were boxes with lids and
+the gate kept finding the same faults in them. Its planner note says to use it
+for any case, box or enclosure with a lid. Since it landed, 7 of the 9 lidded
+plans on record composed the box anyway, and a live 2026-10-10 Pi 5 case shows
+what that costs: its screw bosses hung from the lid plane, touching nothing,
+and would not join (the step was set aside), and its lid was built 89.6 x 60.6
+for an 85.8 x 56.8 opening. The post-build review found both, after 38 minutes.
+
+`_enclosure_findings` (blocking, D3) fires on a plan that names a lid, builds
+a box/base/case round a cavity, and uses no `[enclosure]`; it names the closure
+the plan was reaching for (`screws` if it mentions screws, M-sizes or bosses,
+`lip`, else `plain` for a [hinge]) and the order of the steps that follow.
+Silent for a plan already using the action, a part that is only a lid, a box
+with no cavity, and a revolved vessel with a cap (the sweep's one non-box hit
+was a water bottle). Swept over the record it fires on 22 runs' plans — every
+hinged box and every Pi case, and nothing else.
+
+**And once it is used, the lid is not drilled twice.** The next live Pi 5 case
+used `[enclosure] closure=screws` — then drilled four more lid holes at its own
+guess of the corners, (5, 5) to (85, 56), and counterbored them. They landed
+off the bosses ("0 new hole(s)"), and the builder spent much of a 28-minute
+build failing at them. `_enclosure_redrill_findings` (blocking) catches a
+`[hole]`/`[counterbore]`, or a counterbore cut as `[face_pocket]`, on the lid
+after a screwed `[enclosure]`, and names where the enclosure's holes already
+are — computed with `fusion_actions.enclosure_layout` from the step's own
+name=value slots, e.g. (3.94, 3.94) ... (86.06, 57.06). It fires on 2 of the 4
+runs whose plans use the action, both genuine.
+
+**Nor screwed shut by hand on a plain one.** The Pi 5 case that finally ran to
+completion used `[enclosure]` with closure `plain`, then hung four rods from
+the rim as bosses and drilled the lid above them: bosses with no pilot hole
+for a screw to bite, and a lid held by nothing. `_enclosure_hand_screws_findings`
+(blocking) catches an `[enclosure]` whose step does not ask for screws when the
+plan or brief is about screws and a later step builds a boss, standoff or pilot
+or drills the lid, and sends the plan to closure `screws`. It fires on the two
+Pi runs that did this.
+
+**And its corners are already rounded.** A live Pi 5 case built entirely
+with `[enclosure]` was failed D1 twice — "no fillet or chamfer feature
+anywhere, sharp on every edge" — because the action draws its outline with
+rounded vertical corners (R3 by default) and no fillet FEATURE appears; a
+second fillet on those corners cannot form, so the rebuild could not satisfy
+it. `_rounded_by_construction` silences that D1 only with evidence from both
+sides: the plan builds with `[enclosure]` without zeroing `corner_r_mm`, AND a
+built body reports smooth (tangent) edges. A hand-built box with no fillet is
+still D1.
+## A reviewer whose answer cannot be read has no opinion; it does not end the run
+
+A live 2026-10-10 Pi 5 case reached its second design review — after the lead's
+lookup, research, requirements and two plans, with the arithmetic already run —
+and `designReviewAgent` answered with no tool, then (on the repair pass) a
+verdict with no `pass`. `get_agent_decision` raised, and the PipelineError
+took the whole run down at the design check. The post-build `analysisAgent`
+had the same exposure, after a whole build.
+
+Both call sites now catch it (`_unread_review`): the review counts as no
+objections, the user is told it was not read, and the measured checks decide
+exactly as they do beside a real verdict — the gate's `_merge_measured`, the
+inspector's `check_geometry` — so a plan or a part the arithmetic blocks is
+still blocked. A cancel is not a PipelineError and still stops the run.
+`test_design_gate` drives both: a clean plan passes, a plan the arithmetic
+blocks is still replanned, and the inspector returns a verdict rather than
+raising.
+## A part the user named, that no step builds
+
+A live 2026-10-10 Pi 5 case brief said "a screw on lid on the top for m3
+screws". The approved plan built an open box: no lid, and no step that so much
+as said the word. Every check passed it — they measure what a plan builds
+against the knowledge — and `_dropped_requirement_findings` reads only the
+spec's `features`, while the lid lived in its `constraints`.
+
+`_named_part_findings` (blocking, D9) compares the plan with the BRIEF for a
+short list of separate parts (`NAMED_PARTS`: lid, hinge, handle, drawer, door):
+when the user's words name one, without negating it ("no lid", "lidless"), and
+the plan uses none of the words a plan building one would use, the plan is
+blocked, quoting the brief. Swept over 87 logged runs (brief against final
+plan) it fires once — that lidless Pi case.
+
+**And the openings the brief asks for.** A later live run ("it needs all the
+plugs accessible") was approved with `[enclosure]` closure screws — bosses,
+pilots, lid holes, all right — and not one opening. When the brief wants
+ports, plugs, connectors or sockets reachable, the plan must have a step that
+CUTS and says what it lets through (`_CUTTING` and `_EXPOSING` in the same
+step): "cut a pocket ... to expose the HDMI/USB/Ethernet connectors", "cut the
+port cutouts", "cut port slots" all count; a lid-recess pocket or a screw hole
+does not. A first version matched words across the whole plan and was fooled
+by "hollowed OPEN at the top" (the shared-prefix matcher read it as
+"opening"), and then missed plans that said "pocket ... to expose"; judged
+step by step, over 91 logged runs it fires on that run alone.
+## A case for a device, sized for its bare circuit board
+
+FUNCTIONAL_FIT says in capitals that a case is sized by the device and that a
+device is not its circuit board, and nothing measured it. A live 2026-10-10 Pi
+5 run whose brief said "it needs all the plugs accessible" recorded the board
+as 85 x 56 x 1.6 ("typical PCB thickness", assumed) and planned a case 6 mm
+tall over a 2 mm cavity; the board with its USB and Ethernet stack stands about
+17.
+
+`_device_height_findings` (blocking, D3) fires when the part encloses an
+article that is a board (`_BOARD`), the brief, the article or the spec talk
+about its connectors (`_CONNECTORS`), and the article's smallest size is under
+`DEVICE_MIN_HEIGHT_MM` (4.5: a 1.6 board plus the lowest connector a user plugs
+into). Silent for the device at its real height, a low board such as a 5 mm
+one, an SD card, and a board with no connectors in sight. Over 198 logged plans
+it fires on that run's plan alone.
+
+
+## Two openings that overlap are one opening
+
+A live Pi 5 case (20261011_024959) planned eight port slots along its -Y wall,
+spaced by the connectors' centres and sized by their widths, so each ran into
+the next: 15.5-28.5, 27.5-40.5, 39.5-52.5 and on. The first cut went through.
+Every one after it found part of its space already gone, came back "removed
+0" or "opened no passage", and the builder spent the rest of the run
+rewinding, re-sending and asking `get_state` what it was looking at. Nothing
+upstream had added the numbers up, though every one of them was in the plan.
+
+`_overlapping_opening_findings` does that sum. It reads every
+`[face_pocket]`/`[slot_cut]` step that says THROUGH, names its side face
+(`-Y face`, `face=front`, `front face`; a corner written `(-X,-Y)` is not a
+face), and states a width, a height and a three-coordinate centre, all resolved
+through the plan's own parameters. Openings on one face whose spans along it
+come within `OPENING_WEB_MM` of each other and whose heights overlap are
+reported, BLOCKING, with the merged span to cut instead. Anything it cannot
+resolve it leaves alone: a guessed width would be worse than none.
+
+It runs whether or not the intent is well-formed, since it reads only steps
+and parameters. Swept over 211 logged plans it fires on four, all real: the
+two plans of that Pi 5 run and two of 20261010_162526, which put two 12.5 mm
+slots 5 mm apart on one face. The first draft fired on two more, both the
+corner-as-face mistake above; `tests/test_design_checks.py` holds both
+false positives, the stacked-port case and the blind-recess case to silence.
+
+## A lid the user asked to be screwed down, built held by something else
+
+The Pi 5 brief this system has been run against most — "a screw on lid on the
+top for m3 screws" — came out with a lid on a lip, or a plain lid with nothing
+holding it, in eight of the nineteen logged `[enclosure]` plans, across four
+runs, and the gate passed every one. The spec carried the request each time
+("removable top lid secured by M3 screws"); in 20261011_033724 it also
+recorded "screw holes not modeled as features per spec; assumed to be added
+later", and the reviewer spent its one round on the depth of the lip.
+`[enclosure]` has a `screws` closure that builds the corner bosses, their
+pilot holes and the clearance holes through the lid. Nothing compared the
+closure the plan chose with the one the user asked for.
+
+`_asked_closure_findings` does that comparison. A sentence in the brief, or in the spec's part,
+constraints or features, that pairs a lid (`lid`, `cover`, `closure`) with
+screws or bolts is a request. An `[enclosure]` step whose closure is anything
+other than `screws` is then BLOCKING, and so is a `screws` closure at a size
+other than the one named (the slot defaults to M3). A threaded screw-top is a
+different closure and is left alone. Neither "top" nor "cap" counts as a lid word, since
+"on top of standoffs" and "cap screws" are not about the lid. Swept over the
+logs it fires on exactly those eight plans and nothing else.
+
+`requirementsAgent` is told that how the lid is held is a feature
+(`{"type": "closure", "by": "screws", "screw": "M3"}`), not an assumption
+left for a later stage.
+
+
+## Connectors are standards, and the agents guessed them
+
+A live Pi 5 run (20261011_033724), brief "it needs all the plugs accessible",
+went to the build with seven port openings, every one cut through the LID.
+Their sizes came from the spec's own guesses: 14 x 6 for an RJ45 jack whose
+face is 16 x 13.5, and 12 x 3 for a USB-A plug whose metal shell alone is
+12 x 4.5. The device was planned 10 mm tall, but its Ethernet jack alone stands
+13.5. `FUNCTIONAL_FIT` already said that an edge connector needs an opening in
+the wall it faces, and nothing checked it. The knowledge held no connector
+size at all, so every number was a guess.
+
+`design_knowledge.CONNECTORS` holds the standard ones as data: the smallest
+opening the plug's shell passes (`min_mm`), the opening to cut for a moulded
+plug body (`size_mm`), how far the connector stands above its board, and
+whether it is reached from the board's EDGE or from the top (a pin header).
+`CONNECTOR_OPENINGS` is the prose table rendered from it, given to
+`requirementsAgent` and, through `DESIGN_KNOWLEDGE`, to the planner. Both are
+told to name the connector in the step that cuts its opening.
+
+`_connector_findings` reads the plan against that table, all BLOCKING:
+
+- an opening that names an edge connector and is cut through the lid;
+- an opening that names one connector and is smaller than its plug, with
+  the size to cut. Read through the plan's parameters, either way round, and
+  by diameter for the round ones. An opening named for two connectors is not
+  held to either's size;
+- a case whose brief or spec is about ports, with two or more openings cut
+  through it and none of them in a side wall;
+- a device (the `holds` text names a board or a device, and the connector
+  is not itself the article) planned shorter than its tallest named
+  connector plus `BOARD_THICKNESS_MM`.
+
+Names are matched most specific first: a micro-HDMI is not judged as an HDMI,
+and a USB-C is not judged as a USB-A. A bare "USB" names nothing, because
+whether it is A, C or micro is the whole question.
+
+Swept over 213 logged plans it fires on eight, all real: the two plans of
+that run (all through the lid, 10 mm), and Pi 5 cases planned 6 mm
+(20261010_162526) and 1.6 mm (20261010_221352) tall. Its first draft also fired
+on two card holders, reading the card as a connector on a device, and the
+card rows have since gone: a card slot is an article, which `_function_findings`
+already sizes, and `test_function_logic` keeps card vocabulary out of the
+planner's prompt on purpose. `tests/test_design_checks.py` holds a part
+holding cables, and a dock for a plug, to silence. Breaking the name order or
+the device rule fails the tests.
+
+**The spec is corrected too, because the gate alone could not win.** With the
+table in its prompt, the next live run (20261011_041913) got every opening
+right: named, at the table's size, on the face it is reached from. It also
+declared the device `85 x 56 x 2`, the bare board, beside a 16.5 x 14 RJ45
+opening. The gate then held the plan to that article exactly
+(`_article_spec_findings`) and to the connector's height (this check), and
+no plan could satisfy both. The fold's replan failed one of them, so the
+run built the plan the gate had rejected. `raise_device_height` runs in
+`stage_requirements` beside `widen_frame` and raises the spec's article to
+`device_height_floor` (the tallest named connector plus the board), with a
+`Spec corrected:` note and an assumption saying why. The floor is certain,
+because the jack stands on the board. Like `widen_frame`, it never overrules a
+size the user gave.
+It also drops a case height in `dimensions_mm` that is under the raised
+device. 20261011_093121 got a 15.1 mm Pi in an 11 mm box and stopped to ask
+which was meant, so the planner now derives the case height from the device.
+
+
+## A wall opening cut into the screw boss behind it
+
+20261011_041913 planned a 90 x 61 `[enclosure]` closed with M3 screws, and an
+RJ45 opening 16.5 wide centred at x 35 on its -Y wall, so the opening ran to
+x 43.25. `enclosure_layout` stands an M3 boss (Ø6.6) on the diagonal of each
+inside corner, behind that wall from x 37.76 to 44.36. Every cut went 2 mm
+through the wall and into the boss. The kernel's guard said "opened no
+passage", the batch rolled back, and the builder spent four turns re-sending
+it at different depths. The action's planner note already said "keep mounted
+parts clear of the corners". Nothing checked it, though the numbers are
+`enclosure_layout`'s own.
+
+`_boss_clearance_findings` reads the `[enclosure]` step's slots through the
+plan's parameters (`_enclosure_box`, which calls `enclosure_layout` itself,
+so the check and the build cannot disagree about where a boss is). For each
+through-opening on a side wall, it blocks a span that reaches past
+`half - inset - boss/2 - BOSS_CLEARANCE_MM` from the box's centre, and gives
+the span the wall can take and where to centre the opening, or how narrow it
+has to be. Only `screws` closures have bosses. An opening off the face
+altogether is a frame mistake, which `_frame_findings` reports, and this
+check stays out of it.
+
+Swept over the logged `[enclosure]` plans it fires nine times in five plans,
+all real: the two plans of that run, two Pi cases of 20261011_024959 and one
+of 20261010_162526. Making the reach ignore the bosses fails the tests.
+
+**A minus sign typed as another character is written `-` first.** 23 of the
+219 logged plans type a minus or a hyphen as U+2011 (the non-breaking hyphen)
+or U+2212 (the minus sign). 20261011_051812 wrote "on the \u2011Y face ... centre
+at (\u201120,0)". Every regex in `design_checks` reads that as a step with no face
+and no centre, so each check that should have read it was skipped without a
+word, the same vacuity `min_checks` guards against in the tests.
+`_ascii_minus` runs first, over the steps, the parameters and the intent:
+U+2010, U+2011, U+2012 and U+2212 always become `-`, and an en dash only where
+it stands against a number or an axis letter. The em dash is prose and stays.
+No-break, figure, thin and narrow no-break spaces become plain spaces too:
+20261011_095845 wrote "center X = +44\u202fmm", and every size and centre read
+stopped at the narrow no-break space.
+
+## A case for a board, and nothing in it holds the board
+
+A Pi 5 case run on the integration branch (20261011_051812) completed and passed every check, and the
+part, probed in the kernel afterwards, was complete as far as the checks went:
+four corner bosses with open pilots, four lid holes above them, seven
+standard-size openings through the walls. Nothing in it held the Pi. The
+board would lie loose on the floor and slide whenever a plug went in, and
+the Ethernet opening ran down into the floor, because that is where a board
+lying flat puts its jack. The sweep found the same in 35 of the 38 logged
+plans for a case around a board. The one that mounted it (20261011_024959)
+drilled M2.5 holes. Every plan had four bosses, for the lid's screws, so the
+word "boss" is not evidence of anything.
+
+`_device_mount_findings` blocks a plan that encloses a device (the `holds`
+text names a board or a device) when no step except the `[enclosure]` itself
+stands the board on anything: standoffs, posts, spacers, a ledge, rails,
+mounting holes, board screws, or an M2/M2.5 screw. The finding says how:
+standoffs at the board's own mounting holes (a fact to look up), a `[rod]`
+along z about Ø6 and 3 to 5 mm tall, joined to the base, with a `[hole]`
+pilot in each. It also says where the openings then go: floor + standoff +
+board + half the connector's height. `FUNCTIONAL_FIT` now says the same
+sentence to the planner. Counting the enclosure step's own bosses as a mount
+fails the tests.
+
+**An opening's position is named, never a bare pair.** 20261011_070636's spec
+gave each opening as `positions_mm: [[0, -30]]`, and its builder paused to ask
+the user which two axes the pair meant. The requirements prompt now places an
+opening by `along_mm` (along its wall from the case's centre line) and `z_mm`
+(above the floor). `CONNECTOR_OPENINGS` tells the planner the `face_pocket`
+centre is three world coordinates, with the wall's own coordinate where the
+wall is and the height at floor + standoff + board + half the connector.
+
+**A position named by a negative parameter is read.** `_parameters` keeps only
+positive numbers, because the checks that loop over it read each one as a size.
+A box centred on the origin puts half of everything at a negative x or y, and
+20261011_214700 named every such position (`standoff1_x = -37.5`,
+`usb_a_y = -12`). Read through `_parameters`, those names resolved to nothing,
+so the checks placing posts and openings by them skipped them: three of its
+four posts went unseen. Coordinates now resolve through `_plan_params`, which
+keeps every finite number. Sizes still go through `_parameters`.
+
+Plans that copy `face_pocket`'s own slots write "length=12.5mm, width=7.0mm":
+there `length` runs ALONG the face and `width` UP it, the action's own
+`_axes`. Read as "width along, height up", 20261011_055920's USB-C and
+micro-HDMI openings, which met with no wall between them, came out "7 wide,
+no height" and were skipped. `_opening_sizes` reads either wording, and
+`_plan_value` drops a trailing "mm".
+
+
+## An opening named for one wall and centred on another
+
+20261011_055920 put a Pi 5's USB-C, both micro-HDMI and the audio jack "on
+back face (-Y)". `face_pocket` reads back as +Y, so the builder, which passes
+the word, cut the wrong wall. The same plan put the Ethernet "on right face
+(+X) ... center at (-15.0, 32.0, 14.0)". The right wall of that 93 x 64 box
+stands at x 46.5, and y 32 is the back wall. `face_pocket` cuts the face it
+is told at the point it is given, so it reported "no material under (46.50,
+32.00, 14.00)" and the builder spent the rest of its steps there. Of the 42
+logged steps that wrote both a face word and an axis, 13 contradicted
+themselves.
+
+`_face_position_findings` reads the walls of the plan's `[enclosure]` (through
+`_enclosure_box`, with its centre, so a corner-frame box is read in its own
+frame) and blocks two things on an opening step:
+- a face word and an axis that disagree ("back face (-Y)"), saying what each
+  word means here;
+- a three-number centre whose coordinate across the named wall is more than
+  the wall plus `FACE_PLANE_SLACK_MM` off it, naming the wall the point is on
+  when it is on one.
+
+A two-number centre says nothing across the wall and is left alone.
+`face_pocket`'s planner note now gives each face word its axis: front (-Y),
+back (+Y), left (-X), right (+X). Swept over the logs, it fires 41 times in
+four runs, all real. Writing it surfaced a bug in `_enclosure_box`, fixed in
+the same series: "closure=screws." ending its sentence was read as
+"screws.", so the box was not read at all.
+
+
+## One part judged against the size of the whole
+
+20261011_070636 built a Pi 5 case to plan: a 90 x 61 x 22 `[enclosure]`, the
+base 20 tall with the 2 mm lid standing on it. The inspector failed it,
+saying "the base is 20.0 mm high instead of the required 22.0 mm, causing it
+to lie on its side". The objection cites numbers, so `_rebuild_warranted`
+bought a critique, the critic passed it on, and the builder rewound to before
+the box and rebuilt it taller. The part had been right, and the "fix" would
+have made it 24 mm. The inspector is shown every body's size and the planned
+envelope, and compared one with the other; nothing told it what the WHOLE
+measured.
+
+`_assembled_size_block` gives the inspector and the critic, ahead of the
+state, the bounding box of all the bodies together, set against
+`envelope_mm` (footprint either way round, height on Z), with a plain
+"it MATCHES" or "it does not match", each body's own size, and the rule that a
+part of an assembly is smaller than the whole by design. It is measured from
+the state the inspector already reads, so it adds no call, and it says
+nothing for a one-body part. `test_actions` drives both real prompts, and
+dropping it from either fails.
+
+**An opening's position is named, never a bare pair.** 20261011_070636's spec
+gave each opening as `positions_mm: [[0, -30]]`, and its builder paused to ask
+the user which two axes the pair meant. The requirements prompt now places an
+opening by `along_mm` (along its wall from the case's centre line) and `z_mm`
+(above the floor). `CONNECTOR_OPENINGS` tells the planner the `face_pocket`
+centre is three world coordinates, with the wall's own coordinate where the
+wall is and the height at floor + standoff + board + half the connector.
+
+Centres come two ways too. 20261011_095845 wrote every opening "center X =
++44 mm, Y = 19.15 mm, Z = 15.1 mm + (8/2) = 19.1 mm", and every check reading a
+centre skipped it. `_centre_parts` reads a tuple or named X, Y, Z, taking the
+last "= value" of each, since the planner shows its sum.
+
+**An opening that hangs off the end of its wall is blocked too.** The check
+first left an opening off the face altogether to `_frame_findings`, as a
+corner-frame mistake. 20261011_095845 then centred a USB-C opening at y 34.9
+on a wall that ends at 30.5, and a 50.8 mm GPIO slot from y -41.15. No frame
+check caught either, the gate passed them, and the builder clamped the USB-C
+to the corner and cut into the boss there. Whatever the cause, such an
+opening cannot be built, so it is reported with the wall's extent, the box's
+centre in case the position was measured from a corner, and the span the wall
+can take.
+
+
+## The last replan got one try, and a try that mostly worked was thrown away
+
+Out of review rounds, `_fold_final_review` gives the planner one call to write
+the standing findings into the plan, re-runs the arithmetic, and keeps the
+reviewed plan if the replan fails any check it passed. That is right for a
+replan that only made things worse. It is wrong for one that cleared three
+measured findings and introduced a fourth, and it gave no second try to a
+plan that was nearly there. Pi 5 cases on 2026-10-11 (20261011_080957,
+20261011_103849) went to the builder with openings the gate had MEASURED
+running into corner bosses and off the ends of their walls. Each spent all 60
+builder steps on them.
+
+The fold now keeps a replan that leaves FEWER blocking findings than the best
+plan so far, or as many with none new (the old rule). While measured findings
+still block and the last pass made progress, the planner gets another pass,
+shown only what still blocks, up to `MAX_FOLD_ROUNDS` (3). These are planner calls only:
+no reviewer call is added, and each round still draws on `MAX_RUN_REPLANS`. A
+pass that goes backwards, comes back unreadable, or changes nothing stops it
+on the best plan so far. `test_design_gate` drives a two-pass convergence and a
+backwards pass, and cutting the rounds to one fails it.
+
+A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
+z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
+names are dropped.
+
+A tuple may name its axes inside the brackets ("(x=-30, y=+outer_width/2,
+z=10)", 20261011_123828, whose two USB-A openings overlapped unseen), and the
+names are dropped.
+
+
+**A board's standoff is not put inside the lid's screw boss.** 20261011_123828
+planned four standoffs at (+-40, +-25.5) in a 90 x 61 box closed with M3
+screws, and `enclosure_layout` stands the lid's bosses at (+-41.06, +-26.56),
+Ø6.6. Each standoff merged into a boss, so the finished case had four corner
+columns and nothing under the board's own holes. `_standoff_boss_findings`
+blocks a vertical `[rod]` whose axis comes within the two radii of a boss.
+Swept over the logs, it fires on that plan's four standoffs and nothing else.
+
+
+## A known board's standoffs, against its published holes
+
+With standoffs required, the next live Pi 5 case built four, at the corners of
+the box, inside the lid's screw bosses (20261011_123828). Every logged Pi case
+that gave its posts a position put them wrong: 80 x 50, 76 x 47, 75 x 46,
+64 x 35 and 85 x 56 apart, against the board's 58 x 49. The mounting pattern
+is a fact about the board, and research could not supply it: the Pi drawing's
+PDF text is bare numbers, and keyless search rarely reaches it.
+
+`design_knowledge.BOARDS` holds the published footprints of the boards cases
+are most often built round. These are the Raspberry Pi model B (Pi 2 to 5),
+the Pi Zero and the Arduino Uno: size, hole centres, screw, and which
+connectors sit on which edge. `BOARD_FOOTPRINTS` is the prose rendered from
+it, given to the planner (through `DESIGN_KNOWLEDGE`) and to
+`requirementsAgent`. It is deliberately short: it covers boards whose drawings
+do not change between revisions, not a catalogue.
+
+`_board_hole_findings` reads the posts a plan gives
+(`_post_points`: every x, y in a step about standoffs or posts, through the
+parameters, "±name" both ways) and asks whether, under some flip or quarter
+turn and some shift of the board, every post is within `BOARD_HOLE_SLACK_MM`
+of a hole. A plan that does not is BLOCKING, and the finding gives the
+positions for the board centred in the box. It flags all six of those logged
+runs. A board the table does not know, or a single post, is not judged. If
+the match accepts any spacing, three tests fail.
+
+**The radius goes on the box only where the box can take it.** A rounded box
+is shelled by its wall, and FreeCAD returns a null shape whenever the corner
+radius is over 0 and no more than the wall (measured: a 0.8 mm wall fails for
+r 0.3 to 0.8, a 2 mm wall for r 0.3 to 2.0, and both shell just over the
+wall). 20261011_135349 planned a 0.8 mm wall. This repair moved its fillet's
+R0.8 onto the box, and the box never got built: the builder re-sent it four
+times and the step was set aside. The radius now moves only when it is over
+the wall. On a box stated square, a smaller fillet is a real step and stays.
+`enclosure_layout` refuses such a radius outright, saying why, so a planner or
+builder that writes one is told before the kernel fails on it.
+
+**The ports go in the walls their edges face.** 20261011_211124 stood a Pi 5
+on posts exactly under its holes. It then cut the USB-A and Ethernet openings
+in the long -Y wall, and two more USB-A in +Y. The board has them on its short
+X = 85 edge, which in that box faces +X. Every one of those openings was a
+hole with no port behind it, and the ports themselves were walled in. Each
+`Board` now carries `ports`, the same facts as `edges` written as (connector,
+edge) in the board's own frame. `_port_edge_findings` turns those edges with
+the board.
+
+* When the posts fix how the board lies, the check uses `_board_poses`: every
+  flip or quarter turn that puts a hole under each post, less any pose whose
+  board would stand out through a wall of the box. Posts alone fit a board
+  turned end for end, because two X values fit either way round; the box is
+  what tells the ends apart.
+* When the posts do not fix it, the board lies along the box's longer side,
+  and only the axis is checked. A box within 10 mm of square is left alone.
+
+An opening naming a connector the board has, in a face that connector's edge
+cannot face, is BLOCKING. Swept over 251 logged plans, it fires on 12, all of
+them Pi cases with a port in the wrong wall: USB-A or Ethernet in a long wall,
+or micro-HDMI in a short one.
+
+**And at the height their connectors stand.** 20261011_214700 had every port
+in its right wall. It stood the Pi on 3 mm posts on a 2 mm floor, then centred
+every opening at z = 1.6, the board's thickness read as a height. Each opening
+ran down through the floor and stopped before its connector began: a 16 mm USB
+stack standing from 6.6 to 22.6 sat behind an opening from -6.9 to 10.1.
+`_port_height_findings` takes the posts' top from the plan (a post step's start
+z plus its length, or a standoff-height parameter). The board sits there, and
+each edge connector stands its `above_board_mm` over the board. Its opening
+must cover that span to within `PORT_HEIGHT_SLACK_MM`. BLOCKING, and the
+finding gives each centre. It runs only for an `[enclosure]` box, which stands
+on z = 0 with the wall as its floor, and only when the post height is stated.
+Swept over 253 logged plans (hyphens normalised, as `plan_repair` does first),
+it fires on 7, each with an opening that leaves part of its connector walled
+in.
+
+A step may also hold several openings as lettered items ("4. Add the port
+cutouts: a. RJ45 ... b. USB-A ..."), with `face_pocket` unbracketed and later
+items giving "Z = same as above" (20261011_142659). `_opening_items` splits
+such a step so each item is an opening, and the overlap check carries the
+height down an item that says "same".
+
+**A worse pass is not the end, and a missing part weighs more than a flaw.**
+20261011_175555's reviewed plan cut no port openings at all. The fold's first
+replan cut them, but overlapping and off the end of a wall, so it scored as
+worse; the fold stopped there, and a case with no openings was built. The fold
+now goes on after a worse pass, shown what still blocks in the LATEST plan,
+and builds the best plan of all of them. Plans are compared by
+`_fold_score`, in which a finding that a whole part of the job is missing ("no
+step cuts an opening", "nothing in this plan holds") counts three and any
+other counts one.
+
+
+## A device the screw bosses leave no room for, and openings through the rim
+
+20261011_182839 built an 85 x 56 Pi into a 90 x 61 box closed with M3 screws.
+`enclosure_layout` stands a Ø6.6 boss in each inside corner, centred 3.94 in
+from the walls, so every boss sat on a corner of the board. The board could
+not go in, and its standoffs, placed under its real holes, were swallowed by
+the bosses. **Every screwed Pi case in the logs did the same**: 18 plans
+across 15 runs, all with a box of 89 to 91 by 60 to 62. The same plan cut two
+45 x 25 port windows in a 26 mm base, from the floor up through the rim,
+leaving the wall as prongs and the lid nothing to sit on.
+
+`_device_fit_findings` blocks both. It lays the device
+(`design_intent.function.article_mm`) along the box, centres it, and checks
+each boss circle plus `DEVICE_BOSS_CLEARANCE_MM`; the finding gives the box
+length or width that clears them (101 long for this one). It also blocks a
+side-wall opening taller than `RIM_NOTCH_SHARE` of the base that runs up to
+its rim. A small cable notch at the rim is left alone.
+
+Two parsing fixes came with it:
+- `_enclosure_box` read "Build base and lid: length 90" as the lid slot and
+  made the lid 90 mm thick, so the box failed to lay out and every check on it
+  went quiet. A numeric slot whose value is another slot's name is now prose,
+  `lid_thickness_mm` is read for the lid, and "lid_thickness" no longer
+  matches as "lid" plus the rest of the word.
+- `_standoff_boss_findings` reads a post given "at (x, y, z)", not only
+  "starting at (x, y, z)".
+
+
+## A port opening read as a hand opening
+
+`_OPENING_PARAM` flags a parameter named "opening" under 25 mm, the floor
+`HUMAN_FACTORS` gives for a gap fingers pass through. Every blocking firing in
+the logged plans, 21 of them, was a port cut-out's size or position in a case
+wall: `opening2_height_mm` 7, `opening1_z_mm` 1. The last Pi case
+(20261011_182839) was built with two of them standing as blocking issues
+against it, and they made a plan with no defects score worse than one with
+some. `_NOT_A_HAND_GAP` excludes a numbered opening and a coordinate (`_x`,
+`_y`, `_z`, centre, position, offset). The real hand openings on record
+(`handle_opening`, `neck_opening_dia`) are still read.
+
+**A radius the planner writes itself is raised the same way.**
+20261011_214700 wrote "wall=wall_thickness (2) ... corner_r=2" on its own. The
+box could not be built, and every check that reads the box through
+`enclosure_layout` (the bosses, the rim, the device fit) went quiet on it. So
+the one plan that most needed the fit check, an 85 x 56 Pi in an 89 x 60 box
+with screw bosses in its corners, passed it. `_corner_over_wall` raises a
+stated radius over 0 and no more than the wall to one millimetre over the wall.
+That is the action's own default for its default wall.
+
+**A step that asks for the corners AND other edges loses only the corner
+clause.** 20261011_191256 wrote "Fillet the outer vertical edges of Base and
+Lid with radius fillet_R2, and the lid's top outer edges with radius
+fillet_R1". Because it names a top, the whole step was left alone. The
+builder kept failing the corner half, and the lid's top edges went with it.
+`_without_box_corners` splits such a step at its commas and semicolons, but
+only when every clause carries its own radius. "The outer vertical and top
+edges at R2" is one radius over both and is never split. The corner clause is
+dropped, its radius goes on the box under the same rule as above, and the rest
+of the step stays. Replayed over 276 logged plans, it fires in three runs
+(20261010_221352, 20261011_070636, 20261011_191256), and each split is the
+right one.
+
+**A box whose corner the plan puts at the origin is built there.**
+`[enclosure]` centres the box on `center_x_mm`, `center_y_mm` (default 0, 0).
+20261011_191256 wrote "extrude a rectangle outer_length_x by outer_width_y
+... with one corner at origin (0,0,0)" and measured every later position from
+that corner. The box was built centred, so its standoffs landed half outside
+it as loose bodies and an opening went on the wrong wall.
+`_box_at_its_corner` sets the centre the plan's own frame implies (half the
+length and width, in its parameter names) on a box step that says so and
+states no centre.
 

@@ -183,7 +183,19 @@ MAX_BUILDER_STEPS      = 60   # build/get_state calls per build attempt
 # first build plus a half-length remedial pass — scaled to the new floor.
 MAX_PHASE_BUILDER_STEPS = 90
 MAX_REVIEW_ITERATIONS  = 2    # analysis passes per review loop before escalating
-MAX_DESIGN_REVISIONS   = 2    # replans the design gate may demand before building
+# Replans the design gate may demand before building — ONE re-review, then
+# the fold. It was 2, and the design phase became the most expensive part of
+# a run: 75 logged gates rejected 125 times and passed 37, most runs went the
+# full three reviews, and a 2026-10-10 baseline (a six-cell AA holder) spent
+# 693 of its 858 working seconds in planning and review against 92 in the
+# whole build. The rounds after the first cannot buy what they look like they
+# buy: a new objection there is set aside by design ("THE FIRST REVIEW IS THE
+# REVIEW", `convergence.fresh`), so a later round can only re-check that the
+# first round's points were done — and `_fold_final_review` already writes
+# the last review into the plan and re-runs the arithmetic on it for free.
+# One re-review keeps that check for the first round's points and drops a
+# reviewer call and a planner call (about three minutes) from a typical run.
+MAX_DESIGN_REVISIONS   = 1
 MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 # fetch/search turns the researcher gets before the harness takes what it has.
 # Small, and for the same reason every other budget here is: an agent call is
@@ -207,6 +219,8 @@ MAX_RESEARCH_REQUESTS  = 2
 #: Search results the harness reads for the researcher, together, after a
 #: search. Three pages of about 8 KB are what one researcher prompt carries.
 RESEARCH_PREFETCH      = 3
+# Documents an earlier research pass read, carried into a requested one.
+RESEARCH_CARRIED_DOCS  = 2
 MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
 #: How long the lead's pre-turn read of the document may take. That read is a
 #: convenience, not a stage: with the add-in stopped but its response file
@@ -257,17 +271,24 @@ MAX_RUN_REPLANS        = 4
 # (0.5) plus the script — under 2% of a model call — so executing four actions
 # in one turn costs about one call instead of four.
 #
-# 5 has no run behind it and is deliberately modest. What bounds the risk is
-# not this number but the actions themselves: every template verifies its own
-# outcome and raises, so a batch stops at the first thing that did not do what
-# it said. Setting it to 1 reproduces the previous behaviour exactly, which is
-# the honest way to read it — a ceiling on how far ahead of the state the
-# builder may run, not a claim about the right amount.
+# It was 5, "with no run behind it and deliberately modest". The runs are in
+# now: of 93 logged batches, 12 asked for MORE than 5 (8, 11, 12, 22, 27, 28
+# actions) and were cut off at the fifth, and 14 more sat exactly at 5 — the
+# builder was already trying to send whole plans, and the cap made it pay a
+# model call (11-60 s) per five actions it had already decided on. 15 covers
+# every plan step in most logged plans in one call. What bounds the risk is
+# still not this number but the actions themselves: every template verifies
+# its own outcome and raises, and a failed batch is ALL OR NOTHING
+# (`_undo_batch`), so a long batch that fails at action 12 leaves the design
+# exactly where it was and the builder resends it with that one fixed.
+# Setting it to 1 still reproduces the one-action-per-call behaviour exactly.
+# The builder is told the number (`_builder_instructions`), so it does not
+# have to discover it by being cut off.
 #
 # Only ACTIONS batch. A `run_script` carries no outcome guard, so batching raw
 # code would remove the one thing that makes stopping at the right element
 # possible.
-MAX_ACTIONS_PER_TURN   = 5
+MAX_ACTIONS_PER_TURN   = 15
 
 # ─── Per-agent output contract: tool -> {required field: expected type} ───────
 #
@@ -524,6 +545,10 @@ class PipelineContext:
     #: asks again — and counting the record would then let one refusal spend a
     #: slot it never used.
     research_spent: int = 0
+    #: World-fact questions the harness answered with "estimate it" because
+    #: research was spent (`ESTIMATE_INSTEAD`). Asked again, they go to the
+    #: user: the stage has said twice that it cannot proceed without one.
+    estimated: list[str] = field(default_factory=list)
     state: dict = field(default_factory=dict)
     state_text: str = "(no state read yet)"
     reference_image: Path | None = None
@@ -699,7 +724,12 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
             # Same diagnosis as the text path: an empty reply here is usually a
             # reasoning model, not an outage, and the fallback below would
             # otherwise hide that behind "vision model unavailable" forever.
-            return llm.message_text(response, llm.VISION_MODEL)
+            # And the same second sample: one empty reply is not the model.
+            try:
+                return llm.message_text(response, llm.VISION_MODEL)
+            except llm.EmptyReply:
+                response = llm.call_interruptibly(_do_call)
+                return llm.message_text(response, llm.VISION_MODEL)
         except PipelineCancelled:
             raise  # a stop request is not a vision failure — don't degrade, propagate
         except Exception:  # noqa: BLE001 — degrade to text-only, don't abort
@@ -796,20 +826,167 @@ def _escape_stray_backslashes(text: str) -> str:
     return "".join(out)
 
 
-def _try_loads(text: str):
-    """`json.loads`, retried once with stray backslashes escaped.
+def _strip_comments_and_trailing_commas(text: str) -> str:
+    """*text* without `//` and `/* */` comments or trailing commas, outside
+    strings. Neither carries content: a comment is a note to nobody and a comma
+    before `}` or `]` separates nothing."""
+    out: list[str] = []
+    in_string = escaped = False
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+        elif text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        elif ch in "}]":
+            j = len(out) - 1
+            while j >= 0 and out[j].isspace():
+                j -= 1
+            if j >= 0 and out[j] == ",":
+                del out[j]
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
-    Raises the ORIGINAL decode error when the escape fix changes nothing, so a
-    syntax error unrelated to backslashes still reports accurately — this is a
-    narrow repair for one observed failure, not a general JSON fixer.
+
+#: An arithmetic expression of numbers alone, up to the next `,` `}` or `]`.
+_ARITHMETIC = re.compile(r"[-+(]*\s*\d[\d.\s+\-*/()]*(?=\s*[,}\]])")
+
+
+def _arithmetic_value(text: str) -> float | None:
+    """The value of a numbers-and-operators expression, or None."""
+    import ast
+    import operator
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub,
+           ast.Mult: operator.mul, ast.Div: operator.truediv}
+
+    def walk(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.BinOp) and type(node.op) in ops:
+            return ops[type(node.op)](walk(node.left), walk(node.right))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -walk(node.operand)
+        raise ValueError(type(node).__name__)
+
+    try:
+        tree = ast.parse(text.strip(), mode="eval")
+        if not isinstance(tree.body, (ast.BinOp, ast.UnaryOp)):
+            return None               # a bare number already parses as JSON
+        return round(walk(tree.body), 6)
+    except (SyntaxError, ValueError, ZeroDivisionError, RecursionError):
+        return None
+
+
+#: Closing braces `_mend_json` may insert into one reply before giving up.
+MAX_JSON_MENDS = 5
+
+
+def _mend_json(text: str):
+    """Parse a tool call with the slips whose repair is certain mended.
+
+    THE REPAIR PASS IS A WHOLE MODEL CALL, and the slips it was spent on were
+    mechanical. A 2026-10-10 run's builder needed it twice in one build: once
+    for a `// outer face at Z=0` comment after a value, once for an action
+    object whose closing brace was missing before the next action started
+    (`"args": {...},` then `{"action": ...`) with a trailing comma further on.
+    None of the three carries content, and each has one reading:
+
+      * comments and trailing commas are dropped (see above);
+      * after a comma inside an object, a `{` cannot begin a key, so the
+        object before it ended there — a `}` is inserted before that comma,
+        at most `MAX_JSON_MENDS` times;
+      * and closers left over after the complete object are dropped (the
+        model typed the missing brace at the end instead).
+
+    Whatever this produces still goes through `parse_agent_output`'s shape
+    validation, so a mend that guessed the structure wrong fails there and
+    takes the model repair exactly as before.
+    """
+    mended = _strip_comments_and_trailing_commas(text)
+    for _ in range(MAX_JSON_MENDS + 1):
+        try:
+            return json.loads(mended)
+        except json.JSONDecodeError as exc:
+            # ARITHMETIC WHERE A NUMBER BELONGS: `"value_mm": 85 + 2*2.5`. It
+            # has one value, and a planner deriving every figure from the ones
+            # beside it — which its prompt asks for — writes exactly this; a
+            # live 2026-10-10 Pi 5 run lost its first plan to it twice, the
+            # repair pass included, since that pass is told to keep every
+            # value as it was. Numbers and operators only: a NAME in the
+            # expression has no value here, and is left for the repair.
+            start = None
+            if exc.msg.startswith("Expecting value"):
+                start = exc.pos              # "(85 + 4)" fails at its first char
+            elif (exc.msg.startswith("Expecting ',' delimiter")
+                    and mended[exc.pos:exc.pos + 1] in ("+", "-", "*", "/")):
+                start = exc.pos              # "85 + 4" fails at the operator,
+                while start > 0 and mended[start - 1] in "0123456789. ":
+                    start -= 1               # ...after JSON read the 85
+            if start is not None:
+                arith = _ARITHMETIC.match(mended, start)
+                value = _arithmetic_value(arith.group(0)) if arith else None
+                if value is not None:
+                    pad = " " if mended[start - 1:start] == ":" else ""
+                    mended = (mended[:start] + pad + format(value, "g")
+                              + mended[arith.end():])
+                    continue
+            # The brace that was missing mid-object, typed at the very END
+            # instead — which is where that run put it. What follows a
+            # complete object is then only closers, and they close nothing.
+            if (exc.msg == "Extra data"
+                    and not mended[exc.pos:].strip(" \t\r\n}]")):
+                return json.loads(mended[:exc.pos])
+            if (not exc.msg.startswith("Expecting property name")
+                    or mended[exc.pos:exc.pos + 1] != "{"):
+                raise
+            j = exc.pos - 1
+            while j >= 0 and mended[j].isspace():
+                j -= 1
+            if j < 0 or mended[j] != ",":
+                raise
+            mended = mended[:j] + "}" + mended[j:]
+    return json.loads(mended)
+
+
+def _try_loads(text: str):
+    """`json.loads`, retried with stray backslashes escaped, then mended.
+
+    Raises the ORIGINAL decode error when neither repair parses, so a syntax
+    error neither one understands still reports accurately. Each repair is
+    narrow, for a failure the record shows; see `_escape_stray_backslashes`
+    and `_mend_json`.
     """
     try:
         return json.loads(text)
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as original:
         fixed = _escape_stray_backslashes(text)
-        if fixed == text:
-            raise
-        return json.loads(fixed)
+        if fixed != text:
+            try:
+                return json.loads(fixed)
+            except json.JSONDecodeError:
+                pass
+        try:
+            return _mend_json(fixed)
+        except json.JSONDecodeError:
+            raise original from None
 
 
 def _flatten_nested_tool(obj: dict) -> dict:
@@ -1032,6 +1209,16 @@ def parse_agent_output(raw: str, agent_name: str) -> dict:
     return obj
 
 
+def _near(raw: str, error: Exception) -> str:
+    """The line of *raw* a JSON error points at, for the message that reports
+    it — so the next unreadable answer can be diagnosed from the summary."""
+    found = re.search(r"line (\d+) column (\d+)", str(error))
+    lines = (raw or "").splitlines()
+    if not found or not 0 < int(found.group(1)) <= len(lines):
+        return ""
+    return f" — near: {lines[int(found.group(1)) - 1].strip()[:160]!r}"
+
+
 def _repair_agent_output(raw: str, error: Exception, agent_name: str) -> str:
     """Ask the model to repair an invalid agent output."""
     spec = AGENT_TOOL_SPECS[agent_name]
@@ -1214,11 +1401,27 @@ def get_agent_decision(
             try:
                 return parse_agent_output(repaired, agent_name)
             except PipelineError as second_error:
-                raise PipelineError(
-                    f"{agent_name} failed to produce valid output after repair.\n"
-                    f"  first:  {first_error}\n"
-                    f"  repair: {second_error}"
-                ) from second_error
+                # ONE FRESH ANSWER BEFORE THE RUN IS LOST. A repair is asked to
+                # keep every value as it was, so a slip inside a value survives
+                # it — a live 2026-10-10 Pi 5 run lost its first plan, and the
+                # run with it, that way. A new sample of the same prompt
+                # usually does not repeat the slip; it costs one call, and only
+                # when two have already failed.
+                emit("note", detail=True,
+                     text=f"{agent_name}'s answer and its repair were both "
+                          f"unreadable — asking once more")
+                fresh = call_vision_model(prompt, image_path,
+                                          text_model=model_for(agent_name))
+                try:
+                    return parse_agent_output(fresh, agent_name)
+                except PipelineError as third_error:
+                    raise PipelineError(
+                        f"{agent_name} failed to produce valid output after "
+                        f"repair and a fresh answer.\n"
+                        f"  first:  {first_error}{_near(raw, first_error)}\n"
+                        f"  repair: {second_error}{_near(repaired, second_error)}\n"
+                        f"  fresh:  {third_error}{_near(fresh, third_error)}"
+                    ) from third_error
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1418,6 +1621,26 @@ def ask_user(question: str) -> str:
     return answer
 
 
+#: What a stage is told when it asks for a world fact research has already
+#: failed to establish — see `run_stage_with_pause`.
+def _research_subject(ctx: "PipelineContext | None") -> str:
+    """The real object this run researched, or "" — see `pause_is_researchable`."""
+    found = getattr(ctx, "research", None) if ctx is not None else None
+    return str(getattr(found, "subject", "") or "")
+
+
+ESTIMATE_INSTEAD = (
+    "(Answered by the harness, not the user.) Research has already been spent "
+    "on this and could not establish it, and the user is not expected to know "
+    "a published figure better than you do. Do not ask again. Proceed on your "
+    "best estimate — the research block, the tables, and what you recall, in "
+    "that order — and make the design TOLERANT of the estimate being off: "
+    "size any opening, cut-out or clearance that depends on it a few "
+    "millimetres generous, and prefer one larger opening over several tight "
+    "ones where the position is uncertain. Record each estimate, and that it "
+    "is one, in `assumptions` or in the parameter's description.")
+
+
 def run_stage_with_pause(
     agent_name: str,
     build_prompt,
@@ -1473,7 +1696,7 @@ def run_stage_with_pause(
             (tool == "research" and ctx is not None)
             or (tool == "pause" and ctx is not None
                 and ctx.research_spent < MAX_RESEARCH_REQUESTS
-                and research.pause_is_researchable(question))
+                and research.pause_is_researchable(question, _research_subject(ctx)))
         )
         if redirect:
             _thought(decision["thought"])
@@ -1490,6 +1713,29 @@ def run_stage_with_pause(
         if tool != "pause":
             _thought(decision["thought"])
             return decision
+        # A WORLD FACT RESEARCH HAS ALREADY FAILED ON IS NOT THE USER'S TO
+        # SUPPLY. Once the research budget is spent, a question like "the
+        # positions of each connector on the Raspberry Pi 5" used to go to the
+        # user — who is no more likely to know it than the model is, which is
+        # this function's own premise — and an unattended run sat on it
+        # (twice on 2026-10-10). The stage is answered by the harness instead:
+        # proceed on its best estimate, sized to absorb the uncertainty, and
+        # say so. The user sees a note naming the assumption; a question about
+        # what THEY want is never caught here (`pause_is_researchable`).
+        if (ctx is not None and ctx.research_spent >= MAX_RESEARCH_REQUESTS
+                and research.pause_is_researchable(question, _research_subject(ctx))
+                and question not in ctx.estimated):
+            _thought(decision["thought"])
+            ctx.estimated.append(question)
+            answer = ESTIMATE_INSTEAD
+            emit("note", text="not asked — research could not establish it and "
+                              "it is not something you would know: proceeding "
+                              f"on an estimate for: {_clip(question, 160)}")
+            if log:
+                log(agent_name, decision, {"answered_by": "harness",
+                                           "answer": answer})
+            qa.append((question, answer))
+            continue
         # Logged BEFORE the block on `ask_user`, not after it resolves. Every
         # other step writes its record only once the turn is over, which is
         # fine for a research or builder call that finishes in seconds — but
@@ -1567,7 +1813,8 @@ def _builder_instructions(agent_name: str, ctx: PipelineContext) -> str:
     no logged plan has ever carried a marker, so it is the ordinary case, and a
     plan written in plain prose must be no worse off than before this existed.
     """
-    text = _instructions(agent_name)
+    text = _instructions(agent_name).replace("@MAX_ACTIONS_PER_TURN@",
+                                             str(MAX_ACTIONS_PER_TURN))
     if fusion_actions.CATALOG_MARK not in text:
         return text          # any agent with no catalog
     focus = fusion_actions.focus_from_plan(ctx.plan)
@@ -2208,6 +2455,22 @@ def _research_task_block(targets: research.Targets,
     parts.append(f"Names in the brief: {', '.join(targets.subjects) or '(none)'}")
     parts.append("No dimension table for: "
                  + (", ".join(targets.unfamiliar) or "(none)"))
+    if targets.device and not targets.question:
+        parts.append(
+            f"A case or mount for a DEVICE: {targets.device}. Its openings go "
+            f"where its connectors are, so besides the outline and the "
+            f"mounting holes, report WHICH EDGE each connector the user plugs "
+            f"into is on — one fact per connector or group, its `field` naming "
+            f"the connector (\"usb_ethernet_edge\"), its `value` naming the "
+            f"edge in words (\"one short edge\", \"the long edge opposite the "
+            f"GPIO header\"), and a `quote` from a page saying so. Give a "
+            f"position in mm only where a page states it in words.")
+    if targets.article:
+        parts.append(
+            f"Built around: {targets.article} — the brief names this as what "
+            f"the part holds, fits or carries. ITS size is the number the part "
+            f"is sized from, so look that up first, and report it as facts "
+            f"about {targets.article}, not about the part.")
     if targets.question:
         # Job C, and it OUTRANKS the two lines above rather than adding to
         # them. The other triggers are the harness noticing something in the
@@ -2496,6 +2759,16 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     #: every logged run before this fix did every single time.
     refusals: list[str] = []
     result = research.Research()
+    # A REQUEST STARTS WITH THE DOCUMENTS THIS RUN ALREADY READ. Each pass
+    # used to start with no pages, so a 2026-10-10 Pi 5 run read the board's
+    # official mechanical drawing in its first pass, and the planner's later
+    # request for the connector positions — which are on that same page —
+    # searched again, found forum posts, and paused to ask the user. The
+    # documents (PDFs: a datasheet or a drawing) are carried in, at most
+    # `RESEARCH_CARRIED_DOCS`, so the first turn has them; nothing is fetched.
+    if targets.question and ctx.research is not None:
+        carried = [s for s in ctx.research.sources if s.ok and s.pdf]
+        sources.extend(carried[:RESEARCH_CARRIED_DOCS])
 
     def _photo_from(source: research.Source) -> None:
         """Fetch this page's own product photo, at most once per run.
@@ -2506,6 +2779,14 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         already the thing this project measures in wall-clock minutes.
         """
         if not research.IMAGES or any(p.ok for p in photos) or not source.ok:
+            return
+        if source.pdf:
+            # NOT RENDERED, on measurement. A drawing's page shown as a picture
+            # moves this call to the vision model, and on 2026-10-10 the
+            # configured one read the Raspberry Pi 5 drawing into 25 VERIFIED
+            # facts with invented meanings ("l9_outer_diameter 13.3"); the text
+            # model, given the same PDF's text alone, labelled what it reported
+            # correctly. See docs/notes/research.md.
             return
         candidate = research.best_photo_url(source)
         if not candidate:
@@ -2518,7 +2799,8 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
 
     #: What this pass is looking for, in words, so a long page is cut to the
     #: lines about it rather than to its first 8,000 characters.
-    focus = " ".join([targets.question, *targets.subjects, *targets.unfamiliar,
+    focus = " ".join([targets.question, *targets.subjects, targets.article,
+                      *targets.unfamiliar,
                       ctx.brief])
 
     def _fetch(url: str) -> None:
@@ -2550,19 +2832,22 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         brief after search itself was fixed, it picked a PDF, a 403 and a
         page that timed out, and was out of turns with nothing. The top
         results are fetched here, together, so the turn after a search has
-        pages in it. A PDF is skipped: the fetcher cannot read one.
+        pages in it. A PDF is read like any page (`research.pdf_text`): it is
+        where a maker publishes a device's mechanical drawing.
         """
         results = research.search(query)
         hits.append((query, results))
         emit("note", detail=True, text=f"searched: {query}")
         have = {s.url for s in sources} | {s.final_url for s in sources}
-        urls = [url for _title, url in results
-                if url not in have
-                and not url.lower().split("?")[0].endswith(".pdf")]
+        urls = [url for _title, url in results if url not in have]
         # A marketplace or an aggregator is read only when nothing else was
         # found: see `research.WEAK_HOSTS` for the page that earned this.
-        urls = ([u for u in urls if not research.weak_source(u)]
-                or urls)[:RESEARCH_PREFETCH]
+        # ...and only when this pass has nothing readable yet: a second
+        # search (the device layout one) offering only shops beside pages
+        # already read is not a reason to read the shops.
+        strong = [u for u in urls if not research.weak_source(u)]
+        urls = (strong or ([] if any(s.ok for s in sources) else urls)
+                )[:RESEARCH_PREFETCH]
         if not urls:
             return
         with concurrent.futures.ThreadPoolExecutor(len(urls)) as pool:
@@ -2584,13 +2869,36 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     # first call, for the same reason: a DIRECT QUESTION is searched as
     # asked, a named product or an object class by its dimensions.
     if not targets.urls:
-        named = (targets.subjects or targets.unfamiliar or [""])[0]
+        # The ARTICLE before the unfamiliar holder: "a holder for a TV remote"
+        # is sized by the remote, and a search for the holder finds holders.
+        named = (targets.subjects
+                 or ([targets.article] if targets.article else [])
+                 or targets.unfamiliar or [""])[0]
         query = targets.question or (f"{named} dimensions mm" if named else "")
         if query:
             raise_if_cancelled()
             _search(query)
+        # A CASE FOR A DEVICE IS LOCATED BY ITS CONNECTORS. Every Pi 5 case on
+        # record had its outline researched and its port openings guessed —
+        # "two long slots, front and rear", for a board whose USB and Ethernet
+        # are on a short end. The layout is searched for beside the size.
+        if targets.device and not targets.question:
+            raise_if_cancelled()
+            _search(f"{targets.device} ports connectors layout which side")
 
-    for turn in range(MAX_RESEARCH_STEPS):
+    # ONE ANSWER-ONLY TURN when the last one was spent looking. 2026-10-10's
+    # researcher read eight pages — two of them answering "how long is a
+    # remote control" — and spent all four turns searching, the last one too,
+    # despite THIS IS YOUR LAST TURN; every page was thrown away and the planner
+    # invented the article. A research call costs seconds; a design built
+    # round a guess costs the run. Granted once, only with a readable page in
+    # hand, and the look it asked for is not run.
+    grace = False
+    for turn in range(MAX_RESEARCH_STEPS + 1):
+        if turn == MAX_RESEARCH_STEPS and not grace:
+            result.skipped = (f"the researcher used all {MAX_RESEARCH_STEPS} "
+                              "turns without producing findings")
+            break
         raise_if_cancelled()
         offline = research.unreachable()
         if offline and (sources or hits):
@@ -2603,8 +2911,8 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         prompt = (_instructions("researchAgent")
                   + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
                   + "\n" + _research_task_block(targets, sources, hits, qa,
-                                                MAX_RESEARCH_STEPS - turn, shot,
-                                                refusals))
+                                                max(1, MAX_RESEARCH_STEPS - turn),
+                                                shot, refusals))
         # Attaching the photo moves this call to VISION_MODEL and drops the
         # text model — see call_vision_model. That is fine here and would not
         # be for a builder: this agent writes prose and a small JSON object,
@@ -2691,19 +2999,48 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         if tool == "skip":
             result.skipped = str(decision.get("reason") or "").strip() or "no reason given"
             break
+        if tool in ("fetch", "search") and turn >= MAX_RESEARCH_STEPS - 1:
+            if not grace and any(s.ok for s in sources):
+                grace = True
+                refusals.append(
+                    f"You spent your LAST turn on a `{tool}`, and it was not "
+                    f"run. You have ONE more turn and it is for answering only: "
+                    f"emit `findings`, quoting the pages above — every page "
+                    f"listed there was read for you — or `skip`. A `fetch` or "
+                    f"`search` now ends research with nothing.")
+                emit("note", detail=True,
+                     text=f"last-turn {tool} not run — one answer-only turn")
+            continue
         if tool == "fetch":
             _fetch(str(decision.get("url") or ""))
             continue
         if tool == "search":
-            _search(str(decision.get("query") or "").strip())
+            query = str(decision.get("query") or "").strip()
+            # THE SAME WORDS GET THE SAME PAGES. A 2026-10-10 run sent one
+            # query three times and read dictionary definitions of its first
+            # word each time. A repeat is not searched again; the researcher
+            # is told so and keeps the turn for different words or a fetch.
+            asked = research.clean_query(query).lower()
+            if any(research.clean_query(q).lower() == asked for q, _ in hits):
+                refusals.append(
+                    f"You searched {query!r} again. It was already searched "
+                    f"this pass and its results are listed above — the same "
+                    f"words return the same pages, so it was not run. Search "
+                    f"DIFFERENT words (the product category, a model name, "
+                    f"'size' or 'specifications'), `fetch` a result above, or "
+                    f"answer with what you have.")
+                emit("note", detail=True, text=f"repeat search refused: {query}")
+                continue
+            _search(query)
             continue
         if tool == "pause":
             qa.append((decision["question"], ask_user(decision["question"])))
             continue
     else:
-        # Out of turns with no answer. Everything read is still worth keeping:
-        # the run log records which pages were fetched, and `render` reports
-        # that nothing was verified rather than implying the object is unknown.
+        # Out of turns with no answer — the answer-only turn was spent looking
+        # too. Everything read is still worth keeping: the run log records
+        # which pages were fetched, and `render` reports that nothing was
+        # verified rather than implying the object is unknown.
         result.skipped = (f"the researcher used all {MAX_RESEARCH_STEPS} turns "
                           "without producing findings")
 
@@ -2752,6 +3089,13 @@ def stage_requested_research(ctx: PipelineContext, question: str,
     asked = (question or "").strip()
     if not asked:
         return "REFUSED — the request named no question."
+    # A board the tables hold is answered from them, before any budget is
+    # spent: 20261011_211124's planner asked for the Pi 5's thickness, which
+    # the gate had just quoted to it, and got nothing verified back.
+    known = agents.design_knowledge.board_answer(asked)
+    if known:
+        return (f"ANSWERED FROM THE BOARD TABLE, no search needed — {known} "
+                f"These are the published figures; use them as given.")
     if ctx.research_spent >= MAX_RESEARCH_REQUESTS:
         # Refused rather than quietly answered, and the refusal says what to do
         # instead. A cap that still answers describes nothing; a refusal with
@@ -2967,6 +3311,10 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     widened = design_checks.widen_frame(ctx.requirements, ctx.brief)
     if widened:
         ctx.requirements, note = widened
+        emit("note", text="Spec corrected: " + note)
+    raised = design_checks.raise_device_height(ctx.requirements, ctx.brief)
+    if raised:
+        ctx.requirements, note = raised
         emit("note", text="Spec corrected: " + note)
     emit("requirements", spec=ctx.requirements)
     if log:
@@ -3292,6 +3640,26 @@ def _light_gate(ctx: PipelineContext, log) -> dict:
     return {"pass": not measured, "issues": measured}
 
 
+def _unread_review(agent_name: str, exc: Exception) -> dict:
+    """A reviewer whose answer could not be read, even after the repair pass.
+
+    IT HAS NO OPINION; IT DOES NOT END THE RUN. A live 2026-10-10 Pi 5 case
+    had its design gate's reviewer answer with no tool, then a verdict with no
+    `pass`, and the PipelineError took the whole run down at the design check
+    — after research, requirements and two plans, with the arithmetic already
+    run. A review is the one stage this project already lets degrade (a failed
+    vision call falls back to text). The measured checks still decide: the
+    caller merges them in exactly as for a real verdict, so a plan or a part
+    the arithmetic blocks is still blocked. The user is told the review was
+    not read.
+    """
+    emit("note", text=f"{agent_name}'s answer could not be read, so this "
+                      f"review counts the measured checks only ("
+                      f"{_clip(str(exc), 140)})")
+    return {"thought": "the reviewer's answer could not be read",
+            "tool": "verdict", "pass": True, "issues": [], "unread": True}
+
+
 def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     """Review the plan, replanning until the design passes or the cap is hit.
 
@@ -3375,9 +3743,12 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
         # cylinder; drop the reviewer from that round and the planner fixes the
         # shell, keeps the cylinder, and needs another round to hear about it —
         # which costs a planner call and a reviewer call to save one.
-        verdict = run_stage_with_pause("designReviewAgent", build,
-                                       image_path=ctx.ref_photo(),
-                                       status="reviewing the design...")
+        try:
+            verdict = run_stage_with_pause("designReviewAgent", build,
+                                           image_path=ctx.ref_photo(),
+                                           status="reviewing the design...")
+        except PipelineError as exc:
+            verdict = _unread_review("designReviewAgent", exc)
         log("designReviewAgent", verdict,
             {"phase": "design", "revision": revision, "measured": measured})
 
@@ -3481,6 +3852,24 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
     return {"pass": True, "issues": []}  # unreachable; the loop always returns
 
 
+#: A finding that says a whole part of the job is MISSING, rather than that
+#: something present is wrong. A plan with no port openings must not beat one
+#: whose openings overlap just because it has fewer findings.
+_MISSING_FINDING = re.compile(r"\bno step\b|\bnothing in this plan\b|\bleaves? out\b|"
+                              r"\bno opening\b|\bis missing\b", re.I)
+
+
+def _fold_score(blocking: set[str]) -> int:
+    """How bad a plan's blocking findings are: a missing part counts three."""
+    return sum(3 if _MISSING_FINDING.search(t) else 1 for t in blocking)
+
+
+#: Planner calls the final fold may spend while measured findings still block
+#: and each call clears more of them than it introduces. Arithmetic only, no
+#: reviewer: each round is one planner call and a `check_plan`.
+MAX_FOLD_ROUNDS = 3
+
+
 def _fold_final_review(ctx: PipelineContext, issues: list[str], findings: list,
                        seen_substance: set[str], log) -> None:
     """Out of review rounds with findings standing: put them INTO the plan.
@@ -3493,39 +3882,68 @@ def _fold_final_review(ctx: PipelineContext, issues: list[str], findings: list,
     three times; its second build applied a note asking for one more fillet
     in an order the kernel cannot do, and tore the whole part down four times
     over it. The planner is the only agent that can act on a finding about a
-    plan, so it gets one last pass and the builder gets ONE artifact.
+    plan, so it gets the last word and the builder gets ONE artifact.
 
-    One planner call and NO further review: the arithmetic is re-run on the
-    result, and that is all. What still blocks goes to the builder as the
-    notes always did. Three ways it keeps the plan it had, each with the
-    notes exactly as before: the replan is unreadable, it changes nothing the
-    builder executes, or it fails a check the reviewed plan passed.
+    NO further review: the arithmetic is re-run on each result, and that is
+    all. A replan is kept when it leaves fewer blocking findings than the best
+    plan so far, or as many with none new. While measured findings still
+    block and the last round made progress, the planner gets another round
+    (`MAX_FOLD_ROUNDS`), shown only what still blocks. It used to get ONE, and
+    one that cleared three findings and introduced a fourth was thrown away
+    whole: Pi 5 cases on 2026-10-11 (20261011_080957, 20261011_103849) went to
+    the builder with openings the gate had measured running into corner
+    bosses and off the ends of their walls, and spent all 60 builder steps
+    there. Whatever still blocks goes to the builder as the notes always did.
     """
     reviewed = ctx.plan
-    before = set(design_checks.blocking_texts(findings))
-
-    def keep(why: str) -> None:
-        ctx.plan = reviewed
+    best_plan, best = reviewed, set(design_checks.blocking_texts(findings))
+    best_score = _fold_score(best)
+    revised = False          # whether best_plan is a replan, not the reviewed one
+    feedback, shown = issues, findings
+    why = "no replan blocked on less than the reviewed plan"
+    for _round in range(MAX_FOLD_ROUNDS):
+        if _replans_left(ctx) <= 0:
+            why = "this run has spent its replans"
+            break
+        try:
+            stage_plan(ctx, feedback=feedback + _invented_action_note(feedback),
+                       log=log, findings=shown)
+        except PipelineError as exc:
+            why = f"the last replan came back unreadable: {str(exc)[:100]}"
+            break
+        substance = _plan_substance(ctx.plan)
+        if substance in seen_substance:
+            why = "the last replan changed no parameter, step or envelope"
+            break
+        seen_substance.add(substance)
+        measured = design_checks.check_plan(
+            ctx.plan, ctx.requirements, brief=ctx.brief,
+            evidenced=ctx.has_reference_evidence())
+        after = set(design_checks.blocking_texts(measured))
+        score = _fold_score(after)
+        if score < best_score or (score == best_score and not after - best):
+            best_plan, best, best_score, revised = ctx.plan, after, score, True
+        if not after:
+            break
+        # A WORSE PASS IS NOT THE END. 20261011_175555's reviewed plan cut no
+        # port openings at all; the fold's replan cut them, overlapping and
+        # off the end of a wall, and was thrown away — so the case was built
+        # with no openings. The next pass is shown what still blocks in the
+        # LATEST plan, and the best of them is what gets built.
+        emit("note", text=f"still {len(after)} measured problem(s) in the "
+                          f"revised plan — giving the planner another pass")
+        feedback = sorted(after)
+        shown = [f for f in measured if f.blocking]
+    ctx.plan = best_plan
+    if not revised:
         ctx.design_notes = issues
         emit("note", text=f"building anyway — design revision cap reached ({why})")
-
-    if _replans_left(ctx) <= 0:
-        return keep("this run has spent its replans")
-    try:
-        stage_plan(ctx, feedback=issues + _invented_action_note(issues),
-                   log=log, findings=findings)
-    except PipelineError as exc:
-        return keep(f"the last replan came back unreadable: {str(exc)[:100]}")
-    if _plan_substance(ctx.plan) in seen_substance:
-        return keep("the last replan changed no parameter, step or envelope")
-    after = design_checks.blocking_texts(design_checks.check_plan(
-        ctx.plan, ctx.requirements, brief=ctx.brief,
-        evidenced=ctx.has_reference_evidence()))
-    if set(after) - before:
-        return keep("the last replan failed a check the reviewed plan passed")
-    ctx.design_notes = after
+        return
+    ctx.design_notes = sorted(best)
     emit("note", text="building the revised plan — the last review's "
-                      f"{len(issues)} point(s) were written into it")
+                      f"{len(issues)} point(s) were written into it"
+                      + (f"; {len(best)} measured problem(s) still stand"
+                         if best else ""))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -5493,6 +5911,32 @@ def run_builder(
                 note = llm.stale_addin_note(stale)
                 emit("note", text=note)
 
+        # A FAILURE THAT IS ONLY "IT IS ALREADY THERE". `ctx.recipe` is every
+        # catalog action this build ran that is still applied — a failed
+        # batch's undo and a rewind both strike theirs out (`_forget_from`).
+        # An action identical to one of them, slot for slot, can only fail by
+        # finding its own work already done, and the failed script was rolled
+        # back, so nothing changed. A live 2026-10-10 Pi 5 case cut its front
+        # port slot at its 12th step, lost track of it through two rewinds,
+        # and re-sent the identical cut five more times; each "removed
+        # nothing", each counted as a failure, and the harness set aside as
+        # unbuildable a step that was in the part. Read as what it is.
+        if status != "success" and (extra or {}).get("action"):
+            same = next((entry for entry in ctx.recipe
+                         if entry.get("action") == extra["action"]
+                         and entry.get("args") == extra.get("action_args")),
+                        None)
+            if same is not None:
+                stdout_text = (
+                    f"ALREADY BUILT — this {extra['action']} with these exact "
+                    f"slots is in the design from build step {same['seq'] + 1}, "
+                    f"and nothing has undone it; sent again it found its work "
+                    f"already done. The design is unchanged. Do not send it "
+                    f"again: go on to the next unbuilt step.")
+                emit("note", detail=True, text=f"{extra['action']} was already "
+                                               f"in the design — counted as built")
+                status, error_text = "success", None
+                extra = {**extra, "already_built": True}
         emit("script_result", ok=status == "success",
              stdout=stdout_text, error=error_text)
         emit("state", state=ctx.state, state_text=ctx.state_text)
@@ -5514,6 +5958,7 @@ def run_builder(
         })
         log(agent_name, decision, response)
         if status == "success" and (extra or {}).get("action") \
+                and not (extra or {}).get("already_built") \
                 and before_len is not None:
             seq = ctx.build_seq
             ctx.build_seq += 1
@@ -5622,6 +6067,42 @@ def run_builder(
             log(agent_name, decision, {"status": "failure", "error": message})
             return
         marker, params, seq = point
+        # A REWIND THAT LEAVES NOTHING IS STARTING OVER, NOT FIXING A STEP.
+        # 2026-10-10: a remote holder's builder had the base, the pocket and
+        # the lip built and two screw holes failing; it rewound to before plan
+        # step 1 "to fix the screw hole placement", which deleted every body,
+        # and then stalled — the run ended with an empty design after 36
+        # minutes, and nothing left that a skipped step could have saved.
+        # Refused ONCE, with the narrower moves named, the way a first
+        # `unknown_action` on a build that has built something is; asked again,
+        # it is honoured, because the first body really can be what is wrong.
+        geometry_kept = any(entry.get("seq", seq) < seq
+                            and entry.get("action") != "user_parameters"
+                            for entry in ctx.recipe)
+        built_now = bool((ctx.state or {}).get("bodies"))
+        asked_before = any(s.get("refused_wipe") for s in steps)
+        if built_now and not geometry_kept and not asked_before:
+            failing = sorted({s.get("plan_step") for s in _scripts(steps)
+                              if s.get("status") == "failure"
+                              and isinstance(s.get("plan_step"), int)})
+            message = (
+                f"REFUSED ONCE — rewinding to plan step {which} deletes EVERY "
+                f"body in the design: that is starting over, not fixing a "
+                f"step. Rewind only as far as the step that is actually wrong"
+                + (f" (the failing step{'s' if len(failing) > 1 else ''} "
+                   f"{', '.join(map(str, failing))})" if failing else "")
+                + f" — steps you can rewind to: {known} — or build that step a "
+                  f"different way on what is already there. If the very first "
+                  f"body really is what is wrong, send this rewind again and it "
+                  f"will run.")
+            steps.append({"tool": "rewind", "thought": thought,
+                          "status": "failure", "error": message,
+                          "preflight": True, "refused_wipe": True})
+            log(agent_name, decision, {"status": "refused", "error": message})
+            emit("note", detail=True,
+                 text=f"rewind to step {which} refused once — it would empty "
+                      f"the design")
+            return
         response = revert_design_to(marker, params,
                                     str((ctx.state or {}).get("design_name") or ""))
         log(agent_name, decision, response)
@@ -6116,6 +6597,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
             _instructions("analysisAgent")
             + _intent_block(ctx, phase)
             + _mechanism_block(ctx.state)
+            + _assembled_size_block(ctx)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _qa_block(qa)
             + _hr("YOUR TASK")
@@ -6123,8 +6605,11 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
               "verdict JSON." + budget
         )
 
-    verdict = run_stage_with_pause("analysisAgent", build, image_path=render,
-                                   status="inspecting...")
+    try:
+        verdict = run_stage_with_pause("analysisAgent", build, image_path=render,
+                                       status="inspecting...")
+    except PipelineError as exc:
+        verdict = _unread_review("analysisAgent", exc)
 
     # Only the geometry phase. Materials cannot change the shape, and a part
     # the user already accepted after the geometry cap must not be re-blocked
@@ -6157,6 +6642,57 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
                "measured": measured, "dropped": dropped}
     emit("verdict", phase=phase, passed=passed, issues=issues)
     return verdict
+
+
+def _assembled_size_block(ctx: PipelineContext) -> str:
+    """The whole part's measured size against the planned envelope.
+
+    20261011_070636 built a Pi 5 case exactly to plan — a 90 x 61 x 22 box,
+    the base 20 tall and the 2 mm lid standing on it — and the inspector
+    failed it: "The base is 20.0 mm high instead of the required 22.0 mm".
+    The critic passed that on, the builder rewound to before the box and
+    rebuilt it taller, and the part that had been right came out 24 mm. A
+    reviewer handed each body's size and the envelope compares one part with
+    the whole; nothing told it what the whole measured. This says it, from
+    the state, and only when there is more than one body to add up.
+    """
+    bodies = [b for b in ((ctx.state or {}).get("bodies") or [])
+              if isinstance(b, dict) and isinstance(b.get("bounding_box_mm"), dict)]
+    if len(bodies) < 2:
+        return ""
+    try:
+        lows = [b["bounding_box_mm"]["min"] for b in bodies]
+        highs = [b["bounding_box_mm"]["max"] for b in bodies]
+        lo = [min(v[i] for v in lows) for i in range(3)]
+        hi = [max(v[i] for v in highs) for i in range(3)]
+    except (KeyError, TypeError, IndexError):
+        return ""
+    size = [round(hi[i] - lo[i], 2) for i in range(3)]
+    parts = "; ".join(
+        f"{b.get('name', '?')} "
+        + " x ".join(f"{b['bounding_box_mm']['max'][i] - b['bounding_box_mm']['min'][i]:g}"
+                     for i in range(3))
+        for b in bodies[:6])
+    intent = (ctx.plan or {}).get("design_intent")
+    env = design_checks._envelope(intent) if isinstance(intent, dict) else None
+    verdict = ""
+    if env:
+        planned = sorted([env["width"], env["depth"]]) + [env["height"]]
+        built = sorted(size[:2]) + [size[2]]
+        if all(abs(a - b) <= 0.5 for a, b in zip(planned, built)):
+            verdict = (f" The planned envelope is {env['width']:g} x "
+                       f"{env['depth']:g} x {env['height']:g}: it MATCHES.")
+        else:
+            verdict = (f" The planned envelope is {env['width']:g} x "
+                       f"{env['depth']:g} x {env['height']:g}: it does not "
+                       f"match.")
+    return (_hr("ASSEMBLED SIZE (measured by the harness)") + "\n"
+            f"All {len(bodies)} bodies together span "
+            f"{size[0]:g} x {size[1]:g} x {size[2]:g} mm.{verdict} "
+            f"Each body on its own: {parts}. A part of an assembly is smaller "
+            f"than the whole by design — a base is the box's height less its "
+            f"lid — so judge one part's size against what the plan builds "
+            f"for THAT part, never against the envelope of the whole.")
 
 
 def _mechanism_block(state: dict | None) -> str:
@@ -6306,6 +6842,7 @@ def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> 
             + _intent_block(ctx, phase)
             + _approved_plan_block(ctx, phase)
             + _mechanism_block(ctx.state)
+            + _assembled_size_block(ctx)
             + _hr("CURRENT FUSION STATE") + "\n" + ctx.state_text
             + _hr("INSPECTOR'S ISSUES") + "\n" + "\n".join(f"- {i}" for i in issues)
             + _qa_block(qa)
@@ -6507,6 +7044,22 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
     history: list[list[str]] = []
     for attempt in range(1, MAX_REVIEW_ITERATIONS + 1):
         raise_if_cancelled()
+        # NOTHING TO REVIEW. A stalled build that left no body has a verdict
+        # already, and the inspector cannot add to it: on 2026-10-10 a builder
+        # rewound to before plan step 1, stalled, and the inspector was handed
+        # an empty design — and paused to ask the user whether "Bodies: none"
+        # was really so. The stall, stated plainly, goes to the user instead.
+        if (phase == "geometry" and outcome.ended == "stalled"
+                and not (ctx.state or {}).get("bodies")):
+            issues = [f"The build left no geometry at all: {outcome.stall_reason}."]
+            reason = (
+                f"The {phase} build was stopped early ({outcome.stall_reason}) "
+                f"and left nothing in the design, so there is no part to "
+                f"review. Rebuilding would restart the same builder on the "
+                f"same plan, so it is being put to you instead.")
+            emit("note", text="not reviewing — the stalled build left no bodies")
+            _trail(ctx, f"{phase} review {attempt}: skipped — no bodies to review")
+            break
         verdict = stage_analysis(
             ctx, phase, log, attempt=attempt,
             earlier=[i for past in history for i in past] or None)

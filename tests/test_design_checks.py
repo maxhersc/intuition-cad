@@ -4572,4 +4572,978 @@ check("  ...while the same box built as a block still is",
               "2. [fillet_edges] Fillet the top edges of 'Base' R1"]))))
 
 
-raise SystemExit(report(min_checks=846))
+section("positions measured from a corner, on a body built round the origin")
+# A live 2026-10-10 Pi 5 case built its box at x -45..45 and put its bosses at
+# (10, 10) ... (84, 51), straight off the board's drawing; the bosses would not
+# join and the build stalled. Three logged runs did this.
+_FR_INTENT = {"envelope_mm": {"width": 90, "depth": 61, "height": 30}}
+
+
+def _frame(steps):
+    return design_checks._frame_findings({"steps": steps}, _FR_INTENT)
+
+
+_CORNER = ["1. [user_parameters] sizes",
+           "2. [enclosure] Build the base and lid, 90 x 61 x 30, closure screws.",
+           "3. Add a boss at (10, 10).", "4. Add a boss at (84, 10).",
+           "5. Add a boss at (10, 51).", "6. Add a boss at (84, 51)."]
+_f = _frame(_CORNER)
+check("corner positions on a centred enclosure are blocked, with both fixes",
+      len(_f) == 1 and _f[0].blocking and "(84, 10)" in _f[0].text
+      and "center_x_mm=45" in _f[0].text and "subtract (45, 30.5)" in _f[0].text,
+      [x.text[:160] for x in _f])
+check("centred positions on a centred body are silent",
+      _frame(_CORNER[:2] + ["3. boss at (-35, -20)", "4. boss at (35, -20)",
+                            "5. boss at (-35, 20)", "6. boss at (35, 20)"]) == [])
+check("a body placed by its centre is silent",
+      _frame([_CORNER[0], _CORNER[1].replace("closure screws",
+              "closure screws, center_x_mm 45, center_y_mm 30.5")]
+             + _CORNER[2:]) == [])
+check("a body placed from its corner is silent",
+      _frame([_CORNER[0], "2. [extrude_rectangle] block from (0, 0) to "
+              "(90, 61), 30 tall"] + _CORNER[2:]) == [])
+check("a negative position means the plan is not in the corner frame — silent",
+      _frame(_CORNER + ["7. hinge knuckle at (-50, 0)"]) == [])
+check("one stray position is not a frame — silent",
+      _frame(_CORNER[:2] + ["3. boss at (10, 10)", "4. boss at (84, 10)"]) == [])
+check("a plan with no centred-default body step is not judged",
+      _frame(["1. [revolve_profile] mug", "2. handle at (84, 10)",
+              "3. foot at (84, 51)"]) == [])
+check("the check is reached from check_plan",
+      any("CENTRED on the origin" in x.text for x in design_checks.check_plan(
+          {"design_intent": {**_FR_INTENT, "archetype": "Case"},
+           "parameters": [], "steps": _CORNER})))
+
+section("a box and its lid composed by hand, when [enclosure] builds both")
+_BOXED = ["1. [user_parameters] sizes",
+          "2. [extrude_rectangle] base block 90 x 61 x 25 -> 'Base'",
+          "3. [shell_body] shell 'Base' open at the top, wall 2",
+          "4. bosses for M3 screws in each corner",
+          "5. [extrude_rectangle] lid 90 x 61 x 2 on top -> 'Lid'"]
+_e = design_checks._enclosure_findings({"steps": _BOXED})
+check("a hand-composed box with a screwed lid is sent to [enclosure], closure screws",
+      len(_e) == 1 and _e[0].blocking and "closure `screws`" in _e[0].text,
+      [x.text[:120] for x in _e])
+check("  ...a hinged one gets closure plain, for the [hinge] after it",
+      "closure `plain`" in design_checks._enclosure_findings({"steps": [
+          "1. [extrude_rectangle] box 80 x 60 x 40 -> 'Base'",
+          "2. [shell_body] hollow it", "3. lid plate 2 mm",
+          "4. [hinge] on the back edge"]})[0].text)
+check("a plan already using [enclosure] is silent",
+      design_checks._enclosure_findings({"steps": [
+          "1. [enclosure] 90 x 61 x 25, closure screws",
+          "2. [face_pocket] ports through the -Y side of 'Base'"]}) == [])
+check("a revolved vessel with a cap is not a box — silent",
+      design_checks._enclosure_findings({"steps": [
+          "1. [revolve_profile] bottle body", "2. [shell_body] hollow it",
+          "3. a screw lid on the neck"]}) == [])
+check("a part that is only a lid, or a box with no cavity, is silent",
+      design_checks._enclosure_findings({"steps": ["1. a lid 90 x 61 x 2"]}) == []
+      and design_checks._enclosure_findings({"steps": [
+          "1. [extrude_rectangle] solid base block", "2. a lid on top"]}) == [])
+
+section("lid holes drilled again after [enclosure] closure screws drilled them")
+_ENC = "2. [enclosure] base and lid: length=90, width=61, height=22, wall_mm=2, lid_mm=2, closure=screws, center_x_mm=45, center_y_mm=30.5"
+_rd = design_checks._enclosure_redrill_findings({"steps": [
+    "1. [user_parameters] sizes", _ENC,
+    "3. [hole] clearance holes through lid_body at (5,5), (85,5), (5,56), (85,56)"]})
+check("re-drilling the lid after a screwed [enclosure] is blocked, with the "
+      "enclosure's OWN hole positions",
+      len(_rd) == 1 and _rd[0].blocking and "(3.94, 3.94)" in _rd[0].text
+      and "(86.06, 57.06)" in _rd[0].text, [x.text for x in _rd])
+check("  ...a counterbore cut as a face_pocket on the lid counts too",
+      len(design_checks._enclosure_redrill_findings({"steps": [
+          _ENC, "3. [face_pocket] counterbore for the screw heads on Lid"]})) == 1)
+check("  ...a hole in the BASE (a port, a vent) is silent",
+      design_checks._enclosure_redrill_findings({"steps": [
+          _ENC, "3. [hole] vent holes through the Base floor"]}) == [])
+check("  ...and so is a lid hole after an enclosure that is NOT screwed",
+      design_checks._enclosure_redrill_findings({"steps": [
+          _ENC.replace("screws", "lip"), "3. [hole] a finger hole in the lid"]}) == [])
+
+section("an [enclosure] not closed with screws, then screwed shut by hand")
+_PLAIN = "2. [enclosure] base and lid: length_mm=90, width_mm=61, height_mm=34"
+_hs = design_checks._enclosure_hand_screws_findings({"steps": [
+    "1. [user_parameters] sizes", _PLAIN,
+    "3. bosses: [rod] axis Z, diameter 6.4, joined to 'Base' at the corners",
+    "4. [hole] clearance holes 3.2 through 'Lid' at the corners"]},
+    "a screw on lid for m3 screws")
+check("hand-built bosses and lid holes on a plain [enclosure] are sent to "
+      "closure screws",
+      len(_hs) == 1 and _hs[0].blocking and "closure screws" in _hs[0].text
+      and "steps 3, 4" in _hs[0].text, [x.text[:120] for x in _hs])
+check("  ...an [enclosure] already closed with screws is silent",
+      design_checks._enclosure_hand_screws_findings({"steps": [
+          _PLAIN + ", closure=screws", "3. [rod] boss"]}, "m3 screws") == [])
+check("  ...as is a plain one for a [hinge] with no screw in sight",
+      design_checks._enclosure_hand_screws_findings({"steps": [
+          _PLAIN, "3. [hinge] on the back edge"]}, "a hinged box") == [])
+
+section("an [enclosure]'s rounded corners are finished edges, not 'sharp on every edge'")
+_TL = {"timeline": [{"entity_type": "ExtrudeFeature", "name": "Extrude1"},
+                    {"entity_type": "ShellFeature", "name": "Shell1"}],
+       "bodies": [{"name": "Base", "tangent_edges": 8}]}
+_EP = {"steps": ["1. [enclosure] 91 x 62 x 29, closure screws"]}
+check("a box from [enclosure] with smooth corners in the state is not D1",
+      design_checks._finishing_findings(_TL, _EP) == [])
+check("  ...but naming the action proves nothing without the smooth edges",
+      len(design_checks._finishing_findings(
+          {**_TL, "bodies": [{"name": "Base", "tangent_edges": 0}]}, _EP)) == 1)
+check("  ...nor does an [enclosure] told corner_r_mm 0",
+      len(design_checks._finishing_findings(
+          _TL, {"steps": ["1. [enclosure] 91 x 62 x 29, corner_r_mm=0"]})) == 1)
+check("  ...and a hand-built box with no fillet is still D1",
+      len(design_checks._finishing_findings(
+          _TL, {"steps": ["1. [extrude_rectangle] box", "2. [shell_body]"]})) == 1)
+
+section("a part the user named, that no step builds")
+_OPEN_BOX = {"steps": ["1. [extrude_rectangle] case block 90 x 61 x 20",
+                       "2. [shell_body] open at the top, wall 2",
+                       "3. [face_pocket] port cut-outs on the -Y side"]}
+_np = design_checks._named_part_findings(
+    _OPEN_BOX, "make a case for a raspberry pi 5 with a screw on lid for m3 screws")
+check("a brief's lid that the plan never builds is blocked, quoting the brief",
+      len(_np) == 1 and _np[0].blocking and "screw on lid" in _np[0].text
+      and "[enclosure]" in _np[0].text, [x.text[:140] for x in _np])
+check("  ...and a plan that builds it, in any of its words, is silent",
+      design_checks._named_part_findings(
+          {"steps": _OPEN_BOX["steps"] + ["4. a 2 mm cover plate on top"]},
+          "a case with a screw on lid") == [])
+check("  ...as is a brief that says it has NONE",
+      design_checks._named_part_findings(_OPEN_BOX, "an open tray, no lid") == []
+      and design_checks._named_part_findings(_OPEN_BOX, "a lidless box") == [])
+check("  ...and a hinge or a handle the brief names is held to the same",
+      len(design_checks._named_part_findings(_OPEN_BOX, "a box with a hinge")) == 1
+      and len(design_checks._named_part_findings(_OPEN_BOX, "a mug with a handle")) == 1)
+check("  ...silent with no brief at all",
+      design_checks._named_part_findings(_OPEN_BOX, None) == [])
+
+section("a brief that wants the plugs reachable, and a plan that cuts no opening")
+_SHUT = {"steps": ["1. [enclosure] 91 x 62 x 29, closure screws",
+                   "2. [face_pocket] lip-recess pocket on each boss",
+                   "3. [fillet_edges] outer vertical edges R1"]}
+_op = design_checks._named_part_findings(
+    _SHUT, "a case for a raspberry pi 5, it needs all the plugs accessible")
+check("no opening for the plugs the brief wants reachable is blocked",
+      len(_op) == 1 and _op[0].blocking and "connectors reachable" in _op[0].text,
+      [x.text[:120] for x in _op])
+for _cut in ("4. [face_pocket] cut a pocket through the -Y wall to expose the "
+             "HDMI/USB/Ethernet connectors",
+             "4. Cut the port cutouts as four holes",
+             "4. Cut port slots in the front face: USB-A slot_cut 12 x 4.5"):
+    check(f"  ...a step that cuts an opening is enough: {_cut[3:40]!r}",
+          design_checks._named_part_findings(
+              {"steps": _SHUT["steps"] + [_cut]},
+              "a case, all the plugs accessible") == [])
+check("  ...and a brief with no ports in it is not judged",
+      design_checks._named_part_findings(_SHUT, "a sealed box") == [])
+
+section("a case for a device, sized for its bare circuit board")
+def _dev(article, holds="Raspberry Pi 5 board", brief="a case, all the plugs accessible"):
+    intent = {"function": {"mode": "encloses", "holds": holds, "article_mm": article}}
+    return design_checks._device_height_findings(intent, {}, None, brief)
+
+
+_dh = _dev([85, 56, 1.6])
+check("a board with plugs, sized at its PCB thickness, is blocked",
+      len(_dh) == 1 and _dh[0].blocking and "TALLEST CONNECTOR" in _dh[0].text)
+check("  ...the device at its real height is silent", _dev([85, 56, 17]) == [])
+check("  ...a low board (5 mm) clears the floor", _dev([65, 30, 5]) == [])
+check("  ...an SD card is not a board", _dev([32, 24, 2.1], holds="SD card") == [])
+check("  ...and with no connectors anywhere in sight it is not judged",
+      _dev([85, 56, 1.6], brief="a sleeve for a circuit board, sealed") == [])
+
+
+section("openings through one face that overlap are one opening")
+# The live 2026-10-10 Pi 5 case: eight port slots along -Y, each running into
+# the next. Every cut after the first found its space gone and failed.
+_ports = {"parameters": [
+    {"name": "wall_thickness", "value_mm": 2},
+    {"name": "port_slot_height", "value_mm": 10},
+    {"name": "slot1_width", "value_mm": 6.5}, {"name": "slot1_x", "value_mm": 10},
+    {"name": "slot2_width", "value_mm": 13}, {"name": "slot2_x", "value_mm": 22},
+    {"name": "slot3_width", "value_mm": 13}, {"name": "slot3_x", "value_mm": 34},
+    {"name": "slot_z", "value_mm": 8}],
+    "steps": [
+        "1. [enclosure] Build base and lid: length 90, width 60, height 25",
+        "2. [face_pocket] Cut port slot 1: width slot1_width, height "
+        "port_slot_height, depth wall_thickness, through=yes on base_body's -Y "
+        "face, centre at (slot1_x, wall_thickness/2, slot_z).",
+        "3. [face_pocket] Cut port slot 2: width slot2_width, height "
+        "port_slot_height, depth wall_thickness, through=yes on base_body's -Y "
+        "face, centre at (slot2_x, wall_thickness/2, slot_z).",
+        "4. [face_pocket] Cut port slot 3: width slot3_width, height "
+        "port_slot_height, depth wall_thickness, through=yes on base_body's -Y "
+        "face, centre at (slot3_x, wall_thickness/2, slot_z)."]}
+_ov = design_checks._overlapping_opening_findings(_ports)
+check("overlapping slots on one face are found", len(_ov) == 1, _ov)
+check("the finding blocks", bool(_ov) and _ov[0].blocking, _ov)
+check("it names the clashing steps and their spans",
+      bool(_ov) and "steps 3 and 4 (15.5-28.5 and 27.5-40.5)" in _ov[0].text, _ov)
+check("it gives the merged span", bool(_ov) and "15.5 to 40.5" in _ov[0].text, _ov)
+check("slots 1 and 2 are 2.25 mm apart, which is wall enough",
+      bool(_ov) and "steps 2 and 3" not in _ov[0].text, _ov)
+check("check_plan carries it",
+      any("overlap" in f.text for f in design_checks.check_plan(_ports)))
+
+# Silence: spaced apart, on different faces, or numbers that cannot be read.
+_spaced = json.loads(json.dumps(_ports))
+_spaced["parameters"][7]["value_mm"] = 40          # slot3_x: 33.5-46.5
+_spaced["parameters"][5]["value_mm"] = 24          # slot2_x: 17.5-30.5
+check("openings 3 mm apart are silent",
+      design_checks._overlapping_opening_findings(_spaced) == [])
+_faces = json.loads(json.dumps(_ports))
+_faces["steps"][2] = _faces["steps"][2].replace("-Y face", "+Y face")
+check("the same span on opposite faces is silent",
+      all("steps 2 and 3" not in f.text and "steps 3 and 4" not in f.text
+          for f in design_checks._overlapping_opening_findings(_faces)))
+_side = {"parameters": [], "steps": [
+    "1. [face_pocket] Cut slot: width 10, height 4, through on the +X face, "
+    "centre at (0, 10, 5).",
+    "2. [face_pocket] Cut slot: width 10, height 4, through on the +X face, "
+    "centre at (0, 30, 5)."]}
+check("a side face is read along Y: 20 mm apart is silent",
+      design_checks._overlapping_opening_findings(_side) == [])
+_side["steps"][1] = _side["steps"][1].replace("(0, 30, 5)", "(0, 18, 5)")
+check("a side face is read along Y: 8 mm apart with 10 mm widths overlaps",
+      len(design_checks._overlapping_opening_findings(_side)) == 1)
+_unknown = {"parameters": [], "steps": [
+    "1. [face_pocket] Cut slot: width w_unknown, through on the -Y face, "
+    "centre at (10, 0, 5).",
+    "2. [face_pocket] Cut slot: width w_unknown, through on the -Y face, "
+    "centre at (12, 0, 5)."]}
+check("a width the plan never defines is not guessed",
+      design_checks._overlapping_opening_findings(_unknown) == [])
+check("a face written as a quoted slot value is read",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "1. [face_pocket] Cut A: face='-Y', width=12, height=7, centre at "
+          "(-10, -30.5, 7), through=yes.",
+          "2. [face_pocket] Cut B: face='-Y', width=12, height=7, centre at "
+          "(0, -30.5, 7), through=yes."]})) == 1)
+# 20261011_055920 wrote face_pocket's own slots: `length` along the face,
+# `width` up it. USB-C at x -16.25..-3.75 and micro-HDMI at -3.75..6.25 met
+# with no wall between them, and both read as "7 wide, no height" — skipped.
+check("openings written in face_pocket's own slots (length along, width up)",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "11. [face_pocket] USB-C opening on the -Y face: length=12.5mm, "
+          "width=7.0mm, depth=2, center at (-10.0, -32.0, 14.0) -> cut through "
+          "'Base'.",
+          "12. [face_pocket] Micro-HDMI 1 opening on the -Y face: length=10.0mm, "
+          "width=7.0mm, depth=2, center at (1.25, -32.0, 14.0) -> cut through "
+          "'Base'."]})) == 1)
+# 20261011_095845 wrote every centre "center X = +44 mm, Y = 19.15 mm, Z =
+# 15.1 mm + (8/2) = 19.1 mm" — and every check reading a centre skipped it.
+check("a centre written as named coordinates, with its sum shown, is read",
+      design_checks._centre_parts(
+          "center X = +44 mm, Y = +34.9 mm, Z = 22.6 mm + (7/2) = 26.1 mm, "
+          "operation cut") == ["+44 mm", "+34.9 mm", "26.1 mm"]
+      and design_checks._plan_value("+34.9 mm", {}) == 34.9)
+check("  ...and openings written that way are compared",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "9. [face_pocket] HDMI: face +X, width 17 mm, height 8 mm, center "
+          "X = +44 mm, Y = 10 mm, Z = 19.1 mm, operation cut, through yes.",
+          "10. [face_pocket] USB-C: face +X, width 12.5 mm, height 7 mm, center "
+          "X = +44 mm, Y = 20 mm, Z = 19.1 mm, operation cut, through yes."]})) == 1)
+check("a centre tuple that names its axes inside the brackets is read",
+      len(design_checks._overlapping_opening_findings({"steps": [
+          "7. [face_pocket] USB-A #1: face +Y, width 15 mm, height 8 mm, "
+          "through=yes, centre at (x=-30, y=+30.5, z=10).",
+          "8. [face_pocket] USB-A #2: face +Y, width 15 mm, height 8 mm, "
+          "through=yes, centre at (x=-18, y=+30.5, z=10)."]})) == 1)
+# 20261011_142659: five openings in one step, `face_pocket` unbracketed,
+# later items "Z = same as above".
+_five = {"steps": ["4. Add the port cutouts on the base side faces (through holes):\n"
+                   "   a. RJ45 on +X face: face_pocket, face +X, centre at (X = 44, "
+                   "Y = 10, Z = 10), width 16.5, height 14, through=yes.\n"
+                   "   b. USB-A on +X face: face_pocket, face +X, centre at (X = 44, "
+                   "Y = -2, Z = same as above), width 15, height 8, through=yes."]}
+check("openings listed as lettered items of one step are each read",
+      len(design_checks._opening_items(_five["steps"])) == 2
+      and len(design_checks._overlapping_opening_findings(_five)) == 1)
+check("a hole step is not read as an opening on a face",
+      design_checks._overlapping_opening_findings({"steps": [
+          "1. [hole] width 5 on the -Y face, centre at (10, 0, 5)",
+          "2. [hole] width 5 on the -Y face, centre at (11, 0, 5)"]}) == [])
+
+# The 2026-10-11 sweep's two false positives: a corner written "(-X,-Y)" read
+# as a face, against a port on that face. And openings stacked one above the
+# other share a span along the face without touching.
+check("a corner written (-X,-Y) is not a face",
+      design_checks._overlapping_opening_findings({"steps": [
+          "3. [face_pocket] Cut lip-recess pocket on boss at (-X,-Y): width 6, "
+          "height 6, through, center at (-40, -25, 22).",
+          "8. [face_pocket] Cut port access on -X face: width 20, height 10, "
+          "through, center at (-45, -24, 22)."]}) == [])
+check("openings stacked at different heights are silent",
+      design_checks._overlapping_opening_findings({"steps": [
+          "1. [face_pocket] USB upper: width 13, height 6, through the -Y face, "
+          "centre at (20, 0, 6)",
+          "2. [face_pocket] USB lower: width 13, height 6, through the -Y face, "
+          "centre at (20, 0, 14)"]}) == [])
+check("blind pockets are not openings through the wall",
+      design_checks._overlapping_opening_findings({"steps": [
+          "1. [face_pocket] Label recess: width 13, height 6, depth 0.5 on the "
+          "-Y face, centre at (20, 0, 6)",
+          "2. [face_pocket] Logo recess: width 13, height 6, depth 0.5 on the "
+          "-Y face, centre at (25, 0, 6)"]}) == [])
+section("a lid the user asked to be screwed down is built with screws")
+# Eight of the nineteen logged [enclosure] plans, all of them Pi 5 cases whose
+# brief said "a screw on lid on the top for m3 screws", built the lid plain or
+# on a lip, and the gate passed every one.
+_pi_brief = ("make a case for a raspberry pi 5, it needs all the plugs "
+             "accessible, and a screw on lid on the top for m3 screws.")
+_pi_spec = {"part": "protective enclosure for Raspberry Pi 5",
+            "constraints": ["removable top lid secured by M3 screws"]}
+
+
+def _box(slots):
+    return {"steps": ["1. [user_parameters] Create the parameters.",
+                      f"2. [enclosure] Build the base and lid: length 93, width "
+                      f"64, height 30, {slots}.",
+                      "3. [make_component] File base_body as 'Base'."]}
+
+
+for _cl in ("closure=lip", "closure `plain`", "wall_mm 2"):
+    _f = design_checks._asked_closure_findings(_box(_cl), _pi_spec, _pi_brief)
+    check(f"a screwed lid asked for, built with {_cl!r}: blocked",
+          len(_f) == 1 and _f[0].blocking and "closure=screws" in _f[0].text
+          and "screw=M3" in _f[0].text, _f)
+check("the finding quotes what the user asked",
+      "m3 screws" in design_checks._asked_closure_findings(
+          _box("closure=lip"), None, _pi_brief)[0].text)
+check("the spec alone is enough to ask",
+      len(design_checks._asked_closure_findings(_box("closure=lip"), _pi_spec,
+                                                "a pi 5 case")) == 1)
+check("closure=screws at the asked size is silent",
+      design_checks._asked_closure_findings(
+          _box("closure=screws, screw=M3"), _pi_spec, _pi_brief) == [])
+check("closure=screws at the default size, which is the asked M3, is silent",
+      design_checks._asked_closure_findings(
+          _box("closure `screws`"), _pi_spec, _pi_brief) == [])
+_wrong = design_checks._asked_closure_findings(
+    _box("closure=screws, screw=M2.5"), None, _pi_brief)
+check("screws of the wrong size are named",
+      len(_wrong) == 1 and "M2.5" in _wrong[0].text
+      and "screw=M3" in _wrong[0].text, _wrong)
+_m4 = design_checks._asked_closure_findings(
+    _box("closure=screws"), None, "a box whose lid is held by four M4 bolts")
+check("a different size asked, and the slot left at its M3 default",
+      len(_m4) == 1 and "screw=M4" in _m4[0].text, _m4)
+check("no screws asked for: silent",
+      design_checks._asked_closure_findings(
+          _box("closure=lip"), None, "a box with a lid for my pencils") == [])
+check("a threaded screw-top lid is a different closure: silent",
+      design_checks._asked_closure_findings(
+          _box("closure=lip"), None, "a jar with a screw-top lid") == [])
+check("screws that mount the board, not the lid: silent",
+      design_checks._asked_closure_findings(
+          _box("closure=lip"), None,
+          "a case with a lid. Mount the board on top of standoffs with M2.5 "
+          "screws.") == [])
+check("cap screws are not a cap: silent",
+      design_checks._asked_closure_findings(
+          _box("closure=lip"), None, "fixed to the wall with M3 cap screws") == [])
+check("a plan with no [enclosure] step is not this check's business",
+      design_checks._asked_closure_findings(
+          {"steps": ["1. [extrude_rectangle] a plate"]}, None, _pi_brief) == [])
+check("check_plan carries it",
+      any("screwed down" in f.text for f in design_checks.check_plan(
+          _box("closure=lip"), _pi_spec, _pi_brief)))
+section("a case's port openings, against the connectors they are for")
+from agents.design_knowledge import CONNECTOR_OPENINGS, CONNECTORS  # noqa: E402
+
+for _c in CONNECTORS.values():
+    check(f"{_c.name}: the opening to cut is at least the plug's",
+          all(a >= b for a, b in zip(_c.size_mm, _c.min_mm)))
+    check(f"{_c.name}: in the table the agents are shown",
+          _c.name in CONNECTOR_OPENINGS)
+# 20261011_070636: the spec gave openings as bare pairs ("[[0,-30]]") and the
+# builder paused to ask the USER which two axes they were.
+import agents.requirementsAgent as _req  # noqa: E402
+check("the spec places an opening by named coordinates, never a bare pair",
+      '"along_mm"' in _req.INSTRUCTIONS and '"z_mm"' in _req.INSTRUCTIONS
+      and "bare pair" in _req.INSTRUCTIONS)
+check("the planner is told an opening's centre is three world coordinates",
+      "THREE world coordinates" in CONNECTOR_OPENINGS)
+check("every connector the table holds can be named",
+      {n for n, _ in design_checks._CONNECTOR_NAMES} == set(CONNECTORS))
+
+_ports_brief = "make a case for a raspberry pi 5, it needs all the plugs accessible"
+
+
+def _case(*openings, article=(85, 56, 20)):
+    return {"design_intent": {"function": {
+        "mode": "encloses", "holds": "Raspberry Pi 5 board",
+        "article_mm": list(article)}},
+        "parameters": [{"name": "usbc_w", "value_mm": 12.5},
+                       {"name": "usbc_h", "value_mm": 7}],
+        "steps": ["1. [enclosure] base and lid, closure=screws"]
+        + [f"{i}. {o}" for i, o in enumerate(openings, 2)]}
+
+
+_cf = design_checks._connector_findings
+# 20261011_033724: seven openings, all through the lid, none named.
+_lid = _case(*["[face_pocket] Cut a through slot on the lid's outer face: "
+               f"width=12 mm, height=3 mm, center at X={x} mm, Y=-20 mm"
+               for x in (-30, 0, 30)])
+_f = _cf(_lid, None, _ports_brief)
+check("a port case whose every opening goes through the lid is blocked",
+      len(_f) == 1 and _f[0].blocking and "side wall" in _f[0].text, _f)
+check("one opening in a wall clears it",
+      _cf(_case(_lid["steps"][1][3:], _lid["steps"][2][3:],
+                "[face_pocket] Cut a through slot on base_body's -Y face: "
+                "width=12, height=7, centre at (0, -30, 10)"),
+          None, _ports_brief) == [])
+check("a brief with no ports in it: openings in the lid are its business",
+      _cf(_lid, None, "a box with a lid for my pencils") == [])
+
+_f = _cf(_case("[face_pocket] USB-C opening through the lid: width 12.5, "
+               "height 7"), None, _ports_brief)
+check("a named edge connector cut through the lid is blocked",
+      len(_f) == 1 and "USB-C" in _f[0].text and "sideways" in _f[0].text, _f)
+check("a header reached through the lid is right",
+      _cf(_case("[face_pocket] GPIO header opening through the lid: width 52, "
+                "height 6"), None, _ports_brief) == [])
+
+_f = _cf(_case("[face_pocket] Ethernet opening through the -X wall: width 14, "
+               "height 6, centre at (-45, 0, 10)"), None, _ports_brief)
+check("an RJ45 opening of 14 x 6 is too small, and the size to cut is given",
+      len(_f) == 1 and "12.5 x 11.5" in _f[0].text and "16.5 x 14" in _f[0].text,
+      _f)
+check("sizes are resolved through the plan's parameters",
+      _cf(_case("[face_pocket] USB-C opening through the -Y wall: width usbc_w, "
+                "height usbc_h"), None, _ports_brief) == [])
+check("the opening's two sizes may come either way round",
+      _cf(_case("[face_pocket] USB-C opening through the -Y wall: width 4, "
+                "height 10"), None, _ports_brief) == [])
+check("a micro-HDMI opening is not judged as a full HDMI one",
+      _cf(_case("[face_pocket] micro-HDMI opening through the -Y wall: width "
+                "10, height 7"), None, _ports_brief) == [])
+check("a round audio opening is judged by its diameter",
+      len(_cf(_case("[hole] audio jack opening through the +Y wall, diameter "
+                    "3"), None, _ports_brief)) == 1
+      and _cf(_case("[hole] audio jack opening through the +Y wall, diameter "
+                    "7"), None, _ports_brief) == [])
+check("each lettered opening of one step is held to its own connector",
+      len(_cf(_case("[face_pocket] Add the port cutouts (through):\n"
+                    "   a. USB-C on the -Y wall: face_pocket, width 12.5, height 7\n"
+                    "   b. Ethernet on the -Y wall: face_pocket, width 14, height 6"),
+              None, _ports_brief)) == 1)
+check("one opening for two connectors is not held to either's size",
+      _cf(_case("[face_pocket] USB-A and Ethernet opening through the +X "
+                "wall: width 20, height 6"), None, _ports_brief) == [])
+
+# The device's height: 6, 1.6 and 10 mm Pi 5s were planned, and the Ethernet
+# jack alone stands 13.5 over its board.
+_tall = _cf(_case(article=(85, 56, 10)), None,
+            "a Pi case with access to the USB, Ethernet and HDMI ports")
+check("a device planned under its tallest connector is blocked",
+      len(_tall) == 1 and "RJ45 Ethernet" in _tall[0].text
+      and "15.1" in _tall[0].text, _tall)
+check("a device tall enough for it is silent",
+      _cf(_case(article=(85, 56, 17)), None,
+          "a Pi case with access to the USB, Ethernet and HDMI ports") == [])
+check("a holder for a connector's own cable is sized by the cable",
+      _cf({"design_intent": {"function": {
+          "mode": "encloses", "holds": "an HDMI cable's plug end",
+          "article_mm": [21, 11, 40]}}, "steps": []},
+          None, "a dock that holds an HDMI plug") == [])
+check("a part holding something that is not a device is not sized by plugs",
+      _cf({"design_intent": {"function": {
+          "mode": "encloses", "holds": "a bundle of patch cables",
+          "article_mm": [5, 5, 100]}}, "steps": []},
+          None, "a comb that keeps my Ethernet leads tidy") == [])
+check("check_plan carries it",
+      any("goes through the lid" in f.text
+          for f in design_checks.check_plan(_lid, None, _ports_brief)))
+
+
+# 20261011_041913: the spec named an RJ45 opening 16.5 x 14 and declared the
+# Pi it was for 85 x 56 x 2 — the bare board — and the gate then held the plan
+# to both. The floor is certain, so the harness raises the spec, once.
+_dev_spec = {"part": "case for a Raspberry Pi 5",
+             "article": {"what": "Raspberry Pi 5 board", "size_mm": [85, 56, 2],
+                         "count": 1, "source": "research"},
+             "features": [{"type": "opening", "for": "RJ45 Ethernet",
+                           "face": "-Y", "width_mm": 16.5, "height_mm": 14}],
+             "assumptions": ["board 2 mm thick"]}
+_raised = design_checks.raise_device_height(_dev_spec, "a pi 5 case")
+check("a device declared as its bare board is raised to its connectors",
+      _raised is not None and _raised[0]["article"]["size_mm"] == [85, 56, 15.1],
+      _raised)
+check("  ...and the spec says so in its assumptions",
+      _raised is not None and "raised from 2 to 15.1" in
+      _raised[0]["assumptions"][-1] and "RJ45" in _raised[1], _raised)
+check("  ...without touching the spec it was given",
+      _dev_spec["article"]["size_mm"] == [85, 56, 2])
+_cased = design_checks.raise_device_height(
+    dict(_dev_spec, dimensions_mm={"length": 90, "width": 61, "height": 11}),
+    "a pi 5 case")
+check("a case height under the raised device is left for the planner",
+      _cased is not None and "height" not in _cased[0]["dimensions_mm"]
+      and _cased[0]["dimensions_mm"]["length"] == 90
+      and "left for the planner" in _cased[1], _cased)
+_tall_case = design_checks.raise_device_height(
+    dict(_dev_spec, dimensions_mm={"length": 90, "width": 61, "height": 24}),
+    "a pi 5 case")
+check("  ...and one tall enough for it is kept",
+      _tall_case is not None and _tall_case[0]["dimensions_mm"]["height"] == 24)
+check("a device already that tall is left alone",
+      design_checks.raise_device_height(
+          dict(_dev_spec, article=dict(_dev_spec["article"],
+                                       size_mm=[85, 56, 17])), "a pi case")
+      is None)
+check("a size the user gave is never overruled",
+      design_checks.raise_device_height(_dev_spec,
+                                        "a case for my 85 x 56 x 2 mm board")
+      is None)
+check("a spec with no article has nothing to raise",
+      design_checks.raise_device_height({"part": "a box"}, "a box") is None)
+check("an article that is not a device is not sized by plugs",
+      design_checks.raise_device_height(
+          dict(_dev_spec, article={"what": "patch cables",
+                                   "size_mm": [5, 5, 100]}), "cable comb")
+      is None)
+
+import pipeline as _plr  # noqa: E402
+_saved_decide = _plr.get_agent_decision
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps(
+            {"thought": "s", "tool": "requirements", "spec": _dev_spec}), agent)
+    _ctxr = _plr.PipelineContext(brief="make a case for a raspberry pi 5")
+    _plr.stage_requirements(_ctxr)
+    check("the REAL requirements stage raises the device before planning",
+          _ctxr.requirements["article"]["size_mm"][2] == 15.1,
+          _ctxr.requirements.get("article"))
+finally:
+    _plr.get_agent_decision = _saved_decide
+section("a wall opening is kept clear of the screw bosses behind it")
+# 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
+# wide centred at x 35 on the -Y wall. The boss in that corner stands behind
+# the wall from x 37.76, and the cut opened nothing four times running.
+_bc = design_checks._boss_clearance_findings
+
+
+def _boxed(*openings, closure="screws", centre=""):
+    return {"parameters": [{"name": "external_length", "value_mm": 90},
+                           {"name": "rj_x", "value_mm": 35}],
+            "steps": [f"1. [enclosure] Build base and lid: length="
+                      f"external_length, width=61, height=20, wall=2, lid=2, "
+                      f"closure='{closure}'{centre}."]
+            + [f"{i}. {o}" for i, o in enumerate(openings, 2)]}
+
+
+_rj = ("[face_pocket] Cut RJ45 opening on Base: face='-Y', width=16.5, "
+       "height=14, centre at (rj_x, -30.5), through=yes.")
+_f = _bc(_boxed(_rj))
+check("an opening running into a corner boss is blocked",
+      len(_f) == 1 and _f[0].blocking and "26.75 to 43.25" in _f[0].text, _f)
+check("  ...naming where the bosses stand and the span the wall can take",
+      bool(_f) and "37.76 to 44.36" in _f[0].text
+      and "between x -37.26 and 37.26" in _f[0].text, _f)
+check("  ...and where to centre it instead",
+      bool(_f) and "centre it between -29.01 and 29.01" in _f[0].text, _f)
+_dot = _boxed(_rj)
+_dot["steps"][0] = _dot["steps"][0].replace("closure='screws'.", "closure=screws.")
+check("a box step that ends its sentence on the closure is still read",
+      len(_bc(_dot)) == 1, _dot["steps"][0])
+_named_screw = _boxed(_rj)
+_named_screw["steps"][0] = _named_screw["steps"][0].replace("closure='screws'", "screw M3")
+check("a box that names its screw size and no closure is a screwed box",
+      len(_bc(_named_screw)) == 1, _named_screw["steps"][0])
+check("an opening clear of the bosses is silent",
+      _bc(_boxed(_rj.replace("rj_x", "20"))) == [])
+check("a box held by a lip has no bosses to hit",
+      _bc(_boxed(_rj, closure="lip")) == [])
+check("a box in the corner frame is read in its own frame",
+      len(_bc(_boxed(_rj.replace("rj_x", "10").replace("-30.5", "0"),
+                     centre=", center_x_mm=45, center_y_mm=30.5"))) == 1
+      and _bc(_boxed(_rj.replace("rj_x", "45").replace("-30.5", "0"),
+                     centre=", center_x_mm=45, center_y_mm=30.5")) == [])
+check("a side wall is read along Y",
+      len(_bc(_boxed("[face_pocket] HDMI opening: face='+X', width=17, "
+                     "height=8, centre at (45, 18), through=yes."))) == 1)
+_off = _bc(_boxed(_rj.replace("rj_x", "70")))
+check("an opening hanging off the end of its wall is blocked",
+      len(_off) == 1 and "hangs off its end" in _off[0].text
+      and "runs only from x -45 to 45" in _off[0].text, _off)
+_wide = _bc(_boxed("[face_pocket] Vent: face='-Y', width=80, height=4, "
+                   "centre at (0, -30.5), through=yes."))
+check("an opening wider than the wall can take is told to narrow",
+      len(_wide) == 1 and "narrow it to 74.52 or less" in _wide[0].text, _wide)
+check("check_plan carries it",
+      any("screw bosses" in f.text for f in design_checks.check_plan(_boxed(_rj))))
+
+
+section("a case for a board holds the board")
+# 35 of the 38 logged board-case plans built walls, lid, screws and openings
+# and nothing to stand the board on. 20261011_051812 completed that way.
+_dm = design_checks._device_mount_findings
+
+
+def _board_case(*extra, holds="Raspberry Pi 5 board, 85 x 56 x 17 mm"):
+    return {"design_intent": {"function": {"mode": "encloses", "holds": holds,
+                                            "article_mm": [85, 56, 17]}},
+            "steps": ["1. [enclosure] Base and lid, closure=screws, with M3 "
+                      "bosses in the corners and holes through the lid."]
+            + [f"{i}. {e}" for i, e in enumerate(extra, 2)]}
+
+
+_f = _dm(_board_case("[face_pocket] USB-C opening on the -Y wall, 12.5 x 7, "
+                     "through=yes."))
+check("a board case with nothing holding the board is blocked",
+      len(_f) == 1 and _f[0].blocking and "STANDOFFS" in _f[0].text, _f)
+check("  ...the lid's screw bosses are not standoffs",
+      len(_dm(_board_case("[rod] Four M3 bosses in the corners for the lid "
+                          "screws."))) == 1)
+for _how in ("[rod] Four standoffs, Ø6, 4 mm tall at the board's holes.",
+             "[hole] Four M2.5 mounting holes through the floor.",
+             "[extrude_rectangle] A 1.5 mm ledge round the inside the board "
+             "rests on.",
+             "[rod] Four board posts with pilots."):
+    check(f"held: {_how[:44]}", _dm(_board_case(_how)) == [])
+_m25 = _board_case()
+_m25["steps"][0] = ("1. [enclosure] Base and lid, closure=screws, screw=M2.5, "
+                    "mounting the lid on corner bosses.")
+check("the box's own lid screws, even at M2.5, do not hold the board",
+      len(_dm(_m25)) == 1, _m25)
+check("a case for something that is not a device is not this check's",
+      _dm(_board_case(holds="a deck of playing cards")) == [])
+check("a holder for a cable's plug is not a board",
+      _dm(_board_case(holds="an HDMI cable's plug end")) == [])
+check("check_plan carries it",
+      any("STANDOFFS" in f.text for f in design_checks.check_plan(_board_case())))
+section("an opening is cut in the wall it names, at a point on that wall")
+# 20261011_055920: "USB-C opening on back face (-Y)" — back is +Y — and
+# "Ethernet opening on right face (+X) ... center at (-15.0, 32.0, 14.0)" on a
+# 93 x 64 box whose right wall is at x 46.5; y 32 is the back wall.
+_fp = design_checks._face_position_findings
+
+
+def _walls(*openings, centre=""):
+    return {"steps": ["1. [enclosure] Build base and lid: length=93, width=64, "
+                      f"height=28, wall=2, lid=2, closure=screws{centre}."]
+            + [f"{i}. {o}" for i, o in enumerate(openings, 2)]}
+
+
+_f = _fp(_walls("[face_pocket] USB-C opening on back face (-Y): length=12.5, "
+                "width=7, center at (-10, -32, 14) -> cut through 'Base'."))
+check("a face word and an axis that disagree are blocked",
+      len(_f) == 1 and _f[0].blocking and 'write "front (-Y)"' in _f[0].text, _f)
+check("  ...and ones that agree are not",
+      _fp(_walls("[face_pocket] USB-C opening on front face (-Y): length=12.5, "
+                 "width=7, center at (-10, -32, 14) -> cut through 'Base'.")) == [])
+_f = _fp(_walls("[face_pocket] Ethernet opening on right face (+X): "
+                "length=16.5, width=14, center at (-15.0, 32.0, 14.0) -> cut "
+                "through 'Base'."))
+check("a centre on another wall than the one named is blocked, naming it",
+      len(_f) == 1 and "stands at x = 46.5" in _f[0].text
+      and "on the +Y wall" in _f[0].text, _f)
+check("a centre on the wall's inside face is on the wall",
+      _fp(_walls("[face_pocket] Ethernet opening on the +X face: length=16.5, "
+                 "width=14, center at (44.5, 0, 14), through=yes.")) == [])
+check("a box in the corner frame is read in its own frame",
+      _fp(_walls("[face_pocket] Ethernet opening on the +X face: length=16.5, "
+                 "width=14, center at (93, 32, 14), through=yes.",
+                 centre=", center_x_mm=46.5, center_y_mm=32")) == []
+      and len(_fp(_walls("[face_pocket] Ethernet opening on the +X face: "
+                         "length=16.5, width=14, center at (46.5, 32, 14), "
+                         "through=yes.",
+                         centre=", center_x_mm=46.5, center_y_mm=32"))) == 1)
+check("a face given as a slot value is read",
+      len(_fp(_walls("[face_pocket] USB-A: face='-Y', length=15, width=8, "
+                     "center at (0, 20, 14), through=yes."))) == 1)
+check("a centre written as named X, Y and Z is read too",
+      len(_fp(_walls("[face_pocket] Ethernet opening on right face (+X): "
+                     "width 16.5 mm, height 14 mm, center X = -15 mm, Y = 32 mm, "
+                     "Z = 14 mm, operation cut, through yes."))) == 1)
+check("a two-number centre says nothing across the wall: silent",
+      _fp(_walls("[face_pocket] USB-A on the -Y face: length=15, width=8, "
+                 "centre at (0, 14), through=yes.")) == [])
+check("no [enclosure]: no walls to place against",
+      _fp({"steps": ["1. [face_pocket] on the +X face: centre at (-15, 32, 14)"]}) == [])
+check("check_plan carries it",
+      any("calls one wall two things" in f.text for f in design_checks.check_plan(
+          _walls("[face_pocket] USB-C opening on back face (-Y): length=12.5, "
+                 "width=7, center at (-10, -32, 14) -> cut through 'Base'."))))
+section("a board's standoff is not put inside the lid's screw boss")
+# 20261011_123828: standoffs at (+-40, +-25.5) in a 90 x 61 screws box, whose
+# bosses stand at (+-41.06, +-26.56): four corner columns, nothing under the board.
+_sb = design_checks._standoff_boss_findings
+
+
+def _posts(x, y, closure="screws"):
+    return {"steps": [
+        f"1. [enclosure] Build base and lid: length 90, width 61, height 24, "
+        f"wall 2, lid 2, closure {closure}.",
+        f"2. [rod] Join a rod of diameter 6, length 3.8, along Z, starting at "
+        f"( {x}, {y}, 2 ) -> 'standoff1' joined to 'base_body'."]}
+
+
+_f = _sb(_posts(-40, -25.5))
+check("a standoff inside a corner boss is blocked",
+      len(_f) == 1 and _f[0].blocking and "(-41.06, -26.56)" in _f[0].text, _f)
+check("a standoff under the board's own hole, clear of the bosses, is not",
+      _sb(_posts(-29, -24.5)) == [])
+check("a box with no screws has no bosses to stand in",
+      _sb(_posts(-40, -25.5, closure="lip")) == [])
+check("check_plan carries it",
+      any("screw boss" in f.text and "holds nothing" in f.text
+          for f in design_checks.check_plan(_posts(-40, -25.5))))
+
+
+section("a known board's standoffs go under its own holes")
+# Every logged Pi case that gave its posts a position put them wrong — 80 x 50,
+# 76 x 47, 75 x 46, 64 x 35, 85 x 56 apart against the board's 58 x 49 — and
+# 20261011_123828 put them inside the lid's screw bosses.
+from agents.design_knowledge import BOARDS, BOARD_FOOTPRINTS, board_named  # noqa: E402
+_bh = design_checks._board_hole_findings
+_PI = "make a case for a raspberry pi 5 with a screw-on lid"
+
+
+def _on(points, more=""):
+    return {"steps": ["1. [enclosure] Build base and lid: length 90, width 61, "
+                      f"height 24, wall 2, lid 2, closure screws{more}."]
+            + [f"{i}. [rod] standoff {i}, Ø6 x 4, along Z, starting at "
+               f"({x}, {y}, 2)" for i, (x, y) in enumerate(points, 2)]}
+
+
+_f = _bh(_on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)
+check("posts at the box corners are not under a Pi's holes",
+      len(_f) == 1 and _f[0].blocking and "58 x 49 apart" in _f[0].text
+      and "(-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)" in _f[0].text, _f)
+check("posts at the suggested positions are",
+      _bh(_on([(-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)]), None, _PI) == [])
+check("  ...and so is the same board shifted, and turned end for end",
+      _bh(_on([(-14, -20), (44, -20), (-14, 29), (44, 29)]), None, _PI) == []
+      and _bh(_on([(39, -24.5), (-19, -24.5), (39, 24.5), (-19, 24.5)]), None, _PI) == [])
+check("  ...and a quarter turn",
+      _bh(_on([(-24.5, -39), (24.5, -39), (-24.5, 19), (24.5, 19)]), None, _PI) == [])
+check("posts written +-name are read both ways round",
+      design_checks._post_points(["[rod] standoffs at (±sx, ±sy, 2)"],
+                                 {"sx": 29.0, "sy": 24.5})
+      == [(-29.0, -24.5), (-29.0, 24.5), (29.0, -24.5), (29.0, 24.5)])
+check("a Pi Zero is held to its own pattern",
+      len(_bh(_on([(-39, -24.5), (-39, 24.5)]), None, "a pi zero case")) == 1
+      and _bh(_on([(-29, -11.5), (29, -11.5), (-29, 11.5), (29, 11.5)]), None,
+              "a pi zero case") == [])
+check("an Arduino Uno is held to its own pattern",
+      _bh(_on([(14, 2.5), (15.3, 50.7), (66.1, 7.6), (66.1, 35.5)]), None,
+          "an arduino uno enclosure") == [])
+check("a board the table does not know is not judged",
+      _bh(_on([(-40, -25.5), (40, 25.5)]), None, "a case for my custom pcb") == [])
+check("an opening whose height mentions the standoffs is not a post",
+      design_checks._post_points([
+          "3. [rod] standoffs at (4, 4, 0), (62, 4, 0), (4, 53, 0), (62, 53, 0)",
+          "4. Add the port cutouts: RJ45 on +X face: face_pocket, centre at "
+          "(44, 0, wall + standoff_h)"], {"wall": 2, "standoff_h": 4})
+      == [(4.0, 4.0), (4.0, 53.0), (62.0, 4.0), (62.0, 53.0)])
+check("a single post says nothing about a pattern",
+      _bh(_on([(-40, -25.5)]), None, _PI) == [])
+check("the planner and the spec are shown the table",
+      all(b.name in BOARD_FOOTPRINTS for b in BOARDS.values())
+      and "BOARDS A CASE IS BUILT ROUND" in agents.designPlannerAgent.INSTRUCTIONS)
+check("a Zero is not read as a model B",
+      board_named("raspberry pi zero 2 w").name == "Raspberry Pi Zero")
+check("check_plan carries it",
+      any("holds nothing" in f.text and "58 x 49" in f.text
+          for f in design_checks.check_plan(
+              _on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)))
+section("the device fits between the bosses, and openings leave the rim")
+# 20261011_182839: an 85 x 56 Pi in a 90 x 61 box closed with M3 screws — the
+# corner bosses sat on the board's corners — and two 45 x 25 port windows cut
+# from the floor up through the rim of a 26 mm base.
+_df = design_checks._device_fit_findings
+
+
+def _pi_box(L=90, W=61, more=()):
+    return {"design_intent": {"function": {"mode": "encloses",
+                                            "holds": "Raspberry Pi 5",
+                                            "article_mm": [85, 56, 17]}},
+            "steps": [f"2. [enclosure] Build base and lid: length_mm {L}, width_mm "
+                      f"{W}, height_mm 27, wall_mm 2, lid_thickness_mm 1, closure "
+                      f"screws."] + list(more)}
+
+
+_f = _df(_pi_box())
+check("a board whose corners sit on the screw bosses is blocked",
+      len(_f) == 1 and _f[0].blocking and "does not fit between" in _f[0].text
+      and "at least 101 long" in _f[0].text, _f)
+check("  ...and one in a box sized as the finding says is not",
+      _df(_pi_box(L=101)) == [] and _df(_pi_box(W=72)) == [])
+check("the box's lid is read from lid_thickness_mm, not from 'base and lid:'",
+      design_checks._enclosure_box(_pi_box()["steps"][0], {})["slots"]["lid_mm"] == 1)
+_notch = _df(_pi_box(L=101, more=[
+    "7. [face_pocket] USB opening: face -Y, center at (0, -30.5, 13.5), "
+    "width_mm 45, height_mm 25, through yes."]))
+check("an opening that runs up through the rim is blocked",
+      len(_notch) == 1 and "through the rim" in _notch[0].text, _notch)
+check("  ...a port opening clear of the rim is not, nor a small cable notch",
+      _df(_pi_box(L=101, more=[
+          "7. [face_pocket] USB-C: face -Y, center at (0, -30.5, 10), width_mm "
+          "12.5, height_mm 7, through yes.",
+          "8. [face_pocket] cable notch: face +Y, center at (0, 30.5, 24), "
+          "width_mm 6, height_mm 4, through yes."])) == [])
+check("a standoff written 'at (x, y, z)' is read",
+      len(design_checks._standoff_boss_findings(_pi_box(more=[
+          "3. [rod] Join a Ø6mm rod 3mm tall along Z at (-39, -24.5, 2) to "
+          "base_body"]))) == 1)
+check("check_plan carries it",
+      any("does not fit between" in f.text
+          for f in design_checks.check_plan(_pi_box())))
+section("a numbered port opening, or its coordinate, is not a hand opening")
+# Every blocking firing of the 25 mm opening floor in the logs was a port
+# cut-out's size or position: opening2_height_mm 7, opening1_z_mm 1. The last
+# Pi case went to the builder with two of them standing against it.
+def _op_params(**vals):
+    return {"parameters": [{"name": k, "value_mm": v} for k, v in vals.items()]}
+
+
+check("opening1_z_mm 1 and opening2_height_mm 7 are not under-size hand openings",
+      not any("is the floor" in f.text or "floor on either" in f.text
+              for f in design_checks._parameter_findings(
+                  _op_params(opening1_z_mm=1, opening2_height_mm=7,
+                             opening_x_center=5), None, None)))
+check("a handle opening under 25 mm still is",
+      any("floor on either" in f.text for f in design_checks._parameter_findings(
+          _op_params(handle_opening=20), None, None)))
+
+
+section("a known board's port openings go in the walls its ports face")
+# 20261011_211124 stood a Pi 5 on posts exactly under its holes, then cut the
+# USB-A and Ethernet openings in the long -Y wall and two more USB-A in +Y:
+# the board has them on its short X = 85 edge, which there faces +X.
+_pe = design_checks._port_edge_findings
+_CENTRED = [(-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)]
+
+
+def _ports(points, openings, box="length 90, width 61"):
+    plan = _on(points)
+    plan["steps"][0] = plan["steps"][0].replace("length 90, width 61", box)
+    plan["steps"] += [f"{len(plan['steps']) + i}. [face_pocket] Cut the {name} "
+                      f"opening on the {face} face: width 15, height 8, centre at "
+                      f"(0, 0, 10), through=yes" for i, (name, face) in
+                      enumerate(openings, 1)]
+    return plan
+
+
+_f = _pe(_ports(_CENTRED, [("USB-A", "-Y"), ("RJ45 Ethernet", "-Y"),
+                           ("USB-C", "+Y")]), None, _PI)
+check("USB-A and Ethernet in a long wall of a Pi case are blocked",
+      len(_f) == 1 and _f[0].blocking and "USB-A opening in -Y" in _f[0].text
+      and "RJ45 Ethernet opening in -Y" in _f[0].text
+      and "faces +X" in _f[0].text and "faces +X or" not in _f[0].text
+      and "USB-C opening" not in _f[0].text, _f)
+_ee = _pe(_ports([(39, -24.5), (-19, -24.5), (39, 24.5), (-19, 24.5)],
+                 [("USB-A", "+X")]), None, _PI)
+check("  ...and the posts fix which end: a board turned end for end faces -X",
+      len(_ee) == 1 and "faces -X." in _ee[0].text.replace(" —", "."), _ee)
+check("every port in the wall its edge faces passes",
+      _pe(_ports(_CENTRED, [("USB-A", "+X"), ("RJ45 Ethernet", "+X"),
+                            ("USB-C", "-Y"), ("micro-HDMI", "-Y")]), None, _PI) == [])
+check("  ...the Y edge either way round: the holes are symmetric in Y",
+      _pe(_ports(_CENTRED, [("micro-HDMI", "+Y")]), None, _PI) == [])
+check("  ...and with the board a quarter turn round in a box set the other way",
+      _pe(_ports([(-24.5, -39), (24.5, -39), (-24.5, 19), (24.5, 19)],
+                 [("USB-A", "+Y"), ("USB-C", "-X")], box="length 61, width 90"),
+          None, _PI) == [])
+_f = _pe(_ports([], [("USB-A", "-Y"), ("USB-A", "-X")]), None, _PI)
+check("with no posts the board lies along the box: a short-edge port in a long "
+      "wall is blocked",
+      len(_f) == 1 and "USB-A opening in -Y" in _f[0].text
+      and "opening in -X" not in _f[0].text and "+X or -X" in _f[0].text, _f)
+check("  ...and a box near square, with nothing to go by, is left alone",
+      _pe(_ports([], [("USB-A", "-Y")], box="length 70, width 64"), None, _PI) == [])
+check("an opening naming no connector, and a board the table does not know, "
+      "are left alone",
+      _pe(_ports(_CENTRED, [("vent", "-Y")]), None, _PI) == []
+      and _pe(_ports(_CENTRED, [("USB-A", "-Y")]), None, "a case for my pcb") == [])
+check("check_plan carries it",
+      any("walled in" in f.text for f in design_checks.check_plan(
+          _ports(_CENTRED, [("USB-A", "-Y")]), None, _PI)))
+
+
+section("a port opening covers the height its connector stands at")
+# 20261011_214700 stood a Pi on 3 mm posts on a 2 mm floor and centred every
+# opening at z = 1.6, the board's thickness read as a height: each ran down
+# through the floor and stopped before its connector began.
+_ph = design_checks._port_height_findings
+
+
+def _tall(openings, post="starting at (-39, -24.5, 2), length 4"):
+    return {"steps": ["1. [enclosure] Build base and lid: length 95, width 66, "
+                      "height 30, wall 2, lid 2, closure screws.",
+                      f"2. [rod] standoff, Ø6, along Z, {post}."]
+            + [f"{i}. [face_pocket] Cut the {name} opening on the +X face: "
+               f"width 15, height {h}, centre at (47.5, 0, {z}), through=yes"
+               for i, (name, z, h) in enumerate(openings, 3)]}
+
+
+# Posts 2 to 6, the board 6 to 7.6: a USB-C (3.3) stands 7.6 to 10.9, an
+# RJ45 (13.5) 7.6 to 21.1.
+_f = _ph(_tall([("USB-C", 1.6, 7), ("RJ45 Ethernet", 10, 8)]))
+check("openings below their connectors are blocked, each with its centre",
+      len(_f) == 1 and _f[0].blocking and "USB-C opening runs z -1.9 to 5.1" in _f[0].text
+      and "centre it at z 9.25" in _f[0].text and "RJ45 Ethernet stands from 7.6 to 21.1"
+      in _f[0].text, _f)
+check("openings that cover their connectors pass",
+      _ph(_tall([("USB-C", 9.25, 7), ("RJ45 Ethernet", 14.35, 14)])) == [])
+check("  ...the post height read from a parameter too",
+      _ph({**_tall([("USB-C", 1.6, 7)], post="at (-39, -24.5)"),
+           "parameters": [{"name": "standoff_height", "value_mm": 4}]}) != [])
+check("posts with no stated height, a header, and an unnamed opening are left alone",
+      _ph(_tall([("USB-C", 1.6, 7)], post="at (-39, -24.5, 2)")) == []
+      and _ph(_tall([("pin header", 1.6, 7), ("vent", 1.6, 7)])) == [])
+check("check_plan carries it",
+      any("striking the wall" in f.text for f in design_checks.check_plan(
+          _tall([("USB-C", 1.6, 7)]), None, "a box")))
+section("a position named by a negative parameter is read")
+# 20261011_214700 centred its box on the origin and named every position:
+# `standoff1_x = -37.5`, `usb_a_y = -12`. `_parameters` keeps only positive
+# numbers (it is read as sizes), so each of those names resolved to nothing.
+_neg = {"parameters": [{"name": "a_y", "value_mm": -12},
+                       {"name": "b_y", "value_mm": -3},
+                       {"name": "w", "value_mm": 12}],
+        "steps": [
+            "1. [face_pocket] Cut slot: width w, height 4, through on the -X face, "
+            "centre at (-44.5, a_y, 5).",
+            "2. [face_pocket] Cut slot: width w, height 4, through on the -X face, "
+            "centre at (-44.5, b_y, 5)."]}
+check("openings centred by negative parameters are compared",
+      len(design_checks._overlapping_opening_findings(_neg)) == 1)
+check("  ...and sizes still read only what is positive",
+      dict(design_checks._parameters(_neg)) == {"w": 12.0}
+      and design_checks._plan_params(_neg) == {"a_y": -12.0, "b_y": -3.0, "w": 12.0})
+check("a standoff placed by negative parameters is read too (20261011_214700)",
+      len(_sb({**_posts("sx", "sy"), "parameters": [
+          {"name": "sx", "value_mm": -40}, {"name": "sy", "value_mm": -25.5}]})) == 1)
+check("  ...and an opening centred by one",
+      len(_bc({**_boxed(_rj.replace("rj_x", "ox")), "parameters": [
+          {"name": "external_length", "value_mm": 90},
+          {"name": "ox", "value_mm": -35}]})) == 1)
+# 20261011_214700 named three of its four posts by negative parameters, and
+# the check saw one post — too few to judge, so a 75 x 46 pattern passed.
+_negposts = _on([("p1x", "p1y"), ("p2x", "p1y"), ("p1x", "p2y"), ("p2x", "p2y")])
+_negposts["parameters"] = [{"name": "p1x", "value_mm": -37.5},
+                           {"name": "p2x", "value_mm": 37.5},
+                           {"name": "p1y", "value_mm": -23},
+                           {"name": "p2y", "value_mm": 23}]
+check("posts placed by negative parameters are all read, and judged",
+      len(_bh(_negposts, None, _PI)) == 1, _bh(_negposts, None, _PI))
+_negp = _ports([("ax", "ay"), ("bx", "ay"), ("ax", "by"), ("bx", "by")],
+               [("USB-A", "-Y")])
+_negp["parameters"] = [{"name": "ax", "value_mm": -39}, {"name": "bx", "value_mm": 19},
+                       {"name": "ay", "value_mm": -24.5}, {"name": "by", "value_mm": 24.5}]
+_npf = _pe(_negp, None, _PI)
+check("posts placed by negative parameters still fix how the board lies",
+      len(_npf) == 1 and "faces +X" in _npf[0].text
+      and "faces +X or" not in _npf[0].text, _npf)
+_negw = _walls("[face_pocket] Ethernet opening on right face (+X): "
+               "length=16.5, width=14, center at (ex, ey, 14) -> cut through 'Base'.")
+_negw["parameters"] = [{"name": "ex", "value_mm": -15}, {"name": "ey", "value_mm": -32}]
+check("a centre named by negative parameters is read (20261011_214700)",
+      len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
+
+
+raise SystemExit(report(min_checks=951))

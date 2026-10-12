@@ -309,7 +309,36 @@ SLOT_ALIASES = {
     "diameter_mm": "dia_mm",
     "side_count": "sides", "num_sides": "sides", "n_sides": "sides",
     "body": "body_name", "name": "body_name",
+    # `combine` names its two bodies differently from every other action, and
+    # a builder reaching for it outside the plan's marked actions sees only its
+    # index line: 2026-10-10 sent `body_name` and `tool_body_name`. Applied
+    # only to an action that has no `body_name` and does have the target.
+    "body_name": "target_body", "target_body_name": "target_body",
+    "target": "target_body", "tool_body_name": "tool_body", "tool": "tool_body",
+    # A base height by any other name (`base_mm`, 2026-10-10).
+    "base_mm": "base_z_mm", "base_z": "base_z_mm", "z_base_mm": "base_z_mm",
 }
+
+#: A slot an action does not have, given the value that slot would mean
+#: "nothing" on the actions that do have it. Square corners are what an action
+#: with no corner radius already makes, so `corner_r_mm: 0` on one is a
+#: restatement of its default, not a request — 2026-10-10 sent it to
+#: `slot_cut` and was refused for it.
+NOOP_SLOTS = {"corner_r_mm": 0}
+
+#: Actions that go straight through along Z, so a Z centre cannot change what
+#: they do. `hole` was sent `center_z_mm` three times on 2026-10-10 alone, each
+#: one a refusal and a model call.
+THROUGH_Z = ("hole",)
+
+
+#: A face named by the axis it looks along, for an action that names faces by
+#: word. The plan, the design intent and the spec all say "-Y"; `face_pocket`
+#: says "front", and refused "-Y" outright (20261011_041913) — one model call
+#: spent on a spelling. The mapping is the one the action's own template
+#: turns a word back into: front looks along -Y, right along +X.
+FACE_BY_AXIS = {"+z": "top", "-z": "bottom", "-y": "front", "+y": "back",
+                "-x": "left", "+x": "right"}
 
 
 def normalise_args(action: Action, args: dict) -> dict:
@@ -325,10 +354,15 @@ def normalise_args(action: Action, args: dict) -> dict:
       * an alias in `SLOT_ALIASES`, onto a slot the action has and was not given;
       * `body_name` for an action whose slot is `body_names`, as a list of one;
       * an enum in the wrong case, and a yes/no enum given a boolean;
+      * a face named by the axis it looks along (`FACE_BY_AXIS`): '-Y' is
+        `front`, exactly as the action's template reads it back;
       * `center_z_mm` for a body-maker that stands on `base_z_mm`, as the base
         that centre implies (centre - height/2), when both are numbers;
       * `radius_mm` for an action that takes `dia_mm`, or a polygon's
         `across_mm` measured across its corners.
+
+    And a slot the action does not have, given the value that means "nothing"
+    on the actions that do (`NOOP_SLOTS`), is dropped.
 
     Anything else, or any case where the target slot was ALSO given, is left
     alone for `render` to refuse as before: two values for one slot is a
@@ -347,6 +381,15 @@ def normalise_args(action: Action, args: dict) -> dict:
 
     for old, new in SLOT_ALIASES.items():
         take(old, new)
+    if action.id in THROUGH_Z and "center_z_mm" not in names:
+        out.pop("center_z_mm", None)
+    for slot_name, nothing in NOOP_SLOTS.items():
+        if slot_name in out and slot_name not in names:
+            try:
+                if float(out[slot_name]) == nothing:
+                    out.pop(slot_name)
+            except (TypeError, ValueError):
+                pass
     if ("body_name" in out and "body_name" not in names
             and "body_names" in names and "body_names" not in out):
         value = out.pop("body_name")
@@ -393,6 +436,12 @@ def normalise_args(action: Action, args: dict) -> dict:
                       if c.lower() == value.strip().lower()]
             if len(folded) == 1:
                 out[slot.name] = folded[0]
+            elif set(FACE_BY_AXIS.values()) <= set(slot.choices):
+                axis = re.sub(r"\s+|face$", "", value.strip().lower())
+                axis = {"x+": "+x", "x-": "-x", "y+": "+y", "y-": "-y",
+                        "z+": "+z", "z-": "-z"}.get(axis, axis)
+                if axis in FACE_BY_AXIS:
+                    out[slot.name] = FACE_BY_AXIS[axis]
     return out
 
 
@@ -1797,6 +1846,17 @@ def enclosure_layout(a: dict) -> dict:
         raise ActionError(
             f"corner_r_mm {r:g} has to be 0 or more and under half the "
             f"shorter side ({short / 2.0:g} mm)")
+    if 0 < r <= wall:
+        # A rounded box shelled by its own wall or more has NO radius left on
+        # the inside corner, and the kernel's shell returns a null shape for
+        # every such pair (measured: wall 0.8 fails for r 0.3-0.8, wall 2 for
+        # r 0.3-2.0; both shell for r just over the wall). 20261011_135349's
+        # box was given corner_r 0.8 on a 0.8 wall and never got built.
+        raise ActionError(
+            f"corner_r_mm {r:g} is more than 0 and no more than the {wall:g} mm "
+            f"wall, so the hollow's inside corners would have no radius left "
+            f"and the box cannot be shelled. Use 0 for square corners, or a "
+            f"radius over {wall:g} (the default is 3)")
     base_h = height - lid
     depth = base_h - wall
     if depth < 2.0:
@@ -6013,7 +6073,12 @@ else:
                      "([face_pocket] through=yes on the base's sides), edge "
                      "breaks, any [hinge]; then [make_component] the base "
                      "(grounded) and the lid. access is +Z, and the lid is "
-                     "NOT listed under closed_by.",
+                     "NOT listed under closed_by. The box is CENTRED on "
+                     "(center_x_mm, center_y_mm), the origin by default: a "
+                     "position measured from a corner — as a device's drawing "
+                     "gives it — is shifted by minus half the length and "
+                     "width, or set center_x_mm and center_y_mm to half the "
+                     "length and width so the box runs from 0.",
         expect="exactly two new bodies, the base and the lid; the base is "
                "hollow and open at the top and the lid's underside is at the "
                "base's rim; with screws, the lid gains four holes through it "
@@ -6793,12 +6858,11 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
         purpose="Cut a pocket, or a window THROUGH a wall, into a picked "
                 "FACE of a body — a side, an end, the underside, the top.",
         planner_note="Every other cut in this catalog is sketched on a plane "
-                     "square to Z and driven down, so a recess in the SIDE of "
-                     "a part could not be expressed at all: a cable exit, a "
-                     "switch cut-out, a finger scallop, a socket in an end "
-                     "face, a lightening pocket underneath. Say which face by "
-                     "which way it LOOKS — top, bottom, front, back, left, "
-                     "right — and give the pocket's centre in ordinary world "
+                     "square to Z and driven down; this one cuts the SIDE of "
+                     "a part: a cable exit, a switch cut-out, a pocket "
+                     "underneath. Say which face by "
+                     "which way it LOOKS — top (+Z), bottom (-Z), front (-Y), "
+                     "back (+Y), left (-X), right (+X) — and give the pocket's centre in ordinary world "
                      "coordinates; the action finds the face, converts the "
                      "point onto it and cuts INWARD. State a round shape for "
                      "anything a cable or a fastener passes into. A POCKET "

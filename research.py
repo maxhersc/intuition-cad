@@ -74,6 +74,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
@@ -106,9 +107,29 @@ SEARCH_URL = (os.environ.get("AI_CAD_SEARCH_URL")
 #: The default used to be DuckDuckGo's `html` endpoint alone. Measured
 #: 2026-10-02: it answers this client 202 with an empty challenge page, so a
 #: search returned nothing whatever the query. `lite` answers 200.
+#:
+#: MEASURED 2026-10-10: BOTH DuckDuckGo endpoints now answer this client with
+#: a bot challenge ("Unfortunately, bots use DuckDuckGo too"), and Mojeek with
+#: a JavaScript challenge, so every search fell through to Bing — which serves a
+#: scripted client results for the FIRST WORD of the query only: "AA battery
+#: diameter length" returned American Airlines and Alcoholics Anonymous,
+#: "typical TV remote control dimensions" the dictionary definition of
+#: "typical", "standard AA battery..." a newspaper called the Standard. Every
+#: phrasing and every market parameter did the same. Research had been
+#: answering from pages about the first word of its query.
+#:
+#: Wikipedia's own search API is keyless, is meant for programs, and is on
+#: target for exactly the articles a design is built around — a battery size, a
+#: memory card, a single-board computer, a coin. It is tried before Bing, whose
+#: results now only serve when Wikipedia has none. A challenge is never worked
+#: around: a page that does not list results is skipped.
+WIKIPEDIA_SEARCH = ("https://en.wikipedia.org/w/api.php?action=query"
+                    "&list=search&format=json&srlimit=8&srsearch={q}")
+
 SEARCH_URLS = ((SEARCH_URL,) if os.environ.get("AI_CAD_SEARCH_URL") else
                (SEARCH_URL,
                 "https://html.duckduckgo.com/html/?q={q}",
+                WIKIPEDIA_SEARCH,
                 "https://www.bing.com/search?q={q}"))
 
 #: Seconds per request. Short on purpose: a hung fetch would sit in front of a
@@ -194,6 +215,12 @@ _NOT_A_NAME = {
     "front", "back", "left", "right", "up", "down", "over", "under", "about",
     "like", "similar", "copy", "replicate", "recreate", "same", "as", "but",
     "is", "are", "be", "has", "have", "must", "will", "so", "then", "if",
+    # Acronyms that name a KIND of thing, never one product. 2026-10-10 read
+    # "a holder for a TV remote control" as naming a product called "TV" and
+    # searched "TV dimensions mm": three TV screen-size charts.
+    "tv", "usb", "pc", "led", "lcd", "hdmi", "aa", "aaa", "sd", "diy", "cnc",
+    "3d", "fdm", "pla", "abs", "petg", "cpu", "gpu", "ssd", "hdd", "dvd", "cd",
+    "ac", "dc", "uk", "us", "eu", "id",
 }
 
 #: A model designator: a letter-led token containing a digit ("A1200",
@@ -247,9 +274,22 @@ class Targets:
     #: design needed — because until a stage could name the fact it was
     #: missing, there was nothing to compare them against.
     question: str = ""
+    #: What the object is BUILT AROUND, as the brief names it: "TV remote
+    #: control" in "a holder for a TV remote control", "AA batteries" in "a
+    #: holder that keeps six AA batteries upright". For a holder, a case or a
+    #: stand this — not the holder — is the thing with a size to look up, and
+    #: it is what the harness searches first. It never triggers research on
+    #: its own: "a mug for coffee" is still a mug the tables describe.
+    article: str = ""
+    #: The DEVICE a case, mount or housing in the brief is built round, when
+    #: the brief names one — "Raspberry Pi 5" in "a case for a raspberry pi
+    #: 5". Such a part is located by the device's connectors as much as sized
+    #: by its outline, so its research asks which edge each connector is on.
+    device: str = ""
 
     def __bool__(self) -> bool:
-        return bool(self.urls or self.subjects or self.unfamiliar or self.question)
+        return bool(self.urls or self.subjects or self.unfamiliar or self.question
+                    or self.device)
 
     def why(self) -> str:
         bits = []
@@ -375,7 +415,7 @@ def _accept_phrase(run: list[str]) -> list[str]:
 #: spend. "CAD model of" is skipped because three logged briefs open with it.
 _ASK_RE = re.compile(
     r"\b(?:design|make|create|build|model|draw|generate|need|want)s?\b\s+"
-    r"(?:me\s+)?(?:a|an|the|some)?\s*"
+    r"(?:me\s+)?(?:(?:a|an|the|some)\b)?\s*"
     r"(?:cad\s+)?(?:model|drawing)?\s*(?:of\s+)?(?:a|an|the)?\s*"
     r"([a-z][\w'’\-]*(?:\s+[a-z][\w'’\-]*){0,3})", re.I)
 
@@ -423,6 +463,79 @@ def _object_phrase(brief: str) -> str:
             break
         words.append(word)
     return " ".join(words)
+
+
+#: How a brief says what its object is built around: "a holder FOR a remote",
+#: "a stand that HOLDS a phone", "a rack that KEEPS six bottles".
+_ARTICLE_RE = re.compile(
+    r"\b(?:for|holds?|holding|keeps?|keeping|stores?|storing|carries|"
+    r"carrying|fits?|fitting|takes?|accepts?)\s+"
+    r"((?:[a-z0-9][\w'’\-]*\s*){1,8})", re.I)
+
+#: Words that count something rather than name it.
+_COUNT_WORDS = frozenset({
+    "a", "an", "the", "some", "my", "our", "your", "one", "two", "three",
+    "four", "five", "six", "seven", "eight", "nine", "ten", "twelve", "single",
+    "pair", "set", "several", "multiple", "up", "to", "standard", "typical",
+})
+
+
+def _article_phrase(brief: str) -> str:
+    """What the object a brief asks for is built around, or "".
+
+    Read only AFTER the object phrase, so "design a holder for a remote"
+    yields "remote" and never "holder". Counting words are skipped, and the
+    phrase ends where the sentence starts describing — at a `_PHRASE_END`
+    word, a comma, or a participle or adverb after its first word ("six AA
+    batteries STANDING upright"). Up to four words.
+    """
+    match = _ASK_RE.search(brief or "")
+    if not match:
+        return ""
+    found = _ARTICLE_RE.search(brief, match.start(1))
+    if not found:
+        return ""
+    words: list[str] = []
+    for raw in found.group(1).split():
+        word = raw.strip(".,;:!?'\"()[]")
+        lower = word.lower()
+        if not words and lower in _COUNT_WORDS or (not words and lower.isdigit()):
+            continue
+        if not word or lower in _PHRASE_END or (
+                words and (lower.endswith("ing") or lower.endswith("ly"))):
+            break
+        words.append(word)
+        if raw.rstrip().endswith((",", ".", ";", ":")) or len(words) == 4:
+            break
+    if not words or words[-1].lower() in _NOT_AN_OBJECT:
+        return ""
+    return " ".join(words)
+
+
+#: A part built round a device rather than holding a loose article.
+_DEVICE_PART = re.compile(r"\b(?:case|enclosure|housing|mount|bracket|cover|"
+                          r"shell|box|stand|dock)\b", re.I)
+#: The device must be one: a word with a digit or a model-shaped token, or a
+#: named product. "a case for a phone" is an article, not a named device.
+_DEVICE_NAMED = re.compile(r"\d|\b(?:raspberry|arduino|esp32|esp8266|jetson|"
+                           r"pico|beaglebone|steam deck|switch|ipad|iphone|"
+                           r"pixel|galaxy|kindle|gopro)\b", re.I)
+
+
+def _device(brief: str, subjects: list[str], article: str) -> str:
+    """The named device a case or mount in *brief* is built round, or ""."""
+    if not _DEVICE_PART.search(brief or ""):
+        return ""
+    # A board the knowledge already holds (its footprint, holes and connector
+    # edges, where `design_knowledge.BOARDS` exists) needs no layout search:
+    # a Pi 5 run spent over half an hour on one (20261011_161108).
+    known = getattr(design_knowledge, "board_named", None)
+    for candidate in [*subjects, article]:
+        if candidate and _DEVICE_NAMED.search(candidate):
+            if known is not None and known(candidate) is not None:
+                return ""
+            return candidate
+    return ""
 
 
 def _unfamiliar(brief: str) -> list[str]:
@@ -481,8 +594,17 @@ def targets(brief: str) -> Targets:
             unique.append(url)
     without_urls = _URL_RE.sub(" ", text)
     without_urls = _BARE_URL_RE.sub(" ", without_urls)
-    return Targets(urls=unique[:4], subjects=_subjects(without_urls),
-                   unfamiliar=_unfamiliar(without_urls))
+    # A BOARD THE KNOWLEDGE ALREADY HAS IS NOT A SUBJECT. `design_knowledge.
+    # BOARDS` holds its footprint, holes and connector edges, and the
+    # connector table its height; a live Pi 5 run (20261011_161108) spent
+    # over half an hour in research on exactly those, on pages that answered
+    # 403 or quoted bare numbers. A link the user gave is still read.
+    subjects = [s for s in _subjects(without_urls)
+                if design_knowledge.board_named(s) is None]
+    article = _article_phrase(without_urls)
+    return Targets(urls=unique[:4], subjects=subjects,
+                   unfamiliar=_unfamiliar(without_urls), article=article,
+                   device=_device(without_urls, subjects, article))
 
 
 def should_research(brief: str) -> Targets | None:
@@ -569,10 +691,34 @@ _WORLD_FACT_MARKERS = (
     "measurements of", "mounting pattern", "bolt pattern", "hole pattern",
     "how big is", "how big are", "what size is", "what size are",
     "outer diameter", "inner diameter", "core diameter", "thread pitch",
+    # The single measurements, asked of a named thing. A live 2026-10-10 Pi 5
+    # run put "What is the thickness (height) of the Raspberry Pi 5 board?"
+    # to the user: none of the markers above said "thickness".
+    "thickness of", "thickness (", "height of", "length of", "width of",
+    "dimensions (", "external dimensions", "outer dimensions",
+    "overall dimensions", "outside dimensions",
+    "depth of", "how thick", "how tall", "how long is", "how wide",
+    "how deep", "how high",
+    # Where things are on a named object. 20261011_055920 asked the user to
+    # "describe the layout of the Raspberry Pi 5 board: which edges host the
+    # USB-C power connector, the two micro-HDMI ports, ..." — a published
+    # drawing's content, and not a word above matched it. Deliberately not
+    # "where is the": that is as often about the user's own desk.
+    "layout of", "which edge", "which side of the", "position of the",
+    "positions of", "pinout", "connector layout", "port layout",
+    "located on", "located at", "coordinates of", "mounting holes on",
+    "mounting holes of", "location of", "locations of", "short or long edge",
 )
 
 
-def pause_is_researchable(question: str) -> bool:
+#: A question about the part being designed, or about what someone wants of
+#: it — never a fact about the object the part is for.
+_ABOUT_THE_PART = re.compile(
+    r"\b(?:intended|desired|preferred|target|enclosure|case|housing|holder|"
+    r"lid|box|cover|stand|mount|bracket)\b", re.I)
+
+
+def pause_is_researchable(question: str, subject: str | None = None) -> bool:
     """True when a `pause` question is a fact research could answer instead.
 
     Deterministic and cheap on purpose, the same bargain `_unfamiliar` above
@@ -595,6 +741,20 @@ def pause_is_researchable(question: str) -> bool:
         return False
     if any(marker in text for marker in _ASK_THE_USER_MARKERS):
         return False
+    # A QUESTION ABOUT THE OBJECT THIS RUN RESEARCHED IS A FACT ABOUT IT. The
+    # markers below kept losing to new wordings — "describe the layout of",
+    # then "the location of each connector ... on the Raspberry Pi 5 board" —
+    # each sent to a user who knows the board no better than the model. When
+    # the question names the real object research was run on (`subject`) and
+    # asks for no preference, it is asking what that object IS.
+    # A choice between options ("the Pi 5 or the Pi 4?") stays the user's,
+    # and so does a question about the PART being designed round the object:
+    # "the intended external height of the Raspberry Pi 5 enclosure" names
+    # the Pi and asks a design decision (20261011_093121).
+    named = (subject or "").strip().lower()
+    if (len(named) >= 4 and named in text and " or " not in text
+            and not _ABOUT_THE_PART.search(text)):
+        return True
     return any(marker in text for marker in _WORLD_FACT_MARKERS)
 
 
@@ -614,6 +774,11 @@ class Source:
     #: Absolute URLs of pictures on the page, best candidate first. Not fetched
     #: — `fetch_image` does that, once, for the one the harness picks.
     images: list[str] = field(default_factory=list)
+    #: Read from a PDF (`pdf_text`). It has no product photo to look for.
+    pdf: bool = False
+    #: PDFs a Wikipedia article cites — a device's datasheet or drawing, which
+    #: the maker's own site often refuses to serve this client. `cited_pdfs`.
+    documents: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -961,6 +1126,152 @@ def excerpt(text: str, limit: int = MAX_TEXT_CHARS, focus: str = "") -> str:
     return "\n".join([head, _EXCERPT_NOTE] + [line for _, line in sorted(kept)])
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+# PDF — where a maker publishes the dimensions that matter
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# A DEVICE'S OWN DIMENSIONS ARE PUBLISHED AS A PDF. The Raspberry Pi 5's
+# mechanical drawing — mounting holes 58 x 49 at 3.5 in, USB-C and both micro
+# HDMI centres along one edge at 11.2 / 25.8 / 39.2, the USB and Ethernet
+# stacks along the other at 47 / 29.1 / 10.2 — is a one-page PDF on the maker's
+# site, and so is a battery's datasheet. This module refused every PDF ("not a
+# text page"), so a case for a device was designed from marketplace pages that
+# give only its outside size, and its port openings were guessed: one slot on
+# one face, for a board whose connectors are on two.
+#
+# The text is extracted with the standard library alone, keeping the "four
+# entries in requirements.txt" rule: inflate each FlateDecode stream (capped,
+# so a hostile file cannot balloon) and read the text-showing operators. A
+# drawing's dimension labels come out as numbers in drawing order, which is
+# exactly what the quote check needs — a fact about the 11.2 is verified
+# against text that really contains "11.2".
+
+#: Most bytes one PDF stream may inflate to, and all streams together.
+PDF_STREAM_MAX = 4_000_000
+PDF_TOTAL_MAX = 12_000_000
+
+_PDF_STREAM = re.compile(rb"<<(.{0,2000}?)>>\s*stream\r?\n", re.S)
+_PDF_TEXT_OPS = re.compile(
+    rb"\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>|\[|\]|T[*dDJjm]|'|\"|ET\b")
+_PDF_ESCAPES = {b"n": b"\n", b"r": b"", b"t": b" ", b"b": b"", b"f": b""}
+
+
+def _pdf_streams(data: bytes):
+    """The inflated content of each stream in *data*, within the caps."""
+    total = 0
+    for match in _PDF_STREAM.finditer(data):
+        start = match.end()
+        end = data.find(b"endstream", start)
+        if end < 0:
+            continue
+        raw, head = data[start:end].rstrip(b"\r\n"), match.group(1)
+        if b"/FlateDecode" in head:
+            try:
+                raw = zlib.decompressobj().decompress(raw, PDF_STREAM_MAX)
+            except zlib.error:
+                continue
+        elif b"/Filter" in head:
+            continue                      # an image codec: no text in it
+        total += len(raw)
+        if total > PDF_TOTAL_MAX:
+            return
+        yield raw
+
+
+#: A drawing's dimension label: a number, perhaps with a diameter or radius
+#: mark (which a symbol font may decode as a letter) or a unit after it.
+_PDF_LABEL = re.compile(r"^[^\W\d_]?\d+(?:[.,]\d+)?(?:mm|cm|°|in|\")?[.,;:)]*$")
+#: A word: two or more letters with a vowel in them.
+_PDF_WORD = re.compile(r"[A-Za-z]*[AEIOUYaeiouy][A-Za-z]*")
+
+
+def _pdf_line_readable(line: str) -> bool:
+    """Is this a line of dimension labels, or of words — not symbol soup?
+
+    A subset font with its own encoding decodes as PRINTABLE symbols
+    ("!"#$ %&", "4%3."4/15%"), so no character-class ratio separates it from
+    text. What does is the shape of its tokens: a drawing's line is all
+    numbers, and a sentence is mostly words.
+    """
+    tokens = line.split()
+    if not tokens:
+        return False
+    if all(_PDF_LABEL.match(t) for t in tokens):
+        return True
+    words = 0
+    for token in tokens:
+        bare = token.strip(".,:;()\"'").replace("-", "").replace("/", "")
+        if len(bare) >= 2 and _PDF_WORD.fullmatch(bare):
+            words += 1
+        elif _PDF_LABEL.match(token):
+            words += 1                    # a number inside a sentence
+    return words >= max(1, 0.6 * len(tokens))
+
+
+def pdf_text(data: bytes) -> str:
+    """The text a PDF shows, one text object per line. "" when none can be read.
+
+    Literal and hex strings are decoded as Latin-1, which is what the standard
+    fonts a datasheet uses encode. A font with its own encoding comes out as
+    unreadable characters, and a run that is mostly unreadable is dropped
+    rather than put in front of a model.
+    """
+    if not data.startswith(b"%PDF"):
+        return ""
+    lines: list[str] = []
+    for stream in _pdf_streams(data):
+        if b"BT" not in stream:
+            continue
+        for block in re.findall(rb"BT(.*?)ET", stream, re.S):
+            parts: list[str] = []
+            for tok in _PDF_TEXT_OPS.finditer(block):
+                t = tok.group(0)
+                if t.startswith(b"("):
+                    body = re.sub(rb"\\([nrtbf()\\])",
+                                  lambda m: _PDF_ESCAPES.get(m.group(1), m.group(1)),
+                                  t[1:-1])
+                    body = re.sub(rb"\\[0-7]{1,3}", b"", body)
+                    parts.append(body.decode("latin-1"))
+                elif t.startswith(b"<") and len(t) > 2:
+                    hexed = re.sub(rb"\s", b"", t[1:-1])
+                    try:
+                        parts.append(bytes.fromhex(hexed.decode()).decode("latin-1"))
+                    except ValueError:
+                        pass
+                elif t in (b"Td", b"TD", b"T*", b"Tm", b"'", b'"'):
+                    parts.append(" ")
+            line = " ".join("".join(ch if ch.isprintable() else " "
+                                    for ch in "".join(parts)).split())
+            if _pdf_line_readable(line):
+                lines.append(line)
+    return "\n".join(lines)
+
+
+#: What a server calls a PDF. An octet-stream is read only when its bytes
+#: really are one (`%PDF`); anything else under that type is still refused.
+PDF_TYPES = ("application/pdf", "application/x-pdf", "application/octet-stream")
+
+def _pdf_source(url: str, got, focus, limit: int) -> Source:
+    """A fetched PDF as a Source: its text, quotable like any page's."""
+    text = pdf_text(got.raw)
+    # Two stray numbers out of a page of symbol soup are not a document.
+    if (not re.search(r"[A-Za-z]{3,}", text)
+            and len(re.findall(r"\d+(?:\.\d+)?", text)) < 8):
+        text = ""
+    name = urllib.parse.unquote(
+        urllib.parse.urlsplit(got.final_url or url).path.rsplit("/", 1)[-1])
+    title = f"PDF: {name or 'document'}"
+    if not text.strip():
+        return Source(url=url, final_url=got.final_url, title=title,
+                      error="a PDF with no readable text (a scanned or "
+                            "image-only document)")
+    tail = "\n[document truncated by the fetcher]" if got.truncated else ""
+    room = limit - len(tail)
+    text = (text[:room] if focus is None else excerpt(text, room, focus)) + tail
+    return Source(url=url, final_url=got.final_url, title=title, text=text,
+                  pdf=True)
+
+
 def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Source:
     """Read one page and extract its text. Never raises.
 
@@ -972,12 +1283,18 @@ def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Sour
     long page is kept (see `excerpt`). None keeps the page's opening and
     nothing else, which is what a page of search results wants.
     """
-    got = _read(url, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
-                TEXT_TYPES, MAX_BYTES)
+    got = _read(url, "text/html,application/xhtml+xml,text/plain;q=0.9,"
+                     "application/pdf;q=0.8,*/*;q=0.1",
+                TEXT_TYPES + PDF_TYPES, MAX_BYTES)
     if isinstance(got, str):
         return Source(url=url,
                       error=got.replace("not the expected content type",
                                         "not a text page"))
+    if got.raw.startswith(b"%PDF"):
+        return _pdf_source(url, got, focus, limit)
+    if got.ctype in PDF_TYPES:
+        return Source(url=url, final_url=got.final_url,
+                      error=f"not a text page ({got.ctype})")
     try:
         body = got.raw.decode(got.charset, errors="replace")
     except LookupError:                       # a charset Python does not know
@@ -993,8 +1310,11 @@ def fetch(url: str, focus: str | None = "", limit: int = MAX_TEXT_CHARS) -> Sour
     tail = "\n[page truncated by the fetcher]" if got.truncated else ""
     room = limit - len(tail)
     text = (text[:room] if focus is None else excerpt(text, room, focus)) + tail
-    return Source(url=url, final_url=got.final_url, title=title,
-                  text=text, images=images)
+    source = Source(url=url, final_url=got.final_url, title=title,
+                    text=text, images=images)
+    if focus is not None:                 # never for a page of search results
+        source.documents = cited_pdfs(source, focus or "")
+    return source
 
 
 @dataclass
@@ -1086,18 +1406,97 @@ def best_photo_url(source: Source) -> str:
     return ""
 
 
+#: Words that change nothing about which page states a size, and that a search
+#: engine reads as the subject. A 2026-10-10 run asked for "typical TV remote
+#: control dimensions length width height mm" three times and was given the
+#: dictionary definition of "typical" every time — Cambridge, Merriam-Webster,
+#: The Free Dictionary, and a YouTube channel called TypicalGamer — and the
+#: planner then invented the remote's size. "standard" is deliberately NOT
+#: here: "standard SD card" names a standard.
+QUERY_NOISE = ("typical", "typically", "average", "common", "commonly",
+               "usual", "usually", "normal", "generic", "ordinary",
+               "approximate", "approximately", "approx")
+
+_QUERY_NOISE = re.compile(r"\b(?:" + "|".join(QUERY_NOISE) + r")\b", re.I)
+
+
+#: The scaffolding of a QUESTION, which a search engine reads as words to
+#: match. The 2026-10-10 after-run asked "What are the diameter and length of
+#: a standard AA battery in millimeters?" and was given Wikipedia's article on
+#: Diameter and a maths explainer.
+_QUESTION_WORDS = re.compile(
+    r"\b(?:what|which|how|is|are|was|were|does|do|the|of|a|an|and|in|its|"
+    r"their|please|tell|me|find|give|millimet(?:er|re)s?|mm|units?)\b|[?]",
+    re.I)
+
+#: "... of a standard AA battery": what the question is ABOUT, which is what a
+#: search has to lead with.
+_ABOUT = tuple(re.compile(
+    rf"\b(?:{words})\s+(?:a|an|the)\s+(.+?)\s*(?:\bin\b[^?]*)?\??$", re.I)
+    for words in ("of|for|on", "is|are"))
+
+
+#: "How long is ..." asks for a length: say the measurement, not the adverb.
+_HOW = {"big": "size", "large": "size", "long": "length", "wide": "width",
+        "tall": "height", "high": "height", "thick": "thickness",
+        "deep": "depth", "heavy": "weight"}
+
+
+def clean_query(query: str) -> str:
+    """*query* as a search: the words in `QUERY_NOISE` dropped, and a question
+    turned into keywords with its subject first. Unchanged if that would leave
+    nothing."""
+    text = " ".join((query or "").split())
+    if text.endswith("?") or re.match(r"(?i)(?:what|which|how)\b", text):
+        for asked, measure in _HOW.items():
+            text = re.sub(rf"(?i)\bhow\s+{asked}\b", measure, text)
+        about = next((m for m in (rx.search(text) for rx in _ABOUT) if m), None)
+        head = about.group(1) if about else ""
+        rest = text[:about.start()] if about else text
+        text = head + " " + _QUESTION_WORDS.sub(" ", rest)
+    cleaned = " ".join(_QUERY_NOISE.sub(" ", text).split())
+    return cleaned or " ".join((query or "").split())
+
+
+#: Hosts that never state the size of an object: a dictionary defines the
+#: WORD, and a video page has no text to quote. A search result on one of them
+#: is dropped, not ranked low — reading it spends a fetch and a turn on a page
+#: the quote check could never accept a dimension from.
+REFERENCE_HOSTS = ("dictionary.", "merriam-webster.", "thefreedictionary.",
+                   "wiktionary.", "collinsdictionary.", "vocabulary.com",
+                   "thesaurus.", "youtube.", "youtu.be", "tiktok.",
+                   "urbandictionary.", "britannica.com/dictionary")
+
+
+def reference_source(url: str) -> bool:
+    """Is *url* a dictionary or a video page — never a source for a size?"""
+    parts = urllib.parse.urlsplit(url)
+    where = ("." + (parts.hostname or "").lower()
+             + (parts.path or "").lower())
+    return any(("." + ref) in where or ref in where for ref in REFERENCE_HOSTS)
+
+
 def search(query: str) -> list[tuple[str, str]]:
     """(title, url) for a web search. Empty on any failure, including no network.
 
     Tries each of `SEARCH_URLS` until one returns results. A search page that
     loads and lists nothing is the engine declining the request, which is what
     the first endpoint did to every query this module ever sent it.
+
+    The query is sent through `clean_query`, and a hit on a dictionary or a
+    video page is dropped (`reference_source`).
     """
+    query = clean_query(query)
     for template in SEARCH_URLS:
         try:
             endpoint = template.format(q=urllib.parse.quote_plus(query))
         except (KeyError, IndexError):
             endpoint = template + urllib.parse.quote_plus(query)
+        if template == WIKIPEDIA_SEARCH:
+            hits = _wikipedia_hits(endpoint)[:MAX_SEARCH_HITS]
+            if hits:
+                return hits
+            continue
         page = fetch(endpoint, focus=None, limit=SEARCH_PAGE_CHARS)
         if not page.ok:
             continue
@@ -1125,6 +1524,39 @@ _ENGINE_HOSTS = ("duckduckgo.com", "google.", "bing.com", "microsoft.com",
 WEAK_HOSTS = ("aliexpress.", "alibaba.", "amazon.", "ebay.", "temu.",
               "walmart.", "etsy.", "pinterest.", "dhgate.", "made-in-china.",
               "wish.", "banggood.", "quora.", "reddit.")
+
+
+#: A Wikipedia title that names a work, not a thing: "Remote Control (1992
+#: film)" is the top hit for a TV remote's size.
+_WORK_TITLE = re.compile(
+    r"\((?:[^()]*\s)?(?:film|album|song|single|band|novel|book|TV series|"
+    r"television series|series|game|video game|play|musical|episode|"
+    r"magazine|newspaper|EP|soundtrack)\)\s*$", re.I)
+
+
+def _wikipedia_hits(endpoint: str) -> list[tuple[str, str]]:
+    """(title, article url) from Wikipedia's search API, or [] on any failure.
+
+    Read with `_read`, so it passes the same address, redirect and size guards
+    as every other request this module makes. Titles that name a work (a film,
+    an album) are dropped: they never state the size of an object.
+    """
+    got = _read(endpoint, "application/json", ("application/json",), 200_000)
+    if isinstance(got, str):
+        return []
+    try:
+        data = json.loads(got.raw.decode(got.charset or "utf-8", "replace"))
+        results = data["query"]["search"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    hits = []
+    for item in results:
+        title = str((item or {}).get("title") or "").strip()
+        if not title or _WORK_TITLE.search(title):
+            continue
+        hits.append((title, "https://en.wikipedia.org/wiki/"
+                     + urllib.parse.quote(title.replace(" ", "_"))))
+    return hits
 
 
 def weak_source(url: str) -> bool:
@@ -1183,6 +1615,8 @@ def _search_hits(text: str) -> list[tuple[str, str]]:
         host = urllib.parse.urlsplit(url).hostname or ""
         if any(engine in host for engine in _ENGINE_HOSTS):
             continue                          # the engine's own chrome, not a result
+        if reference_source(url):
+            continue                          # a dictionary or a video: no size
         if url in seen:
             continue
         seen.add(url)
@@ -1634,6 +2068,28 @@ def _profile_scale_problem(stations, quote: str) -> str:
     return ""
 
 
+_CLAIM_STOPWORDS = frozenset(
+    "the a an of on at in to and or is are its it this that with from for by "
+    "one two one's which side edge edges".split())
+
+
+def _quote_says(value, quote) -> bool:
+    """Whether a quote carries any of the words a non-numeric fact claims.
+
+    A word fact ("on the long edge", "USB-C") is supported by a sentence that
+    says at least one of its content words. "Edge" and "side" alone do not
+    count — every layout claim has one — so "one short edge" needs "short".
+    A value with no content word at all has nothing to check and passes.
+    """
+    words = {w for w in re.findall(r"[a-z0-9][a-z0-9\-]+", str(value or "").lower())
+             if w not in _CLAIM_STOPWORDS and not w.replace(".", "").isdigit()}
+    if not words:
+        return True
+    said = set(re.findall(r"[a-z0-9][a-z0-9\-]+", str(quote or "").lower()))
+    said |= {part for w in said for part in w.split("-") if part}
+    return bool(words & said)
+
+
 def verify(raw_facts, sources: list[Source], photos=(),
            trusted: tuple[str, ...] = ()) -> list[Fact]:
     """Grade each claimed fact against the pages the harness actually read.
@@ -1737,6 +2193,28 @@ def verify(raw_facts, sources: list[Source], photos=(),
         elif not _quote_supports(fact.value_mm, fact.quote):
             fact.status = UNSUPPORTED
             fact.note = f"the quote does not contain {fact.value_mm:g} mm"
+        elif fact.value_mm is not None and not re.search(r"[A-Za-z]{2,}",
+                                                         fact.quote or ""):
+            # A QUOTE OF BARE NUMBERS SHOWS THE FIGURE, NOT WHAT IT MEASURES.
+            # A drawing's text is dimension labels in drawing order, and live
+            # on 2026-10-10 "height = 10.2 mm" came back VERIFIED off the Pi 5
+            # drawing — 10.2 is where the Ethernet jack sits; the board with
+            # its connectors stands about 17 tall — and a case was specified
+            # 11 mm deep. The number travels on as the reading it is.
+            fact.status = UNSUPPORTED
+            fact.note = ("the quote is only numbers, so it shows the figure is "
+                         "on the page but not what it measures")
+        elif (fact.value_mm is None and fact.profile_mm is None
+              and not _quote_says(fact.value, fact.quote)):
+            # A WORD CLAIM NEEDS WORDS IN ITS QUOTE. 20261011_051812 came back
+            # "usb_ethernet_edge = one short edge" and "gpio_header_edge = the
+            # short edge opposite the HDMI" both VERIFIED, quoting "6 49" off
+            # the drawing — two numbers that say nothing about any edge, and
+            # the second claim is false. The quote was on the page, so the
+            # only test it had to pass was passed.
+            fact.status = UNSUPPORTED
+            fact.note = ("the quote does not say it: none of the words the "
+                         "fact claims are in the sentence quoted")
         else:
             # EVERY NUMBER IN THE TABLE, by the same matcher one number goes
             # through. A silhouette is a dozen numbers and a quote is a
@@ -1965,7 +2443,54 @@ def page_block(source: Source) -> str:
     head = f"SOURCE: {source.final_url or source.url}"
     if source.title:
         head += f"\nTITLE: {source.title}"
+    docs = ""
+    if source.documents:
+        docs = ("\nPDFs THIS ARTICLE CITES (fetch one if it is the maker's "
+                "datasheet or drawing):\n"
+                + "\n".join(f"  - {url}" for url in source.documents))
     return (f"{head}\n"
             f"───── BEGIN UNTRUSTED PAGE TEXT ─────\n"
             f"{source.text}\n"
-            f"───── END UNTRUSTED PAGE TEXT ─────")
+            f"───── END UNTRUSTED PAGE TEXT ─────" + docs)
+
+
+#: Most cited PDFs listed under one Wikipedia article.
+MAX_CITED_PDFS = 6
+
+
+def cited_pdfs(source: Source, focus: str = "") -> list[str]:
+    """The PDFs a fetched Wikipedia article cites, most relevant first.
+
+    A device's datasheet and drawing are what an article about it cites, and
+    the maker's site is often exactly the one that refuses this client (the
+    Raspberry Pi site answers 403) while its document server does not. Read
+    through Wikipedia's API with the same `_read` guards; archive.org copies
+    are dropped when the original is listed. Ranked by how many of *focus*'s
+    words the URL contains. [] for any other page, and on any failure.
+    """
+    page = source.final_url or source.url
+    parts = urllib.parse.urlsplit(page)
+    if not (parts.hostname or "").endswith("wikipedia.org") \
+            or not parts.path.startswith("/wiki/"):
+        return []
+    title = urllib.parse.unquote(parts.path[len("/wiki/"):])
+    got = _read(f"https://{parts.hostname}/w/api.php?action=parse&format=json"
+                f"&prop=externallinks&page={urllib.parse.quote(title)}",
+                "application/json", ("application/json",), 2_000_000)
+    if isinstance(got, str):
+        return []
+    try:
+        links = json.loads(got.raw.decode(got.charset or "utf-8", "replace")
+                           )["parse"]["externallinks"]
+    except (ValueError, KeyError, TypeError):
+        return []
+    pdfs = [u for u in links if isinstance(u, str)
+            and urllib.parse.urlsplit(u).path.lower().endswith(".pdf")]
+    originals = set(pdfs)
+    pdfs = [u for u in pdfs if not ("web.archive.org" in u
+                                    and any(u.endswith(o) for o in originals
+                                            if o != u))]
+    words = {w for w in re.findall(r"[a-z0-9]{2,}", focus.lower())}
+    score = lambda u: sum(w in u.lower() for w in words)   # noqa: E731
+    pdfs.sort(key=score, reverse=True)
+    return list(dict.fromkeys(pdfs))[:MAX_CITED_PDFS]

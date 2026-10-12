@@ -34,6 +34,9 @@ from _harness import ROOT, check, report, section
 import llm
 import pipeline
 import research
+
+#: The real search, before any section below stubs it.
+_REAL_SEARCH = research.search
 from agents import design_knowledge
 
 #: The module's own search, before any case below replaces it.
@@ -86,8 +89,8 @@ section("...and fires on a brief that names something real")
 SPECIFIC = {
     "copy this vase https://example.com/vases/berakna-22":
         ("https://example.com/vases/berakna-22", None),
-    "Design a bracket for a Raspberry Pi 5":
-        (None, "Raspberry Pi 5"),
+    "Design a bracket for a Jetson Nano":
+        (None, "Jetson Nano"),
     "a mount for a GoPro Hero 12":
         (None, "GoPro Hero 12"),
     "make a lid that fits a Mason Ball jar":
@@ -438,8 +441,66 @@ check("a good page comes back readable", source.ok and "22 cm" in source.text)
 check("  ...with its title", "BERÄKNA" in source.title)
 
 _with_response(_FakeResponse(b"%PDF-1.4 binary", ctype="application/pdf"))
-check("a PDF is refused rather than decoded into the prompt",
-      "not a text page" in research.fetch("https://example.com/x").error)
+check("a PDF with no text in it is refused, never decoded into the prompt",
+      "no readable text" in research.fetch("https://example.com/x.pdf").error
+      and not research.fetch("https://example.com/x.pdf").text)
+# A device's mechanical drawing is a PDF, and its dimension labels are its text:
+# the Raspberry Pi 5's drawing reads "29 3.5 11.2 25.8 39.2 6" on one line.
+import zlib as _zlib  # noqa: E402
+_content = _zlib.compress(b"BT /F1 9 Tf 10 10 Td (85) Tj ET\n"
+                          b"BT /F1 9 Tf 10 20 Td (29 3.5 11.2 25.8 39.2 6) Tj ET\n"
+                          b"BT (Drawing: Raspberry Pi 5) Tj ET")
+_PDF = (b"%PDF-1.6\n1 0 obj\n<< /Length " + str(len(_content)).encode()
+        + b" /Filter /FlateDecode >>\nstream\n" + _content
+        + b"\nendstream\nendobj\n%%EOF")
+_with_response(_FakeResponse(_PDF, ctype="application/pdf"))
+_pdf = research.fetch("https://example.com/pi5-mechanical-drawing.pdf")
+check("a PDF's text is read: a drawing's dimension labels come out as numbers",
+      _pdf.ok and _pdf.pdf and "29 3.5 11.2 25.8 39.2 6" in _pdf.text
+      and _pdf.title.startswith("PDF: "), (_pdf.error, _pdf.title))
+# ...but a quote of bare numbers shows the figure, not what it measures. Live
+# on 2026-10-10 "height = 10.2 mm" came back VERIFIED off the Pi 5 drawing —
+# 10.2 is the Ethernet jack's offset — and a case was specified 11 mm deep.
+_bare = research.verify([{"field": "board_height", "value": "11.2 mm",
+                          "value_mm": 11.2,
+                          "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                          "quote": "11.2"}], [_pdf])[0]
+check("  ...but a fact quoting BARE NUMBERS off it is not VERIFIED",
+      _bare.status == research.UNSUPPORTED and "only numbers" in _bare.note,
+      (_bare.status, _bare.note))
+check("  ...while a quote that says what the number is still verifies",
+      research.verify([{"field": "drawing", "value": "Raspberry Pi 5",
+                        "value_mm": 5, "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                        "quote": "Drawing: Raspberry Pi 5"}],
+                      [_pdf])[0].status == research.VERIFIED)
+# A WORD claim needs its words in the quote. 20261011_051812 came back
+# "usb_ethernet_edge = one short edge" VERIFIED off the drawing's "6" — and
+# "gpio_header_edge = the short edge opposite the HDMI", which is false.
+_edge = research.verify([{"field": "usb_ethernet_edge", "value": "one short edge",
+                          "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                          "quote": "29 3.5"}], [_pdf])[0]
+check("  ...and a WORD fact quoting bare numbers is not VERIFIED either",
+      _edge.status == research.UNSUPPORTED and "does not say it" in _edge.note,
+      (_edge.status, _edge.note))
+check("  ...while a word fact whose quote says it still verifies",
+      research.verify([{"field": "subject", "value": "the Raspberry Pi drawing",
+                        "source": "https://example.com/pi5-mechanical-drawing.pdf",
+                        "quote": "Drawing: Raspberry Pi 5"}],
+                      [_pdf])[0].status == research.VERIFIED)
+check("  ...'edge' or 'side' alone is not saying which one",
+      not research._quote_says("one short edge", "on the edge of the board")
+      and research._quote_says("left", "on the left-hand side"))
+_with_response(_FakeResponse(_PDF, ctype="application/octet-stream"))
+check("  ...also when the server calls it an octet-stream",
+      research.fetch("https://example.com/d").ok)
+_with_response(_FakeResponse(b"\x00\x01binary", ctype="application/octet-stream"))
+check("  ...while an octet-stream that is NOT a PDF is still refused",
+      "not a text page" in research.fetch("https://example.com/d").error)
+_bomb = (b"%PDF-1.6\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n"
+         + _zlib.compress(b"BT (" + b"9" * 50_000_000 + b") Tj ET")
+         + b"\nendstream\nendobj")
+check("a stream that inflates past the cap is cut, not followed",
+      len(research.pdf_text(_bomb)) <= research.PDF_STREAM_MAX)
 
 _with_response(_FakeResponse(b"<html><body></body></html>"))
 check("a page with no readable text says so",
@@ -889,10 +950,20 @@ pipeline.get_agent_decision = _never_answers
 research.search = lambda q: []
 ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
 out = pipeline.stage_research(ctx)
-check("a researcher that never answers is stopped at the turn budget",
-      turns["n"] == pipeline.MAX_RESEARCH_STEPS, f"{turns['n']} turns")
+# With a readable page in hand (the linked one), a last turn spent searching
+# buys ONE answer-only turn, and no more — see `_run_research`'s `grace`.
+check("a researcher that never answers is stopped at the turn budget, plus "
+      "the one answer-only turn a readable page earns",
+      turns["n"] == pipeline.MAX_RESEARCH_STEPS + 1, f"{turns['n']} turns")
 check("  ...and says so rather than reporting findings it does not have",
       out is not None and out.skipped and not out.facts)
+turns["n"] = 0
+research.fetch = lambda url, **_kw: research.Source(url=url, error="HTTP 403")
+out = pipeline.stage_research(pipeline.PipelineContext(
+    brief="copy https://example.com/vase"))
+check("  ...and with NOTHING readable, no extra turn: there is nothing to quote",
+      turns["n"] == pipeline.MAX_RESEARCH_STEPS, f"{turns['n']} turns")
+research.fetch = lambda url, **_kw: SOURCE
 
 # ── the fetched photo becomes the reference photo, but never the user's ───
 # This is where the picture earns its keep: ctx.ref_photo() is already wired to
@@ -946,7 +1017,7 @@ check("  ...and it is still described as theirs",
 # planner and the gate were moved onto the vision model to look at it.
 _saved_search_p = research.search
 research.search = lambda q: [("Board page", "https://example.com/board")]
-found = pipeline.PipelineContext(brief="make a case for a Raspberry Pi 5")
+found = pipeline.PipelineContext(brief="make a case for a Jetson Nano")
 seen_image.clear()
 pipeline.stage_research(found)
 research.search = _saved_search_p
@@ -1543,11 +1614,12 @@ check("  ...and nothing was ever put to the user as a pause",
 pipeline.get_agent_decision = _saved_decision
 research.fetch = _saved_fetch
 
-section("...unless research cannot help, in which case the user is still asked")
+section("...and once research is spent, a world fact is ESTIMATED, not asked")
 
-# Once the budget is spent, redirecting would only ever produce a REFUSED
-# outcome and never reach the user — so past the cap the question goes to
-# them exactly as it always did.
+# It used to go to the user here. But the user is no more likely to know a
+# published figure than the model — this mechanism's own premise — and on
+# 2026-10-10 an unattended Pi 5 run sat twice on "the positions of each
+# connector". The stage is told to proceed on a tolerant estimate instead.
 pipeline.get_agent_decision, _seen = _script({
     "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PLAN_JSON],
 })
@@ -1560,9 +1632,30 @@ try:
     pipeline.stage_plan(_ctx)
 finally:
     pipeline.ask_user = _saved_ask
-check("once the research budget is spent the same question goes to the user",
-      _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]]
-      and "researchAgent" not in _seen["calls"], str(_asked_user))
+check("once the research budget is spent, a world fact is NOT put to the user",
+      _asked_user == [] and "researchAgent" not in _seen["calls"], str(_asked_user))
+check("  ...the stage is told to estimate, generously, and to record it",
+      "Answered by the harness, not the user"
+      in _seen["prompts"]["designPlannerAgent"][1]
+      and "generous" in _seen["prompts"]["designPlannerAgent"][1])
+
+# Asked a SECOND time, it goes to the user: the stage has now said twice that
+# it cannot proceed without the figure.
+pipeline.get_agent_decision, _seen = _script({
+    "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PAUSE_WORLD_FACT_JSON,
+                           _PLAN_JSON],
+})
+_asked_user = []
+pipeline.ask_user = lambda q: (
+    _asked_user.append(q), "25.4 mm core, 19 mm wide")[1]
+_ctx = _planning_ctx()
+_ctx.research_spent = pipeline.MAX_RESEARCH_REQUESTS
+try:
+    pipeline.stage_plan(_ctx)
+finally:
+    pipeline.ask_user = _saved_ask
+check("  ...and asked AGAIN, it goes to the user after all",
+      _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]], str(_asked_user))
 
 # A genuine preference must never be redirected, budget or not — research
 # cannot answer "would you like a handle" and misreading it as a lookup would
@@ -1837,8 +1930,8 @@ pipeline.get_agent_decision = _counted
 research.reset_reachability()
 for _ in range(research.OUTAGE_AFTER):
     research._note_transport("URLError: CERTIFICATE_VERIFY_FAILED")
-_ctx3 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
-_out3 = pipeline.stage_requested_research(_ctx3, "Raspberry Pi 5 board dimensions")
+_ctx3 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
+_out3 = pipeline.stage_requested_research(_ctx3, "Jetson Nano board dimensions")
 check("with the web unreachable a pass makes NO agent call", _calls["n"] == 0, _calls)
 check("  and says why, in the outcome the asking stage reads",
       "could not be reached" in _out3 and "CERTIFICATE_VERIFY_FAILED" in _out3, _out3)
@@ -1903,8 +1996,8 @@ pipeline.get_agent_decision = _gives_up_then_fetches
 _saved_search2, research.search = research.search, lambda q: list(_HITS)
 _saved_fetch3, research.fetch = research.fetch, _only_the_fourth_reads
 try:
-    _ctx4 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
-    _out4 = pipeline.stage_requested_research(_ctx4, "Raspberry Pi 5 board thickness")
+    _ctx4 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
+    _out4 = pipeline.stage_requested_research(_ctx4, "Jetson Nano board thickness")
 finally:
     research.search, research.fetch = _saved_search2, _saved_fetch3
 check("the harness searched and read the top results before the first call",
@@ -1952,20 +2045,21 @@ _saved_search2, research.search = research.search, lambda q: list(_MIXED)
 _saved_fetch3, research.fetch = research.fetch, _record_fetch
 try:
     pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Raspberry Pi 5"))
+        brief="make a case for a Jetson Nano"))
     check("the harness reads the pages that SPECIFY, never the shop beside them",
-          sorted(_read) == ["https://example.com/spec", "https://example.org/blog"],
+          sorted(_read) == ["https://example.com/d.pdf", "https://example.com/spec",
+                            "https://example.org/blog"],
           _read)
     _read.clear()
-    research.search = lambda q: _MIXED[:1] + _MIXED[2:4]
+    research.search = lambda q: _MIXED[:1] + _MIXED[2:3]
     pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Raspberry Pi 5"))
+        brief="make a case for a Jetson Nano"))
     check("  ...unless a search found nothing else to read",
           sorted(_read) == ["https://www.aliexpress.com/a", "https://www.amazon.com/b"],
           _read)
     research.search = lambda q: list(_MIXED)
     pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Raspberry Pi 5"))
+        brief="make a case for a Jetson Nano"))
 finally:
     research.search, research.fetch = _saved_search2, _saved_fetch3
 check("pages that state different sizes are set side by side for the researcher",
@@ -2038,8 +2132,8 @@ def _skips_after_an_empty_search(agent, prompt, image_path=None, status=""):
 pipeline.get_agent_decision = _skips_after_an_empty_search
 _saved_search2, research.search = research.search, lambda q: []
 try:
-    _ctx6 = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
-    _out6 = pipeline.stage_requested_research(_ctx6, "Raspberry Pi 5 board thickness")
+    _ctx6 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
+    _out6 = pipeline.stage_requested_research(_ctx6, "Jetson Nano board thickness")
 finally:
     research.search = _saved_search2
 check("a search that came back EMPTY is an answer: the skip costs one call",
@@ -2060,5 +2154,453 @@ check("a brief-triggered pass may still skip on its first turn",
       _generic["n"] == 1, _generic)
 pipeline.get_agent_decision = _saved_decision
 
-raise SystemExit(report(min_checks=235))
+section("a vague word is not searched for, and a dictionary is not a source")
+# 2026-10-10: the planner asked for "typical TV remote control dimensions
+# length width height mm". The researcher sent it three times and read the
+# dictionary definition of "typical" every time, and the planner invented the
+# remote's size.
+check("noise words are dropped from a query",
+      research.clean_query("typical TV remote control dimensions length width "
+                           "height mm")
+      == "TV remote control dimensions length width height mm")
+check("  ...a query that is ONLY noise is left as it was",
+      research.clean_query("typical") == "typical")
+check("  ...and 'standard' is kept: 'standard SD card' names a standard",
+      research.clean_query("standard SD card size") == "standard SD card size")
+# The after-run of the same day asked "What are the diameter and length of a
+# standard AA battery in millimeters?" and was given Wikipedia's "Diameter".
+check("a QUESTION is searched as keywords, its subject first",
+      research.clean_query("What are the diameter and length of a standard AA "
+                           "battery in millimeters?")
+      == "standard AA battery diameter length")
+check("  ...'how big is a X' asks for X's size",
+      research.clean_query("How big is a Raspberry Pi 5?") == "Raspberry Pi 5 size"
+      and research.clean_query("How long is a TV remote?") == "TV remote length")
+check("  ...and a query already written as keywords is left alone",
+      research.clean_query("Raspberry Pi 5 board thickness")
+      == "Raspberry Pi 5 board thickness")
+check("dictionaries and video pages are never sources",
+      all(research.reference_source(u) for u in (
+          "https://dictionary.cambridge.org/dictionary/english/typical",
+          "https://www.merriam-webster.com/dictionary/typical",
+          "https://www.thefreedictionary.com/typical",
+          "https://www.youtube.com/@typicalgamer",
+          "https://www.britannica.com/dictionary/typical")))
+check("  ...while an encyclopaedia article or a maker's page is",
+      not any(research.reference_source(u) for u in (
+          "https://en.wikipedia.org/wiki/Remote_control",
+          "https://www.britannica.com/technology/remote-control",
+          "https://www.raspberrypi.com/products/raspberry-pi-5/")))
+_page = ("[typical | Cambridge](https://dictionary.cambridge.org/dictionary/"
+         "english/typical)\n[TypicalGamer](https://www.youtube.com/@typicalgamer)\n"
+         "[Remote control - Wikipedia](https://en.wikipedia.org/wiki/Remote_control)")
+check("a search result page loses its dictionary and video hits",
+      research._search_hits(_page)
+      == [("Remote control - Wikipedia",
+           "https://en.wikipedia.org/wiki/Remote_control")],
+      research._search_hits(_page))
+_sent: list[str] = []
+_saved_fetch5 = research.fetch
+research.fetch = lambda url, **_kw: (_sent.append(url) or research.Source(
+    url=url, final_url=url, title="results", text=_page))
+try:
+    _found = _REAL_SEARCH("typical TV remote control dimensions")
+finally:
+    research.fetch = _saved_fetch5
+check("search() sends the CLEANED query",
+      _sent and "typical" not in _sent[0].lower()
+      and "remote" in _sent[0].lower(), _sent[:1])
+section("a device's drawing is read as text, and NOT shown as a picture")
+_images: list = []
+section("a single measurement of a named thing is a world fact too")
+for _q in ("What is the thickness (height) of the Raspberry Pi 5 board?",
+           "How tall is a Raspberry Pi 5 with its connectors?",
+           "What are the external dimensions (length, width, height) of the "
+           "Raspberry Pi 5 that the case should accommodate, in millimetres?"):
+    check(f"  researchable: {_q!r}", research.pause_is_researchable(_q))
+for _q in ("How long should the case be?", "What height do you want the stand?",
+           "Would you like the lid hinged or screwed?"):
+    check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
+section("a request about a board the tables hold is answered from them")
+# 20261011_211124: the gate told the planner the Pi's Ethernet stands "13.5
+# above its 1.6 board", and it asked research for the thickness anyway — a
+# search, two unreadable PDFs, nothing verified.
+_table_calls = {"n": 0}
+_saved_tbl = pipeline.get_agent_decision
+pipeline.get_agent_decision = lambda *a, **k: _table_calls.__setitem__(
+    "n", _table_calls["n"] + 1) or {"tool": "skip", "reason": "x"}
+try:
+    _ctx_t = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
+    _out_t = pipeline.stage_requested_research(_ctx_t, "Raspberry Pi 5 board thickness")
+    check("a Pi 5 question is answered from the board table, with no agent call",
+          _out_t.startswith("ANSWERED FROM THE BOARD TABLE") and "1.6 mm thick" in _out_t
+          and _table_calls["n"] == 0, _out_t)
+    check("  ...the answer carries the holes, the edges and the heights",
+          "(61.5, 52.5)" in _out_t and "RJ45 Ethernet on the X = 85" in _out_t
+          and "RJ45 Ethernet 13.5" in _out_t and "USB-A stacked pair 16" in _out_t, _out_t)
+    check("  ...and spends none of the run's research budget",
+          _ctx_t.research_spent == 0)
+    check("a question about the board the table cannot answer is still researched",
+          not design_knowledge.board_answer("Raspberry Pi 5 active cooler fan noise")
+          and not design_knowledge.board_answer("Jetson Nano board thickness"))
+finally:
+    pipeline.get_agent_decision = _saved_tbl
 
+section("a board the knowledge already holds is not researched")
+# 20261011_161108 spent over half an hour researching a Pi 5's size and
+# layout — the board table has both. A link the user gives is still read.
+# Capitalised, as the lead rewrites every brief ("Design a case for a
+# Raspberry Pi 5 ..."): lower case is never a subject at all, so a check on
+# the user's own lower-case words passed with the filter removed.
+check("a Raspberry Pi 5 named in a brief is not a research subject",
+      not research.targets("Design a case for a Raspberry Pi 5.").subjects,
+      research.targets("Design a case for a Raspberry Pi 5.").subjects)
+check("  ...nor a Pi Zero",
+      not research.targets("A case for a Raspberry Pi Zero 2 W.").subjects)
+check("  ...and the whole stage is skipped for it",
+      research.should_research("Design a case for a Raspberry Pi 5 with a "
+                               "screw-on lid.") is None)
+check("  ...but a link beside it is still read",
+      research.targets("a case for a Raspberry Pi 5 https://example.com/x").urls
+      == ["https://example.com/x"])
+check("  ...and a product the table does not know is still researched",
+      bool(research.targets("a holder for an Anker PowerCore 10000").subjects))
+
+section("where things are on a named object is a world fact too")
+for _q in ("Please describe the layout of the Raspberry Pi 5 board: which edges "
+           "host the USB-C power connector, the two micro-HDMI ports and the "
+           "Ethernet port?",
+           "What are the positions of the mounting holes on an Arduino Uno?",
+           "What is the pinout of the 40-pin header?",
+           "Which side of the board is the SD card slot located on?",
+           "What are the X and Y coordinates (in mm) of the four mounting "
+           "holes on the Raspberry Pi 5 board?",
+           "Please describe the location of each connector (GPIO header, USB "
+           "ports, Ethernet port) on the Raspberry Pi 5 board relative to its "
+           "edges (e.g., which short or long edge each is on)."):
+    check(f"  researchable: {_q!r}", research.pause_is_researchable(_q))
+for _q in ("Should the GPIO header be reachable with the lid on?",
+           "Where is the box going to sit?",
+           "Which side should the hinge be on?"):
+    check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
+
+section("a question naming the object this run researched is about that object")
+for _q in ("Please describe where each connector sits on the Raspberry Pi 5 "
+           "board.",
+           "How far apart are the Raspberry Pi 5's mounting holes?"):
+    check(f"  researchable with the subject: {_q!r}",
+          research.pause_is_researchable(_q, "Raspberry Pi 5")
+          and not research.pause_is_researchable(_q))
+for _q in ("Would you like the Raspberry Pi 5 case in black?",
+           "Should the Raspberry Pi 5's GPIO header be reachable?",
+           "Is the case for a Raspberry Pi 5 or a Raspberry Pi 4?",
+           "What is the intended external height (or internal cavity height) "
+           "of the Raspberry Pi 5 enclosure?",
+           "How thick should the walls of the Raspberry Pi 5 case be?"):
+    check(f"  still the user's, subject or not: {_q!r}",
+          not research.pause_is_researchable(_q, "Raspberry Pi 5"))
+import pipeline as _pl_subject  # noqa: E402
+_ctx_subject = _pl_subject.PipelineContext(brief="a pi case")
+_ctx_subject.research = research.Research(subject="Raspberry Pi 5")
+check("the pause redirect is handed the run's research subject",
+      _pl_subject._research_subject(_ctx_subject) == "Raspberry Pi 5"
+      and _pl_subject._research_subject(None) == "")
+
+def _sees_drawing(agent, prompt, image_path=None, status=""):
+    _images.append(image_path)
+    return {"thought": "t", "tool": "skip", "reason": "x"}
+
+
+_saved_r = (research.search, research.fetch, pipeline.get_agent_decision,
+            research.IMAGES)
+_fetched_pdf: list[str] = []
+research.search = lambda q: [("Drawing", "https://example.com/pi5.pdf")]
+research.fetch = lambda url, **_kw: (_fetched_pdf.append(url) or research.Source(
+    url=url, final_url=url, title="PDF: pi5.pdf", pdf=True,
+    text="29 3.5 11.2 25.8 39.2 6"))
+research.IMAGES = True
+pipeline.get_agent_decision = _sees_drawing
+try:
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a case for a Jetson Nano."))
+finally:
+    (research.search, research.fetch, pipeline.get_agent_decision,
+     research.IMAGES) = _saved_r
+check("a PDF search result is read, not skipped",
+      _fetched_pdf == ["https://example.com/pi5.pdf"], _fetched_pdf)
+check("  ...and NO picture is attached: the call stays on the text model, "
+      "which labels a drawing's numbers correctly where the vision model did not",
+      _images == [None], _images)
+check("the researcher is told how to use a mechanical drawing",
+      "A DEVICE'S MECHANICAL DRAWING" in pipeline.agents.INSTRUCTIONS["researchAgent"]
+      and "bare numbers shows that a figure is on the drawing, NOT what it"
+      in " ".join(pipeline.agents.INSTRUCTIONS["researchAgent"].split()))
+
+section("a PDF in a font with its own encoding is refused, not shown as soup")
+# The Raspberry Pi 5 product brief decodes as '!"#$ %&' and '4%3."4/15%':
+# printable, so no character-class test caught it.
+for _soup in ('!"#$ %&', '4%3."4/15% 8,"4', "N"):
+    check(f"  soup is not read: {_soup!r}", not research._pdf_line_readable(_soup))
+for _line in ("29 3.5 11.2 25.8 39.2 6", "u2.7", "Nominal Voltage:",
+              "Zinc-Manganese Dioxide (Zn/MnO", "Scale: 1:1 @A4 Drawing: Raspberry Pi 5"):
+    check(f"  a drawing's labels and real words are read: {_line!r}",
+          research._pdf_line_readable(_line))
+
+section("a Wikipedia article lists the PDFs it cites — the maker's documents")
+import json  # noqa: E402
+_ext = json.dumps({"parse": {"externallinks": [
+    "https://www.raspberrypi.com/news/introducing-raspberry-pi-5/",
+    "https://datasheets.raspberrypi.com/pico/pico-product-brief.pdf",
+    "https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf",
+    "https://web.archive.org/web/2023/https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf"]}})
+_saved_read2 = research._read
+research._read = lambda url, accept, allowed, max_bytes: research._Fetched(
+    url, "application/json", _ext.encode(), False, "utf-8")
+try:
+    _cited = research.cited_pdfs(research.Source(
+        url="https://en.wikipedia.org/wiki/Raspberry_Pi",
+        final_url="https://en.wikipedia.org/wiki/Raspberry_Pi", text="x"),
+        "raspberry pi 5 rpi5 drawing")
+    _not_wiki = research.cited_pdfs(research.Source(
+        url="https://example.com/x", text="x"), "rpi5")
+finally:
+    research._read = _saved_read2
+check("only PDFs, the device's own first, and no archive.org duplicate",
+      _cited == ["https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-product-brief.pdf",
+                 "https://datasheets.raspberrypi.com/pico/pico-product-brief.pdf"],
+      _cited)
+check("  ...and nothing for a page that is not a Wikipedia article",
+      _not_wiki == [])
+check("  ...and the researcher is shown them under the page",
+      "PDFs THIS ARTICLE CITES" in research.page_block(research.Source(
+          url="u", text="t", documents=_cited)))
+
+section("a request starts with the documents this run already read")
+# 2026-10-10: the first pass read the Pi 5's mechanical drawing; the planner's
+# later request for the connector positions — on that same page — searched
+# again, found forum posts, and paused to ask the user.
+_first_prompts: list[str] = []
+
+
+def _reads_first(agent, prompt, image_path=None, status=""):
+    _first_prompts.append(prompt)
+    return {"thought": "t", "tool": "skip", "reason": "x"}
+
+
+_c8 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
+_c8.research = research.Research(sources=[
+    research.Source(url="https://example.com/pi5.pdf",
+                    final_url="https://example.com/pi5.pdf", pdf=True,
+                    text="29 3.5 11.2 25.8 39.2 6"),
+    research.Source(url="https://shop.example.com/pi5", text="Pi 5 85 x 56 mm")])
+_saved_r9 = (research.search, pipeline.get_agent_decision)
+research.search = lambda q: []
+pipeline.get_agent_decision = _reads_first
+try:
+    pipeline.stage_requested_research(
+        _c8, "Jetson Nano connector positions along each edge")
+finally:
+    research.search, pipeline.get_agent_decision = _saved_r9
+check("the drawing an earlier pass read is in the request's first prompt",
+      _first_prompts and "29 3.5 11.2 25.8 39.2 6" in _first_prompts[0])
+check("  ...but an ordinary web page is not carried, only documents",
+      _first_prompts and "shop.example.com" not in _first_prompts[0])
+check("  ...and merging the request back does not list the drawing twice",
+      [x.url for x in _c8.research.sources].count("https://example.com/pi5.pdf") == 1)
+
+
+# THE ENGINES. Measured 2026-10-10: both DuckDuckGo endpoints answer with a
+# bot challenge and Bing answers for the first word only ("AA battery
+# diameter length" -> American Airlines). Wikipedia's search API sits before
+# Bing.
+check("Wikipedia's search is tried before Bing",
+      research.WIKIPEDIA_SEARCH in research.SEARCH_URLS
+      and research.SEARCH_URLS.index(research.WIKIPEDIA_SEARCH)
+      < next(i for i, u in enumerate(research.SEARCH_URLS) if "bing.com" in u))
+import json  # noqa: E402
+_wiki_json = json.dumps({"query": {"search": [
+    {"title": "AA battery"}, {"title": "Remote Control (The Tubes album)"},
+    {"title": "Remote Control (1992 film)"}, {"title": "List of battery sizes"}]}})
+_wiki_reads: list[str] = []
+
+
+def _fake_read(url, accept, allowed, max_bytes):
+    _wiki_reads.append(url)
+    if "wikipedia.org/w/api.php" in url:
+        return research._Fetched(url, "application/json",
+                                 _wiki_json.encode(), False, "utf-8")
+    return "HTTP 403 Forbidden"
+
+
+_saved_read, _saved_fetch8 = research._read, research.fetch
+research._read = _fake_read
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="DuckDuckGo",
+    text="Unfortunately, bots use DuckDuckGo too. Please complete the "
+         "following challenge")
+try:
+    _wh = _REAL_SEARCH("What are the diameter and length of a standard AA "
+                       "battery in millimeters?")
+finally:
+    research._read, research.fetch = _saved_read, _saved_fetch8
+check("a challenge page lists nothing, so the search moves on to Wikipedia",
+      [t for t, _ in _wh] == ["AA battery", "List of battery sizes"], _wh)
+check("  ...whose hits are article URLs, and never a film or an album",
+      _wh and _wh[0][1] == "https://en.wikipedia.org/wiki/AA_battery")
+check("  ...asked with the CLEANED query",
+      any("srsearch=standard+AA+battery+diameter+length" in u
+          for u in _wiki_reads), _wiki_reads)
+
+_rep = {"n": 0, "prompts": []}
+_queries: list[str] = []
+
+
+def _repeats_its_search(agent, prompt, image_path=None, status=""):
+    _rep["n"] += 1
+    _rep["prompts"].append(prompt)
+    if _rep["n"] <= 2:
+        return {"thought": "t", "tool": "search",
+                "query": "Typical TV remote control dimensions mm"}
+    return {"thought": "t", "tool": "skip", "reason": "nothing found"}
+
+
+pipeline.get_agent_decision = _repeats_its_search
+_saved_search3 = research.search
+research.search = lambda q: (_queries.append(q) or [])
+try:
+    _ctx7 = pipeline.PipelineContext(brief="Design a holder for a TV remote.")
+    pipeline.stage_requested_research(
+        _ctx7, "typical TV remote control dimensions mm")
+finally:
+    research.search = _saved_search3
+check("a search the pass already ran is NOT run again",
+      len(_queries) == 1, _queries)
+check("  ...and the researcher is told why, and what to do instead",
+      len(_rep["prompts"]) >= 2
+      and "already searched this pass" in _rep["prompts"][1]
+      and "DIFFERENT words" in _rep["prompts"][1])
+pipeline.get_agent_decision = _saved_decision
+
+section("a holder is researched by what it holds, and a last look is turned "
+        "into an answer")
+# 2026-10-10: "a wall-mounted holder for a TV remote control". The harness
+# searched "TV dimensions mm" — "TV" read as a product name — and got TV screen
+# charts; the researcher then read eight pages over four turns, two of them
+# answering "how long is a remote control", spent its last turn on yet another
+# search, and every page was thrown away.
+_t = research.targets("Design a wall-mounted holder for a TV remote control, "
+                      "45 mm wide, 20 mm thick, 170 mm long.")
+check("a generic acronym is not a product name",
+      _t.subjects == [], _t.subjects)
+check("the article the holder is built around is read off the brief",
+      _t.article == "TV remote control", _t.article)
+check("  ...through 'that keeps', past the count and before the participle",
+      research.targets("Design a desk holder that keeps six AA batteries "
+                       "standing upright").article == "AA batteries")
+check("  ...and never the holder itself, nor a primitive",
+      research.targets("Design a tape dispenser.").article == ""
+      and research.targets("make a stand for a block").article == "")
+check("'make an sd card holder' names an 'sd card holder', not 'n sd card holder'",
+      research.targets("make an sd card holder").unfamiliar
+      == ["sd card holder"])
+check("an article alone does not trigger research",
+      not research.Targets(article="coffee"))
+_asked: list[str] = []
+pipeline.get_agent_decision = lambda *a, **k: {"thought": "t", "tool": "skip",
+                                               "reason": "x"}
+_saved_search6 = research.search
+research.search = lambda q: (_asked.append(q) or [])
+try:
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a wall-mounted holder for a TV remote control."))
+finally:
+    research.search = _saved_search6
+check("the harness's first search is for the ARTICLE",
+      _asked[:1] == ["TV remote control dimensions mm"], _asked)
+
+_g = {"n": 0, "prompts": []}
+
+
+def _looks_on_its_last_turn(agent, prompt, image_path=None, status=""):
+    _g["n"] += 1
+    _g["prompts"].append(prompt)
+    if _g["n"] < pipeline.MAX_RESEARCH_STEPS + 1:
+        return {"thought": "t", "tool": "search", "query": f"remote size {_g['n']}"}
+    return {"thought": "t", "tool": "findings", "subject": "a TV remote",
+            "summary": "s", "facts": [{
+                "field": "length", "value": "170 mm", "value_mm": 170,
+                "source": "https://example.com/remote",
+                "quote": "A typical remote control is 170 mm long"}]}
+
+
+pipeline.get_agent_decision = _looks_on_its_last_turn
+_saved_search7, _saved_fetch7 = research.search, research.fetch
+research.search = lambda q: [("Remote", "https://example.com/remote")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Remote",
+    text="A typical remote control is 170 mm long")
+try:
+    _gc = pipeline.PipelineContext(brief="Design a holder for a TV remote control.")
+    pipeline.stage_research(_gc)
+finally:
+    research.search, research.fetch = _saved_search7, _saved_fetch7
+check("a last turn spent searching, with a page in hand, earns ONE answer turn",
+      _g["n"] == pipeline.MAX_RESEARCH_STEPS + 1, _g["n"])
+check("  ...which is told it is for answering only",
+      "it is for answering only" in _g["prompts"][-1])
+check("  ...and the answer it gives is kept, verified against the page",
+      _gc.research is not None and [f.field for f in _gc.research.verified()]
+      == ["length"], _gc.research and _gc.research.facts)
+pipeline.get_agent_decision = _saved_decision
+
+section("a case for a named device researches where its connectors are")
+# Every Pi 5 case on record researched its outline and guessed its port
+# openings — "two long slots, front and rear" — for a board whose USB and
+# Ethernet stack is on a short end. (Fixtures name boards design_knowledge
+# does not hold: a board it holds is not researched at all.)
+check("a case, mount or housing for a named device names the device",
+      research.targets("make a case for a jetson nano").device == "jetson nano"
+      and research.targets("a wall mount for a BeagleBone Black").device
+      == "BeagleBone Black")
+check("  ...and a lowercase brief naming one now triggers research at all",
+      bool(research.targets("make a case for a jetson nano")))
+check("  ...while a holder for an unnamed article, a mug, an SD holder do not "
+      "name a device",
+      not research.targets("Design a holder for a TV remote control.").device
+      and not research.targets("Design a phone stand").device
+      and not research.targets("make an sd card holder").device
+      and not research.targets("Design a standard coffee mug").device)
+_dq: list[str] = []
+_dp: list[str] = []
+_saved_d = (research.search, pipeline.get_agent_decision)
+research.search = lambda q: (_dq.append(q) or [])
+pipeline.get_agent_decision = lambda agent, prompt, **k: (
+    _dp.append(prompt) or {"thought": "t", "tool": "skip", "reason": "x"})
+try:
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a protective case for a Jetson Nano."))
+finally:
+    research.search, pipeline.get_agent_decision = _saved_d
+check("the harness searches for the device's connector layout beside its size",
+      any("ports connectors layout" in q and "Jetson Nano" in q for q in _dq), _dq)
+check("  ...and asks the researcher which EDGE each connector is on",
+      _dp and "WHICH EDGE each connector" in _dp[0])
+section("a device the knowledge already holds gets no layout search")
+# Where design_knowledge carries board footprints (`board_named`), a case for
+# one of those boards needs no search for where its connectors are.
+from agents import design_knowledge as _dk_dev  # noqa: E402
+_had = getattr(_dk_dev, "board_named", None)
+_dk_dev.board_named = lambda text: object() if "raspberry pi" in str(text).lower() else None
+try:
+    check("a known board is not searched for its layout",
+          research.targets("make a case for a raspberry pi 5 with all the plugs").device == "")
+    check("  ...an unknown device still is",
+          bool(research.targets("make a case for a Jetson Nano with all the plugs").device))
+finally:
+    if _had is None:
+        del _dk_dev.board_named
+    else:
+        _dk_dev.board_named = _had
+
+
+raise SystemExit(report(min_checks=269))

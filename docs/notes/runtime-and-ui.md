@@ -73,6 +73,7 @@ machine that has none. Three things are load-bearing:
   call each CAD the same thing. Athena's own CAD is listed even when it is
   not on the machine, marked as missing.
 - **Each CAD wears an icon** (`CADIcon`). Fusion's is its own app icon,
+- One empty reply is a sample, not the model
   found by bundle identifier. Athena's own CAD wears the column mark
   (`AthenaCADGlyph`), which is DRAWN from numbers measured off the supplied
   artwork rather than loaded: the app's bundled pictures exist only inside
@@ -586,3 +587,21 @@ sets everywhere else applies unchanged: the default is settled by real runs in
 switch, not a recommendation. What it removes is the requirement to have a
 working NVIDIA key and a network to run this at all.
 
+
+## One empty reply is a sample, not the model
+
+`message_text` diagnoses a reasoning model that answers in
+`reasoning_content` and leaves `content` empty. The diagnosis was written for
+a model that ALWAYS does that, so it raised on the first empty reply. The
+default model answers in `content` on nearly every call and, now and then,
+does not: 20261011_055920's builder did it once, at its 31st call, mid-way through a
+Pi 5 case that was building, and the PipelineError ended the run. It came out
+of `call_vision_model` before `get_agent_decision`'s repair-and-ask-again
+could see it, so nothing caught it.
+
+`message_text` now raises `EmptyReply` (a `PipelineError`) for both empty
+shapes, and `call_text_model`, like the vision path in `call_vision_model`,
+asks once more on it. A model that always answers empty fails the second
+sample with the same diagnosis as before. One that did it once gets its
+answer, at the cost of one call. `test_model_contract` drives both through a
+fake client, and a single attempt fails it.

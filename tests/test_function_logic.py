@@ -526,6 +526,76 @@ check("  ...and the ones requirementsAgent is told, since it writes the "
       f"at least {design_checks.RELEASE_MIN_PROUD_MM:g} mm of the article "
       f"standing proud" in _req
       and f"at least {design_checks.RELEASE_NOTCH_WIDTH_MM:g} mm wide" in _req)
+section("the plan's article is the SPEC's article, at the spec's size")
+# 2026-10-10: a holder for "a TV remote control, about 45 mm wide, 20 mm thick
+# and 170 mm long". The spec put those numbers in dimensions_mm as the
+# holder's size, and the planner declared the remote as 44 x 168 x 14 so it
+# would fit — an article nobody stated.
+
+REMOTE = {"what": "TV remote control", "size_mm": [45, 20, 170],
+          "count": 1, "source": "user"}
+_REMOTE_FN = {"holds": "a TV remote", "mode": "encloses", "access": "+Z",
+              "down": "-Z", "article_mm": [45, 20, 170],
+              "closed_by": {"-Z": "the floor (step 2)",
+                            "sides": "the walls (step 2)"},
+              "retainer": "none — the opening faces straight up"}
+
+
+def article_findings(article_mm=None, spec_article=REMOTE, dims=None, **fn):
+    f = {**_REMOTE_FN, **fn}
+    if article_mm is None:
+        f.pop("article_mm")
+    else:
+        f["article_mm"] = article_mm
+    spec = {"part": "remote holder"}
+    if spec_article is not None:
+        spec["article"] = spec_article
+    if dims is not None:
+        spec["dimensions_mm"] = dims
+    return [x for x in design_checks._article_spec_findings(
+        {"function": f}, spec)]
+
+
+_shrunk = article_findings([44, 168, 14])
+check("an article DECLARED smaller than the spec's is blocked",
+      len(_shrunk) == 1 and _shrunk[0].blocking
+      and "44 x 168 x 14" in _shrunk[0].text and "45 x 20 x 170" in _shrunk[0].text,
+      [x.text[:140] for x in _shrunk])
+check("the spec's article, in any order, is silent",
+      article_findings([170, 45, 20]) == [])
+check("  ...and so is a rounding difference",
+      article_findings([45.2, 20, 170]) == [])
+_missing = article_findings(None)
+check("an enclosing plan that does not state the spec's article is told to copy it",
+      len(_missing) == 1 and _missing[0].blocking
+      and "[45, 20, 170]" in _missing[0].text)
+check("  ...but a part that only SUPPORTS it is not asked for article_mm",
+      article_findings(None, mode="supports") == [])
+check("a spec with no article — every spec before the field — is silent",
+      article_findings([44, 168, 14], spec_article=None) == [])
+check("  ...and so is one whose article has no readable size",
+      article_findings([44, 168, 14], spec_article={"what": "water"}) == [])
+_conflated = [x for x in article_findings(
+    [45, 20, 170], dims={"length": 170, "width": 45, "thickness": 20})
+    if not x.blocking]
+check("a spec whose PART is the article's own size is pointed out — advisory",
+      len(_conflated) == 1 and "larger than it" in _conflated[0].text)
+check("  ...and a part larger than its article is not",
+      [x for x in article_findings(
+          [45, 20, 170], dims={"length": 180, "width": 55, "thickness": 28})
+       if not x.blocking] == [])
+_full = check_plan(plan({**_REMOTE_FN, "article_mm": [44, 168, 14],
+                         "cavity_mm": [45, 15, 170]}),
+                   {"part": "remote holder", "article": REMOTE})
+check("the check is reached from check_plan with the spec",
+      any("not yours to change" in x.text and x.blocking for x in _full))
+
+from agents.requirementsAgent import INSTRUCTIONS as _REQ_TEXT  # noqa: E402
+from agents.designPlannerAgent import INSTRUCTIONS as _PLAN_TEXT  # noqa: E402
+check("requirementsAgent is told the article is not the part, and where it goes",
+      "THE ARTICLE IS NOT THE PART" in _REQ_TEXT and '"size_mm"' in _REQ_TEXT)
+check("  ...and the planner to copy it exactly",
+      "EXACTLY its size_mm" in _PLAN_TEXT)
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("a rejection carries the answer; the method is taught BEFORE the plan")
@@ -629,4 +699,45 @@ check("  ...and the corrected plan is what the builder gets",
       ctx.plan["design_intent"]["function"]["closed_by"].get("-Y") is not None
       and not ctx.design_notes)
 
-raise SystemExit(report(min_checks=64))
+# ═══════════════════════════════════════════════════════════════════════════
+section("a box with a lid holds ALL of its article, lying flat")
+# 20261011_214700: a Pi 5 case (85 x 56 x 17.6) with a 6.6 mm cavity was told
+# "A workable cavity: 18 x 56.4 mm across ... 34 mm deep — the article's
+# longest side stood along the opening ... 40% of its length inside": the
+# holder's answer, standing the board on its edge in a box with a lid.
+import design_checks as _dc  # noqa: E402
+_PI_FN = {"holds": "Raspberry Pi 5 board", "mode": "encloses", "access": "+Z",
+          "article_mm": [85, 56, 17.6]}
+_BOX = {"steps": ["1. [enclosure] length 95, width 66, height 30, wall 2, "
+                  "closure screws."]}
+def _mine(found):
+    """The findings about the fit itself, not the cavity's bookkeeping."""
+    return [f for f in found if "workable cavity" in f.text.lower()
+            or "under the lid" in f.text or "cannot go into" in f.text]
+
+
+_shallow = _dc._article_fit_findings({**_PI_FN, "cavity_mm": [85.4, 56.4, 6.6]},
+                                     {}, _BOX, "Raspberry Pi 5 board", "+Z", False)
+check("an enclosed article standing out of a lidded box is blocked",
+      any(f.blocking and "does not fit under the lid" in f.text
+          and "18 mm deep along Z" in f.text for f in _mine(_shallow)),
+      [f.text[:120] for f in _shallow])
+check("  ...and the hint lays it flat, all of it inside",
+      any("85.4 x 56.4 mm across" in f.text and "at least 18 mm deep" in f.text
+          for f in _shallow), [f.text for f in _shallow])
+_tight = _mine(_dc._article_fit_findings({**_PI_FN, "cavity_mm": [85, 56, 30]},
+                                         {}, _BOX, "Raspberry Pi 5 board", "+Z", False))
+check("  ...and a board that only goes in on its end is blocked, told to lie flat",
+      any(f.blocking and "lying flat" in f.text and "40%" not in f.text
+          for f in _tight), [f.text for f in _tight])
+check("a lidded box deep enough for all of it is silent",
+      _mine(_dc._article_fit_findings({**_PI_FN, "cavity_mm": [85.4, 56.4, 18]}, {},
+                                      _BOX, "Raspberry Pi 5 board", "+Z", False)) == [])
+check("a holder with no lid still takes a share, and is told the holder's way",
+      not any(f.blocking for f in _mine(_dc._article_fit_findings(
+          {**_PI_FN, "cavity_mm": [85.4, 56.4, 8]}, {}, {"steps": []},
+          "Raspberry Pi 5 board", "+Z", False)))
+      and "40% of its length" in _dc.cavity_hint([85, 56, 17.6], "+Z"))
+
+
+raise SystemExit(report(min_checks=76))

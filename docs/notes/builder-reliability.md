@@ -6,6 +6,10 @@ Sections in this file:
 - Builder reliability
 - One run, thirteen causes — 20261002_145745, "make a case for a pi5"
 - Materials: a name from a list, then one fixed script — 20261007_232546
+- A JSON slip with one reading is mended, not sent back to the model — 2026-10-10
+- A stalled build that left nothing is not reviewed — 2026-10-10
+- A rewind that empties the design is refused once — 2026-10-10
+- A failure that is only "it is already there" is counted built — 2026-10-10
 
 
 ## Builder reliability
@@ -1297,4 +1301,92 @@ is a plan for the planner), when the stuck step is the only one left, on an
 idle or no-progress stall (no step to name), or after `MAX_SKIPPED_PLAN_STEPS`
 (2) — then the stall ends the build exactly as before. `test_retry_escalation`
 drives the real builder through all four.
+## A JSON slip with one reading is mended, not sent back to the model — 2026-10-10
+
+`get_agent_decision`'s repair pass is a whole model call: the raw output and
+the error go back to the model to be retyped. Instrumented on a 2026-10-10
+kernel run, it fired twice in one build, both times for the builder, and both
+times for something with exactly one reading:
+
+- a `// outer face at Z=0` comment after a value;
+- an action object whose closing brace was missing before the next action
+  began (`"args": {...},` then `{"action": ...`), with the missing brace typed
+  at the very end of the reply instead, and a trailing comma in between.
+
+A baseline earlier the same day needed the pass three times out of 23 calls
+(twice for the planner, once for research), whose raw outputs were not kept.
+
+`_try_loads` now mends after the backslash fix (`_mend_json`): comments and
+trailing commas outside strings are dropped; after a comma inside an object a
+`{` cannot begin a key, so a `}` is inserted before that comma (at most
+`MAX_JSON_MENDS` times); and closers left over after a complete object are
+dropped. The original decoder error is still what is reported when nothing
+parses, and anything a mend gets structurally wrong still has to pass
+`parse_agent_output`'s shape validation, so it takes the model repair exactly
+as before. `test_model_contract` replays both outputs.
+
+**Arithmetic, and one fresh answer.** A later live Pi 5 run lost its first
+plan — and the whole run, at the Design stage — to "Expecting value ... column
+42" in the planner's answer and again in its repair: a value written as
+arithmetic (`"value_mm": 85 + 2*2.5`) is the likely shape, since the planner is
+told to derive every figure from the ones beside it, and the repair is told to
+keep every value as it was. `_mend_json` now evaluates a numbers-and-operators
+expression in a value position (`_arithmetic_value`, an `ast` walk over + - * /
+and parentheses only); one with a NAME in it is left for the model. And when
+the answer AND its repair are both unreadable, `get_agent_decision` asks for
+ONE fresh answer to the same prompt before raising; the error that remains
+quotes the line each attempt choked on (`_near`), so the next one can be
+diagnosed from the summary. `test_contracts` counts three call sites routed
+through `model_for` now: first call, repair, fresh answer.
+## A stalled build that left nothing is not reviewed — 2026-10-10
+
+A kernel run's builder rewound to before plan step 1 to move two screw holes,
+which deleted every feature, and then stalled. `build_and_review` called
+`stage_analysis` on the empty design regardless: the inspector was handed
+"Bodies: none", spent a vision call, and PAUSED to ask the user whether that
+was really so — and only after the answer did the user get the
+accept/abort/describe question the stall had already earned.
+
+A stalled geometry build whose state has no bodies now skips the analysis: the
+issue is the stall itself ("The build left no geometry at all: ..."), and the
+reason the user reads says there is no part to review. A stalled build that
+did leave a part is reviewed exactly as before. `test_retry_escalation` drives
+both through the real `build_and_review`.
+## A rewind that empties the design is refused once — 2026-10-10
+
+A kernel run (a wall holder for a TV remote) had its base, pocket and lip built
+and two screw holes failing. The builder rewound to before plan step 1 "to fix
+the screw hole placement" — deleting every body and the parameters with them —
+and then stalled. After 36 minutes the run ended with an empty design, and
+nothing was left that setting the failing step aside could have saved.
+
+`_rewind` now refuses, ONCE, a rewind that would leave the design with no
+geometry: one where every recorded action before the rewind point is
+`[user_parameters]` while bodies exist now. The refusal names the failing plan
+steps and the steps it can rewind to, and says to rewind only as far as the
+step that is wrong or build it another way on what is there. Asked again, it
+runs — the first body really can be what is wrong — the way a first
+`unknown_action` on a build that has built something is refused once and then
+honoured. `test_actions` covers the refusal, the second asking, a rewind that
+keeps geometry (runs at once), and one that would leave only parameters.
+## A failure that is only "it is already there" is counted built — 2026-10-10
+
+A live Pi 5 case cut its front port slot at builder step 12 (100% of the
+expected volume removed). Two rewinds and two rolled-back batches later the
+builder had lost track of it and re-sent the IDENTICAL cut five times. Each
+"removed nothing" — the opening was already there — each counted as a
+failure, the stall guard fired, and the set-aside (see above) recorded as
+unbuildable a step that was in the part; the summary told the user the front
+slot was missing.
+
+`ctx.recipe` is every catalog action this build ran that is still applied: a
+failed batch's undo and a rewind both strike theirs out (`_forget_from`). So
+when an action FAILS and an identical one — same action, same slots — is still
+in the recipe, it can only have failed by finding its own work done, and the
+failed script was rolled back. `_execute` records it as a success marked
+`already_built`, tells the builder ALREADY BUILT and to move on, and does not
+add it to the recipe again. Only failures are reinterpreted, so a duplicate
+that SUCCEEDS is untouched, and after a rewind removes the original the same
+action's failures are real failures again. `test_retry_escalation` drives both
+through the real builder.
 

@@ -68,7 +68,7 @@ EXAMPLE_PLAN = {
         {"name": "body_dia", "value_mm": 85, "description": "Outer diameter at the rim"},
         {"name": "body_height", "value_mm": 95, "description": "Overall height"},
         {"name": "wall", "value_mm": 3.5, "description": "Wall thickness — body_dia/25 = 3.4, rounded"},
-        {"name": "cavity_depth", "value_mm": 91.5, "description": "body_height − one wall of floor; Ø78 at the rim tapering to Ø65 = 368 ml brim-full"},
+        {"name": "cavity_depth", "value_mm": 91.5, "description": "body_height - one wall of floor; Ø78 at the rim tapering to Ø65 = 368 ml brim-full"},
         {"name": "handle_span", "value_mm": 66, "description": "Clear opening, VERTICAL — two fingers need 45, and the span follows the depth: a half-circle arc puts the ends 2 x (depth + half-section) apart, which is what stops the swept end's leaning cut face eating the overlap"},
         {"name": "handle_depth", "value_mm": 35, "description": "Clear opening, HORIZONTAL — fingers need 25"},
         {"name": "handle_section", "value_mm": 11, "description": "Handle rod diameter — wall x 3"},
@@ -128,7 +128,7 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
          "access":    "encloses only: the ONE direction the article goes in and out — +X -X +Y -Y +Z or -Z of the part's own axes",
          "down":      "which way gravity pulls while it is used, as one direction (-Z if it stands on a table) — or \"any\" if it is carried, worn or mounted at an angle",
          "through":   "X | Y | Z if the article is longer than the part and runs through it (a cable, a pipe, a rod) — otherwise \"none\"",
-         "article_mm": "encloses only, for a RIGID article: its three sizes [a, b, c] in mm — from the brief, the research facts or the spec, never invented. Omit it for a liquid, a hand or anything with no fixed size",
+         "article_mm": "encloses only, for a RIGID article: its three sizes [a, b, c] in mm — from the brief, the research facts or the spec, never invented; when the spec has an `article`, EXACTLY its size_mm. Omit it for a liquid, a hand or anything with no fixed size",
          "cavity_mm": "required when article_mm is given: the space the article sits in, X x Y x Z in mm in the PART's own axes, as [x, y, z] — each section a little larger than the article (0.2 mm total for a press fit, 0.4-0.7 for a slip fit), and the SAME numbers your cutting step and parameters state",
          "closed_by": {"<direction or sides>": "what stops the article leaving that way, and the step that builds it"},
          "retainer":  "what keeps the article in when the opening does NOT face straight up — a feature with a size, built in a step — or \"none\" when it does"
@@ -602,7 +602,7 @@ action performs it, and the prose is what tells the builder what to fill in.
 
 MARKERS ARE FREE ON A SHORT PLAN AND ARE WHAT MAKES A LONG ONE AFFORDABLE, and
 that is the whole reason to prefer them. A prose step costs the builder ONE
-model call; marked steps are batched up to 5 to a call, and the builder gets
+model call; marked steps are batched up to 15 to a call, and the builder gets
 full slot detail only for the actions your plan names. On a six-step
 mug the difference is nothing. On the twenty- or thirty-step plan a genuinely
 complex object needs, it is the difference between a run that reaches the end

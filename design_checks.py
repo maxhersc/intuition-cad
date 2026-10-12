@@ -48,7 +48,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import fusion_actions
-from agents.design_knowledge import FAMILIES, Family
+from agents.design_knowledge import (BOARD_THICKNESS_MM, CONNECTORS, FAMILIES,
+                                     Family, board_named)
 from agents.designPlannerAgent import EXAMPLE_PLAN, INTENT_PROSE_FIELDS
 
 
@@ -218,6 +219,15 @@ _MULTI_BODY = re.compile(
 #: 2 mm lid. A finger word counts only with an opening noun attached.
 _OPENING_PARAM = re.compile(
     r"opening|finger_(?:gap|loop|hole|clear)|grip_gap|clear_gap", re.I)
+#: An "opening" parameter that is no gap a hand passes through: a numbered
+#: opening (`opening2_height_mm` — a port cut-out in a case wall) or a
+#: coordinate (`opening1_z_mm`, `opening_x_center`). Every blocking firing of
+#: the rule above in the logged plans was one of these — 21 of them, across Pi
+#: case plans, the last of which (20261011_182839) went to the builder with
+#: "opening1_z_mm is 1 mm, 25 mm is the floor" standing against it.
+_NOT_A_HAND_GAP = re.compile(
+    r"opening_?\d|(?:^|_)[xyz](?:_|$)|cent(?:er|re)|(?:^|_)pos(?:ition)?(?:_|$)|offset",
+    re.I)
 _WALL_PARAM = re.compile(r"wall", re.I)
 #: Parameters naming the INSIDE of a vessel — the dimension that decides
 #: whether it works, and the one no logged plan has ever stated. An interior
@@ -461,6 +471,31 @@ def _parameters(plan: dict):
         value = _number(param.get("value_mm"))
         if value is not None:
             yield str(param.get("name", "?")), value
+
+
+def _plan_params(plan: dict) -> dict[str, float]:
+    """Every parameter a step's expressions are worked out against.
+
+    `_parameters` keeps only POSITIVE numbers, because the checks that loop
+    over it read each one as a size. A position is not a size: a box centred
+    on the origin puts half of everything at a negative x or y, and
+    20261011_214700 named every one of them (`standoff1_x = -37.5`,
+    `usb_a_y = -12`). Read through `_parameters`, those names resolved to
+    nothing, so every check placing a post or an opening by them skipped it
+    — three of four posts went unseen. Coordinates resolve through this.
+    """
+    raw = (plan or {}).get("parameters")
+    out: dict[str, float] = {}
+    if not isinstance(raw, list):
+        return out
+    for param in raw:
+        if not isinstance(param, dict):
+            continue
+        value = param.get("value_mm")
+        if isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and math.isfinite(value):
+            out[str(param.get("name", "?"))] = float(value)
+    return out
 
 
 def _parameters_shape_findings(plan: dict) -> list[Finding]:
@@ -1083,7 +1118,7 @@ ARTICLE_SLIP_CLEARANCE_MM = 0.4
 ARTICLE_WORKING_INSERTION = 0.4
 
 
-def cavity_hint(article: list[float], access: str) -> str:
+def cavity_hint(article: list[float], access: str, lidded: bool = False) -> str:
     """Numbers that WOULD fit, for a finding to hand back instead of a refusal.
 
     A finding that only says "this does not fit" sends the planner away to
@@ -1095,6 +1130,18 @@ def cavity_hint(article: list[float], access: str) -> str:
     Pure arithmetic over the declared article, and not about any one object.
     """
     a = sorted(article)
+    if lidded:
+        # A case, not a holder: the WHOLE article goes in, lying flat under
+        # the lid. 20261011_214700 was told to stand a Pi 5 on its edge with
+        # 40% of it inside — the holder's answer — for a box with a lid.
+        big, mid, small = (v + ARTICLE_SLIP_CLEARANCE_MM for v in reversed(a))
+        return (f"A workable cavity for an article this box closes a lid over: "
+                f"{big:g} x {mid:g} mm across (either way round, in the two "
+                f"axes other than {access[1]}) and at least {small:g} mm deep "
+                f"along {access[1]} — the whole article inside, lying flat, a "
+                f"slip fit ({ARTICLE_SLIP_CLEARANCE_MM:g} mm in total) round "
+                f"every side. Whatever it stands on (posts, a ledge) adds to "
+                f"the depth; add a wall round that for the envelope.")
     cross = (a[0] + ARTICLE_SLIP_CLEARANCE_MM, a[1] + ARTICLE_SLIP_CLEARANCE_MM)
     depth = math.ceil(ARTICLE_WORKING_INSERTION * a[2] * 2) / 2
     return (f"A workable cavity: {cross[0]:g} x {cross[1]:g} mm across (either "
@@ -1216,6 +1263,12 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
     if article is None or through:      # unsized, or runs THROUGH the part
         return []
     mm = lambda v: " x ".join(f"{d:g}" for d in v)         # noqa: E731
+    # A box with a lid over the article — `[enclosure]` — holds ALL of it.
+    # "encloses" alone does not say so: a pen cup and a key-tag holder
+    # enclose too, and hold a share.
+    raw_steps = plan.get("steps") if isinstance(plan, dict) else None
+    lidded = any("[enclosure]" in str(st) for st in raw_steps or [])
+    hint = cavity_hint(article, access, lidded)
     raw_cavity = fn.get("cavity_mm")
     cavity = _three_dims(raw_cavity)
     if cavity is None:
@@ -1225,7 +1278,7 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
             f"and gives no readable `cavity_mm`. State the space it sits in as "
             f"three sizes in the PART's own axes, X x Y x Z in mm (got "
             f"{raw_cavity!r}), so the fit can be checked: the article's size "
-            f"is what the part is sized from. {cavity_hint(article, access)}",
+            f"is what the part is sized from. {hint}",
             blocking=True)]
 
     findings: list[Finding] = []
@@ -1241,14 +1294,28 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
     # holds it, so it is only considered when no orientation does.
     holding = [i for i in range(3)
                if depth >= ARTICLE_MIN_INSERTION * article[i]] or [0, 1, 2]
-    best = None                                   # (slack, i)
+    best = None                                   # (rank, slack, i)
     for i in holding:
         rest = sorted(a for j, a in enumerate(article) if j != i)
         if all(c >= a + ARTICLE_MIN_CLEARANCE_MM for c, a in zip(cross, rest)):
             slack = sum(c - a for c, a in zip(cross, rest))
-            if best is None or slack < best[0]:
-                best = (slack, i)
-    if best is None:
+            # Under a lid, a way round that leaves it all inside comes first.
+            rank = 0 if not lidded or depth >= article[i] else 1
+            if best is None or (rank, slack) < best[:2]:
+                best = (rank, slack, i)
+    if lidded and (best is None or best[0] == 1):
+        # Under a lid ALL of it has to go in, and no way round does.
+        small, mid, big = sorted(article)
+        findings.append(Finding(
+            "D3",
+            f"The {holds} ({mm(article)} mm) does not fit under the lid any "
+            f"way round: the cavity is {cross[0]:g} x {cross[1]:g} mm across "
+            f"and {depth:g} mm deep along {access[1]}. Lying flat it needs at "
+            f"least {big + ARTICLE_MIN_CLEARANCE_MM:g} x "
+            f"{mid + ARTICLE_MIN_CLEARANCE_MM:g} mm across and {small:g} mm "
+            f"deep, and the lid cannot close over less. {hint}",
+            blocking=True))
+    elif best is None:
         # The smallest cross-section among the orientations that HOLD it —
         # which, for a card in a shallow pocket, is the card lying flat.
         narrowest = min((sorted(a for j, a in enumerate(article) if j != i)
@@ -1264,10 +1331,10 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
             f"{narrowest[1] + ARTICLE_MIN_CLEARANCE_MM:g} mm with the "
             f"{ARTICLE_MIN_CLEARANCE_MM:g} mm total a press fit takes. Make "
             f"the cavity larger than the article it holds, or declare the "
-            f"article's real size. {cavity_hint(article, access)}",
+            f"article's real size. {hint}",
             blocking=True))
     else:
-        _, i = best
+        _, _, i = best
         rest = sorted(a for j, a in enumerate(article) if j != i)
         loose = [(c, a) for c, a in zip(cross, rest)
                  if c - a > ARTICLE_LOOSE_MM and c - a > 0.25 * a]
@@ -1280,17 +1347,17 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
                 f"enough to rattle and to let it tip out: size the cavity to "
                 f"the article plus the clearance a slip fit takes, or name a "
                 f"retainer that takes up the slack. "
-                f"{cavity_hint(article, access)}", blocking=False))
+                f"{hint}", blocking=False))
         length = article[i]
         findings += _release_findings(fn, plan, holds, access, article[i], depth)
-        if depth < ARTICLE_MIN_INSERTION * length:
+        if not lidded and depth < ARTICLE_MIN_INSERTION * length:
             findings.append(Finding(
                 "D3",
                 f"Only {depth:g} mm of the {length:g} mm {holds} goes into the "
                 f"cavity (under {ARTICLE_MIN_INSERTION:.0%} of its length): it "
                 f"is balanced in the mouth rather than held. Deepen the "
                 f"cavity, or say how else it is kept. "
-                f"{cavity_hint(article, access)}", blocking=False))
+                f"{hint}", blocking=False))
 
     # The cavity has to fit INSIDE the part, with a wall round it.
     env = intent.get("envelope_mm")
@@ -1608,6 +1675,14 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {})
+        findings += _article_spec_findings(intent, requirements)
+        findings += _frame_findings(plan or {}, intent)
+        findings += _enclosure_findings(plan or {})
+        findings += _enclosure_redrill_findings(plan or {})
+        findings += _enclosure_hand_screws_findings(plan or {}, brief)
+        findings += _named_part_findings(plan or {}, brief)
+        findings += _device_height_findings(intent, plan or {}, requirements,
+                                            brief)
     else:
         # Subsumes both _intent_findings and the missing-envelope finding
         # below: with no object there, neither has anything to read, and three
@@ -1621,6 +1696,16 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
             f"none of them can be read. Re-emit the plan with design_intent as "
             f"an object, as the output protocol shows it.",
             blocking=True))
+    findings += _overlapping_opening_findings(plan or {})
+    findings += _connector_findings(plan or {}, requirements, brief)
+    findings += _device_mount_findings(plan or {})
+    findings += _boss_clearance_findings(plan or {})
+    findings += _face_position_findings(plan or {})
+    findings += _standoff_boss_findings(plan or {})
+    findings += _device_fit_findings(plan or {})
+    findings += _board_hole_findings(plan or {}, requirements, brief)
+    findings += _port_edge_findings(plan or {}, requirements, brief)
+    findings += _port_height_findings(plan or {})
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -1689,6 +1774,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _wall_window_findings(plan)
     findings += _body_order_findings(plan)
     findings += _mechanism_findings(plan, requirements, brief)
+    findings += _asked_closure_findings(plan, requirements, brief)
     return findings
 
 
@@ -3472,6 +3558,89 @@ def _says(text: str, words) -> list[str]:
             if re.search(r"\b" + re.escape(w), text)]
 
 
+_SCREWED = re.compile(r"\bscrew(?:s|ed)?\b|\bbolt(?:s|ed)?\b|\bm(?:2|2\.5|3|4)\b", re.I)
+_LID_WORD = re.compile(r"\b(?:lids?|covers?|closure)\b", re.I)
+_THREADED = re.compile(r"\bthread(?:s|ed)?\b|\bscrew[- ]?(?:top|cap)\b", re.I)
+_CLOSURE_SLOT = re.compile(r"\bclosure\b\W{0,4}(plain|lip|screws)\b", re.I)
+_SCREW_SIZE = re.compile(r"\bm(2\.5|2|3|4)\b", re.I)
+_SCREW_SLOT = re.compile(r"\bscrew\s*[=:]?\s*`?m(2\.5|2|3|4)\b", re.I)
+
+
+def _asked_lid_screws(requirements, brief) -> tuple[str, str | None] | None:
+    """The sentence asking for a screwed-down lid, and the screw size it names."""
+    req = requirements if isinstance(requirements, dict) else {}
+    spec = req.get("spec") if isinstance(req.get("spec"), dict) else req
+    pieces = [str(brief or "")]
+    for key in ("part", "constraints", "features"):
+        val = spec.get(key)
+        pieces += ([json.dumps(v, default=str) if not isinstance(v, str) else v
+                    for v in val] if isinstance(val, list) else [str(val or "")])
+    for piece in pieces:
+        for sentence in re.split(r"(?<=[.;!?])\s+|\n", piece):
+            screw, lid = _SCREWED.search(sentence), _LID_WORD.search(sentence)
+            if screw and lid and not _THREADED.search(sentence):
+                size = _SCREW_SIZE.search(sentence)
+                lo = max(0, min(screw.start(), lid.start()) - 25)
+                hi = max(screw.end(), lid.end()) + 25
+                lo = sentence.find(" ", lo) + 1 if lo else 0
+                hi = len(sentence) if sentence.find(" ", hi) < 0 else sentence.find(" ", hi)
+                quote = ("..." if lo else "") + sentence[lo:hi].strip() + (
+                    "..." if hi < len(sentence) else "")
+                return quote, (f"M{size.group(1)}" if size else None)
+    return None
+
+
+def _asked_closure_findings(plan: dict | None, requirements,
+                            brief) -> list[Finding]:
+    """A lid the user asked to be screwed down, built held by something else.
+
+    A live 2026-10-11 Pi 5 run, brief: "a screw on lid on the top for m3
+    screws". The spec carried it — "removable top lid secured by M3 screws" —
+    and the plan built `[enclosure] ... closure=lip`. The reviewer spent its
+    one round on the lip's depth. Nothing measured the plan against the one
+    requirement about how the part goes together, and `[enclosure]` has a
+    `screws` closure that builds exactly what was asked.
+
+    Blocking: an `[enclosure]` step whose closure is not `screws`, when the
+    brief or the spec has a sentence pairing the lid with screws or bolts (a
+    THREADED screw-top is a different closure and is left alone).
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    asked = _asked_lid_screws(requirements, brief)
+    if asked is None:
+        return []
+    sentence, size = asked
+    findings: list[Finding] = []
+    for n, st in enumerate(steps, 1):
+        if "[enclosure]" not in st:
+            continue
+        hit = _CLOSURE_SLOT.search(st)
+        closure = hit.group(1).lower() if hit else None
+        if closure == "screws":
+            named = _SCREW_SLOT.search(st)
+            built = f"M{named.group(1)}" if named else "M3"   # the slot default
+            if size and built != size:
+                findings.append(Finding(
+                    "D9",
+                    f"Step {n} screws the lid down with {built}, and the user "
+                    f"asked for {size} "
+                    f"(\"{sentence}\"). Set screw={size}.",
+                    blocking=True))
+            continue
+        findings.append(Finding(
+            "D9",
+            f"Step {n} builds the box with closure "
+            f"{closure or 'unstated'}, and the user asked for the lid to be "
+            f"screwed down (\"{sentence}\"). Set closure=screws"
+            f"{f' and screw={size}' if size else ''} on the [enclosure] step: "
+            f"it builds the corner bosses with their pilot holes and the "
+            f"clearance holes through the lid. A lid held some other way is "
+            f"not the part that was asked for.",
+            blocking=True))
+    return findings
+
+
 def _mechanism_findings(plan: dict | None,
                         requirements: dict | None,
                         brief: str | None) -> list[Finding]:
@@ -3831,7 +4000,16 @@ def _eval_coord(text: str, params: dict) -> float | None:
             return float(node.value) if isinstance(node.value, (int, float)) \
                 and not isinstance(node.value, bool) else None
         if isinstance(node, ast.Name):
-            return _number(params.get(_dim_name(node.id)))
+            # A COORDINATE MAY BE ZERO OR NEGATIVE. This read through
+            # `_number`, which only passes a positive size, so on a box built
+            # round the origin a parameter like `usb_c_y = 0` or `eth_x = -20`
+            # was unreadable: the builder's `center_y_mm: "usb_c_y"` was
+            # refused as not a number (20261011_080957), and every point
+            # naming one was dropped from the checks without a word.
+            found = params.get(_dim_name(node.id))
+            if isinstance(found, bool) or not isinstance(found, (int, float)):
+                return None
+            return float(found) if found == found and abs(found) != float("inf") else None
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd,
                                                                  ast.USub)):
             inner = walk(node.operand)
@@ -4315,7 +4493,7 @@ def _self_consistency_findings(plan, intent: dict, envelope) -> list[Finding]:
             blocking=True))
     else:
         for name, value in _parameters(plan):
-            if not _OPENING_PARAM.search(name):
+            if not _OPENING_PARAM.search(name) or _NOT_A_HAND_GAP.search(name):
                 continue
             if abs(value - clear_span) > 1.0:
                 findings.append(Finding(
@@ -5036,6 +5214,1516 @@ def _spec_dims(requirements) -> dict[str, float]:
     return out
 
 
+#: How far the plan's `article_mm` may sit from the spec's `article.size_mm`
+#: on any one size before it counts as a different article. Rounding, not
+#: redesign: 44 for a 45 mm remote is the planner shrinking the article to fit.
+ARTICLE_SPEC_TOLERANCE_MM = 0.3
+
+
+def _article_spec_findings(intent: dict, requirements) -> list[Finding]:
+    """The plan's article has to be the SPEC's article, at the spec's size.
+
+    THE ARTICLE HAD NOWHERE TO LIVE BEFORE THE PLAN. A 2026-10-10 run was a
+    wall holder for "a TV remote control, about 45 mm wide, 20 mm thick and
+    170 mm long". The spec has no field for the thing being held, so those
+    numbers went into `dimensions_mm` as the HOLDER's size; the planner, told
+    the spec is authoritative, then declared the remote as 44 x 168 x 14 so it
+    would fit — an article nobody stated, smaller than the user's — and a
+    pocket the remote's own width with no clearance. FUNCTIONAL_FIT says in
+    capitals that a plan does not get to invent the article's size, and
+    nothing measured it.
+
+    `requirementsAgent` now records the article in `spec.article`, and this
+    holds the plan to it: `function.article_mm` must state it, at its size.
+    Blocking, because both failures are the plan contradicting a stated fact.
+    Silent when the spec names no sized article — a liquid, a hand, an
+    unsized thing — which is every spec written before the field existed.
+
+    And ADVISORY when the spec's own `dimensions_mm` is the article's size: a
+    part that holds something is larger than it, so a spec whose part and
+    article are the same size has put the article's numbers in the wrong
+    field. The planner is told to derive the envelope from the article.
+    """
+    article = (requirements or {}).get("article") if isinstance(
+        requirements, dict) else None
+    if not isinstance(article, dict):
+        return []
+    size = _three_dims(article.get("size_mm"))
+    if size is None:
+        return []
+    what = str(article.get("what") or "the article").strip() or "the article"
+    mm = lambda v: " x ".join(f"{d:g}" for d in v)         # noqa: E731
+    findings: list[Finding] = []
+    fn = intent.get("function")
+    stated = _three_dims(fn.get("article_mm")) if isinstance(fn, dict) else None
+    encloses = isinstance(fn, dict) and str(
+        fn.get("mode") or "").strip().lower() == "encloses"
+    if stated is None and encloses:
+        findings.append(Finding(
+            "D3",
+            f"The spec gives the article this part is built around — {what}, "
+            f"{mm(size)} mm — and design_intent.function.article_mm does not "
+            f"state it. Copy it there exactly, [{', '.join(f'{d:g}' for d in size)}], "
+            f"and size the cavity and the part from it: the article's size is "
+            f"what the part is sized from, and the fit is checked against it.",
+            blocking=True))
+    elif stated is not None and any(
+            abs(a - b) > ARTICLE_SPEC_TOLERANCE_MM
+            for a, b in zip(sorted(stated), sorted(size))):
+        findings.append(Finding(
+            "D3",
+            f"design_intent.function.article_mm is {mm(stated)} mm, and the "
+            f"spec gives {what} as {mm(size)} mm"
+            + (f" (from {article.get('source')})" if article.get("source") else "")
+            + ". The article is a real thing whose size was stated; it is not "
+              "yours to change to make it fit. Declare it at the spec's size "
+              "and make the cavity and the part larger instead.",
+            blocking=True))
+    dims = (requirements or {}).get("dimensions_mm")
+    part = sorted(_number(v) for v in dims.values()
+                  if _number(v)) if isinstance(dims, dict) else []
+    if len(part) == 3 and all(abs(a - b) <= ARTICLE_SPEC_TOLERANCE_MM
+                              for a, b in zip(part, sorted(size))):
+        findings.append(Finding(
+            "D3",
+            f"The spec's dimensions_mm ({mm(part)} mm) are the size of "
+            f"{what} itself. A part that holds something is larger than it: "
+            f"treat those numbers as the article's, and derive the envelope "
+            f"from it — the article plus its clearance plus a wall on every "
+            f"side but the opening.",
+            blocking=False))
+    return findings
+#: A position stated in a step: "(84, 10)" or "at (7, 27, 5.5)".
+_XY_POINT = re.compile(r"\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)"
+                    r"(?:\s*,\s*-?\d+(?:\.\d+)?)?\s*\)")
+#: A step that says where its body sits rather than taking the centred default.
+_PLACED = re.compile(r"cent(?:er|re)_?[xy]|cent(?:er|re)d? (?:at|on) \(|"
+                     r"corner|from \(0|origin at|x\s*=?\s*0\s*(?:\.\.|to)",
+                     re.I)
+#: Slack before a position counts as off the centred footprint.
+FRAME_SLACK_MM = 1.0
+
+
+def _frame_findings(plan: dict, intent: dict) -> list[Finding]:
+    """Positions measured from a CORNER on a body built round the ORIGIN.
+
+    `[enclosure]` and `[extrude_rectangle]` build centred on the origin unless
+    told otherwise, while a device's drawing — and most people — measure from
+    a corner. A live 2026-10-10 Pi 5 case built its box at x -45..45 and put
+    its bosses at (10, 10) ... (84, 51), straight off the board's drawing: the
+    bosses at x = 84 stood outside the box and would not join, and the build
+    stalled. A six-cell AA stand earlier the same day did the same, and the
+    builder happened to translate it.
+
+    Fires only when the FIRST body step is one of those two, says nothing
+    about where it sits, and at least two positions stated in later steps lie
+    off its centred footprint while every position fits the corner-origin one
+    — a plan in one frame throughout is silent either way. Read off the steps'
+    own "(x, y)" text; a position given by parameter name is not judged.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(s) for s in raw] if isinstance(raw, list) else []
+    first = next((i for i, st in enumerate(steps)
+                  if re.search(r"\[(enclosure|extrude_rectangle)\]", st)), None)
+    if first is None or _PLACED.search(steps[first]):
+        return []
+    env = intent.get("envelope_mm") if isinstance(intent, dict) else None
+    if not isinstance(env, dict):
+        return []
+    w, d = _number(env.get("width")), _number(env.get("depth"))
+    if not w or not d:
+        return []
+    points = [(float(x), float(y)) for st in steps[first + 1:]
+              for x, y in _XY_POINT.findall(st)]
+    if not points:
+        return []
+    off = [(x, y) for x, y in points
+           if abs(x) > w / 2 + FRAME_SLACK_MM or abs(y) > d / 2 + FRAME_SLACK_MM]
+    corner = all(-FRAME_SLACK_MM <= x <= w + FRAME_SLACK_MM
+                 and -FRAME_SLACK_MM <= y <= d + FRAME_SLACK_MM
+                 for x, y in points)
+    if len(off) < 2 or not corner:
+        return []
+    shown = ", ".join(f"({x:g}, {y:g})" for x, y in off[:4])
+    return [Finding(
+        "D9",
+        f"Step {first + 1} builds the body CENTRED on the origin, so its "
+        f"footprint runs x {-w / 2:g}..{w / 2:g}, y {-d / 2:g}..{d / 2:g} — and "
+        f"later steps place features at {shown}, which are measured from a "
+        f"CORNER and land outside it. Use one frame: either give step "
+        f"{first + 1} center_x_mm={w / 2:g} and center_y_mm={d / 2:g} so the "
+        f"body runs 0..{w:g} x 0..{d:g}, or subtract ({w / 2:g}, {d / 2:g}) "
+        f"from every position.",
+        blocking=True)]
+
+
+_LID = re.compile(r"\blid\b", re.I)
+_BOX_WORDS = re.compile(r"\b(?:base|box|case|enclosure|container|housing|tray)\b",
+                        re.I)
+_HOLLOWED = re.compile(r"\[(?:shell_body|clear_void|cut_pocket|face_pocket)\]|"
+                       r"\bshell|\bhollow|\bcavity\b", re.I)
+
+
+def _enclosure_findings(plan: dict) -> list[Finding]:
+    """A box and its lid composed from primitives, when one action builds both.
+
+    `[enclosure]` exists because 21 of 49 ledgered runs were boxes with lids
+    and the gate found the same faults in them a different way each time. Its
+    planner note says to use it for any case, box or enclosure with a lid, and
+    since it landed 7 of the 9 lidded plans on record composed the box anyway:
+    a live 2026-10-10 Pi 5 case hung its screw bosses from the lid plane where
+    they touched nothing and would not join, and sized its lid larger than the
+    opening it sat in. `[enclosure]` puts a boss with a pilot hole in each
+    inside corner and the lid on the rim, from four numbers.
+
+    Blocking, and narrow: a plan that names a lid, builds a box or base round
+    a cavity, and uses no `[enclosure]`. A plan whose part IS only a lid, and
+    any plan already using the action, are silent.
+    """
+    raw = (plan or {}).get("steps")
+    text = "\n".join(map(str, raw)) if isinstance(raw, list) else str(raw or "")
+    if "[enclosure]" in text or not _LID.search(text):
+        return []
+    # A REVOLVED vessel with a cap — a bottle, a jar — is not a box: the
+    # sweep's one non-box hit was "Design a usable water bottle".
+    if re.search(r"\[revolve_|\brevolve (?:the|a|its) (?:profile|body)|\bbottle\b|\bjar\b", text, re.I):
+        return []
+    if not (_BOX_WORDS.search(text) and _HOLLOWED.search(text)):
+        return []
+    closure = ("screws" if re.search(r"\bscrew|\bM\d\b|\bboss", text, re.I)
+               else "lip" if re.search(r"\blip\b|press|snap", text, re.I)
+               else "plain")
+    return [Finding(
+        "D3",
+        f"This plan composes a box and its lid from separate steps. "
+        f"[enclosure] builds both in ONE step — the base hollowed open at the "
+        f"top and the lid standing on its rim — with closure `{closure}`"
+        + (" putting a boss with a pilot hole in each inside corner and a "
+           "clearance hole through the lid above it" if closure == "screws"
+           else "")
+        + ", and every piece keeps the outcome guard it was proved with. "
+          "Composed by hand, the bosses, the lid's size and the hole positions "
+          "are each a place to go wrong, and they have: replace the box and "
+          "lid steps with one [enclosure] (length, width, CLOSED height, wall, "
+          "lid), then the port cut-outs as [face_pocket] through=yes on the "
+          "base's sides, edge breaks, any [hinge], and [make_component] for "
+          "the base (grounded) and the lid.",
+        blocking=True)]
+
+
+#: `name=value` in a step's text, the way plans state an action's slots.
+_SLOT_TEXT = re.compile(r"\b([a-z_]+)\s*=\s*(-?\d+(?:\.\d+)?|[A-Za-z][\w.]*)")
+_SLOT_SPELLINGS = {"length": "length_mm", "width": "width_mm",
+                   "height": "height_mm", "wall": "wall_mm", "lid": "lid_mm",
+                   "wall_thickness": "wall_mm", "lid_thickness": "lid_mm"}
+
+
+def _enclosure_slots(step: str) -> dict | None:
+    """The `[enclosure]` slots a step states as name=value, or None."""
+    import fusion_actions                      # the catalog, read lazily
+    action = fusion_actions.get("enclosure")
+    names = {sl.name for sl in action.slots}
+    args: dict = {}
+    for name, value in _SLOT_TEXT.findall(step):
+        name = _SLOT_SPELLINGS.get(name, name)
+        if name in names:
+            num = _number(value)
+            args[name] = num if num is not None else value
+    if not {"length_mm", "width_mm", "height_mm"} <= set(args):
+        return None
+    full = fusion_actions.normalise_args(action, args)
+    for sl in action.slots:
+        full.setdefault(sl.name, sl.default)
+    return full
+
+
+_HAND_BOSS = re.compile(r"\bboss|\[rod\]|\bpilot\b|\bstandoff", re.I)
+
+
+def _enclosure_hand_screws_findings(plan: dict, brief) -> list[Finding]:
+    """An `[enclosure]` NOT closed with screws, then screwed shut by hand.
+
+    The live Pi 5 case that finally completed on 2026-10-10 used `[enclosure]`
+    with closure `plain`, then hung four rods from the rim as bosses and
+    drilled the lid above them: bosses with NO pilot hole for a screw to bite,
+    six millimetres of them under the lid, and a lid held by nothing. Closure
+    `screws` builds each of those pieces, sized from the screw, in one step.
+
+    Blocking when the plan uses `[enclosure]` whose step does not ask for
+    screws, the plan or the brief is about screws, and a later step builds a
+    boss, a standoff or a pilot, or drills the lid.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    at = next((i for i, st in enumerate(steps) if "[enclosure]" in st), None)
+    if at is None or re.search(r"\bscrews\b", steps[at]):
+        return []
+    text = "\n".join(steps)
+    if not re.search(r"\bscrew|\bM\d\b", text + " " + str(brief or ""), re.I):
+        return []
+    later = [i for i, st in enumerate(steps[at + 1:], at + 2)
+             if _HAND_BOSS.search(st)
+             or (re.search(r"\[(?:hole|counterbore)\]", st)
+                 and re.search(r"\blid", st, re.I))]
+    if not later:
+        return []
+    return [Finding(
+        "D3",
+        f"Step {at + 1}'s [enclosure] is not closed with screws, and steps "
+        f"{', '.join(map(str, later))} screw the lid on by hand — bosses, "
+        f"pilots or lid holes built one by one. Give step {at + 1} closure "
+        f"screws (and the screw size) and drop those steps: it puts a boss "
+        f"with a pilot hole in each inside corner and a clearance hole through "
+        f"the lid above it, sized from the screw. Hand-built, the bosses on "
+        f"record had no pilot for the screw to bite.",
+        blocking=True)]
+
+
+def _enclosure_redrill_findings(plan: dict) -> list[Finding]:
+    """Lid holes drilled again after `[enclosure] closure=screws` drilled them.
+
+    A live 2026-10-10 Pi 5 case used `[enclosure]` with screws — a boss in each
+    inside corner and a clearance hole through the lid above it — and then
+    drilled four more lid holes at its own guess of the corners, (5, 5) to
+    (85, 56). They landed off the bosses, "0 new hole(s)", and the builder
+    spent much of a 28-minute build failing at them. The positions are
+    `enclosure_layout`'s, computed here from the step's own numbers.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    at = next((i for i, st in enumerate(steps)
+               if "[enclosure]" in st and re.search(r"\bscrews\b", st)), None)
+    if at is None:
+        return []
+    redrill = [i for i, st in enumerate(steps[at + 1:], at + 2)
+               if (re.search(r"\[(?:hole|counterbore)\]", st)
+                   or (re.search(r"\[face_pocket\]", st)
+                       and re.search(r"counterbore|screw", st, re.I)))
+               and re.search(r"\blid", st, re.I)]
+    if not redrill:
+        return []
+    where = ""
+    slots = _enclosure_slots(steps[at])
+    if slots is not None:
+        import fusion_actions
+        try:
+            bosses = fusion_actions.enclosure_layout(slots)["bosses"]
+            where = (" — at " + ", ".join(f"({x:g}, {y:g})" for x, y in bosses))
+        except Exception:                                   # noqa: BLE001
+            where = ""
+    return [Finding(
+        "D9",
+        f"Step {at + 1}'s [enclosure] with closure screws already drills a "
+        f"clearance hole through the lid above each corner boss{where}. "
+        f"Step{'s' if len(redrill) > 1 else ''} "
+        f"{', '.join(map(str, redrill))} drill{'' if len(redrill) > 1 else 's'} "
+        f"the lid again: drop {'them' if len(redrill) > 1 else 'it'}, or, for a "
+        f"counterbore for the screw heads, centre it on exactly those positions.",
+        blocking=True)]
+
+#: The thinnest strip of wall worth leaving between two openings in one face.
+OPENING_WEB_MM = 1.5
+
+_OPENING_FACE = re.compile(r"(?<![\w(,])([+-][XY])\s+face\b|\bface\s*[=:]?\s*[\x22\x27`]?([+-][XY]|front|"
+                        r"back|left|right)\b|\b(front|back|left|right)\s+face\b", re.I)
+_THROUGH = re.compile(r"\bthrough\b", re.I)
+_SIZE_EXPR = r"\b{word}\s*(?:_mm)?\s*[=:]?\s*([\w.+\-*/ ()]+?)(?=\s*(?:,|;|$)|\s+(?:{stop})\b)"
+_STOPS = "width|height|depth|length|through|on|centre|center|at|operation"
+_CENTRE_TUPLE = re.compile(r"\bcent(?:re|er)(?:d)?\s*(?:at)?\s*[=:]?\s*"
+                           r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
+
+
+_NAMED_COORD = re.compile(r"\b([XYZ])\s*=\s*([^,;]+?)(?=\s*,\s*[XYZ]\s*=|\s*(?:,|;|$)|\s+(?:operation|through|depth|width|height|length)\b)",
+                          re.I)
+
+
+def _centre_parts(step: str) -> list[str] | None:
+    """An opening's centre as three coordinate expressions, however written.
+
+    "centre at (x, y, z)" and "center X = +44 mm, Y = +34.9 mm, Z = 22.6 mm +
+    (7/2) = 26.1 mm" (20261011_095845, where every opening was written the
+    second way and every check reading a centre skipped it). For a named
+    coordinate the LAST "= value" is the value: the planner shows its sum.
+    """
+    tup = _CENTRE_TUPLE.search(step)
+    if tup:
+        # "(x=-30, y=+outer_width/2, z=10)" names each axis inside the brackets
+        # (20261011_123828), and "x=-30" is not a number.
+        return [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", part)
+                for part in _top_level_split(tup.group(1))]
+    at = re.search(r"\bcent(?:re|er)(?:d)?\b", step, re.I)
+    if not at:
+        return None
+    named = {m.group(1).upper(): m.group(2).split("=")[-1].strip()
+             for m in _NAMED_COORD.finditer(step[at.end():])}
+    if not {"X", "Y", "Z"} <= set(named):
+        return None
+    return [named["X"], named["Y"], named["Z"]]
+
+
+def _size_expr(step: str, word: str) -> str | None:
+    hit = re.search(_SIZE_EXPR.format(word=word, stop=_STOPS), step, re.I)
+    return hit.group(1) if hit else None
+
+
+def _opening_sizes(step: str, params: dict) -> tuple[float | None, float | None]:
+    """An opening's size ALONG its face and UP it, however the step words them.
+
+    Plans say "width 13, height 8", and plans that copy `face_pocket`'s own
+    slots say "length=12.5, width=7" — where the action's `length` runs along
+    the face and its `width` up it (`_axes` in the template: front is x then
+    z). 20261011_055920 wrote every opening the second way, so reading
+    `width` as the size along the face took a 7 mm height for the span and
+    found no height at all: two openings with no wall between them passed.
+    """
+    width = _plan_value(_size_expr(step, "width") or "", params)
+    height = _plan_value(_size_expr(step, "height") or "", params)
+    if height is None:
+        length = _plan_value(_size_expr(step, "length") or "", params)
+        if length is not None and width is not None:
+            return length, width
+    return width, height
+
+
+_OPENING_MARK = re.compile(r"\[(?:face_pocket|slot_cut)\]|\bface_pocket\b|\bslot_cut\b")
+_SUB_ITEM = re.compile(r"\n\s*[a-z][.)]\s+")
+
+
+def _opening_items(steps: list[str]) -> list[tuple[int, str, str]]:
+    """Every opening a plan cuts: (step number, its own text, the whole step).
+
+    One step is usually one opening. 20261011_142659 wrote five in one —
+    "4. Add the port cutouts ... a. RJ45 ... b. USB-A ... c. USB-C ..." — with
+    `face_pocket` unbracketed, so every check reading openings saw at most
+    the first. A step is split at its lettered items, each an opening.
+    """
+    out: list[tuple[int, str, str]] = []
+    for n, st in enumerate(steps, 1):
+        if not _OPENING_MARK.search(st):
+            continue
+        parts = _SUB_ITEM.split(st)
+        items = [p for p in parts[1:] if _OPENING_MARK.search(p)
+                 or _OPENING_FACE.search(p)] if len(parts) > 1 else []
+        out += [(n, item, st) for item in (items or [st])]
+    return out
+
+
+def _top_level_split(text: str) -> list[str]:
+    parts, depth, cur = [], 0, ""
+    for ch in text:
+        depth += ch == "("
+        depth -= ch == ")"
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return parts + [cur]
+
+
+def _plan_value(expr: str, params: dict) -> float | None:
+    """A step's number: a literal, a parameter, or arithmetic over them."""
+    text = re.sub(r"(?<=[\d.)])\s*mm\b", "", str(expr or "")).strip()
+    if not text:
+        return None
+    for name in sorted(params, key=len, reverse=True):
+        text = re.sub(rf"\b{re.escape(name)}\b", f"({params[name]:g})", text)
+    num = _number(text)
+    if num is not None:
+        return num
+    import ast
+    try:
+        node = ast.parse(text, mode="eval")
+    except SyntaxError:
+        return None
+    if not all(isinstance(n, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant,
+                              ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub,
+                              ast.UAdd))
+               for n in ast.walk(node)):
+        return None
+    try:
+        return float(eval(compile(node, "<plan>", "eval"), {"__builtins__": {}}))
+    except (ZeroDivisionError, TypeError, ValueError):
+        return None
+
+
+def _overlapping_opening_findings(plan: dict) -> list[Finding]:
+    """Openings cut through one face that overlap, or leave no wall between.
+
+    A live 2026-10-10 Pi 5 case planned eight port slots along one long wall
+    — at x 6.75-13.25, 15.5-28.5, 27.5-40.5, 39.5-52.5, ... — each overlapping
+    or touching the next. Each cut after the first found part of its space
+    already gone: "removed 0 of 260", "opened no passage", and the builder spent
+    its steps on them. Two openings that overlap are one opening, and the
+    numbers to make it are in the plan.
+
+    Read off `[face_pocket]`/`[slot_cut]` steps that state a face, a width and a
+    centre, resolved through the plan's own parameters; grouped by face and
+    compared along the face. Blocking: the arithmetic is certain.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    by_face: dict[str, list[tuple[float, float, float, float, int]]] = {}
+    last_z: dict[int, float] = {}
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
+            continue
+        face = _OPENING_FACE.search(st)
+        coords = _centre_parts(st)
+        if not (face and coords) or len(coords) != 3:
+            continue
+        key = next(g for g in face.groups() if g).lower()
+        along = 1 if key in ("+x", "-x", "left", "right") else 0
+        w, h = _opening_sizes(st, params)
+        c = _plan_value(coords[along], params)
+        z = _plan_value(coords[2], params)
+        if z is None and re.search(r"\bsame\b", coords[2], re.I):
+            z = last_z.get(n)          # "Z = same as above"
+        if z is not None:
+            last_z[n] = z
+        if None in (w, h, c, z) or w <= 0 or h <= 0:
+            continue
+        by_face.setdefault(key, []).append((c - w / 2, c + w / 2, z - h / 2, z + h / 2, n))
+    findings: list[Finding] = []
+    for key, spans in by_face.items():
+        spans.sort()
+        clash = [(a, b) for i, a in enumerate(spans) for b in spans[i + 1:]
+                 if b[0] - a[1] < OPENING_WEB_MM
+                 and min(a[3], b[3]) - max(a[2], b[2]) > -OPENING_WEB_MM]
+        if not clash:
+            continue
+        pairs = "; ".join(f"steps {a[4]} and {b[4]} ({a[0]:g}-{a[1]:g} and "
+                          f"{b[0]:g}-{b[1]:g})" for a, b in clash[:4])
+        lo = min(a[0] for a, _ in clash)
+        hi = max(b[1] for _, b in clash)
+        findings.append(Finding(
+            "D9",
+            f"Openings cut through the {key} face overlap or leave less than "
+            f"{OPENING_WEB_MM:g} mm of wall between them: {pairs}. Each cut "
+            f"after the first finds part of its space already gone. Merge them "
+            f"into one opening spanning {lo:g} to {hi:g} along the face, or "
+            f"move them at least {OPENING_WEB_MM:g} mm apart.",
+            blocking=True))
+    return findings
+
+
+#: Each connector's name as plans and briefs write it, most specific first:
+#: "micro-HDMI" must not be read as HDMI, nor "USB-C" as USB-A.
+_CONNECTOR_NAMES: tuple[tuple[str, re.Pattern], ...] = tuple(
+    (name, re.compile(rx, re.I)) for name, rx in (
+        ("micro-HDMI", r"\bmicro[- ]?hdmi\b|\bhdmi[- ]?(?:type[- ]?)?d\b"),
+        ("mini-HDMI", r"\bmini[- ]?hdmi\b"),
+        ("HDMI", r"\bhdmi\b"),
+        ("USB-C", r"\busb[- ]?c\b|\btype[- ]?c\b"),
+        ("micro-USB", r"\bmicro[- ]?usb\b"),
+        ("USB-A stacked pair", r"\b(?:stacked|dual|double)\s+usb\b|\busb[- ]?a?\s+stack"),
+        ("USB-A", r"\busb[- ]?a\b|\btype[- ]?a\b"),
+        ("RJ45 Ethernet", r"\bethernet\b|\brj[- ]?45\b"),
+        ("3.5 mm audio jack", r"\baudio\b|\bheadphone\b|\b3\.5\s*mm\s+jack\b"),
+        ("DC barrel jack", r"\bbarrel\b|\bdc[- ](?:jack|in)\b"),
+        ("pin header", r"\bgpio\b|\bpin header\b|\bheader\b"),
+    ))
+_PORT_WORDS = re.compile(r"\bports?\b|\bplugs?\b|\bconnectors?\b|\bsockets?\b",
+                         re.I)
+_ON_LID = re.compile(r"\blid(?:_body)?\b|\+z\s*face|\btop\s+face\b", re.I)
+_ON_WALL = re.compile(r"\b(?:side\s+)?walls?\b|\bsides?\b|(?<![\w(,])[+-][XY]\b|"
+                      r"\b(?:front|back|left|right)\b", re.I)
+_OPENING_STEP = re.compile(r"\[(?:face_pocket|slot_cut|hole)\]")
+#: What a device is: a thing with a board in it, which connectors stand on —
+#: never a card or a cable, which are articles in their own right.
+_DEVICE_WORDS = re.compile(r"\b(?:board|pcb|raspberry|arduino|esp32|module|"
+                           r"controller|computer|router|pi\s*\d|device)\b", re.I)
+
+
+def _connectors_named(text: str) -> list[str]:
+    """Every connector the text names, each once, most specific reading."""
+    found, rest = [], str(text or "")
+    for name, rx in _CONNECTOR_NAMES:
+        if rx.search(rest):
+            found.append(name)
+            rest = rx.sub(" ", rest)
+    return found
+
+
+def _opening_size(step: str, params: dict) -> tuple[float, ...] | None:
+    """The opening's two sizes, or its diameter, resolved through the plan."""
+    dia = _plan_value(_size_expr(step, r"(?:diameter|dia)") or "", params)
+    if dia:
+        return (dia,)
+    pair = []
+    for word in ("width", "height", "length"):
+        val = _plan_value(_size_expr(step, word) or "", params)
+        if val:
+            pair.append(val)
+    return tuple(pair[:2]) if len(pair) >= 2 else None
+
+
+def _connector_findings(plan: dict | None, requirements,
+                        brief) -> list[Finding]:
+    """A case's port openings, against the standard connectors they are for.
+
+    A live 2026-10-11 Pi 5 run (20261011_033724) — brief: "it needs all the
+    plugs accessible" — cut seven openings, every one through the LID, at
+    sizes the spec had guessed: 14 x 6 for an RJ45 jack that is 16 x 13.5,
+    12 x 3 for a USB-A plug whose shell alone is 12 x 4.5. And it sized the
+    device 10 mm tall: the Ethernet jack alone stands 13.5. Plug sizes are
+    published standards, `CONNECTORS` holds them, and every one of these is
+    arithmetic over the plan:
+
+    * an opening that names an EDGE connector and is cut through the lid —
+      that plug goes in sideways, through the wall the connector faces;
+    * an opening that names one connector and is smaller than its plug;
+    * a case whose brief is about ports, with two or more openings cut
+      through it, none of them in a side wall;
+    * a device whose stated height is under its tallest named connector plus
+      the board it stands on.
+
+    All blocking. Anything the plan does not name, or sizes it cannot
+    resolve, are left alone.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    req = requirements if isinstance(requirements, dict) else {}
+    context = " ".join([str(brief or ""), json.dumps(req, default=str)])
+    findings: list[Finding] = []
+
+    # Each lettered item of a step is its own opening (`_opening_items`);
+    # a [hole] step is one.
+    openings = [(n, st) for n, st, whole in _opening_items(steps)
+                if re.search(r"\bthrough\b|\bcut\b", whole, re.I)]
+    openings += [(n, st) for n, st in enumerate(steps, 1)
+                 if "[hole]" in st and not _OPENING_MARK.search(st)
+                 and re.search(r"\bthrough\b|\bcut\b", st, re.I)]
+    for n, st in openings:
+        named = _connectors_named(st)
+        if len(named) != 1:
+            continue
+        con = CONNECTORS[named[0]]
+        if con.entry == "edge" and _ON_LID.search(st) and not _ON_WALL.search(
+                _ON_LID.sub(" ", st)):
+            findings.append(Finding(
+                "D3",
+                f"Step {n} cuts the {con.name} opening through the lid. A "
+                f"{con.name} plug goes in sideways, from the board's edge, so "
+                f"its opening goes through the SIDE WALL that edge faces, "
+                f"{_fmt_size(con.size_mm, con.round)} and centred on the "
+                f"connector's height above the floor.",
+                blocking=True))
+            continue
+        size = _opening_size(st, params)
+        if size is None or not con.min_mm[0]:
+            continue
+        need = sorted(con.min_mm)
+        have = sorted(size) if len(size) == 2 else [size[0], size[0]]
+        if con.round and len(size) == 1:
+            short = size[0] < con.min_mm[0]
+        else:
+            short = have[0] < need[0] or have[1] < need[1]
+        if short:
+            findings.append(Finding(
+                "D3",
+                f"Step {n} cuts the {con.name} opening "
+                f"{' x '.join(f'{v:g}' for v in size)}, and {_article(con.name)} {con.name} "
+                f"plug's shell does not pass anything under "
+                f"{_fmt_size(con.min_mm, con.round)}. Cut it "
+                f"{_fmt_size(con.size_mm, con.round)}, which also clears a "
+                f"moulded plug body.",
+                blocking=True))
+
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    fn = fn if isinstance(fn, dict) else {}
+    encloses = str(fn.get("mode") or "").lower() == "encloses"
+    is_case = encloses or any("[enclosure]" in st for st in steps)
+    asks_ports = bool(_PORT_WORDS.search(context) or _connectors_named(context))
+    through = [(n, st) for n, st in openings if re.search(r"\bthrough\b", st, re.I)]
+    if is_case and asks_ports and len(through) >= 2:
+        on_lid = [n for n, st in through if _ON_LID.search(st)]
+        on_wall = [n for n, st in through
+                   if _ON_WALL.search(_ON_LID.sub(" ", st))]
+        if len(on_lid) == len(through) and not on_wall:
+            findings.append(Finding(
+                "D3",
+                f"Every opening in this case (steps "
+                f"{', '.join(map(str, on_lid))}) goes through the lid, and a "
+                f"device's ports sit on the EDGES of its board: a plug goes "
+                f"in sideways, through the side wall the connector faces. "
+                f"Only pins pointing up (a header) are reached through the "
+                f"lid. Cut each port's opening in its wall — [face_pocket] "
+                f"through=yes on the base's side — naming the connector, at "
+                f"the size CONNECTORS gives.",
+                blocking=True))
+
+    article = _three_dims(fn.get("article_mm"))
+    floor = device_height_floor(str(fn.get("holds") or ""),
+                                context + " " + " ".join(steps))
+    if article is not None and encloses and floor:
+        need_h, tallest = floor
+        if min(article) < need_h - 0.5:
+            findings.append(Finding(
+                "D3",
+                f"The device is planned {min(article):g} mm tall, and it "
+                f"has {_article(tallest)} {tallest} on it, which stands "
+                f"{CONNECTORS[tallest].above_board_mm:g} above its "
+                f"{BOARD_THICKNESS_MM:g} board: the device is at least "
+                f"{need_h:g}, before whatever it stands on. Size "
+                f"article_mm and the cavity from that height, and the "
+                f"openings from the connectors' heights in it.",
+                blocking=True))
+    return findings
+
+
+def _article(word: str) -> str:
+    return "an" if word[:1].upper() in "AEIOU" or word.startswith(("RJ", "HDMI", "SD")) else "a"
+
+
+def device_height_floor(holds: str, context: str) -> tuple[float, str] | None:
+    """How tall a held DEVICE is at the least, and the connector that says so.
+
+    None unless `holds` is a device (a board, not a card or a cable) and the
+    context names a connector on it other than the article itself. The floor
+    is the tallest named connector plus the board it is soldered to.
+    """
+    if not _DEVICE_WORDS.search(holds or ""):
+        return None
+    held = set(_connectors_named(holds))
+    named = [nm for nm in _connectors_named(context) if nm not in held]
+    if not named:
+        return None
+    tallest = max(named, key=lambda nm: CONNECTORS[nm].above_board_mm)
+    return CONNECTORS[tallest].above_board_mm + BOARD_THICKNESS_MM, tallest
+
+
+def raise_device_height(requirements: dict | None,
+                        brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec with its held device as tall as its connectors, and a note.
+
+    20261011_041913: the spec named every port of a Pi 5 with its standard
+    size and face — an RJ45 opening 16.5 x 14 among them — and declared the
+    device it was for `size_mm: [85, 56, 2]`, the bare board. The gate then
+    held the plan to that article exactly, and to the connectors' height, and
+    no plan could satisfy both; the run built the one the gate had rejected.
+    The floor is certain — the jack stands on the board — so the harness
+    raises the article's height to it rather than spending a round asking.
+    Like `widen_frame`, never over a size the user gave.
+    """
+    spec = requirements or {}
+    if _BRIEF_MEASUREMENT.search(brief or ""):
+        return None
+    art = spec.get("article")
+    if not isinstance(art, dict):
+        return None
+    dims = _three_dims(art.get("size_mm"))
+    if dims is None:
+        return None
+    context = " ".join([str(brief or ""), json.dumps(spec, default=str)])
+    floor = device_height_floor(str(art.get("what") or ""), context)
+    if floor is None:
+        return None
+    need, tallest = floor
+    low = min(range(3), key=lambda i: dims[i])
+    if dims[low] >= need - 0.5:
+        return None
+    fixed_dims = list(dims)
+    fixed_dims[low] = need
+    note = (f"the {art.get('what') or 'device'} raised from {dims[low]:g} to "
+            f"{need:g} mm tall by the harness: its {tallest} stands "
+            f"{CONNECTORS[tallest].above_board_mm:g} above a "
+            f"{BOARD_THICKNESS_MM:g} board, and a case is sized by the device, "
+            f"never by its bare board")
+    fixed = dict(spec)
+    fixed["article"] = dict(art, size_mm=fixed_dims)
+    # THE CASE'S OWN HEIGHT WAS SIZED FROM THE BOARD TOO. Raising the device
+    # and leaving `dimensions_mm` at 11 handed the planner a 15.1 mm Pi in an
+    # 11 mm box; it stopped to ask which was meant (20261011_093121). A case
+    # height under the device is not a height the case can have, so it is
+    # dropped and the planner derives it from the device, as the spec
+    # instructions already allow ("leave the overall size out").
+    dims_mm = spec.get("dimensions_mm")
+    if isinstance(dims_mm, dict):
+        tall = [k for k, v in dims_mm.items()
+                if re.search(r"height|^h$|^z$", str(k), re.I)
+                and _number(v) is not None and _number(v) < need]
+        if tall:
+            fixed["dimensions_mm"] = {k: v for k, v in dims_mm.items()
+                                      if k not in tall}
+            note += (f"; the case height ({', '.join(f'{dims_mm[k]:g}' for k in tall)} "
+                     f"mm) was shorter than the device and is left for the "
+                     f"planner to derive")
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
+#: A step that holds a board in place: standoffs or posts at its mounting
+#: holes, a ledge or rails it rests on, or screws through it.
+_BOARD_MOUNT = re.compile(
+    r"stand[- ]?offs?|spacers?|pillars?|\bledges?\b|\brails?\b|"
+    r"\bmounting[ -]?(?:holes?|posts?|bosses?|pattern|points?)|"
+    r"\b(?:board|pcb)[ -]?(?:mounts?|supports?|posts?|bosses?|holes?|screws?)\b|"
+    r"\bmount(?:s|ed|ing)?\s+(?:the\s+)?(?:board|pcb|device)\b|\bm2(?:\.5)?\b",
+    re.I)
+
+
+def _device_mount_findings(plan: dict | None) -> list[Finding]:
+    """A case for a board that nothing in it holds.
+
+    Of the 38 logged plans for a case around a circuit board, one mounted the
+    board: 20261011_024959's four M2.5 holes. Every other one built walls, a
+    lid, its screws and its openings, and left the board to slide about on
+    the floor. A Pi 5 case run (20261011_051812) completed and passed every
+    check with nothing to hold the Pi, and with its Ethernet opening cut down
+    into the floor, where a board lying flat would put the jack. The word
+    "boss" is no evidence by itself: every one of those plans had four,
+    for the lid's screws.
+
+    Blocking when the plan encloses a device (`_DEVICE_WORDS` in what it
+    holds) and no step but the box itself stands the board on anything.
+    """
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if not isinstance(fn, dict) or str(fn.get("mode") or "").lower() != "encloses":
+        return []
+    holds = str(fn.get("holds") or "")
+    if not _DEVICE_WORDS.search(holds) or _connectors_named(holds) and not \
+            re.search(r"\b(?:board|pcb|raspberry|arduino|esp32|pi\s*\d|computer|"
+                      r"router|controller|module)\b", holds, re.I):
+        return []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    if any(_BOARD_MOUNT.search(st) for st in steps
+           if fusion_actions.step_action(st) != "enclosure"):
+        return []
+    return [Finding(
+        "D3",
+        f"Nothing in this plan holds {holds or 'the device'}: it would lie "
+        f"loose on the floor of its case, and slide whenever a plug goes in. "
+        f"A board stands on STANDOFFS at its own mounting holes (look the "
+        f"pattern up — it is a fact about the board): a [rod] along z, about "
+        f"Ø6, 3 to 5 mm tall from the floor, joined to the base, with a [hole] "
+        f"pilot for the board's screw in each. Then every port opening is "
+        f"centred at floor + standoff + board + half the connector's height, "
+        f"never cut down into the floor.",
+        blocking=True)]
+
+
+_POST_WORDS = re.compile(r"stand[- ]?offs?|\bposts?\b|spacers?|pillars?|"
+                         r"\bmounting\b|\bboard\s+(?:screws?|holes?)", re.I)
+_NOT_A_POST = re.compile(r"\[(?:face_pocket|slot_cut)\]|\bface_pocket\b|\bopenings?\b|"
+                         r"\bcut-?outs?\b|\bports?\b", re.I)
+_TUPLE = re.compile(r"\(((?:[^()]|\([^()]*\))*)\)")
+_BOX_CENTRE = r"\bcent(?:er|re)_{axis}(?:_mm)?\s*[=:]?\s*([\w.+\-*/()]+)"
+#: How far a post may sit from the hole it is under.
+BOARD_HOLE_SLACK_MM = 1.5
+
+
+def _post_points(steps: list[str], params: dict) -> list[tuple[float, float]]:
+    """Where the plan stands the board's posts: every x, y it gives them."""
+    points: list[tuple[float, float]] = []
+    for st in steps:
+        if "[enclosure]" in st or not _POST_WORDS.search(st):
+            continue
+        # An opening whose height is worked out from the standoffs mentions
+        # them too (20261011_142659: "Z = wall + standoff_h + board ..."),
+        # and its centre is not a post.
+        if _NOT_A_POST.search(st):
+            continue
+        for tup in _TUPLE.finditer(st):
+            parts = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", p)
+                     for p in _top_level_split(tup.group(1))]
+            if len(parts) not in (2, 3):
+                continue
+            options = []
+            for part in parts[:2]:
+                part = part.strip()
+                if part.startswith(("±", "+-", "+/-")):
+                    bare = re.sub(r"^(?:±|\+/?-)\s*", "", part)
+                    value = _plan_value(bare, params)
+                    options.append([value, -value] if value is not None else [None])
+                else:
+                    options.append([_plan_value(part, params)])
+            for x in options[0]:
+                for y in options[1]:
+                    if x is not None and y is not None:
+                        points.append((round(x, 2), round(y, 2)))
+    return sorted(set(points))
+
+
+def _board_poses(board, posts: list[tuple[float, float]],
+                 box: tuple[float, float, float, float] | None = None
+                 ) -> list[tuple[bool, int, int]]:
+    """Every way the board can lie that puts a hole under each post.
+
+    A pose is (swap, sx, sy): the board's X runs along the box's Y when
+    `swap`, and each axis is flipped by its sign; any shift is allowed. Posts
+    alone often fit a board turned end for end — two X values fit either way
+    round — so given the box (x0, x1, y0, y1), a pose whose board would stand
+    out through a wall is dropped.
+    """
+    half_l, half_w = board.size_mm[0] / 2.0, board.size_mm[1] / 2.0
+    holes = [(x - half_l, y - half_w) for x, y in board.holes_mm]
+    fits = []
+    for swap in (False, True):
+        for sx in (1, -1):
+            for sy in (1, -1):
+                laid = [((y if swap else x) * sx, (x if swap else y) * sy)
+                        for x, y in holes]
+                hx_, hy_ = (half_w, half_l) if swap else (half_l, half_w)
+                for hx, hy in laid:
+                    tx, ty = posts[0][0] - hx, posts[0][1] - hy
+                    worst = max(min(math.hypot(px - (lx + tx), py - (ly + ty))
+                                    for lx, ly in laid) for px, py in posts)
+                    if worst > BOARD_HOLE_SLACK_MM:
+                        continue
+                    if box is not None and not (
+                            tx - hx_ >= box[0] - BOARD_HOLE_SLACK_MM
+                            and tx + hx_ <= box[1] + BOARD_HOLE_SLACK_MM
+                            and ty - hy_ >= box[2] - BOARD_HOLE_SLACK_MM
+                            and ty + hy_ <= box[3] + BOARD_HOLE_SLACK_MM):
+                        continue
+                    fits.append((swap, sx, sy))
+                    break
+    return fits
+
+
+def _board_hole_findings(plan: dict | None, requirements,
+                         brief) -> list[Finding]:
+    """A known board's standoffs, against the holes the board actually has.
+
+    Four live Pi 5 cases guessed where the board's standoffs go — research
+    could not read the mounting pattern — and one put them at the corners of
+    the box, inside the lid's screw bosses (20261011_123828). For a board in
+    `design_knowledge.BOARDS` the pattern is published, so the posts the plan
+    gives are compared with it: under some flip or quarter turn of the
+    board, and some shift (the board need not be centred), every post must
+    sit within `BOARD_HOLE_SLACK_MM` of a hole. Blocking, with the positions
+    for the board centred in the box.
+    """
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    holds = str(fn.get("holds") or "") if isinstance(fn, dict) else ""
+    req = requirements if isinstance(requirements, dict) else {}
+    board = board_named(holds, req.get("part"), json.dumps(req.get("article") or ""),
+                        brief)
+    if board is None:
+        return []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    posts = _post_points(steps, params)
+    if len(posts) < 2:
+        return []
+    if _board_poses(board, posts):
+        return []
+    half_l, half_w = board.size_mm[0] / 2.0, board.size_mm[1] / 2.0
+    holes = [(x - half_l, y - half_w) for x, y in board.holes_mm]
+    box = next((st for st in steps if "[enclosure]" in st), "")
+    cx, cy = (_plan_value(m.group(1), params) if (m := re.search(
+        _BOX_CENTRE.format(axis=a), box, re.I)) else 0.0 for a in "xy")
+    cx, cy = cx or 0.0, cy or 0.0
+    want = ", ".join(f"({x + cx:g}, {y + cy:g})" for x, y in holes)
+    xs = sorted({p[0] for p in posts})
+    ys = sorted({p[1] for p in posts})
+    spread = f"{xs[-1] - xs[0]:g} x {ys[-1] - ys[0]:g}"
+    pattern = (f"{max(h[0] for h in board.holes_mm) - min(h[0] for h in board.holes_mm):g}"
+               f" x {max(h[1] for h in board.holes_mm) - min(h[1] for h in board.holes_mm):g}")
+    return [Finding(
+        "D3",
+        f"The board's posts stand at {', '.join(f'({x:g}, {y:g})' for x, y in posts[:6])} "
+        f"— {spread} apart — and a {board.name} board's {board.screw} "
+        f"holes are {pattern} apart, at {', '.join(f'({x:g}, {y:g})' for x, y in board.holes_mm)} "
+        f"from its corner. A post that is not under a hole holds nothing. "
+        f"With the board centred in the box they go at {want} (mirror them "
+        f"if the board's X = 0 edge faces the other way), each with a pilot "
+        f"for an {board.screw} screw.",
+        blocking=True)]
+
+
+#: The box face a plan names, as an axis and a sign.
+_FACE_AXIS = {"front": "-y", "back": "+y", "left": "-x", "right": "+x"}
+_BOX_SIDE = r"\b{name}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.+\-*/()]+)"
+
+
+def _edge_faces(edge: str, pose: tuple[bool, int, int]) -> str:
+    """The box face a board edge looks out of, with the board laid in *pose*."""
+    swap, sx, sy = pose
+    sign = 1 if edge[0] == "+" else -1
+    if edge[1] == "x":
+        return (("+" if sign * sy > 0 else "-") + "y") if swap else \
+               (("+" if sign * sx > 0 else "-") + "x")
+    return (("+" if sign * sx > 0 else "-") + "x") if swap else \
+           (("+" if sign * sy > 0 else "-") + "y")
+
+
+def _port_edge_findings(plan: dict | None, requirements,
+                        brief) -> list[Finding]:
+    """A known board's port openings, against the edges its ports are on.
+
+    20261011_211124 stood a Pi 5 on posts exactly under its 58 x 49 holes,
+    and then cut its USB-A and Ethernet openings in the long -Y wall, and two
+    more USB-A in the +Y wall: the board has them on its short X = 85 edge,
+    which in that box faces +X. Every opening was a hole in a wall with no
+    port behind it, and the ports themselves were walled in. Where the ports
+    are is published (`Board.ports`), so it is checked:
+
+    * when the posts fix how the board lies (`_board_poses`), each opening
+      naming a connector the board has must be in the face that connector's
+      edge looks out of, under one of the poses the posts allow;
+    * when they do not, the board lies along the box's longer side, and an
+      opening for a connector on the board's SHORT edge must be in one of
+      the two short faces, and one on a long edge in a long face.
+
+    Blocking. Openings naming no connector, or one the board lacks, and a
+    box near square with no posts to go by, are left alone.
+    """
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    holds = str(fn.get("holds") or "") if isinstance(fn, dict) else ""
+    req = requirements if isinstance(requirements, dict) else {}
+    board = board_named(holds, req.get("part"), json.dumps(req.get("article") or ""),
+                        brief)
+    if board is None or not board.ports:
+        return []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    posts = _post_points(steps, params)
+    box = next((st for st in steps if "[enclosure]" in st), "")
+    sides = [_plan_value(m.group(1), params) if (m := re.search(
+        _BOX_SIDE.format(name=name), box, re.I)) else None
+        for name in ("length", "width")]
+    bounds = None
+    if None not in sides:
+        cx, cy = (_plan_value(m.group(1), params) if (m := re.search(
+            _BOX_CENTRE.format(axis=a), box, re.I)) else 0.0 for a in "xy")
+        cx, cy = cx or 0.0, cy or 0.0
+        bounds = (cx - sides[0] / 2, cx + sides[0] / 2,
+                  cy - sides[1] / 2, cy + sides[1] / 2)
+    poses = _board_poses(board, posts, bounds) if len(posts) >= 2 else []
+    if not poses:
+        if None in sides or abs(sides[0] - sides[1]) < 10:
+            return []
+        # The board along the box's longer side; either way round.
+        swap = sides[1] > sides[0]
+        poses = [(swap, sx, sy) for sx in (1, -1) for sy in (1, -1)]
+        how = "with the board along the box's longer side"
+    else:
+        how = "with the board on the posts this plan stands it on"
+
+    def port_for(name: str) -> tuple[str, str] | None:
+        for port, edge in board.ports:
+            if port == name or port.endswith(name) or name.endswith(port) \
+                    or port.startswith(name) or name.startswith(port):
+                return port, edge
+        return None
+
+    wrong: list[str] = []
+    want: dict[str, str] = {}
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
+            continue
+        face_hit = _OPENING_FACE.search(st)
+        named = _connectors_named(st)
+        if not face_hit or len(named) != 1:
+            continue
+        face = next(g for g in face_hit.groups() if g).lower()
+        face = _FACE_AXIS.get(face, face)
+        found = port_for(named[0])
+        if found is None:
+            continue
+        port, edge = found
+        allowed = sorted({_edge_faces(edge, pose) for pose in poses})
+        if face in allowed:
+            continue
+        side = (f"X = {board.size_mm[0]:g} short edge" if edge == "+x" else
+                "X = 0 short edge" if edge == "-x" else
+                "Y = 0 long edge" if edge == "-y" else
+                f"Y = {board.size_mm[1]:g} long edge")
+        wrong.append(f"step {n} cuts the {named[0]} opening in {face.upper()}")
+        want[port] = (f"the {port} is on its {side}, which faces "
+                      f"{' or '.join(a.upper() for a in allowed)}")
+    if not wrong:
+        return []
+    return [Finding(
+        "D3",
+        f"S{'; '.join(wrong)[1:]}. On a {board.name} board "
+        f"{'; '.join(want.values())} — {how}. An opening with no port behind "
+        f"it is a hole, and the port it was for is walled in. Cut each in the "
+        f"face its edge looks out of, centred on where the port sits along "
+        f"that edge ({board.edges}).",
+        blocking=True)]
+
+
+#: How far an opening may stop short of the connector it is for, top or bottom.
+PORT_HEIGHT_SLACK_MM = 1.0
+_STANDOFF_HEIGHT = re.compile(r"stand[_-]?off.*(?:height|_h$|len)", re.I)
+
+
+def _post_top(steps: list[str], params: dict, floor: float) -> float | None:
+    """The height the board's posts stand to: where a board on them sits."""
+    for st in steps:
+        if "[enclosure]" in st or not _POST_WORDS.search(st) or _NOT_A_POST.search(st):
+            continue
+        for tup in _TUPLE.finditer(st):
+            parts = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", p)
+                     for p in _top_level_split(tup.group(1))]
+            if len(parts) != 3:
+                continue
+            z0 = _plan_value(parts[2], params)
+            tall = next((v for w in ("length", "height") if (v := _plan_value(
+                _size_expr(st, w) or "", params)) is not None), None)
+            if z0 is not None and tall:
+                return z0 + tall
+    tall = next((v for k, v in params.items() if _STANDOFF_HEIGHT.search(k)), None)
+    return floor + tall if tall else None
+
+
+def _port_height_findings(plan: dict | None) -> list[Finding]:
+    """A port opening, against the height its connector actually stands at.
+
+    20261011_214700 stood a Pi on 3 mm posts on a 2 mm floor and centred
+    every port opening at z = 1.6 — the board's thickness, read as a height
+    — so each one ran down through the floor and stopped before the
+    connector it was for began: a 16 mm USB stack standing from 6.6 to 22.6
+    behind an opening from -6.9 to 10.1. On posts, the board sits at their
+    top, and every connector stands its `above_board_mm` over the board
+    (`CONNECTORS`). An edge connector's opening has to cover that, within
+    `PORT_HEIGHT_SLACK_MM`. Blocking; the finding gives the centre.
+
+    Only for a box `[enclosure]` builds (it stands on z = 0, its floor the
+    wall), with posts whose height the plan states, and openings naming one
+    connector with a centre and a height that resolve.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    box = next((st for st in steps if "[enclosure]" in st), None)
+    if box is None:
+        return []
+    params = _plan_params(plan or {})
+    hit = re.search(_BOX_SIDE.format(name="wall"), box, re.I)
+    floor = (_plan_value(hit.group(1), params) if hit else None) or 2.0
+    top = _post_top(steps, params, floor)
+    if top is None or top <= floor:
+        return []
+    board = top + BOARD_THICKNESS_MM
+    wrong = []
+    for n, st, whole in _opening_items(steps):
+        named = _connectors_named(st)
+        if len(named) != 1 or not _OPENING_FACE.search(st):
+            continue
+        con = CONNECTORS[named[0]]
+        coords = _centre_parts(st)
+        if con.entry != "edge" or not coords or len(coords) != 3:
+            continue
+        z = _plan_value(coords[2], params)
+        up = _opening_sizes(st, params)[1]
+        if z is None or not up:
+            continue
+        lo, hi = z - up / 2.0, z + up / 2.0
+        need_lo, need_hi = board, board + con.above_board_mm
+        if lo <= need_lo + PORT_HEIGHT_SLACK_MM and hi >= need_hi - PORT_HEIGHT_SLACK_MM:
+            continue
+        wrong.append(f"step {n}'s {con.name} opening runs z {lo:g} to {hi:g}, "
+                     f"and the {con.name} stands from {need_lo:g} to "
+                     f"{need_hi:g}: centre it at z {(need_lo + need_hi) / 2:g}")
+    if not wrong:
+        return []
+    return [Finding(
+        "D3",
+        f"The board stands on posts {top - floor:g} tall on a {floor:g} mm "
+        f"floor, so it sits at z {top:g} to {board:g}, and each connector "
+        f"stands its own height above that. S{'; '.join(wrong)[1:]}. "
+        f"An opening that does not cover its connector leaves the plug "
+        f"striking the wall.",
+        blocking=True)]
+
+
+def _fmt_size(size: tuple[float, float], round_: bool) -> str:
+    return f"Ø{size[0]:g}" if round_ else f"{size[0]:g} x {size[1]:g}"
+
+
+#: Space left between an opening and the boss behind its wall.
+BOSS_CLEARANCE_MM = 0.5
+_CLOSURE_WORD = re.compile(r"\bclosure\b", re.I)
+_ENCLOSURE_SLOT = r"\b{name}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.+\-*/()]+)"
+
+
+def _enclosure_box(step: str, params: dict) -> dict | None:
+    """The numbers an `[enclosure]` step builds, through `enclosure_layout`."""
+    import fusion_actions
+    act = fusion_actions.get("enclosure")
+    slots = {sl.name: sl.default for sl in act.slots if not sl.required}
+    keys = [sl.name[:-3] if sl.name.endswith("_mm") else sl.name for sl in act.slots]
+    for sl in act.slots:
+        key = sl.name[:-3] if sl.name.endswith("_mm") else sl.name
+        # "lid_thickness_mm 1" names the lid; "base and lid: length 90" does
+        # not, and read as the lid it made the lid 90 mm thick and the box
+        # unbuildable, so every check on it went quiet (20261011_182839). A
+        # value that is itself another slot's name is prose, not a value.
+        hit = None
+        for pattern in (_ENCLOSURE_SLOT.format(name=re.escape(key)),
+                        _ENCLOSURE_SLOT.format(name=re.escape(key) + "_thickness")):
+            for found in re.finditer(pattern, step, re.I):
+                word = found.group(1).lower()
+                if word.startswith("_"):
+                    continue    # "lid_thickness_mm": a longer name, read below
+                if sl.kind in ("mm", "coord") and any(
+                        word.startswith(k.lower()) for k in keys if k != key):
+                    continue
+                hit = found
+                break
+            if hit:
+                break
+        if not hit:
+            continue
+        if sl.kind == "enum":
+            # "closure=screws." ends its sentence; the full stop is not the value
+            slots[sl.name] = hit.group(1).strip("'\"`.,;)(")
+        elif sl.kind in ("mm", "coord"):
+            val = _plan_value(hit.group(1), params)
+            if val is not None:
+                slots[sl.name] = val
+    if "closure" not in slots and re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?m\d", step, re.I):
+        # "screw M3" with no closure named is a screwed box (20261011_142659).
+        slots["closure"] = "screws"
+    if not all(k in slots for k in ("length_mm", "width_mm", "height_mm",
+                                    "closure")):
+        return None
+    if str(slots["closure"]).lower() not in ("plain", "lip", "screws"):
+        return None
+    slots["closure"] = str(slots["closure"]).lower()
+    if slots.get("screw") not in fusion_actions.ENCLOSURE_SCREWS:
+        slots["screw"] = "M3"
+    try:
+        return dict(fusion_actions.enclosure_layout(slots), slots=slots)
+    except (fusion_actions.ActionError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _boss_clearance_findings(plan: dict) -> list[Finding]:
+    """A wall opening cut where `[enclosure]` stands a screw boss behind it.
+
+    20261011_041913 planned an RJ45 opening 16.5 wide centred 35 along the -Y
+    wall of a 90 mm box closed with screws. The opening ran to 43.25. The
+    M3 boss in that corner stands behind the wall from 37.8, so every cut
+    went 2 mm through the wall and into the boss: "opened no passage", four
+    times over, each one rolling its batch back. The action's own note says
+    to keep mounted parts clear of the corners. Nothing checked it, and the
+    numbers to check it with are `enclosure_layout`'s own.
+
+    Blocking, with the span the face can take and where to move the opening.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    box = next((b for b in (_enclosure_box(st, params) for st in steps
+                            if "[enclosure]" in st) if b), None)
+    if not box or box.get("closure") != "screws":
+        return []
+    sl = box["slots"]
+    findings: list[Finding] = []
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
+            continue
+        face = _OPENING_FACE.search(st)
+        coords = _centre_parts(st)
+        if not (face and coords):
+            continue
+        key = next(g for g in face.groups() if g).lower()
+        along = 1 if key in ("+x", "-x", "left", "right") else 0
+        width, _ = _opening_sizes(st, params)
+        if len(coords) < 2 or not width:
+            continue
+        c = _plan_value(coords[along], params)
+        if c is None:
+            continue
+        mid = sl["center_y_mm"] if along else sl["center_x_mm"]
+        half = (sl["width_mm"] if along else sl["length_mm"]) / 2.0
+        reach = half - box["inset"] - box["boss_dia"] / 2.0 - BOSS_CLEARANCE_MM
+        lo, hi = c - width / 2.0, c + width / 2.0
+        if lo >= mid - reach and hi <= mid + reach:
+            continue
+        axis = "y" if along else "x"
+        if lo < mid - half or hi > mid + half:
+            # OFF THE END OF THE WALL. 20261011_095845 centred a USB-C opening
+            # at y 34.9 on a wall that ends at 30.5; the builder clamped it to
+            # the corner and cut into the boss there. The gate passed it.
+            findings.append(Finding(
+                "D9",
+                f"Step {n} cuts a {width:g} wide opening through the {key} "
+                f"wall at {axis} {lo:g} to {hi:g}, and that wall runs only "
+                f"from {axis} {mid - half:g} to {mid + half:g}: the opening "
+                f"hangs off its end. If the position was measured from a "
+                f"corner, the box is centred at {axis} {mid:g}. An opening "
+                f"on this wall fits between {axis} {mid - reach:g} and "
+                f"{mid + reach:g}, clear of the corner bosses.",
+                blocking=True))
+            continue
+        edge = round(half - box["inset"] + box["boss_dia"] / 2.0, 2)
+        inner = round(half - box["inset"] - box["boss_dia"] / 2.0, 2)
+        if width > 2 * reach:
+            fix = f"narrow it to {2 * reach:g} or less"
+        else:
+            room = reach - width / 2.0
+            fix = f"centre it between {mid - room:g} and {mid + room:g}"
+        findings.append(Finding(
+            "D9",
+            f"Step {n} cuts a {width:g} wide opening through the {key} wall "
+            f"at {axis} {lo:g} to {hi:g}, and the box's {sl['screw']} screw "
+            f"bosses (Ø{box['boss_dia']:g}, one in each inside corner) "
+            f"stand behind that wall at {axis} {mid - edge:g} to "
+            f"{mid - inner:g} and {mid + inner:g} to {mid + edge:g}: the cut "
+            f"runs into a boss, carving away what a lid screw bites, and "
+            f"where it meets the boss square on it opens no passage at all. "
+            f"An opening on this wall fits between {axis} "
+            f"{mid - reach:g} and {mid + reach:g}; {fix}.",
+            blocking=True))
+    return findings
+
+
+#: The face each word names, the way `face_pocket` turns it into a direction.
+_FACE_WORD_AXIS = {"front": "-y", "back": "+y", "left": "-x", "right": "+x",
+                   "top": "+z", "bottom": "-z"}
+_WORD_THEN_AXIS = re.compile(r"\b(front|back|left|right)\s+(?:face|wall|side)?\s*"
+                             r"\(\s*([+-][XY])\s*\)", re.I)
+_AXIS_THEN_WORD = re.compile(r"(?<![\w(,])([+-][XY])\s*(?:face|wall|side)?\s*"
+                             r"\(\s*(front|back|left|right)\s*\)", re.I)
+_AXIS_FACE = re.compile(r"(?<![\w(,])([+-][XY])\s+(?:face|wall|side)\b|\bface\s*[=:]?"
+                        r"\s*[\x22\x27`]?([+-][XY])\b|\(\s*([+-][XY])\s*\)", re.I)
+_WORD_FACE = re.compile(r"\b(front|back|left|right)\s+(?:face|wall|side)\b|\bface\s*"
+                        r"[=:]?\s*[\x22\x27`]?(front|back|left|right)\b", re.I)
+#: How far off its wall's outside plane an opening's centre may sit — the wall
+#: itself, and a little: a centre on the inside face or mid-wall is fine.
+FACE_PLANE_SLACK_MM = 1.5
+
+
+def _face_position_findings(plan: dict | None) -> list[Finding]:
+    """An opening named for one wall of a box and centred on another.
+
+    20261011_055920 put a Pi 5's USB-C "on back face (-Y)" — back is +Y in
+    `face_pocket`, so the builder cut the wrong wall — and its Ethernet "on
+    right face (+X) ... center at (-15.0, 32.0, 14.0)": the right wall of a
+    93 x 64 box is at x 46.5, and y 32 is the BACK wall. `face_pocket` cuts
+    the face it is told at the point it is given; with the two disagreeing it
+    opens nothing ("no material under (46.50, 32.00, 14.00)") and the builder
+    spent the run on it. 13 of the 42 logged steps that wrote both a face word
+    and an axis contradicted themselves.
+
+    Blocking, for an `[enclosure]` plan's side-wall openings: a face word and
+    an axis that disagree; and a centre whose coordinate across the named
+    wall is not on that wall, naming the wall it IS on when it is on one.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    box_step = next((st for st in steps if "[enclosure]" in st), None)
+    if box_step is None:
+        return []
+    with_closure = box_step if _CLOSURE_WORD.search(box_step) else box_step + ", closure=plain"
+    box = _enclosure_box(with_closure, params)
+    if not box:
+        return []
+    sl = box["slots"]
+    planes = {"-x": sl["center_x_mm"] - sl["length_mm"] / 2.0,
+              "+x": sl["center_x_mm"] + sl["length_mm"] / 2.0,
+              "-y": sl["center_y_mm"] - sl["width_mm"] / 2.0,
+              "+y": sl["center_y_mm"] + sl["width_mm"] / 2.0}
+    slack = float(sl["wall_mm"]) + FACE_PLANE_SLACK_MM
+    findings: list[Finding] = []
+    for n, st, _whole in _opening_items(steps):
+        clash = _WORD_THEN_AXIS.search(st) or _AXIS_THEN_WORD.search(st)
+        if clash:
+            a, b = clash.groups()
+            word, axis = (a, b) if a.lower() in _FACE_WORD_AXIS else (b, a)
+            if _FACE_WORD_AXIS[word.lower()] != axis.lower():
+                right_word = next(w for w, ax in _FACE_WORD_AXIS.items()
+                                  if ax == axis.lower())
+                findings.append(Finding(
+                    "D9",
+                    f"Step {n} calls one wall two things: \"{clash.group(0)}\". "
+                    f"In this system {word.lower()} is "
+                    f"{_FACE_WORD_AXIS[word.lower()].upper()} — front -Y, back "
+                    f"+Y, left -X, right +X — so the builder cuts the other "
+                    f"wall. If {axis.upper()} is meant, write \"{right_word} "
+                    f"({axis.upper()})\".",
+                    blocking=True))
+                continue
+        hit = _AXIS_FACE.search(st)
+        axis = next((g for g in hit.groups() if g), "").lower() if hit else ""
+        if not axis:
+            word = _WORD_FACE.search(st)
+            axis = _FACE_WORD_AXIS[next(g for g in word.groups() if g).lower()] if word else ""
+        coords = _centre_parts(st)
+        if axis not in planes or not coords or len(coords) != 3:
+            continue
+        across = 0 if axis[1] == "x" else 1
+        value = _plan_value(coords[across], params)
+        if value is None or abs(value - planes[axis]) <= slack:
+            continue
+        on = next((k for k, v in planes.items()
+                   if k[1] == axis[1] and abs(value - v) <= slack), None)
+        if on is None:
+            other = 1 - across
+            other_value = _plan_value(coords[other], params)
+            on = next((k for k, v in planes.items() if k[1] != axis[1]
+                       and other_value is not None
+                       and abs(other_value - v) <= slack), None)
+        name = "xy"[across]
+        where = (f" — that point is on the {on.upper()} wall" if on else "")
+        findings.append(Finding(
+            "D9",
+            f"Step {n} cuts through the {axis.upper()} wall, which stands at "
+            f"{name} = {planes[axis]:g}, and centres the opening at "
+            f"{name} = {value:g}{where}. face_pocket cuts the face it is told "
+            f"at the point it is given, so with the two disagreeing it opens "
+            f"nothing or opens the wrong wall. Name the wall the connector "
+            f"faces and put the centre on it ({name} = {planes[axis]:g}).",
+            blocking=True))
+    return findings
+
+
+_START_TUPLE = re.compile(r"\b(?:start(?:ing)?\s*(?:at|point)?|at)\s*[=:]?\s*"
+                          r"\(((?:[^()]|\([^()]*\))*)\)", re.I)
+
+
+def _standoff_boss_findings(plan: dict) -> list[Finding]:
+    """A standoff for the board put where the lid's screw boss already stands.
+
+    20261011_123828 planned four standoffs at (+-40, +-25.5) in a 90 x 61 box
+    closed with M3 screws. `enclosure_layout` stands the lid's bosses at
+    (+-41.06, +-26.56), Ø6.6, so each standoff was swallowed by a boss: the
+    finished case had four corner columns and nothing at the board's own
+    holes. A board's mounting pattern is a fact about the board; the corners
+    of the box are where its lid screws go.
+
+    Blocking, for a vertical `[rod]` step that starts inside a screws box and
+    whose axis comes within the two radii of a boss.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    box = next((b for b in (_enclosure_box(st, params) for st in steps
+                            if "[enclosure]" in st) if b), None)
+    if not box or box.get("closure") != "screws":
+        return []
+    findings: list[Finding] = []
+    for n, st in enumerate(steps, 1):
+        if "[rod]" not in st or not re.search(r"\b(?:axis\s*=?\s*z|along\s+z)\b", st, re.I):
+            continue
+        start = _START_TUPLE.search(st)
+        if not start:
+            continue
+        coords = [re.sub(r"^\s*[xyzXYZ]\s*=\s*", "", c)
+                  for c in _top_level_split(start.group(1))]
+        if len(coords) < 2:
+            continue
+        x, y = (_plan_value(c, params) for c in coords[:2])
+        dia = _plan_value(_size_expr(st, r"(?:diameter|dia)") or "", params) or 0.0
+        if x is None or y is None:
+            continue
+        for bx, by in box["bosses"]:
+            gap = math.hypot(x - bx, y - by)
+            if gap < (box["boss_dia"] + dia) / 2.0:
+                findings.append(Finding(
+                    "D3",
+                    f"Step {n} stands a post at ({x:g}, {y:g}), inside the "
+                    f"lid's {box['slots']['screw']} screw boss at ({bx:g}, "
+                    f"{by:g}) (Ø{box['boss_dia']:g}): it merges into the boss "
+                    f"and holds nothing. A board's standoffs go under ITS OWN "
+                    f"mounting holes — a fact about the board to look up — "
+                    f"and the box's corners are where the lid screws go.",
+                    blocking=True))
+                break
+    return findings
+
+
+#: Space to leave between the device and a boss, and the share of the base's
+#: height above which an opening that reaches the rim is a notch, not a port.
+DEVICE_BOSS_CLEARANCE_MM = 0.5
+RIM_NOTCH_SHARE = 0.5
+
+
+def _device_fit_findings(plan: dict) -> list[Finding]:
+    """The device a screwed box holds, against the bosses it closes with; and
+    openings that cut the rim away.
+
+    20261011_182839 built an 85 x 56 Pi into a 90 x 61 box closed with M3
+    screws. `enclosure_layout` stands a Ø6.6 boss in each inside corner,
+    centred 3.94 in from the walls, so each boss sat on a corner of the
+    board: the board could not go in, and its standoffs were swallowed by the
+    bosses. The same plan cut two 45 x 25 mm port windows in a 26 mm base,
+    from the floor up through the rim, leaving the walls as two prongs and
+    the lid nothing to sit on along them.
+
+    Both blocking. The first is the device (`design_intent.function.
+    article_mm`, laid along the box) centred in the box against each boss
+    circle; the finding gives the box that clears them. The second is a
+    side-wall opening taller than `RIM_NOTCH_SHARE` of the base that runs up
+    to its rim, so a small cable notch at the rim is left alone.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    box_step = next((st for st in steps if "[enclosure]" in st), None)
+    if box_step is None:
+        return []
+    box = _enclosure_box(box_step, params)
+    if not box:
+        return []
+    sl = box["slots"]
+    findings: list[Finding] = []
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    article = _three_dims(fn.get("article_mm")) if isinstance(fn, dict) else None
+    if box.get("closure") == "screws" and article is not None:
+        foot = sorted(article, reverse=True)[:2]
+        along_x = sl["length_mm"] >= sl["width_mm"]
+        half_a = (foot[0] if along_x else foot[1]) / 2.0
+        half_b = (foot[1] if along_x else foot[0]) / 2.0
+        r = box["boss_dia"] / 2.0 + DEVICE_BOSS_CLEARANCE_MM
+        hit = []
+        for bx, by in box["bosses"]:
+            dx = max(abs(bx - sl["center_x_mm"]) - half_a, 0.0)
+            dy = max(abs(by - sl["center_y_mm"]) - half_b, 0.0)
+            if math.hypot(dx, dy) < r:
+                hit.append((bx, by))
+        if hit:
+            need_l = 2 * (half_a + r + box["inset"]) if along_x else 2 * (half_b + r + box["inset"])
+            need_w = 2 * (half_b + r + box["inset"]) if along_x else 2 * (half_a + r + box["inset"])
+            findings.append(Finding(
+                "D3",
+                f"The {fn.get('holds') or 'device'} ({foot[0]:g} x {foot[1]:g}) does "
+                f"not fit between the lid's {sl['screw']} screw bosses: centred "
+                f"in this {sl['length_mm']:g} x {sl['width_mm']:g} box, its corners "
+                f"run into the Ø{box['boss_dia']:g} bosses at "
+                f"{', '.join(f'({x:g}, {y:g})' for x, y in hit[:4])}. Make the box "
+                f"at least {math.ceil(need_l):g} long, or at least "
+                f"{math.ceil(need_w):g} wide — then the corners and the board's "
+                f"own holes sit clear of the bosses.",
+                blocking=True))
+    base_h, floor = box["base_h"], float(sl["wall_mm"])
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole) or not _OPENING_FACE.search(st):
+            continue
+        coords = _centre_parts(st)
+        _w, h = _opening_sizes(st, params)
+        z = _plan_value(coords[2], params) if coords and len(coords) == 3 else None
+        if h is None or z is None:
+            continue
+        top = z + h / 2.0
+        if top >= base_h - 0.5 and h > RIM_NOTCH_SHARE * (base_h - floor):
+            findings.append(Finding(
+                "D3",
+                f"Step {n} cuts a {h:g} mm tall opening up to z {top:g}, through "
+                f"the rim of a {base_h:g} mm base: it leaves the wall as two "
+                f"prongs and the lid nothing to sit on there. Size it to the "
+                f"connectors behind it and keep it at least a wall below the "
+                f"rim (top under z {base_h - floor:g}).",
+                blocking=True))
+    return findings
+
+
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:
     """A plan parameter contradicting the SPEC dimension of the same name.
 
@@ -5514,6 +7202,140 @@ def _constraint_findings(plan, requirements, envelope, fam) -> list[Finding]:
     return findings
 
 
+#: Parts a user names that a plan can quietly leave out, and the words a plan
+#: building one would use. Deliberately few, and each one a separate PIECE or a
+#: mechanism, never a quality: "a lid" is checkable; "sturdy" is not.
+NAMED_PARTS = {
+    "lid": ("lid", "lids", "cover", "cap", "enclosure", "hinge"),
+    "hinge": ("hinge", "hinged", "knuckle", "pivot"),
+    "handle": ("handle", "grip", "loop"),
+    "drawer": ("drawer", "drawers"),
+    "door": ("door", "doors", "flap"),
+}
+
+#: A brief that wants a device's connectors reachable, and the words a plan
+#: cutting openings for them would use. A live 2026-10-10 Pi 5 run ("it needs
+#: all the plugs accessible") was approved with no opening at all: the lid,
+#: the bosses and the screw holes were all there, the ports were not.
+_WANTS_ACCESS = re.compile(r"\b(?:ports?|plugs?|connectors?|sockets?)\b", re.I)
+_CUTTING = re.compile(r"\bcut|pocket|slot_cut|\bslot|operation[ =:]*cut", re.I)
+_EXPOSING = re.compile(r"\bports?\b|\bplugs?\b|connector|\busb|\bhdmi|ethernet|"
+                       r"\bjack|socket|expose|access|opening|cut-?outs?|window|"
+                       r"aperture|\bslots?\b", re.I)
+
+
+def _named_part_findings(plan, brief) -> list[Finding]:
+    """A part the USER named, that no step of the plan builds.
+
+    A live 2026-10-10 Pi 5 case brief said "a screw on lid on the top for m3
+    screws"; the approved plan built an open box — no lid, no step that so much
+    as said the word — and every check passed it, because they measure what a
+    plan builds against the knowledge and nothing compared it with what the
+    user asked for by name. `_dropped_requirement_findings` reads the spec's
+    `features`, and a lid lives in its `constraints`, where the plan is free.
+
+    Blocking, and narrow on purpose: only the parts in `NAMED_PARTS`, only when
+    the brief's own words name one (an explicit "no lid" / "lidless" silences
+    it, see `_negated`), and only when the plan uses none of the words a plan
+    building one would use. Silent when no brief is supplied.
+    """
+    if not brief:
+        return []
+    text = str(brief)
+    plan_words, _ = _plan_vocabulary(plan)
+    findings: list[Finding] = []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else [str(raw or "")]
+    # An opening is a step that CUTS and says what it lets through. Judged
+    # step by step: "cut a pocket ... to expose the HDMI/USB/Ethernet
+    # connectors", "cut the port cutouts", "cut port slots" all count, and a
+    # lid-recess pocket or a screw hole does not.
+    opens = any(_CUTTING.search(st) and _EXPOSING.search(st) for st in steps)
+    if (_WANTS_ACCESS.search(text) and not _negated("port", text)
+            and not opens):
+        findings.append(Finding(
+            "D9",
+            f"The brief wants the device's connectors reachable "
+            f"(\"{_brief_quote(text, _WANTS_ACCESS.search(text).group(0))}\") "
+            f"and no step cuts an opening for them. Cut them through the "
+            f"walls they face — [face_pocket] through=yes on the base's sides — "
+            f"sized generously where a connector's exact position is not "
+            f"established.",
+            blocking=True))
+    for part, words in NAMED_PARTS.items():
+        if not re.search(rf"\b{part}s?\b", text, re.I) or _negated(part, text):
+            continue
+        if _shares_a_word(set(words), plan_words):
+            continue
+        findings.append(Finding(
+            "D9",
+            f"The brief asks for a {part} (\"{_brief_quote(text, part)}\") and no "
+            f"step or parameter in this plan builds one — nothing in it says "
+            f"{', '.join(words[:3])}. The user named it, so the part is not "
+            f"finished without it: add the steps that make it"
+            + (" ([enclosure] builds a box and its lid together, closure "
+               "`screws` for a screwed lid)" if part == "lid" else "")
+            + ".",
+            blocking=True))
+    return findings
+
+
+def _brief_quote(text: str, word: str, span: int = 50) -> str:
+    """The stretch of the brief around *word*, for a finding to quote."""
+    found = re.search(rf"\b{word}s?\b", text, re.I)
+    if not found:
+        return ""
+    start = max(0, found.start() - span // 2)
+    return " ".join(text[start:found.end() + span // 2].split())
+#: How tall a device with plugs on it is, at the least. A bare circuit board
+#: is 1.6 mm; the lowest board-edge connector a user plugs into (USB-C) adds
+#: about 3.2 on top, and a USB-A or Ethernet jack 7 to 13.
+DEVICE_MIN_HEIGHT_MM = 4.5
+_CONNECTORS = re.compile(r"\b(?:ports?|plugs?|connectors?|usb|hdmi|ethernet|"
+                         r"jack|sockets?|headers?|gpio)\b", re.I)
+_BOARD = re.compile(r"\b(?:board|pcb|raspberry|arduino|esp32|module|"
+                    r"controller|pi \d)\b", re.I)
+
+
+def _device_height_findings(intent: dict, plan: dict, requirements,
+                            brief) -> list[Finding]:
+    """A case for a device, sized for its bare circuit board.
+
+    "A CASE IS SIZED BY THE DEVICE, AND A DEVICE IS NOT ITS CIRCUIT BOARD" is in
+    FUNCTIONAL_FIT in capitals, and nothing measured it. A live 2026-10-10 Pi 5
+    run — the brief: "it needs all the plugs accessible" — recorded the board as
+    85 x 56 x 1.6 ("typical PCB thickness", assumed), and planned a case 6 mm
+    tall over a 2 mm cavity: a Pi 5 with its USB and Ethernet stack stands
+    about 17.
+
+    Blocking when the part encloses an article that is a board, the brief or
+    spec talks about its connectors, and the article's smallest size is under
+    `DEVICE_MIN_HEIGHT_MM` — less than a board with the lowest connector on it.
+    """
+    fn = intent.get("function")
+    if not isinstance(fn, dict) or str(fn.get("mode") or "").lower() != "encloses":
+        return []
+    article = _three_dims(fn.get("article_mm"))
+    holds = str(fn.get("holds") or "")
+    if article is None or min(article) >= DEVICE_MIN_HEIGHT_MM:
+        return []
+    context = " ".join([str(brief or ""), holds,
+                        json.dumps(requirements or {}, default=str)])
+    if not (_BOARD.search(holds) and _CONNECTORS.search(context)):
+        return []
+    return [Finding(
+        "D3",
+        f"The part is a case for a device with connectors, and it is sized "
+        f"for {holds or 'the device'} at {min(article):g} mm — the bare "
+        f"circuit board. A device stands as tall as its TALLEST CONNECTOR "
+        f"(a USB-A or Ethernet jack is 7-13 mm above the board) plus whatever "
+        f"it stands on, so a cavity built round the board alone leaves no room "
+        f"for the plugs it exists to expose. Use the device's height with its "
+        f"connectors — look it up — and size the cavity and the openings from "
+        f"that.",
+        blocking=True)]
+
+
 def _family_feature_findings(plan, requirements, fam_name,
                              fam) -> list[Finding]:
     """A feature without which the object is not that object.
@@ -5573,7 +7395,8 @@ def _family_feature_findings(plan, requirements, fam_name,
 def _parameter_findings(plan, fam_name, fam) -> list[Finding]:
     findings: list[Finding] = []
     for name, value in _parameters(plan):
-        if _OPENING_PARAM.search(name) and value < MIN_OPENING:
+        if (_OPENING_PARAM.search(name) and not _NOT_A_HAND_GAP.search(name)
+                and value < MIN_OPENING):
             findings.append(Finding(
                 "D3",
                 f"Parameter '{name}' is {value:g} mm. {MIN_OPENING:g} mm is the "
@@ -5916,7 +7739,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
 
-    findings += _finishing_findings(state)
+    findings += _finishing_findings(state, plan)
     findings += _body_count_findings(bodies, plan, requirements)
     findings += _consumed_gear_findings(state)
     findings += _hollow_findings(bodies, fam_name, fam)
@@ -6368,9 +8191,30 @@ def _finishing_ran(state: dict) -> bool | None:
         for e in timeline if isinstance(e, dict) and _applied(e))
 
 
-def _finishing_findings(state: dict) -> list[Finding]:
+def _rounded_by_construction(state: dict, plan) -> bool:
+    """Are the outside edges rounded by the body's own shape, not a fillet?
+
+    `[enclosure]` draws its base and lid with rounded vertical corners (R3
+    unless told `corner_r_mm` 0), so a case built with it is rounded where a
+    hand meets it and has no fillet FEATURE to show for it. A live 2026-10-10
+    Pi 5 case was failed D1 — "sharp on every edge" — twice for that, and a
+    second fillet on the same corners cannot form, so the rebuild could not
+    satisfy it. Both sides are asked: the plan builds with `[enclosure]` and
+    does not zero its radius, AND a built body really has smooth (tangent)
+    edges — so a plan that merely names the action proves nothing.
+    """
+    raw = (plan or {}).get("steps") if isinstance(plan, dict) else None
+    text = "\n".join(map(str, raw)) if isinstance(raw, list) else str(raw or "")
+    if "[enclosure]" not in text or re.search(r"corner_r(?:_mm)?\s*[=:]?\s*0\b",
+                                               text):
+        return False
+    return any(isinstance(b, dict) and (b.get("tangent_edges") or 0) >= 4
+               for b in state.get("bodies") or [])
+
+
+def _finishing_findings(state: dict, plan=None) -> list[Finding]:
     ran = _finishing_ran(state)
-    if ran is not False:
+    if ran is not False or _rounded_by_construction(state, plan):
         return []
     timeline = state.get("timeline")
     return [Finding(

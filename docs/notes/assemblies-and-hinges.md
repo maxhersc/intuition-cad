@@ -139,7 +139,7 @@ success fails the group. 5 mutations fail `test_actions`.
 
 ### What the build then did, and what measured none of it
 
-The gate's third rejection hit `MAX_DESIGN_REVISIONS` (2) and the builder built
+The gate's third rejection hit `MAX_DESIGN_REVISIONS` (then 2, now 1) and the builder built
 the last plan: a shelled base, a flat lid, a 0.8 mm web, unioned into one 'Box'.
 The plan was prose, and the builder prompt said — falsely since `20260821_121808`
 — that *"No plan in this system's logged history has ever written one"* marker,

@@ -222,6 +222,26 @@ both["design_intent"]["function"]["closed_by"]["-Z"] = "the floor, opposite +Z"
 untouched("removing the entry would not clear it — another entry names +Z too",
           both)
 
+# A 2026-10-10 baseline listed its own opening as "none": the gate's first two
+# rounds both asked for it to be removed.
+OPEN = copy.deepcopy(LIDDED)
+OPEN["design_intent"]["function"]["closed_by"]["+Z"] = (
+    "none — the opening faces straight up, so gravity keeps the battery in")
+before = texts(design_checks._function_findings(OPEN["design_intent"], OPEN))
+fixed, notes = plan_repair.repair(OPEN)
+after = texts(design_checks._function_findings(fixed["design_intent"], fixed))
+check("an access entry that says NOTHING closes it is blocked as written",
+      any(contradiction in t for t in before), before)
+check("  ...and repaired: the entry goes, the finding with it",
+      not any(contradiction in t for t in after)
+      and set(fixed["design_intent"]["function"]["closed_by"]) == {"-Z", "sides"},
+      after)
+walled_open = copy.deepcopy(walled)
+walled_open["design_intent"]["function"]["closed_by"]["+Y"] = (
+    "the base wall, with an opening for the ports")
+untouched("a wall that merely HAS an opening is not an entry saying it is open",
+          walled_open)
+
 # ═══════════════════════════════════════════════════════════════════════════
 section("a parameters-only step in a marked plan gets its marker")
 
@@ -266,5 +286,242 @@ check("the log records the repairs",
       LOGGED and LOGGED[-1][2].get("repairs"), LOGGED and LOGGED[-1][2])
 check("the run's loop trail says a repair happened",
       any("repaired without a model call" in t for t in ctx.trail), ctx.trail)
+section("a fillet of corners [enclosure] already rounded is dropped")
+# 20261011_041913: [enclosure] closure screws, then "Fillet all external
+# vertical edges of Base and Lid at R2mm". The kernel found no edge there to
+# fillet, and the builder spent nine turns walking the radius down to 0.1.
+_box_plan = {
+    "design_intent": {"function": {"closed_by": {"-X": "the wall (step 2)",
+                                                 "-Y": "the wall (step 4)"}}},
+    "parameters": [{"name": "w", "value_mm": 2,
+                    "description": "rounded in step 4"}],
+    "steps": [
+        "1. [user_parameters] Create the parameters.",
+        "2. [enclosure] Build base and lid: length=90, width=61, height=20, "
+        "closure='screws', base_body='Base', lid_body='Lid'.",
+        "3. [face_pocket] Cut USB-C opening on Base: face='-Y', width=12.5, "
+        "height=7, centre at (0, -30.5, 8), through=yes.",
+        "4. [fillet_edges] Fillet all external vertical edges of Base and Lid "
+        "at R4mm.",
+        "5. [fillet_edges] Fillet the top edge of 'Lid' at R1 (where=top).",
+        "6. [make_component] File 'Base' as part 'BasePart' (grounded)."]}
+_fixed, _notes = plan_repair.repair(_box_plan)
+check("the outer-vertical fillet after [enclosure] is removed",
+      len(_fixed["steps"]) == 5
+      and not any("vertical" in s for s in _fixed["steps"]), _fixed["steps"])
+check("  ...its radius goes to the box's corner_r_mm",
+      "corner_r_mm=4" in _fixed["steps"][1], _fixed["steps"][1])
+check("  ...the steps after it are renumbered",
+      _fixed["steps"][3].startswith("4. [fillet_edges] Fillet the top edge")
+      and _fixed["steps"][4].startswith("5. [make_component]"), _fixed["steps"])
+check("  ...and a citation of the removed step now cites the box",
+      _fixed["parameters"][0]["description"] == "rounded in step 2"
+      and _fixed["design_intent"]["function"]["closed_by"]["-Y"]
+      == "the wall (step 2)", _fixed)
+check("  ...with a note saying why",
+      any("already rounds the box's four vertical outside corners" in n
+          for n in _notes), _notes)
+check("  ...and the plan it was given is untouched",
+      len(_box_plan["steps"]) == 6)
 
-raise SystemExit(report(min_checks=40))
+_stated = copy.deepcopy(_box_plan)
+_stated["steps"][1] = _stated["steps"][1].replace("closure=", "corner_r_mm=5, closure=")
+check("a corner radius the box already states is kept",
+      "corner_r_mm=5" in plan_repair.repair(_stated)[0]["steps"][1]
+      and len(plan_repair.repair(_stated)[0]["steps"]) == 5)
+_sharp = copy.deepcopy(_box_plan)
+_sharp["steps"][1] = _sharp["steps"][1].replace("closure=", "corner_r_mm=0, closure=")
+check("a box stated sharp takes the fillet's radius instead",
+      "corner_r_mm=4," in plan_repair.repair(_sharp)[0]["steps"][1])
+# A radius over 0 and no more than the wall cannot go on the box: the shell
+# leaves its inside corner nothing to round (20261011_135349, R0.8 on a 0.8
+# wall, never built).
+_thin = copy.deepcopy(_box_plan)
+_thin["steps"][1] = _thin["steps"][1].replace("closure=", "wall=0.8, closure=")
+_thin["steps"][3] = "4. [fillet_edges] Fillet all external vertical edges of Base at R0.8mm."
+_thin_fixed = plan_repair.repair(_thin)[0]
+check("a fillet no bigger than the wall is dropped, its radius NOT put on the box",
+      len(_thin_fixed["steps"]) == 5 and "corner_r_mm" not in _thin_fixed["steps"][1],
+      _thin_fixed["steps"][1])
+_thin_sharp = copy.deepcopy(_thin)
+_thin_sharp["steps"][1] = _thin_sharp["steps"][1].replace("closure=", "corner_r_mm=0, closure=")
+check("  ...and on a box stated square it is a real fillet, and stays",
+      len(plan_repair.repair(_thin_sharp)[0]["steps"]) == 6)
+import fusion_actions as _fa_r  # noqa: E402
+_args = {"length_mm": 89, "width_mm": 60, "height_mm": 20, "closure": "screws",
+         "wall_mm": 0.8, "lid_mm": 0.8, "corner_r_mm": 0.8, "center_x_mm": 0,
+         "center_y_mm": 0, "lip_mm": 1.5, "clearance_mm": 0.2, "screw": "M3",
+         "base_body": "Base", "lid_body": "Lid"}
+try:
+    _fa_r.enclosure_layout(_args)
+    _why = ""
+except _fa_r.ActionError as exc:
+    _why = str(exc)
+check("[enclosure] refuses a corner radius no bigger than its wall, and says why",
+      "no more than the 0.8 mm wall" in _why, _why)
+check("  ...and takes one just over it, or 0",
+      bool(_fa_r.enclosure_layout(dict(_args, corner_r_mm=1.0)))
+      and bool(_fa_r.enclosure_layout(dict(_args, corner_r_mm=0))))
+_slot = copy.deepcopy(_box_plan)
+_slot["steps"][3] = ("4. [fillet_edges] where = outer_vertical radius=0.5 "
+                     "target='Base'")
+check("written as slots, with the radius after the where",
+      len(plan_repair.repair(_slot)[0]["steps"]) == 5
+      and "corner_r_mm" not in plan_repair.repair(_slot)[0]["steps"][1])
+_quoted = copy.deepcopy(_box_plan)
+_quoted["steps"][3] = ("4. [fillet_edges] Fillet outer vertical edges of 'Base' "
+                       "at radius 2 (where='outer_vertical').")
+check("  ...and with the where quoted, as 20261011_123828 wrote it",
+      len(plan_repair.repair(_quoted)[0]["steps"]) == 5)
+
+for _why, _line in (
+        ("a step that also breaks the top edges",
+         "4. [fillet_edges] Fillet the outer vertical and top edges of Base at R2"),
+        ("inner edges",
+         "4. [fillet_edges] Fillet the inner vertical edges of Base at R1"),
+        ("a body the box did not make",
+         "4. [fillet_edges] Fillet the outer vertical edges of 'Bracket' at R2"),
+        ("edges round an opening",
+         "4. [fillet_edges] Fillet the outer vertical edges of the port opening at R1"),
+        ("vertical edges that are not the outside",
+         "4. [fillet_edges] Fillet the vertical edges of Base at R2")):
+    _p = copy.deepcopy(_box_plan)
+    _p["steps"][3] = _line
+    check(f"left alone: {_why}",
+          len(plan_repair.repair(_p)[0]["steps"]) == 6)
+_before = copy.deepcopy(_box_plan)
+_before["steps"][1], _before["steps"][3] = _box_plan["steps"][3], _box_plan["steps"][1]
+check("left alone: a fillet before the box exists",
+      not any("already rounds" in n for n in plan_repair.repair(_before)[1]))
+check("left alone: no [enclosure] at all",
+      not any("already rounds" in n for n in plan_repair.repair(
+          {"steps": [_box_plan["steps"][3]]})[1]))
+section("a minus sign typed as another character is written '-'")
+# 20261011_051812: "Cut the first USB-A opening on the \u2011Y face ... centre
+# at (\u201120,0)". To every regex in design_checks that names no face and no
+# centre, so each check reading the step was silently skipped.
+_dash = {"parameters": [{"name": "x0", "value_mm": -20,
+                         "description": "\u2212X end of the slot"}],
+         "design_intent": {"function": {"closed_by": {"\u2011Y": "the wall"}}},
+         "steps": ["1. [face_pocket] Cut the USB\u2011A opening on the \u2011Y "
+                   "face: width 15, centre at (\u201120, 0), through=yes \u2014 "
+                   "for the plug, 3\u20135 mm deep at \u20132 mm"]}
+_fixed, _notes = plan_repair.repair(_dash)
+check("U+2011 and U+2212 in steps, parameters and intent become '-'",
+      "-Y face" in _fixed["steps"][0] and "(-20, 0)" in _fixed["steps"][0]
+      and "USB-A" in _fixed["steps"][0]
+      and _fixed["parameters"][0]["description"].startswith("-X")
+      and "-Y" in _fixed["design_intent"]["function"]["closed_by"], _fixed)
+check("an en dash against a number is a minus; the em dash is prose and stays",
+      "at -2 mm" in _fixed["steps"][0] and "\u2014" in _fixed["steps"][0]
+      and "3-5 mm" in _fixed["steps"][0], _fixed["steps"][0])
+check("  ...with a note counting them",
+      any("minus sign" in n for n in _notes), _notes)
+# 20261011_095845: "center X = +44\u202fmm, Y = +34.9\u202fmm" — a narrow no-break
+# space between number and unit, and every size and centre read stopped there.
+_spaced = plan_repair.repair({"steps": [
+    "1. [face_pocket] USB-C: width 12.5\u202fmm, center X = +44\u00a0mm"]})[0]
+check("a no-break space between a number and its unit is a plain space",
+      "12.5 mm" in _spaced["steps"][0] and "+44 mm" in _spaced["steps"][0],
+      _spaced["steps"][0])
+check("  ...and the plan it was given is untouched",
+      "\u2011Y" in _dash["steps"][0])
+check("a plan with nothing to rewrite gets no note",
+      not any("minus sign" in n for n in plan_repair.repair(
+          {"steps": ["1. [extrude_rectangle] a plate \u2014 4 mm thick"]})[1]))
+
+import re as _re_minus  # noqa: E402
+import agents as _agents_minus  # noqa: E402
+# The planner copied it from its own worked example ("body_height \u2212 one
+# wall"); a prompt that types a minus another way teaches every plan to.
+for _name, _mod in _agents_minus.AGENTS.items():
+    check(f"{_name}'s prompt types every minus as '-'",
+          not _re_minus.search("[\u2010\u2011\u2012\u2212]", _mod.INSTRUCTIONS))
+
+
+# 20261011_191256 asked for the corners and the lid's top edges in ONE step,
+# each with its own radius. Left whole, the builder kept failing the corner
+# half, and the lid's edges with it.
+_mixed = copy.deepcopy(_box_plan)
+_mixed["steps"][3] = ("4. [fillet_edges] Fillet the outer vertical edges of Base "
+                      "and Lid with radius 4, and the lid's top outer edges with "
+                      "radius 1.")
+_mfixed, _mnotes = plan_repair.repair(_mixed)
+check("a step that also asks for the corners loses only that clause",
+      _mfixed["steps"][3] == "4. [fillet_edges] Fillet the lid's top outer edges "
+      "with radius 1." and len(_mfixed["steps"]) == 6, _mfixed["steps"])
+check("  ...the corner clause's radius goes on the box",
+      "corner_r_mm=4" in _mfixed["steps"][1], _mfixed["steps"][1])
+check("  ...with a note saying which step",
+      any("took the outer vertical edges out of step 4" in n for n in _mnotes), _mnotes)
+_list = copy.deepcopy(_box_plan)
+_list["steps"][3] = ("4. [fillet_edges] Fillet all external vertical edges at R4, "
+                     "the lid lip inner edge at R1, and the standoff tops at R1")
+check("  ...and from a list of three, as 20261011_070636 wrote it",
+      plan_repair.repair(_list)[0]["steps"][3] == "4. [fillet_edges] Fillet the "
+      "lid lip inner edge at R1, and the standoff tops at R1.",
+      plan_repair.repair(_list)[0]["steps"][3])
+_one_r = copy.deepcopy(_box_plan)
+_one_r["steps"][3] = ("4. [fillet_edges] Fillet the outer vertical edges, and the "
+                      "top edges of Base at R2")
+check("left alone: clauses that share one radius",
+      plan_repair.repair(_one_r)[0]["steps"][3] == _one_r["steps"][3])
+section("a box whose corner the plan puts at the origin is built there")
+# 20261011_191256: "[enclosure] ... extrude a rectangle outer_length_x by
+# outer_width_y ... with one corner at origin (0,0,0)", every later position
+# from that corner, and the box built centred on it.
+_corner = {"steps": [
+    "1. [user_parameters] Create parameters.",
+    "2. [enclosure] Build base and lid: extrude a rectangle outer_length_x by "
+    "outer_width_y by outer_height_z with one corner at origin (0,0,0), closure "
+    "`screws`.",
+    "3. [rod] standoff at (9.1, 9.1, 1.6)"]}
+_fixed, _notes = plan_repair.repair(_corner)
+check("the box is given the centre that puts its corner at the origin",
+      "center_x_mm=outer_length_x/2, center_y_mm=outer_width_y/2" in _fixed["steps"][1]
+      and any("corner at the origin" in n for n in _notes), _fixed["steps"][1])
+_stated = copy.deepcopy(_corner)
+_stated["steps"][1] = _stated["steps"][1].replace("closure", "center_x_mm=45, closure")
+check("  ...and a box that states its centre is left alone",
+      plan_repair.repair(_stated)[0]["steps"][1] == _stated["steps"][1])
+check("  ...as is one that says nothing about its corner",
+      not any("corner at the origin" in n for n in plan_repair.repair({"steps": [
+          "2. [enclosure] Build base and lid: length 90, width 61, closure screws."]})[1]))
+
+
+_named_wall = copy.deepcopy(_thin)
+_named_wall["parameters"] = [{"name": "wall_thick", "value_mm": 1.6}]
+_named_wall["steps"][1] = _named_wall["steps"][1].replace("wall=0.8", "shell with wall_thick")
+_named_wall["steps"][3] = "4. [fillet_edges] Fillet all external vertical edges of Base at R1.8mm."
+check("a wall given by its parameter's name is read through it",
+      "corner_r_mm=1.8" in plan_repair.repair(_named_wall)[0]["steps"][1],
+      plan_repair.repair(_named_wall)[0]["steps"][1])
+
+
+section("a corner radius the wall leaves no room for is raised")
+# 20261011_214700: "wall=wall_thickness (2) ... corner_r=2" — a box the
+# kernel cannot shell, and one every check reading it went quiet on.
+_cw = {"parameters": [{"name": "wall_thickness", "value_mm": 2}],
+        "steps": ["1. [user_parameters] Create the parameters.",
+                  "2. [enclosure] length=89, width=60, height=20, "
+                  "wall=wall_thickness, lid=2, corner_r=2, closure=screws."]}
+_cw_fixed, _cw_notes = plan_repair.repair(_cw)
+check("a corner radius equal to the wall goes to just over it",
+      "corner_r=3," in _cw_fixed["steps"][1]
+      and any("cannot be built" in n for n in _cw_notes), _cw_fixed["steps"][1])
+import fusion_actions as _fa_cw  # noqa: E402
+check("  ...and the box it leaves is one [enclosure] builds",
+      bool(_fa_cw.enclosure_layout({"length_mm": 89, "width_mm": 60, "height_mm": 20,
+                                    "closure": "screws", "wall_mm": 2, "lid_mm": 2,
+                                    "corner_r_mm": 3, "center_x_mm": 0,
+                                    "center_y_mm": 0, "lip_mm": 1.5,
+                                    "clearance_mm": 0.2, "screw": "M3",
+                                    "base_body": "Base", "lid_body": "Lid"})))
+for _r in ("corner_r=0", "corner_r_mm=4", "corner_r=2.5"):
+    _ok = copy.deepcopy(_cw)
+    _ok["steps"][1] = _ok["steps"][1].replace("corner_r=2", _r)
+    check(f"left alone: {_r} on a 2 mm wall",
+          plan_repair.repair(_ok)[0]["steps"][1] == _ok["steps"][1])
+
+
+raise SystemExit(report(min_checks=71))

@@ -1329,7 +1329,7 @@ LAST_CTX = None
 
 
 def _drive(decisions, max_steps=8, fail_marker=None, params=None,
-           agent="geometryAgent"):
+           agent="geometryAgent", bodies=None):
     """Run the real builder over a scripted list of tool calls.
 
     Returns (outcome, scripts actually sent to Fusion, model prompts). Every
@@ -1340,7 +1340,8 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
     RENDERED.clear()
     REVERTS.clear()
     prompts, scripts = [], []
-    state = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
+    state = {"design_name": "T", "bodies": list(bodies or []), "sketches": [],
+             "parameters": [],
              "timeline": [{"index": 0, "name": "S1", "entity_type": "Sketch"}]}
     at = {"i": 0}
 
@@ -1495,12 +1496,66 @@ check("`radius_mm` on a polygon is its across-CORNERS size",
       _n(fusion_actions.get("extrude_polygon"),
          {"radius_mm": 3, "side_count": 6})
       == {"across_mm": 6.0, "measured_across": "corners", "sides": 6})
+# 20261011_041913: the plan, the intent and the spec all said face='-Y', and
+# face_pocket refused it for not being one of top/bottom/front/back/left/right.
+_fp = fusion_actions.get("face_pocket")
+for _axis, _word in (("-Y", "front"), ("+Y", "back"), ("+X", "right"),
+                     ("-x", "left"), ("+Z", "top"), ("-Z face", "bottom"),
+                     ("Y-", "front")):
+    check(f"a face named by its axis, {_axis!r}, is the face {_word!r}",
+          _n(_fp, {"face": _axis})["face"] == _word)
+check("a face word that is neither a face nor an axis is left to refuse",
+      _n(_fp, {"face": "sideways"})["face"] == "sideways"
+      and _n(_fp, {"face": "y"})["face"] == "y")
+# The mapping must be the one the action turns a word back into, on both
+# backends: front looks along -Y in the template and in the kernel's ops.
+import pathlib as _pathlib  # noqa: E402
+import re as _re_axes  # noqa: E402
+for _where, _src in (("the Fusion template", _fp.template),
+                     ("the kernel", (_pathlib.Path(__file__).resolve().parents[1]
+                                     / "kernel/athena_kernel/ops.py").read_text())):
+    for _axis, _word in fusion_actions.FACE_BY_AXIS.items():
+        _vec = _re_axes.search(rf'"{_word}":\s*\(([^)]*)\)', _src)
+        _comp = [float(v) for v in _vec.group(1).split(",")] if _vec else []
+        _i = "xyz".index(_axis[1])
+        check(f"{_axis} is {_word} in {_where}",
+              len(_comp) == 3 and _comp[_i] == (1.0 if _axis[0] == "+" else -1.0),
+              _comp)
 check("a slot given TWICE, once by alias, is left for render to refuse",
       "diameter_mm" in _n(fusion_actions.get("rod"),
                           {"diameter_mm": 4, "dia_mm": 5}))
 check("a centre given as a NAME is not guessed at",
       "center_z_mm" in _n(fusion_actions.get("extrude_rectangle"),
                           {"height_mm": 4, "center_z_mm": "h"}))
+check("`combine` given the names other actions use is read as its own",
+      _n(fusion_actions.get("combine"), {"body_name": "Base",
+                                         "tool_body_name": "Lip",
+                                         "operation": "join"})
+      == {"target_body": "Base", "tool_body": "Lip", "operation": "join"})
+check("  ...while every action that HAS `body_name` keeps it",
+      _n(fusion_actions.get("hole"), {"body_name": "B", "dia_mm": 3})
+      == {"body_name": "B", "dia_mm": 3})
+check("`base_mm` is `base_z_mm`",
+      _n(fusion_actions.get("extrude_rectangle"), {"base_mm": 3})
+      == {"base_z_mm": 3})
+check("a ZERO corner radius on an action with no corners to round is dropped",
+      _n(fusion_actions.get("slot_cut"), {"body_name": "L", "corner_r_mm": 0})
+      == {"body_name": "L"})
+check("  ...a real one is left for render to refuse — it asked for something",
+      "corner_r_mm" in _n(fusion_actions.get("slot_cut"),
+                          {"body_name": "L", "corner_r_mm": 2}))
+check("  ...and an action that HAS the slot keeps its zero",
+      _n(fusion_actions.get("extrude_rectangle"), {"corner_r_mm": 0})
+      == {"corner_r_mm": 0})
+check("a Z centre on a hole that goes straight through along Z is dropped",
+      _n(fusion_actions.get("hole"), {"body_name": "Lid", "center_x_mm": 5,
+                                      "center_y_mm": 5, "center_z_mm": 21,
+                                      "dia_mm": 3.2})
+      == {"body_name": "Lid", "center_x_mm": 5, "center_y_mm": 5, "dia_mm": 3.2})
+check("every alias lands on a slot some action really has",
+      all(any(new in {sl.name for sl in fusion_actions.get(i).slots}
+              for i in fusion_actions.ids())
+          for new in fusion_actions.SLOT_ALIASES.values()))
 _sp, _ss, _spr = _drive([{"tool": "run_action", "action": "hole",
                           "args": {"body": "Cup", "center_x_mm": 0,
                                    "center_y_mm": 0, "diameter_mm": 6}},
@@ -1555,6 +1610,33 @@ check("a rewind to a step nothing has built is refused, with no revert",
       and "none yet" in _rnp[1], f"{REVERTS} {_rnp[1][-600:] if len(_rnp) > 1 else ''}")
 check("rewind is a tool the geometry builder has",
       pipeline.AGENT_TOOL_SPECS["geometryAgent"].get("rewind") == {"plan_step": int})
+
+# A REWIND THAT EMPTIES THE DESIGN IS REFUSED ONCE. 2026-10-10: a builder
+# rewound to before plan step 1 to move two screw holes, deleted every body,
+# and stalled with nothing left.
+_UP = {"action": "user_parameters", "args": {"names": "h", "values_mm": "5"}}
+_three = {"tool": "run_actions", "actions": [
+    {**_UP, "plan_step": 1}, {**_A1, "plan_step": 2}, {**_A2, "plan_step": 3}]}
+_w, _ws, _wp = _drive([_three, {"tool": "rewind", "plan_step": 1}, _DONE],
+                      bodies=[{"name": "Cup"}])
+check("a rewind that would leave no body is refused the first time",
+      REVERTS == [] and len(_wp) > 2 and "REFUSED ONCE" in _wp[2]
+      and "deletes EVERY body" in _wp[2], (REVERTS, _wp[2][-800:] if len(_wp) > 2 else ""))
+_w2, _ws2, _wp2 = _drive([_three, {"tool": "rewind", "plan_step": 1},
+                          {"tool": "rewind", "plan_step": 1}, _DONE],
+                         bodies=[{"name": "Cup"}])
+check("  ...and honoured when the builder asks again",
+      len(REVERTS) == 1, REVERTS)
+_w3, _ws3, _wp3 = _drive([_three, {"tool": "rewind", "plan_step": 3}, _DONE],
+                         bodies=[{"name": "Cup"}])
+check("a rewind that keeps geometry behind it runs at once",
+      len(REVERTS) == 1 and "REFUSED" not in (_wp3[2] if len(_wp3) > 2 else ""),
+      REVERTS)
+_w4, _ws4, _wp4 = _drive([_three, {"tool": "rewind", "plan_step": 2}, _DONE],
+                         bodies=[{"name": "Cup"}])
+check("  ...but going back past the first GEOMETRY, leaving only parameters, "
+      "is a wipe too",
+      REVERTS == [] and "REFUSED ONCE" in (_wp4[2] if len(_wp4) > 2 else ""))
 
 _ctx_rw = pipeline.PipelineContext(brief="x")
 _ctx_rw.rewind_points = {1: (0, [], 0), 2: (0, ["h"], 1), 3: (5, ["h"], 2)}
@@ -1624,14 +1706,17 @@ for _label, _actions in (
 # TOO MANY IS RUN AS FAR AS THE CAP, AND SAID SO. It used to be refused whole,
 # and 20261002_145745 spent three model calls, minutes each, being told to
 # send the first five — which is what it then sent.
-_many = [_A1, _A2, _A3, _A1, _A2, _A3, _A1]
+# Two past whatever the cap is, so this holds when the cap moves.
+_CAP = pipeline.MAX_ACTIONS_PER_TURN
+_many = ([_A1, _A2, _A3] * (_CAP // 3 + 2))[:_CAP + 2]
+_unsent = ", ".join(a["action"] for a in _many[_CAP:])
 _ov, _ovs, _ovp = _drive([{"tool": "run_actions", "actions": _many},
-                          {"tool": "get_state"}, _DONE], max_steps=12)
+                          {"tool": "get_state"}, _DONE], max_steps=_CAP + 7)
 check("a batch longer than the cap runs its first MAX_ACTIONS_PER_TURN",
       len(_ovs) == pipeline.MAX_ACTIONS_PER_TURN, f"{len(_ovs)} script(s)")
 check("  ...and the next prompt NAMES the ones that were not run",
       len(_ovp) > 1 and "NOT RUN" in _ovp[1]
-      and "hole, fillet_edges; send those next" in _ovp[1],
+      and f"{_unsent}; send those next" in _ovp[1],
       _ovp[1][-900:] if len(_ovp) > 1 else "")
 check("  ...and each of them still spent one of the phase's steps",
       _ov.scripts_run == pipeline.MAX_ACTIONS_PER_TURN)
@@ -7978,6 +8063,20 @@ check("  and a NAME slot is never resolved: 'rim_r' may be a body's name",
           _types.SimpleNamespace(plan={"parameters": _PARAMS}, state={})
       )["body_name"] == "rim_r")
 
+# A coordinate parameter can be zero or negative. 20261011_080957's builder
+# sent `center_y_mm: "usb_c_y"` with usb_c_y = 0 and was refused for it:
+# the name lookup only passed a POSITIVE size.
+_signed = pipeline._resolve_slot_names(
+    fusion_actions.get("face_pocket"),
+    {"center_x_mm": "-body_length/2", "center_y_mm": "usb_c_y",
+     "center_z_mm": "usb_c_z", "length_mm": 12.5},
+    _types.SimpleNamespace(plan={"parameters": [
+        {"name": "body_length", "value_mm": 90}, {"name": "usb_c_y", "value_mm": 0.0},
+        {"name": "usb_c_z", "value_mm": -1.5}]}, state={}))
+check("a coordinate parameter of zero, or below it, is read as its value",
+      _signed["center_y_mm"] == 0.0 and _signed["center_z_mm"] == -1.5
+      and _signed["center_x_mm"] == -45.0, _signed)
+
 # ── unknown_action on a build that has already built things ─────────────────
 # 20261002_145745's builder cut its GPIO opening another way at step 8, built
 # the rest of the plan, and at step 30 sent the plan back to the planner over
@@ -9905,6 +10004,57 @@ for _agent in ("analysisAgent", "critiqueAgent"):
           "the call site, not just the function")
 
 
+# 20261011_070636: a 90 x 61 x 22 box built to plan, the base 20 tall under a
+# 2 mm lid. The inspector failed it for "20.0 mm instead of the required 22.0",
+# and the rebuild made the box 24. Nothing told it what the WHOLE measured.
+_two = {"bodies": [
+    {"name": "Base", "bounding_box_mm": {"min": [-45, -30.5, 0], "max": [45, 30.5, 20]}},
+    {"name": "Lid", "bounding_box_mm": {"min": [-45, -30.5, 20], "max": [45, 30.5, 22]}}]}
+_ctx_as = _pl.PipelineContext(brief="a pi case")
+_ctx_as.state = _two
+_ctx_as.plan = {"design_intent": {"envelope_mm": {"width": 90, "depth": 61, "height": 22}}}
+_asb = _pl._assembled_size_block(_ctx_as)
+check("the whole part's size is measured and set against the envelope",
+      "span 90 x 61 x 22 mm" in _asb and "it MATCHES" in _asb
+      and "Base 90 x 61 x 20" in _asb and "Lid 90 x 61 x 2" in _asb, _asb)
+_ctx_as.plan = {"design_intent": {"envelope_mm": {"width": 90, "depth": 61, "height": 24}}}
+check("  ...and says so when it does not match",
+      "does not match" in _pl._assembled_size_block(_ctx_as))
+_ctx_as.state = {"bodies": _two["bodies"][:1]}
+check("  ...and is not said of a one-body part",
+      _pl._assembled_size_block(_ctx_as) == "")
+
+def _review_prompts_with(state, plan):
+    seen = {}
+    saved = (_pl.run_stage_with_pause, _pl.review_image)
+
+    def fake(agent, build, **kw):
+        seen[agent] = build([])
+        return {"pass": True, "issues": [], "fixes": []}
+    _pl.run_stage_with_pause, _pl.review_image = fake, (lambda *a, **k: None)
+    try:
+        ctx = _pl.PipelineContext(brief="a pi case")
+        ctx.state, ctx.state_text = state, "STATE"
+        ctx.refresh_state = lambda: None
+        ctx.plan = plan
+        _pl.stage_analysis(ctx, "geometry", lambda *a, **k: None)
+        try:
+            _pl.stage_critique(ctx, "geometry", ["x"], lambda *a, **k: None)
+        except Exception:
+            pass
+    finally:
+        _pl.run_stage_with_pause, _pl.review_image = saved
+    return seen
+
+
+_rp2 = _review_prompts_with(_two, {"steps": [], "parameters": [], "design_intent": {
+    "envelope_mm": {"width": 90, "depth": 61, "height": 22}}})
+for _agent in ("analysisAgent", "critiqueAgent"):
+    check(f"{_agent} is handed the assembled size, ahead of the state",
+          "ASSEMBLED SIZE" in _rp2.get(_agent, "")
+          and _rp2[_agent].index("ASSEMBLED SIZE") < _rp2[_agent].index("CURRENT FUSION"))
+
+
 section("a lid and a pin are not the box with no base — 20261002_071405")
 # Its inspector failed a hinged box on D6, "no flat base (base 0 mm2)", about
 # a state where the box measured 4578.56 mm2 and only the lid and the pin
@@ -10444,4 +10594,6 @@ check("the planner is told height includes the lid, and not to list the lid "
 
 # 1560 -> 1520: the recipe and topic trimming checks were removed with the
 # machinery (the builder is actions-only, so there is no script sheet to trim).
-raise SystemExit(report(min_checks=1520))
+
+
+raise SystemExit(report(min_checks=1540))

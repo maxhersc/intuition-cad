@@ -148,11 +148,11 @@ first and derive the outside from it; a part sized from the outside in comes
 out looking right and doing nothing.
 
 A VESSEL IS ITS CAVITY. Derive it in this order, and state every line:
-    inner_dia    = outer_dia − 2 × wall
+    inner_dia    = outer_dia - 2 × wall
     floor        = wall        (a shell with the top face removed leaves
                                 exactly one wall under the cavity — thicken it
                                 only on purpose, never past 0.2 × height)
-    cavity_depth = height − floor
+    cavity_depth = height - floor
     capacity_ml  = π/4 × inner_dia² × cavity_depth ÷ 1000
 Then check that capacity against what the object is FOR, brim-full:
     coffee mug ≥ 250 ml   tumbler ≥ 250   bowl ≥ 400
@@ -185,6 +185,10 @@ and a case built round a bare 1.6 mm board is a case the device does not fit.
 Every connector the user plugs into sits on an edge and needs its own opening
 in the wall it faces, the connector's size plus clearance; a header pointing
 UP is reached through the lid, never through a side wall.
+The board stands on STANDOFFS at its own mounting holes, 3 to 5 mm off the
+floor, with a pilot for each screw; a board left loose slides about whenever a
+plug goes in. Its openings are then centred at floor + standoff + board + half
+the connector's height.
 
 ANYTHING THAT TURNS HAS AN AXIS, AND THE AXIS IS HALF THE FIT. Say which way
 it runs before choosing a sketch plane — "the roll turns about X" — because a
@@ -211,6 +215,213 @@ THEM RATHER THAN ROUNDING — the harness researches an object it has no entry
 for, and what comes back is marked VERIFIED with the sentence it was read
 from. A researched figure outranks the table; the table outranks a derivation;
 a derivation outranks a guess; and there is no tier below that a plan may use.
+"""
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Connectors — the openings a case for a device has to leave
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# A case is sized by the device (FUNCTIONAL_FIT), and a device is reached
+# through its connectors. Their sizes are published standards, the same on
+# every board that carries them, and the agents guessed them: a live Pi 5
+# run (20261011_033724) cut a 14 x 6 opening for an RJ45 jack that is 16 x
+# 13.5, 12 x 3 for a USB-A plug whose shell alone is 12 x 4.5, and put every
+# one of them through the lid, where no edge connector is reached from. Data,
+# because `design_checks` does arithmetic with it; the prose below is rendered
+# from it so the two cannot drift.
+
+
+@dataclass(frozen=True)
+class Connector:
+    """One standard connector, as a case wall sees it.
+
+    `min_mm`  the smallest opening the PLUG's shell passes at all (plug
+              shell + about 0.5 a side). Under this nothing plugs in.
+    `size_mm` the opening to cut: room for a typical moulded plug body.
+    `above_board_mm` how far the connector stands above the board it is
+              soldered to — the device is at least this plus the board.
+    `entry`   `edge` (the plug goes in sideways, through the wall the
+              connector faces) or `top` (pins pointing up, reached through
+              the lid).
+    `round`   the opening is a hole, and the sizes are diameters.
+    """
+    name: str
+    min_mm: tuple[float, float]
+    size_mm: tuple[float, float]
+    above_board_mm: float
+    entry: str = "edge"
+    round: bool = False
+
+
+CONNECTORS: dict[str, Connector] = {c.name: c for c in (
+    Connector("USB-A", (13.0, 5.5), (15.0, 8.0), 7.0),
+    Connector("USB-A stacked pair", (13.0, 15.0), (15.0, 17.0), 16.0),
+    Connector("USB-C", (9.3, 3.4), (12.5, 7.0), 3.3),
+    Connector("micro-USB", (7.5, 2.8), (11.0, 7.0), 2.8),
+    Connector("HDMI", (14.5, 5.0), (17.0, 8.0), 6.0),
+    Connector("mini-HDMI", (11.0, 3.0), (13.0, 6.0), 3.5),
+    Connector("micro-HDMI", (6.9, 3.2), (10.0, 7.0), 3.5),
+    Connector("RJ45 Ethernet", (12.5, 11.5), (16.5, 14.0), 13.5),
+    Connector("3.5 mm audio jack", (4.0, 4.0), (7.0, 7.0), 6.0, round=True),
+    Connector("DC barrel jack", (6.0, 6.0), (9.0, 9.0), 11.0, round=True),
+    # Sized by its pin count, so no one opening: 2.54 per pin pair x 5.1,
+    # plus clearance. Here for its height and for which way it is reached.
+    Connector("pin header", (0.0, 0.0), (0.0, 0.0), 8.5, entry="top"),
+)}
+
+#: A circuit board, which a device's connectors stand on.
+BOARD_THICKNESS_MM = 1.6
+
+
+@dataclass(frozen=True)
+class Board:
+    """A widely used circuit board's published footprint.
+
+    `holes_mm` are the mounting-hole centres measured from the corner where
+    the board's X and Y edges meet, X along `size_mm[0]`. `edges` says which
+    connectors sit on which edge, in that same frame.
+    """
+    name: str
+    pattern: str            # regex naming it in a brief or spec
+    size_mm: tuple[float, float]
+    holes_mm: tuple[tuple[float, float], ...]
+    screw: str
+    edges: str
+    #: (connector, edge) for each edge connector: the edge in the board's own
+    #: frame, "+x" being the X = length edge and "-y" the Y = 0 edge. The
+    #: same facts as `edges`, as data a check can turn with the board.
+    ports: tuple[tuple[str, str], ...] = ()
+
+
+#: Footprints a case is most often built around. Published mechanical
+#: drawings; the same on every board of the family. Research could not read
+#: them reliably — the Pi drawing's PDF text is bare numbers, and keyless
+#: search rarely reaches it — so a Pi 5 case was designed on four live runs
+#: with its standoffs guessed, once at the corners of the box where they
+#: merged into the lid's screw bosses (20261011_123828).
+BOARDS: dict[str, Board] = {b.name: b for b in (
+    Board("Raspberry Pi model B (Pi 2, 3, 4, 5)",
+          r"raspberry\s*pi\s*(?:[2-5]|model\s*b)\b|\bpi\s*[2-5]\b",
+          (85.0, 56.0), ((3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)),
+          "M2.5",
+          "two USB-A stacked pairs and the RJ45 Ethernet on the X = 85 short "
+          "edge; USB-C power and "
+          "two micro-HDMI (Pi 4, 5) on the Y = 0 long edge; the 40-pin GPIO "
+          "header along the Y = 56 long edge, pins up",
+          ports=(("USB-A", "+x"), ("RJ45 Ethernet", "+x"), ("USB-C", "-y"),
+                 ("micro-HDMI", "-y"))),
+    Board("Raspberry Pi Zero",
+          r"raspberry\s*pi\s*zero|\bpi\s*zero\b",
+          (65.0, 30.0), ((3.5, 3.5), (61.5, 3.5), (3.5, 26.5), (61.5, 26.5)),
+          "M2.5",
+          "mini-HDMI and two micro-USB on the Y = 0 long edge; the GPIO "
+          "header along the Y = 30 edge",
+          ports=(("mini-HDMI", "-y"), ("micro-USB", "-y"))),
+    Board("Arduino Uno",
+          r"arduino\s*uno\b",
+          (68.6, 53.3), ((14.0, 2.5), (15.3, 50.7), (66.1, 7.6), (66.1, 35.5)),
+          "M3",
+          "USB-B and the DC barrel jack on the X = 0 short edge; the headers "
+          "along both long edges, pins up",
+          ports=(("DC barrel jack", "-x"),)),
+)}
+
+
+def board_named(*texts: str | None) -> Board | None:
+    """The board a brief or spec names, if it is one in `BOARDS`."""
+    text = " ".join(str(t or "") for t in texts)
+    # A Zero is also "a Raspberry Pi": test the narrower name first.
+    for key in ("Raspberry Pi Zero", "Raspberry Pi model B (Pi 2, 3, 4, 5)",
+                "Arduino Uno"):
+        if re.search(BOARDS[key].pattern, text, re.I):
+            return BOARDS[key]
+    return None
+
+
+#: What the board table can answer: a question about any of these on a board
+#: it holds is answered from it, and anything else still goes to research.
+_BOARD_FACT = re.compile(r"dimension|size|footprint|length|width|thick|height|"
+                         r"tall|hole|mount|standoff|screw|connector|port|edge|"
+                         r"layout|position|location|where|header|gpio|usb|hdmi|"
+                         r"ethernet|rj45", re.I)
+
+
+def board_answer(question: str) -> str:
+    """What the tables say about the board *question* asks about, or "".
+
+    A planner on 20261011_211124 was told by the gate that the Pi's Ethernet
+    stands "13.5 above its 1.6 board", and asked research for the board's
+    thickness anyway: a search, two unreadable PDFs and nothing verified.
+    Every figure below is one the run already had.
+    """
+    board = board_named(question)
+    if board is None or not _BOARD_FACT.search(question or ""):
+        return ""
+    holes = ", ".join(f"({x:g}, {y:g})" for x, y in board.holes_mm)
+    on = [c for c in CONNECTORS.values()
+          if re.search(rf"(?<![\w-]){re.escape(c.name)}s?(?![\w-])", board.edges, re.I)
+          or (c.entry == "top" and re.search(r"\bheaders?\b", board.edges, re.I))]
+    on = [c for c in on if not any(c.name != o.name and c.name in o.name for o in on)]
+    heights = ", ".join(f"{c.name} {c.above_board_mm:g}" for c in on)
+    return (f"{board.name}: board {board.size_mm[0]:g} x {board.size_mm[1]:g} "
+            f"x {BOARD_THICKNESS_MM:g} mm thick; {board.screw} mounting holes "
+            f"at {holes}, from the corner where its X and Y edges meet, X "
+            f"along its length. {board.edges[0].upper()}{board.edges[1:]}. "
+            f"Above the board, in mm: {heights}.")
+
+
+def _board_table() -> str:
+    rows = []
+    for b in BOARDS.values():
+        holes = ", ".join(f"({x:g}, {y:g})" for x, y in b.holes_mm)
+        rows.append(f"    {b.name}: {b.size_mm[0]:g} x {b.size_mm[1]:g} mm; "
+                    f"{b.screw} holes at {holes}. {b.edges}.")
+    return "\n".join(rows)
+
+
+def _connector_table() -> str:
+    rows = []
+    for c in CONNECTORS.values():
+        if not c.size_mm[0]:
+            rows.append(f"    {c.name:<20} cut 2.54 per pin pair x 6, over the "
+                        f"whole header  stands {c.above_board_mm:g}  lid")
+            continue
+        shape = "Ø" if c.round else ""
+        size = (f"{shape}{c.size_mm[0]:g}" if c.round
+                else f"{c.size_mm[0]:g} x {c.size_mm[1]:g}")
+        least = (f"{shape}{c.min_mm[0]:g}" if c.round
+                 else f"{c.min_mm[0]:g} x {c.min_mm[1]:g}")
+        reach = "lid" if c.entry == "top" else "wall"
+        rows.append(f"    {c.name:<20} cut {size:<10} never under {least:<11} "
+                    f"stands {c.above_board_mm:<5g} {reach}")
+    return "\n".join(rows)
+
+
+BOARD_FOOTPRINTS = f"""
+BOARDS A CASE IS BUILT ROUND — THEIR HOLES AND EDGES ARE PUBLISHED
+The board stands on a standoff under EACH of its mounting holes, never at the
+corners of the box (that is where the lid's screws go). Hole centres are from
+the board's own corner, X along its length; set the board in the cavity and
+add its offset. The edges say which wall each port opening goes in.
+{_board_table()}
+"""
+
+
+CONNECTOR_OPENINGS = f"""
+CONNECTORS ARE STANDARD — LOOK THE OPENING UP HERE, NEVER GUESS IT
+A port opening is sized by the connector's PLUG, and plugs are published
+standards. "cut" is the opening to make (room for a moulded plug body);
+"never under" is where the plug's metal shell stops passing at all.
+"stands" is how far it rises above its board (mm) — the device is at least the
+tallest of these plus a {BOARD_THICKNESS_MM:g} board. "wall" means the plug
+goes in sideways, so the opening goes through the SIDE WALL the connector
+faces, never the lid; "lid" means pins pointing up.
+{_connector_table()}
+Name the connector in the step that cuts its opening ("USB-C opening on the
+-Y wall, 12.5 x 7"), so the size can be checked against this table, and give
+its centre as THREE world coordinates: on a -Y or +Y wall (x along the wall,
+the wall's own y, z), on a -X or +X wall (the wall's own x, y along it, z),
+where z = floor + standoff + board + half the connector's "stands" height.
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1459,6 +1670,8 @@ DESIGN_KNOWLEDGE = "\n".join([
     PROPORTION_BANDS,
     DESIGN_DERIVATION,
     FUNCTIONAL_FIT,
+    CONNECTOR_OPENINGS,
+    BOARD_FOOTPRINTS,
     MECHANISM_METHODS,
     ATTACHMENT,
     MEMBER_STRENGTH,
@@ -1498,6 +1711,13 @@ __all__ = [
     "DESIGN_METHOD",
     "DESIGN_DERIVATION",
     "FUNCTIONAL_FIT",
+    "CONNECTORS",
+    "CONNECTOR_OPENINGS",
+    "BOARDS",
+    "BOARD_FOOTPRINTS",
+    "Board",
+    "board_named",
+    "Connector",
     "MECHANISM_METHODS",
     "ATTACHMENT",
     "MEMBER_STRENGTH",

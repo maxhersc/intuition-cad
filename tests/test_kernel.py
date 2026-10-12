@@ -869,6 +869,22 @@ check("the same call with through='yes' opens the wall",
 check("  ...and the box is still one body with its top open",
       len(reply["state"]["bodies"]) == 1
       and body(reply["state"], "Box")["top_opening_mm2"] > 0)
+# A window cut across one already there JOINS it: one passage, made wider.
+# The hole count does not move, and this was refused as "opened no passage"
+# at every depth a Pi 5 case's builder tried for a USB-A opening beside its
+# Ethernet opening (20261011_080957, 20261011_070636, 20261011_024959).
+joined = ("ops.face_pocket(body_name='Box', face='front', center_x_mm={x}, "
+          "center_y_mm=-30, center_z_mm=20, length_mm=20, width_mm=6, "
+          "depth_mm={depth}, through='yes')")
+why = refused(joined.format(x=-15, depth=1))
+check("a window over an opening that stops short of the wall is still refused",
+      "opened no passage" in why, why)
+reply = ok(joined.format(x=15, depth=3))
+check("a window that joins an opening already there is one wider opening",
+      reply["status"] == "success"
+      and body(reply["state"], "Box")["through_holes"] == 1
+      and "joins an opening already there" in reply["stdout"],
+      reply["stdout"] or reply["error"])
 why = refused("ops.face_pocket(body_name='Box', face='back', center_x_mm=0, "
               "center_y_mm=30, center_z_mm=20, length_mm=20, width_mm=6, "
               "depth_mm=1, through='yes')")
@@ -2163,4 +2179,4 @@ for took, script in SLOW:
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=340))
+raise SystemExit(report(min_checks=342))

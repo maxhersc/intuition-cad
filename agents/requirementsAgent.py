@@ -16,7 +16,8 @@ tables (see design_knowledge.py) — without them it invents plausible-looking
 sizes that are wrong for the object.
 """
 
-from .design_knowledge import HUMAN_FACTORS, PROCESS_RULES, PROPORTION_LIBRARY
+from .design_knowledge import (BOARD_FOOTPRINTS, CONNECTOR_OPENINGS,
+                               HUMAN_FACTORS, PROCESS_RULES, PROPORTION_LIBRARY)
 
 NAME = "requirementsAgent"
 
@@ -83,11 +84,25 @@ WHAT THE SPEC MUST COVER
                 A CASE FOR A DEVICE lists the device's outside size as a
                 constraint, its HEIGHT included (the tallest connector, not
                 the bare board), and each opening the user needs (a port, a
-                header, a vent) as a feature on the face it is reached from.
+                header, a vent) as a feature on the face it is reached from,
+                naming the connector and sized from CONNECTORS below:
+                {"type": "opening", "for": "USB-C", "face": "-Y",
+                "along_mm": -20, "z_mm": 9, "width_mm": 12.5,
+                "height_mm": 7} — along_mm is the centre's distance ALONG
+                that wall from the case's centre line, z_mm its height above
+                the case's floor. Never a bare pair of numbers: nobody
+                downstream can tell which two axes a pair means. A connector
+                on the board's edge is reached through the SIDE WALL it
+                faces, never the lid.
+                HOW THE LID IS HELD is a feature too, never an assumption
+                left for later: {"type": "closure", "by": "screws",
+                "screw": "M3"} when the user asked for screws. The
+                planner's box action builds the bosses and the lid holes
+                from that one line.
                 A PART THAT HOLDS SOMETHING A HAND TAKES IN AND OUT (a card,
-                a battery, a tool, a phone) lists the ARTICLE — its three
-                real sizes and how many — as a constraint, and says how it is
-                taken out: "each cell is pulled out by its top with two
+                a battery, a tool, a phone) records the ARTICLE — its three
+                real sizes and how many — in `article` (below), and says in
+                `constraints` how it is taken out: "each cell is pulled out by its top with two
                 fingers". Do NOT size the pocket from the article's full
                 length: a pocket as deep as the article leaves nothing to
                 grip. If you state a pocket depth at all, leave at least 6 mm
@@ -95,6 +110,18 @@ WHAT THE SPEC MUST COVER
                 notch at the mouth (at least 12 mm wide, reaching 4 mm below
                 the article's top) as a feature of its own. The planner is
                 checked on exactly this.
+- article       ONLY for a part that holds, carries, encloses or fits round
+                something: {"what": "TV remote control", "size_mm": [45, 20,
+                170], "count": 1, "source": "user"} — source is user |
+                research | table | assumed. THE ARTICLE IS NOT THE PART. A
+                size the user gives for the thing being held is the
+                ARTICLE's size and goes here, never into dimensions_mm: "a
+                holder for a remote about 45 wide and 170 long" describes the
+                remote. dimensions_mm is the PART, which is always larger —
+                the article plus clearance plus a wall — so derive it from the
+                article, or leave the overall size out and let the planner
+                derive it. The planner is checked against this field: it
+                must declare the article at exactly this size.
 - constraints   anything the user required ("must fit a 20 mm shaft",
                 symmetry, weight limits, etc.).
 - assumptions   every default you filled in yourself, stated plainly so a human
@@ -137,6 +164,8 @@ everything) mean you skipped steps 4 and 5. Record every choice in
 "assumptions" with its source.
 """ + f"""
 {PROPORTION_LIBRARY}
+{CONNECTOR_OPENINGS}
+{BOARD_FOOTPRINTS}
 {HUMAN_FACTORS}
 {PROCESS_RULES}
 """ + """

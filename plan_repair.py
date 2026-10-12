@@ -25,7 +25,10 @@ WHAT IS CERTAIN IS NARROW, and every repair here refuses rather than guesses.
 Moving a step changes nothing the step builds; it changes only whether it
 CAN run. A repair that would need a judgement — which part a quoted word is,
 whether a second fillet is redundant, which direction the article really goes
-in — is left to the gate, which still checks the repaired plan in full.
+in — is left to the gate, which still checks the repaired plan in full. The
+one step this module REMOVES is a fillet of corners `[enclosure]` has already
+rounded: there is nothing there to fillet, so the step cannot do anything but
+fail, and its radius is kept on the box (`_rounded_by_enclosure`).
 
 No model and no Fusion, like `design_checks` whose parsing it shares: a step
 PERFORMS its first marker (`fusion_actions.step_action`), and the root-scoped
@@ -59,6 +62,13 @@ _FINISHING = {"fillet_edges", "chamfer_edges"}
 #: reading: the article goes in where the lid comes off.
 _LID_WORDS = re.compile(r"\b(lid|cover|cap|door|hatch|top plate)\b", re.I)
 
+#: An entry that says the direction is NOT closed: "+Z": "none — the opening
+#: faces straight up". The planner listing its own access as open, inside the
+#: list of what is closed. A 2026-10-10 baseline (a six-cell AA holder) wrote
+#: exactly that, and the gate spent its first two rounds asking for it back.
+_OPEN_WORDS = re.compile(r"^\W*(none|nothing|open|n/?a|not closed|left open)\b",
+                         re.I)
+
 #: A step that only declares parameters: it says so, and names nothing it makes.
 _PARAMETER_STEP = re.compile(r"\bparameters?\b", re.I)
 _BUILDS_SOMETHING = re.compile(
@@ -85,6 +95,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
         return plan, []
     fixed = copy.deepcopy(plan)
     notes: list[str] = []
+    note = _ascii_minus(fixed)
+    if note:
+        notes.append(note)
 
     current = list(fixed["steps"])         # the texts, in their current order
     order = list(range(len(current)))      # where each one started
@@ -108,6 +121,15 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
                          f"other step in the plan is marked")
 
     note = _access_not_closed(fixed)
+    if note:
+        notes.append(note)
+    note = _rounded_by_enclosure(fixed)
+    if note:
+        notes.append(note)
+    note = _box_at_its_corner(fixed)
+    if note:
+        notes.append(note)
+    note = _corner_over_wall(fixed)
     if note:
         notes.append(note)
     return fixed, notes
@@ -242,7 +264,8 @@ def _numbers(indices: list[int]) -> str:
     return ", ".join(str(i + 1) for i in indices)
 
 
-def _renumber(plan: dict, order: list[int], steps: list[str]) -> None:
+def _renumber(plan: dict, order: list[int], steps: list[str],
+              alias: dict[int, int] | None = None) -> None:
     """Install *steps* (already in *order*), renumbered, every "step N" following.
 
     A plan cites its own steps everywhere — `closed_by` names the step that
@@ -251,6 +274,9 @@ def _renumber(plan: dict, order: list[int], steps: list[str]) -> None:
     pointing at the wrong one.
     """
     new_of = {old + 1: new + 1 for new, old in enumerate(order)}
+    # A step that was REMOVED is cited as the step that now does its job.
+    for gone, kept in (alias or {}).items():
+        new_of[gone + 1] = new_of[kept + 1]
 
     def remap(text: str) -> str:
         def one(match: re.Match) -> str:
@@ -306,7 +332,8 @@ def _mark_parameters(index: int, steps: list[str]) -> str:
 
 
 def _access_not_closed(plan: dict) -> str:
-    """Drop the access direction from `closed_by` when a lid is what closes it.
+    """Drop the access direction from `closed_by` when a lid is what closes it,
+    or when the entry itself says nothing does.
 
     `_function_findings` blocks a plan whose access is also listed as closed,
     and in every logged case the entry was the lid: "+Z": "the lid (a separate
@@ -327,7 +354,8 @@ def _access_not_closed(plan: dict) -> str:
         return ""
     keys = [k for k, what in closed_by.items()
             if design_checks._directions(k, lateral=True) == access
-            and isinstance(what, str) and _LID_WORDS.search(what)]
+            and isinstance(what, str)
+            and (_LID_WORDS.search(what) or _OPEN_WORDS.search(what))]
     if len(keys) != 1:
         return ""
     remaining = {k: v for k, v in closed_by.items() if k != keys[0]}
@@ -342,3 +370,298 @@ def _access_not_closed(plan: dict) -> str:
     return (f"removed {direction} from design_intent.function.closed_by — it is "
             f"the access, where the article goes in once the lid is off, and "
             f"cannot also be listed as closed")
+
+
+# ─── What [enclosure] already built ──────────────────────────────────────────
+
+_VERTICAL = re.compile(r"\bvertical\b|outer_vertical", re.I)
+_OUTSIDE = re.compile(r"\b(?:outer|outside|external|exterior)\b|outer_vertical", re.I)
+_OTHER_EDGES = re.compile(r"\b(?:inner|inside|internal|interior|top|bottom|rim|"
+                          r"horizontal|all edges|every edge|lip|opening|slot|"
+                          r"hole|port|pocket|notch)\b|where\s*=(?!\s*[\x22\x27`]?outer_vertical)",
+                          re.I)
+_RADIUS = re.compile(r"\b(?:radius|r)\s*[=:]?\s*(\d+(?:\.\d+)?|[A-Za-z_]\w*)", re.I)
+_NAMED = re.compile(r"['\"`]([A-Za-z_][\w.\-]*)['\"`]|\b([A-Za-z]+_body)\b")
+_WALL_SLOT = re.compile(r"\bwall(?:_mm|\s+thickness)?\s*[=:]?\s*['\"`]?([\w.]+)", re.I)
+_CORNER_SLOT = re.compile(r"\bcorner_r(?:_mm)?\s*[=:]?\s*['\"`]?([\w.]+)", re.I)
+
+
+def _rounded_by_enclosure(plan: dict) -> str:
+    """Drop a fillet of the box's outer vertical edges; [enclosure] made them.
+
+    `[enclosure]` builds the base and the lid on ONE rounded footprint, its
+    four vertical outside corners at `corner_r_mm` (default 3). Every one of
+    the 21 logged plans that used it then filleted "all outer vertical edges
+    of the base and lid" anyway. There is nothing left there to fillet: the
+    kernel answers "There are no suitable edges for chamfer or fillet", and
+    20261011_041913 spent nine builder turns stepping the radius down to
+    0.1 mm before giving up on it. The corners the step asks for are already
+    there, so the step is removed and its radius goes to `corner_r_mm` when
+    the box did not state one. That changes how round the corners are
+    — to what the plan asked for — and nothing else.
+
+    Narrow on purpose. Only a fillet step whose every word is about the box's
+    own outer vertical edges: one that also names a top, a bottom, an inner
+    edge, a rim, an opening or any body the box did not make is left alone,
+    and so is one before the box exists. The one exception is a step that
+    lists its edges as clauses each with its own radius: the corner clause
+    comes out and the rest of the step stays (`_without_box_corners`).
+    """
+    steps = plan["steps"]
+    box = next((i for i, s in enumerate(steps)
+                if fusion_actions.step_action(s) == "enclosure"), None)
+    if box is None:
+        return ""
+    names = {"base", "lid", "base_body", "lid_body"}
+    for slot in ("base_body", "lid_body"):
+        hit = re.search(rf"\b{slot}\s*[=:]\s*['\"`]?([\w.\-]+)", steps[box], re.I)
+        if hit:
+            names.add(hit.group(1).lower())
+    drop: list[int] = []
+    trimmed: dict[int, str] = {}
+    radius: str | None = None
+    for i, step in enumerate(steps):
+        if i <= box or fusion_actions.step_action(step) != "fillet_edges":
+            continue
+        body = _NUMBER_PREFIX.sub("", step, count=1).replace("[fillet_edges]", " ")
+        if _box_corners_only(body, names):
+            drop.append(i)
+            corner = body
+        else:
+            kept, corner = _without_box_corners(body, names)
+            if not kept:
+                continue
+            lead = step[:len(step) - len(step.lstrip())]
+            prefix = re.match(r"\s*(?:\d+[.)]\s*)?(?:\[fillet_edges\]\s*)?",
+                              step[len(lead):]).group(0)
+            trimmed[i] = lead + prefix + kept
+        hit = _RADIUS.search(corner)
+        if hit and radius is None:
+            radius = hit.group(1)
+    if not drop and not trimmed:
+        return ""
+    stated = _CORNER_SLOT.search(steps[box])
+    set_radius = ""
+    sharp = bool(stated) and re.fullmatch(r"0+(?:\.0*)?", stated.group(1)) is not None
+    # THE RADIUS GOES ON THE BOX ONLY WHERE THE BOX CAN TAKE IT. A rounded box
+    # is shelled by its wall, and a corner radius over 0 and no more than the
+    # wall leaves the hollow nothing to round: the kernel cannot build it
+    # (`enclosure_layout` refuses it). 20261011_135349 was handed corner_r
+    # 0.8 on a 0.8 wall by this repair and its box never got built.
+    table = {design_checks._dim_name(str(p.get("name"))): p.get("value_mm")
+             for p in (plan.get("parameters") or []) if isinstance(p, dict)
+             and p.get("name") is not None}
+    wall_hit = _WALL_SLOT.search(steps[box])
+    # "shell it with wall_thick" (20261011_191256): the word is the start of
+    # a parameter's name, and the name is the value.
+    wall_name = wall_hit and ("wall" + wall_hit.group(1)
+                              if wall_hit.group(1).startswith("_")
+                              else wall_hit.group(1))
+    wall = (design_checks._eval_coord(wall_name, table)
+            if wall_hit else None) or 2.0
+    value = design_checks._eval_coord(radius, table) if radius else None
+    fits = value is not None and value > wall
+    if sharp and not fits:
+        return ""          # the corners are square, and this fillet is real
+    if radius and fits and (not stated or sharp):
+        line = steps[box]
+        if stated:
+            line = line[:stated.start(1)] + radius + line[stated.end(1):]
+        else:
+            end = line.rstrip().rstrip(";,")
+            tail = "." if end.endswith(".") else ""
+            line = (end[:-1] if tail else end) + f", corner_r_mm={radius}" + tail
+        steps[box] = line
+        set_radius = f" and set corner_r_mm={radius} on it"
+    for i, line in trimmed.items():
+        steps[i] = line
+    what = []
+    if drop:
+        what.append(f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)}")
+    if trimmed:
+        what.append(f"took the outer vertical edges out of step"
+                    f"{'s' if len(trimmed) > 1 else ''} {_numbers(sorted(trimmed))}")
+    kept = [i for i in range(len(steps)) if i not in drop]
+    _renumber(plan, kept, [steps[i] for i in kept],
+              alias={i: box for i in drop})
+    return (f"{' and '.join(what)} — "
+            f"[enclosure] (step {box + 1}) already rounds the box's four "
+            f"vertical outside corners at corner_r_mm, so there is no edge left "
+            f"there to fillet{set_radius}")
+
+
+def _corner_over_wall(plan: dict) -> str:
+    """Raise a box's corner radius that its wall leaves no room for.
+
+    `enclosure_layout` refuses a corner radius over 0 and no more than the
+    wall: the shell leaves the hollow's inside corners nothing to round, and
+    the kernel cannot build it. 20261011_214700 wrote "wall=wall_thickness
+    (2) ... corner_r=2", so its box could not be made at all — and every
+    check that reads the box through `enclosure_layout` went quiet on it.
+    The radius goes to just over the wall: one millimetre more, the action's
+    own default for its default wall.
+    """
+    steps = plan["steps"]
+    box = next((i for i, s in enumerate(steps)
+                if fusion_actions.step_action(s) == "enclosure"), None)
+    if box is None:
+        return ""
+    stated = _CORNER_SLOT.search(steps[box])
+    if not stated:
+        return ""
+    table = {design_checks._dim_name(str(p.get("name"))): p.get("value_mm")
+             for p in (plan.get("parameters") or []) if isinstance(p, dict)
+             and p.get("name") is not None}
+    radius = design_checks._eval_coord(stated.group(1).rstrip(".,;"), table)
+    wall_hit = _WALL_SLOT.search(steps[box])
+    wall_name = wall_hit and ("wall" + wall_hit.group(1)
+                              if wall_hit.group(1).startswith("_")
+                              else wall_hit.group(1))
+    wall = (design_checks._eval_coord(wall_name, table)
+            if wall_hit else None) or 2.0
+    if radius is None or not 0 < radius <= wall:
+        return ""
+    new = f"{wall + 1:g}"
+    end = stated.start(1) + len(stated.group(1).rstrip(".,;"))
+    steps[box] = steps[box][:stated.start(1)] + new + steps[box][end:]
+    return (f"set corner_r_mm={new} on step {box + 1}: a corner radius of "
+            f"{radius:g} is no more than the {wall:g} mm wall, which leaves the "
+            f"hollow's inside corners nothing to round, and the box cannot be "
+            f"built")
+
+
+def _box_corners_only(text: str, names: set[str]) -> bool:
+    """Whether every word of a fillet is about the box's outer vertical edges."""
+    if not (_VERTICAL.search(text) and _OUTSIDE.search(text)):
+        return False
+    if _OTHER_EDGES.search(text):
+        return False
+    # A quoted slot value ("where='outer_vertical'") is not a body.
+    unslotted = re.sub(r"\bwhere\s*=\s*[\x22\x27`]?\w+[\x22\x27`]?", " ", text)
+    named = {(a or b).lower() for a, b in _NAMED.findall(unslotted)}
+    return not named - names
+
+
+_CLAUSE_BREAK = re.compile(r"\s*(?:;|,)\s*(?:and\s+)?")
+
+
+def _without_box_corners(text: str, names: set[str]) -> tuple[str, str]:
+    """A fillet that ALSO asks for the box's corners, without them.
+
+    20261011_191256: "Fillet the outer vertical edges of Base and Lid with
+    radius fillet_R2, and the lid's top outer edges with radius fillet_R1".
+    The whole step is not about the corners, so it was left alone, and the
+    builder kept failing the corner half and with it the lid's top edges.
+    Split only where every clause carries its own radius, so "the outer
+    vertical and top edges at R2" — one radius over both — is never split.
+    Returns the step's text without the corner clauses and the corner clauses
+    themselves, or ("", "") when it cannot be split that way.
+    """
+    clauses = [c.strip().rstrip(".") for c in _CLAUSE_BREAK.split(text.strip())]
+    clauses = [c for c in clauses if c]
+    if len(clauses) < 2 or not all(_RADIUS.search(c) for c in clauses):
+        return "", ""
+    corner = [c for c in clauses if _box_corners_only(c, names)]
+    rest = [c for c in clauses if c not in corner]
+    if not corner or not rest:
+        return "", ""
+    rest[0] = re.sub(r"^(?:also\s+)?fillet\s+", "", rest[0], flags=re.I)
+    return "Fillet " + ", and ".join(rest) + ".", "; ".join(corner)
+
+
+# ─── Characters every reader has to agree on ─────────────────────────────────
+
+#: Dashes that are a minus sign or a hyphen in everything but their code
+#: point. The em dash is prose punctuation and stays; the en dash is a minus
+#: only where it stands against a number or an axis letter.
+_MINUS_LIKE = re.compile("[\u2010\u2011\u2012\u2212]")
+_EN_DASH_SIGN = re.compile("\u2013(?=[0-9XYZxyz.])")
+#: Spaces that are a space in everything but their code point: no-break,
+#: figure, thin and narrow no-break (planners write "44\u202fmm").
+_ODD_SPACE = re.compile("[\u00a0\u2007\u2009\u202f]")
+
+
+def _ascii_minus(plan: dict) -> str:
+    """Write every minus sign and hyphen the plan types as '-'.
+
+    23 of the 219 logged plans write a minus or a hyphen as U+2011 (the
+    non-breaking hyphen) or U+2212 (the minus sign): "Cut the opening on the
+    \u2011Y face ... centre at (\u201120, 0)" (20261011_051812). To every
+    regex in `design_checks` that step names no face and has no centre, so
+    each check reading it is silently skipped, and the builder copies a
+    "\u201120" that is not a number. Nothing about the plan's meaning changes;
+    every reader starts agreeing what it says. The planner's own worked
+    example taught it: `EXAMPLE_PLAN` wrote "body_height \u2212 one wall", and
+    so did two formulas in `FUNCTIONAL_FIT`; all three are '-' now.
+    """
+    count = 0
+
+    def fix(text: str) -> str:
+        nonlocal count
+        out, n1 = _MINUS_LIKE.subn("-", text)
+        out, n2 = _EN_DASH_SIGN.subn("-", out)
+        out, n3 = _ODD_SPACE.subn(" ", out)
+        count += n1 + n2 + n3
+        return out
+
+    def walk(value):
+        if isinstance(value, str):
+            return fix(value)
+        if isinstance(value, dict):          # `closed_by` is keyed "-Y"
+            return {walk(k) if isinstance(k, str) else k: walk(v)
+                    for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    for key in ("steps", "parameters", "design_intent"):
+        if key in plan:
+            plan[key] = walk(plan[key])
+    if not count:
+        return ""
+    return (f"wrote {count} minus sign{'s' if count > 1 else ''}, "
+            f"hyphen{'s' if count > 1 else ''} and space{'s' if count > 1 else ''} "
+            f"typed as other characters as plain ones, so every check and the "
+            f"builder read the same text")
+# ─── Where the box stands ────────────────────────────────────────────────────
+
+_CORNER_AT_ORIGIN = re.compile(r"corner\s+at\s+(?:the\s+)?origin|corner\s+at\s+\(\s*0\s*,\s*0",
+                               re.I)
+_HAS_CENTRE = re.compile(r"\bcent(?:er|re)_?[xy]", re.I)
+_BOX_SIDES = (
+    re.compile(r"\brectangle\s+([\w.]+)\s+(?:by|x|×)\s+([\w.]+)", re.I),
+    re.compile(r"\blength(?:_mm)?\s*[=:]?\s*([\w.]+).*?\bwidth(?:_mm)?\s*[=:]?\s*([\w.]+)",
+               re.I | re.S),
+)
+
+
+def _box_at_its_corner(plan: dict) -> str:
+    """Give `[enclosure]` the centre that puts its corner where the plan says.
+
+    `[enclosure]` stands the box centred on `center_x_mm`, `center_y_mm`
+    (default 0, 0). 20261011_191256 wrote "extrude a rectangle outer_length_x
+    by outer_width_y ... with one corner at origin (0,0,0)" and gave every
+    later position from that corner: standoffs at (9.1, 9.1), openings at
+    x = outer_length_x. The box was built centred, so the standoffs landed
+    half outside it as loose bodies and an opening went on the wrong wall.
+    The plan states its frame, so the centre follows: half the box's length
+    and width, written in the plan's own parameter names.
+    """
+    steps = plan["steps"]
+    for i, step in enumerate(steps):
+        if fusion_actions.step_action(step) != "enclosure":
+            continue
+        if not _CORNER_AT_ORIGIN.search(step) or _HAS_CENTRE.search(step):
+            return ""
+        sides = next((m for m in (rx.search(step) for rx in _BOX_SIDES) if m), None)
+        if not sides:
+            return ""
+        length, width = sides.group(1), sides.group(2)
+        end = step.rstrip()
+        tail = "." if end.endswith(".") else ""
+        steps[i] = ((end[:-1] if tail else end)
+                    + f", center_x_mm={length}/2, center_y_mm={width}/2" + tail)
+        return (f"set center_x_mm={length}/2, center_y_mm={width}/2 on step "
+                f"{i + 1}: it puts the box's corner at the origin, and "
+                f"[enclosure] otherwise builds the box centred there")
+    return ""

@@ -28,6 +28,7 @@ Sections in this file:
 - A counterbore over a hole is not cutting air; a polygon can be placed — 20261008_144235
 - A box with a lid was a fifteen-step composition, and came out wrong a different way each time
 - A box with one slot took 52 timeline features — 20261008_181909
+- A face named by its axis was refused for its spelling
 
 
 ## The action catalog — the builder stops writing code
@@ -73,6 +74,8 @@ be true and so "succeeded" having done nothing.
   audience is the builder and no instruction to the builder can conjure an
   action.
 - **Slot rendering is a security property, not a nicety.** Names are `repr`'d,
+- A coordinate parameter of zero was not a number
+- A window beside a window was refused for opening nothing
   never spliced. A body name carrying a quote and a statement would otherwise
   terminate the literal and become executable — handing free-form Python back
   through the side door and defeating the entire mechanism. Tested in both
@@ -320,7 +323,9 @@ order given. Seven things are load-bearing, and all 7 mutations of them fail
   part the agent never asked for — the silent-wrong-success shape this file
   keeps paying for, from `shell_body`'s thirteen cheerful failures to
   `pattern_rectangular`'s 6-for-2.
-- **`MAX_ACTIONS_PER_TURN` is 5 and has no run behind it.** Stated plainly
+- **`MAX_ACTIONS_PER_TURN` was 5 and had no run behind it** (it is now 15 —
+  see **The batch cap was cutting off plans the builder had already
+  decided** at the end of this file). Stated plainly
   because this file's own rule is that an unmeasured threshold is a
   hypothesis: what bounds the risk here is not the number but the templates'
   outcome guards, and **setting it to 1 reproduces the previous behaviour
@@ -5099,3 +5104,96 @@ happened rather than in the prompt alone:
 planner writes `operation` cut where it used to write a tool and a combine is
 untested.
 
+
+## The batch cap was cutting off plans the builder had already decided
+
+`MAX_ACTIONS_PER_TURN` was set to 5 with no run behind it. Across the logged
+`run_actions` batches (93 distinct ones by 2026-10-10), **12 asked for more than
+5** — 8, 11, 12, 22, 27 and 28 actions — and were cut off at the fifth, with
+the rest named as NOT RUN for the next call; **14 more sat exactly at 5**,
+which is where a builder that has been cut off once learns to stop. The builder
+was already trying to send whole plans, and the cap charged it a model call
+(11–60 s on the record) for every five actions it had already decided on,
+against about a second of bridge time per action.
+
+It is 15 now, which covers every plan step of most logged plans in one call,
+and the builder is TOLD the number (`@MAX_ACTIONS_PER_TURN@` in its protocol,
+filled in by `pipeline._builder_instructions`) and told to send every step it
+can fill in on its first call. The risk argument above is unchanged and is what
+makes the raise safe: every template verifies its own outcome, and a failed
+batch is all or nothing (`_undo_batch`), so a long batch that fails at action
+12 leaves the design exactly where it stood and is resent with that one fixed.
+The phase budget is still spent per script, so a longer batch buys calls, not a
+bigger cap. The planner's "batched up to N to a call" stays pinned to the
+constant by `test_contracts`.
+## Spelling slips are still the builder's commonest failure
+
+Classifying every builder failure since the builder went actions-only
+(2026-09-20 onwards): slot-name refusals ("`X` has no slot Y") are the largest
+single class (14), ahead of identical resends (7). Each one is a model call
+spent being told a spelling. `SLOT_ALIASES` already rewrote the record's
+oldest slips; a 2026-10-10 run added three more, all with exactly one meaning:
+`combine` given `body_name` / `tool_body_name` (it alone spells its bodies
+target_body and tool_body, and a builder improvising it outside the plan's
+marked actions sees only its index line), `extrude_rectangle` given `base_mm`,
+and `slot_cut` given `corner_r_mm: 0`. The first two are aliases now — applied
+only where the action lacks the old name and has the new one, so every action
+that has `body_name` keeps it. The third is `NOOP_SLOTS`: a slot the action
+does not have, given the value that slot means "nothing" on the actions that
+do, is dropped; a non-zero radius is still refused, because it asked for
+something. `test_actions` pins all of it, and that every alias lands on a slot
+some action really has.
+
+## A face named by its axis was refused for its spelling
+
+The plan, the design intent and the spec name a face by the axis it looks
+along. `closed_by` is keyed `-Y`, and the requirements stage writes an
+opening's `"face": "-Y"`. `face_pocket`'s `face` slot is `top`/`bottom`/
+`front`/`back`/`left`/`right`, and `render` refused `-Y` outright. In
+20261011_041913, a rebuild batching every step of the plan lost its first
+turn to it.
+
+`normalise_args` now maps an axis to its face word for any enum slot whose
+choices are the six faces (`FACE_BY_AXIS`): `-Y` is `front`, `+X` is `right`,
+and `Y-` and `-Z face` are read too. The mapping is not a convention chosen
+here. It is the one the action itself turns a word back into, and
+`tests/test_actions.py` reads the face vectors out of both the Fusion template
+and `kernel/athena_kernel/ops.py` and checks every pair against them.
+Swapping front and back fails seven checks. A bare `y`, which has no sign,
+is still refused.
+
+## A coordinate parameter of zero was not a number
+
+`_resolve_slot_names` reads a slot written as a parameter's name off the plan's
+table, through `design_checks._eval_coord`, and the builder is told to write
+names (so a parametric edit can replay the step). `_eval_coord` looked every
+name up through `_number`, which passes only a POSITIVE size. A coordinate is
+routinely zero or negative on a box built round the origin, so
+20261011_080957's builder sent `center_y_mm: "usb_c_y"` with `usb_c_y = 0`,
+was refused ("must be a number"), and spent a turn on it. Every point a check
+read that named such a parameter was dropped without a word. A name now reads
+as its value whatever its sign; anything that is not a finite number is
+still unreadable. Replayed over the logged plans, the gate's findings do not
+change.
+
+## A window beside a window was refused for opening nothing
+
+The kernel's `face_pocket` judges a through-cut by the part's hole count
+(genus): a window must add exactly one passage. A window cut across or beside
+an opening already there JOINS it, so the count does not move, and the cut was
+refused: "opened no passage (3 -> 3): depth_mm 2.0 stops inside the material".
+That is true of no depth, so the builder could not get past it.
+20261011_024959, 20261011_070636 and 20261011_080957 each spent the rest of a
+Pi 5 build re-sending a USB-A opening beside its Ethernet opening at depths of
+2, 2.2, 3, 4 and 5 mm; the last ran out of its 60 steps there.
+
+`_merged_window` accepts such a cut when part of its footprint was ALREADY
+open through the wall, and afterwards every point of the footprint, sampled
+on a 5 x 5 grid, is open at the cut's depth and just beyond it. A cut short
+of the wall, or into a boss standing behind it, still leaves material there
+and is still refused. `test_kernel` drives both against the real kernel, and
+refusing every merge fails it. The gate's `_overlapping_opening_findings`
+still asks the planner for one merged opening. This change only means a
+plan that reaches the builder anyway can still be built.
+
+The Fusion template does not count holes this way, so this is kernel-only.

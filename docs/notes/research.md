@@ -4,6 +4,11 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 
 Sections in this file:
 - Research — the only source of numbers that describes THIS object
+- A vague word was searched for, three times — 2026-10-10
+- A holder is researched by what it holds, and a last look becomes an answer — 2026-10-10
+- A case for a device is located by its connectors — 2026-10-10
+- A device's drawing is a PDF, and research could not read one — 2026-10-10
+- A world fact research could not find is estimated, not asked — 2026-10-10
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -41,6 +46,7 @@ the corrected source is written back with a note.
 Six things are load-bearing:
 
 - **The trigger is deterministic and costs nothing.** `should_research` reads
+- A board the knowledge already holds is not researched
   the brief for a link, a proper noun, or **an object the knowledge has no
   entry for**, with no LLM call, because asking a model "is there anything to
   research here?" spends 60-1000 s to answer "no" on most runs.
@@ -347,3 +353,266 @@ comes back genuinely VERIFIED once the agent actually fetches a page, and the
 identical unsourced guess on the run's last turn is accepted rather than
 refused into a dead loop.
 
+
+## A vague word was searched for, three times — 2026-10-10
+
+A wall-mounted TV-remote holder. The planner did the right thing and asked
+research for the article's size: "typical TV remote control dimensions length
+width height mm". The harness searched it and read the top results — the
+Cambridge, Merriam-Webster and Free Dictionary definitions of *typical*, and a
+YouTube channel called TypicalGamer. The researcher then sent the identical
+query twice more and got the same pages, skipped, and the planner invented a
+remote of 44 x 168 x 14 mm — smaller than the one the user described — so that
+it would fit the holder the spec had sized.
+
+Three harness fixes, none of them a prompt:
+
+- `research.clean_query` drops words that change nothing about which page
+  states a size and that an engine reads as the subject (`QUERY_NOISE`:
+  typical, average, common, usual, normal, generic, approximate…). "standard"
+  is deliberately kept — "standard SD card" names a standard. `search` sends
+  every query through it.
+- `research.reference_source` drops dictionary and video hosts from search
+  results (`REFERENCE_HOSTS`). They are not ranked low like `WEAK_HOSTS`, they
+  are removed: a dictionary defines the word and a video page has no text, so
+  the quote check could never accept a dimension from either, and reading one
+  spends a fetch and a turn.
+- `_run_research` refuses a `search` whose cleaned words match one already run
+  this pass. The same words return the same pages; the researcher is told so
+  under THE HARNESS DID NOT ACCEPT YOUR LAST ANSWER and keeps the turn for
+  different words, a fetch, or an answer.
+
+`test_research` covers all three, including the real loop, and each fails with
+its fix removed.
+
+**And the engine was answering the first word.** Probing the endpoints the
+same evening: both DuckDuckGo endpoints now answer this client with a bot
+challenge ("Unfortunately, bots use DuckDuckGo too"), Mojeek with a JavaScript
+challenge, and Bing — where every search had therefore been landing — serves a
+scripted client results for the FIRST WORD of the query only, whatever the
+phrasing or market parameters: "AA battery diameter length" returned American
+Airlines and Alcoholics Anonymous, "standard AA battery…" a newspaper called the
+Standard. That, more than the vague word, is why the remote run read
+dictionaries. `WIKIPEDIA_SEARCH` — Wikipedia's own search API, keyless and
+meant for programs — is now tried before Bing (`_wikipedia_hits`, through the
+same `_read` guards, dropping titles that name a work such as a film or an
+album). It is on target for exactly what a design is built around: "AA
+battery", "SD card", "Raspberry Pi". A challenge is never worked around; a page
+that lists no results is skipped.
+
+**A question is not a query.** The after-run the same day, with the above in
+place, asked "What are the diameter and length of a standard AA battery in
+millimeters?" — searched verbatim, that returned Wikipedia's article on
+*Diameter* and a maths explainer. `clean_query` now turns a question into
+keywords with its subject first: the words after "of/for/on a|an|the" (or
+"is/are a|an|the") lead, interrogatives and articles and units are dropped,
+and "how big/long/wide…" becomes the measurement it asks for — "standard AA
+battery diameter length", "Raspberry Pi 5 size". A query already written as
+keywords is left as it was.
+
+## A holder is researched by what it holds, and a last look becomes an answer — 2026-10-10
+
+The same remote-holder run, earlier in it: the brief-triggered pass. Three
+things went wrong before the planner ever asked, and each is general:
+
+- **"TV" was read as a product name.** `_MODEL_TOKEN_RE` takes any run of
+  capitals as a designator, so the harness's first search was "TV dimensions
+  mm" — three TV screen-size charts. Acronyms that name a KIND of thing (TV,
+  USB, AA, SD, LED, PLA…) are now in `_NOT_A_NAME`.
+- **The holder was searched, not what it holds.** `_object_phrase` stops at
+  "for", so the only class it could name was "wall-mounted holder". A holder,
+  case, stand or rack is sized by its article, and a search for the holder
+  finds holders. `Targets.article` (`_article_phrase`) reads "for a Y", "that
+  holds/keeps/stores/fits Y" after the object phrase — skipping counts, ending
+  at a participle ("six AA batteries STANDING upright") — and the pre-search
+  now looks for the article before the unfamiliar class (a named product still
+  comes first). The researcher's task block says what it is built around. It
+  never triggers research on its own: "a mug for coffee" is a mug the tables
+  describe. The same regex fix stops "make an sd card holder" being read as
+  "n sd card holder".
+- **The last turn was spent looking, and everything read was lost.** The
+  researcher read eight pages over its four turns, two of them answering "how
+  long is a remote control", and sent another search on its last turn despite
+  THIS IS YOUR LAST TURN. When the last turn is a `fetch`/`search` and a
+  readable page is in hand, that look is not run and the researcher gets ONE
+  answer-only turn (`grace`); a look on that turn ends research as before. A
+  research call is seconds; a design built round a guessed article costs the
+  run. With nothing readable there is no extra turn, since there is nothing to
+  quote.
+
+`test_research` drives all three through the real stage; each fails with its
+fix removed.
+
+
+## A case for a device is located by its connectors — 2026-10-10
+
+Every Pi 5 case on record researched the board's outline and guessed its port
+openings. The best live run of the day — `[enclosure]` with screws, the frame
+right, the cavity sized for a 17 mm board — cut "two long slots, front and
+rear" for a board whose USB and Ethernet stack sits on a short end. Nothing in
+the research asked where the connectors were; the outline was the only thing
+anyone looked up.
+
+`Targets.device` (`_device`) names the device a case, mount, housing, bracket
+or dock is built round, when the brief names one — a token with a digit, or a
+known device family (Raspberry, Arduino, ESP32, ...). A named device now
+triggers research by itself (a lowercase "make a case for a raspberry pi 5"
+triggered nothing before: no capitalised name, and "case" is a known object),
+the harness runs a second pre-search for the device's connector layout, and the
+researcher is asked which EDGE each connector is on — one fact per connector,
+its value naming the edge in words, its quote saying so — with millimetres only
+where a page states them in words. `_search` now falls back to shops only when
+the pass has read nothing readable, so that second search does not pull in
+marketplace pages beside the ones already read.
+## A device's drawing is a PDF, and research could not read one — 2026-10-10
+
+Every Pi 5 case on record was designed without the board's connector layout.
+The figures a case needs — mounting holes 58 x 49 mm at 3.5 in, the USB-C and
+both micro-HDMI centres along one long edge at 11.2 / 25.8 / 39.2, the USB and
+Ethernet stacks along the short edge at 47 / 29.1 / 10.2 — are on ONE page, the
+maker's mechanical drawing, which is a PDF. `fetch` refused every PDF ("not a
+text page") and `_search` skipped `.pdf` results, so research read marketplace
+pages that give only the outside size, and the plans cut one slot on one face
+for a board whose connectors are on two.
+
+- `pdf_text`: standard library only. Each FlateDecode stream is inflated under
+  `PDF_STREAM_MAX` / `PDF_TOTAL_MAX` and its text operators are read. On a
+  drawing the dimension labels come out in drawing order ("29 3.5 11.2 25.8
+  39.2 6"), which is exactly what `verify` needs: a fact about 11.2 quotes the
+  line and VERIFIES. A line is kept only if it is dimension labels or mostly
+  words (`_pdf_line_readable`), because a subset font with its own encoding
+  decodes as PRINTABLE symbol soup — the Pi 5 product brief reads `!"#$ %&` —
+  and a document with no words and fewer than eight numbers is refused as
+  unreadable rather than shown to a model.
+- `fetch` reads `application/pdf`, and an octet-stream whose bytes really are
+  `%PDF`; `_search` no longer skips PDF results.
+- NOT rendered as a picture, on measurement. A prototype rendered the
+  drawing's first page (macOS `sips`) and attached it, which moves the
+  researcher's call to `NVIDIA_VISION_MODEL`. Live on 2026-10-10 the configured
+  12B vision model read the Pi 5 drawing into 25 facts that all VERIFIED —
+  every number really was in the text — with invented meanings
+  ("l9_outer_diameter 13.3"): worse than nothing, because VERIFIED outranks
+  the tables. The 120B text model, given the same PDF's text alone, labelled
+  what it reported correctly (board 85 x 56, verified against the official
+  drawing) and its two invented quotes were refused. Asked directly, it
+  verified the mounting-hole facts too. Revisit with a stronger vision model.
+- `cited_pdfs`: a fetched Wikipedia article lists the PDFs it cites, ranked by
+  the pass's focus words. The maker's site often refuses this client
+  (raspberrypi.com answers 403) while its document server does not, and an
+  article about a device cites that server.
+
+**A quote of bare numbers is a reading, not a verification.** With the above
+in place, a live run reported "height = 10.2 mm" as VERIFIED off the Pi 5
+drawing — the number really is in its text, so the quote check passed — but
+10.2 is where the Ethernet jack sits, and the board with its connectors stands
+about 17 tall. The case was specified 11 mm deep. `verify` now grades a fact
+whose quote has no words as UNSUPPORTED ("shows the figure is on the page but
+not what it measures"); it travels on as the reading it is, below the tables.
+So a drawing's text informs, and a datasheet's labelled lines ("Diameter:
+14.5 mm") verify. The researcher's drawing section says the same and tells it
+to leave out a number whose meaning it would be guessing.
+
+**A word claim needs its words in the quote, too.** The same hole was open
+for facts that are not numbers. 20261011_051812 came back with
+"usb_ethernet_edge = one short edge" and "gpio_header_edge = the short edge
+opposite the HDMI and power ports" both VERIFIED, quoting "6 49" off the
+drawing. Those two numbers say nothing about any edge, and the second claim
+is false: a Pi 5's header runs along a long edge. A word fact (no `value_mm`,
+no profile) is now UNSUPPORTED unless its quote carries at least one of the
+fact's content words (`_quote_says`; "edge" and "side" alone do not count,
+since every layout claim has one, and "left-hand" says "left"). This matters
+more than it looks, because a plan placing a port by a VERIFIED edge is
+trusting it over everything else it knows.
+
+**A request starts with the documents the run already read.** Each research
+pass used to start with no pages, so the live Pi 5 run read the official
+drawing in its first pass and the planner's later request for the connector
+positions — on that same page — searched again, found forum posts, and paused
+to ask the user. A requested pass now carries in up to `RESEARCH_CARRIED_DOCS`
+PDFs earlier passes read (documents only, not ordinary pages; nothing is
+fetched again, and merging back does not list them twice).
+
+`researchAgent` has a section on a device's mechanical drawing: how to get it
+(fetch a known URL directly — a wrong guess just fails —, the article's cited
+PDFs, or search), and to quote each number from the text, reporting only the
+numbers whose meaning it can state, one fact per hole pattern and per connector
+with the edge in the field name. `test_research` builds a real compressed PDF,
+checks the quote verifies, the octet-stream and bomb cases, the soup filter,
+the cited list, and that the loop reads a PDF result without attaching a
+picture.
+## A world fact research could not find is estimated, not asked — 2026-10-10
+
+`run_stage_with_pause` redirects a `pause` that asks for a world fact to
+research, on the premise that the user is no more likely to know a published
+figure than the model is. But once `MAX_RESEARCH_REQUESTS` was spent, it sent
+the very same question to the user "exactly as it always did" — the premise
+abandoned at the point it matters most. Two unattended Pi 5 runs on 2026-10-10
+sat on "the positions (distance from board edges) of each connector" after
+research had verified the board and its holes but not the connectors.
+
+Past the budget, a question `pause_is_researchable` classes as a world fact is
+answered by the harness with `ESTIMATE_INSTEAD`: proceed on the best estimate
+(research block, then tables, then recall), make the design TOLERANT of it —
+openings and clearances a few millimetres generous, one larger opening over
+several tight ones where a position is uncertain — and record the estimate in
+`assumptions` or a parameter description. The user sees a note naming what was
+estimated. Asked a second time (`ctx.estimated`), the question does go to the
+user: the stage has twice said it cannot proceed. A question about what the
+user wants is never caught (`pause_is_researchable` refuses preference
+markers). `test_research` pins the estimate, the generous wording, and the
+second-ask fallback.
+
+The classifier also missed single measurements: "What is the thickness
+(height) of the Raspberry Pi 5 board?" went to the user on a live run, because
+no marker said "thickness". `_WORLD_FACT_MARKERS` now includes "thickness of",
+"height of", "length of", "width of", "depth of" and "how thick / tall / long
+is / wide / deep / high". A question about what the user wants ("How long
+should the case be?", "What height do you want?") is still theirs.
+
+Nor did it know WHERE things are. 20261011_055920 asked the user to "describe the
+layout of the Raspberry Pi 5 board: which edges host the USB-C power
+connector, the two micro-HDMI ports, ...", which is the content of a published
+drawing, and no marker matched. "layout of", "which edge", "which side of
+the", "position of the", "positions of", "pinout", "connector layout", "port
+layout", "located on", "located at", "coordinates of" and "mounting holes
+on/of", "location(s) of" and "short or long edge" now do. The list kept
+losing to the next wording, so a second rule sits beside it:
+`pause_is_researchable(question, subject)` also treats a question as a fact
+when it names the real object this run researched (`ctx.research.subject`,
+via `_research_subject`), unless it carries an ask-the-user marker, offers a
+choice (" or "), or is about the PART rather than the object
+(`_ABOUT_THE_PART`: "intended", "enclosure", "case", "lid" and the like). The
+first version missed that last case. 20261011_093121 sent "the intended
+external height of the Raspberry Pi 5 enclosure" to research, a design
+decision no page states (the same run went on to ask for "the X and Y coordinates of the
+four mounting holes on the Raspberry Pi 5 board"). "Where is the" is left out on
+purpose, since it is as often about the user's own desk. "Which side should
+the hinge be on?" is still the user's question, because "should the" is an
+ask-the-user marker.
+
+## A board the knowledge already holds is not researched
+
+A named product is a research subject, and "Raspberry Pi 5" is always one.
+20261011_161108 spent over half an hour in research on the board's size and
+connector layout, on pages that answered 403 or quoted bare numbers. All of it
+is in `design_knowledge.BOARDS` (footprint, holes, connector edges), and the
+board's height follows from the connector table. `targets` now drops a subject
+`design_knowledge.board_named` recognises. A link the user gives is still
+read, and a product the table does not know is still researched. Tests that
+used the Pi 5 as their stand-in for any named product now use a Jetson Nano.
+
+**A request about such a board is answered from the tables too.** The first
+run after this (20261011_211124) still researched the Pi twice. The lead
+rewrote the brief with "Raspberry Pi 5" in capitals, and a merge had left the
+filter above unreachable; the test that should have caught that used the
+user's lower-case words, which never make a subject, and now uses the lead's.
+Then the planner, told by the gate that the Ethernet stands "13.5 above its
+1.6 board", asked research for the board's thickness: a search, two
+unreadable PDFs, nothing verified. `stage_requested_research` now asks
+`design_knowledge.board_answer` first. A question naming a board in `BOARDS`
+and asking for something the tables hold (size, thickness, holes, ports and
+their edges, connector heights) is answered from them, before any of the
+run's research budget is spent. Anything else about that board, such as a
+cooler, still goes to research. The Pi row now says its USB-A ports are two
+stacked pairs (16 mm above the board), which is what every model B since the
+B+ has.

@@ -116,7 +116,10 @@ CALLS.clear()
 #: exercises the revision CAP rather than the identical-replan stop. Both are
 #: real behaviours and each has its own section below; what must not happen is
 #: one silently standing in for the other.
-SCRIPT["designPlannerAgent"] = [vary(PLAN, 1), vary(PLAN, 2)]
+# One distinct replan per revision; the fold after the last review then gets
+# the last one again, changes nothing, and keeps the review's notes.
+SCRIPT["designPlannerAgent"] = [vary(PLAN, i)
+                                for i in range(1, pipeline.MAX_DESIGN_REVISIONS + 1)]
 gate(ctx, lambda *a, **k: None)
 
 section("approving with issues is treated as rework")
@@ -822,7 +825,10 @@ def _gate(planner_replies, reviewer=_REJECT, plan=_BASE):
     return c, list(CALLS)
 
 
-_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(PLAN, 3)])
+#: One distinct replan per revision the cap allows, then the fold's reply.
+_ROUNDS = [vary(PLAN, i) for i in range(1, pipeline.MAX_DESIGN_REVISIONS + 1)]
+_LAST = pipeline.MAX_DESIGN_REVISIONS
+_c, _calls = _gate(_ROUNDS + [vary(PLAN, _LAST + 1)])
 check("the cap is still MAX_DESIGN_REVISIONS + 1 reviews",
       _calls.count("designReviewAgent") == pipeline.MAX_DESIGN_REVISIONS + 1)
 check("  and the final review is followed by one planner call, not a builder note",
@@ -832,24 +838,24 @@ check("  and the final review is followed by one planner call, not a builder not
 check("  that call was shown the final review's finding",
       "created at Z=0" in PROMPTS["designPlannerAgent"][-1])
 check("the builder gets the REVISED plan",
-      any(p.get("name") == "aux3" for p in _c.plan["parameters"]))
+      any(p.get("name") == f"aux{_LAST + 1}" for p in _c.plan["parameters"]))
 check("  and no notes contradicting it", _c.design_notes == [], _c.design_notes)
 check("  with the gate recorded as having run on THAT plan",
       _c.gated == pipeline._plan_substance(_c.plan))
 check("the builder's prompt has no review-notes heading at all",
       "UNRESOLVED DESIGN-REVIEW NOTES" not in pipeline._plan_block(_c, "geometry"))
 
-_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(PLAN, 2)])
+_c, _calls = _gate(_ROUNDS + [vary(PLAN, _LAST)])
 check("a last replan that changed nothing keeps the reviewed plan AND its notes",
       _c.design_notes == _REJECT["issues"]
-      and any(p.get("name") == "aux2" for p in _c.plan["parameters"]))
+      and any(p.get("name") == f"aux{_LAST}" for p in _c.plan["parameters"]))
 
 #: BAD is the same mug with no finishing step and no shell: two blocking
 #: findings the reviewed plan did not have.
-_c, _calls = _gate([vary(PLAN, 1), vary(PLAN, 2), vary(BAD, 3)])
+_c, _calls = _gate(_ROUNDS + [vary(BAD, _LAST + 1)])
 check("a last replan that FAILS a check the reviewed plan passed is not built",
-      any(p.get("name") == "aux2" for p in _c.plan["parameters"])
-      and not any(p.get("name") == "aux3" for p in _c.plan["parameters"]),
+      any(p.get("name") == f"aux{_LAST}" for p in _c.plan["parameters"])
+      and not any(p.get("name") == f"aux{_LAST + 1}" for p in _c.plan["parameters"]),
       [p.get("name") for p in _c.plan["parameters"]])
 check("  and the notes travel with the plan that is", _c.design_notes == _REJECT["issues"])
 
@@ -857,6 +863,51 @@ _c, _calls = _gate([vary(BAD, 1), vary(BAD, 2), vary(BAD, 3)], plan={
     k: BAD[k] for k in ("design_intent", "parameters", "steps")})
 check("arithmetic that still blocks after the fold reaches the builder as it always did",
       any("D1:" in n for n in _c.design_notes), _c.design_notes)
+
+# THE FOLD GETS MORE THAN ONE PASS WHILE IT IS MAKING PROGRESS. It used to
+# get one, and a Pi 5 case whose last replan cleared most of what the gate
+# measured but not all went to the builder with the rest as notes and spent
+# all 60 builder steps there (20261011_080957, 20261011_103849).
+#: BAD with its shell put back: D4 cleared, D1 (no finishing) still blocks.
+HALF = json.loads(json.dumps(PLAN))
+HALF["design_intent"]["finishing"] = "none"
+HALF["steps"] = PLAN["steps"][:4]
+_BAD_PLAN = {k: BAD[k] for k in ("design_intent", "parameters", "steps")}
+#: One unfixed replan per review round, so the fold is what fixes it, however
+#: many rounds the gate has.
+_REVS = [vary(BAD, i) for i in range(1, pipeline.MAX_DESIGN_REVISIONS + 1)]
+_c, _calls = _gate(_REVS + [vary(HALF, 3), vary(PLAN, 4)], plan=_BAD_PLAN)
+check("a fold that clears some of what blocks gets another pass, and finishes",
+      any(p.get("name") == "aux4" for p in _c.plan["parameters"])
+      and _c.design_notes == [] and _calls.count("designPlannerAgent")
+      == pipeline.MAX_DESIGN_REVISIONS + 2,
+      ([p.get("name") for p in _c.plan["parameters"]], _calls))
+check("  ...and its second pass is shown only what still blocked",
+      "FAIL  D1" in PROMPTS["designPlannerAgent"][-1]
+      and "FAIL  D4" not in PROMPTS["designPlannerAgent"][-1])
+_c, _calls = _gate(_REVS + [vary(HALF, 3), vary(BAD, 4)], plan=_BAD_PLAN)
+check("a pass that goes backwards stops the fold on the best plan so far",
+      any(p.get("name") == "aux3" for p in _c.plan["parameters"])
+      and not any(p.get("name") == "aux4" for p in _c.plan["parameters"])
+      and len(_c.design_notes) == 1 and "D1" in _c.design_notes[0],
+      ([p.get("name") for p in _c.plan["parameters"]], _c.design_notes))
+# 20261011_175555: the fold's first replan was worse than the reviewed plan,
+# the fold stopped there, and a case with no port openings was built. A worse
+# pass is now followed by another, and the best plan is what gets built.
+_c, _calls = _gate(_REVS[:-1] + [vary(HALF, 7), vary(BAD, 8), vary(PLAN, 9)],
+                   plan=_BAD_PLAN)
+check("a worse pass is followed by another, and the plan that clears it is built",
+      any(p.get("name") == "aux9" for p in _c.plan["parameters"])
+      and _c.design_notes == [],
+      ([p.get("name") for p in _c.plan["parameters"]], _c.design_notes))
+check("a finding that a whole part is missing outweighs two flaws",
+      pipeline._fold_score({"D9: The brief wants the device's connectors "
+                            "reachable and no step cuts an opening for them."})
+      > pipeline._fold_score({"D9: openings overlap", "D9: hangs off its end"}))
+check("the fold never spends more than MAX_FOLD_ROUNDS planner calls",
+      _gate([vary(BAD, i) for i in range(1, 10)], plan=_BAD_PLAN)[1].count(
+          "designPlannerAgent") <= pipeline.MAX_DESIGN_REVISIONS
+      + pipeline.MAX_FOLD_ROUNDS)
 
 section("the gate remembers what it asked for across a builder bounce")
 # 20261002_145745's first gate asked for a lip and groove to hold the lid on.
@@ -896,4 +947,64 @@ check("the reviewer is told to report every defect at once, and to check the cat
       and "EVERY ACTION DOES ONLY WHAT ITS CATALOG ENTRY SAYS"
       in pipeline.agents.INSTRUCTIONS["designReviewAgent"])
 
-raise SystemExit(report(min_checks=122))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a reviewer whose answer cannot be read does not end the run")
+# ═══════════════════════════════════════════════════════════════════════════
+# Live 2026-10-10: the gate's reviewer answered with no tool, then a verdict
+# with no `pass`, and the PipelineError took the whole run down.
+_notes: list[str] = []
+_saved_emit, _saved_dec = pipeline.emit, pipeline.get_agent_decision
+
+
+def _unreadable(agent, prompt, image_path=None, status=None):
+    CALLS.append(agent)
+    if agent in ("designReviewAgent", "analysisAgent"):
+        raise pipeline.PipelineError(
+            f"{agent} failed to produce valid output after repair.")
+    return pipeline.parse_agent_output(json.dumps(
+        SCRIPT[agent][min(CALLS.count(agent) - 1, len(SCRIPT[agent]) - 1)]),
+        agent)
+
+
+pipeline.get_agent_decision = _unreadable
+pipeline.emit = lambda kind, **kw: _notes.append(kw.get("text", ""))
+try:
+    CALLS.clear()
+    SCRIPT["designPlannerAgent"] = [vary(PLAN, 1)]
+    _clean = pipeline.PipelineContext(brief="mug")
+    _clean.requirements = {"part": "mug"}
+    _clean.plan = json.loads(json.dumps(
+        {k: PLAN[k] for k in ("design_intent", "parameters", "steps")}))
+    _v = gate(_clean, lambda *a, **k: None)
+    check("an unreadable reviewer on a plan the arithmetic clears: it PASSES",
+          _v["pass"] is True, _v)
+    check("  ...and the user is told the review was not read",
+          any("could not be read" in n for n in _notes), _notes)
+    CALLS.clear()
+    SCRIPT["designPlannerAgent"] = [vary(PLAN, 2)]
+    _bad = pipeline.PipelineContext(brief="mug")
+    _bad.requirements = {"part": "mug"}
+    _bad.plan = json.loads(json.dumps(
+        {k: BAD[k] for k in ("design_intent", "parameters", "steps")}))
+    gate(_bad, lambda *a, **k: None)
+    check("  ...while a plan the ARITHMETIC blocks is still replanned",
+          CALLS.count("designPlannerAgent") >= 1, CALLS)
+    _a = pipeline.PipelineContext(brief="mug")
+    _a.requirements = {"part": "mug"}
+    _a.plan = _clean.plan
+    _saved_fs, _saved_ri = pipeline.get_fusion_state, pipeline.review_image
+    pipeline.get_fusion_state = lambda: {"state": {"bodies": [], "timeline": []},
+                                         "render_updated": False}
+    pipeline.review_image = lambda *a, **k: None
+    try:
+        _av = pipeline.stage_analysis(_a, "geometry", lambda *a, **k: None)
+    finally:
+        pipeline.get_fusion_state, pipeline.review_image = _saved_fs, _saved_ri
+    check("the post-build inspector degrades the same way, not by raising",
+          isinstance(_av, dict) and "issues" in _av, _av)
+finally:
+    pipeline.emit, pipeline.get_agent_decision = _saved_emit, _saved_dec
+
+
+raise SystemExit(report(min_checks=128))

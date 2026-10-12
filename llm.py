@@ -4570,6 +4570,11 @@ def _note_usage_locked(response) -> None:
         pass
 
 
+class EmptyReply(PipelineError):
+    """A reply with nothing in `content`. Worth ONE more sample: see
+    `call_text_model`."""
+
+
 def message_text(response, model: str) -> str:
     """The assistant's text, or a PipelineError that says what went wrong.
 
@@ -4597,7 +4602,7 @@ def message_text(response, model: str) -> str:
     thought = next((str(extra[k]) for k in _REASONING_FIELDS
                     if str(extra.get(k) or "").strip()), "")
     if thought:
-        raise PipelineError(
+        raise EmptyReply(
             f"`{model}` returned an empty `content` and put its answer in "
             f"`reasoning_content` — it is a REASONING model, and every agent "
             f"here reads `content`. Some reasoning models answer in `content` "
@@ -4607,7 +4612,7 @@ def message_text(response, model: str) -> str:
             f"satisfy this pipeline's contract and how fast they are. "
             f"(It began: {thought.strip()[:120]!r})"
         )
-    raise PipelineError(
+    raise EmptyReply(
         f"`{model}` returned an empty response with no reasoning trace. If this "
         f"repeats, check the model with `python model_bench.py {model}`."
     )
@@ -4870,14 +4875,28 @@ def call_text_model(prompt: str, model: str | None = None,
             model=model or MODEL,
             messages=messages,
         )
-    try:
-        response = call_with_gateway_retry(_do_call)
-    except (PipelineError, PipelineCancelled):
-        raise
-    except Exception as exc:
-        raise PipelineError(f"NVIDIA API request failed: {exc}") from exc
-
-    return message_text(response, model or MODEL)
+    # ONE EMPTY REPLY IS A SAMPLE, NOT A MODEL. The default reasoning model
+    # answers in `content` on nearly every call and, now and then, leaves it
+    # empty with the whole answer in `reasoning_content`: 20261011_055920's
+    # builder did that once, at its 31st call, and the PipelineError ended a
+    # run that was building. A model that ALWAYS does it (the trap
+    # `message_text` diagnoses) fails the second sample the same way and is
+    # reported exactly as before; one that did it once gets its answer.
+    for attempt in (1, 2):
+        try:
+            response = call_with_gateway_retry(_do_call)
+        except (PipelineError, PipelineCancelled):
+            raise
+        except Exception as exc:
+            raise PipelineError(f"NVIDIA API request failed: {exc}") from exc
+        try:
+            return message_text(response, model or MODEL)
+        except EmptyReply as exc:
+            if attempt == 2:
+                raise
+            _retry_note(f"{model or MODEL} came back with nothing in its "
+                        f"answer ({str(exc)[:60]}...) — asking once more")
+    raise AssertionError("unreachable")
 
 
 def strip_json_fence(text: str) -> str:
