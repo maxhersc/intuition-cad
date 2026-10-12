@@ -71,6 +71,7 @@ what it was load-bearing for.
 - A known board's case is told, in its spec, that it is [enclosure] — 2026-10-12
 - The spec's size follows the box the gate approved — 2026-10-12
 - A box step's sizes are read however the plan writes them — 2026-10-12
+- A box step that never says how big the box is — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3496,4 +3497,24 @@ writes them into the step, and keeps the change only if the box then reads.
 On the logged plan the layout then runs: the box grows to 101 x 69, 16
 laid-out steps, 0 blocking findings. `test_plan_repair` covers that plan,
 and the two-candidate silence.
+
+## A box step that never says how big the box is — 2026-10-12
+
+20261012_144610's approved Pi 4 plan built its box from "[enclosure] ...
+hollowed open at the top with wall_thickness ... closure screws". Its first
+version named no size anywhere, and the approved one named it only as
+"external dimensions [external_length, external_width, external_height]". With
+no readable box, every check that reads the box went quiet: the board fit,
+the bosses and every port opening. The board was never laid out, and the gate
+approved a Pi case with no port opening at all. It was built 93 x 64 with
+none.
+
+`plan_repair._box_size_from_parameters` (#306) now names the plan's own
+outer-size parameters in such a step, and on that approved plan the board is
+laid out with 0 blocking findings. This check is the backstop for a box step
+that states no size in any form. `_unsized_box_findings` blocks an
+`[enclosure]` step the box reader cannot read and whose text has no length,
+width or height and no triple. Replayed over 83 logged `[enclosure]` plans it
+fires on exactly one, pi4f's first. `test_design_checks` covers it firing, and
+two silences.
 
