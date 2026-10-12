@@ -3440,3 +3440,15 @@ inspector objections compared a size with the spec, two of them this day's Pi
 no-box silences, and the real gate stage. With the call removed, the stage
 check fails.
 
+**Also before the gate, for a box the harness resized (2026-10-12).** The
+next Pi 4 run (20261012_142145) was the first whose first plan used
+`[enclosure]`, after #302. The board layout grew its box to 101 x 69 x 28
+during plan repair, and the gate's REVIEWER then rejected the plan: "the
+[enclosure] step builds 101x69x28 mm, but the spec requires 93x64x24". The
+sync above only ran after approval. `stage_plan` now reads the box before and
+after `plan_repair` (`box_size`). When the repair itself changed it, the spec
+takes the new size at once, before any review reads it. A size the planner
+chose on its own is left alone, because judging that against the spec is the
+reviewer's job. `test_design_checks` drives the real `stage_plan` both ways.
+With the comparison removed, the grown-box check fails.
+
