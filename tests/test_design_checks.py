@@ -5539,6 +5539,11 @@ _npf = _pe(_negp, None, _PI)
 check("posts placed by negative parameters still fix how the board lies",
       len(_npf) == 1 and "faces +X" in _npf[0].text
       and "faces +X or" not in _npf[0].text, _npf)
+_negw = _walls("[face_pocket] Ethernet opening on right face (+X): "
+               "length=16.5, width=14, center at (ex, ey, 14) -> cut through 'Base'.")
+_negw["parameters"] = [{"name": "ex", "value_mm": -15}, {"name": "ey", "value_mm": -32}]
+check("a centre named by negative parameters is read (20261011_214700)",
+      len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
 raise SystemExit(report(min_checks=951))
