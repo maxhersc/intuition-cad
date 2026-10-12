@@ -464,6 +464,31 @@ def _parameters(plan: dict):
             yield str(param.get("name", "?")), value
 
 
+def _plan_params(plan: dict) -> dict[str, float]:
+    """Every parameter a step's expressions are worked out against.
+
+    `_parameters` keeps only POSITIVE numbers, because the checks that loop
+    over it read each one as a size. A position is not a size: a box centred
+    on the origin puts half of everything at a negative x or y, and
+    20261011_214700 named every one of them (`standoff1_x = -37.5`,
+    `usb_a_y = -12`). Read through `_parameters`, those names resolved to
+    nothing, so every check placing a post or an opening by them skipped it
+    — three of four posts went unseen. Coordinates resolve through this.
+    """
+    raw = (plan or {}).get("parameters")
+    out: dict[str, float] = {}
+    if not isinstance(raw, list):
+        return out
+    for param in raw:
+        if not isinstance(param, dict):
+            continue
+        value = param.get("value_mm")
+        if isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and math.isfinite(value):
+            out[str(param.get("name", "?"))] = float(value)
+    return out
+
+
 def _parameters_shape_findings(plan: dict) -> list[Finding]:
     """Say when `parameters` cannot be read at all, instead of a quiet pass.
 
@@ -5056,7 +5081,7 @@ def _overlapping_opening_findings(plan: dict) -> list[Finding]:
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = dict(_parameters(plan or {}))
+    params = _plan_params(plan or {})
     by_face: dict[str, list[tuple[float, float, float, float, int]]] = {}
     last_z: dict[int, float] = {}
     for n, st, whole in _opening_items(steps):
