@@ -2330,6 +2330,36 @@ _RANK = (
     "conflict, the user wins and the conflict is worth one clarifying question."
 )
 
+#: A size given as a range: "13.7–14.5 mm", "49.5 - 50.5 mm", "13.7 to 14.5".
+_RANGE_MM = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:–|—|-|to)\s*(\d+(?:\.\d+)?)\s*mm", re.I)
+
+
+def _tolerance_lines(facts) -> list[str]:
+    """Which end of each verified range a cavity is sized from.
+
+    20261012_093056 verified an AA cell as "14.2 mm" (a size chart) AND
+    "13.7–14.5 mm" (Wikipedia), and the spec took 14.2: six 14.4 mm pockets
+    that a 14.5 mm cell, inside the standard, does not go into. Both facts
+    were true; nothing said which one a pocket answers to.
+    """
+    lines = []
+    for fact in facts:
+        hit = _RANGE_MM.search(str(fact.value))
+        if not hit:
+            continue
+        lo, hi = sorted((float(hit.group(1)), float(hit.group(2))))
+        if hi <= lo:
+            continue
+        lines.append(
+            f"  • {fact.field} runs {lo:g}–{hi:g} mm: a pocket, slot or "
+            f"sleeve that must take ANY real one is sized from {hi:g}, the "
+            f"upper end, never a typical value; a peg that must fit INTO one, "
+            f"from {lo:g}.")
+    return (["\nRANGES ARE TOLERANCES — size to the end that always fits:"]
+            + lines) if lines else []
+
+
 _SEEN = (
     "An OBSERVED line was read off a photograph the harness fetched from the "
     "page named beside it — so the picture is genuinely of this object, not "
@@ -2410,6 +2440,7 @@ def render(result: Research | None, audience: str = "maker") -> str:
             if fact.profile_mm:
                 lines.append(_profile_line(fact))
             lines.append(f"      “{fact.quote.strip()}”  — {fact.source}")
+        lines.extend(_tolerance_lines(good))
         lines.append("\n" + _RANK)
     elif not seen:
         lines.append("\nNothing was verified against a fetched page.")

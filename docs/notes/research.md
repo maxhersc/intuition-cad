@@ -9,6 +9,9 @@ Sections in this file:
 - A case for a device is located by its connectors — 2026-10-10
 - A device's drawing is a PDF, and research could not read one — 2026-10-10
 - A world fact research could not find is estimated, not asked — 2026-10-10
+- A board the knowledge already holds is not researched
+- The article is read from the user's own words first
+- A verified range is a tolerance, and a pocket takes its upper end — 2026-10-12
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -629,3 +632,23 @@ user's own words under the rewrite, and those name the article exactly.
 counting words. A later direct request found the right 32 x 24 x 2.1 mm, so
 the run recovered, but the first pass was a search for the wrong object, and
 its "verified" facts were about that object.
+
+## A verified range is a tolerance, and a pocket takes its upper end — 2026-10-12
+
+20261012_093056 verified an AA cell twice over: "14.2 mm diameter, 50 mm"
+from a size chart, and "13.7–14.5 mm, 49.5–50.5 mm" from Wikipedia. Both
+facts are true. The spec took the typical 14.2 mm and added 0.2 mm, and the
+build cut six 14.4 mm pockets. A 14.5 mm cell, which is inside the standard,
+does not go into them, and FDM prints a hole undersize besides. Nothing said
+which of the two facts a pocket answers to.
+
+`research.render` now follows the VERIFIED list with "RANGES ARE TOLERANCES"
+and a line for each verified range. A pocket, slot or sleeve that must take
+any real one is sized from the upper end; a peg that must fit into one is
+sized from the lower end. `requirementsAgent`'s `article` field says each
+size is the largest a real one comes in. The line is added only when a
+verified fact states a range, so every other block is unchanged.
+`test_research` renders the AA facts and checks for both upper ends, and
+checks that the vase block stays silent. Without the call, the range check
+fails.
+

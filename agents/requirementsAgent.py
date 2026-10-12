@@ -113,7 +113,9 @@ WHAT THE SPEC MUST COVER
 - article       ONLY for a part that holds, carries, encloses or fits round
                 something: {"what": "TV remote control", "size_mm": [45, 20,
                 170], "count": 1, "source": "user"} — source is user |
-                research | table | assumed. THE ARTICLE IS NOT THE PART. A
+                research | table | assumed. Each size is the LARGEST a real
+                one comes in (a researched range's upper end), so every real
+                one fits. THE ARTICLE IS NOT THE PART. A
                 size the user gives for the thing being held is the
                 ARTICLE's size and goes here, never into dimensions_mm: "a
                 holder for a remote about 45 wide and 170 long" describes the
