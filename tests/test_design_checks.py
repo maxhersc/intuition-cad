@@ -5373,6 +5373,51 @@ check("  ...and for a box that holds no board the table knows",
           dict(_pi4_plan, design_intent={"archetype": "box",
                                          "function": {"holds": "a Jetson Nano"}}),
           {}, "make a case for a jetson nano") == [])
+section("a case for a known board records the board as its article")
+# 20261012_120658: a Pi 4 case spec with no article and a 7 mm case height;
+# the reviewer stopped the run to ask how tall the case should be.
+_pi4_spec = {"part": "Raspberry Pi 4 Model B case with removable lid",
+             "dimensions_mm": {"length": 90, "width": 61, "height": 7}}
+_PI4_SAID = "make a case for a raspberry pi 4 with every port reachable"
+_ab = design_checks.article_from_board(_pi4_spec, _PI4_SAID)
+check("the board the case is for is recorded from the table, at its tallest",
+      _ab is not None and _ab[0]["article"] == {
+          "what": "Raspberry Pi 4", "size_mm": [85.0, 56.0, 17.6],
+          "count": 1, "source": "table"}, _ab and _ab[0]["article"])
+check("  ...and a case height shorter than the board is left to be derived",
+      _ab is not None and _ab[0]["dimensions_mm"] == {"length": 90, "width": 61},
+      _ab and _ab[0]["dimensions_mm"])
+_ab5 = design_checks.article_from_board(
+    {"part": "Raspberry Pi 5 case", "dimensions_mm": {"height": 20}},
+    "make a case for a raspberry pi 5")
+check("  ...a Pi 5 at its stacked USB-A too, and a case tall enough keeps its height",
+      _ab5 is not None and _ab5[0]["article"]["size_mm"][2] == 17.6
+      and _ab5[0]["dimensions_mm"] == {"height": 20},
+      _ab5 and (_ab5[0]["article"], _ab5[0]["dimensions_mm"]))
+check("  ...a height the user gave stays",
+      design_checks.article_from_board(_pi4_spec, _PI4_SAID + ", 7 mm tall")[0]
+      ["dimensions_mm"]["height"] == 7)
+check("  ...and sink_less reads a spec with an article and no features",
+      design_checks.sink_less(_ab[0], _PI4_SAID) is None)
+check("  ...nothing when the spec already records an article",
+      design_checks.article_from_board(
+          dict(_pi4_spec, article={"what": "x", "size_mm": [1, 2, 3]}),
+          _PI4_SAID) is None)
+check("  ...nor for a case for a board the table does not hold",
+      design_checks.article_from_board(
+          {"part": "Jetson Nano case"}, "make a case for a jetson nano") is None)
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps(
+            {"thought": "s", "tool": "requirements", "spec": _pi4_spec}), agent)
+    _ctxb = _plr.PipelineContext(brief=_PI4_SAID)
+    _plr.stage_requirements(_ctxb)
+    check("the REAL requirements stage records it before planning",
+          (_ctxb.requirements.get("article") or {}).get("what") == "Raspberry Pi 4"
+          and "height" not in _ctxb.requirements.get("dimensions_mm", {}),
+          _ctxb.requirements)
+finally:
+    _plr.get_agent_decision = _saved_decide
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5835,4 +5880,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1002))
+raise SystemExit(report(min_checks=1010))

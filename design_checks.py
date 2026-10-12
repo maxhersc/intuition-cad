@@ -6077,6 +6077,52 @@ def device_height_floor(holds: str, context: str) -> tuple[float, str] | None:
     return CONNECTORS[tallest].above_board_mm + BOARD_THICKNESS_MM, tallest
 
 
+def article_from_board(requirements: dict | None,
+                       brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec with the board it is built round recorded as its article.
+
+    20261012_120658, a Pi 4 case: the spec recorded no `article` and sized the
+    case from the bare board — 90 x 61 x 7 mm — so `raise_device_height`, which
+    raises a held device to its tallest connector, had nothing to raise, and
+    the design reviewer stopped the run to ask how tall the case should be.
+    For a board `BOARDS` holds the article is not a guess: its footprint is the
+    table's, and its height is the board plus its tallest connector (a Pi's
+    stacked USB-A pair, 16 mm). A case height shorter than that is dropped for
+    the planner to derive, as `raise_device_height` does, unless the user gave
+    a size.
+    """
+    spec = requirements or {}
+    if isinstance(spec.get("article"), dict):
+        return None
+    board = board_named(str(spec.get("part") or ""), brief or "")
+    if board is None:
+        return None
+    names = ["USB-A stacked pair" if p == "USB-A" and "stacked" in board.edges
+             else p for p, *_ in (board.ports or ())]
+    tall = [(CONNECTORS[n].above_board_mm, n) for n in names if n in CONNECTORS]
+    above, tallest = max(tall) if tall else (0.0, "")
+    need = round(above + BOARD_THICKNESS_MM, 1)
+    fixed = dict(spec, article={"what": board.name,
+                                "size_mm": [board.size_mm[0], board.size_mm[1], need],
+                                "count": 1, "source": "table"})
+    note = (f"the {board.name} recorded as the article by the harness, from the "
+            f"board table: {board.size_mm[0]:g} x {board.size_mm[1]:g} mm, "
+            f"{need:g} mm tall with its {tallest or 'board'}")
+    dims = spec.get("dimensions_mm")
+    if isinstance(dims, dict) and not _BRIEF_MEASUREMENT.search(brief or ""):
+        short = [k for k, v in dims.items()
+                 if re.search(r"height|^h$|^z$", str(k), re.I)
+                 and _number(v) is not None and _number(v) < need]
+        if short:
+            fixed["dimensions_mm"] = {k: v for k, v in dims.items()
+                                      if k not in short}
+            note += (f"; the case height ({', '.join(f'{dims[k]:g}' for k in short)} "
+                     f"mm) was shorter than the board and is left for the "
+                     f"planner to derive")
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
 def raise_device_height(requirements: dict | None,
                         brief: str | None = None) -> tuple[dict, str] | None:
     """The spec with its held device as tall as its connectors, and a note.
@@ -6311,12 +6357,13 @@ def sink_less(requirements: dict | None,
         return (isinstance(f, dict) and f in cavities and _holds_upright(f, dims)
                 and _number(f["depth_mm"]) > grip + 0.05)
 
-    was = sorted({_number(f["depth_mm"]) for f in spec["features"] if sunk(f)})
+    feats = spec.get("features") if isinstance(spec.get("features"), list) else []
+    was = sorted({_number(f["depth_mm"]) for f in feats if sunk(f)})
     if not was:
         return None
     fixed = dict(spec)
     fixed["features"] = [dict(f, depth_mm=grip) if sunk(f) else f
-                         for f in spec["features"]]
+                         for f in feats]
     # THE PART IS AS TALL AS ITS POCKET AND ITS FLOOR. 20261012_102504 had its
     # 51 mm pockets made 44.5 and kept the 54 mm block sized round them: a
     # 9.5 mm floor where the spec had chosen 3. The spec's own floor is kept.

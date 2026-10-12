@@ -3315,6 +3315,10 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     if widened:
         ctx.requirements, note = widened
         emit("note", text="Spec corrected: " + note)
+    boarded = design_checks.article_from_board(ctx.requirements, ctx.brief)
+    if boarded:
+        ctx.requirements, note = boarded
+        emit("note", text="Spec corrected: " + note)
     raised = design_checks.raise_device_height(ctx.requirements, ctx.brief)
     if raised:
         ctx.requirements, note = raised
