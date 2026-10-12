@@ -287,6 +287,10 @@ class Board:
     holes_mm: tuple[tuple[float, float], ...]
     screw: str
     edges: str
+    #: (connector, edge) for each edge connector: the edge in the board's own
+    #: frame, "+x" being the X = length edge and "-y" the Y = 0 edge. The
+    #: same facts as `edges`, as data a check can turn with the board.
+    ports: tuple[tuple[str, str], ...] = ()
 
 
 #: Footprints a case is most often built around. Published mechanical
@@ -302,19 +306,23 @@ BOARDS: dict[str, Board] = {b.name: b for b in (
           "M2.5",
           "USB-A and RJ45 Ethernet on the X = 85 short edge; USB-C power and "
           "two micro-HDMI (Pi 4, 5) on the Y = 0 long edge; the 40-pin GPIO "
-          "header along the Y = 56 long edge, pins up"),
+          "header along the Y = 56 long edge, pins up",
+          ports=(("USB-A", "+x"), ("RJ45 Ethernet", "+x"), ("USB-C", "-y"),
+                 ("micro-HDMI", "-y"))),
     Board("Raspberry Pi Zero",
           r"raspberry\s*pi\s*zero|\bpi\s*zero\b",
           (65.0, 30.0), ((3.5, 3.5), (61.5, 3.5), (3.5, 26.5), (61.5, 26.5)),
           "M2.5",
           "mini-HDMI and two micro-USB on the Y = 0 long edge; the GPIO "
-          "header along the Y = 30 edge"),
+          "header along the Y = 30 edge",
+          ports=(("mini-HDMI", "-y"), ("micro-USB", "-y"))),
     Board("Arduino Uno",
           r"arduino\s*uno\b",
           (68.6, 53.3), ((14.0, 2.5), (15.3, 50.7), (66.1, 7.6), (66.1, 35.5)),
           "M3",
           "USB-B and the DC barrel jack on the X = 0 short edge; the headers "
-          "along both long edges, pins up"),
+          "along both long edges, pins up",
+          ports=(("DC barrel jack", "-x"),)),
 )}
 
 

@@ -1501,6 +1501,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _connector_findings(plan or {}, requirements, brief)
     findings += _device_mount_findings(plan or {})
     findings += _board_hole_findings(plan or {}, requirements, brief)
+    findings += _port_edge_findings(plan or {}, requirements, brief)
 
     hit = resolve_family(intent.get("archetype"), _spec_part(requirements))
     fam_name, fam = hit if hit else (None, None)
@@ -5445,6 +5446,43 @@ def _post_points(steps: list[str], params: dict) -> list[tuple[float, float]]:
     return sorted(set(points))
 
 
+def _board_poses(board, posts: list[tuple[float, float]],
+                 box: tuple[float, float, float, float] | None = None
+                 ) -> list[tuple[bool, int, int]]:
+    """Every way the board can lie that puts a hole under each post.
+
+    A pose is (swap, sx, sy): the board's X runs along the box's Y when
+    `swap`, and each axis is flipped by its sign; any shift is allowed. Posts
+    alone often fit a board turned end for end — two X values fit either way
+    round — so given the box (x0, x1, y0, y1), a pose whose board would stand
+    out through a wall is dropped.
+    """
+    half_l, half_w = board.size_mm[0] / 2.0, board.size_mm[1] / 2.0
+    holes = [(x - half_l, y - half_w) for x, y in board.holes_mm]
+    fits = []
+    for swap in (False, True):
+        for sx in (1, -1):
+            for sy in (1, -1):
+                laid = [((y if swap else x) * sx, (x if swap else y) * sy)
+                        for x, y in holes]
+                hx_, hy_ = (half_w, half_l) if swap else (half_l, half_w)
+                for hx, hy in laid:
+                    tx, ty = posts[0][0] - hx, posts[0][1] - hy
+                    worst = max(min(math.hypot(px - (lx + tx), py - (ly + ty))
+                                    for lx, ly in laid) for px, py in posts)
+                    if worst > BOARD_HOLE_SLACK_MM:
+                        continue
+                    if box is not None and not (
+                            tx - hx_ >= box[0] - BOARD_HOLE_SLACK_MM
+                            and tx + hx_ <= box[1] + BOARD_HOLE_SLACK_MM
+                            and ty - hy_ >= box[2] - BOARD_HOLE_SLACK_MM
+                            and ty + hy_ <= box[3] + BOARD_HOLE_SLACK_MM):
+                        continue
+                    fits.append((swap, sx, sy))
+                    break
+    return fits
+
+
 def _board_hole_findings(plan: dict | None, requirements,
                          brief) -> list[Finding]:
     """A known board's standoffs, against the holes the board actually has.
@@ -5472,21 +5510,10 @@ def _board_hole_findings(plan: dict | None, requirements,
     posts = _post_points(steps, params)
     if len(posts) < 2:
         return []
+    if _board_poses(board, posts):
+        return []
     half_l, half_w = board.size_mm[0] / 2.0, board.size_mm[1] / 2.0
     holes = [(x - half_l, y - half_w) for x, y in board.holes_mm]
-    best = None
-    for swap in (False, True):
-        for sx in (1, -1):
-            for sy in (1, -1):
-                laid = [((y if swap else x) * sx, (x if swap else y) * sy)
-                        for x, y in holes]
-                for hx, hy in laid:
-                    tx, ty = posts[0][0] - hx, posts[0][1] - hy
-                    worst = max(min(math.hypot(px - (lx + tx), py - (ly + ty))
-                                    for lx, ly in laid) for px, py in posts)
-                    best = worst if best is None else min(best, worst)
-    if best is not None and best <= BOARD_HOLE_SLACK_MM:
-        return []
     box = next((st for st in steps if "[enclosure]" in st), "")
     cx, cy = (_plan_value(m.group(1), params) if (m := re.search(
         _BOX_CENTRE.format(axis=a), box, re.I)) else 0.0 for a in "xy")
@@ -5506,6 +5533,121 @@ def _board_hole_findings(plan: dict | None, requirements,
         f"With the board centred in the box they go at {want} (mirror them "
         f"if the board's X = 0 edge faces the other way), each with a pilot "
         f"for an {board.screw} screw.",
+        blocking=True)]
+
+
+#: The box face a plan names, as an axis and a sign.
+_FACE_AXIS = {"front": "-y", "back": "+y", "left": "-x", "right": "+x"}
+_BOX_SIDE = r"\b{name}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.+\-*/()]+)"
+
+
+def _edge_faces(edge: str, pose: tuple[bool, int, int]) -> str:
+    """The box face a board edge looks out of, with the board laid in *pose*."""
+    swap, sx, sy = pose
+    sign = 1 if edge[0] == "+" else -1
+    if edge[1] == "x":
+        return (("+" if sign * sy > 0 else "-") + "y") if swap else \
+               (("+" if sign * sx > 0 else "-") + "x")
+    return (("+" if sign * sx > 0 else "-") + "x") if swap else \
+           (("+" if sign * sy > 0 else "-") + "y")
+
+
+def _port_edge_findings(plan: dict | None, requirements,
+                        brief) -> list[Finding]:
+    """A known board's port openings, against the edges its ports are on.
+
+    20261011_211124 stood a Pi 5 on posts exactly under its 58 x 49 holes,
+    and then cut its USB-A and Ethernet openings in the long -Y wall, and two
+    more USB-A in the +Y wall: the board has them on its short X = 85 edge,
+    which in that box faces +X. Every opening was a hole in a wall with no
+    port behind it, and the ports themselves were walled in. Where the ports
+    are is published (`Board.ports`), so it is checked:
+
+    * when the posts fix how the board lies (`_board_poses`), each opening
+      naming a connector the board has must be in the face that connector's
+      edge looks out of, under one of the poses the posts allow;
+    * when they do not, the board lies along the box's longer side, and an
+      opening for a connector on the board's SHORT edge must be in one of
+      the two short faces, and one on a long edge in a long face.
+
+    Blocking. Openings naming no connector, or one the board lacks, and a
+    box near square with no posts to go by, are left alone.
+    """
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    holds = str(fn.get("holds") or "") if isinstance(fn, dict) else ""
+    req = requirements if isinstance(requirements, dict) else {}
+    board = board_named(holds, req.get("part"), json.dumps(req.get("article") or ""),
+                        brief)
+    if board is None or not board.ports:
+        return []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = dict(_parameters(plan or {}))
+    posts = _post_points(steps, params)
+    box = next((st for st in steps if "[enclosure]" in st), "")
+    sides = [_plan_value(m.group(1), params) if (m := re.search(
+        _BOX_SIDE.format(name=name), box, re.I)) else None
+        for name in ("length", "width")]
+    bounds = None
+    if None not in sides:
+        cx, cy = (_plan_value(m.group(1), params) if (m := re.search(
+            _BOX_CENTRE.format(axis=a), box, re.I)) else 0.0 for a in "xy")
+        cx, cy = cx or 0.0, cy or 0.0
+        bounds = (cx - sides[0] / 2, cx + sides[0] / 2,
+                  cy - sides[1] / 2, cy + sides[1] / 2)
+    poses = _board_poses(board, posts, bounds) if len(posts) >= 2 else []
+    if not poses:
+        if None in sides or abs(sides[0] - sides[1]) < 10:
+            return []
+        # The board along the box's longer side; either way round.
+        swap = sides[1] > sides[0]
+        poses = [(swap, sx, sy) for sx in (1, -1) for sy in (1, -1)]
+        how = "with the board along the box's longer side"
+    else:
+        how = "with the board on the posts this plan stands it on"
+
+    def port_for(name: str) -> tuple[str, str] | None:
+        for port, edge in board.ports:
+            if port == name or port.endswith(name) or name.endswith(port) \
+                    or port.startswith(name) or name.startswith(port):
+                return port, edge
+        return None
+
+    wrong: list[str] = []
+    want: dict[str, str] = {}
+    for n, st, whole in _opening_items(steps):
+        if not _THROUGH.search(whole):
+            continue
+        face_hit = _OPENING_FACE.search(st)
+        named = _connectors_named(st)
+        if not face_hit or len(named) != 1:
+            continue
+        face = next(g for g in face_hit.groups() if g).lower()
+        face = _FACE_AXIS.get(face, face)
+        found = port_for(named[0])
+        if found is None:
+            continue
+        port, edge = found
+        allowed = sorted({_edge_faces(edge, pose) for pose in poses})
+        if face in allowed:
+            continue
+        side = (f"X = {board.size_mm[0]:g} short edge" if edge == "+x" else
+                "X = 0 short edge" if edge == "-x" else
+                "Y = 0 long edge" if edge == "-y" else
+                f"Y = {board.size_mm[1]:g} long edge")
+        wrong.append(f"step {n} cuts the {named[0]} opening in {face.upper()}")
+        want[port] = (f"the {port} is on its {side}, which faces "
+                      f"{' or '.join(a.upper() for a in allowed)}")
+    if not wrong:
+        return []
+    return [Finding(
+        "D3",
+        f"S{'; '.join(wrong)[1:]}. On a {board.name} board "
+        f"{'; '.join(want.values())} — {how}. An opening with no port behind "
+        f"it is a hole, and the port it was for is walled in. Cut each in the "
+        f"face its edge looks out of, centred on where the port sits along "
+        f"that edge ({board.edges}).",
         blocking=True)]
 
 
