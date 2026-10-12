@@ -72,6 +72,7 @@ what it was load-bearing for.
 - The spec's size follows the box the gate approved — 2026-10-12
 - A box step's sizes are read however the plan writes them — 2026-10-12
 - A box step that never says how big the box is — 2026-10-12
+- The spec's openings follow the board's laid-out openings — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3553,4 +3554,31 @@ rounded corners are the plan's finish for its four upright outside corners",
 and the intent's finishing line gains "The box step rounds its own upright
 corners at 3 mm". Neither uses a slot name, so no parser reads the sentence as
 a setting. `test_plan_repair` checks both.
+
+## The spec's openings follow the board's laid-out openings — 2026-10-12
+
+The Pi 5 rerun 20261012_155437 was laid out from the board's drawing and
+passed 83 of 83 checks against it as built. Its spec, written before the
+layout, listed every port opening at z 3.6 (the board's own top, not the
+connector's centre) and the 40-pin header on the +Y wall. The drawing puts
+those pins UP, under a slot in the lid. The inspector reads the spec, so
+this is the size and pocket-depth story again (#286, #303, #304): a correct
+part held to numbers the harness has deliberately overruled.
+
+`spec_openings_from_layout` runs in `stage_plan` right after `plan_repair`.
+When the plan carries a board layout (`harness_actions`), the spec's
+`opening` features are replaced by the ones the layout placed. Each new one
+gives:
+
+- the connector's name, read off the laid-out step;
+- its face;
+- its centre's place along the wall;
+- its centre's height above the floor;
+- its size, with source "board drawing".
+
+The header becomes a +Z opening through the lid. Every other feature stays,
+and a note goes into the assumptions. `test_design_checks` drives the real
+`stage_plan`: one opening per laid-out face_pocket, the header +Z, no z 3.6
+left, the closure kept, and nothing done when nothing was laid out. With the
+call removed, the stage check fails.
 

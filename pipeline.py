@@ -3496,6 +3496,10 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     # to 101x69x28 for not being the spec's 93x64x24 (20261012_142145). Only
     # the repair's own change: a size the planner chose itself is the
     # reviewer's to judge against the spec.
+    opened = design_checks.spec_openings_from_layout(ctx.requirements, ctx.plan)
+    if opened:
+        ctx.requirements, note = opened
+        emit("note", text="Spec corrected: " + note)
     after = design_checks.box_size(ctx.plan)
     if after is not None and after != before:
         resized = design_checks.spec_from_box(ctx.requirements, ctx.plan, ctx.brief)
