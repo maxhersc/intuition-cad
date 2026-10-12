@@ -626,4 +626,32 @@ for _why, _swap in (("a board whose drawing gives no places",
           not any("laid out" in n for n in plan_repair.repair(_other)[1]))
 
 
-raise SystemExit(report(min_checks=87))
+section("the box step's own names, screw and lid are taken as it states them")
+# 20261012_0xxx: "[enclosure] ... screw=M3 base_body=BaseBody lid_body=LidBody"
+# with no closure, and access "-Z (lid removal)".
+_named = copy.deepcopy(_pi_plan)
+_named["steps"][1] = ("2. [enclosure] length_mm=L width_mm=W height_mm=H wall=2 "
+                      "lid=2 screw=M3 base_body=BaseBody lid_body=LidBody.")
+_named["design_intent"]["function"]["access"] = "-Z (lid removal)"
+_named["design_intent"]["function"]["closed_by"] = {
+    "-Z": "the base floor (step 2)", "+Z": "the lid (step 2)"}
+_nm, _nm_notes = plan_repair.repair(_named)
+_nm_txt = "\n".join(_nm["steps"])
+check("a box that names its screw and no closure is closed with screws",
+      "closure=screws" in _nm["steps"][1]
+      and any("set closure=screws" in n for n in _nm_notes), _nm["steps"][1])
+check("  ...and the laid-out steps build on the bodies it names",
+      "body_name='BaseBody'" in _nm_txt and "body_name='LidBody'" in _nm_txt
+      and "body_name='Base'" not in _nm_txt, _nm_txt)
+check("an [enclosure] plan's access that names the lid points up",
+      _nm["design_intent"]["function"]["access"].startswith("+Z")
+      and "+Z" not in _nm["design_intent"]["function"]["closed_by"],
+      _nm["design_intent"]["function"])
+_side = copy.deepcopy(_pi_plan)
+_side["design_intent"]["function"]["access"] = "-Y (a slot for the card)"
+check("  ...and one that does not name a lid is left alone",
+      plan_repair.repair(_side)[0]["design_intent"]["function"]["access"]
+      == "-Y (a slot for the card)")
+
+
+raise SystemExit(report(min_checks=91))
