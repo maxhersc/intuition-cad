@@ -435,5 +435,48 @@ check("  ...and the box is exactly as it was before the attempt",
       and next(p["value_mm"] for p in state["parameters"]
                if p["name"] == "box_height") == 40.0, (box, state["parameters"]))
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("A known board's laid-out steps are built by the harness, not skipped")
+# 20261012_030029's builder read the Pi 5's eight post and pilot steps as the
+# box's own screw bosses and never built them. Here the scripted builder builds
+# ONLY the box and calls done: the harness must build every laid-out step.
+import re  # noqa: E402
+import plan_repair  # noqa: E402
+_pi, _ = plan_repair.repair({
+    "design_intent": {"archetype": "A Raspberry Pi 5 case",
+                      "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
+                                   "access": "+Z", "article_mm": [85, 56, 1.6]}},
+    "parameters": [],
+    "steps": ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
+              "height_mm=22, wall=2, lid=2, closure screws."]})
+_dims = {k: float(re.search(rf"{k}_mm=(\d+(?:\.\d+)?)", _pi["steps"][0]).group(1))
+         for k in ("length", "width", "height")}
+_out, _ctx = drive("geometryAgent", "body", _pi, [
+    {"tool": "run_action", "action": "enclosure", "plan_step": 1,
+     "args": {"length_mm": _dims["length"], "width_mm": _dims["width"],
+              "height_mm": _dims["height"], "closure": "screws"}},
+    {"tool": "done", "summary": "the box is built"}])
+_laid = [a["plan_step"] for a in _pi["harness_actions"]]
+check("the harness built every laid-out step under its own plan step",
+      _laid == list(range(2, 2 + 15)) and _out.scripts_run == 16
+      and _out.failures == 0 and not _out.unlabelled and _out.ended == "done",
+      (_out.scripts_run, _out.failures, _out.unlabelled, _out.ended))
+_probe = KERNEL.request("execute_script", script=(
+    "from FreeCAD import Vector as V\n"
+    "b, l = body('Base'), body('Lid')\n"
+    "op = lambda s, x, y, z: not s.isInside(V(x, y, z), 0.01, True)\n"
+    "bx, by = -42.5, -28.0\n"
+    "posts = all(not op(b, bx+hx+2, by+hy, 4.7) and op(b, bx+hx, by+hy, 4.5)"
+    " for hx, hy in ((3.5,3.5),(61.5,3.5),(3.5,52.5),(61.5,52.5)))\n"
+    "xw, yw = b.BoundBox.XMax - 1, b.BoundBox.YMin + 1\n"
+    "side = all(op(b, xw, by+a, 6.6+u/2) for a, u in ((10.2,13.5),(29.1,16),(47,16)))\n"
+    "front = all(op(b, bx+a, yw, 6.6+u/2) for a, u in ((11.2,3.3),(25.8,3.5),(39.2,3.5)))\n"
+    "lz = (l.BoundBox.ZMin + l.BoundBox.ZMax)/2\n"
+    "header = all(op(l, bx+32.5+d, by+52.5, lz) for d in (-25,0,25))\n"
+    "print('LAID', posts, side, front, header)\n"), timeout=120)
+check("  ...and the case holds the board on posts, every port open, the header clear",
+      "LAID True True True True" in (_probe.get("stdout") or ""),
+      _probe.get("stdout") or _probe.get("error"))
+
 KERNEL.stop()
-raise SystemExit(report(min_checks=50))
+raise SystemExit(report(min_checks=52))

@@ -827,6 +827,8 @@ def _follow_walls(steps: list[str], old: dict, new: dict, wall: float,
 
 # ─── A known board's case, laid out from its drawing ─────────────────────────
 
+#: Said on each laid-out step: the builder need not build it.
+HARNESS_BUILT = " (The harness builds this step once the box exists.)"
 #: The board's posts: how tall and how thick, unless the plan says.
 BOARD_POST_MM = 3.0
 BOARD_POST_DIA_MM = 6.0
@@ -953,7 +955,8 @@ def _board_case_layout(plan: dict) -> str:
     at = lambda bx, by: (round(cx + sgn * (bx - half_l), 2),   # noqa: E731
                          round(cy + sgn * (by - half_w), 2))
     pilot = fusion_actions.ENCLOSURE_SCREWS.get(board.screw, (2.0, 2.9))[0]
-    made = []
+    made: list[str] = []
+    calls: list[tuple[str, dict]] = []      # the action each made step is
     for k, (hx, hy) in enumerate(board.holes_mm, 1):
         x, y = at(hx, hy)
         # Started a millimetre down in the floor: a join that only touches
@@ -963,9 +966,15 @@ def _board_case_layout(plan: dict) -> str:
                     f"{k}: body_name='{base}', axis=z, start at ({x:g}, {y:g}, "
                     f"{wall - 1:g}), length_mm={post_h + 1:g}, "
                     f"dia_mm={BOARD_POST_DIA_MM:g}, operation=join.")
+        calls.append(("rod", {"body_name": base, "axis": "z", "start_x_mm": x,
+                              "start_y_mm": y, "start_z_mm": wall - 1,
+                              "length_mm": post_h + 1, "dia_mm": BOARD_POST_DIA_MM,
+                              "operation": "join"}))
         made.append(f"[hole] Pilot for the board's {board.screw} screw in post "
                     f"{k}: body_name='{base}', centre at ({x:g}, {y:g}), "
                     f"dia_mm={pilot:g}.")
+        calls.append(("hole", {"body_name": base, "center_x_mm": x,
+                               "center_y_mm": y, "dia_mm": pilot}))
     for name, edge, along, w, h, above in ports:
         z = round(board_top + above / 2.0, 2)
         if edge[1] == "x":
@@ -984,6 +993,13 @@ def _board_case_layout(plan: dict) -> str:
                     f"through=yes — the drawing's {along:g} along its "
                     f"{'X' if edge[1] == 'x' else 'Y'} = "
                     f"{board.size_mm[0] if edge == '+x' else 0:g} edge.")
+        calls.append(("face_pocket", {"body_name": base, "face": word,
+                                      "center_x_mm": x, "center_y_mm": y,
+                                      "center_z_mm": z,
+                                      "length_mm": w + _PORT_CLEARANCE_MM,
+                                      "width_mm": h + _PORT_CLEARANCE_MM,
+                                      "depth_mm": wall, "through": "yes",
+                                      "shape": "rect"}))
     head = re.search(r"(\d+)-pin[^;]*?centred x ([\d.]+), y ([\d.]+)", board.edges)
     if head:
         pins, hx, hy = int(head.group(1)), float(head.group(2)), float(head.group(3))
@@ -992,6 +1008,11 @@ def _board_case_layout(plan: dict) -> str:
         made.append(f"[face_pocket] {pins}-pin GPIO header slot through the lid: "
                     f"body_name='{top}', face=top (+Z), centre at ({x:g}, {y:g}, {H:g}), "
                     f"length_mm={span:g}, width_mm=6, depth_mm={lid:g}, through=yes.")
+        calls.append(("face_pocket", {"body_name": top, "face": "top",
+                                      "center_x_mm": x, "center_y_mm": y,
+                                      "center_z_mm": H, "length_mm": span,
+                                      "width_mm": 6.0, "depth_mm": lid,
+                                      "through": "yes", "shape": "rect"}))
 
     # Replace the planner's own posts, mounting holes and port openings.
     # The bosses `[enclosure]` builds, which a hand-built boss or lid hole
@@ -1027,7 +1048,18 @@ def _board_case_layout(plan: dict) -> str:
     for n, st in enumerate(new_steps, 1):
         body = _NUMBER_PREFIX.sub("", st, count=1)
         out.append(f"{n}. {body}")
+    first = order.index(None) + 1           # 1-based number of the first made step
+    for k in range(len(made)):
+        out[first - 1 + k] = out[first - 1 + k].rstrip() + HARNESS_BUILT
     trial["steps"] = out
+    # The harness builds these itself once the box step has (see
+    # `pipeline.run_builder`): every number in them is from the drawing, and
+    # a builder that took the posts for the box's own screw bosses skipped
+    # all eight of them (20261012_030029).
+    trial["harness_actions"] = [
+        {"plan_step": first + k, "action": action, "args": args}
+        for k, (action, args) in enumerate(calls)]
+    trial["harness_after_step"] = kept.index(box_i) + 1
     cav = [L - 2 * wall, W - 2 * wall, float(box["base_h"]) - wall]
     fn2 = trial["design_intent"]["function"]
     fn2["cavity_mm"] = [round(v, 2) for v in cav]
