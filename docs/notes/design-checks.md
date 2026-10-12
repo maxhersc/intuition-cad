@@ -69,6 +69,7 @@ what it was load-bearing for.
 - A box whose corners [enclosure] rounds has broken its edges — 2026-10-12
 - An inspector objection the plan itself answers — 2026-10-12
 - A known board's case is told, in its spec, that it is [enclosure] — 2026-10-12
+- The spec's size follows the box the gate approved — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3417,4 +3418,25 @@ the call removed, the stage check fails.
 
 **Not verified:** that the first plan now follows it. A live run is needed to
 show that.
+
+## The spec's size follows the box the gate approved — 2026-10-12
+
+The Pi 4 case 20261012_135202 built in 23 seconds and passed 92 of 92 checks
+against the board's drawing. The inspector failed it: "built 101x69 mm, spec
+requires 93x64 mm". The harness had grown the box itself, because
+`plan_repair` clears the corner screw bosses and lays the board out, and the
+gate approved the result. The spec still held the size the requirements stage
+guessed before any of that. The inspector reads the spec, so it held a
+correct part to a stale number. This is the pattern of #286, where a pocket
+depth was overruled by the gate and the spec kept the old one.
+
+`spec_from_box` runs in `stage_design_gate` once the plan is approved. It
+reads the `[enclosure]` step through `_enclosure_box`, the reading every box
+check uses, and writes its length, width and height into the spec's
+`dimensions_mm` where they differ by more than 0.5 mm. It adds a note saying
+the harness did it, and never applies over a size the user gave. Four logged
+inspector objections compared a size with the spec, two of them this day's Pi
+4 runs. `test_design_checks` covers the update, the user-size, agreement and
+no-box silences, and the real gate stage. With the call removed, the stage
+check fails.
 
