@@ -2224,10 +2224,17 @@ for _q in ("How long should the case be?", "What height do you want the stand?",
 section("a board the knowledge already holds is not researched")
 # 20261011_161108 spent over half an hour researching a Pi 5's size and
 # layout — the board table has both. A link the user gives is still read.
+# Capitalised, as the lead rewrites every brief ("Design a case for a
+# Raspberry Pi 5 ..."): lower case is never a subject at all, so a check on
+# the user's own lower-case words passed with the filter removed.
 check("a Raspberry Pi 5 named in a brief is not a research subject",
-      not research.targets("make a case for a raspberry pi 5").subjects)
+      not research.targets("Design a case for a Raspberry Pi 5.").subjects,
+      research.targets("Design a case for a Raspberry Pi 5.").subjects)
 check("  ...nor a Pi Zero",
-      not research.targets("a case for a pi zero 2 w").subjects)
+      not research.targets("A case for a Raspberry Pi Zero 2 W.").subjects)
+check("  ...and the whole stage is skipped for it",
+      research.should_research("Design a case for a Raspberry Pi 5 with a "
+                               "screw-on lid.") is None)
 check("  ...but a link beside it is still read",
       research.targets("a case for a Raspberry Pi 5 https://example.com/x").urls
       == ["https://example.com/x"])
@@ -2290,7 +2297,7 @@ research.IMAGES = True
 pipeline.get_agent_decision = _sees_drawing
 try:
     pipeline.stage_research(pipeline.PipelineContext(
-        brief="Design a case for a Raspberry Pi 5."))
+        brief="Design a case for a Jetson Nano."))
 finally:
     (research.search, research.fetch, pipeline.get_agent_decision,
      research.IMAGES) = _saved_r

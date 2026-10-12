@@ -594,11 +594,6 @@ def targets(brief: str) -> Targets:
             unique.append(url)
     without_urls = _URL_RE.sub(" ", text)
     without_urls = _BARE_URL_RE.sub(" ", without_urls)
-    subjects = _subjects(without_urls)
-    article = _article_phrase(without_urls)
-    return Targets(urls=unique[:4], subjects=subjects,
-                   unfamiliar=_unfamiliar(without_urls), article=article,
-                   device=_device(without_urls, subjects, article))
     # A BOARD THE KNOWLEDGE ALREADY HAS IS NOT A SUBJECT. `design_knowledge.
     # BOARDS` holds its footprint, holes and connector edges, and the
     # connector table its height; a live Pi 5 run (20261011_161108) spent
@@ -606,8 +601,10 @@ def targets(brief: str) -> Targets:
     # 403 or quoted bare numbers. A link the user gave is still read.
     subjects = [s for s in _subjects(without_urls)
                 if design_knowledge.board_named(s) is None]
+    article = _article_phrase(without_urls)
     return Targets(urls=unique[:4], subjects=subjects,
-                   unfamiliar=_unfamiliar(without_urls))
+                   unfamiliar=_unfamiliar(without_urls), article=article,
+                   device=_device(without_urls, subjects, article))
 
 
 def should_research(brief: str) -> Targets | None:
