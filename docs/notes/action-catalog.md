@@ -5197,3 +5197,30 @@ still asks the planner for one merged opening. This change only means a
 plan that reaches the builder anyway can still be built.
 
 The Fusion template does not count holes this way, so this is kernel-only.
+
+## The seams of a round already there are not edges to fillet — 2026-10-12
+
+Finishing passes on an `[enclosure]` box failed far more often than anywhere
+else: about a third of logged attempts, and a whole Pi 5 build's tail went on
+them. A matrix on the kernel showed why. The base and lid of a 101 x 69 x 26
+screwed box, plain and with port openings, were filleted at every `where` and
+at R 0.5, 0.8, 1 and 2, 80 passes in all, and **38 failed**. Every
+`outer_vertical` pass failed at every radius, and so did every `vertical` pass
+on the lid. Those "edges" are the seams where the box's rounded corners
+(`corner_r_mm`) meet its flat sides. Two faces that already meet smoothly have
+nothing to round, and FreeCAD refuses a fillet across a tangent seam.
+
+`helpers._real_edges` now leaves out an edge whose two faces meet within
+`SMOOTH_SEAM_DEG` of tangent. "Outermost" (`outer_vertical`) is measured over
+every vertical edge, seams included, so already-round outer corners never
+hand the fillet the next ring in (a boss against a wall), which the first
+draft of this change did. When everything a selection names is such a seam,
+`_finish` prints "already round … This step is done" and changes nothing.
+That is the step's intent standing built, said plainly, not a silent pass.
+
+The matrix now fails **14 of 80**. What remains is radius against thickness
+on a 1.8 mm lid (R1 and over on `all`, R2 on its top or bottom loop), each a
+refusal with its reason. That is not monotone, since the base takes R2 on its
+top loop but not R1, so no blanket clamp is honest. `test_kernel` covers the
+already-round base and lid, and a sharp box still being filleted; with the
+filter removed, two of those checks fail.
