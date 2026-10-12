@@ -6148,10 +6148,51 @@ def run_builder(
     # gives up on, so the failures that stalled THAT step do not stop the
     # build of the ones after it (`MAX_SKIPPED_PLAN_STEPS`).
     window, window_baseline = 0, baseline
+    # THE STEPS THE HARNESS LAID OUT, BUILT BY THE HARNESS. A known board's
+    # case is laid out from its drawing (`plan_repair._board_case_layout`):
+    # posts, pilots, port openings, all literal numbers. A builder that read
+    # the eight post and pilot steps as the box's own screw bosses skipped
+    # them all and built a case with nothing to hold the board
+    # (20261012_030029). So once the box step has built, the harness runs
+    # every one of them not yet built, through the same `_execute` and under
+    # its own `plan_step`, and the builder sees them ticked.
+    harness_pending = [item for item in (ctx.plan or {}).get("harness_actions") or []
+                       if isinstance(item, dict) and item.get("action")]
+    harness_after = (ctx.plan or {}).get("harness_after_step")
+
+    def _run_harness_actions() -> None:
+        nonlocal harness_pending
+        claimed = _claimed_plan_steps(steps)
+        if not harness_pending or not claimed.get(harness_after):
+            return
+        todo, harness_pending = harness_pending, []
+        built = 0
+        for item in todo:
+            if claimed.get(item.get("plan_step")):
+                continue
+            action_id, args = str(item["action"]), dict(item.get("args") or {})
+            thought = (f"the harness builds plan step {item.get('plan_step')}, "
+                       f"laid out from the board's drawing")
+            script = _render_action(action_id, args, thought)
+            if script is None:
+                continue
+            with llm.no_render():
+                ok = _execute(script, {"tool": "run_action", "action": action_id,
+                                       "args": args, "script": script,
+                                       "thought": thought},
+                              thought, {"action": action_id,
+                                        "plan_step": item.get("plan_step"),
+                                        "action_args": _recipe_args(action_id, args)})
+            built += bool(ok)
+        if todo:
+            emit("note", text=f"the harness built {built} of {len(todo)} laid-out "
+                              f"step(s) from the board's drawing")
+
     while spent < max_steps:
         step_num = spent + 1
         spent += 1
         raise_if_cancelled()
+        _run_harness_actions()
 
         # Checked BEFORE the call, not after the step, because the agent call
         # is the expensive thing here — 60-1000 s of the run. A build that has
@@ -6245,6 +6286,9 @@ def run_builder(
             continue
 
         if tool == "done":
+            # A builder that built the box and called `done` in one turn still
+            # gets the laid-out steps, before the build is handed on.
+            _run_harness_actions()
             summary = decision.get("summary", f"{phase} build complete.")
             log(agent_name, decision, {"status": "done", "summary": summary})
             emit("build_done", agent=agent_name, phase=phase, summary=summary)

@@ -2990,6 +2990,23 @@ plan states plainly and the harness had not taken as stated:
 
 With all three, that plan has no blocking finding left.
 
+**The laid-out steps are built by the harness.** The next live run
+(20261012_030029) passed the gate with the layout in it. Then the builder went
+from the box (step 2) to the openings (step 11). It had read the eight post and
+pilot steps as the box's own corner screw bosses, which `[enclosure]` also
+builds as rods with pilots, and the case it built had nothing to hold the
+board. Every laid-out step is a literal action call, so the layout now records
+each one in `plan["harness_actions"]` (with its `plan_step`), and
+`harness_after_step` names the box. Once that step has built, `run_builder`
+renders and runs every laid-out step not already built, through the same
+`_execute` and under its own `plan_step`, before the builder's next call and
+again before it is allowed `done`. The builder then sees them ticked, the
+recipe records them, and each step's text says the harness builds it.
+`test_kernel_pipeline` drives the real `run_builder` against the real kernel,
+with a scripted builder that builds only the box and calls `done`. The harness
+builds all 15 steps, and a probe finds the posts, every port open and the
+header slot clear. With the hook switched off, both checks fail.
+
 **A step that asks for the corners AND other edges loses only the corner
 clause.** 20261011_191256 wrote "Fillet the outer vertical edges of Base and
 Lid with radius fillet_R2, and the lid's top outer edges with radius

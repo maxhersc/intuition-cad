@@ -601,6 +601,13 @@ check("  ...replacing the planner's own post and port, keeping its vent and fill
       and "Cut a vent" in _txt and "Fillet the lid's top edges" in _txt, _txt)
 check("  ...and the vent it kept moves with the wall the box's growth moved",
       "Cut a vent: face=-X, centre at (-50.5, 0, 10)" in _txt, _txt)
+check("  ...each laid-out step is also an exact action, for the harness to build",
+      len(_lay["harness_actions"]) == 15 and _lay["harness_after_step"] == 2
+      and _lay["harness_actions"][0] == {"plan_step": 3, "action": "rod", "args": {
+          "body_name": "Base", "axis": "z", "start_x_mm": -39.0, "start_y_mm": -24.5,
+          "start_z_mm": 1.0, "length_mm": 4.0, "dia_mm": 6.0, "operation": "join"}}
+      and all(_lay["steps"][a["plan_step"] - 1].endswith(plan_repair.HARNESS_BUILT)
+              for a in _lay["harness_actions"]), _lay.get("harness_actions", [])[:1])
 check("  ...the device is the board with its connectors on it",
       _lay["design_intent"]["function"]["article_mm"] == [85.0, 56.0, 17.6])
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
@@ -654,4 +661,4 @@ check("  ...and one that does not name a lid is left alone",
       == "-Y (a slot for the card)")
 
 
-raise SystemExit(report(min_checks=91))
+raise SystemExit(report(min_checks=92))
