@@ -271,6 +271,8 @@ CONNECTORS: dict[str, Connector] = {c.name: c for c in (
 
 #: A circuit board, which a device's connectors stand on.
 BOARD_THICKNESS_MM = 1.6
+#: The pitch of a standard pin header.
+HEADER_PITCH_MM = 2.54
 
 
 @dataclass(frozen=True)
@@ -399,7 +401,20 @@ def board_answer(question: str) -> str:
             f"x {BOARD_THICKNESS_MM:g} mm thick; {board.screw} mounting holes "
             f"at {holes}, from the corner where its X and Y edges meet, X "
             f"along its length. {board.edges[0].upper()}{board.edges[1:]}. "
-            f"Above the board, in mm: {heights}.")
+            f"Above the board, in mm: {heights}.{_header_cut(board)}")
+
+
+def _header_cut(board: Board) -> str:
+    """The opening a board's pin header needs, from its pin count."""
+    hit = re.search(r"(\d+)-pin\b", board.edges)
+    if not hit:
+        return ""
+    pairs = int(hit.group(1)) // 2
+    span = pairs * HEADER_PITCH_MM
+    return (f" The {hit.group(1)}-pin header is {pairs} pin pairs at "
+            f"{HEADER_PITCH_MM:g} mm, {span:g} x {2 * HEADER_PITCH_MM:g} mm; "
+            f"an opening through the lid for it is {span + 1:g} x 6 mm, "
+            f"centred over it.")
 
 
 def _board_table() -> str:

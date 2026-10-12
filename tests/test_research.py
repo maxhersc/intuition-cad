@@ -2250,6 +2250,18 @@ try:
           and "y 29.1 and 47" in _out_p and "x 25.8 and 39.2" in _out_p, _out_p)
     check("  ...which a pause asking it is sent to, not the user",
           research.pause_is_researchable(_asked))
+    # The next run paused on the header's opening "on a Raspberry Pi 5 case":
+    # it names the case, and asks what a standard connector needs.
+    _hdr = ("What are the recommended width and height (in mm) of the opening "
+            "needed for the GPIO header on a Raspberry Pi 5 case to allow the "
+            "pins to pass through?")
+    check("  ...and so is the size of the opening a header needs, case or not",
+          research.pause_is_researchable(_hdr)
+          and "an opening through the lid for it is 51.8 x 6 mm"
+          in pipeline.stage_requested_research(_ctx_t, _hdr))
+    check("  ...while whether to have one stays the user's",
+          not research.pause_is_researchable(
+              "Should the Raspberry Pi 5 case have an opening for the GPIO header?"))
     check("  ...and spends none of the run's research budget",
           _ctx_t.research_spent == 0)
     check("a question about the board the table cannot answer is still researched",
@@ -2617,4 +2629,4 @@ finally:
         _dk_dev.board_named = _had
 
 
-raise SystemExit(report(min_checks=271))
+raise SystemExit(report(min_checks=273))

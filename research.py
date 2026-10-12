@@ -713,6 +713,12 @@ _WORLD_FACT_MARKERS = (
 
 #: A question about the part being designed, or about what someone wants of
 #: it — never a fact about the object the part is for.
+#: "the opening needed for the GPIO header on a Raspberry Pi 5 case": it
+#: names the case, and asks the size a standard connector needs, which the
+#: tables hold (20261012_0xxx paused on exactly this).
+_OPENING_FOR_A_PORT = re.compile(
+    r"\b(?:opening|cut-?out|hole|slot|aperture)s?\b.{0,40}\b(?:for|of)\b.{0,30}"
+    r"\b(?:header|gpio|usb|hdmi|ethernet|rj45|jack|connector|port)s?\b", re.I)
 _ABOUT_THE_PART = re.compile(
     r"\b(?:intended|desired|preferred|target|enclosure|case|housing|holder|"
     r"lid|box|cover|stand|mount|bracket)\b", re.I)
@@ -762,7 +768,8 @@ def pause_is_researchable(question: str, subject: str | None = None) -> bool:
     # guards: no choice, nothing about the part being designed.
     known = getattr(design_knowledge, "board_answer", None)
     if (known is not None and " or " not in text
-            and not _ABOUT_THE_PART.search(text) and known(question)):
+            and (not _ABOUT_THE_PART.search(text) or _OPENING_FOR_A_PORT.search(text))
+            and known(question)):
         return True
     return any(marker in text for marker in _WORLD_FACT_MARKERS)
 
