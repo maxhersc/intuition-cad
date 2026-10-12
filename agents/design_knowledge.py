@@ -504,6 +504,10 @@ article. State each line in the plan; the harness checks the lines you state.
    ordinarily 40%: shallower and it is balanced in the mouth, not held. Stand
    the article's LONGEST side along the opening — it needs the smallest slot
    and is held the most. More than ~3 mm of slack on a side and it rattles.
+   A FLAT article (its thinnest size under a fifth of the next) is the
+   exception: LIE IT FLAT, opening up, in a pocket its footprint plus the fit
+   and its thickness plus 0.4 deep, one pocket per article — a slot standing
+   it on its edge holds a fraction of it and lets it fall when tipped.
 5. KEEP IT IN. Pick the ONE that fits how the part is used:
      - the opening faces straight up: gravity does it, no retainer needed;
      - FRICTION: a press fit with walls thin enough to flex (1.2-1.6 mm);
@@ -523,6 +527,10 @@ article. State each line in the plan; the harness checks the lines you state.
    row plus a wall (1.6 mm at the least); the length is n x pitch + one wall.
    Build one cavity and repeat it with [pattern_rectangular], or give each its
    own step — and state the count, the pitch and the total as parameters.
+   EVERY cavity needs its OWN way out (line 6): a notch through an outer face
+   opens only the cavity nearest that face, never one further in. Lay them in
+   ONE row, so each keeps a side wall to the outside, and cut each cavity's
+   notch through that side wall, centred on it — not through the row's ends.
 8. THE ENVELOPE is the cavity plus a wall on every side but the opening (and a
    floor under it), derived from lines 4 and 7 — never chosen first and fitted
    round the cavity afterwards.

@@ -785,4 +785,16 @@ check("  ...and check_plan carries it",
       any("cannot be emptied" in f.text for f in check_plan(_tray(
           [("-Y", "X=0"), ("-Y", "X=0"), ("+Y", "X=0"), ("+Y", "X=0")]))))
 
-raise SystemExit(report(min_checks=81))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the method says to lay a flat article flat, and to notch each cavity")
+# 20261012_035555 notched four card pockets through the row's END faces and
+# two cards could not come out; 20261012_0xxx stood four cards on edge in one
+# slot behind a 0.5 mm lip. The method said neither.
+from agents.design_knowledge import MECHANISM_METHODS as _MM  # noqa: E402
+check("a FLAT article lies flat, opening up, one pocket per article",
+      "LIE IT FLAT" in _MM and "one pocket per article" in _MM)
+check("  ...and with several, each cavity's notch goes through its own side wall",
+      "EVERY cavity needs its OWN way out" in _MM and "not through the row's ends" in _MM)
+
+raise SystemExit(report(min_checks=83))
