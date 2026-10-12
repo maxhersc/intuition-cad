@@ -16,6 +16,7 @@ inspector at all. Two guards, both with tests:
 
 - **Nothing in the system knew how to give up, and that is why runs never
 - The summary claimed a lid that was never built — 20261008_144235
+- A step that will not build is set aside, not the build — 20261008_144235
   ended.** The builder's only exits were `done` and the 40-step cap, so an
   operation that simply could not be made to work consumed every remaining
   step: across the 18 logged geometry builds, **7 ended on 5 or more
@@ -1262,3 +1263,38 @@ The sentence still opens exactly as before, so nothing that reads it changes. A
 run whose reviews passed reads the same as it always did.
 
 The cause of that run's stall is in `action-catalog.md` (the same date).
+
+
+## A step that will not build is set aside, not the build — 20261008_144235
+
+That run's lid was missing for a reason the summary fix above does not touch.
+Plan step 5 (a lid-screw pocket in each boss) failed on a guard, the builder
+re-sent it, and after five failures `_stall_reason` ended the build — so steps
+6-8, **the lid, the port slot and every fillet**, were never attempted. The
+part went to review with none of them, and the only finding the review could
+make was "no fillet anywhere". The builder's own rule 10 says to build
+everything else first; the record says it does not, and a stall lands on the
+step it is stuck on.
+
+So the harness does what rule 10 asks. When a stall fires on the failures of
+ONE labelled plan step, at least one step has been built and another is still
+unbuilt, `run_builder` sets that step aside (`_step_to_skip`): it appends a
+`skip_step` entry, marks the step `[-]` in the plan block, puts the notice in
+full in every later prompt (`PLAN STEPS SET ASIDE` — the history keeps only 300
+characters of a step's output), and restarts the stall counters from there
+(`window`). Setting a step aside costs no model call. The step is reported in
+`BuildOutcome.skipped`, in the outcome block the reviewers read ("could NOT be
+built and was set aside") and in `summary.txt`'s build attempts.
+
+A step that RAN and was rolled back with its batch counts as buildable. A live
+Pi 5 case on 2026-10-10 resent the whole plan from step 1 as one batch every
+turn; step 4 failed each time, all-or-nothing undid steps 1-3 each time, so
+nothing ever counted as built, the set-aside never fired, and the build stalled
+with an empty design.
+
+It does NOT fire when no other step has ever run (a plan whose first steps fail
+is a plan for the planner), when the stuck step is the only one left, on an
+idle or no-progress stall (no step to name), or after `MAX_SKIPPED_PLAN_STEPS`
+(2) — then the stall ends the build exactly as before. `test_retry_escalation`
+drives the real builder through all four.
+

@@ -295,7 +295,7 @@ check("it stays quiet while the builder is still building",
 check("  ...and while the drift is still short",
       pipeline._idle_block([state()] * (IDLE - 2)) == "")
 check("the builder actually receives it",
-      "_idle_block(steps)" in (ROOT / "pipeline.py").read_text())
+      "_idle_block(steps[window:])" in (ROOT / "pipeline.py").read_text())
 
 section("a build whose scripts SUCCEED and build nothing is stuck too")
 # The fourth kind of stuck, and the one all three guards above are blind to for
@@ -402,7 +402,8 @@ check("it stays quiet while the build is progressing",
 check("  ...and when nothing measured it",
       pipeline._no_progress_block([ok()] * NOPE) == "")
 check("the builder actually receives it",
-      "_no_progress_block(steps, baseline)" in (ROOT / "pipeline.py").read_text())
+      "_no_progress_block(steps[window:], window_baseline)"
+      in (ROOT / "pipeline.py").read_text())
 check("run_builder reads the baseline before it sends anything",
       "else llm.timeline_len(ctx.state))" in (ROOT / "pipeline.py").read_text(),
       "None only for the materials phase; test_pipeline_flow drives both")
@@ -908,4 +909,197 @@ check("  ...and never the decomposition ladder",
       not any("WHAT IS THE VOID" in p.split("YOUR LAST ATTEMPT FAILED")[-1]
               for p in FIN_PROMPTS[1:]))
 
-raise SystemExit(report(min_checks=120))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("a step that will not build is set aside, and the rest is still built")
+# ═════════════════════════════════════════════════════════════════════════════
+# 20261008_144235, a Pi 5 case: plan step 5 failed on a guard five times, the
+# stall guard ended the build, and steps 6-8 — the lid, the port slot and every
+# fillet — were never attempted. Driven through the REAL builder: step 1
+# builds, step 2 fails however it is sent, step 3 builds.
+
+SKIP_PROMPTS: list[str] = []
+SKIP_SCRIPTS: list[str] = []
+_skip_state = {"design_name": "T", "bodies": [], "sketches": [],
+               "parameters": [], "timeline": []}
+
+
+def _rect(name, plan_step, n=0):
+    return {"thought": f"build {name}", "tool": "run_action",
+            "action": "extrude_rectangle", "plan_step": plan_step,
+            "args": {"body_name": name, "length_mm": 10 + n, "width_mm": 10,
+                     "height_mm": 5}}
+
+
+def _skip_turns(n):
+    if n == 1:
+        return _rect("Base", 1)
+    if 2 <= n <= 1 + STALL_RUN:
+        return _rect("Bad", 2, n)            # a different size each time
+    if n == 2 + STALL_RUN:
+        return _rect("Top", 3)
+    return {"thought": "finished", "tool": "done",
+            "summary": "built steps 1 and 3; step 2 could not be built"}
+
+
+_skip_seen = {"n": 0}
+
+
+def _skip_vision(prompt, image_path=None, text_model=None):
+    SKIP_PROMPTS.append(prompt)
+    _skip_seen["n"] += 1
+    return json.dumps(_skip_turns(_skip_seen["n"]))
+
+
+def _skip_fusion(script):
+    SKIP_SCRIPTS.append(script)
+    if "'Bad'" in script:
+        return {"status": "failure", "stdout": "", "render_updated": False,
+                "error": tb("ValueError: the pocket removed only 13.9 mm3 of "
+                            "the 38.5 it describes"),
+                "state": dict(_skip_state)}
+    _skip_state["timeline"] = _skip_state["timeline"] + [
+        {"index": len(_skip_state["timeline"]), "name": "Extrude",
+         "type": "ExtrudeFeature"}]
+    return {"status": "success", "stdout": "ok", "error": None,
+            "state": dict(_skip_state), "render_updated": False}
+
+
+def _drive_skip(plan_steps, turns, max_steps=30):
+    global _skip_turns
+    SKIP_PROMPTS.clear(); SKIP_SCRIPTS.clear()
+    _skip_seen["n"] = 0
+    _skip_state["timeline"] = []
+    _skip_turns, saved_turns = turns, _skip_turns
+    saved = (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+             pipeline.get_fusion_state)
+    pipeline.call_vision_model = _skip_vision
+    pipeline.run_script_in_fusion = _skip_fusion
+    pipeline.get_fusion_state = lambda: {"state": dict(_skip_state),
+                                         "render_updated": False}
+    try:
+        ctx = pipeline.PipelineContext(brief="a stacked block")
+        ctx.requirements = {"part": "block", "process": "3d_print"}
+        ctx.plan = {"parameters": [], "steps": plan_steps,
+                    "design_intent": {"archetype": "Block"}}
+        ctx.refresh_state()
+        out = pipeline.run_builder("geometryAgent", ctx, "geometry", None,
+                                   lambda *a, **k: None, max_steps=max_steps)
+    finally:
+        (pipeline.call_vision_model, pipeline.run_script_in_fusion,
+         pipeline.get_fusion_state) = saved
+        _skip_turns = saved_turns
+    return ctx, out
+
+
+_PLAN3 = ["1. [extrude_rectangle] 'Base'", "2. [extrude_rectangle] 'Bad'",
+          "3. [extrude_rectangle] 'Top'"]
+_ctx, _out = _drive_skip(_PLAN3, _skip_turns)
+check("the stuck step really did fail until it stalled",
+      sum("'Bad'" in s for s in SKIP_SCRIPTS) >= STALL_RUN - 1,
+      f"{sum(chr(39) + 'Bad' + chr(39) in s for s in SKIP_SCRIPTS)} attempts")
+check("the build was NOT ended by the stall on step 2",
+      _out.ended == "done", f"ended={_out.ended} {_out.stall_reason}")
+check("  ...step 3, after the stuck one, was built",
+      any("'Top'" in s for s in SKIP_SCRIPTS))
+check("  ...and the outcome names step 2 as set aside",
+      [n for n, _ in _out.skipped] == [2], str(_out.skipped))
+_after = [p for p in SKIP_PROMPTS if "PLAN STEPS SET ASIDE" in p]
+check("every prompt after the skip carries the notice in full",
+      len(_after) >= 2 and all("Do NOT attempt step 2 again" in p for p in _after),
+      f"{len(_after)} prompt(s)")
+check("  ...and the plan shows it as given up, not as failing",
+      "[-] 2." in _after[0] and "[!] 2." not in _after[0])
+check("  ...and the prompt before the skip did not",
+      "PLAN STEPS SET ASIDE" not in SKIP_PROMPTS[1])
+check("the stall counters start again after the skip — no failure warning",
+      "failed scripts in a row" not in _after[0].split("PLAN STEPS SET ASIDE")[-1])
+_block = pipeline._build_outcome_block(_ctx, "reviewer", "geometry")
+check("the reviewer is told step 2 could not be built, and why",
+      "Plan step 2 could NOT be built" in _block and "13.9" in _block, _block[-400:])
+check("setting a step aside spends no model call",
+      len(SKIP_PROMPTS) == STALL_RUN + 2 + 1, f"{len(SKIP_PROMPTS)} calls")
+
+
+def _first_fails(n):
+    return _rect("Bad", 1, n)
+
+
+_ctx, _out = _drive_skip(_PLAN3, _first_fails, max_steps=STALL_RUN + 3)
+check("a build that has built NOTHING still stops on the stall",
+      _out.ended == "stalled" and not _out.skipped, f"{_out.ended} {_out.skipped}")
+
+
+def _last_left_fails(n):
+    if n == 1:
+        return _rect("Base", 1)
+    if n == 2:
+        return _rect("Top", 3)
+    return _rect("Bad", 2, n)
+
+
+_ctx, _out = _drive_skip(_PLAN3, _last_left_fails, max_steps=STALL_RUN + 4)
+check("a stall on the ONLY step left still stops — there is nothing to go on to",
+      _out.ended == "stalled" and not _out.skipped, f"{_out.ended} {_out.skipped}")
+
+
+def _two_bad(n):
+    if n == 1:
+        return _rect("Base", 1)
+    k = (n - 2) // STALL_RUN          # steps 2, 3, 4 each fail until they stall
+    return _rect("Bad", 2 + k, n)
+
+
+_PLAN5 = ["1. [extrude_rectangle] 'Base'"] + [
+    f"{i}. [extrude_rectangle] 'Bad'" for i in (2, 3, 4)] + [
+    "5. [extrude_rectangle] 'Top'"]
+_ctx, _out = _drive_skip(_PLAN5, _two_bad, max_steps=40)
+check(f"no more than {pipeline.MAX_SKIPPED_PLAN_STEPS} steps are set aside, "
+      "then the stall ends the build",
+      _out.ended == "stalled"
+      and [n for n, _ in _out.skipped] == [2, 3], f"{_out.ended} {_out.skipped}")
+
+
+# A builder that resends the WHOLE plan as one batch every turn: step 3 fails,
+# and all-or-nothing rolls steps 1 and 2 back each time, so nothing ever stays
+# built. Live 2026-10-10 (a Pi 5 case) this kept the set-aside from firing and
+# the build stalled with an empty design. A rolled-back step DID run.
+def _in_batch(name, plan_step, n=0):
+    return {"action": "extrude_rectangle", "plan_step": plan_step,
+            "args": _rect(name, plan_step, n)["args"]}
+
+
+def _batch_from_1(n):
+    if n <= STALL_RUN:
+        return {"thought": "all of it", "tool": "run_actions", "actions": [
+            _in_batch("Base", 1), _in_batch("Top", 2), _in_batch("Bad", 3, n)]}
+    if n == STALL_RUN + 1:
+        return {"thought": "without 3", "tool": "run_actions", "actions": [
+            _in_batch("Base", 1), _in_batch("Top", 2), _in_batch("Lid", 4)]}
+    return {"thought": "done", "tool": "done", "summary": "3 could not be built"}
+
+
+_saved_revert = pipeline.revert_design_to
+
+
+def _revert(marker, params, design_name=""):
+    _skip_state["timeline"] = _skip_state["timeline"][:marker]
+    return {"status": "success", "state": dict(_skip_state),
+            "render_updated": False}
+
+
+pipeline.revert_design_to = _revert
+try:
+    _PLAN4 = ["1. [extrude_rectangle] 'Base'", "2. [extrude_rectangle] 'Top'",
+              "3. [extrude_rectangle] 'Bad'", "4. [extrude_rectangle] 'Lid'"]
+    _ctx, _out = _drive_skip(_PLAN4, _batch_from_1, max_steps=40)
+finally:
+    pipeline.revert_design_to = _saved_revert
+check("a step that fails every whole-plan batch is set aside, though its "
+      "batch-mates were rolled back each time",
+      [n for n, _ in _out.skipped] == [3] and _out.ended == "done",
+      f"{_out.ended} {[n for n, _ in _out.skipped]} {_out.stall_reason}")
+check("  ...and the rest of the plan is then built",
+      any("'Lid'" in x for x in SKIP_SCRIPTS))
+
+raise SystemExit(report(min_checks=135))
