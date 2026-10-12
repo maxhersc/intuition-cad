@@ -68,6 +68,7 @@ what it was load-bearing for.
 - A case for a known board records the board as its article — 2026-10-12
 - A box whose corners [enclosure] rounds has broken its edges — 2026-10-12
 - An inspector objection the plan itself answers — 2026-10-12
+- A known board's case is told, in its spec, that it is [enclosure] — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3393,4 +3394,27 @@ is not handled here: it is a judgement about an image, not a claim the plan
 answers. `test_design_checks` covers the unit cases, and `test_design_gate`
 drives the real `stage_analysis`: two objections dropped, the real one kept,
 and the note. With the call removed, both stage checks fail.
+
+## A known board's case is told, in its spec, that it is [enclosure] — 2026-10-12
+
+Four of four Pi 4 case runs (20261012_114328, _120658, _124230 and the one
+after #298) planned their own box first: extrude, shell, a lid plate or a
+stepped-lip lid, and posts and ports of their own. `_board_case_box_findings`
+sent each one back, which cost a gate round and a replan every time. #298's
+line in the `enclosure` planner note did not change the first plan. In the
+fourth run the planner never considered `[enclosure]`; it had already
+designed a different lid.
+
+The planner is told the spec is authoritative, so the spec now says it.
+`board_case_note` runs in `stage_requirements` before `raise_device_height`.
+For a case, enclosure, box, housing or shell for a board `BOARDS` holds, it
+adds one assumption, once: the case is ONE `[enclosure]` step with no posts or
+port openings of its own, because the harness lays them out from the board's
+drawing. The conditions are the same as the gate check's, so a plan that
+follows the assumption passes it. `test_design_checks` covers the note, its
+idempotence, the mount and unknown-board silences, and the real stage. With
+the call removed, the stage check fails.
+
+**Not verified:** that the first plan now follows it. A live run is needed to
+show that.
 

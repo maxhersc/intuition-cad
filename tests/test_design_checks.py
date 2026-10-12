@@ -5459,6 +5459,33 @@ check("an objection that says itself nothing fails is answered by itself",
 check("  ...while a real objection on the same plan stands",
       design_checks.refuted_issues(
           ["D2: the USB-C opening is 3 mm short of the plug"], _ENC) == [])
+section("a known board's case is told, in its spec, that it is [enclosure]")
+# Four of four Pi 4 case runs planned their own box first and were sent back.
+_bn = design_checks.board_case_note(_pi4_spec, _PI4_SAID)
+check("the spec of a Pi 4 case says it is ONE [enclosure] step",
+      _bn is not None and "ONE [enclosure] step" in _bn[0]["assumptions"][-1]
+      and "Raspberry Pi 4" in _bn[0]["assumptions"][-1], _bn)
+check("  ...once",
+      _bn is not None and design_checks.board_case_note(_bn[0], _PI4_SAID) is None)
+check("  ...not for a mount",
+      design_checks.board_case_note({"part": "wall mount plate"},
+                                    "make a wall mount plate for a raspberry pi 4")
+      is None)
+check("  ...nor for a board the table does not hold",
+      design_checks.board_case_note({"part": "Jetson Nano case"},
+                                    "make a case for a jetson nano") is None)
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps(
+            {"thought": "s", "tool": "requirements", "spec": _pi4_spec}), agent)
+    _ctxn = _plr.PipelineContext(brief=_PI4_SAID)
+    _plr.stage_requirements(_ctxn)
+    check("the REAL requirements stage writes it before planning",
+          any("ONE [enclosure] step" in a
+              for a in _ctxn.requirements.get("assumptions") or []),
+          _ctxn.requirements.get("assumptions"))
+finally:
+    _plr.get_agent_decision = _saved_decide
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5921,4 +5948,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1018))
+raise SystemExit(report(min_checks=1023))

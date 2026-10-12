@@ -3319,6 +3319,9 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     if boarded:
         ctx.requirements, note = boarded
         emit("note", text="Spec corrected: " + note)
+    cased = design_checks.board_case_note(ctx.requirements, ctx.brief)
+    if cased:
+        ctx.requirements, _ = cased
     raised = design_checks.raise_device_height(ctx.requirements, ctx.brief)
     if raised:
         ctx.requirements, note = raised
