@@ -522,6 +522,23 @@ def _rounded_by_enclosure(plan: dict) -> str:
         set_radius = f" and set corner_r_mm={radius} on it"
     for i, line in trimmed.items():
         steps[i] = line
+    # SAID WHERE THE REVIEWER LOOKS. The step that finished these corners is
+    # gone, and a gate reviewer reading "R2 on all outer vertical corners" in
+    # the intent and no fillet step asked for it back, round after round
+    # (20261012_155437). The box step and the intent now say the box's own
+    # rounding is that finish, at the radius it really builds.
+    now = _CORNER_SLOT.search(steps[box])
+    built_r = now.group(1) if now else "3"
+    said = "the plan's finish for its four upright outside corners"
+    if said not in steps[box]:
+        steps[box] = (steps[box].rstrip() + f" The box's own {built_r} mm rounded "
+                      f"corners are {said}.")
+    intent = plan.get("design_intent")
+    if isinstance(intent, dict) and isinstance(intent.get("finishing"), str) \
+            and "rounds its own upright corners" not in intent["finishing"]:
+        intent["finishing"] = (intent["finishing"].rstrip().rstrip(".")
+                               + f". The box step rounds its own upright corners "
+                               f"at {built_r} mm.")
     what = []
     if drop:
         what.append(f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)}")
