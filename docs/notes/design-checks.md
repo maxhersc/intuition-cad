@@ -64,6 +64,7 @@ what it was load-bearing for.
 - A holder of articles is not a vessel — 2026-10-12
 - The article recorded from verified research when the spec will not — 2026-10-12
 - A pocket's width takes the largest article, its depth the shortest — 2026-10-12
+- A case for a known board builds its box with [enclosure] — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3279,4 +3280,29 @@ article, and its depth has to let the SHORTEST stand proud.
 `test_function_logic` covers the gate in both directions, and
 `test_design_checks` covers the recording and the correction. On the old code
 all three fail.
+
+## A case for a known board builds its box with [enclosure] — 2026-10-12
+
+The first Pi 4 case (20261012_114328) was a test of whether the board layout
+from #266–#271 carries to another board. It never reached it. The plan built
+its own box (extrude, shell) with four revolved standoffs and eleven openings
+of its own. USB-C sat beside the USB-A stack, and both micro-HDMI were on the
+far end, against the drawing. `plan_repair._board_case_layout` and the port
+checks all read the `[enclosure]` step, and there was none, so none of the
+board machinery saw the plan. The gate's three objections were about slot
+names and a missing `cavity_mm`.
+
+`_board_case_box_findings` (blocking) fires when the part is a case,
+enclosure, box, housing or shell; the article is a board `BOARDS` holds; and
+no step uses `[enclosure]`. It tells the planner to build the base and lid as
+one `[enclosure]` step and leave out its own posts and ports, because the
+harness lays those out from the drawing. That is the path whose Pi 5 case
+passed 83 of 83 checks. It is silent for a mount or plate, and for a board
+the table does not hold.
+
+**Replayed over 306 logged plans:** it fires on 35 plans in 25 runs, and every
+one is a Raspberry Pi case planned without `[enclosure]`. Many of those runs
+are the ones that never finished. `test_design_checks` covers the Pi 4 plan,
+`check_plan` raising it, and three silences. With the wiring removed, the
+`check_plan` check fails.
 

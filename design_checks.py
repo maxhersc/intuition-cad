@@ -1852,6 +1852,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _face_position_findings(plan or {})
     findings += _standoff_boss_findings(plan or {})
     findings += _device_fit_findings(plan or {})
+    findings += _board_case_box_findings(plan or {}, requirements, brief)
     findings += _board_hole_findings(plan or {}, requirements, brief)
     findings += _port_edge_findings(plan or {}, requirements, brief)
     findings += _port_height_findings(plan or {})
@@ -6525,6 +6526,50 @@ def _board_poses(board, posts: list[tuple[float, float]],
                  ) -> list[tuple[bool, int, int]]:
     """The turns `_board_fits` allows, without where the board stands."""
     return sorted({fit[:3] for fit in _board_fits(board, posts, box)})
+
+
+#: A part that closes round what it holds, as opposed to a mount or a plate.
+_CASE_WORDS = re.compile(r"\b(cases?|enclosures?|box|housing|shell)\b", re.I)
+
+
+def _board_case_box_findings(plan: dict | None, requirements,
+                             brief) -> list[Finding]:
+    """A case for a known board builds its box with [enclosure].
+
+    20261012_114328, a Pi 4 case: the plan built its own box (extrude, shell),
+    four revolved standoffs and eleven openings of its own — USB-C beside the
+    USB-A stack, both micro-HDMI on the far end — and none of the board
+    machinery saw it: `plan_repair._board_case_layout` and the port checks
+    read the `[enclosure]` step, and there was none. With one, the harness
+    lays the posts, every port and the header out from the board's drawing
+    (the Pi 5 case built that way passed 83 of 83 checks against it).
+    Blocking; silent for a mount or a plate, which is not a box.
+    """
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    holds = str(fn.get("holds") or "") if isinstance(fn, dict) else ""
+    req = requirements if isinstance(requirements, dict) else {}
+    board = board_named(holds, req.get("part"), json.dumps(req.get("article") or ""),
+                        brief)
+    if board is None:
+        return []
+    if not _CASE_WORDS.search(" ".join([str(brief or ""), str(req.get("part") or ""),
+                                        str((intent or {}).get("archetype") or "")
+                                        if isinstance(intent, dict) else ""])):
+        return []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    if not steps or any("[enclosure]" in st for st in steps):
+        return []
+    return [Finding(
+        "D3",
+        f"This is a case for the {board.name}, and no step builds it with "
+        f"[enclosure]. Build the base and lid as ONE [enclosure] step (length, "
+        f"width, height, wall, lid, closure) and leave out your own standoffs "
+        f"and port openings: with [enclosure] the harness lays the board's "
+        f"posts, every port at its drawing's place and the header slot out "
+        f"from the {board.name}'s published drawing. Keep any other feature "
+        f"(vents, fillets) as its own step after it.", blocking=True)]
 
 
 def _board_hole_findings(plan: dict | None, requirements,

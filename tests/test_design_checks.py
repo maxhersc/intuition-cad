@@ -5340,6 +5340,39 @@ try:
           == [76.2, 25.4, 12.7], _ctxu.requirements.get("article"))
 finally:
     _plr.get_agent_decision = _saved_decide
+section("a case for a known board builds its box with [enclosure]")
+# 20261012_114328: a Pi 4 case built its own box and eleven openings of its
+# own, on the wrong faces, and none of the board machinery saw it.
+_pi4_plan = {"design_intent": {"archetype": "protective enclosure",
+                               "function": {"holds": "a Raspberry Pi 4 board"}},
+             "parameters": [],
+             "steps": ["1. [extrude_rectangle] Base block 90 x 61 x 19 mm -> 'Base'.",
+                       "2. [shell_body] Shell 'Base', top removed, wall 2 mm.",
+                       "3. [revolve_profile] Standoff at (-29, -24.5), diameter 6.",
+                       "4. [extrude_rectangle] Lid 90 x 61 x 2 mm -> 'Lid'."]}
+_PI4_BRIEF = "make a case for a raspberry pi 4 with every port reachable"
+_bx = design_checks._board_case_box_findings(_pi4_plan, {}, _PI4_BRIEF)
+check("a Pi 4 case planned without [enclosure] is sent back to use it",
+      len(_bx) == 1 and _bx[0].blocking and "Raspberry Pi 4" in _bx[0].text
+      and "ONE [enclosure] step" in _bx[0].text, [f.text for f in _bx])
+check("  ...and check_plan raises it",
+      any("no step builds it with [enclosure]" in f.text
+          for f in design_checks.check_plan(_pi4_plan, {}, brief=_PI4_BRIEF)))
+_with_box = dict(_pi4_plan, steps=["1. [enclosure] Build base and lid: length "
+                                   "95, width 66, height 30, wall 2, lid 2, "
+                                   "closure='screws'."])
+check("  ...silent once it does",
+      design_checks._board_case_box_findings(_with_box, {}, _PI4_BRIEF) == [])
+check("  ...silent for a mount, which is not a box",
+      design_checks._board_case_box_findings(
+          dict(_pi4_plan, design_intent={"archetype": "mounting plate",
+                                         "function": {"holds": "a Raspberry Pi 4"}}),
+          {}, "make a wall mount plate for a raspberry pi 4") == [])
+check("  ...and for a box that holds no board the table knows",
+      design_checks._board_case_box_findings(
+          dict(_pi4_plan, design_intent={"archetype": "box",
+                                         "function": {"holds": "a Jetson Nano"}}),
+          {}, "make a case for a jetson nano") == [])
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5802,4 +5835,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=997))
+raise SystemExit(report(min_checks=1002))
