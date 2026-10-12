@@ -7028,6 +7028,19 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
         return None
 
 
+def box_size(plan: dict | None) -> dict | None:
+    """The length, width and height a plan's `[enclosure]` step builds."""
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    box = next((b for b in (_enclosure_box(st, params) for st in steps
+                            if "[enclosure]" in st) if b), None)
+    if box is None:
+        return None
+    return {"length": box["slots"]["length_mm"], "width": box["slots"]["width_mm"],
+            "height": box["slots"]["height_mm"]}
+
+
 def spec_from_box(requirements: dict | None, plan: dict | None,
                   brief: str | None = None) -> tuple[dict, str] | None:
     """The spec's size made the approved [enclosure] box's, and a note.
@@ -7043,15 +7056,9 @@ def spec_from_box(requirements: dict | None, plan: dict | None,
     dims = spec.get("dimensions_mm")
     if not isinstance(dims, dict) or _BRIEF_MEASUREMENT.search(brief or ""):
         return None
-    raw = (plan or {}).get("steps")
-    steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = _plan_params(plan or {})
-    box = next((b for b in (_enclosure_box(st, params) for st in steps
-                            if "[enclosure]" in st) if b), None)
-    if box is None:
+    built = box_size(plan)
+    if built is None:
         return None
-    built = {"length": box["slots"]["length_mm"], "width": box["slots"]["width_mm"],
-             "height": box["slots"]["height_mm"]}
     changed = {}
     for k, v in dims.items():
         axis = next((a for a in built if re.search(rf"^{a}$|{a}", str(k), re.I)),

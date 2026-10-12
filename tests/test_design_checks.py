@@ -5520,6 +5520,46 @@ try:
           _ctxg.requirements.get("dimensions_mm"))
 finally:
     _plr._light_gate = _saved_lg
+section("a box the harness resizes is the spec's size before the gate reads it")
+# 20261012_142145: the layout grew a Pi 4 case to 101x69x28 and the gate's
+# reviewer rejected it for not being the spec's 93x64x24.
+def _plan_reply(steps, holds):
+    return {"thought": "p", "tool": "plan",
+            "design_intent": {"archetype": "a protective case",
+                              "function": {"mode": "encloses", "holds": holds,
+                                           "access": "+Z",
+                                           "article_mm": [85, 56, 17.6]}},
+            "parameters": [], "steps": steps}
+
+
+_spec0 = {"part": "Raspberry Pi 5 case",
+          "dimensions_mm": {"length": 91, "width": 62, "height": 22}}
+for _label, _steps, _holds, _grows in (
+        ("a box the board layout grew",
+         ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
+          "height_mm=22, wall=2, lid=2, closure screws."], "a Raspberry Pi 5", True),
+        ("a box the planner sized and the repair left alone",
+         ["1. [enclosure] Build base and lid: length_mm=120, width_mm=80, "
+          "height_mm=40, wall=2, lid=2, closure screws.",
+          "2. [fillet_edges] Round the lid's top edges, radius 1."], "spare parts", False)):
+    try:
+        _plr.get_agent_decision = (lambda reply: lambda agent, prompt, image_path=None,
+                                   status="": _plr.parse_agent_output(
+                                       json.dumps(reply), agent))(_plan_reply(_steps, _holds))
+        _ctxp = _plr.PipelineContext(brief="make a case for a raspberry pi 5")
+        _ctxp.requirements = json.loads(json.dumps(_spec0))
+        _plr.stage_plan(_ctxp)
+        _box = design_checks.box_size(_ctxp.plan)
+        _dims = _ctxp.requirements["dimensions_mm"]
+        if _grows:
+            check(f"{_label}: the spec takes its size at once",
+                  _box is not None and _dims["length"] == _box["length"] != 91,
+                  (_dims, _box))
+        else:
+            check(f"{_label}: the spec is left for the reviewer to judge against",
+                  _dims == _spec0["dimensions_mm"], (_dims, _box))
+    finally:
+        _plr.get_agent_decision = _saved_decide
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -5982,4 +6022,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1028))
+raise SystemExit(report(min_checks=1030))
