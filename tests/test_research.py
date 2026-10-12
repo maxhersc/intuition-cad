@@ -2629,4 +2629,20 @@ finally:
         _dk_dev.board_named = _had
 
 
-raise SystemExit(report(min_checks=273))
+section("the article is read from the user's own words first")
+# 20261012: the lead's rewrite ended "to hold each card securely", the article
+# read "each card", and the first search ("each card dimensions mm") found
+# ISO 7810 ID-1 credit cards for an SD card holder.
+_lead = ("Create a parametric holder that accommodates four full-size SD cards, "
+         "providing slots or compartments to hold each card securely.\n\n"
+         "The user's own words:\nmake an sd card holder for 4 full-size sd cards")
+check("the user's own words name the article, not the lead's rewrite",
+      research.targets(_lead).article == "full-size sd cards",
+      research.targets(_lead).article)
+check("  ...and 'each' is a counting word, never the article's name",
+      research.targets("a rack to hold each card upright").article != "each card")
+check("  ...a brief with no quoted words is read as before",
+      research.targets("design a holder for a TV remote").article == "TV remote")
+
+
+raise SystemExit(report(min_checks=276))

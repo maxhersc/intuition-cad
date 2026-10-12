@@ -476,8 +476,12 @@ _ARTICLE_RE = re.compile(
 _COUNT_WORDS = frozenset({
     "a", "an", "the", "some", "my", "our", "your", "one", "two", "three",
     "four", "five", "six", "seven", "eight", "nine", "ten", "twelve", "single",
+    "each", "every",
     "pair", "set", "several", "multiple", "up", "to", "standard", "typical",
 })
+
+
+_OWN_WORDS = re.compile(r"The user's own words:\s*", re.I)
 
 
 def _article_phrase(brief: str) -> str:
@@ -601,7 +605,14 @@ def targets(brief: str) -> Targets:
     # 403 or quoted bare numbers. A link the user gave is still read.
     subjects = [s for s in _subjects(without_urls)
                 if design_knowledge.board_named(s) is None]
-    article = _article_phrase(without_urls)
+    # THE USER'S OWN WORDS NAME THE ARTICLE FIRST. The lead rewrites the brief
+    # and quotes the user's words under it; its rewrite of "an sd card holder
+    # for 4 full-size sd cards" ended "to hold each card securely", the phrase
+    # read "each card", and the first search found credit cards
+    # (20261012's ISO 7810 ID-1). The user named it exactly.
+    own = _OWN_WORDS.split(without_urls, maxsplit=1)
+    article = ((_article_phrase(own[1]) if len(own) > 1 else "")
+               or _article_phrase(without_urls))
     return Targets(urls=unique[:4], subjects=subjects,
                    unfamiliar=_unfamiliar(without_urls), article=article,
                    device=_device(without_urls, subjects, article))
