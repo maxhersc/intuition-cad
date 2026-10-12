@@ -2206,6 +2206,15 @@ Swept over the logged `[enclosure]` plans it fires nine times in five plans,
 all real: the two plans of that run, two Pi cases of 20261011_024959 and one
 of 20261010_162526. Making the reach ignore the bosses fails the tests.
 
+**A position named by a negative parameter is read.** `_parameters` keeps only
+positive numbers, because the checks that loop over it read each one as a size.
+A box centred on the origin puts half of everything at a negative x or y, and
+20261011_214700 named every such position (`standoff1_x = -37.5`,
+`usb_a_y = -12`). Read through `_parameters`, those names resolved to nothing,
+so the checks placing posts and openings by them skipped them: three of its
+four posts went unseen. Coordinates now resolve through `_plan_params`, which
+keeps every finite number. Sizes still go through `_parameters`.
+
 Plans that copy `face_pocket`'s own slots write "length=12.5mm, width=7.0mm":
 there `length` runs ALONG the face and `width` UP it, the action's own
 `_axes`. Read as "width along, height up", 20261011_055920's USB-C and
