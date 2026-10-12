@@ -6215,11 +6215,26 @@ def sink_less(requirements: dict | None,
     fixed = dict(spec)
     fixed["features"] = [dict(f, depth_mm=grip) if sunk(f) else f
                          for f in spec["features"]]
+    # THE PART IS AS TALL AS ITS POCKET AND ITS FLOOR. 20261012_102504 had its
+    # 51 mm pockets made 44.5 and kept the 54 mm block sized round them: a
+    # 9.5 mm floor where the spec had chosen 3. The spec's own floor is kept.
+    height, key = _spec_height(spec), None
+    dims_mm = spec.get("dimensions_mm")
+    if isinstance(dims_mm, dict):
+        key = next((k for k in dims_mm if re.search(r"height|^h$|^z$", str(k),
+                                                    re.I)), None)
+    deepest = max(was)
+    shorter = ""
+    if height and key is not None and deepest < height:
+        floor = height - deepest
+        fixed["dimensions_mm"] = dict(dims_mm, **{key: round(grip + floor, 1)})
+        shorter = (f", and the part {grip + floor:g} mm tall (was {height:g}) "
+                   f"so its {floor:g} mm floor stays what the spec chose")
     note = (f"the {art.get('what') or 'article'} pockets made {grip:g} mm deep "
             f"(were {', '.join(f'{w:g}' for w in was)}) by the harness: a "
             f"{length:g} mm article must stand {RELEASE_MIN_PROUD_MM:g} mm "
             f"proud of its pocket to be pulled out by hand. This depth is "
-            f"the spec's; build and inspect to it")
+            f"the spec's; build and inspect to it{shorter}")
     fixed["assumptions"] = [a for a in (spec.get("assumptions") or [])
                             if not re.search(r"depth", str(a), re.I)] + [note]
     return fixed, note

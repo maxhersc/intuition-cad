@@ -3193,3 +3193,15 @@ article), and two SD-card holders with no article. Nothing else fires.
 findings and their silences, and the real `stage_requirements`. With the
 call removed, the stage check fails.
 
+**Live, 20261012_102504 (the rerun on main).** `sink_less` fired ("pockets
+made 44.5 mm deep (were 51)"). The gate approved on its second round, the build
+took 2:13, and the inspector passed it first time, with no pause. A FreeCAD
+probe of the part finds all six pockets OK: Ø15.1 mm (a 14.5 mm maximum cell
+with 0.6 mm to spare), 44.5 mm deep, the cell 6.0 mm proud. The run used 480 s
+and 17 calls, against 1380 s, 29 calls and two pauses for the run before. One
+thing was left: the block kept the 54 mm height the spec had sized for 51 mm
+pockets, which leaves a 9.5 mm floor where the spec had chosen 3 mm. The
+correction now keeps the spec's own floor (height = new depth + old floor). A
+part whose pockets had no floor keeps its height, because that case is the
+no-floor finding's to ask about.
+
