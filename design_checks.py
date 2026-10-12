@@ -6132,6 +6132,42 @@ def article_from_board(requirements: dict | None,
     return fixed, note
 
 
+#: What the spec says a known board's case is built with; also the marker
+#: that says it has been said.
+BOARD_CASE_ASSUMPTION = (
+    "This case is built as ONE [enclosure] step (base and lid, closure as "
+    "asked) with no posts or port openings of its own: the harness lays the "
+    "board's posts, every port and the header out from the {board}'s "
+    "published drawing")
+
+
+def board_case_note(requirements: dict | None,
+                    brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec told, as an assumption, that a board's case is [enclosure].
+
+    Four of four Pi 4 case runs (20261012) planned their own box first —
+    extrude, shell, a stepped-lip lid, posts and ports of their own — and the
+    gate (`_board_case_box_findings`) sent each one back: a gate round and a
+    replan, minutes apiece. The catalog note saying so (#298) did not change
+    the first plan. The planner is told the spec is authoritative, so the
+    spec says it.
+    """
+    spec = requirements or {}
+    board = board_named(str(spec.get("part") or ""),
+                        json.dumps(spec.get("article") or ""), brief or "")
+    if board is None:
+        return None
+    if not _CASE_WORDS.search(" ".join([str(brief or ""),
+                                        str(spec.get("part") or "")])):
+        return None
+    note = BOARD_CASE_ASSUMPTION.format(board=board.name)
+    if note in (spec.get("assumptions") or []):
+        return None
+    fixed = dict(spec)
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
 def raise_device_height(requirements: dict | None,
                         brief: str | None = None) -> tuple[dict, str] | None:
     """The spec with its held device as tall as its connectors, and a note.
