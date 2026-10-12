@@ -379,4 +379,33 @@ check("left alone: no [enclosure] at all",
           {"steps": [_box_plan["steps"][3]]})[1]))
 
 
-raise SystemExit(report(min_checks=60))
+# 20261011_191256 asked for the corners and the lid's top edges in ONE step,
+# each with its own radius. Left whole, the builder kept failing the corner
+# half, and the lid's edges with it.
+_mixed = copy.deepcopy(_box_plan)
+_mixed["steps"][3] = ("4. [fillet_edges] Fillet the outer vertical edges of Base "
+                      "and Lid with radius 4, and the lid's top outer edges with "
+                      "radius 1.")
+_mfixed, _mnotes = plan_repair.repair(_mixed)
+check("a step that also asks for the corners loses only that clause",
+      _mfixed["steps"][3] == "4. [fillet_edges] Fillet the lid's top outer edges "
+      "with radius 1." and len(_mfixed["steps"]) == 6, _mfixed["steps"])
+check("  ...the corner clause's radius goes on the box",
+      "corner_r_mm=4" in _mfixed["steps"][1], _mfixed["steps"][1])
+check("  ...with a note saying which step",
+      any("took the outer vertical edges out of step 4" in n for n in _mnotes), _mnotes)
+_list = copy.deepcopy(_box_plan)
+_list["steps"][3] = ("4. [fillet_edges] Fillet all external vertical edges at R4, "
+                     "the lid lip inner edge at R1, and the standoff tops at R1")
+check("  ...and from a list of three, as 20261011_070636 wrote it",
+      plan_repair.repair(_list)[0]["steps"][3] == "4. [fillet_edges] Fillet the "
+      "lid lip inner edge at R1, and the standoff tops at R1.",
+      plan_repair.repair(_list)[0]["steps"][3])
+_one_r = copy.deepcopy(_box_plan)
+_one_r["steps"][3] = ("4. [fillet_edges] Fillet the outer vertical edges, and the "
+                      "top edges of Base at R2")
+check("left alone: clauses that share one radius",
+      plan_repair.repair(_one_r)[0]["steps"][3] == _one_r["steps"][3])
+
+
+raise SystemExit(report(min_checks=65))

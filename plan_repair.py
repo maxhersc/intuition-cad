@@ -385,7 +385,9 @@ def _rounded_by_enclosure(plan: dict) -> str:
     Narrow on purpose. Only a fillet step whose every word is about the box's
     own outer vertical edges: one that also names a top, a bottom, an inner
     edge, a rim, an opening or any body the box did not make is left alone,
-    and so is one before the box exists.
+    and so is one before the box exists. The one exception is a step that
+    lists its edges as clauses each with its own radius: the corner clause
+    comes out and the rest of the step stays (`_without_box_corners`).
     """
     steps = plan["steps"]
     box = next((i for i, s in enumerate(steps)
@@ -398,25 +400,27 @@ def _rounded_by_enclosure(plan: dict) -> str:
         if hit:
             names.add(hit.group(1).lower())
     drop: list[int] = []
+    trimmed: dict[int, str] = {}
     radius: str | None = None
     for i, step in enumerate(steps):
         if i <= box or fusion_actions.step_action(step) != "fillet_edges":
             continue
         body = _NUMBER_PREFIX.sub("", step, count=1).replace("[fillet_edges]", " ")
-        if not (_VERTICAL.search(body) and _OUTSIDE.search(body)):
-            continue
-        if _OTHER_EDGES.search(body):
-            continue
-        # A quoted slot value ("where='outer_vertical'") is not a body.
-        unslotted = re.sub(r"\bwhere\s*=\s*[\x22\x27`]?\w+[\x22\x27`]?", " ", body)
-        named = {(a or b).lower() for a, b in _NAMED.findall(unslotted)}
-        if named - names:
-            continue
-        drop.append(i)
-        hit = _RADIUS.search(body)
+        if _box_corners_only(body, names):
+            drop.append(i)
+            corner = body
+        else:
+            kept, corner = _without_box_corners(body, names)
+            if not kept:
+                continue
+            lead = step[:len(step) - len(step.lstrip())]
+            prefix = re.match(r"\s*(?:\d+[.)]\s*)?(?:\[fillet_edges\]\s*)?",
+                              step[len(lead):]).group(0)
+            trimmed[i] = lead + prefix + kept
+        hit = _RADIUS.search(corner)
         if hit and radius is None:
             radius = hit.group(1)
-    if not drop:
+    if not drop and not trimmed:
         return ""
     stated = _CORNER_SLOT.search(steps[box])
     set_radius = ""
@@ -446,10 +450,57 @@ def _rounded_by_enclosure(plan: dict) -> str:
             line = (end[:-1] if tail else end) + f", corner_r_mm={radius}" + tail
         steps[box] = line
         set_radius = f" and set corner_r_mm={radius} on it"
+    for i, line in trimmed.items():
+        steps[i] = line
+    what = []
+    if drop:
+        what.append(f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)}")
+    if trimmed:
+        what.append(f"took the outer vertical edges out of step"
+                    f"{'s' if len(trimmed) > 1 else ''} {_numbers(sorted(trimmed))}")
     kept = [i for i in range(len(steps)) if i not in drop]
     _renumber(plan, kept, [steps[i] for i in kept],
               alias={i: box for i in drop})
-    return (f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)} — "
+    return (f"{' and '.join(what)} — "
             f"[enclosure] (step {box + 1}) already rounds the box's four "
             f"vertical outside corners at corner_r_mm, so there is no edge left "
             f"there to fillet{set_radius}")
+
+
+def _box_corners_only(text: str, names: set[str]) -> bool:
+    """Whether every word of a fillet is about the box's outer vertical edges."""
+    if not (_VERTICAL.search(text) and _OUTSIDE.search(text)):
+        return False
+    if _OTHER_EDGES.search(text):
+        return False
+    # A quoted slot value ("where='outer_vertical'") is not a body.
+    unslotted = re.sub(r"\bwhere\s*=\s*[\x22\x27`]?\w+[\x22\x27`]?", " ", text)
+    named = {(a or b).lower() for a, b in _NAMED.findall(unslotted)}
+    return not named - names
+
+
+_CLAUSE_BREAK = re.compile(r"\s*(?:;|,)\s*(?:and\s+)?")
+
+
+def _without_box_corners(text: str, names: set[str]) -> tuple[str, str]:
+    """A fillet that ALSO asks for the box's corners, without them.
+
+    20261011_191256: "Fillet the outer vertical edges of Base and Lid with
+    radius fillet_R2, and the lid's top outer edges with radius fillet_R1".
+    The whole step is not about the corners, so it was left alone, and the
+    builder kept failing the corner half and with it the lid's top edges.
+    Split only where every clause carries its own radius, so "the outer
+    vertical and top edges at R2" — one radius over both — is never split.
+    Returns the step's text without the corner clauses and the corner clauses
+    themselves, or ("", "") when it cannot be split that way.
+    """
+    clauses = [c.strip().rstrip(".") for c in _CLAUSE_BREAK.split(text.strip())]
+    clauses = [c for c in clauses if c]
+    if len(clauses) < 2 or not all(_RADIUS.search(c) for c in clauses):
+        return "", ""
+    corner = [c for c in clauses if _box_corners_only(c, names)]
+    rest = [c for c in clauses if c not in corner]
+    if not corner or not rest:
+        return "", ""
+    rest[0] = re.sub(r"^(?:also\s+)?fillet\s+", "", rest[0], flags=re.I)
+    return "Fillet " + ", and ".join(rest) + ".", "; ".join(corner)
