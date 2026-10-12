@@ -10,6 +10,7 @@ Sections in this file:
 - A stalled build that left nothing is not reviewed — 2026-10-10
 - A rewind that empties the design is refused once — 2026-10-10
 - A failure that is only "it is already there" is counted built — 2026-10-10
+- A finishing step refused twice is set aside at once — 20261012_032709
 
 
 ## Builder reliability
@@ -1389,4 +1390,30 @@ add it to the recipe again. Only failures are reinterpreted, so a duplicate
 that SUCCEEDS is untouched, and after a rewind removes the original the same
 action's failures are real failures again. `test_retry_escalation` drives both
 through the real builder.
+
+
+## A finishing step refused twice is set aside at once — 20261012_032709
+
+That live Pi 5 run built its case in 0.2 minutes: the harness built every
+laid-out post, pilot, opening and the header slot. It then spent about eight
+more minutes on the plan's own fillets. The builder tried R1, R2 and R0.8 on a
+shelled 1.8 mm box with six openings in it, and the kernel refused each one
+with "resending this cannot succeed". Two undos and two rewinds followed
+before the stall guard set the step aside. Edge breaks are the most-failed
+actions on a shelled box: about a third of their logged attempts on an
+`[enclosure]` base or lid failed, against about a tenth elsewhere. A part left
+unbroken is still the part.
+
+Two things kept the stall guard from helping sooner. It waits for
+`STALL_CONSECUTIVE_FAILURES` (5) or `STALL_REPEATED_ERROR` (4), and a builder
+that changes the radius each time never repeats the same error. And
+`_step_to_skip` only sets a step aside when another unbuilt step is left,
+while a plan's finishing pass is usually its last step.
+
+`_finishing_to_skip` sets a `fillet_edges` or `chamfer_edges` step aside as
+soon as it has failed `FINISH_FAILURES_TO_SKIP` (2) times, last step or not,
+and the builder's next prompt says so. `test_retry_escalation` drives the real
+builder with a last-step fillet that fails at R1, R0.8 and R0.5. The step is
+set aside after the second refusal and the build ends `done`; with the rule
+removed, nothing is set aside.
 

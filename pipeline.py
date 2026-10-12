@@ -5192,6 +5192,43 @@ def _skipped_plan_steps(steps: list[dict]) -> list[tuple[int, str]]:
             if s.get("tool") == "skip_step" and isinstance(s.get("plan_step"), int)]
 
 
+#: How many times a fillet or chamfer step may fail before it is set aside.
+FINISH_FAILURES_TO_SKIP = 2
+_FINISH_ACTIONS = ("fillet_edges", "chamfer_edges")
+
+
+def _finishing_to_skip(steps: list[dict], window: int) -> int | None:
+    """A finishing step that has failed twice, to set aside at once.
+
+    20261012_032709 built a Pi 5 case in 0.2 minutes and then spent eight more
+    on the plan's own fillets: R1, R2 and R0.8 on a shelled 1.8 mm box with
+    six openings cut in it, each refused with "resending this cannot
+    succeed", then rewinds and a stall before the step was set aside. Edge
+    breaks are the most-failed actions on a shelled box (about a third of
+    their attempts on an `[enclosure]` base or lid fail), and a part without
+    one is still the part. So a fillet or chamfer step refused twice is set
+    aside without waiting for a stall, and even when it is the plan's last
+    step — the builder is told so and finishes.
+    """
+    recent = _scripts(steps[window:])
+    last = next((s for s in reversed(recent) if s.get("status") != "undone"), None)
+    if (last is None or last.get("status") != "failure"
+            or last.get("action") not in _FINISH_ACTIONS):
+        return None
+    which = last.get("plan_step")
+    if not isinstance(which, int) or isinstance(which, bool):
+        return None
+    skipped = {n for n, _ in _skipped_plan_steps(steps)}
+    if which in skipped or len(skipped) >= MAX_SKIPPED_PLAN_STEPS:
+        return None
+    if _claimed_plan_steps(steps).get(which):
+        return None
+    failures = sum(1 for s in _scripts(steps) if s.get("plan_step") == which
+                   and s.get("status") == "failure"
+                   and s.get("action") in _FINISH_ACTIONS)
+    return which if failures >= FINISH_FAILURES_TO_SKIP else None
+
+
 def _step_to_skip(ctx: PipelineContext, steps: list[dict],
                   window: int) -> int | None:
     """The plan step a stalled build should set aside, or None to stop it.
@@ -6199,6 +6236,11 @@ def run_builder(
         # proved it cannot execute must not buy one more.
         stall = _stall_reason(steps[window:], window_baseline)
         skip = _step_to_skip(ctx, steps, window) if stall else None
+        if skip is None:
+            skip = _finishing_to_skip(steps, window)
+            if skip is not None:
+                stall = (f"a finishing pass the kernel refused "
+                         f"{FINISH_FAILURES_TO_SKIP} times")
         if skip is not None:
             notice = _skip_notice(skip, stall, steps[window:])
             steps.append({"tool": "skip_step", "plan_step": skip,
