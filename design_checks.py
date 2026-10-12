@@ -9809,6 +9809,13 @@ def render(findings: list[Finding], clean_note: str,
 _SELF_CLEARED = re.compile(
     r"\b(?:is|are|was)\s+not\s+(?:a\s+)?(?:failure|violated|defect)\b|"
     r"\bnot a failure\b|\bD\d\b[^.]*\bis satisfied\b", re.I)
+#: An objection that reads surface detail, or its absence, off the OUTLINE.
+_OUTLINE_CITED = re.compile(r"\boutline\b|silhouette", re.I)
+_OUTLINE_MISREAD = re.compile(
+    r"black rectangle|solid black|no openings?|openings?|\bports?\b|\bholes?\b|"
+    r"fillets?|sharp|\bedges?\b|surface detail|could not be read|"
+    r"(?:outline|silhouette)(?: view)? (?:is |was )?(?:missing|absent)|"
+    r"absence of (?:a |the )?(?:visible )?silhouette", re.I)
 #: An objection that the base and the lid are apart.
 _LID_APART = re.compile(r"\bjoint|disjoint|separate bod|not attached|"
                         r"disconnected|fall(?:s)? apart", re.I)
@@ -9825,6 +9832,9 @@ def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]
     inspections, 16 of 245 objections called a box's base and lid disjoint.
 
       * an objection that says, in its own words, there is no failure;
+      * an objection reading surface detail — an opening, a hole, an edge
+        break — or "a black rectangle" off the OUTLINE cell, which by its
+        definition carries none (5 of 245; pi4c's rebuild began with one);
       * "the base and lid are apart" on a plan whose `[enclosure]` builds
         them as two parts on purpose, unless the plan also has a `[hinge]`
         (then a missing hinge is a real claim) or the objection names one.
@@ -9838,6 +9848,11 @@ def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]
         text = str(issue)
         if _SELF_CLEARED.search(text):
             out.append((text, "it says itself that nothing fails"))
+        elif _OUTLINE_CITED.search(text) and _OUTLINE_MISREAD.search(text):
+            out.append((text, "the OUTLINE is a silhouette and carries no "
+                              "surface detail: openings, holes and edge breaks "
+                              "never show in it, and a box's is a filled "
+                              "rectangle"))
         elif (boxed and not hinged and re.search(r"\blid\b", text, re.I)
               and _LID_APART.search(text) and not re.search(r"hinge", text, re.I)):
             out.append((text, "[enclosure] builds the base and the lid as two "

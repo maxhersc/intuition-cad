@@ -5456,6 +5456,17 @@ check("an objection that says itself nothing fails is answered by itself",
       len(design_checks.refuted_issues(
           ["D6: base_span is 101 mm, so D6 (wrong stance) is not violated"],
           {"steps": []})) == 1)
+for _o in ("D2: The OUTLINE shows a solid black rectangle with no openings, but "
+           "every port must be reachable",
+           "D1: Edges appear sharp in the OUTLINE view, indicating missing fillets",
+           "D1: The OUTLINE view is missing — a solid black rectangle indicates the "
+           "silhouette could not be read"):
+    check(f"an OUTLINE misread is answered by what the outline is: {_o[:40]!r}",
+          len(design_checks.refuted_issues([_o], {"steps": []})) == 1)
+check("  ...but a PROFILE objection read off the outline stands",
+      design_checks.refuted_issues(
+          ["D2: the OUTLINE shows the widest point at the top, not the belly the "
+           "plan committed to"], {"steps": []}) == [])
 check("  ...while a real objection on the same plan stands",
       design_checks.refuted_issues(
           ["D2: the USB-C opening is 3 mm short of the plug"], _ENC) == [])
@@ -6062,4 +6073,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1036))
+raise SystemExit(report(min_checks=1040))
