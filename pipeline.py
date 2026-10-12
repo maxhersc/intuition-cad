@@ -4267,6 +4267,16 @@ def _infer_plan_step(ctx: PipelineContext, action_id: str, args: dict,
     return None
 
 
+def _box_body(name: str, state: dict | None) -> str:
+    """*name*, or the one body in *state* whose name contains it."""
+    names = [str(b.get("name")) for b in ((state or {}).get("bodies") or [])
+             if isinstance(b, dict) and b.get("name")]
+    if name in names:
+        return name
+    hits = [n for n in names if name.lower() in n.lower()]
+    return hits[0] if len(hits) == 1 else name
+
+
 def _claimed_plan_steps(steps: list[dict]) -> dict[int, bool]:
     """Which numbered plan steps the builder says it has worked on, and how.
 
@@ -6224,6 +6234,11 @@ def run_builder(
                        if isinstance(item, dict) and item.get("action")]
     harness_after = (ctx.plan or {}).get("harness_after_step")
 
+    # THE BOX'S BODIES ARE WHAT THE BUILDER NAMED THEM. The layout targets the
+    # names the [enclosure] step gives; a Pi 4 builder read "-> base body
+    # 'BaseBody'" in that step's prose and built 'BaseBody' and 'LidBody', and
+    # all 16 laid-out steps failed on 'Base' (20261012_120658). The one body
+    # whose name holds the layout's is the one meant.
     def _run_harness_actions() -> None:
         nonlocal harness_pending
         claimed = _claimed_plan_steps(steps)
@@ -6235,6 +6250,8 @@ def run_builder(
             if claimed.get(item.get("plan_step")):
                 continue
             action_id, args = str(item["action"]), dict(item.get("args") or {})
+            if args.get("body_name"):
+                args["body_name"] = _box_body(str(args["body_name"]), ctx.state)
             thought = (f"the harness builds plan step {item.get('plan_step')}, "
                        f"laid out from the board's drawing")
             script = _render_action(action_id, args, thought)

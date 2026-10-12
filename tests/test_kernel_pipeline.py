@@ -477,6 +477,24 @@ _probe = KERNEL.request("execute_script", script=(
 check("  ...and the case holds the board on posts, every port open, the header clear",
       "LAID True True True True" in (_probe.get("stdout") or ""),
       _probe.get("stdout") or _probe.get("error"))
+# 20261012_120658: the builder named the box's bodies from the step's prose,
+# 'BaseBody' and 'LidBody', and all 16 laid-out steps failed on 'Base'.
+_pi2, _ = plan_repair.repair({
+    "design_intent": {"archetype": "A Raspberry Pi 5 case",
+                      "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
+                                   "access": "+Z", "article_mm": [85, 56, 1.6]}},
+    "parameters": [],
+    "steps": ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
+              "height_mm=22, wall=2, lid=2, closure screws."]})
+_out2, _ = drive("geometryAgent", "body", _pi2, [
+    {"tool": "run_action", "action": "enclosure", "plan_step": 1,
+     "args": {"length_mm": _dims["length"], "width_mm": _dims["width"],
+              "height_mm": _dims["height"], "closure": "screws",
+              "base_body": "BaseBody", "lid_body": "LidBody"}},
+    {"tool": "done", "summary": "the box is built"}])
+check("  ...onto the box's own bodies when the builder named them otherwise",
+      _out2.scripts_run == 16 and _out2.failures == 0 and _out2.ended == "done",
+      (_out2.scripts_run, _out2.failures, _out2.ended))
 
 KERNEL.stop()
-raise SystemExit(report(min_checks=52))
+raise SystemExit(report(min_checks=53))
