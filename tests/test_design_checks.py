@@ -4875,6 +4875,23 @@ try:
           _ctxr.requirements.get("article"))
 finally:
     _plr.get_agent_decision = _saved_decide
+section("a position named by a negative parameter is read")
+# 20261011_214700 centred its box on the origin and named every position:
+# `standoff1_x = -37.5`, `usb_a_y = -12`. `_parameters` keeps only positive
+# numbers (it is read as sizes), so each of those names resolved to nothing.
+_neg = {"parameters": [{"name": "a_y", "value_mm": -12},
+                       {"name": "b_y", "value_mm": -3},
+                       {"name": "w", "value_mm": 12}],
+        "steps": [
+            "1. [face_pocket] Cut slot: width w, height 4, through on the -X face, "
+            "centre at (-44.5, a_y, 5).",
+            "2. [face_pocket] Cut slot: width w, height 4, through on the -X face, "
+            "centre at (-44.5, b_y, 5)."]}
+check("openings centred by negative parameters are compared",
+      len(design_checks._overlapping_opening_findings(_neg)) == 1)
+check("  ...and sizes still read only what is positive",
+      dict(design_checks._parameters(_neg)) == {"w": 12.0}
+      and design_checks._plan_params(_neg) == {"a_y": -12.0, "b_y": -3.0, "w": 12.0})
 
 
 section("a case for a board holds the board")
@@ -4976,4 +4993,15 @@ check("check_plan carries it",
               _on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)))
 
 
-raise SystemExit(report(min_checks=933))
+# 20261011_214700 named three of its four posts by negative parameters, and
+# the check saw one post — too few to judge, so a 75 x 46 pattern passed.
+_negposts = _on([("p1x", "p1y"), ("p2x", "p1y"), ("p1x", "p2y"), ("p2x", "p2y")])
+_negposts["parameters"] = [{"name": "p1x", "value_mm": -37.5},
+                           {"name": "p2x", "value_mm": 37.5},
+                           {"name": "p1y", "value_mm": -23},
+                           {"name": "p2y", "value_mm": 23}]
+check("posts placed by negative parameters are all read, and judged",
+      len(_bh(_negposts, None, _PI)) == 1, _bh(_negposts, None, _PI))
+
+
+raise SystemExit(report(min_checks=936))
