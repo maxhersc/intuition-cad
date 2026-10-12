@@ -62,6 +62,7 @@ what it was load-bearing for.
 - A lid nobody asked for, dropped from the spec — 2026-10-12
 - The spec's pockets: a floor, the article proud, and the article recorded — 2026-10-12
 - A holder of articles is not a vessel — 2026-10-12
+- The article recorded from verified research when the spec will not — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3224,4 +3225,30 @@ No check in `design_checks` used the word, so only the prose changes.
 `test_knowledge_consistency` reads the row by its new name and checks the
 holder line is present. Among holder briefs in the logs, this is the only gate
 or inspector objection that applied a vessel band to a holder of articles.
+
+## The article recorded from verified research when the spec will not — 2026-10-12
+
+20261012_105938 asked for "a desk holder for 5 USB flash drives standing
+upright in a row". The spec listed five pockets and no `article`. The finding
+from #286 sent it back, and it answered again without one. That is what
+`widen_frame`'s history says a single bounce does. Research had verified the
+sizes that matter, as upper bounds: at most 3 in long, at most 1 in wide,
+under 0.5 in thick.
+
+`article_from_research` runs in `stage_requirements` before `sink_less`, so a
+recorded article can be used straight away. It applies only to a spec that
+`needs_article` (a holder brief, a pocket, no article). It maps VERIFIED facts
+onto sizes by field name: diameter; thickness or depth; width; length or
+height. Each size is the largest the facts give, using a range's upper end
+and preferring a "maximum" over a typical figure, because a pocket has to
+take any real one. It records the article only when the facts give three
+sizes, or a diameter and a length. It never guesses, and never uses a fact
+that was not verified. The count comes from the user's own words, as a digit
+or a number word.
+
+On the two live cases, it gives USB 76.2 x 25.4 x 12.7 mm (count 5) and AA
+14.5 x 14.5 x 50.5 mm (count 6), the latter over the typical 14.2 mm.
+`test_design_checks` covers both, plus four silences (a missing size,
+unverified facts, an existing article, a non-holder) and the real stage. With
+the stage call removed, the stage check fails.
 

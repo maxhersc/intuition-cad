@@ -2801,8 +2801,7 @@ def spec_findings(requirements: dict | None,
             f"it. Size the {frame.group(1)} to span every tip circle with a "
             f"margin; the gears' face width is their THICKNESS, not the "
             f"{frame.group(1)}'s width.", blocking=True))
-    if (_HOLDER_BRIEF.search(brief or "") and _spec_cavities(spec)
-            and not isinstance(spec.get("article"), dict)):
+    if needs_article(spec, brief):
         findings.append(Finding(
             "D9",
             "the brief asks for a part that holds something and the spec "
@@ -6169,6 +6168,77 @@ def _holds_upright(f: dict, art: list[float]) -> bool:
                                _number(f.get("width_mm"))) if v)
     return (len(sides) == 2 and sides[0] >= short[0] - 0.01
             and sides[1] >= short[1] - 0.01 and sides[1] < max(art))
+
+
+def needs_article(requirements: dict | None, brief: str | None) -> bool:
+    """A holder's spec that lists a pocket and records nothing it holds."""
+    spec = requirements or {}
+    return bool(_HOLDER_BRIEF.search(brief or "") and _spec_cavities(spec)
+                and not isinstance(spec.get("article"), dict))
+
+
+#: Which of an article's sizes a researched field names.
+_FACT_ROLE = (("dia", re.compile(r"diam|\bdia\b|\bø", re.I)),
+              ("thick", re.compile(r"thick|depth|deep", re.I)),
+              ("width", re.compile(r"width|wide|breadth", re.I)),
+              ("length", re.compile(r"length|long|height|tall", re.I)))
+_FACT_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:–|—|-|to)\s*(\d+(?:\.\d+)?)")
+_COUNT_WORD = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+               "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12}
+
+
+def article_from_research(requirements: dict | None, facts, subject: str,
+                          brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec with the article it holds recorded from VERIFIED research.
+
+    20261012_105938 (five USB drives) wrote a spec with five pockets and no
+    `article`; sent back once for it by `spec_findings`, it answered again
+    without one, as `widen_frame` records a single bounce doing before. The
+    research it was given had verified the sizes (at most 3 in long, 1 in
+    wide, under 0.5 in thick), so the harness records them. Each size is the
+    largest the facts give — a range's upper end, a "maximum" — because a
+    pocket has to take any real one. Only when the facts give all three
+    sizes, or a diameter and a length; never a guess.
+    """
+    spec = requirements or {}
+    if not needs_article(spec, brief) or not subject:
+        return None
+    best: dict[str, float] = {}
+    for fact in facts or []:
+        if str(getattr(fact, "status", "VERIFIED")) != "VERIFIED":
+            continue                   # a recalled number is not a size
+        mm = _number(getattr(fact, "value_mm", None))
+        if mm is None or mm <= 0:
+            continue
+        value = str(getattr(fact, "value", ""))
+        hit = _FACT_RANGE.search(value)
+        if hit and mm > 0:
+            lo, hi = sorted((float(hit.group(1)), float(hit.group(2))))
+            if lo > 0 and abs(mm - lo) / lo < 0.02:
+                mm *= hi / lo                  # the same unit, its upper end
+        field = str(getattr(fact, "field", ""))
+        role = next((r for r, pat in _FACT_ROLE if pat.search(field)), None)
+        if role is not None:
+            best[role] = max(best.get(role, 0.0), round(mm, 1))
+    if "dia" in best and "length" in best:
+        size = [best["dia"], best["dia"], best["length"]]
+    elif all(k in best for k in ("length", "width", "thick")):
+        size = sorted([best["length"], best["width"], best["thick"]],
+                      reverse=True)
+    else:
+        return None
+    article = {"what": subject, "size_mm": size, "source": "research"}
+    count = re.search(r"\b(\d+|" + "|".join(_COUNT_WORD) + r")\b",
+                      (brief or "").split("own words:")[-1], re.I)
+    if count:
+        word = count.group(1).lower()
+        article["count"] = int(word) if word.isdigit() else _COUNT_WORD[word]
+    fixed = dict(spec, article=article)
+    note = (f"the article recorded by the harness from verified research: "
+            f"{subject}, {' x '.join(f'{v:g}' for v in size)} mm — the "
+            f"largest each size comes in, so every pocket takes any real one")
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
 
 
 def sink_less(requirements: dict | None,
