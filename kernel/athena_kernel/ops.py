@@ -759,6 +759,12 @@ def combine(target_body, tool_body, operation, result_name=None):
             "itself is what a build does when it mistakes a completed join "
             "for a loose body")
     target, tool = model.find_body(target_body), model.find_body(tool_body)
+    went = _WENT_WITH.get((model.doc().Name, tool_body))
+    if tool is None and target is not None and went is not None:
+        print(f"{tool_body!r} is a copy of the pattern of {went!r}, and was "
+              f"already {operation}{'ed' if operation != 'cut' else ''} with it — nothing "
+              f"left to do; this step is done.")
+        return
     if target is None or tool is None:
         raise KernelError(
             f"combine needs two EXISTING bodies; the design holds "
@@ -773,6 +779,14 @@ def combine(target_body, tool_body, operation, result_name=None):
             f"into the frame (spur_gear axle_into). To fix something that "
             f"turns WITH the gear, join that INTO the gear instead")
     a, b = model.shape_of(target), model.shape_of(tool)
+    # A PATTERNED TOOL TAKES ITS PATTERN WITH IT. 20261012's AA-cell holder
+    # patterned one hole tool 3 x 2, cut the original from the block, and
+    # deleted the five copies as leftovers: one hole of six, every step a
+    # success. A tool is patterned to be used everywhere it was copied to.
+    copies = [n for n in _PATTERN_COPIES.get((model.doc().Name, tool_body), [])
+              if n != target_body and model.find_body(n) is not None]
+    for name in copies:
+        b = b.fuse(model.shape_of(model.find_body(name)))
     before = a.Volume
     bodies_before = len(model.bodies())
     if operation == "join":
@@ -810,9 +824,14 @@ def combine(target_body, tool_body, operation, result_name=None):
                 f"want, build them as two bodies")
     model.set_shape(target, result)
     model.remove_body(tool)
+    for name in copies:
+        model.remove_body(model.find_body(name))
+        _WENT_WITH[(model.doc().Name, name)] = tool_body
     bodies_after = len(model.bodies())
     print(f"{operation} done: bodies {bodies_before} -> {bodies_after}; "
-          f"{target_body!r} volume {before:.1f} -> {result.Volume:.1f} mm3")
+          f"{target_body!r} volume {before:.1f} -> {result.Volume:.1f} mm3"
+          + (f"; the {len(copies)} copies of the pattern of {tool_body!r} "
+             f"({', '.join(copies)}) went with it" if copies else ""))
     kinds = {"join": "JoinFeature", "cut": "CutFeature",
              "intersect": "IntersectFeature"}
     model.log(kinds[operation], base="Combine", body=target_body,
@@ -1879,11 +1898,18 @@ def groove(body_name, center_z_mm, width_mm, depth_mm, operation="cut",
 
 # ── patterns ────────────────────────────────────────────────────────────────
 
+#: (document, original) -> the names of the copies a pattern made of it.
+_PATTERN_COPIES: dict = {}
+#: (document, copy) -> the original it went with into a combine.
+_WENT_WITH: dict = {}
+
+
 def _copies(body_name, shapes):
     """Add each shape as a new body named after the original."""
     names = [f"{body_name}_{n}" for n in range(2, len(shapes) + 2)]
     for name, shape in zip(names, shapes):      # a taken name is refused here
         model.add_body(name, shape)
+    _PATTERN_COPIES[(model.doc().Name, body_name)] = list(names)
     return names
 
 

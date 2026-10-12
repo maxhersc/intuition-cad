@@ -2302,9 +2302,51 @@ if _os_seam is None:
 else:
     os.environ["AI_CAD_BACKEND"] = _os_seam
 
+section("a patterned tool takes its pattern with it")
+# 20261012's AA-cell holder patterned one hole tool 3 x 2, cut the ORIGINAL
+# from the block, then deleted the five copies as leftovers: one hole of six,
+# and every step reported success.
+_os_pat = os.environ.get("AI_CAD_BACKEND")
+os.environ["AI_CAD_BACKEND"] = "kernel"
+
+
+def _holes_block():
+    fresh()
+    ok(fusion_actions.render(fusion_actions.get("extrude_rectangle"), {
+        "body_name": "Block", "length_mm": 60, "width_mm": 40, "height_mm": 20}))
+    ok(fusion_actions.render(fusion_actions.get("extrude_rectangle"), {
+        "body_name": "Tool", "length_mm": 6, "width_mm": 6, "height_mm": 30,
+        "center_x_mm": -16, "center_y_mm": -8, "base_z_mm": -5}))
+    ok(fusion_actions.render(fusion_actions.get("pattern_rectangular"), {
+        "body_name": "Tool", "count_x": 3, "spacing_x_mm": 16, "count_y": 2,
+        "spacing_y_mm": 16}))
+
+
+_holes_block()
+_cut = ok(fusion_actions.render(fusion_actions.get("combine"), {
+    "target_body": "Block", "tool_body": "Tool", "operation": "cut"}))
+_st = _cut["state"]
+check("cutting with a patterned tool cuts every copy of it",
+      body(_st, "Block")["through_holes"] == 6 and names(_st) == ["Block"]
+      and "went with it" in (_cut.get("stdout") or ""),
+      (body(_st, "Block")["through_holes"], names(_st)))
+_holes_block()
+ok(fusion_actions.render(fusion_actions.get("combine"), {
+    "target_body": "Block", "tool_body": "Tool", "operation": "cut"}))
+_again = run(fusion_actions.render(fusion_actions.get("combine"), {
+    "target_body": "Block", "tool_body": "Tool_2", "operation": "cut"}))
+check("  ...and a builder that then cuts each copy itself is told it is done",
+      _again["status"] == "success" and "already" in (_again.get("stdout") or "")
+      and body(_again["state"], "Block")["through_holes"] == 6,
+      (_again["status"], (_again.get("stdout") or _again.get("error") or "")[-160:]))
+if _os_pat is None:
+    os.environ.pop("AI_CAD_BACKEND")
+else:
+    os.environ["AI_CAD_BACKEND"] = _os_pat
+
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=351))
+raise SystemExit(report(min_checks=353))

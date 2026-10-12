@@ -5224,3 +5224,19 @@ refusal with its reason. That is not monotone, since the base takes R2 on its
 top loop but not R1, so no blanket clamp is honest. `test_kernel` covers the
 already-round base and lid, and a sharp box still being filleted; with the
 filter removed, two of those checks fail.
+
+## A patterned tool takes its pattern with it — 2026-10-12
+
+A live AA-cell holder (six cells, two rows of three) planned one hole-tool
+cylinder, `[pattern_rectangular]` 3 x 2, then `[combine]` cut. The builder cut
+the ORIGINAL tool from the block, then deleted the five copies the pattern had
+made as leftovers. The part came out with one hole of six, and every step
+reported success. The inspector caught it ("a single hole … not six"), and the
+rebuild then stalled on naming. A tool is patterned to be used everywhere it
+was copied to, so the kernel's `combine` now fuses into the tool any of its
+pattern's copies that still exist (`_PATTERN_COPIES`, recorded by `_copies`)
+and removes them with it, saying so. A builder that goes on to combine a
+copy itself is told that copy went with its original and the step is done,
+rather than being refused for a missing body. `test_kernel` cuts a 3 x 2
+pattern of a tool with the original: six through holes. Without the change,
+one.
