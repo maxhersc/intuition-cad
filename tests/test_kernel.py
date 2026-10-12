@@ -2297,6 +2297,27 @@ _sharp = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
 check("a box with SHARP corners is still filleted, not skipped",
       _sharp["status"] == "success" and "filleted 4 edges" in (_sharp.get("stdout") or ""),
       (_sharp.get("stdout") or _sharp.get("error") or "")[-200:])
+# The 14 that still fail are geometry: 2 mm on a 1.8 mm lid, or 1 mm on both
+# faces of a 1.8 mm wall. The refusal said only "use a smaller radius", so a
+# builder guessed, failed again and the step was set aside with every edge
+# sharp. The kernel now finds the largest that takes, and says it.
+fresh()
+ok(fusion_actions.render(fusion_actions.get("enclosure"), {
+    "length_mm": 101, "width_mm": 69, "height_mm": 26, "closure": "screws",
+    "wall_mm": 1.8, "lid_mm": 1.8}))
+_big = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
+                                 dict(body_name="Lid", radius_mm=2, where="top")))
+_fits = re.search(r"([\d.]+) mm DOES take", _big.get("error") or "")
+check("a fillet too big for a thin lid names the radius that does fit",
+      _big["status"] != "success" and _fits is not None
+      and float(_fits.group(1)) < 1.8,
+      (_big["status"], (_big.get("error") or "")[-240:]))
+_retry = run(fusion_actions.render(fusion_actions.get("fillet_edges"), dict(
+    body_name="Lid", radius_mm=float(_fits.group(1)) if _fits else 2,
+    where="top")))
+check("  ...and resending it at that radius succeeds",
+      _retry["status"] == "success",
+      (_retry.get("stdout") or _retry.get("error") or "")[-200:])
 if _os_seam is None:
     os.environ.pop("AI_CAD_BACKEND")
 else:
@@ -2392,4 +2413,4 @@ for took, script in SLOW:
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=358))
+raise SystemExit(report(min_checks=360))

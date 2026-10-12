@@ -356,6 +356,32 @@ def _break(shape, kind, size, picked):
     return out
 
 
+#: Fractions of a refused size tried, largest first, to name one that takes.
+_SMALLER = (0.8, 0.6, 0.45, 0.3, 0.15)
+
+
+def _largest_that_takes(shape, kind, size, picked):
+    """The largest smaller size, to 0.1 mm, that breaks every picked edge.
+
+    A refusal that only says "use a smaller radius" leaves the builder to
+    guess: on a 1.8 mm [enclosure] wall it guessed 0.9 after 1.0, failed
+    again, and the step was set aside with every edge sharp. The size that
+    fits is a fact the kernel can find in a few tries, so it says it.
+    """
+    tried = []
+    for f in _SMALLER:
+        cand = round(math.floor(size * f * 10.0) / 10.0, 1)
+        if cand < 0.1 or cand >= size or cand in tried:
+            continue
+        tried.append(cand)
+        try:
+            _break(shape, kind, cand, picked)
+        except Exception:
+            continue
+        return cand, tried
+    return None, tried
+
+
 def _corners_first(record, kind, size, where):
     """The body with THIS pass made first and its earlier passes after it.
 
@@ -506,14 +532,24 @@ def _finish(body_name, size, where, kind):
                          f"loop) because the body has changed since. Leave "
                          f"these corners sharp, or rebuild the body and "
                          f"break its vertical corners before anything else.")
+            fits = ""
+            if not order:
+                best, tried = _largest_that_takes(shape, kind, float(size), picked)
+                fits = (f" {best} mm DOES take all {len(picked)} of them: "
+                        f"resend this step with {label} {best}."
+                        if best is not None else
+                        f" Nor does any smaller {label} tried "
+                        f"({', '.join(f'{t} mm' for t in tried)}): narrow "
+                        f"`where`, or leave these edges sharp.")
             raise KernelError(
                 f"the kernel could not {word} {len(picked)} edges of "
                 f"{body_name!r} at {size} mm ({desc}): {str(exc)[:100]}.{order} "
                 f"Otherwise the {label} is too large for a face beside one of "
                 f"those edges — on a thin wall the two sides meet when it "
-                f"reaches half the wall. Use a smaller {label}, or narrow "
-                f"`where` (outer_vertical and bottom are the safest on a "
-                f"shelled body). Resending this cannot succeed") from None
+                f"reaches half the wall.{fits} Otherwise use a smaller "
+                f"{label}, or narrow `where` (outer_vertical and bottom are "
+                f"the safest on a shelled body). Resending it at {size} mm "
+                f"cannot succeed") from None
     ext_after = _exts(result)
     for axis, b, a in zip("xyz", ext_before, ext_after):
         if a > b + 0.01:

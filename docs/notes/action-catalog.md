@@ -5225,6 +5225,21 @@ top loop but not R1, so no blanket clamp is honest. `test_kernel` covers the
 already-round base and lid, and a sharp box still being filleted; with the
 filter removed, two of those checks fail.
 
+**A refusal now names the size that fits.** The 14 refusals said "use a
+smaller radius", so the builder guessed, often wrongly, and two refusals in a
+row set the step aside (`_finishing_to_skip`) with every edge left sharp.
+`_largest_that_takes` tries up to five smaller sizes (`_SMALLER`, fractions
+of the refused one, floored to 0.1 mm), largest first, and the error says the
+first one that breaks every picked edge: "0.9 mm DOES take all 12 of them:
+resend this step with radius 0.9". Because fit is not monotone, nothing is
+inferred: each suggestion has actually been built on the same solid before
+it is named. Across the 12 refusals of the matrix that do not depend on
+order, all 12 name a size, and each named size succeeds when resent on a
+freshly built enclosure, at under a second per search. The order
+refusal (vertical corners after a loop) is left as it was, because there a
+smaller size is not the fix. `test_kernel` refuses R2 on a 1.8 mm lid's top
+and resends the named size. Both checks fail without the search.
+
 ## A patterned tool takes its pattern with it — 2026-10-12
 
 A live AA-cell holder (six cells, two rows of three) planned one hole-tool
