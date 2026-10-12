@@ -699,6 +699,45 @@ check("  ...and the corrected plan is what the builder gets",
       ctx.plan["design_intent"]["function"]["closed_by"].get("-Y") is not None
       and not ctx.design_notes)
 
-raise SystemExit(report(min_checks=60))
+# ═══════════════════════════════════════════════════════════════════════════
+section("a box with a lid holds ALL of its article, lying flat")
+# 20261011_214700: a Pi 5 case (85 x 56 x 17.6) with a 6.6 mm cavity was told
+# "A workable cavity: 18 x 56.4 mm across ... 34 mm deep — the article's
+# longest side stood along the opening ... 40% of its length inside": the
+# holder's answer, standing the board on its edge in a box with a lid.
+import design_checks as _dc  # noqa: E402
+_PI_FN = {"holds": "Raspberry Pi 5 board", "mode": "encloses", "access": "+Z",
+          "article_mm": [85, 56, 17.6]}
+_BOX = {"steps": ["1. [enclosure] length 95, width 66, height 30, wall 2, "
+                  "closure screws."]}
+def _mine(found):
+    """The findings about the fit itself, not the cavity's bookkeeping."""
+    return [f for f in found if "workable cavity" in f.text.lower()
+            or "under the lid" in f.text or "cannot go into" in f.text]
+
+
+_shallow = _dc._article_fit_findings({**_PI_FN, "cavity_mm": [85.4, 56.4, 6.6]},
+                                     {}, _BOX, "Raspberry Pi 5 board", "+Z", False)
+check("an enclosed article standing out of a lidded box is blocked",
+      any(f.blocking and "does not fit under the lid" in f.text
+          and "18 mm deep along Z" in f.text for f in _mine(_shallow)),
+      [f.text[:120] for f in _shallow])
+check("  ...and the hint lays it flat, all of it inside",
+      any("85.4 x 56.4 mm across" in f.text and "at least 18 mm deep" in f.text
+          for f in _shallow), [f.text for f in _shallow])
+_tight = _mine(_dc._article_fit_findings({**_PI_FN, "cavity_mm": [85, 56, 30]},
+                                         {}, _BOX, "Raspberry Pi 5 board", "+Z", False))
+check("  ...and a board that only goes in on its end is blocked, told to lie flat",
+      any(f.blocking and "lying flat" in f.text and "40%" not in f.text
+          for f in _tight), [f.text for f in _tight])
+check("a lidded box deep enough for all of it is silent",
+      _mine(_dc._article_fit_findings({**_PI_FN, "cavity_mm": [85.4, 56.4, 18]}, {},
+                                      _BOX, "Raspberry Pi 5 board", "+Z", False)) == [])
+check("a holder with no lid still takes a share, and is told the holder's way",
+      not any(f.blocking for f in _mine(_dc._article_fit_findings(
+          {**_PI_FN, "cavity_mm": [85.4, 56.4, 8]}, {}, {"steps": []},
+          "Raspberry Pi 5 board", "+Z", False)))
+      and "40% of its length" in _dc.cavity_hint([85, 56, 17.6], "+Z"))
+
 
 raise SystemExit(report(min_checks=76))

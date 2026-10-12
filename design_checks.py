@@ -1093,7 +1093,7 @@ ARTICLE_SLIP_CLEARANCE_MM = 0.4
 ARTICLE_WORKING_INSERTION = 0.4
 
 
-def cavity_hint(article: list[float], access: str) -> str:
+def cavity_hint(article: list[float], access: str, lidded: bool = False) -> str:
     """Numbers that WOULD fit, for a finding to hand back instead of a refusal.
 
     A finding that only says "this does not fit" sends the planner away to
@@ -1105,6 +1105,18 @@ def cavity_hint(article: list[float], access: str) -> str:
     Pure arithmetic over the declared article, and not about any one object.
     """
     a = sorted(article)
+    if lidded:
+        # A case, not a holder: the WHOLE article goes in, lying flat under
+        # the lid. 20261011_214700 was told to stand a Pi 5 on its edge with
+        # 40% of it inside — the holder's answer — for a box with a lid.
+        big, mid, small = (v + ARTICLE_SLIP_CLEARANCE_MM for v in reversed(a))
+        return (f"A workable cavity for an article this box closes a lid over: "
+                f"{big:g} x {mid:g} mm across (either way round, in the two "
+                f"axes other than {access[1]}) and at least {small:g} mm deep "
+                f"along {access[1]} — the whole article inside, lying flat, a "
+                f"slip fit ({ARTICLE_SLIP_CLEARANCE_MM:g} mm in total) round "
+                f"every side. Whatever it stands on (posts, a ledge) adds to "
+                f"the depth; add a wall round that for the envelope.")
     cross = (a[0] + ARTICLE_SLIP_CLEARANCE_MM, a[1] + ARTICLE_SLIP_CLEARANCE_MM)
     depth = math.ceil(ARTICLE_WORKING_INSERTION * a[2] * 2) / 2
     return (f"A workable cavity: {cross[0]:g} x {cross[1]:g} mm across (either "
@@ -1226,6 +1238,12 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
     if article is None or through:      # unsized, or runs THROUGH the part
         return []
     mm = lambda v: " x ".join(f"{d:g}" for d in v)         # noqa: E731
+    # A box with a lid over the article — `[enclosure]` — holds ALL of it.
+    # "encloses" alone does not say so: a pen cup and a key-tag holder
+    # enclose too, and hold a share.
+    raw_steps = plan.get("steps") if isinstance(plan, dict) else None
+    lidded = any("[enclosure]" in str(st) for st in raw_steps or [])
+    hint = cavity_hint(article, access, lidded)
     raw_cavity = fn.get("cavity_mm")
     cavity = _three_dims(raw_cavity)
     if cavity is None:
@@ -1235,7 +1253,7 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
             f"and gives no readable `cavity_mm`. State the space it sits in as "
             f"three sizes in the PART's own axes, X x Y x Z in mm (got "
             f"{raw_cavity!r}), so the fit can be checked: the article's size "
-            f"is what the part is sized from. {cavity_hint(article, access)}",
+            f"is what the part is sized from. {hint}",
             blocking=True)]
 
     findings: list[Finding] = []
@@ -1251,14 +1269,28 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
     # holds it, so it is only considered when no orientation does.
     holding = [i for i in range(3)
                if depth >= ARTICLE_MIN_INSERTION * article[i]] or [0, 1, 2]
-    best = None                                   # (slack, i)
+    best = None                                   # (rank, slack, i)
     for i in holding:
         rest = sorted(a for j, a in enumerate(article) if j != i)
         if all(c >= a + ARTICLE_MIN_CLEARANCE_MM for c, a in zip(cross, rest)):
             slack = sum(c - a for c, a in zip(cross, rest))
-            if best is None or slack < best[0]:
-                best = (slack, i)
-    if best is None:
+            # Under a lid, a way round that leaves it all inside comes first.
+            rank = 0 if not lidded or depth >= article[i] else 1
+            if best is None or (rank, slack) < best[:2]:
+                best = (rank, slack, i)
+    if lidded and (best is None or best[0] == 1):
+        # Under a lid ALL of it has to go in, and no way round does.
+        small, mid, big = sorted(article)
+        findings.append(Finding(
+            "D3",
+            f"The {holds} ({mm(article)} mm) does not fit under the lid any "
+            f"way round: the cavity is {cross[0]:g} x {cross[1]:g} mm across "
+            f"and {depth:g} mm deep along {access[1]}. Lying flat it needs at "
+            f"least {big + ARTICLE_MIN_CLEARANCE_MM:g} x "
+            f"{mid + ARTICLE_MIN_CLEARANCE_MM:g} mm across and {small:g} mm "
+            f"deep, and the lid cannot close over less. {hint}",
+            blocking=True))
+    elif best is None:
         # The smallest cross-section among the orientations that HOLD it —
         # which, for a card in a shallow pocket, is the card lying flat.
         narrowest = min((sorted(a for j, a in enumerate(article) if j != i)
@@ -1274,10 +1306,10 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
             f"{narrowest[1] + ARTICLE_MIN_CLEARANCE_MM:g} mm with the "
             f"{ARTICLE_MIN_CLEARANCE_MM:g} mm total a press fit takes. Make "
             f"the cavity larger than the article it holds, or declare the "
-            f"article's real size. {cavity_hint(article, access)}",
+            f"article's real size. {hint}",
             blocking=True))
     else:
-        _, i = best
+        _, _, i = best
         rest = sorted(a for j, a in enumerate(article) if j != i)
         loose = [(c, a) for c, a in zip(cross, rest)
                  if c - a > ARTICLE_LOOSE_MM and c - a > 0.25 * a]
@@ -1290,17 +1322,17 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
                 f"enough to rattle and to let it tip out: size the cavity to "
                 f"the article plus the clearance a slip fit takes, or name a "
                 f"retainer that takes up the slack. "
-                f"{cavity_hint(article, access)}", blocking=False))
+                f"{hint}", blocking=False))
         length = article[i]
         findings += _release_findings(fn, plan, holds, access, article[i], depth)
-        if depth < ARTICLE_MIN_INSERTION * length:
+        if not lidded and depth < ARTICLE_MIN_INSERTION * length:
             findings.append(Finding(
                 "D3",
                 f"Only {depth:g} mm of the {length:g} mm {holds} goes into the "
                 f"cavity (under {ARTICLE_MIN_INSERTION:.0%} of its length): it "
                 f"is balanced in the mouth rather than held. Deepen the "
                 f"cavity, or say how else it is kept. "
-                f"{cavity_hint(article, access)}", blocking=False))
+                f"{hint}", blocking=False))
 
     # The cavity has to fit INSIDE the part, with a wall round it.
     env = intent.get("envelope_mm")
