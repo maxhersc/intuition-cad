@@ -1219,6 +1219,22 @@ def _release_findings(fn: dict, plan: dict, holds: str, access: str,
              f"{max(sizes):g} mm, short of the {reach:g} mm below the mouth "
              f"a fingertip needs to get under the article's top"
              if sizes else "no step builds a way for a finger to reach it")
+    notch = (f"cut a finger notch through the wall at the mouth, at least "
+             f"{RELEASE_NOTCH_WIDTH_MM:g} mm wide and reaching "
+             f"{RELEASE_NOTCH_DEPTH_MM:g} mm below the top of the article, in "
+             f"its own step ([extrude_rectangle] with operation cut, or a "
+             f"[face_pocket] on the side face).")
+    if shallower <= 0:
+        # A 2.1 mm SD card cannot stand 6 mm proud of anything: the shallower
+        # pocket would be -3.9 mm deep, which 20261012's gate told a planner
+        # to build. Only the notch reaches it.
+        return [Finding(
+            "D3",
+            f"The {holds} cannot be taken out again: it is {length:g} mm along "
+            f"{access[1]} in a cavity {depth:g} mm deep, so it {stands}, and "
+            f"{named}. At {length:g} mm it cannot stand "
+            f"{RELEASE_MIN_PROUD_MM:g} mm proud and still be held, so "
+            + notch, blocking=True)]
     return [Finding(
         "D3",
         f"The {holds} cannot be taken out again: it is {length:g} mm along "
