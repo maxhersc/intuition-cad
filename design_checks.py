@@ -6664,7 +6664,7 @@ def _device_fit_findings(plan: dict) -> list[Finding]:
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = dict(_parameters(plan or {}))
+    params = _plan_params(plan or {})
     box_step = next((st for st in steps if "[enclosure]" in st), None)
     if box_step is None:
         return []
