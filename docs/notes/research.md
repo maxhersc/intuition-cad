@@ -13,6 +13,7 @@ Sections in this file:
 - The article is read from the user's own words first
 - A verified range is a tolerance, and a pocket takes its upper end — 2026-10-12
 - A quote across a link on the page is still the page — 2026-10-12
+- A range states its unit once — 2026-10-12
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -673,4 +674,20 @@ fixed here is the one that mattered: a range a pocket is sized from.
 still refuses it with a changed number. On the old code, both verifying
 checks fail. Against the live page, the exact quote from the run now
 verifies.
+
+## A range states its unit once — 2026-10-12
+
+20261012_105938 (five USB drives) quoted "Length: 1.5 to 3 inches" from a page
+that says exactly that, for a length of 38.1 mm. It came back UNSUPPORTED:
+"the quote does not contain 38.1 mm". `_numbers_mm` reads the unit after each
+number, and in a range the unit is written once, after the second. So the 1.5
+was read as 1.5 mm or 15 mm only. The shortest drive is the figure a pocket's
+depth has to let stand proud, and it was the one thrown away.
+
+`_numbers_mm` also reads each range's first number in the unit written after
+its second (`_RANGE_UNIT_RE`). I replayed every logged fact, in both log sets,
+through the old and new `_quote_supports`. Exactly two change, both these USB
+ranges (38.1 mm and 10.16 mm), and both are true. `test_research` verifies the
+quote and still refuses a 45 mm the range does not state. On the old code, the
+first check fails.
 
