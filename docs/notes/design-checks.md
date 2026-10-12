@@ -2111,6 +2111,25 @@ rejection arrives, and neither is about any one object:
 live model: whether a planner that reads the method plans better is a question
 for a run, and the loop trail in `summary.txt` is where it would show.
 
+**A box with a lid holds all of its article, and is told so.** The hint above
+is a holder's answer. 20261011_214700 was a Pi 5 case (85 x 56 x 17.6) with a
+6.6 mm cavity, and the gate told it: "A workable cavity: 18 x 56.4 mm across
+... 34 mm deep — the article's longest side stood along the opening ... 40% of
+its length inside". That stands the board on its edge in a box with a lid. The
+depth rule beside it was the holder's too: 40% inside, advisory.
+
+`mode: encloses` cannot tell the two apart, because a pen cup and a key-tag
+holder enclose too, and hold only a share. A lid can: a plan with an
+`[enclosure]` step closes one over its article. For such a plan:
+
+* the hint lays the article flat, with a slip fit on every side and its full
+  thickness for depth, and says that whatever it stands on adds to that;
+* an orientation that puts all of it inside is preferred;
+* when none does, one BLOCKING finding says so and gives the lying-flat sizes.
+
+Holders are unchanged. Swept over 253 logged plans, the new finding fires on
+one: an 85 x 56 x 2 cavity for an 85 x 56 x 1.6 board, which has no clearance.
+
 
 ## Plans in an order that cannot run are repaired, not reviewed
 
