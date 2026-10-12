@@ -3098,3 +3098,12 @@ and 'Lid', the slots' defaults, and every step that named 'lid_body' or
 stalled. In an `[enclosure]` plan, a quoted slot name in a later step can only
 mean the box's own body. `plan_repair._bodies_named_as_slots` gives the box
 step those names. Swept over 289 logged plans, it fires on 7 across 5 runs.
+
+**The reviewer grows an outer size too small for its cavities; it does not
+ask.** An AA-cell holder's spec gave a 49 x 34 x 52 mm block for six 15 mm
+pockets with 2 mm walls, which the numbers cannot fit. The design reviewer
+paused to ask the user whether to grow the block, thin the walls or move the
+pockets. `MECHANISM_METHODS` line 8 already settles it: the envelope is derived
+from the cavities and the walls. `designReviewAgent` now says so beside its
+pause rule. It rejects with the outer size that keeps every wall, and the user
+is not asked to do sums.
