@@ -121,6 +121,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
                          f"declares parameters and builds nothing, and every "
                          f"other step in the plan is marked")
 
+    note = _lid_is_on_top(fixed)
+    if note:
+        notes.append(note)
     note = _access_not_closed(fixed)
     if note:
         notes.append(note)
@@ -131,6 +134,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     if note:
         notes.append(note)
     note = _corner_over_wall(fixed)
+    if note:
+        notes.append(note)
+    note = _closure_from_screw(fixed)
     if note:
         notes.append(note)
     note = _box_round_device(fixed)
@@ -336,6 +342,31 @@ def _mark_parameters(index: int, steps: list[str]) -> str:
     prefix = _NUMBER_PREFIX.match(line)
     at = prefix.end() if prefix else len(line) - len(line.lstrip())
     return line[:at] + "[user_parameters] " + line[at:]
+
+
+def _lid_is_on_top(plan: dict) -> str:
+    """Point the access of an `[enclosure]` plan at its lid: +Z.
+
+    `[enclosure]` stands the lid on the base's rim, so the article goes in
+    from above. 20261012_0xxx's planner wrote access "-Z (lid removal)" and
+    then listed -Z as closed by the floor: the gate blocked it, as it should,
+    for a direction both open and shut, and a replan was spent on a word.
+    When the access names the lid and points anywhere but up, it is +Z.
+    """
+    if not any(fusion_actions.step_action(st) == "enclosure" for st in plan["steps"]):
+        return ""
+    intent = plan.get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if not isinstance(fn, dict) or not isinstance(fn.get("access"), str):
+        return ""
+    access = fn["access"]
+    if not _LID_WORDS.search(access) or design_checks._directions(access) == {"+Z"}:
+        return ""
+    was = access
+    fn["access"] = re.sub(r"[+-]\s*[XYZ]\b", "+Z", access, count=1, flags=re.I) \
+        if re.search(r"[+-]\s*[XYZ]\b", access, re.I) else f"+Z ({access})"
+    return (f"set design_intent.function.access to {fn['access']!r} (was {was!r}): "
+            f"[enclosure] stands the lid on the rim, so the way in is up")
 
 
 def _access_not_closed(plan: dict) -> str:
@@ -676,6 +707,28 @@ def _box_at_its_corner(plan: dict) -> str:
 
 # ─── Room for the device ─────────────────────────────────────────────────────
 
+def _closure_from_screw(plan: dict) -> str:
+    """Close with screws a box step that names its screw and no closure.
+
+    20261012_0xxx wrote "[enclosure] ... screw=M3 base_body=BaseBody" and no
+    closure: the gate blocked it ("closure unstated, and the user asked for
+    the lid to be screwed down"), when the step itself already said which
+    screw. A screw size means screws.
+    """
+    steps = plan["steps"]
+    box = next((i for i, st in enumerate(steps)
+                if fusion_actions.step_action(st) == "enclosure"), None)
+    if box is None or re.search(r"\bclosure\b", steps[box], re.I):
+        return ""
+    if not re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?M\d", steps[box], re.I):
+        return ""
+    end = steps[box].rstrip()
+    tail = "." if end.endswith(".") else ""
+    steps[box] = (end[:-1] if tail else end) + ", closure=screws" + tail
+    return (f"set closure=screws on step {box + 1}: it names the screw the lid "
+            f"is held by, and states no closure")
+
+
 def _set_box_slot(plan: dict, key: str, value: float) -> str | None:
     """Set the `[enclosure]` step's *key* (length, width, height) to *value*.
 
@@ -891,7 +944,12 @@ def _board_case_layout(plan: dict) -> str:
     sl = box["slots"]
     cx, cy = float(sl["center_x_mm"]), float(sl["center_y_mm"])
     L, W, H = float(sl["length_mm"]), float(sl["width_mm"]), float(box["height"])
-    base, top = sl["base_body"], sl["lid_body"]
+    # The bodies the box step names: `_enclosure_box` reads its numbers, not
+    # its names, and a plan that calls them 'BaseBody' has no 'Base'.
+    base, top = (next((m.group(1) for m in re.finditer(
+        rf"\b{slot}\s*[=:]\s*[\x22\x27`]?([A-Za-z_][\w.\-]*)", tsteps[box_i], re.I)),
+        default) for slot, default in (("base_body", sl["base_body"]),
+                                        ("lid_body", sl["lid_body"])))
     at = lambda bx, by: (round(cx + sgn * (bx - half_l), 2),   # noqa: E731
                          round(cy + sgn * (by - half_w), 2))
     pilot = fusion_actions.ENCLOSURE_SCREWS.get(board.screw, (2.0, 2.9))[0]

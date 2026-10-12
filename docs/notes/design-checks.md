@@ -2973,6 +2973,23 @@ pilots, each plug footprint open through its wall, the header clear through
 the lid, and the board fitting. Built from 20261012_005621's plan, the case
 passed all 83 checks of a probe against the drawing.
 
+The first live run with the layout (20261012_0xxx) showed three more things a
+plan states plainly and the harness had not taken as stated:
+
+* The box step named its bodies `base_body=BaseBody lid_body=LidBody`.
+  `_enclosure_box` reads numbers, not names, so the laid-out posts would have
+  been built on a 'Base' that does not exist. The layout now reads the names
+  from the step.
+* The step wrote `screw=M3` and no closure, and the gate blocked it as
+  "closure unstated" though the user had asked for screws.
+  `_closure_from_screw` sets `closure=screws`: a screw size means screws.
+* Its access was "-Z (lid removal)", with -Z also listed as closed by the
+  floor. `[enclosure]` stands the lid on the rim, so `_lid_is_on_top` points an
+  access that names the lid at +Z, and `_access_not_closed` then clears the
+  lid from `closed_by`.
+
+With all three, that plan has no blocking finding left.
+
 **A step that asks for the corners AND other edges loses only the corner
 clause.** 20261011_191256 wrote "Fillet the outer vertical edges of Base and
 Lid with radius fillet_R2, and the lid's top outer edges with radius
