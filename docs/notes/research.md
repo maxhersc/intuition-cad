@@ -14,6 +14,7 @@ Sections in this file:
 - A verified range is a tolerance, and a pocket takes its upper end — 2026-10-12
 - A quote across a link on the page is still the page — 2026-10-12
 - A range states its unit once — 2026-10-12
+- A known board's own parts are not researched — 2026-10-12
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -690,4 +691,22 @@ through the old and new `_quote_supports`. Exactly two change, both these USB
 ranges (38.1 mm and 10.16 mm), and both are true. `test_research` verifies the
 quote and still refuses a 45 mm the range does not state. On the old code, the
 first check fails.
+
+## A known board's own parts are not researched — 2026-10-12
+
+#259 stopped research on a board `design_knowledge.BOARDS` already holds. A Pi 4
+case run (20261012_114328) researched anyway: the lead's rewrite listed "USB,
+Ethernet, HDMI, audio/jack, power, GPIO", `_subjects` read "GPIO" as a
+product, and the run searched "GPIO dimensions mm". It read a Pi 3 page and an
+Arduino page and spent 30 s doing it.
+
+When the brief names a board the table holds, any subject made only of that
+board's own parts is now dropped (`_BOARD_PART`: GPIO, USB, HDMI, Ethernet,
+RJ45, audio, power, header and so on, including runs such as "Ethernet
+GPIO"). A board the table does not hold, such as a Jetson Nano, is still
+researched. Replayed over all 142 logged briefs, the change is exactly 21
+Raspberry Pi case briefs that each researched "GPIO" or "Ethernet GPIO". Among
+them is the verified Pi 5 run (20261012_032709). Every other brief's targets
+are unchanged. `test_research` covers the Pi 4 brief, a run of parts, and the
+Jetson silence. On the old code, the first two checks fail.
 
