@@ -38,6 +38,7 @@ and material-free action sets are the ones the checks derive from the catalog.
 from __future__ import annotations
 
 import copy
+import math
 import re
 
 import design_checks
@@ -130,6 +131,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     if note:
         notes.append(note)
     note = _corner_over_wall(fixed)
+    if note:
+        notes.append(note)
+    note = _box_round_device(fixed)
     if note:
         notes.append(note)
     return fixed, notes
@@ -665,3 +669,60 @@ def _box_at_its_corner(plan: dict) -> str:
                 f"{i + 1}: it puts the box's corner at the origin, and "
                 f"[enclosure] otherwise builds the box centred there")
     return ""
+
+
+# ─── Room for the device ─────────────────────────────────────────────────────
+
+def _box_round_device(plan: dict) -> str:
+    """Grow a screwed box whose corner bosses the device it holds runs into.
+
+    `[enclosure]` with closure screws stands a boss in each inside corner. A
+    box sized as "the device plus the walls" — how every Pi 5 spec has sized
+    it — leaves the device's corners inside those bosses, and it cannot go
+    in. The gate said so, with the size that clears ("Make the box at least
+    101 long"), and 20261012_003449's planner kept its 93 x 61 box through
+    two replans: the spec had given it the number. The size is arithmetic
+    (`design_checks.device_boss_clash`), so the box grows to it — along the
+    side that needs less — through the parameter the box step names, or the
+    number it writes; anything else is left to the gate.
+    """
+    clash = design_checks.device_boss_clash(plan)
+    if not clash or not clash["hit"]:
+        return ""
+    sl = clash["slots"]
+    grow = [("length", clash["need_length"] - sl["length_mm"], clash["need_length"]),
+            ("width", clash["need_width"] - sl["width_mm"], clash["need_width"])]
+    key, _more, need = min((g for g in grow if g[1] > 0), key=lambda g: g[1],
+                           default=(None, 0, 0))
+    if key is None:
+        return ""
+    value = math.ceil(need)
+    steps = plan["steps"]
+    box = next(i for i, st in enumerate(steps)
+               if fusion_actions.step_action(st) == "enclosure")
+    hit = next((m for m in re.finditer(
+        rf"\b{key}(?:_mm)?\s*[=:]?\s*[\x22\x27`]?([\w.]+)", steps[box], re.I)
+        if not m.group(1).startswith("_")), None)
+    if hit is None:
+        return ""
+    word = hit.group(1)
+    trial = copy.deepcopy(plan)
+    named = [p for p in trial.get("parameters") or []
+             if isinstance(p, dict) and str(p.get("name")) == word]
+    if named:
+        named[0]["value_mm"] = value
+        how = f"set {word} to {value:g}"
+    elif re.fullmatch(r"\d+(?:\.\d+)?", word):
+        trial["steps"][box] = (steps[box][:hit.start(1)] + f"{value:g}"
+                               + steps[box][hit.end(1):])
+        how = f"set the box's {key} to {value:g}"
+    else:
+        return ""
+    after = design_checks.device_boss_clash(trial)
+    if after is None or after["hit"]:
+        return ""
+    plan.clear()
+    plan.update(trial)
+    return (f"{how} (was {sl[key + '_mm']:g}): the {clash['foot'][0]:g} x "
+            f"{clash['foot'][1]:g} device ran into the screw bosses in the "
+            f"box's corners, and could not have gone in")
