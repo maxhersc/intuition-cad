@@ -1433,6 +1433,17 @@ def _board_case_layout(plan: dict) -> str:
     fn2["cavity_mm"] = [round(v, 2) for v in cav]
     # The device is the board with its connectors on it, not the bare board.
     tall = round(BOARD_THICKNESS_MM + max(a for *_r, a in ports), 2)
+    # NEVER SHRINK A STATED BOARD. 20261013's Pi 5 spec gave the board as
+    # 85 x 56 x 18, the plan copied it, and the layout wrote the table's 17.6
+    # over it; the gate then refused the plan for not declaring the spec's
+    # size. The plan's own height stands when it is the same footprint and
+    # taller.
+    had = design_checks._three_dims(fn2.get("article_mm"))
+    if had:
+        lo, mid, hi = sorted(had)
+        if (abs(hi - board.size_mm[0]) <= 1.0 and abs(mid - board.size_mm[1]) <= 1.0
+                and lo > tall):
+            tall = round(lo, 2)
     fn2["article_mm"] = [board.size_mm[0], board.size_mm[1], tall]
     fn2["holds"] = (f"{board.name}, {board.size_mm[0]:g} x {board.size_mm[1]:g} x "
                     f"{tall:g} mm with its connectors")
