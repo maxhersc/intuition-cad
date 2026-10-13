@@ -73,6 +73,7 @@ what it was load-bearing for.
 - A box step's sizes are read however the plan writes them — 2026-10-12
 - A box step that never says how big the box is — 2026-10-12
 - The spec's openings follow the board's laid-out openings — 2026-10-12
+- A block whose features are measured from its corner — 2026-10-12
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3581,4 +3582,46 @@ and a note goes into the assumptions. `test_design_checks` drives the real
 `stage_plan`: one opening per laid-out face_pocket, the header +Z, no z 3.6
 left, the closure kept, and nothing done when nothing was laid out. With the
 call removed, the stage check fails.
+
+## A block whose features are measured from its corner — 2026-10-12
+
+The 4-card SD holder rerun on main (20261012_155437_2) made a 139.6 x 28.4
+block with `[extrude_rectangle]`, which builds it CENTRED on the origin. It
+cut its four pockets "in the top face" at x 18.2, 52.6, 87.0, 121.4 and y 14.2,
+and its finger notches through the -Y face at y 0. Measured from the block's
+corner, every one of those is on the block. Measured from its centre, the
+pockets hang off it and the notches are in the wrong place. The four notches
+failed until the build set them aside, the holder came out with no way to
+lift a card, and the probe found no pocket that holds one. #262
+(`_box_at_its_corner`) fixes this for `[enclosure]`, but only when the plan
+SAYS its corner is at the origin.
+
+`plan_repair._block_at_its_corner` reads the frame from the plan's own
+numbers, axis by axis.
+
+- **Evidence that an axis is measured from the corner:** a position past
+  half the size, a `[face_pocket]` on that axis's minus face at 0, or one on
+  its plus face at the full size.
+- **Evidence that it is measured from the centre:** a negative position, or
+  a face cut at plus or minus half.
+
+An axis whose positions show corner evidence and no centre evidence gets
+`center_<axis>_mm = <size>/2`, written in the plan's own parameter names.
+Only an explicit signed face on a `[face_pocket]` counts as face evidence. A
+wall plate's "front-face pocket" is its top face, and reading it as -Y was a
+false positive the first version made.
+
+Replayed through `plan_repair.repair` over 333 logged plans, it fires on
+three runs, and each is right:
+
+- this SD holder, on both axes;
+- a 2026-10-04 enclosure that cut its void at (L/2, W/2) and its vents at x 0
+  and x L, on both axes;
+- a gear plate whose gears sit at x 20 to 140 on a 160 plate and at y 0, on
+  x only.
+
+**In the real kernel**, the SD plan's four pockets fail in the centred block
+the live run built, and all four build in the block this repair centres.
+`test_plan_repair` covers the SD frame, the x-only gear frame, and two
+silences: a centred plan, and a +Y notch at half the width.
 
