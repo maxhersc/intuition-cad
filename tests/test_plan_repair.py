@@ -532,7 +532,8 @@ for _r in ("corner_r=0", "corner_r_mm=4", "corner_r=2.5"):
     _ok = copy.deepcopy(_cw)
     _ok["steps"][1] = _ok["steps"][1].replace("corner_r=2", _r)
     check(f"left alone: {_r} on a 2 mm wall",
-          plan_repair.repair(_ok)[0]["steps"][1] == _ok["steps"][1])
+          plan_repair.repair(_ok)[0]["steps"][1].split(" The box's own")[0]
+          == _ok["steps"][1])
 
 
 section("a screwed box the device cannot go into grows to the size that clears")
@@ -744,6 +745,23 @@ check("  ...nor in a box, whose cavity is its inside",
                                "2. [cut_pocket] Board recess: length 86, width 57, "
                                "depth 0.8, centre at (0, 0, 2)."],
                               {"holds": "spare parts"}, {}))
+# 20261012_151808 and _155437: no fillet step was ever written, so nothing told
+# the gate's reviewer the box rounds its corners, and it asked for R2 fillets.
+_plain = plan_repair.repair({"design_intent": {"archetype": "a box",
+                                               "finishing": "R2 on the outer corners."},
+                             "parameters": [],
+                             "steps": ["1. [enclosure] Build base and lid: length_mm=80, "
+                                       "width_mm=50, height_mm=30, closure=screws."]})[0]
+check("a rounded box says its rounding is the corners' finish, fillet step or not",
+      "the plan's finish for its four upright outside corners" in _plain["steps"][0]
+      and "rounds its own upright corners" in _plain["design_intent"]["finishing"],
+      (_plain["steps"][0], _plain["design_intent"]))
+_square = plan_repair.repair({"design_intent": {"archetype": "a box"}, "parameters": [],
+                              "steps": ["1. [enclosure] Build base and lid: length_mm=80, "
+                                        "width_mm=50, height_mm=30, corner_r_mm=0, "
+                                        "closure=screws."]})[0]
+check("  ...and a box stated square says nothing of the kind",
+      "upright outside corners" not in _square["steps"][0], _square["steps"][0])
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -831,4 +849,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=110))
+raise SystemExit(report(min_checks=112))
