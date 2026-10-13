@@ -678,6 +678,36 @@ check("  ...but not when two parameters could be the length",
 check("the box step names the bodies its laid-out steps build on",
       "base_body='Base'" in _lay["steps"][1] and "lid_body='Lid'" in _lay["steps"][1],
       _lay["steps"][1])
+# 20261012_155437_2: an SD holder's block was built centred and its pockets
+# and notches were all measured from its corner.
+def _blk(steps, params):
+    return plan_repair.repair({"design_intent": {"archetype": "a holder"},
+                               "parameters": [{"name": k, "value_mm": v}
+                                              for k, v in params.items()],
+                               "steps": steps})[0]["steps"][0]
+
+
+_sd = _blk(["1. [extrude_rectangle] Extrude a rectangle of length L, width W, "
+            "height 4.3 -> 'Holder'.",
+            "2. [cut_pocket] Pocket in the top face: center at (18.2, 14.2, 3).",
+            "3. [cut_pocket] Pocket in the top face: center at (121.4, 14.2, 3).",
+            "4. [face_pocket] Notch through the -Y face: center at (18.2, 0, 3)."],
+           {"L": 139.6, "W": 28.4})
+check("a block whose features are measured from its corner is centred on its halves",
+      "center_x_mm=L/2" in _sd and "center_y_mm=W/2" in _sd, _sd)
+_gear = _blk(["1. [extrude_rectangle] Plate of length 160, width 30, thickness 4.",
+              "2. [face_pocket] Pocket on the top face centred at (20, 0).",
+              "3. [face_pocket] Pocket on the top face centred at (140, 0)."], {})
+check("  ...only along the axis whose positions say so",
+      "center_x_mm=160/2" in _gear and "center_y_mm" not in _gear, _gear)
+check("  ...and not at all for a block whose features are measured from its centre",
+      "center_" not in _blk(["1. [extrude_rectangle] Block of length 60, width 40.",
+                             "2. [cut_pocket] Pocket on top centred at (-15, 0).",
+                             "3. [cut_pocket] Pocket on top centred at (15, 0)."], {}))
+check("  ...nor for a +Y-face notch at a centred block's half width",
+      "center_" not in _blk(["1. [extrude_rectangle] Block of length 60, width 40.",
+                             "2. [cut_pocket] Pocket on top centred at (0, 0).",
+                             "3. [face_pocket] Notch on the +Y face centred at (0, 20)."], {}))
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -765,4 +795,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=102))
+raise SystemExit(report(min_checks=106))

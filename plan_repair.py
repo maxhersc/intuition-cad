@@ -139,6 +139,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _box_at_its_corner(fixed)
     if note:
         notes.append(note)
+    note = _block_at_its_corner(fixed)
+    if note:
+        notes.append(note)
     note = _corner_over_wall(fixed)
     if note:
         notes.append(note)
@@ -767,6 +770,93 @@ def _box_at_its_corner(plan: dict) -> str:
                 f"{i + 1}: it puts the box's corner at the origin, and "
                 f"[enclosure] otherwise builds the box centred there")
     return ""
+
+
+#: The face a step works on, as a signed axis.
+_FACE_OF = {f: re.compile(rf"{re.escape(f)}(?:\s*face)?\b|face\s*[=:]?\s*['\"`]?{re.escape(f)}\b")
+            for f in ("-Y", "+Y", "-X", "+X")}
+_FEATURE_CENTRE = re.compile(
+    r"cent(?:er|re)[ds]?\s*(?:at|=|:)?\s*\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*[,)]", re.I)
+
+
+def _block_at_its_corner(plan: dict) -> str:
+    """Centre a base block on its half sizes when its features say its corner
+    is at the origin.
+
+    20261012_155437's SD-card holder made a 139.6 x 28.4 block with
+    [extrude_rectangle] — which builds it CENTRED on the origin — and cut its
+    four pockets "in the top face" at x 18.2, 52.6, 87.0, 121.4 and y 14.2,
+    and its finger notches at y 0. Measured from a corner, every one of them
+    is on the block; measured from the centre, three pockets are off it and
+    every notch is in the wrong place. The four notches failed until the
+    build set them aside, and the holder came out with its pockets cut half
+    off the block. `_box_at_its_corner` does this for `[enclosure]` when the
+    plan SAYS its corner is at the origin; here the plan's own numbers say
+    it: every feature centre lies on the block measured from the corner, and
+    at least one cannot lie on it measured from the centre.
+    """
+    steps = plan["steps"]
+    params = design_checks._plan_params(plan)
+    base = next((i for i, st in enumerate(steps)
+                 if fusion_actions.step_action(st) == "extrude_rectangle"
+                 and not re.search(r"operation\s*[=:]?\s*['\"`]?(?:cut|join)", st, re.I)),
+                None)
+    if base is None or _HAS_CENTRE.search(steps[base]):
+        return ""
+    if any(fusion_actions.step_action(st) == "enclosure" for st in steps):
+        return ""
+    sizes = {}
+    for key in ("length", "width"):
+        m = re.search(rf"\b{key}(?:_mm)?\s*[=:]?\s*([\w.]+)", steps[base], re.I)
+        if not m:
+            return ""
+        val = design_checks._plan_value(m.group(1), params)
+        if not val:
+            return ""
+        sizes[key] = (m.group(1), val)
+    size = {"x": sizes["length"][1], "y": sizes["width"][1]}
+    corner = {"x": False, "y": False}
+    centre = {"x": False, "y": False}
+    eps = 1e-6
+    seen = False
+    for st in steps[base + 1:]:
+        # Only a side-face cut names a face whose coordinate says anything:
+        # "the front-face pocket" of a wall plate is its top (20261010_131533).
+        face = (next((f for f, pat in _FACE_OF.items() if pat.search(st)), None)
+                if fusion_actions.step_action(st) == "face_pocket" else None)
+        for m in _FEATURE_CENTRE.finditer(st):
+            vals = {"x": design_checks._plan_value(m.group(1), params),
+                    "y": design_checks._plan_value(m.group(2), params)}
+            if None in vals.values():
+                return ""
+            seen = True
+            for ax, v in vals.items():
+                half, full = size[ax] / 2.0, size[ax]
+                if v < -eps or v > full + eps:
+                    centre[ax] = True        # off the corner-framed block
+                    continue
+                if face and face[1].lower() == ax:      # a feature ON this axis's face
+                    if face[0] == "-" and abs(v) <= eps:
+                        corner[ax] = True     # the -face of a cornered block is 0
+                    elif face[0] == "+" and abs(v - full) <= eps:
+                        corner[ax] = True     # ...its +face is the full size
+                    elif abs(abs(v) - half) <= eps:
+                        centre[ax] = True     # ...a centred block's are +-half
+                elif v > half + eps:
+                    corner[ax] = True         # past the centred block's edge
+    if not seen:
+        return ""
+    shift = [ax for ax in ("x", "y") if corner[ax] and not centre[ax]]
+    if not shift:
+        return ""
+    names = {"x": sizes["length"][0], "y": sizes["width"][0]}
+    put = ", ".join(f"center_{ax}_mm={names[ax]}/2" for ax in shift)
+    end = steps[base].rstrip()
+    tail = "." if end.endswith(".") else ""
+    steps[base] = (end[:-1] if tail else end) + f", {put}" + tail
+    return (f"set {put} on step {base + 1}: the later positions along "
+            f"{' and '.join(shift)} are measured from the block's corner, and "
+            f"[extrude_rectangle] otherwise builds the block centred on the origin")
 
 
 # ─── Room for the device ─────────────────────────────────────────────────────
