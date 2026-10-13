@@ -1036,4 +1036,50 @@ finally:
     pipeline.emit, pipeline.get_agent_decision = _saved_emit, _saved_dec
 
 
+section("a gate objection the plan itself answers does not buy a replan")
+# 20261012_212825 and _231545: the reviewer asked for fields the plan held
+# ("does not state cavity_mm", "closed_by omits +Z" where +Z is the access),
+# and each such round cost a replan and a review. The build's inspector has
+# set these aside since #318; the gate now does the same.
+_answered = json.loads(json.dumps(PLAN))
+_answered["design_intent"]["function"]["cavity_mm"] = [75, 75, 88]
+_NO_CAV = ("The design_intent.function does not state cavity_mm, so the fit "
+           "cannot be checked; add it.")
+_REAL = "The handle is 20 mm too short for four fingers; lengthen it to 95 mm."
+_gate_notes: list[str] = []
+_saved_gate_emit = pipeline.emit
+pipeline.emit = lambda kind, **kw: _gate_notes.append(kw.get("text") or "")
+try:
+    _ans = pipeline.PipelineContext(brief="mug")
+    _ans.requirements = {"part": "mug"}
+    _ans.plan = json.loads(json.dumps(_answered))
+    SCRIPT["designPlannerAgent"] = [vary(_answered, 1)]
+    SCRIPT["designReviewAgent"] = [{"thought": "x", "tool": "verdict",
+                                   "pass": False, "issues": [_NO_CAV]}]
+    CALLS.clear()
+    _av = gate(_ans, lambda *a, **k: None)
+    check("a rejection resting only on an answered claim passes, with no replan",
+          _av["pass"] and CALLS.count("designPlannerAgent") == 0
+          and CALLS.count("designReviewAgent") == 1, (_av, CALLS))
+    check("  ...and the user is told which objection, and why",
+          any("the plan itself answers" in n and "[75, 75, 88]" in n
+              for n in _gate_notes), _gate_notes)
+    _ans.plan = json.loads(json.dumps(_answered))
+    _ans.gate_requests = []
+    SCRIPT["designReviewAgent"] = [{"thought": "x", "tool": "verdict",
+                                   "pass": False, "issues": [_NO_CAV, _REAL]}]
+    CALLS.clear()
+    _mv = gate(_ans, lambda *a, **k: None)
+    _asked = PROMPTS["designPlannerAgent"][-1] if CALLS.count(
+        "designPlannerAgent") else ""
+    check("  ...beside a real objection, the real one still earns its replan",
+          CALLS.count("designPlannerAgent") >= 1 and _REAL in _asked
+          and _NO_CAV not in _asked, CALLS)
+    check("  ...and the answered one is not remembered as something the gate asked",
+          _NO_CAV not in _ans.gate_requests and _REAL in _ans.gate_requests,
+          _ans.gate_requests)
+finally:
+    pipeline.emit = _saved_gate_emit
+
+
 raise SystemExit(report(min_checks=130))

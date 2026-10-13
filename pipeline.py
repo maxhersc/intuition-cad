@@ -3836,6 +3836,23 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
         # did not have.
         raised = _merge_measured(measured, verdict.get("issues", []) or [])
         issues = _drop_settled(raised, settled)
+        # AN OBJECTION THE PLAN ITSELF ANSWERS IS NOT ACTED ON, here as at the
+        # build's inspection. 96 of the 133 logged gate rejections rested on the
+        # reviewer's word alone, and some of that word was about fields the
+        # plan held: "closed_by omits +Z" beside a closed_by listing +Z,
+        # "does not set closure=screws" on a box closed with screws. Each one
+        # cost a replan and a review, and obeying the first is a loop — the
+        # access is never listed as closed. Only the reviewer's own claims are
+        # weighed; a measured finding is never refuted here.
+        refuted = design_checks.refuted_issues(
+            [i for i in issues if i not in measured], ctx.plan)
+        if refuted:
+            emit("note", text=f"{len(refuted)} objection(s) the plan itself "
+                              "answers were not acted on: "
+                              + "; ".join(f"{_clip(i, 100)} ({why})"
+                                          for i, why in refuted))
+            gone = {i for i, _ in refuted}
+            issues = [i for i in issues if i not in gone]
         # THE FIRST REVIEW IS THE REVIEW. Every later round is for checking that
         # what was asked for got done, so an objection that is neither a
         # measurement nor one the reviewer already made is a NEW opinion about a
@@ -8983,7 +9000,18 @@ def _amend_gate(ctx: PipelineContext, base: dict, amended: "plan_diff.Amended",
                                        status="reviewing the change...")
     except PipelineError as exc:
         verdict = _unread_review("designReviewAgent", exc)
-    issues = _merge_measured(measured, verdict.get("issues", []) or [])
+    # As at the design gate: a claim the amended plan itself answers is not
+    # worth the revision round it would buy.
+    refuted = design_checks.refuted_issues(verdict.get("issues", []) or [],
+                                           amended.plan)
+    if refuted:
+        emit("note", text=f"{len(refuted)} objection(s) the plan itself "
+                          "answers were not acted on: "
+                          + "; ".join(f"{_clip(i, 100)} ({why})"
+                                      for i, why in refuted))
+    gone = {i for i, _ in refuted}
+    issues = _merge_measured(measured, [i for i in verdict.get("issues", []) or []
+                                        if i not in gone])
     log("designReviewAgent", verdict, {"phase": "amend", "measured": measured,
                                        "issues": issues})
     _trail(ctx, f"amendment review: {len(measured)} new measured, "

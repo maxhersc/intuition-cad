@@ -78,6 +78,7 @@ what it was load-bearing for.
 - The spec's article goes into a plan that leaves it out — 2026-10-13
 - An enclosure closes every side the plan left out — 2026-10-13
 - A lip the box never builds, and corners the box already rounded — 2026-10-13
+- Why the design gate rejects so many plans, and the rejections that were the harness's own — 2026-10-13
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3745,4 +3746,83 @@ on 7: every plan of the two Pi 5 runs that carried the lip signature, and
 nothing else. Over every logged inspection issue (180), the corner answer
 fires on 1: the objection above. `test_design_checks` pins both, with the
 runs' own text.
+
+## Why the design gate rejects so many plans, and the rejections that were the harness's own — 2026-10-13
+
+Asked why the system "hits so many errors", the logs answer that the errors a
+user sees are mostly the design gate sending a plan back. Over every logged
+gate review (170), 133 rejected the plan, 36 runs of 79 went all three rounds
+to the cap, and even the FINAL round, told to approve unless the part would be
+wrong or unusable, rejected 30 of 36. Of the 133 rejections, 37 carried a
+measured finding and 96 rested on the reviewer's word alone. Both halves had
+rejections the harness caused itself.
+
+**Three readers for one closure.** `_enclosure_box` took the first word after
+"closure" whatever it was, `_box_closure` accepted the slot and "screw
+closure", and `_asked_closure_findings` accepted only the slot. Both
+2026-10-12 Pi 5 runs (212825, 231545) wrote "Build base and lid with screw
+closure: ... closure set to screws, screw=M3". The box reader read a closure
+called "base", refused the whole box, and so `_board_case_layout` and every
+check that measures the box went quiet on those plans. The screws check read
+the closure as unstated and blocked all six such plans, each block a full
+round spent asking for what the step already said. `design_checks.closure_said`
+is now the one reader (slot, "set to", "is", "X closure", a screw size alone),
+and `_enclosure_box` skips a value that is not one of the slot's choices, or a
+size that does not read as a number ("lid with", "lid thickness"), and keeps
+looking. That second half read the same case's 3 mm lid as the 2 mm default.
+`plan_repair._closure_from_screw` writes a closure said in words as the slot,
+so the builder is handed `closure=screws` too.
+
+**Replayed before shipping.** Every logged plan (186) through `plan_repair` and
+`check_plan`, at the parent commit and with the change: only the ten plans of
+those two runs move at all, in their findings, their repair notes or their
+step text. On them the closure finding is gone from every one, the board
+layout now runs (posts, pilots, six port openings and the header slot from the
+Pi 5's drawing, the repair behind the Pi 4 case that passed 92 of 92), and with
+it the missing-cavity, missing-article, no-openings and no-standoffs findings
+that layout answers. Blocking findings across all plans: 457 before, 447
+after; no new finding appears anywhere.
+
+**The gate never asked whether an objection was true.** The inspector after a
+build has dropped objections its plan answers (`refuted_issues`) since the
+Pi 4 run; the design gate did not. Its reviewer said "closed_by omits +Z" of
+a plan whose access is +Z, which this harness never lets `closed_by` list
+(`_access_not_closed` strips it, `_function_findings` blocks it), so obeying
+is a loop with no exit, and 231545 asked twice. It said "does not set
+closure=screws and screw=M3" of a box closed with screws at the slot's default
+M3. And 6 of the 20 logged objections pairing finishing with a hinge asked for
+the fillet AFTER the hinge, which `_finish_before_hinge` moves straight back,
+while 7 asked for the opposite, twice within one run (20260912_142100,
+20261002_071405). `refuted_issues` now also answers a claim that the plan
+omits a `closed_by` direction it lists or that is its access, a `cavity_mm` or
+`article_mm` it states, or a screws closure its box has; and an instruction to
+finish after the `[hinge]`. Every branch needs the objection to say something
+is MISSING (or, for the hinge, to put finishing after it and not before), so
+an objection about a value stands. Both gates use it: `_design_gate_rounds`
+weighs only the reviewer's own claims, never a measured finding, and a round
+whose every objection is answered passes. The amendment review does the same.
+Over every logged rejection's objections (269) against the plan as today's
+repair leaves it, 14 are answered (6 of them the hinge order), every one
+correctly on reading, and one round is left with nothing standing: it passes
+instead of buying a replan.
+
+**What is left, and is not the harness's.** The two findings still blocking
+those Pi 5 plans are real, and the planner ignored each for every round: a lip
+signature on a box closed with screws (7 plans; `[enclosure]` builds a lip OR
+screws), and a `[counterbore]` re-drilling the lid's own holes (5 plans; the
+box's `screw_head=counterbore` needs a 4 mm lid for M3, and the plan's was 3,
+so the fix is a design change and is left to the gate). The other 255
+reviewer objections are opinions about the design (finishing is the largest
+share, 76 of 277 across all logs, most of it now repaired before review), and
+the reviewer and the planner run on one model.
+
+`test_design_checks` pins the reader with the logged step and the refutations
+with the logged objections, `test_plan_repair` the slot and the corner
+sentence below, and `test_design_gate` the gate's wiring. Each was broken on
+purpose and its test failed.
+
+**The corner sentence reads as a number.** `_box_rounding_said` wrote the
+`corner_r_mm` slot's value as it read it, so the reviewer was told of
+"3. mm" corners when the slot ended its sentence and of "corner_r_mm. mm"
+ones when it named a parameter. It now writes the number.
 

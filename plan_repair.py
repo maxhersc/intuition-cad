@@ -570,7 +570,12 @@ def _box_rounding_said(plan: dict) -> str:
     if box is None or _ROUNDING_SAID in steps[box]:
         return ""
     now = _CORNER_SLOT.search(steps[box])
-    built_r = now.group(1) if now else "3"
+    # "corner_r_mm=3." ends its sentence, and "corner_r_mm=corner_r_mm" names
+    # a parameter: written as read, the reviewer was told of "3. mm" and
+    # "corner_r_mm. mm" corners (20261012_212825, _231545). The number.
+    said = now.group(1).rstrip(".") if now else "3"
+    value = design_checks._plan_value(said, design_checks._plan_params(plan))
+    built_r = f"{value:g}" if value is not None else said
     if re.fullmatch(r"0+(?:\.0*)?", built_r):
         return ""
     steps[box] = (steps[box].rstrip() + f" The box's own {built_r} mm rounded "
@@ -972,25 +977,40 @@ def _bodies_named_as_slots(plan: dict) -> str:
 
 
 def _closure_from_screw(plan: dict) -> str:
-    """Close with screws a box step that names its screw and no closure.
+    """Write a box step's closure as the slot, when it says it some other way.
 
     20261012_0xxx wrote "[enclosure] ... screw=M3 base_body=BaseBody" and no
     closure: the gate blocked it ("closure unstated, and the user asked for
     the lid to be screwed down"), when the step itself already said which
     screw. A screw size means screws.
+
+    Both 2026-10-12 Pi 5 runs (212825, 231545) said it in words instead —
+    "Build base and lid with screw closure ... closure set to screws" — and
+    their reviewers asked, round after round, for the closure=screws the
+    step already meant. `design_checks.closure_said` reads every way a plan
+    has written it; the slot written here is what the builder is handed.
     """
     steps = plan["steps"]
     box = next((i for i, st in enumerate(steps)
                 if fusion_actions.step_action(st) == "enclosure"), None)
-    if box is None or re.search(r"\bclosure\b", steps[box], re.I):
+    if box is None or _CLOSURE_AS_SLOT.search(steps[box]):
         return ""
-    if not re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?M\d", steps[box], re.I):
+    closure = design_checks.closure_said(steps[box])
+    if closure is None:
         return ""
     end = steps[box].rstrip()
     tail = "." if end.endswith(".") else ""
-    steps[box] = (end[:-1] if tail else end) + ", closure=screws" + tail
-    return (f"set closure=screws on step {box + 1}: it names the screw the lid "
-            f"is held by, and states no closure")
+    steps[box] = (end[:-1] if tail else end) + f", closure={closure}" + tail
+    if not re.search(r"\bclosure\b", end, re.I):
+        return (f"set closure=screws on step {box + 1}: it names the screw the "
+                f"lid is held by, and states no closure")
+    return (f"set closure={closure} on step {box + 1}: the step says so in "
+            f"words, and the builder is handed the slot")
+
+
+#: A closure already written as the slot: closure=screws, closure: lip.
+_CLOSURE_AS_SLOT = re.compile(
+    r"\bclosure\s*[=:]\s*[\x22\x27`]?(?:plain|lip|screws)\b", re.I)
 
 
 #: A parameter that is plainly the box's outer size along one axis.

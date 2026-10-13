@@ -3782,7 +3782,6 @@ def _says(text: str, words) -> list[str]:
 _SCREWED = re.compile(r"\bscrew(?:s|ed)?\b|\bbolt(?:s|ed)?\b|\bm(?:2|2\.5|3|4)\b", re.I)
 _LID_WORD = re.compile(r"\b(?:lids?|covers?|closure)\b", re.I)
 _THREADED = re.compile(r"\bthread(?:s|ed)?\b|\bscrew[- ]?(?:top|cap)\b", re.I)
-_CLOSURE_SLOT = re.compile(r"\bclosure\b\W{0,4}(plain|lip|screws)\b", re.I)
 _SCREW_SIZE = re.compile(r"\bm(2\.5|2|3|4)\b", re.I)
 _SCREW_SLOT = re.compile(r"\bscrew\s*[=:]?\s*`?m(2\.5|2|3|4)\b", re.I)
 
@@ -3825,6 +3824,14 @@ def _asked_closure_findings(plan: dict | None, requirements,
     Blocking: an `[enclosure]` step whose closure is not `screws`, when the
     brief or the spec has a sentence pairing the lid with screws or bolts (a
     THREADED screw-top is a different closure and is left alone).
+
+    The closure is read by `_box_closure`, the reader every other box check
+    uses. This one had its own, stricter pattern (`closure=screws` and nothing
+    else), so "Build base and lid with screw closure ... closure set to
+    screws, screw=M3" read as UNSTATED here while the lip check beside it read
+    the same step as screws. Both 2026-10-12 Pi 5 runs (212825, 231545) were
+    blocked on it, six plans between them, each one a full gate round spent
+    asking for what the step already said.
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
@@ -3832,12 +3839,12 @@ def _asked_closure_findings(plan: dict | None, requirements,
     if asked is None:
         return []
     sentence, size = asked
+    params = _plan_params(plan or {})
     findings: list[Finding] = []
     for n, st in enumerate(steps, 1):
         if "[enclosure]" not in st:
             continue
-        hit = _CLOSURE_SLOT.search(st)
-        closure = hit.group(1).lower() if hit else None
+        closure = _box_closure(st, params)
         if closure == "screws":
             named = _SCREW_SLOT.search(st)
             built = f"M{named.group(1)}" if named else "M3"   # the slot default
@@ -7124,6 +7131,20 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
                 word = found.group(1).lower()
                 if word.startswith("_"):
                     continue    # "lid_thickness_mm": a longer name, read below
+                if sl.kind == "enum" and sl.choices and _enum_choice(
+                        word, sl.choices) is None:
+                    # "screw closure: base external footprint ..." is not a
+                    # closure called "base". Taking it as one refused the
+                    # whole box, and every check that measures the box went
+                    # quiet on 20261012_231545's Pi 5 case. Keep looking.
+                    continue
+                if sl.kind in ("mm", "coord") and _plan_value(
+                        found.group(1), params) is None:
+                    # The same for a size: "lid with ..." and "lid thickness
+                    # lid_thickness" are not a lid "with" mm thick. Taking the
+                    # first such word read that case's 3 mm lid as the 2 mm
+                    # default, and never reached the parameter named below.
+                    continue
                 if sl.kind in ("mm", "coord") and any(
                         word.startswith(k.lower()) for k in keys if k != key):
                     continue
@@ -7147,7 +7168,9 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
             continue
         if sl.kind == "enum":
             # "closure=screws." ends its sentence; the full stop is not the value
-            slots[sl.name] = hit.group(1).strip("'\"`.,;)(")
+            word = hit.group(1).strip("'\"`.,;)(")
+            slots[sl.name] = (_enum_choice(word, sl.choices) or word
+                              if sl.choices else word)
         elif sl.kind in ("mm", "coord"):
             val = _plan_value(hit.group(1), params)
             if val is not None:
@@ -7161,9 +7184,10 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
         if len(vals) == 3 and all(v is not None and v > 0 for v in vals):
             for k, v in zip(("length_mm", "width_mm", "height_mm"), vals):
                 slots.setdefault(k, v)
-    if "closure" not in slots and re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?m\d", step, re.I):
-        # "screw M3" with no closure named is a screwed box (20261011_142659).
-        slots["closure"] = "screws"
+    if "closure" not in slots:
+        said = closure_said(step)
+        if said:
+            slots["closure"] = said
     if not all(k in slots for k in ("length_mm", "width_mm", "height_mm",
                                     "closure")):
         return None
@@ -10034,12 +10058,45 @@ def _box_closure(step: str, params: dict) -> str | None:
     box = _enclosure_box(step, params)
     if box is not None:
         return box["slots"].get("closure")
-    said = re.search(r"\bclosure\s*[=:]?\s*[\x22\x27`]?(plain|lip|screws)\b",
-                     step, re.I)
-    if said:
-        return said.group(1).lower()
-    if re.search(r"\bscrew\s+closure\b|\bscrew\s*[=:]?\s*[\x22\x27`]?M\d",
-                 step, re.I):
+    return closure_said(step)
+
+
+def _enum_choice(word: str, choices) -> str | None:
+    """*word* as one of *choices*, spelled as the catalog spells it."""
+    word = str(word).strip("'\"`.,;)(").lower()
+    return next((c for c in choices if str(c).lower() == word), None)
+
+
+#: Every way a plan has written an `[enclosure]` closure, slot form first.
+_CLOSURE_SAID = (
+    # closure=screws, closure: lip, closure set to screws, closure is plain
+    re.compile(r"\bclosure\s*(?:[=:]|\b(?:set\s+to|is|of|as)\b)?\s*"
+               r"[\x22\x27`]?(plain|lip|screws?)\b", re.I),
+    # screw closure, a lip closure
+    re.compile(r"\b(plain|lip|screws?)[\s-]+closure\b", re.I),
+)
+
+
+def closure_said(step: str) -> str | None:
+    """The closure an `[enclosure]` step states, in any of the ways plans say it.
+
+    ONE READER FOR EVERY CHECK. There were three: `_enclosure_box` took the
+    first word after "closure" whatever it was, `_box_closure` accepted
+    `closure=X` and "screw closure", and the asked-for-screws check accepted
+    `closure=X` alone. The same Pi 5 step ("Build base and lid with screw
+    closure: ... closure set to screws, screw=M3") read as an unreadable box,
+    as screws and as unstated, and the third one blocked the plan.
+
+    A screw size and no closure is a screwed box (20261011_142659: "screw=M3
+    base_body=BaseBody").
+    """
+    text = str(step or "")
+    for pattern in _CLOSURE_SAID:
+        hit = pattern.search(text)
+        if hit:
+            word = hit.group(1).lower()
+            return "screws" if word.startswith("screw") else word
+    if re.search(r"\bscrew\s*[=:]?\s*[\x22\x27`]?M\d", text, re.I):
         return "screws"
     return None
 
@@ -10067,6 +10124,25 @@ def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]
         20261012_231545's inspector read that absence as a defect and started
         a rebuild of a correct case. An objection naming a different radius
         stands.
+
+    THE DESIGN GATE USES IT TOO, and these are the claims its reviewer made
+    about fields the plan in front of it had (`_plan_field_refutation`):
+
+      * "closed_by is missing +Z" where `closed_by` lists +Z — or where +Z is
+        the access, which this harness never lets `closed_by` list: the
+        repair strips it and `_function_findings` blocks it. 20261012_231545
+        asked for it twice; obeyed, it is a loop with no exit;
+      * "cavity_mm" / "article_mm" missing from a function that states it;
+      * "[enclosure] does not set closure=screws / screw=M3" on a box whose
+        closure reads as screws, at that screw (M3 is the slot's default).
+        Both 2026-10-12 Pi 5 runs were rejected on it.
+
+    And one about ORDER: "move the fillet after the [hinge]" on a plan with a
+    hinge. `plan_repair._finish_before_hinge` moves it straight back, so the
+    replan it buys changes nothing; 6 of the 20 logged objections about
+    finishing and a hinge asked for it, the other 7 that named an order
+    asked for the opposite — twice in the same run (20260912_142100,
+    20261002_071405).
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
@@ -10076,7 +10152,16 @@ def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]
     out = []
     for issue in issues:
         text = str(issue)
-        if _SELF_CLEARED.search(text):
+        field = _plan_field_refutation(text, plan or {}, steps)
+        if field:
+            out.append((text, field))
+        elif (hinged and _FINISH_AFTER_HINGE.search(text)
+              and not _FINISH_BEFORE_HINGE.search(text)):
+            out.append((text, "[hinge] breaks both parts' edges FIRST: a fillet "
+                              "after it has to run round the knuckles, which "
+                              "is where live hinge builds failed, and the "
+                              "repair moves it back before the hinge"))
+        elif _SELF_CLEARED.search(text):
             out.append((text, "it says itself that nothing fails"))
         elif _OUTLINE_CITED.search(text) and _OUTLINE_MISREAD.search(text):
             out.append((text, "the OUTLINE is a silhouette and carries no "
@@ -10095,6 +10180,84 @@ def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]
                               f"rounded, and are not fillets, so they are not "
                               f"listed under the fillet radii"))
     return out
+
+
+#: An objection telling the plan to finish edges after its [hinge] ...
+_FINISH_AFTER_HINGE = re.compile(
+    r"\b(?:move|put|perform|apply|add|do|place)\b[^.;]*?\b(?:fillet|chamfer|"
+    r"finish)\w*[^.;]*?\bafter\s+(?:the\s+)?\[?hinge|"
+    r"\b(?:move|put|perform|apply|add|do|place)\b[^.;]*?\bafter\s+(?:the\s+)?"
+    r"\[?hinge\b[^.;]*?\b(?:fillet|chamfer|finish)|"
+    r"\b(?:fillet|chamfer|finish)\w*[^.;]*?\bto\s+(?:occur\s+)?after\s+(?:the\s+)?"
+    r"\[?hinge|\bhinge\s+first\b[^.;]*\bthen\s+(?:fillet|chamfer)|"
+    r"\bre-?\s?fillet\s+after\s+(?:the\s+)?\[?hinge", re.I)
+#: ... and one telling it to finish them before, which the repair agrees with.
+_FINISH_BEFORE_HINGE = re.compile(
+    r"\b(?:move|put|perform|apply|do|place)\b[^.;]*?\bbefore\s+(?:the\s+)?"
+    r"\[?hinge", re.I)
+
+#: An objection whose premise is that the plan leaves something out.
+_SAYS_MISSING = re.compile(
+    r"\b(?:missing|lacks?|lacking|omits?|omitted|absent|without)\b|"
+    r"\b(?:does|do|did)\s*n[o']t\s+(?:explicitly\s+)?(?:state|include|list|"
+    r"define|give|specify|set|have|contain|mention)\b|"
+    r"\bis\s+not\s+(?:stated|defined|set|given|listed|specified)\b", re.I)
+_CLOSED_BY = re.compile(r"\bclosed_by\b", re.I)
+_FIELD_NAMED = re.compile(r"\b(cavity_mm|article_mm)\b")
+_ASKS_SCREWS = re.compile(r"\bclosure\s*=\s*[\x22\x27`]?screws\b|"
+                          r"\bscrew\s*=\s*[\x22\x27`]?(M\d+(?:\.\d+)?)\b", re.I)
+
+
+def _plan_field_refutation(text: str, plan: dict, steps: list[str]) -> str:
+    """Why *text*'s claim that the plan omits a field is false, or "".
+
+    Every branch needs the objection to SAY something is missing and the plan
+    to plainly hold it. An objection about a value — a cavity too small, the
+    access in the wrong place — names no absence, and stands.
+    """
+    if not _SAYS_MISSING.search(text):
+        return ""
+    intent = plan.get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    fn = fn if isinstance(fn, dict) else {}
+    closed = fn.get("closed_by")
+    if _CLOSED_BY.search(text) and isinstance(closed, dict):
+        named = _directions(text)
+        listed = set()
+        for key in closed:
+            listed |= _directions(key, lateral=True)
+        access = _directions(fn.get("access"))
+        if named and named <= listed:
+            return f"closed_by already lists {', '.join(sorted(named))}"
+        if named and named <= listed | access and len(access) == 1:
+            way = next(iter(access))
+            return (f"{way} is the access, the way the article goes in; "
+                    f"closed_by never lists it, and a plan that does is blocked")
+        return ""
+    field = _FIELD_NAMED.search(text)
+    if field:
+        val = fn.get(field.group(1))
+        if (isinstance(val, list) and len(val) == 3
+                and all(isinstance(v, (int, float)) and v > 0 for v in val)):
+            return (f"design_intent.function.{field.group(1)} is "
+                    f"[{', '.join(f'{v:g}' for v in val)}]")
+        return ""
+    asks = list(_ASKS_SCREWS.finditer(text))
+    if asks and re.search(r"enclosure", text, re.I):
+        params = _plan_params(plan)
+        box = next((st for st in steps
+                    if fusion_actions.step_action(st) == "enclosure"), None)
+        if box is None or _box_closure(box, params) != "screws":
+            return ""
+        read = _enclosure_box(box, params)
+        screw = (read["slots"]["screw"] if read else None) or (
+            "M" + m.group(1) if (m := _SCREW_SLOT.search(box)) else "M3")
+        wanted = {a.group(1).upper() for a in asks if a.group(1)}
+        if wanted and wanted != {screw.upper()}:
+            return ""
+        return (f"the [enclosure] step is closed with screws, at {screw}"
+                + (" (the slot's default)" if not _SCREW_SLOT.search(box) else ""))
+    return ""
 
 
 def _corner_radius_agrees(text: str, corner: float) -> bool:
