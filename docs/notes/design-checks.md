@@ -3625,3 +3625,14 @@ the live run built, and all four build in the block this repair centres.
 `test_plan_repair` covers the SD frame, the x-only gear frame, and two
 silences: a centred plan, and a +Y notch at half the width.
 
+**A block that says so (2026-10-13).** The next SD-holder run
+(20261013_085444) planned a different design: four cards standing in front
+slots. Its block step said outright "size holder_width X, holder_depth Y,
+holder_height Z, with one corner at the origin (0,0,0)", and its slots were
+placed "at (slot_x1, 0, ...)". None of that was read. The stated corner was
+honoured only for `[enclosure]` (#262), the size named its axes after the
+values, and positions had to follow the word "centre". All three are read now.
+A stated corner shifts both axes unless a position contradicts it. Replayed,
+this adds exactly that plan and changes nothing else. `test_plan_repair`
+covers it.
+

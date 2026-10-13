@@ -700,6 +700,14 @@ _gear = _blk(["1. [extrude_rectangle] Plate of length 160, width 30, thickness 4
               "3. [face_pocket] Pocket on the top face centred at (140, 0)."], {})
 check("  ...only along the axis whose positions say so",
       "center_x_mm=160/2" in _gear and "center_y_mm" not in _gear, _gear)
+# 20261013_085444: "size holder_width X, holder_depth Y, holder_height Z, with
+# one corner at the origin", slots "at (slot_x1, 0, ...)".
+_said = _blk(["1. [extrude_rectangle] Create a solid block 'Holder' with size "
+              "hw X, hd Y, hh Z, with one corner at the origin (0,0,0).",
+              "2. [face_pocket] Cut a slot on the front face (-Y) at (hx, 0, 14)."],
+             {"hw": 17.5, "hd": 34.4, "hh": 27.4, "hx": 2.75})
+check("  ...and a block that SAYS its corner is at the origin, sized by axis",
+      "center_x_mm=hw/2" in _said and "center_y_mm=hd/2" in _said, _said)
 check("  ...and not at all for a block whose features are measured from its centre",
       "center_" not in _blk(["1. [extrude_rectangle] Block of length 60, width 40.",
                              "2. [cut_pocket] Pocket on top centred at (-15, 0).",
@@ -795,4 +803,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=106))
+raise SystemExit(report(min_checks=107))
