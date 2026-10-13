@@ -127,6 +127,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _box_size_from_parameters(fixed)
     if note:
         notes.append(note)
+    note = _cavity_from_pockets(fixed)
+    if note:
+        notes.append(note)
     note = _lid_is_on_top(fixed)
     if note:
         notes.append(note)
@@ -966,6 +969,52 @@ def _box_size_from_parameters(plan: dict) -> str:
     return (f"named the box's size in step {box + 1}: length_mm={names['length']}, "
             f"width_mm={names['width']}, height_mm={names['height']} — the plan "
             f"declared them and the [enclosure] step never said which they were")
+
+
+def _cavity_from_pockets(plan: dict) -> str:
+    """State the cavity a plan's own identical pockets cut, when it gives none.
+
+    20261013's SD-card holder cut four pockets, each "length pocket_length,
+    width pocket_width, depth pocket_depth", and gave `function.cavity_mm`
+    nothing: the gate spent a round asking for "the space it sits in". The
+    pockets say it — length along X, width along Y, depth down Z, the part's
+    own axes — so when every `[cut_pocket]` states the same three, they are
+    the cavity.
+    """
+    intent = plan.get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if not isinstance(fn, dict) or design_checks._three_dims(fn.get("cavity_mm")):
+        return ""
+    if not (fn.get("article_mm") or fn.get("holds")):
+        return ""
+    # A box's cavity is its inside, not a pocket in its floor: a Pi 5 case's
+    # 0.8 mm board recess is not where the board's 17.6 mm goes.
+    if any(fusion_actions.step_action(st) in ("enclosure", "shell_body")
+           for st in plan["steps"]):
+        return ""
+    params = design_checks._plan_params(plan)
+    sizes = set()
+    for st in plan["steps"]:
+        if fusion_actions.step_action(st) != "cut_pocket":
+            continue
+        got = []
+        for key in ("length", "width", "depth"):
+            m = re.search(rf"\b{key}(?:_mm)?\s*[=:]?\s*([\w.]+)", st, re.I)
+            val = design_checks._plan_value(m.group(1), params) if m else None
+            if not val:
+                return ""
+            got.append(round(val, 3))
+        sizes.add(tuple(got))
+    if len(sizes) != 1:
+        return ""
+    cav = list(sizes.pop())
+    art = design_checks._three_dims(fn.get("article_mm"))
+    if art and any(c < a - 0.01 for c, a in zip(sorted(cav)[:2], sorted(art)[:2])):
+        return ""        # a pocket the article cannot sit in is not its cavity
+    fn["cavity_mm"] = cav
+    return (f"set design_intent.function.cavity_mm to {cav} — every pocket the "
+            f"plan cuts is {cav[0]:g} x {cav[1]:g} x {cav[2]:g} mm, and the "
+            f"function stated no cavity")
 
 
 def _set_box_slot(plan: dict, key: str, value: float) -> str | None:

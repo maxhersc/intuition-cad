@@ -716,6 +716,34 @@ check("  ...nor for a +Y-face notch at a centred block's half width",
       "center_" not in _blk(["1. [extrude_rectangle] Block of length 60, width 40.",
                              "2. [cut_pocket] Pocket on top centred at (0, 0).",
                              "3. [face_pocket] Notch on the +Y face centred at (0, 20)."], {}))
+# 20261013_090617: four identical card pockets and no function.cavity_mm; the
+# gate spent a round asking for "the space it sits in".
+def _cav(steps, fn, params):
+    return plan_repair.repair({"design_intent": {"archetype": "a holder",
+                                                 "function": fn},
+                               "parameters": [{"name": k, "value_mm": v}
+                                              for k, v in params.items()],
+                               "steps": steps})[0]["design_intent"]["function"]
+
+
+_card_fn = {"holds": "a full-size SD card", "article_mm": [32, 24, 2.1]}
+_pk = [f"{i}. [cut_pocket] Pocket into the top: length pl, width pw, depth pd, "
+       f"centre at (0, {y}, 2)." for i, y in ((2, -13), (3, 13))]
+_got = _cav(["1. [extrude_rectangle] Block length 36, width 60, height 4.5."] + _pk,
+            dict(_card_fn), {"pl": 32.4, "pw": 24.4, "pd": 2.5})
+check("identical pockets that hold the article are stated as its cavity",
+      _got.get("cavity_mm") == [32.4, 24.4, 2.5], _got)
+check("  ...not when the pockets differ",
+      "cavity_mm" not in _cav(["1. [extrude_rectangle] Block length 36, width 60, height 4.5.",
+                               _pk[0], "3. [cut_pocket] Pocket: length 10, width 10, "
+                               "depth 1, centre at (0, 20, 2)."],
+                              dict(_card_fn), {"pl": 32.4, "pw": 24.4, "pd": 2.5}))
+check("  ...nor in a box, whose cavity is its inside",
+      "cavity_mm" not in _cav(["1. [enclosure] Build base and lid: length_mm=101, "
+                               "width_mm=69, height_mm=28, closure screws.",
+                               "2. [cut_pocket] Board recess: length 86, width 57, "
+                               "depth 0.8, centre at (0, 0, 2)."],
+                              {"holds": "spare parts"}, {}))
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -803,4 +831,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=107))
+raise SystemExit(report(min_checks=110))

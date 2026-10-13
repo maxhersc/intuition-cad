@@ -74,6 +74,7 @@ what it was load-bearing for.
 - A box step that never says how big the box is — 2026-10-12
 - The spec's openings follow the board's laid-out openings — 2026-10-12
 - A block whose features are measured from its corner — 2026-10-12
+- A cavity the plan's own pockets state — 2026-10-13
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3635,4 +3636,26 @@ values, and positions had to follow the word "centre". All three are read now.
 A stated corner shifts both axes unless a position contradicts it. Replayed,
 this adds exactly that plan and changes nothing else. `test_plan_repair`
 covers it.
+
+## A cavity the plan's own pockets state — 2026-10-13
+
+The SD-holder rerun 20261013_090617 cut four pockets, each "length
+pocket_length, width pocket_width, depth pocket_depth", and gave
+`function.cavity_mm` nothing. The gate's first round asked for "the space it
+sits in". Meanwhile the fit and release checks, which read `cavity_mm`, were
+silent. The real defect, that the card sits below the mouth with no notch,
+had to wait a round to be seen. `plan_repair._cavity_from_pockets` states the
+cavity when:
+
+- the function holds an article and states no cavity;
+- every `[cut_pocket]` gives the same length, width and depth, which are
+  along X, along Y and down Z, the part's own axes;
+- the pocket can hold the article: its two smaller sizes at least the
+  article's two smaller sizes.
+
+Not in a box, whose cavity is its inside: a Pi case's 0.8 mm board recess is
+not where the board goes. On that plan the gate's FIRST round now names the
+real problem. Replayed over the logs, it fires on 6 runs, SD-card and USB
+holders, and every cavity is right. `test_plan_repair` covers the fill, and
+the different-pockets and box silences.
 
