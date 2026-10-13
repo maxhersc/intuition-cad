@@ -4661,6 +4661,95 @@ check("  ...and so is a lid hole after an enclosure that is NOT screwed",
       design_checks._enclosure_redrill_findings({"steps": [
           _ENC.replace("screws", "lip"), "3. [hole] a finger hole in the lid"]}) == [])
 
+check("  ...and sends a counterbore to the enclosure's screw_head slot, never "
+      "to its own centres: 20261012_231545 centred one as told and the kernel "
+      "refused it",
+      "screw_head counterbore" in _rd[0].text
+      and "centre it on exactly" not in _rd[0].text, _rd[0].text)
+
+section("[enclosure] screw_head counterbore needs a lid deep enough for the head")
+_SUNK = _ENC + ", screw=M3, screw_head=counterbore"
+_hf = design_checks._enclosure_head_findings({"steps": [_SUNK]})
+check("a 2 mm lid cannot sink an M3 head flush: blocked, with the 4 mm to use",
+      len(_hf) == 1 and _hf[0].blocking and "at least 4 mm thick" in _hf[0].text,
+      [x.text for x in _hf])
+check("  ...a 4 mm lid is silent",
+      design_checks._enclosure_head_findings(
+          {"steps": [_SUNK.replace("lid_mm=2", "lid_mm=4")]}) == [])
+check("  ...plain heads on the 2 mm lid are silent",
+      design_checks._enclosure_head_findings({"steps": [_ENC]}) == [])
+check("  ...and the box is still READ, so the checks that measure it keep "
+      "working on the plan whose lid is too thin",
+      design_checks.box_size({"steps": [_SUNK]}) is not None)
+check("  ...and check_plan carries the finding",
+      any("at least 4 mm thick" in f.text for f in design_checks.check_plan(
+          {"design_intent": {"archetype": "a case"}, "parameters": [],
+           "steps": [_SUNK]}, None)))
+
+section("a signature promising a lip the screwed [enclosure] cannot build")
+# 20261012_212825 and _231545, verbatim: the lip went into the box step's
+# prose, the box is closed with screws, and nothing built it.
+_LIP_SIG = ("A 1 mm deep internal lip on the lid's inner perimeter that seats "
+            "inside the base's outer wall, giving a self-locating fit.")
+_PI_BOX = ("2. [enclosure] Build base and lid with screw closure: base external "
+           "footprint external_length × external_width, height external_height "
+           "- lid_thickness (lid sits on top), wall thickness wall_thickness, "
+           "lid thickness lid_thickness; closure=screws, screw=M3, corner_r_mm=3. "
+           + _LIP_SIG)
+_lp = design_checks._enclosure_lip_promise_findings(
+    {"signature": _LIP_SIG}, {"steps": ["1. [user_parameters] sizes", _PI_BOX,
+                                        "3. [fillet_edges] the inner lip edges at R0.2"]})
+check("a lip signature on a screw-closed [enclosure] with no step building it "
+      "is blocked, even though the words are in the box step",
+      len(_lp) == 1 and _lp[0].blocking and "step 2" in _lp[0].text
+      and "closed with screws" in _lp[0].text, [x.text for x in _lp])
+check("  ...a box closed with a lip builds it: silent",
+      design_checks._enclosure_lip_promise_findings(
+          {"signature": _LIP_SIG},
+          {"steps": [_PI_BOX.replace("closure=screws, screw=M3", "closure=lip")
+                     .replace("screw closure", "lid")]}) == [])
+check("  ...a step that really makes geometry and names the lip may build it: "
+      "silent",
+      design_checks._enclosure_lip_promise_findings(
+          {"signature": _LIP_SIG},
+          {"steps": [_PI_BOX, "3. [extrude_rectangle] the lip ring under 'Lid', "
+                              "operation join"]}) == [])
+check("  ...and check_plan carries it",
+      any("promises a lip" in f.text for f in design_checks.check_plan(
+          {"design_intent": {"signature": _LIP_SIG}, "parameters": [],
+           "steps": ["1. [user_parameters] sizes", _PI_BOX]}, None)))
+check("  ...a signature with no lip in it: silent",
+      design_checks._enclosure_lip_promise_findings(
+          {"signature": "Recessed screw heads"}, {"steps": [_PI_BOX]}) == [])
+
+section("an inspector asking for the R3 corners the [enclosure] already drew")
+# 20261012_231545's inspector, verbatim. The box drew R3 into its footprint,
+# the state lists only fillet radii, and the rebuild this started never ended.
+_D1 = ("D1: Outer vertical edges lack the required R3 fillet; state fillet "
+       "radii are R0.2 and R0.3 only, leaving sharp edges where a hand "
+       "contacts the case.")
+_ref = design_checks.refuted_issues([_D1], {"steps": [_PI_BOX]})
+check("the objection is answered by the plan, with the box's radius",
+      len(_ref) == 1 and "R3 into the footprint" in _ref[0][1], _ref)
+check("  ...an unstated radius is the box's default 3, not sharp",
+      len(design_checks.refuted_issues(
+          [_D1], {"steps": [_PI_BOX.replace(", corner_r_mm=3", "")]})) == 1)
+check("  ...a box drawn square (corner_r_mm=0) leaves the objection standing",
+      design_checks.refuted_issues(
+          [_D1], {"steps": [_PI_BOX.replace("corner_r_mm=3", "corner_r_mm=0")]})
+      == [])
+check("  ...an objection asking for a DIFFERENT radius stands",
+      design_checks.refuted_issues(
+          ["D1: the outer vertical edges are sharp; the intent asks for R6"],
+          {"steps": [_PI_BOX]}) == [])
+check("  ...as does one about an opening's edges, not the outside corners",
+      design_checks.refuted_issues(
+          ["D1: the USB opening's vertical edges are sharp"],
+          {"steps": [_PI_BOX]}) == [])
+check("  ...and with no [enclosure] at all",
+      design_checks.refuted_issues(
+          [_D1], {"steps": ["1. [extrude_rectangle] a block"]}) == [])
+
 section("an [enclosure] not closed with screws, then screwed shut by hand")
 _PLAIN = "2. [enclosure] base and lid: length_mm=90, width_mm=61, height_mm=34"
 _hs = design_checks._enclosure_hand_screws_findings({"steps": [

@@ -866,6 +866,53 @@ def _numbers(text) -> set[float]:
     return out
 
 
+_LIP_WORD = re.compile(r"\blip\b", re.I)
+#: Actions that finish or file what exists and so never build a lip.
+_NOT_A_BUILDER = ("enclosure", "fillet_edges", "chamfer_edges",
+                  "make_component", "user_parameters")
+
+
+def _enclosure_lip_promise_findings(intent: dict, plan: dict) -> list[Finding]:
+    """A signature promising a lip that the plan's `[enclosure]` cannot build.
+
+    20261012_212825's Pi 5 case named "a 1 mm deep internal lip on the lid's
+    inner perimeter" as its signature and wrote that sentence into its
+    `[enclosure]` step — closed with screws, which hangs no ring under the
+    lid. `_signature_findings` passed it, because the words were in a step.
+    The case was built without a lip, and the change run after it was failed
+    by its inspector for the missing lip and sent into a rebuild that cut an
+    87 x 58 pocket into the lid's underside to fake one.
+
+    Silent when any `[enclosure]` is closed with a lip, or when a step that
+    really makes geometry (anything but the box itself, a finishing pass or
+    filing) mentions the lip — that one may build it.
+    """
+    if not _LIP_WORD.search(str(intent.get("signature") or "")):
+        return []
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    boxes = [(i, c) for i, c in ((i, _box_closure(st, params))
+                                 for i, st in enumerate(steps)
+                                 if fusion_actions.step_action(st) == "enclosure")
+             if c]
+    if not boxes or any(c == "lip" for _, c in boxes):
+        return []
+    if any(_LIP_WORD.search(st)
+           and fusion_actions.step_action(st) not in _NOT_A_BUILDER
+           for st in steps):
+        return []
+    at, closure = boxes[0]
+    return [Finding(
+        "D2",
+        f"design_intent.signature promises a lip, and nothing in the plan "
+        f"builds one: step {at + 1}'s [enclosure] is closed with {closure}, "
+        f"which hangs no ring under the lid, and no other step makes it. "
+        f"Closure lip builds that ring (and then no screws); otherwise name a "
+        f"signature a step really builds.",
+        blocking=True)]
+
+
 def _signature_findings(intent: dict, plan: dict) -> list[Finding]:
     """The one field that asks for a design rather than a description.
 
@@ -1821,12 +1868,14 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     if well_formed:
         findings += _intent_findings(intent)
         findings += _signature_findings(intent, plan or {})
+        findings += _enclosure_lip_promise_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {},
                                        _article_shortest(requirements))
         findings += _article_spec_findings(intent, requirements)
         findings += _frame_findings(plan or {}, intent)
         findings += _enclosure_findings(plan or {})
         findings += _enclosure_redrill_findings(plan or {})
+        findings += _enclosure_head_findings(plan or {})
         findings += _enclosure_hand_screws_findings(plan or {}, brief)
         findings += _named_part_findings(plan or {}, brief)
         findings += _device_height_findings(intent, plan or {}, requirements,
@@ -5723,15 +5772,43 @@ def _enclosure_redrill_findings(plan: dict) -> list[Finding]:
             where = (" — at " + ", ".join(f"({x:g}, {y:g})" for x, y in bosses))
         except Exception:                                   # noqa: BLE001
             where = ""
+    # THE SLOT, NOT THE POSITIONS. This used to say "centre it on exactly
+    # those positions", and 20261012_231545 did: the kernel then refused every
+    # centred counterbore because it made no NEW hole, and the builder, never
+    # shown the positions, moved it four times and gave the step up.
     return [Finding(
         "D9",
         f"Step {at + 1}'s [enclosure] with closure screws already drills a "
         f"clearance hole through the lid above each corner boss{where}. "
         f"Step{'s' if len(redrill) > 1 else ''} "
         f"{', '.join(map(str, redrill))} drill{'' if len(redrill) > 1 else 's'} "
-        f"the lid again: drop {'them' if len(redrill) > 1 else 'it'}, or, for a "
-        f"counterbore for the screw heads, centre it on exactly those positions.",
+        f"the lid again: drop {'them' if len(redrill) > 1 else 'it'}. For the "
+        f"screw heads sunk flush, give step {at + 1} screw_head counterbore "
+        f"instead — it recesses those same holes, and the lid must be the "
+        f"head's depth plus 1 mm thick (4 mm for M3).",
         blocking=True)]
+
+
+def _enclosure_head_findings(plan: dict) -> list[Finding]:
+    """`[enclosure] screw_head=counterbore` on a lid too thin to sink the head.
+
+    The action refuses it (`fusion_actions.enclosure_head_problem`), and a
+    refusal found only by the builder costs a build; the arithmetic is the
+    plan's own numbers, so it is said here, with the thickness to use.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    out: list[Finding] = []
+    for i, st in enumerate(steps):
+        if "[enclosure]" not in st:
+            continue
+        box = _enclosure_box(st, params)
+        problem = ((box or {}).get("slots") or {}).get("head_problem")
+        if problem:
+            out.append(Finding("D3", f"Step {i + 1}'s [enclosure]: {problem}.",
+                               blocking=True))
+    return out
 
 #: The thinnest strip of wall worth leaving between two openings in one face.
 OPENING_WEB_MM = 1.5
@@ -7095,8 +7172,18 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
     slots["closure"] = str(slots["closure"]).lower()
     if slots.get("screw") not in fusion_actions.ENCLOSURE_SCREWS:
         slots["screw"] = "M3"
+    if str(slots.get("screw_head") or "").lower() not in ("plain", "counterbore"):
+        slots["screw_head"] = "plain"
+    slots["screw_head"] = str(slots["screw_head"]).lower()
+    # A lid too thin for the sunk head is ONE finding of its own
+    # (`_enclosure_head_findings`), not a box that cannot be read: refused
+    # here, every check that measures the box would go quiet on it.
+    head = fusion_actions.enclosure_head_problem(slots)
+    if head:
+        slots["head_problem"] = head
     try:
-        return dict(fusion_actions.enclosure_layout(slots), slots=slots)
+        return dict(fusion_actions.enclosure_layout(
+            dict(slots, screw_head="plain") if head else slots), slots=slots)
     except (fusion_actions.ActionError, KeyError, TypeError, ValueError):
         return None
 
@@ -9897,6 +9984,64 @@ _OUTLINE_MISREAD = re.compile(
 #: An objection that the base and the lid are apart.
 _LID_APART = re.compile(r"\bjoint|disjoint|separate bod|not attached|"
                         r"disconnected|fall(?:s)? apart", re.I)
+#: An objection about the box's upright OUTSIDE corners — not an opening's edges.
+_OUTER_CORNERS = re.compile(
+    r"\b(?:outer|outside|exterior|external)\s+(?:vertical|upright)\s+"
+    r"(?:edges?|corners?)|\b(?:vertical|upright)\s+(?:outer|outside)\s+"
+    r"(?:edges?|corners?)", re.I)
+#: ...saying they are unfinished.
+_CORNERS_BARE = re.compile(r"\bsharp|\black|\bmissing|\bno\s+(?:R|fillet|round)|"
+                           r"\bwithout\b|\bonly\s+R|\babsent", re.I)
+_RADIUS_SAID = re.compile(r"\bR\s*(\d+(?:\.\d+)?)\b|(\d+(?:\.\d+)?)\s*mm\s+"
+                          r"(?:fillet|radius|round)", re.I)
+
+
+def _box_corner_radius(steps: list[str], plan: dict) -> float | None:
+    """The radius an `[enclosure]` step draws its upright corners at, if any.
+
+    Read from the step's own words when the whole box cannot be: a step
+    sizing the box by parameter names ("external_length × external_width")
+    is unreadable to `_enclosure_box`, and 20261012_231545's was one. An
+    unstated radius is the action's default, which is not zero.
+    """
+    params = _plan_params(plan)
+    for st in steps:
+        if fusion_actions.step_action(st) != "enclosure":
+            continue
+        box = _enclosure_box(st, params)
+        if box is not None:
+            raw = box["slots"].get("corner_r_mm")
+        else:
+            said = re.search(r"\bcorner_r(?:_mm)?\s*[=:]?\s*([\w.]+)", st, re.I)
+            raw = (_plan_value(said.group(1), params) if said
+                   else _enclosure_default("corner_r_mm"))
+        try:
+            radius = float(raw or 0)
+        except (TypeError, ValueError):
+            continue
+        if radius > 0:
+            return radius
+    return None
+
+
+def _enclosure_default(slot: str):
+    return next((sl.default for sl in fusion_actions.get("enclosure").slots
+                 if sl.name == slot), None)
+
+
+def _box_closure(step: str, params: dict) -> str | None:
+    """How an `[enclosure]` step closes its lid, read loosely if need be."""
+    box = _enclosure_box(step, params)
+    if box is not None:
+        return box["slots"].get("closure")
+    said = re.search(r"\bclosure\s*[=:]?\s*[\x22\x27`]?(plain|lip|screws)\b",
+                     step, re.I)
+    if said:
+        return said.group(1).lower()
+    if re.search(r"\bscrew\s+closure\b|\bscrew\s*[=:]?\s*[\x22\x27`]?M\d",
+                 step, re.I):
+        return "screws"
+    return None
 
 
 def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]]:
@@ -9915,12 +10060,19 @@ def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]
         definition carries none (5 of 245; pi4c's rebuild began with one);
       * "the base and lid are apart" on a plan whose `[enclosure]` builds
         them as two parts on purpose, unless the plan also has a `[hinge]`
-        (then a missing hinge is a real claim) or the objection names one.
+        (then a missing hinge is a real claim) or the objection names one;
+      * "the outer vertical edges lack the R3 fillet" on a plan whose
+        `[enclosure]` draws those corners at R3 itself. They are in the
+        footprint, not in the fillet radii the state lists, and
+        20261012_231545's inspector read that absence as a defect and started
+        a rebuild of a correct case. An objection naming a different radius
+        stands.
     """
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
     boxed = any(fusion_actions.step_action(st) == "enclosure" for st in steps)
     hinged = any(fusion_actions.step_action(st) == "hinge" for st in steps)
+    corner = _box_corner_radius(steps, plan or {}) if boxed else None
     out = []
     for issue in issues:
         text = str(issue)
@@ -9935,7 +10087,25 @@ def refuted_issues(issues: list[str], plan: dict | None) -> list[tuple[str, str]
               and _LID_APART.search(text) and not re.search(r"hinge", text, re.I)):
             out.append((text, "[enclosure] builds the base and the lid as two "
                               "parts on purpose: the lid lifts off"))
+        elif (corner is not None and _OUTER_CORNERS.search(text)
+              and _CORNERS_BARE.search(text)
+              and _corner_radius_agrees(text, corner)):
+            out.append((text, f"[enclosure] draws its upright outside corners "
+                              f"at R{corner:g} into the footprint; they are "
+                              f"rounded, and are not fillets, so they are not "
+                              f"listed under the fillet radii"))
     return out
+
+
+def _corner_radius_agrees(text: str, corner: float) -> bool:
+    """No radius named, or the box's own among those named.
+
+    An objection asking for a DIFFERENT radius than the box drew is a real
+    claim about the part and stands; one asking for the radius the box
+    already has is the false one 20261012_231545 rebuilt for.
+    """
+    said = [float(a or b) for a, b in _RADIUS_SAID.findall(text)]
+    return not said or any(abs(r - corner) <= 0.05 for r in said)
 
 
 def blocking_texts(findings: list[Finding]) -> list[str]:

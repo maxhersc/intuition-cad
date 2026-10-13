@@ -31,6 +31,7 @@ Sections in this file:
 - A face named by its axis was refused for its spelling
 - The box action tells the planner a board's case is always it — 2026-10-12
 - A notch through an open rim is a window — 2026-10-13
+- A counterbore on a hole the box already drilled — 2026-10-13
 
 
 ## The action catalog — the builder stops writing code
@@ -5319,4 +5320,42 @@ geometry, rebuilt in the real kernel with this change and #312's frame
 repair, gives 4 of 4 pockets that hold a card with 0.4 mm clearance, keep a
 2 mm floor and have a notch. `test_kernel` covers a rim notch accepted and a
 shallow one still refused. Without the change, the first fails.
+
+## A counterbore on a hole the box already drilled — 2026-10-13
+
+**The kernel's `counterbore` could not succeed on an `[enclosure]` lid.**
+Closure `screws` drills a Ø3.4 clearance hole through the lid above each
+corner boss. A counterbore centred on one of those holes adds no NEW passage,
+and the guard said the part must gain one, so it refused every correctly
+placed counterbore as having "clipped an edge". In 20261012_231545 (a Pi 5
+case, then "counterbore the lid screw holes") the builder was never told
+where the holes were, (±41.56, ±27.06). It tried (43.5, 29), (42.5, 28),
+(42, 27) and (42, 27.5), got the same refusal four times, and the step was
+given up. The gate's own D9 note had told the planner to "centre it on
+exactly those positions", which is the one placement the kernel refused.
+
+Three changes, each behind its own tests:
+
+- **`ops.counterbore` reads the holes already there before it cuts**
+  (`_through_holes_near`: a closed circle on a vertical axis whose bore holds
+  no material top to bottom; the closed test leaves out a rounded corner's
+  quarter arc). Over one, it must leave the hole count as it was and remove
+  the ring the hole left. Beside one, close enough to run into it, it is
+  refused with that hole's centre in the message, because that is the number
+  the caller is missing.
+- **`[enclosure]` sinks its own heads**: `screw_head` `plain` (the default,
+  unchanged) or `counterbore`, which cuts each lid hole as a counterbore at
+  the bosses it already computes (`ENCLOSURE_HEADS`: M3 Ø6 × 3, M4 Ø8 × 4).
+  A lid thinner than the head plus `ENCLOSURE_HEAD_FLOOR_MM` (1 mm) is
+  refused with the thickness to use (`enclosure_head_problem`).
+- **The plan hears about it first.** D9's redrill note now sends a lid
+  counterbore to the slot instead of to the enclosure's centres, and
+  `_enclosure_head_findings` blocks a lid too thin for the sunk head. The
+  box is still read with plain heads for every other check, so a too-thin
+  lid is one finding rather than every box check going quiet.
+
+The gate's reviewer view grew 160 characters for the slot and the notes, to
+32,145, and its budget was raised to 32,200 for it, by the same rule as the
+earlier raises: the gate has to know the box sinks its own heads, or it keeps
+prescribing a separate `[counterbore]`.
 

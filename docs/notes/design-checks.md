@@ -77,6 +77,7 @@ what it was load-bearing for.
 - A cavity the plan's own pockets state — 2026-10-13
 - The spec's article goes into a plan that leaves it out — 2026-10-13
 - An enclosure closes every side the plan left out — 2026-10-13
+- A lip the box never builds, and corners the box already rounded — 2026-10-13
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3710,4 +3711,38 @@ spec and failing itself for it. The layout now keeps the plan's own height
 when it states the same footprint, within 1 mm, and something taller. On that
 plan, `check_plan` then has no blocking finding. `test_plan_repair` covers
 it.
+
+## A lip the box never builds, and corners the box already rounded — 2026-10-13
+
+20261012_231545's geometry review failed a correct Pi 5 case on two
+objections and sent it into a 29-minute rebuild that never finished. Both
+were answered by the plan, and nothing said so.
+
+- **"Outer vertical edges lack the required R3 fillet."** The `[enclosure]`
+  drew those corners at R3 into its footprint (`corner_r_mm`, default 3). The
+  state lists fillet radii, and a rounded footprint is not a fillet, so the
+  inspector read R0.2 and R0.3 and called the corners sharp.
+  `refuted_issues` now answers an objection about the upright OUTSIDE corners
+  being unfinished when the plan's box rounds them. An objection naming a
+  different radius than the box drew still stands, as does one about an
+  opening's edges, or one on a box drawn square.
+- **"The signature 1 mm internal lip is missing."** It was never in the plan
+  to build. The planner's signature promised a lip, and it wrote that
+  sentence into the `[enclosure]` step's prose, closed with screws, which
+  hangs no ring under the lid. `_signature_findings` passed it because the
+  words were in a step. `_enclosure_lip_promise_findings` blocks a lip
+  signature when every box is closed with something other than a lip and no
+  step that really makes geometry names the lip. The rebuild had tried to
+  fake the lip by cutting an 87 × 58 pocket into the lid's underside.
+
+Both read the box's closure and corner radius from the step's own words
+when `_enclosure_box` cannot read the whole box. This step sized the box by
+parameter names ("external_length × external_width"), which leaves
+`_enclosure_box` with no length.
+
+**Swept before shipping.** Over every logged plan (186), the lip check fires
+on 7: every plan of the two Pi 5 runs that carried the lip signature, and
+nothing else. Over every logged inspection issue (180), the corner answer
+fires on 1: the objection above. `test_design_checks` pins both, with the
+runs' own text.
 

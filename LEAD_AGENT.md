@@ -249,6 +249,13 @@ fast path, which edits the open document in place and cannot collide with
 anything. Inside a single run, the critique → rebuild loop in
 `build_and_review` still works on that run's own document, unchanged.
 
+**Changed 2026-10-13 for one path: `amend` builds onto the open part**
+(`CHANGES.md`). It does so by rewinding, which removes all three reasons
+above. The revert deletes everything from the first changed step on, so
+nothing collides with an old copy of itself. No teardown is written by
+anyone. The document only ever holds one design. Every other build entry
+still opens a fresh document.
+
 The two tools that act on the part as it stands, `review` and `materials`, do
 **not** open a document. They run only when the sync check (section 5a) says
 the open document is this session's design. Otherwise they are refused with

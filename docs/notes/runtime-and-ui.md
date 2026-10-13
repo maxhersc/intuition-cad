@@ -7,6 +7,7 @@ Sections in this file:
 - The lead agent — the user talks to one agent about the design
 - The parametric fast path — the one edit shortcut a text editor cannot have
 - The fast path replays the build, because no catalog feature followed a parameter
+- A change is built onto the part, not redesigned — 2026-10-13
 - A transient gateway failure does not kill a run
 - The reference photo had no way in, and everything built on it ran empty
 - The models can run on this machine, and a provider is not a model name
@@ -330,6 +331,55 @@ parameters step inside the replayed range has the new value substituted
 recipe is only as good as what the builder wrote: a builder that typed
 numbers instead of parameter names leaves nothing to replay, and the edit
 falls back to setting the parameter and reporting that nothing moved.
+
+## A change is built onto the part, not redesigned — 2026-10-13
+
+**A change to a finished part cost a whole new design.** In 20261012_231545
+a Pi 5 case was built in 28 minutes. Then "add a counterbore to the lid
+screw holes" went to the lead's `replan`:
+
+- the planner rewrote the whole plan four times, two of them moving every
+  coordinate;
+- the gate spent four replans on objections to steps the change never
+  touched;
+- every step was built again in a new document;
+- the review then started a rebuild over two findings that were not real.
+
+44 calls, 57 minutes, and no counterbores. `CHANGES.md` is the design note.
+The pieces:
+
+- **The planner returns edits** (`designPlannerAgent`'s `amend` tool:
+  insert, replace, remove, set a parameter) and **`plan_diff` applies them**,
+  so a step no edit names cannot move. A whole plan written instead is
+  compared step by step (`plan_diff.compare`), and one that rewrote more than
+  `MAX_AMEND_EDITS` steps is refused as a replan.
+- **The gate judges the change** (`_amend_gate`). Only a `check_plan`
+  finding the change brought is blocking, compared with step numbers set
+  aside. The reviewer is shown the change and asked once, and
+  `MAX_AMEND_REVISIONS` (1) revision follows, checked by arithmetic only.
+- **The build rewinds and replays** (`build_amendment`):
+  - The document goes back to just before the first step the change
+    reaches.
+  - Each kept step replays its recipe entries; `plan_step` is now on every
+    entry.
+  - Each new or changed step goes to the builder, scoped to that step
+    (`ctx.build_scope`): other steps show as `[=]`, an action labelled with
+    one of them is refused before it runs, and the build ends once its steps
+    are built.
+  - A kept step that no longer replays goes to the builder with the error.
+  - If anything cannot be built, the old tail is replayed and the part, plan
+    and recipe are exactly as they were.
+- **The lead's `amend` is the default** for a change to a built design.
+  `amend_refusal` is the harness's rule, and the lead's design block shows
+  its reason. `undo` puts the last change back with no model call, one
+  level.
+- **One review after the build, which reports and cannot rebuild.**
+
+On the real kernel with the model scripted: four model calls for a
+counterbore through `run_from`, no builder call for a removal or a
+parameter, and undo exact each time. Not yet run with a live model or in
+Fusion; `CHANGES.md` section 8 lists what is not verified.
+
 
 ## A transient gateway failure does not kill a run
 

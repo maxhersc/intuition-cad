@@ -305,7 +305,10 @@ def _renumber(plan: dict, order: list[int], steps: list[str],
     those citations, so a step moved without them would leave the plan
     pointing at the wrong one.
     """
-    new_of = {old + 1: new + 1 for new, old in enumerate(order)}
+    # None in *order* is a step that is new here (`plan_diff` inserts them):
+    # it has no old number to be cited by.
+    new_of = {old + 1: new + 1 for new, old in enumerate(order)
+              if old is not None}
     # A step that was REMOVED is cited as the step that now does its job.
     for gone, kept in (alias or {}).items():
         new_of[gone + 1] = new_of[kept + 1]

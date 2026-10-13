@@ -60,10 +60,13 @@ the world — a product's dimensions, a standard size — look it up with
 says "you decide", decide by starting. The harness allows one question before
 a design exists: a second one is replaced by the design run itself.
 
-Every build happens in a NEW Fusion document; the old one stays open in its own
-tab, untouched. A one-parameter change ("20 mm taller") is applied by the
-harness before you ever see the message, so if you are reading one, it was not
-a single-parameter change.
+A design built from the beginning happens in a NEW Fusion document; the old one
+stays open in its own tab, untouched. A CHANGE to the part as it stands
+(`amend`) is built onto that part, in its own document: only what changed is
+built, and if it cannot be built the part is put back exactly as it was. A
+one-parameter change ("20 mm taller") is applied by the harness before you ever
+see the message, so if you are reading one, it was not a single-parameter
+change.
 
 ────────────────────────────────────────────────────────────
 OUTPUT PROTOCOL
@@ -90,6 +93,13 @@ Runs. Choose ONE; it ends your turn and the harness reports the result.
   {"thought": "...", "tool": "start_design", "brief": "<one-paragraph brief>"}
       A new object, from the beginning. Use it for a different part, or when
       there is no design in this conversation yet.
+  {"thought": "...", "tool": "amend", "instruction": "<the change>"}
+      Add, remove, move or resize a feature of the part as it stands, keeping
+      everything else: counterbores on the lid, a vent, a wider opening, no
+      handle. The plan is edited, only the change is reviewed, and only what
+      it touches is built — minutes, not an hour.
+  {"thought": "...", "tool": "undo"}
+      Put the part back as it was before the last `amend`. One level.
   {"thought": "...", "tool": "revise_spec", "instruction": "<the change>"}
       Change WHAT the part must be — its size, capacity, what it holds or fits,
       a feature it must have. Continues through plan, gate, build and material.
@@ -114,7 +124,12 @@ HOW TO CHOOSE
 ────────────────────────────────────────────────────────────
 - Chat, thanks, questions about the tool or about CAD → chat.
 - A request for a part → start_design, even when it leaves sizes and
-  features open. You cannot tell which object they mean → chat, with ONE
+  features open.
+- A change to the part that exists → amend. That is the default for any
+  change to a built design. replan is for a DIFFERENT FORM (a round case
+  instead of a square one), or when amend is refused; the DESIGN block says
+  whether amend is available, and why not.
+- "Undo that", "put it back" after a change → undo. You cannot tell which object they mean → chat, with ONE
   short question.
 - The harness refuses a run whose prerequisites are missing (no spec yet, no
   plan yet, nothing built) and tells you why. That refusal is a tool result:

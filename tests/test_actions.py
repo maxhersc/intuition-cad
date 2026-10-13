@@ -1329,7 +1329,7 @@ LAST_CTX = None
 
 
 def _drive(decisions, max_steps=8, fail_marker=None, params=None,
-           agent="geometryAgent", bodies=None):
+           agent="geometryAgent", bodies=None, scope=None):
     """Run the real builder over a scripted list of tool calls.
 
     Returns (outcome, scripts actually sent to Fusion, model prompts). Every
@@ -1386,6 +1386,7 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
                               "3. [hole] z"]}
         ctx.materials_plan = {"material": "PLA Plastic",
                               "process": "3d_print", "rationale": "printed"}
+        ctx.build_scope = scope
         ctx.refresh_state()
         phase = "materials" if agent == "scriptBuilderAgent" else "geometry"
         out = pipeline.run_builder(
@@ -1669,6 +1670,32 @@ check("  ...with the slot as the builder wrote it, not its value",
 check("  ...and where the timeline stood before it",
       [e["timeline_before"] for e in LAST_CTX.recipe] == [1, 2],
       [e["timeline_before"] for e in LAST_CTX.recipe])
+# CHANGES.md: an amendment keeps the entries of the steps it does not touch
+# and replays them, so each entry has to say which plan step it built.
+check("  ...and which plan step each one built",
+      [e["plan_step"] for e in LAST_CTX.recipe] == [1, 2],
+      [e.get("plan_step") for e in LAST_CTX.recipe])
+# AN AMENDMENT'S BUILD (CHANGES.md) makes only its own steps. The others are
+# the part as built or the harness's to replay, and building one again would
+# put a second copy of it on the part.
+_sc, _scs, _scp = _drive([{"tool": "run_action", **_A2, "plan_step": 1},
+                          {"tool": "run_action", **_A2, "plan_step": 2},
+                          _DONE], scope={2})
+check("an amendment's builder labelling a step outside the change is refused, "
+      "and nothing runs", len(_scs) == 1 and "not part of this change" in _scp[1],
+      (len(_scs), _scp[1][-1500:] if len(_scp) > 1 else ""))
+check("  ...the build ends by itself once the change's step is built: no `done` call",
+      len(_scp) == 2 and _sc.ended == "done", (len(_scp), _sc.ended))
+check("  ...the builder is shown the other steps as kept, [=]",
+      "[=] 1." in _scp[0] and "[=] 3." in _scp[0] and "[ ] 2." in _scp[0]
+      and "THIS BUILD IS A CHANGE" in _scp[0], _scp[0][-2500:])
+_su, _sus, _sup = _drive([{"tool": "run_action", **_A3}, _DONE], scope={2})
+check("  ...an unlabelled action in a one-step change is credited to that step",
+      [e["plan_step"] for e in LAST_CTX.recipe] == [2] and _su.ended == "done",
+      [e.get("plan_step") for e in LAST_CTX.recipe])
+check("  ...and an ordinary build still resets the recipe and ignores scope",
+      _drive([{"tool": "run_action", **_A2, "plan_step": 1}, _DONE])[0].ended == "done")
+
 _rf, _rfs, _rfp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                           _DONE], fail_marker="chamferFeatures")
 check("a batch that was rolled back leaves nothing in the recipe",
@@ -9091,12 +9118,16 @@ check("  ...and every action with a note has it",
 # 32,000 on 2026-10-09 for `operation` on [extrude_rectangle] and
 # [extrude_polygon]: the gate has to know a block can cut or join in one step,
 # or it keeps prescribing a tool body and a [combine].
+# 32,200 on 2026-10-13 for [enclosure]'s screw_head: 20261012_231545's gate
+# told the planner to centre a lid counterbore on the enclosure's own holes,
+# which the builder was never shown, and the step was given up. The gate has
+# to know the box sinks its own heads, or it keeps prescribing a [counterbore].
 # 20261012: three of three Pi 4 case plans built their own box, so the board
 # layout (which reads [enclosure]) never ran until the gate sent them back.
 check("the box action tells the planner a board's case is ALWAYS it",
       "for a board's case" in fusion_actions.get("enclosure").planner_note
       and "harness lays those out" in fusion_actions.get("enclosure").planner_note)
-check("  ...and it stays within the gate's budget", len(_RV) < 32_000,
+check("  ...and it stays within the gate's budget", len(_RV) < 32_200,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")
@@ -10572,9 +10603,9 @@ check("a base and lid of one name are refused",
       "TWO parts" in _enc_refused(closure="plain", lid_body="Base", **_pi))
 
 
-def _pieces(closure):
+def _pieces(closure, **more):
     return [sid for sid, _ in fusion_actions._expand_enclosure(
-        {**_enc_defaults, "closure": closure, **_pi})]
+        {**_enc_defaults, "closure": closure, **_pi, **more})]
 
 
 check("plain is the base, its shell and the lid",
@@ -10587,7 +10618,41 @@ check("screws add four bosses, four pilots and four lid holes",
       _pieces("screws")[3:] == ["rod"] * 8 + ["hole"] * 4, _pieces("screws"))
 check("every piece is one the macro declares it uses",
       {p for c in ("plain", "lip", "screws") for p in _pieces(c)}
+      | set(_pieces("screws", screw_head="counterbore", lid_mm=4))
       == set(_enc.uses))
+
+# 20261012_231545: the lid's own holes were drilled by the enclosure, and a
+# later [counterbore] step at the builder's guess of the corners never landed
+# on them. The screw heads are the enclosure's to sink, at its own bosses.
+_sunk = fusion_actions._expand_enclosure(
+    {**_enc_defaults, "closure": "screws", "screw_head": "counterbore",
+     "lid_mm": 4, **_pi})
+check("screw_head counterbore sinks the heads in the lid holes, not beside them",
+      [sid for sid, _ in _sunk][3:] == ["rod"] * 8 + ["counterbore"] * 4
+      and [(a["center_x_mm"], a["center_y_mm"]) for sid, a in _sunk
+           if sid == "counterbore"]
+      == _enc_layout(closure="screws", **_pi)["bosses"]
+      and all(a["body_name"] == "Lid" and a["clearance_dia_mm"] == 3.4
+              and (a["head_dia_mm"], a["head_depth_mm"]) == (6.0, 3.0)
+              for sid, a in _sunk if sid == "counterbore"), _sunk)
+check("plain screw heads are still clearance holes",
+      _pieces("screws", screw_head="plain")[-4:] == ["hole"] * 4)
+_thin = _enc_refused(closure="screws", screw_head="counterbore", lid_mm=3,
+                     **_pi)
+check("a lid too thin to sink an M3 head flush is refused with the thickness "
+      "to use", "at least 4 mm thick" in _thin and "lid_mm is 3" in _thin,
+      _thin)
+check("...and the same lid with plain heads is fine",
+      _enc_refused(closure="screws", lid_mm=3, **_pi) == "")
+check("an M4 head wants a 5 mm lid",
+      "at least 5 mm" in _enc_refused(closure="screws", screw="M4",
+                                      screw_head="counterbore", lid_mm=4.5,
+                                      **_pi))
+check("the planner is told the slot exists and what lid it needs",
+      "screw_head `counterbore`" in _enc.planner_note
+      and "lid 4 for M3" in _enc.planner_note
+      and "screw_head counterbore" in fusion_actions.get(
+          "counterbore").planner_note)
 _lid = fusion_actions._expand_enclosure(
     {**_enc_defaults, "closure": "plain", **_pi})[2][1]
 check("the lid stands ON the base's rim — never extruded from z=0",

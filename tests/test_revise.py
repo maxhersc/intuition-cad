@@ -661,4 +661,20 @@ check("  ...and the parameters step it REPLAYED set the new value, not the old",
 check("  ...and the block read the new value off the table",
       len(_sent) > 2 and "40.0" in _sent[2], "")
 
+# The same replay is what an amendment runs over the steps it keeps, with
+# each entry's plan step moved to where the amended plan put it.
+_sent.clear()
+pipeline.run_script_in_fusion = _fake_send
+try:
+    _err, _moved, _ = pipeline._replay_entries(
+        [{"seq": 4, "action": "extrude_rectangle", "plan_step": 3,
+          "args": {"body_name": "Box", "length_mm": 10, "width_mm": 10,
+                   "height_mm": 5}}],
+        {"parameters": []}, dict(_fake_state), plan_steps={3: 4})
+finally:
+    pipeline.run_script_in_fusion = _real_send
+check("a replayed entry takes its plan step from the amendment's map",
+      not _err and len(_sent) == 1 and _moved[0]["plan_step"] == 4
+      and _moved[0]["seq"] == 4, (_err, _moved))
+
 raise SystemExit(report(min_checks=142))

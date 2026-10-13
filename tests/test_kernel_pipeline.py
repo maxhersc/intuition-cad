@@ -526,5 +526,321 @@ check("  ...onto the box's own bodies when the builder named them otherwise",
       _out2.scripts_run == 16 and _out2.failures == 0 and _out2.ended == "done",
       (_out2.scripts_run, _out2.failures, _out2.ended))
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("An amendment builds only the change, onto the part as built")
+# CHANGES.md. 20261012_231545 asked a finished Pi 5 case for lid
+# counterbores and rebuilt the whole case in a new document. Here a plate is
+# built, then changed four ways, each in the SAME document: a feature added
+# at the end, one added before the finishing pass, one removed, and one that
+# cannot be built and must leave the part exactly as it was.
+import plan_diff  # noqa: E402
+
+PLATE = {"design_intent": {"archetype": "A lid plate"},
+         "parameters": [{"name": "plate_t", "value_mm": 4, "description": ""}],
+         "steps": ["1. [user_parameters] plate_t.",
+                   "2. [extrude_rectangle] 'Lid' 60 x 40 x plate_t.",
+                   "3. [hole] 'Lid' at (20, 10), Ø3.4.",
+                   "4. [chamfer_edges] 'Lid' 0.5 on the top edges."]}
+_built, _bctx = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
+    {"tool": "run_actions", "actions": [
+        {"action": "user_parameters", "plan_step": 1,
+         "args": {"names": "plate_t", "values_mm": "4"}},
+        {"action": "extrude_rectangle", "plan_step": 2,
+         "args": {"body_name": "Lid", "length_mm": 60, "width_mm": 40,
+                  "height_mm": "plate_t"}},
+        {"action": "hole", "plan_step": 3,
+         "args": {"body_name": "Lid", "center_x_mm": 20, "center_y_mm": 10,
+                  "dia_mm": 3.4}},
+        {"action": "chamfer_edges", "plan_step": 4,
+         "args": {"body_name": "Lid", "distance_mm": 0.5, "where": "top"}}]},
+    {"tool": "done", "summary": "the plate"}])
+check("the plate is built, and every recipe entry knows its plan step",
+      _built.ended == "done" and [e["plan_step"] for e in _bctx.recipe] == [1, 2, 3, 4],
+      ([e.get("plan_step") for e in _bctx.recipe], _built.final_error))
+BASE_RECIPE = [dict(e) for e in _bctx.recipe]
+BASE_STATE = _bctx.state
+
+
+def amend_build(edits, decisions, recipe=None, plan=None):
+    """Apply *edits* to the plate and build them with the model scripted."""
+    plan = json.loads(json.dumps(plan or PLATE))
+    amended = plan_diff.apply(plan, edits)
+    PROMPTS.clear()
+    at = {"i": 0}
+
+    def model(prompt, image_path=None, text_model=None):
+        PROMPTS.append(prompt)
+        i = min(at["i"], len(decisions) - 1)
+        at["i"] += 1
+        return json.dumps({"thought": "scripted", **decisions[i]})
+
+    ctx = pipeline.PipelineContext(brief="a lid plate")
+    ctx.requirements = {"part": "lid plate"}
+    ctx.plan = amended.plan
+    real = pipeline.call_vision_model
+    pipeline.call_vision_model = model
+    try:
+        ok, why = pipeline.build_amendment(ctx, plan, recipe or BASE_RECIPE,
+                                           amended, lambda *a: None,
+                                           context=["the change"])
+    finally:
+        pipeline.call_vision_model = real
+    return ok, why, ctx, amended
+
+
+def lid(ctx):
+    return body(ctx.state, "Lid")
+
+
+# 1. A feature at the end: no rewind at all, one builder call.
+_tl0 = llm.timeline_len(BASE_STATE)
+ok, why, actx, _a = amend_build(
+    [{"op": "insert", "after": 4, "step": "[counterbore] 'Lid' M3 head at (20, 10)"}],
+    [{"tool": "run_action", "action": "counterbore", "plan_step": 5,
+      "args": {"body_name": "Lid", "center_x_mm": 20, "center_y_mm": 10,
+               "clearance_dia_mm": 3.4, "head_dia_mm": 6, "head_depth_mm": 2}}])
+check("a counterbore added at the end is built onto the part with one model call",
+      ok and len(PROMPTS) == 1 and lid(actx)["through_holes"] == 1
+      and lid(actx)["volume_cm3"] < body(BASE_STATE, "Lid")["volume_cm3"], (why, len(PROMPTS)))
+check("  ...nothing before it was rebuilt: the timeline only grew by the new step",
+      llm.timeline_len(actx.state) == _tl0 + 1, (llm.timeline_len(actx.state), _tl0))
+check("  ...the builder was told it is building a change, and only step 5",
+      "THIS BUILD IS A CHANGE TO A PART THAT IS ALREADY BUILT" in PROMPTS[0]
+      and "Build ONLY plan step 5" in PROMPTS[0] and "[=] 4." in PROMPTS[0],
+      PROMPTS[0][-2500:] if PROMPTS else "")
+check("  ...and the recipe is the old one plus the new step",
+      [e["plan_step"] for e in actx.recipe] == [1, 2, 3, 4, 5]
+      and actx.recipe[-1]["action"] == "counterbore")
+
+# Back to the plate as built, for the next change.
+_drive_back = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
+    {"tool": "run_actions", "actions": [
+        {"action": e["action"], "plan_step": e["plan_step"], "args": e["args"]}
+        for e in BASE_RECIPE]},
+    {"tool": "done", "summary": "the plate"}])
+BASE_RECIPE = [dict(e) for e in _drive_back[1].recipe]
+BASE_STATE = _drive_back[1].state
+
+# 2. A feature before the finishing pass: rewind to it, build it, and the
+#    harness replays the chamfer after it with no model call.
+ok, why, actx, _a = amend_build(
+    [{"op": "insert", "after": 3, "step": "[hole] 'Lid' a vent at (-20, -10), Ø3"}],
+    [{"tool": "run_action", "action": "hole", "plan_step": 4,
+      "args": {"body_name": "Lid", "center_x_mm": -20, "center_y_mm": -10,
+               "dia_mm": 3}}])
+check("a hole added before the finishing pass is built, and the chamfer replayed",
+      ok and len(PROMPTS) == 1 and lid(actx)["through_holes"] == 2
+      and [e["entity_type"] for e in actx.state["timeline"]].count("ChamferFeature") == 1,
+      (why, len(PROMPTS), actx.state.get("timeline")))
+check("  ...the replayed chamfer is recorded under its new step number",
+      [(e["action"], e["plan_step"]) for e in actx.recipe][-2:]
+      == [("hole", 4), ("chamfer_edges", 5)], [(e["action"], e["plan_step"]) for e in actx.recipe])
+
+_drive_back = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
+    {"tool": "run_actions", "actions": [
+        {"action": e["action"], "plan_step": e["plan_step"], "args": e["args"]}
+        for e in BASE_RECIPE]},
+    {"tool": "done", "summary": "the plate"}])
+BASE_RECIPE = [dict(e) for e in _drive_back[1].recipe]
+BASE_STATE = _drive_back[1].state
+
+# 3. A removal: no model call at all.
+ok, why, actx, _a = amend_build([{"op": "remove", "step": 3}],
+                                [{"tool": "done", "summary": "unreachable"}])
+check("removing the hole needs no model call, and the plate has no hole after",
+      ok and PROMPTS == [] and lid(actx)["through_holes"] == 0
+      and [e["action"] for e in actx.recipe] == ["user_parameters",
+                                                 "extrude_rectangle", "chamfer_edges"],
+      (why, len(PROMPTS), [e["action"] for e in actx.recipe]))
+
+_drive_back = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
+    {"tool": "run_actions", "actions": [
+        {"action": e["action"], "plan_step": e["plan_step"], "args": e["args"]}
+        for e in BASE_RECIPE]},
+    {"tool": "done", "summary": "the plate"}])
+BASE_RECIPE = [dict(e) for e in _drive_back[1].recipe]
+BASE_STATE = _drive_back[1].state
+
+# 4. A change that cannot be built: a hole off the plate, every time. The
+#    build stalls, and the part is put back exactly as it was.
+_bad = {"tool": "run_action", "action": "hole", "plan_step": 4,
+        "args": {"body_name": "Lid", "center_x_mm": 200, "center_y_mm": 0,
+                 "dia_mm": 3}}
+ok, why, actx, _a = amend_build(
+    [{"op": "insert", "after": 3, "step": "[hole] 'Lid' at (200, 0)"}], [_bad])
+check("a change that cannot be built is reported, not left half done",
+      not ok and "step 4 could not be built" in why and "back as it was" in why, why)
+check("  ...the plate is exactly as it was: same volume, same holes, same log",
+      lid(actx)["volume_cm3"] == body(BASE_STATE, "Lid")["volume_cm3"]
+      and lid(actx)["through_holes"] == 1
+      and [e["entity_type"] for e in actx.state["timeline"]]
+      == [e["entity_type"] for e in BASE_STATE["timeline"]],
+      (lid(actx), actx.state.get("timeline")))
+check("  ...and the plan and the recipe are the old ones",
+      actx.plan["steps"] == PLATE["steps"]
+      and [e["action"] for e in actx.recipe] == [e["action"] for e in BASE_RECIPE])
+
+_drive_back = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
+    {"tool": "run_actions", "actions": [
+        {"action": e["action"], "plan_step": e["plan_step"], "args": e["args"]}
+        for e in BASE_RECIPE]},
+    {"tool": "done", "summary": "the plate"}])
+BASE_RECIPE = [dict(e) for e in _drive_back[1].recipe]
+BASE_STATE = _drive_back[1].state
+
+# 5. A kept step the change breaks: the plate made 0.4 mm thin, under which
+#    the kept 0.5 mm chamfer cannot be cut. It goes to the builder with the
+#    error, and the hole between them is still replayed.
+ok, why, actx, _a = amend_build(
+    [{"op": "replace", "step": 2, "with": "[extrude_rectangle] 'Lid' 60 x 40 x 0.4."}],
+    [{"tool": "run_action", "action": "extrude_rectangle", "plan_step": 2,
+      "args": {"body_name": "Lid", "length_mm": 60, "width_mm": 40, "height_mm": 0.4}},
+     {"tool": "run_action", "action": "chamfer_edges", "plan_step": 4,
+      "args": {"body_name": "Lid", "distance_mm": 0.1, "where": "top"}}])
+check("a kept step the change broke is rebuilt by the builder, told why",
+      ok and len(PROMPTS) == 2
+      and "step 4 as it was built no longer fits after the change" in PROMPTS[1]
+      and "Build ONLY plan step 4" in PROMPTS[1], (why, len(PROMPTS)))
+check("  ...and the hole between them was replayed, not rebuilt",
+      lid(actx)["through_holes"] == 1
+      and [(e["action"], e["plan_step"]) for e in actx.recipe]
+      == [("user_parameters", 1), ("extrude_rectangle", 2), ("hole", 3),
+          ("chamfer_edges", 4)], [(e["action"], e["plan_step"]) for e in actx.recipe])
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("A change through the lead's entry, then undone, with no new document")
+# The whole of `run_from(sess, "amend")`: the planner's edits, the review of
+# the change, the build of it and one look at the result — the model scripted
+# by what each prompt is, everything else real. Then `undo`, with no model.
+import dataclasses  # noqa: E402
+
+import ledger  # noqa: E402
+import session as design_session  # noqa: E402
+
+_o, _c = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
+    {"tool": "run_actions", "actions": [
+        {"action": e["action"], "plan_step": e["plan_step"], "args": e["args"]}
+        for e in BASE_RECIPE]},
+    {"tool": "done", "summary": "the plate"}])
+sess = design_session.DesignSession(
+    id="kernel-amend", brief="a lid plate", requirements={"part": "lid plate"},
+    plan=json.loads(json.dumps(PLATE)), recipe=[dict(e) for e in _c.recipe],
+    build_outcome=dataclasses.asdict(_o), ended="completed",
+    sync=design_session.MATCH, snapshot=design_session.snapshot(_c.state))
+_before = body(_c.state, "Lid")
+_tl_before = llm.timeline_len(_c.state)
+SAID = []
+EDITS = [{"op": "insert", "after": 4,
+          "step": "[counterbore] 'Lid' an M3 head recess on the hole at (20, 10)"}]
+
+
+def by_prompt(prompt, image_path=None, text_model=None):
+    if "THE CURRENT PLAN — ALL OF IT IS BUILT" in prompt:
+        SAID.append("planner")
+        reply = {"tool": "amend", "edits": EDITS}
+    elif "THE CHANGE UNDER REVIEW" in prompt:
+        SAID.append("reviewer")
+        reply = {"tool": "verdict", "pass": True, "issues": []}
+    elif "THIS BUILD IS A CHANGE" in prompt:
+        SAID.append("builder")
+        reply = {"tool": "run_action", "action": "counterbore", "plan_step": 5,
+                 "args": {"body_name": "Lid", "center_x_mm": 20, "center_y_mm": 10,
+                          "clearance_dia_mm": 3.4, "head_dia_mm": 6,
+                          "head_depth_mm": 2}}
+    else:
+        SAID.append("inspector")
+        reply = {"tool": "verdict", "pass": True, "issues": []}
+    return json.dumps({"thought": "scripted", **reply})
+
+
+_real = pipeline.call_vision_model
+pipeline.call_vision_model = by_prompt
+try:
+    _summary = pipeline.run_from(sess, "amend", "Add an M3 counterbore to the hole.",
+                                 user_words="counterbore the screw hole")
+finally:
+    pipeline.call_vision_model = _real
+_now = llm.get_fusion_state()["state"]
+check("one planner call, one review, one builder call, one look: four calls",
+      SAID == ["planner", "reviewer", "builder", "inspector"], SAID)
+check("the part has its counterbore, built onto it: the log grew by one feature",
+      body(_now, "Lid")["through_holes"] == 1
+      and body(_now, "Lid")["volume_cm3"] < _before["volume_cm3"]
+      and llm.timeline_len(_now) == _tl_before + 1, (body(_now, "Lid"), _now.get("timeline")))
+check("the summary says what changed and that it can be undone",
+      _summary.startswith("Changed the part: added step 5") and "undo" in _summary, _summary)
+check("the session holds the changed plan and recipe, and the one before it",
+      len(sess.plan["steps"]) == 5 and [e["plan_step"] for e in sess.recipe] == [1, 2, 3, 4, 5]
+      and sess.previous and len(sess.previous["plan"]["steps"]) == 4
+      and sess.ended == "completed", (sess.plan["steps"], sess.previous))
+_rows = ledger.read()
+check("the ledger records it as an amendment, with the instruction",
+      _rows and _rows[-1].entry == "amend"
+      and "counterbore" in _rows[-1].instruction, _rows[-1:] if _rows else None)
+
+_undone = pipeline.run_from(sess, "undo")
+_back = llm.get_fusion_state()["state"]
+check("undo puts the part back exactly, with no model call",
+      _undone.startswith("Undid the last change")
+      and body(_back, "Lid")["volume_cm3"] == _before["volume_cm3"]
+      and llm.timeline_len(_back) == _tl_before, (_undone, body(_back, "Lid")))
+check("  ...and the plan and recipe with it, and there is nothing left to undo",
+      sess.plan["steps"] == PLATE["steps"] and len(sess.recipe) == 4
+      and sess.previous is None
+      and "no change to undo" in pipeline.entry_refusal(sess, "undo"))
+
+# A change that is only a parameter the build READS: the plate made 6 mm
+# thick. Every step from the block on is replayed at the new size, so the
+# builder is never called; undo then sets the old value back and replays.
+SAID.clear()
+EDITS = [{"op": "parameter", "name": "plate_t", "value_mm": 6}]
+pipeline.call_vision_model = by_prompt
+try:
+    _thick = pipeline.run_from(sess, "amend", "Make the plate 6 mm thick.")
+finally:
+    pipeline.call_vision_model = _real
+_now = llm.get_fusion_state()["state"]
+check("a parameter change is replayed through every step that reads it, with "
+      "no builder call",
+      SAID == ["planner", "reviewer", "inspector"]
+      and body(_now, "Lid")["bounding_box_mm"]["max"][2] == 6.0
+      and body(_now, "Lid")["through_holes"] == 1
+      and next(p["value_mm"] for p in _now["parameters"] if p["name"] == "plate_t") == 6.0,
+      (SAID, body(_now, "Lid"), _thick))
+check("  ...and the recipe keeps the new value for the next replay",
+      "6" in str(sess.recipe[0]["args"]["values_mm"]), sess.recipe[0])
+pipeline.run_from(sess, "undo")
+_back = llm.get_fusion_state()["state"]
+check("undo sets the parameter back and the plate is 4 mm again",
+      body(_back, "Lid")["bounding_box_mm"]["max"][2] == 4.0
+      and next(p["value_mm"] for p in _back["parameters"] if p["name"] == "plate_t") == 4.0,
+      (body(_back, "Lid"), _back.get("parameters")))
+
+# A change that ADDS a parameter: the recess depth, named, and used by the new
+# step. Undo has to take the parameter away with the step.
+SAID.clear()
+EDITS = [{"op": "parameter", "name": "head_depth", "value_mm": 2,
+          "description": "the M3 head recess"},
+         {"op": "insert", "after": 4,
+          "step": "[counterbore] 'Lid' an M3 head recess head_depth deep at (20, 10)"}]
+pipeline.call_vision_model = by_prompt
+try:
+    pipeline.run_from(sess, "amend", "Add an M3 counterbore, its depth a parameter.")
+finally:
+    pipeline.call_vision_model = _real
+_now = llm.get_fusion_state()["state"]
+check("a change that adds a parameter sets it in the document",
+      "head_depth" in [p["name"] for p in _now["parameters"]]
+      and body(_now, "Lid")["volume_cm3"] < _before["volume_cm3"],
+      (_now.get("parameters"), body(_now, "Lid")))
+check("  ...the parameters entry it does not set is left exactly as it was",
+      sess.recipe[0] == sess.previous["recipe"][0], (sess.recipe[0], sess.previous["recipe"][0]))
+pipeline.run_from(sess, "undo")
+_back = llm.get_fusion_state()["state"]
+check("  ...and undo takes the parameter away with the step",
+      [p["name"] for p in _back["parameters"]] == ["plate_t"]
+      and body(_back, "Lid")["volume_cm3"] == _before["volume_cm3"],
+      (_back.get("parameters"), body(_back, "Lid")))
+
 KERNEL.stop()
-raise SystemExit(report(min_checks=54))
+raise SystemExit(report(min_checks=81))

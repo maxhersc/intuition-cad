@@ -234,6 +234,10 @@ _STAGE_NAMES = {
     # The parametric fast path. Not an agent stage at all — one parameter
     # assignment and a Fusion recompute, with no model call anywhere in it.
     "Editing parameter": "Edit",
+    # An amendment to a built design (CHANGES.md): the planner's edits, then a
+    # build that keeps every step the edits did not touch.
+    "Amending the plan": "Amend",
+    "Undoing the last change": "Undo",
 }
 
 _INDENT = 2      # left margin, in spaces
