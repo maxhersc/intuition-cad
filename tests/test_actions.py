@@ -1669,6 +1669,11 @@ check("  ...with the slot as the builder wrote it, not its value",
 check("  ...and where the timeline stood before it",
       [e["timeline_before"] for e in LAST_CTX.recipe] == [1, 2],
       [e["timeline_before"] for e in LAST_CTX.recipe])
+# CHANGES.md: an amendment keeps the entries of the steps it does not touch
+# and replays them, so each entry has to say which plan step it built.
+check("  ...and which plan step each one built",
+      [e["plan_step"] for e in LAST_CTX.recipe] == [1, 2],
+      [e.get("plan_step") for e in LAST_CTX.recipe])
 _rf, _rfs, _rfp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                           _DONE], fail_marker="chamferFeatures")
 check("a batch that was rolled back leaves nothing in the recipe",

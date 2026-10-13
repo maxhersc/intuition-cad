@@ -6062,11 +6062,17 @@ def run_builder(
             seq = ctx.build_seq
             ctx.build_seq += 1
             steps[-1]["seq"] = seq
+            which = extra.get("plan_step")
+            # WHICH PLAN STEP IT BUILT, so an amendment can tell the entries of
+            # a step it keeps from those of a step it changes (CHANGES.md).
+            # None for an unlabelled action, which makes the recipe one an
+            # amendment refuses rather than guesses at.
             ctx.recipe.append({"seq": seq, "action": extra["action"],
                                "args": dict(extra.get("action_args") or {}),
                                "timeline_before": before_len,
-                               "params_before": before_params})
-            which = extra.get("plan_step")
+                               "params_before": before_params,
+                               "plan_step": which if isinstance(which, int)
+                               and not isinstance(which, bool) else None})
             if isinstance(which, int) and which not in ctx.rewind_points:
                 ctx.rewind_points[which] = (before_len, before_params, seq)
         return status == "success"
@@ -8186,44 +8192,71 @@ def _replay_from(recipe: list, start: int, plan: dict | None, name: str,
     if response.get("status") != "success":
         return (f"setting {name} failed: "
                 + llm._condense_error(str(response.get("error") or "")), [], state)
-    want = design_checks._dim_name(name)
+    return _replay_entries(recipe[start:], _plan_with(plan, {name: value_mm}),
+                           state, values={name: value_mm},
+                           render_last=render_last, first_number=start + 1)
+
+
+def _plan_with(plan: dict | None, values: dict[str, float]) -> dict:
+    """*plan* with each parameter named in *values* set to it."""
+    wanted = {design_checks._dim_name(n): v for n, v in values.items()}
     plan = dict(plan or {})
     plan["parameters"] = [
-        {**p, "value_mm": value_mm}
-        if isinstance(p, dict) and design_checks._dim_name(str(p.get("name"))) == want
+        {**p, "value_mm": wanted[design_checks._dim_name(str(p.get("name")))]}
+        if isinstance(p, dict)
+        and design_checks._dim_name(str(p.get("name"))) in wanted
         else p for p in (plan.get("parameters") or [])]
-    entries: list[dict] = []
-    tail = recipe[start:]
-    for index, entry in enumerate(tail):
+    return plan
+
+
+def _replay_entries(entries: list, plan: dict | None, state: dict, *,
+                    values: dict[str, float] | None = None,
+                    render_last: bool = True, first_number: int = 1,
+                    plan_steps: dict[int, int] | None = None):
+    """Re-run recipe *entries* in order. Returns (error, replayed, state).
+
+    The one replay both the parametric fast path and an amendment use. Each
+    entry is rendered afresh, its slots re-read against *plan*'s parameters
+    and the table in *state*, so a slot naming a parameter builds its current
+    value. A `[user_parameters]` entry has every name in *values* substituted,
+    or it would set the old number straight back. *plan_steps* renumbers each
+    entry's `plan_step` (an amendment's old -> new map). The replayed entries
+    carry where the timeline and the parameters stood before each, as a build
+    records them. *first_number* is only what errors call the first entry.
+    """
+    replayed: list[dict] = []
+    for index, entry in enumerate(entries):
+        number = first_number + index
         action = fusion_actions.get(str(entry.get("action") or ""))
         if action is None:
-            return (f"recipe step {start + index + 1} names an action this "
-                    f"catalog no longer has: {entry.get('action')!r}",
-                    entries, state)
+            return (f"recipe step {number} names an action this catalog no "
+                    f"longer has: {entry.get('action')!r}", replayed, state)
         args = dict(entry.get("args") or {})
         if action.id == "user_parameters":
-            args = _with_value(args, name, value_mm)
+            for name, value in (values or {}).items():
+                args = _with_value(args, name, value)
         lookup = PipelineContext(brief="")
         lookup.plan, lookup.state = plan, state
         try:
             script = fusion_actions.render(
                 action, _resolve_slot_names(action, args, lookup))
         except fusion_actions.ActionError as exc:
-            return (f"{action.id} (recipe step {start + index + 1}): {exc}",
-                    entries, state)
+            return (f"{action.id} (recipe step {number}): {exc}", replayed, state)
         before = llm.timeline_len(state)
         params = _param_names(state)
-        last = index == len(tail) - 1 and render_last
+        last = index == len(entries) - 1 and render_last
         with (contextlib.nullcontext() if last else llm.no_render()):
             response = run_script_in_fusion(script)
         state = response.get("state") or state
         if response.get("status") != "success":
-            return (f"{action.id} (recipe step {start + index + 1}): "
+            return (f"{action.id} (recipe step {number}): "
                     + llm._condense_error(str(response.get("error") or "")),
-                    entries, state)
-        entries.append({**entry, "timeline_before": before,
-                        "params_before": params})
-    return "", entries, state
+                    replayed, state)
+        done = {**entry, "timeline_before": before, "params_before": params}
+        if plan_steps is not None and isinstance(entry.get("plan_step"), int):
+            done["plan_step"] = plan_steps.get(entry["plan_step"], entry["plan_step"])
+        replayed.append(done)
+    return "", replayed, state
 
 
 def _replay_edit(request: str, edit: "revise.Edit",
