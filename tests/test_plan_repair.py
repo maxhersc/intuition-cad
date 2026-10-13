@@ -532,7 +532,8 @@ for _r in ("corner_r=0", "corner_r_mm=4", "corner_r=2.5"):
     _ok = copy.deepcopy(_cw)
     _ok["steps"][1] = _ok["steps"][1].replace("corner_r=2", _r)
     check(f"left alone: {_r} on a 2 mm wall",
-          plan_repair.repair(_ok)[0]["steps"][1] == _ok["steps"][1])
+          plan_repair.repair(_ok)[0]["steps"][1].split(" The box's own")[0]
+          == _ok["steps"][1])
 
 
 section("a screwed box the device cannot go into grows to the size that clears")
@@ -678,6 +679,106 @@ check("  ...but not when two parameters could be the length",
 check("the box step names the bodies its laid-out steps build on",
       "base_body='Base'" in _lay["steps"][1] and "lid_body='Lid'" in _lay["steps"][1],
       _lay["steps"][1])
+# 20261012_155437_2: an SD holder's block was built centred and its pockets
+# and notches were all measured from its corner.
+def _blk(steps, params):
+    return plan_repair.repair({"design_intent": {"archetype": "a holder"},
+                               "parameters": [{"name": k, "value_mm": v}
+                                              for k, v in params.items()],
+                               "steps": steps})[0]["steps"][0]
+
+
+_sd = _blk(["1. [extrude_rectangle] Extrude a rectangle of length L, width W, "
+            "height 4.3 -> 'Holder'.",
+            "2. [cut_pocket] Pocket in the top face: center at (18.2, 14.2, 3).",
+            "3. [cut_pocket] Pocket in the top face: center at (121.4, 14.2, 3).",
+            "4. [face_pocket] Notch through the -Y face: center at (18.2, 0, 3)."],
+           {"L": 139.6, "W": 28.4})
+check("a block whose features are measured from its corner is centred on its halves",
+      "center_x_mm=L/2" in _sd and "center_y_mm=W/2" in _sd, _sd)
+_gear = _blk(["1. [extrude_rectangle] Plate of length 160, width 30, thickness 4.",
+              "2. [face_pocket] Pocket on the top face centred at (20, 0).",
+              "3. [face_pocket] Pocket on the top face centred at (140, 0)."], {})
+check("  ...only along the axis whose positions say so",
+      "center_x_mm=160/2" in _gear and "center_y_mm" not in _gear, _gear)
+# 20261013_085444: "size holder_width X, holder_depth Y, holder_height Z, with
+# one corner at the origin", slots "at (slot_x1, 0, ...)".
+_said = _blk(["1. [extrude_rectangle] Create a solid block 'Holder' with size "
+              "hw X, hd Y, hh Z, with one corner at the origin (0,0,0).",
+              "2. [face_pocket] Cut a slot on the front face (-Y) at (hx, 0, 14)."],
+             {"hw": 17.5, "hd": 34.4, "hh": 27.4, "hx": 2.75})
+check("  ...and a block that SAYS its corner is at the origin, sized by axis",
+      "center_x_mm=hw/2" in _said and "center_y_mm=hd/2" in _said, _said)
+check("  ...and not at all for a block whose features are measured from its centre",
+      "center_" not in _blk(["1. [extrude_rectangle] Block of length 60, width 40.",
+                             "2. [cut_pocket] Pocket on top centred at (-15, 0).",
+                             "3. [cut_pocket] Pocket on top centred at (15, 0)."], {}))
+check("  ...nor for a +Y-face notch at a centred block's half width",
+      "center_" not in _blk(["1. [extrude_rectangle] Block of length 60, width 40.",
+                             "2. [cut_pocket] Pocket on top centred at (0, 0).",
+                             "3. [face_pocket] Notch on the +Y face centred at (0, 20)."], {}))
+# 20261013_090617: four identical card pockets and no function.cavity_mm; the
+# gate spent a round asking for "the space it sits in".
+def _cav(steps, fn, params):
+    return plan_repair.repair({"design_intent": {"archetype": "a holder",
+                                                 "function": fn},
+                               "parameters": [{"name": k, "value_mm": v}
+                                              for k, v in params.items()],
+                               "steps": steps})[0]["design_intent"]["function"]
+
+
+_card_fn = {"holds": "a full-size SD card", "article_mm": [32, 24, 2.1]}
+_pk = [f"{i}. [cut_pocket] Pocket into the top: length pl, width pw, depth pd, "
+       f"centre at (0, {y}, 2)." for i, y in ((2, -13), (3, 13))]
+_got = _cav(["1. [extrude_rectangle] Block length 36, width 60, height 4.5."] + _pk,
+            dict(_card_fn), {"pl": 32.4, "pw": 24.4, "pd": 2.5})
+check("identical pockets that hold the article are stated as its cavity",
+      _got.get("cavity_mm") == [32.4, 24.4, 2.5], _got)
+check("  ...not when the pockets differ",
+      "cavity_mm" not in _cav(["1. [extrude_rectangle] Block length 36, width 60, height 4.5.",
+                               _pk[0], "3. [cut_pocket] Pocket: length 10, width 10, "
+                               "depth 1, centre at (0, 20, 2)."],
+                              dict(_card_fn), {"pl": 32.4, "pw": 24.4, "pd": 2.5}))
+check("  ...nor in a box, whose cavity is its inside",
+      "cavity_mm" not in _cav(["1. [enclosure] Build base and lid: length_mm=101, "
+                               "width_mm=69, height_mm=28, closure screws.",
+                               "2. [cut_pocket] Board recess: length 86, width 57, "
+                               "depth 0.8, centre at (0, 0, 2)."],
+                              {"holds": "spare parts"}, {}))
+# 20261012_151808 and _155437: no fillet step was ever written, so nothing told
+# the gate's reviewer the box rounds its corners, and it asked for R2 fillets.
+_plain = plan_repair.repair({"design_intent": {"archetype": "a box",
+                                               "finishing": "R2 on the outer corners."},
+                             "parameters": [],
+                             "steps": ["1. [enclosure] Build base and lid: length_mm=80, "
+                                       "width_mm=50, height_mm=30, closure=screws."]})[0]
+check("a rounded box says its rounding is the corners' finish, fillet step or not",
+      "the plan's finish for its four upright outside corners" in _plain["steps"][0]
+      and "rounds its own upright corners" in _plain["design_intent"]["finishing"],
+      (_plain["steps"][0], _plain["design_intent"]))
+_square = plan_repair.repair({"design_intent": {"archetype": "a box"}, "parameters": [],
+                              "steps": ["1. [enclosure] Build base and lid: length_mm=80, "
+                                        "width_mm=50, height_mm=30, corner_r_mm=0, "
+                                        "closure=screws."]})[0]
+check("  ...and a box stated square says nothing of the kind",
+      "upright outside corners" not in _square["steps"][0], _square["steps"][0])
+# 20261012_155437: closed_by left -X out of a Pi 5 case built on [enclosure],
+# and the gate spent a round on "the board can leave by -X".
+_cb = plan_repair.repair({"design_intent": {"archetype": "a case", "function": {
+    "mode": "encloses", "holds": "spare parts", "access": "+Z",
+    "closed_by": {"-Z": "floor (step 1)", "+X": "wall", "-Y": "wall", "+Y": "wall"}}},
+    "parameters": [], "steps": ["1. [enclosure] Build base and lid: length_mm=80, "
+                                "width_mm=50, height_mm=30, closure=screws."]})[0]
+check("an enclosure plan's closed_by gains the walls the box builds and it left out",
+      "-X" in _cb["design_intent"]["function"]["closed_by"]
+      and "[enclosure]" in _cb["design_intent"]["function"]["closed_by"]["-X"],
+      _cb["design_intent"]["function"]["closed_by"])
+_nob = plan_repair.repair({"design_intent": {"archetype": "a tray", "function": {
+    "mode": "encloses", "holds": "parts", "access": "+Z",
+    "closed_by": {"-Z": "floor"}}},
+    "parameters": [], "steps": ["1. [extrude_rectangle] Tray 80 x 50 x 10."]})[0]
+check("  ...but not a plan with no box to close them",
+      list(_nob["design_intent"]["function"]["closed_by"]) == ["-Z"])
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -765,4 +866,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=102))
+raise SystemExit(report(min_checks=114))

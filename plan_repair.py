@@ -127,16 +127,25 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _box_size_from_parameters(fixed)
     if note:
         notes.append(note)
+    note = _cavity_from_pockets(fixed)
+    if note:
+        notes.append(note)
     note = _lid_is_on_top(fixed)
     if note:
         notes.append(note)
     note = _access_not_closed(fixed)
     if note:
         notes.append(note)
+    note = _enclosure_closes_the_rest(fixed)
+    if note:
+        notes.append(note)
     note = _rounded_by_enclosure(fixed)
     if note:
         notes.append(note)
     note = _box_at_its_corner(fixed)
+    if note:
+        notes.append(note)
+    note = _block_at_its_corner(fixed)
     if note:
         notes.append(note)
     note = _corner_over_wall(fixed)
@@ -154,6 +163,7 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _board_case_layout(fixed)
     if note:
         notes.append(note)
+    _box_rounding_said(fixed)       # last: other repairs append slots to the box
     return fixed, notes
 
 
@@ -525,23 +535,6 @@ def _rounded_by_enclosure(plan: dict) -> str:
         set_radius = f" and set corner_r_mm={radius} on it"
     for i, line in trimmed.items():
         steps[i] = line
-    # SAID WHERE THE REVIEWER LOOKS. The step that finished these corners is
-    # gone, and a gate reviewer reading "R2 on all outer vertical corners" in
-    # the intent and no fillet step asked for it back, round after round
-    # (20261012_155437). The box step and the intent now say the box's own
-    # rounding is that finish, at the radius it really builds.
-    now = _CORNER_SLOT.search(steps[box])
-    built_r = now.group(1) if now else "3"
-    said = "the plan's finish for its four upright outside corners"
-    if said not in steps[box]:
-        steps[box] = (steps[box].rstrip() + f" The box's own {built_r} mm rounded "
-                      f"corners are {said}.")
-    intent = plan.get("design_intent")
-    if isinstance(intent, dict) and isinstance(intent.get("finishing"), str) \
-            and "rounds its own upright corners" not in intent["finishing"]:
-        intent["finishing"] = (intent["finishing"].rstrip().rstrip(".")
-                               + f". The box step rounds its own upright corners "
-                               f"at {built_r} mm.")
     what = []
     if drop:
         what.append(f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)}")
@@ -555,6 +548,82 @@ def _rounded_by_enclosure(plan: dict) -> str:
             f"[enclosure] (step {box + 1}) already rounds the box's four "
             f"vertical outside corners at corner_r_mm, so there is no edge left "
             f"there to fillet{set_radius}")
+
+
+_ROUNDING_SAID = "the plan's finish for its four upright outside corners"
+
+
+def _box_rounding_said(plan: dict) -> str:
+    """Say in a rounded box's step, and in the intent, that it rounds its corners.
+
+    A gate reviewer asked for "R2 fillets on all outer vertical corners" on
+    plan after plan whose `[enclosure]` already rounds them — 9 of 32 logged
+    finishing objections. When the repair removed such a fillet it said so
+    (20261012_155437); when the planner never wrote one, as 20261012_151808
+    and _155437 did not, nothing told the reviewer, and it asked anyway. So
+    every box that rounds its corners says it, at the radius it builds, and
+    a box stated square (corner_r 0) says nothing.
+    """
+    steps = plan["steps"]
+    box = next((i for i, st in enumerate(steps)
+                if fusion_actions.step_action(st) == "enclosure"), None)
+    if box is None or _ROUNDING_SAID in steps[box]:
+        return ""
+    now = _CORNER_SLOT.search(steps[box])
+    built_r = now.group(1) if now else "3"
+    if re.fullmatch(r"0+(?:\.0*)?", built_r):
+        return ""
+    steps[box] = (steps[box].rstrip() + f" The box's own {built_r} mm rounded "
+                  f"corners are {_ROUNDING_SAID}.")
+    intent = plan.get("design_intent")
+    if isinstance(intent, dict) and isinstance(intent.get("finishing"), str) \
+            and "rounds its own upright corners" not in intent["finishing"]:
+        intent["finishing"] = (intent["finishing"].rstrip().rstrip(".")
+                               + f". The box step rounds its own upright corners "
+                               f"at {built_r} mm.")
+    return ""
+
+
+def _enclosure_closes_the_rest(plan: dict) -> str:
+    """List as closed every direction an `[enclosure]` box closes and the plan left out.
+
+    20261012_155437's Pi 5 case listed -Z, +X, -Y and +Y under closed_by and
+    left -X out, and the gate spent a round on "the Raspberry Pi 5 can leave
+    by -X". `[enclosure]` builds a floor and four walls whatever the plan
+    lists; a port opening in one does not let the article out. So for an
+    enclosing plan built on one, a direction other than the access (and a
+    through axis) that closed_by does not cover is closed by the box.
+    """
+    steps = plan["steps"]
+    box = next((i for i, st in enumerate(steps)
+                if fusion_actions.step_action(st) == "enclosure"), None)
+    intent = plan.get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if box is None or not isinstance(fn, dict):
+        return ""
+    if str(fn.get("mode") or "").strip().lower() != "encloses":
+        return ""
+    closed_by = fn.get("closed_by")
+    if not isinstance(closed_by, dict):
+        return ""
+    access = design_checks._directions(fn.get("access"))
+    if len(access) != 1:
+        return ""
+    closed = set()
+    for key, what in closed_by.items():
+        closed |= design_checks._directions(key, lateral=True) | design_checks._directions(what)
+    axis = design_checks._through_axis(fn.get("through"))
+    exempt = {f"+{axis}", f"-{axis}"} if axis else set()
+    missing = [d for d in design_checks._ALL_DIRECTIONS
+               if d not in closed and d not in access and d not in exempt]
+    if not missing:
+        return ""
+    for d in missing:
+        closed_by[d] = (f"the [enclosure] box's {'floor' if d == '-Z' else 'wall'} "
+                        f"(step {box + 1})")
+    return (f"listed {', '.join(missing)} under design_intent.function.closed_by — "
+            f"the [enclosure] box (step {box + 1}) closes {'it' if len(missing) == 1 else 'them'}, "
+            f"and the plan left {'it' if len(missing) == 1 else 'them'} out")
 
 
 def _corner_over_wall(plan: dict) -> str:
@@ -772,6 +841,100 @@ def _box_at_its_corner(plan: dict) -> str:
     return ""
 
 
+#: The face a step works on, as a signed axis.
+_FACE_OF = {f: re.compile(rf"{re.escape(f)}(?:\s*face)?\b|face\s*[=:]?\s*['\"`]?{re.escape(f)}\b")
+            for f in ("-Y", "+Y", "-X", "+X")}
+_FEATURE_CENTRE = re.compile(
+    r"(?:cent(?:er|re)[ds]?\s*(?:at|=|:)?|\bat)\s*\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*[,)]", re.I)
+
+
+def _block_at_its_corner(plan: dict) -> str:
+    """Centre a base block on its half sizes when its features say its corner
+    is at the origin.
+
+    20261012_155437's SD-card holder made a 139.6 x 28.4 block with
+    [extrude_rectangle] — which builds it CENTRED on the origin — and cut its
+    four pockets "in the top face" at x 18.2, 52.6, 87.0, 121.4 and y 14.2,
+    and its finger notches at y 0. Measured from a corner, every one of them
+    is on the block; measured from the centre, three pockets are off it and
+    every notch is in the wrong place. The four notches failed until the
+    build set them aside, and the holder came out with its pockets cut half
+    off the block. `_box_at_its_corner` does this for `[enclosure]` when the
+    plan SAYS its corner is at the origin; here the plan's own numbers say
+    it: every feature centre lies on the block measured from the corner, and
+    at least one cannot lie on it measured from the centre.
+    """
+    steps = plan["steps"]
+    params = design_checks._plan_params(plan)
+    base = next((i for i, st in enumerate(steps)
+                 if fusion_actions.step_action(st) == "extrude_rectangle"
+                 and not re.search(r"operation\s*[=:]?\s*['\"`]?(?:cut|join)", st, re.I)),
+                None)
+    if base is None or _HAS_CENTRE.search(steps[base]):
+        return ""
+    if any(fusion_actions.step_action(st) == "enclosure" for st in steps):
+        return ""
+    stated = bool(_CORNER_AT_ORIGIN.search(steps[base]))
+    sizes = {}
+    # "size holder_width X, holder_depth Y": the axis named after the value.
+    axed = re.search(r"([\w.]+)\s*(?:mm\s*)?(?:along\s+|in\s+)?X\b[^Y]*?"
+                     r"([\w.]+)\s*(?:mm\s*)?(?:along\s+|in\s+)?Y\b", steps[base])
+    for key, k in (("length", 1), ("width", 2)):
+        m = re.search(rf"\b{key}(?:_mm)?\s*[=:]?\s*([\w.]+)", steps[base], re.I)
+        word = m.group(1) if m else (axed.group(k) if axed else None)
+        val = design_checks._plan_value(word, params) if word else None
+        if not val:
+            return ""
+        sizes[key] = (word, val)
+    size = {"x": sizes["length"][1], "y": sizes["width"][1]}
+    corner = {"x": False, "y": False}
+    centre = {"x": False, "y": False}
+    eps = 1e-6
+    seen = False
+    for st in steps[base + 1:]:
+        # Only a side-face cut names a face whose coordinate says anything:
+        # "the front-face pocket" of a wall plate is its top (20261010_131533).
+        face = (next((f for f, pat in _FACE_OF.items() if pat.search(st)), None)
+                if fusion_actions.step_action(st) == "face_pocket" else None)
+        for m in _FEATURE_CENTRE.finditer(st):
+            vals = {"x": design_checks._plan_value(m.group(1), params),
+                    "y": design_checks._plan_value(m.group(2), params)}
+            if None in vals.values():
+                return ""
+            seen = True
+            for ax, v in vals.items():
+                half, full = size[ax] / 2.0, size[ax]
+                if v < -eps or v > full + eps:
+                    centre[ax] = True        # off the corner-framed block
+                    continue
+                if face and face[1].lower() == ax:      # a feature ON this axis's face
+                    if face[0] == "-" and abs(v) <= eps:
+                        corner[ax] = True     # the -face of a cornered block is 0
+                    elif face[0] == "+" and abs(v - full) <= eps:
+                        corner[ax] = True     # ...its +face is the full size
+                    elif abs(abs(v) - half) <= eps:
+                        centre[ax] = True     # ...a centred block's are +-half
+                elif v > half + eps:
+                    corner[ax] = True         # past the centred block's edge
+    if not seen and not stated:
+        return ""
+    # A block that SAYS its corner is at the origin (20261012's upright SD
+    # holder: "with one corner at the origin (0,0,0)") is measured from it on
+    # both axes, unless a position contradicts it.
+    shift = [ax for ax in ("x", "y")
+             if (corner[ax] or stated) and not centre[ax]]
+    if not shift:
+        return ""
+    names = {"x": sizes["length"][0], "y": sizes["width"][0]}
+    put = ", ".join(f"center_{ax}_mm={names[ax]}/2" for ax in shift)
+    end = steps[base].rstrip()
+    tail = "." if end.endswith(".") else ""
+    steps[base] = (end[:-1] if tail else end) + f", {put}" + tail
+    return (f"set {put} on step {base + 1}: the later positions along "
+            f"{' and '.join(shift)} are measured from the block's corner, and "
+            f"[extrude_rectangle] otherwise builds the block centred on the origin")
+
+
 # ─── Room for the device ─────────────────────────────────────────────────────
 
 def _bodies_named_as_slots(plan: dict) -> str:
@@ -872,6 +1035,52 @@ def _box_size_from_parameters(plan: dict) -> str:
     return (f"named the box's size in step {box + 1}: length_mm={names['length']}, "
             f"width_mm={names['width']}, height_mm={names['height']} — the plan "
             f"declared them and the [enclosure] step never said which they were")
+
+
+def _cavity_from_pockets(plan: dict) -> str:
+    """State the cavity a plan's own identical pockets cut, when it gives none.
+
+    20261013's SD-card holder cut four pockets, each "length pocket_length,
+    width pocket_width, depth pocket_depth", and gave `function.cavity_mm`
+    nothing: the gate spent a round asking for "the space it sits in". The
+    pockets say it — length along X, width along Y, depth down Z, the part's
+    own axes — so when every `[cut_pocket]` states the same three, they are
+    the cavity.
+    """
+    intent = plan.get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if not isinstance(fn, dict) or design_checks._three_dims(fn.get("cavity_mm")):
+        return ""
+    if not (fn.get("article_mm") or fn.get("holds")):
+        return ""
+    # A box's cavity is its inside, not a pocket in its floor: a Pi 5 case's
+    # 0.8 mm board recess is not where the board's 17.6 mm goes.
+    if any(fusion_actions.step_action(st) in ("enclosure", "shell_body")
+           for st in plan["steps"]):
+        return ""
+    params = design_checks._plan_params(plan)
+    sizes = set()
+    for st in plan["steps"]:
+        if fusion_actions.step_action(st) != "cut_pocket":
+            continue
+        got = []
+        for key in ("length", "width", "depth"):
+            m = re.search(rf"\b{key}(?:_mm)?\s*[=:]?\s*([\w.]+)", st, re.I)
+            val = design_checks._plan_value(m.group(1), params) if m else None
+            if not val:
+                return ""
+            got.append(round(val, 3))
+        sizes.add(tuple(got))
+    if len(sizes) != 1:
+        return ""
+    cav = list(sizes.pop())
+    art = design_checks._three_dims(fn.get("article_mm"))
+    if art and any(c < a - 0.01 for c, a in zip(sorted(cav)[:2], sorted(art)[:2])):
+        return ""        # a pocket the article cannot sit in is not its cavity
+    fn["cavity_mm"] = cav
+    return (f"set design_intent.function.cavity_mm to {cav} — every pocket the "
+            f"plan cuts is {cav[0]:g} x {cav[1]:g} x {cav[2]:g} mm, and the "
+            f"function stated no cavity")
 
 
 def _set_box_slot(plan: dict, key: str, value: float) -> str | None:
@@ -1101,7 +1310,7 @@ def _board_case_layout(plan: dict) -> str:
     L, W, H = float(sl["length_mm"]), float(sl["width_mm"]), float(box["height"])
     # The bodies the box step names: `_enclosure_box` reads its numbers, not
     # its names, and a plan that calls them 'BaseBody' has no 'Base'.
-    base, top = (next((m.group(1) for m in re.finditer(
+    base, top = (next((m.group(1).rstrip(".") for m in re.finditer(
         rf"\b{slot}\s*[=:]\s*[\x22\x27`]?([A-Za-z_][\w.\-]*)", tsteps[box_i], re.I)),
         default) for slot, default in (("base_body", sl["base_body"]),
                                         ("lid_body", sl["lid_body"])))

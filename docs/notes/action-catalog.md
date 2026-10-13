@@ -30,6 +30,7 @@ Sections in this file:
 - A box with one slot took 52 timeline features — 20261008_181909
 - A face named by its axis was refused for its spelling
 - The box action tells the planner a board's case is always it — 2026-10-12
+- A notch through an open rim is a window — 2026-10-13
 - A counterbore on a hole the box already drilled — 2026-10-13
 
 
@@ -5300,6 +5301,25 @@ that the plan adds no posts or ports of its own. It was paid for inside the
 gate's 32,000-character budget by cutting the corner-offset sentence to its
 first alternative, so the reviewer view is 31,985 characters. `test_actions`
 pins the line.
+
+## A notch through an open rim is a window — 2026-10-13
+
+`face_pocket` with `through='yes'` must open a passage, and it judges that by
+the part's hole count. A finger notch cut through the rim of an open-top
+pocket is a U-cut: it is open at the top, so the hole count cannot move. Every
+such notch was refused as "opened no passage ... stops inside the material".
+That was four in a row on the SD-card holder rerun (20261012_155437_2),
+whose planner had been told (#274, #275) to notch every pocket through its
+own wall. The holder came out with no way to lift a card, 0 of 4 by the probe.
+
+`_broke_through` now accepts a through-cut when some point of its footprint
+that was solid wall before the cut is open afterwards, from the face through
+the cut's whole depth and just beyond. A cut short of the wall, or into a
+boss, still finds material at that depth and is still refused. That plan's
+geometry, rebuilt in the real kernel with this change and #312's frame
+repair, gives 4 of 4 pockets that hold a card with 0.4 mm clearance, keep a
+2 mm floor and have a notch. `test_kernel` covers a rim notch accepted and a
+shallow one still refused. Without the change, the first fails.
 
 ## A counterbore on a hole the box already drilled — 2026-10-13
 

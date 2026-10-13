@@ -1618,6 +1618,39 @@ def _merged_window(before, after, centre, normal, face, shape, length_mm,
     return was_open and now_open
 
 
+def _broke_through(before, after, centre, normal, face, shape, length_mm,
+                   width_mm, depth_mm):
+    """Whether a through-cut opened a way from the face into what stands behind.
+
+    A FINGER NOTCH THROUGH THE RIM OF AN OPEN POCKET ADDS NO HOLE: it is a
+    U-cut, open at the top, and the hole count cannot move. The kernel refused
+    every such notch as "opened no passage" — four in a row on 20261012's
+    SD-card holder, which the planner had been told to notch through each
+    pocket's own wall — and the holder came out with no way to lift a card.
+    True when some point of the footprint that was solid wall before the cut
+    is open afterwards from the face through the cut's whole depth and just
+    beyond it: the cut reached the far side of the wall and nothing stands
+    behind it there. A cut short of the wall, or into a boss behind it, still
+    leaves material at that depth and is still refused.
+    """
+    u, v = (V(*a) for a in _FACE_AXES[face])
+    ha = length_mm / 2.0 - 0.3
+    hb = (length_mm if shape == "round" else (width_mm or 0.0)) / 2.0 - 0.3
+    if ha <= 0 or hb <= 0:
+        return False
+    steps = (-1.0, -0.5, 0.0, 0.5, 1.0)
+    samples = [centre + u * (a * ha) + v * (b * hb) for a in steps for b in steps
+               if shape != "round" or a * a + b * b <= 1.0]
+
+    def open_at(shape_, point, d):
+        return not shape_.isInside(point - normal * d, 1e-6, True)
+
+    beyond = depth_mm + 0.5
+    return any(not open_at(before, p, 0.5) and open_at(after, p, 0.5)
+               and open_at(after, p, depth_mm - 0.1) and open_at(after, p, beyond)
+               for p in samples)
+
+
 def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
                 length_mm, depth_mm, shape="rect", width_mm=None,
                 corner_r_mm=0.0, through="no"):
@@ -1717,6 +1750,12 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
         # has to do is leave its whole footprint open through the wall.
         print("the window joins an opening already there; its whole "
               "footprint is open through the wall")
+        opened = 1
+    if is_through and counted and opened < 1 and _broke_through(
+            solid, result, centre, normal, face, shape, length_mm, width_mm,
+            depth_mm):
+        print("the cut breaks through the wall into the space behind it — a "
+              "notch through an open rim adds no hole, and this is one")
         opened = 1
     if is_through and counted and opened < 1:
         raise KernelError(

@@ -5458,6 +5458,27 @@ def _article_shortest(requirements) -> float | None:
     return v if v and v > 0 else None
 
 
+def article_into_plan(plan: dict | None, requirements) -> str:
+    """Copy the spec's article into a plan's function that states none.
+
+    20261012_155437_2's SD holder plan held "a full-size SD card" and gave
+    `function.article_mm` nothing; the gate spent a round asking for "[32,
+    24, 2.1]", the number the spec already held. A missing article is
+    filled from the spec; one the plan states differently is still the
+    gate's to refuse (`_article_spec_findings`), because that is a plan
+    contradicting a stated fact rather than leaving it out.
+    """
+    art = (requirements or {}).get("article") if isinstance(requirements, dict) else None
+    size = _three_dims(art.get("size_mm")) if isinstance(art, dict) else None
+    intent = (plan or {}).get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if size is None or not isinstance(fn, dict) or _three_dims(fn.get("article_mm")):
+        return ""
+    fn["article_mm"] = list(size)
+    return (f"set design_intent.function.article_mm to {list(size)} — the "
+            f"spec's {art.get('what') or 'article'}, which the plan left out")
+
+
 def _article_spec_findings(intent: dict, requirements) -> list[Finding]:
     """The plan's article has to be the SPEC's article, at the spec's size.
 

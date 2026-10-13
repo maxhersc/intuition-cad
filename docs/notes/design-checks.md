@@ -73,6 +73,10 @@ what it was load-bearing for.
 - A box step's sizes are read however the plan writes them — 2026-10-12
 - A box step that never says how big the box is — 2026-10-12
 - The spec's openings follow the board's laid-out openings — 2026-10-12
+- A block whose features are measured from its corner — 2026-10-12
+- A cavity the plan's own pockets state — 2026-10-13
+- The spec's article goes into a plan that leaves it out — 2026-10-13
+- An enclosure closes every side the plan left out — 2026-10-13
 - A lip the box never builds, and corners the box already rounded — 2026-10-13
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
@@ -3582,6 +3586,121 @@ and a note goes into the assumptions. `test_design_checks` drives the real
 `stage_plan`: one opening per laid-out face_pocket, the header +Z, no z 3.6
 left, the closure kept, and nothing done when nothing was laid out. With the
 call removed, the stage check fails.
+
+## A block whose features are measured from its corner — 2026-10-12
+
+The 4-card SD holder rerun on main (20261012_155437_2) made a 139.6 x 28.4
+block with `[extrude_rectangle]`, which builds it CENTRED on the origin. It
+cut its four pockets "in the top face" at x 18.2, 52.6, 87.0, 121.4 and y 14.2,
+and its finger notches through the -Y face at y 0. Measured from the block's
+corner, every one of those is on the block. Measured from its centre, the
+pockets hang off it and the notches are in the wrong place. The four notches
+failed until the build set them aside, the holder came out with no way to
+lift a card, and the probe found no pocket that holds one. #262
+(`_box_at_its_corner`) fixes this for `[enclosure]`, but only when the plan
+SAYS its corner is at the origin.
+
+`plan_repair._block_at_its_corner` reads the frame from the plan's own
+numbers, axis by axis.
+
+- **Evidence that an axis is measured from the corner:** a position past
+  half the size, a `[face_pocket]` on that axis's minus face at 0, or one on
+  its plus face at the full size.
+- **Evidence that it is measured from the centre:** a negative position, or
+  a face cut at plus or minus half.
+
+An axis whose positions show corner evidence and no centre evidence gets
+`center_<axis>_mm = <size>/2`, written in the plan's own parameter names.
+Only an explicit signed face on a `[face_pocket]` counts as face evidence. A
+wall plate's "front-face pocket" is its top face, and reading it as -Y was a
+false positive the first version made.
+
+Replayed through `plan_repair.repair` over 333 logged plans, it fires on
+three runs, and each is right:
+
+- this SD holder, on both axes;
+- a 2026-10-04 enclosure that cut its void at (L/2, W/2) and its vents at x 0
+  and x L, on both axes;
+- a gear plate whose gears sit at x 20 to 140 on a 160 plate and at y 0, on
+  x only.
+
+**In the real kernel**, the SD plan's four pockets fail in the centred block
+the live run built, and all four build in the block this repair centres.
+`test_plan_repair` covers the SD frame, the x-only gear frame, and two
+silences: a centred plan, and a +Y notch at half the width.
+
+**A block that says so (2026-10-13).** The next SD-holder run
+(20261013_085444) planned a different design: four cards standing in front
+slots. Its block step said outright "size holder_width X, holder_depth Y,
+holder_height Z, with one corner at the origin (0,0,0)", and its slots were
+placed "at (slot_x1, 0, ...)". None of that was read. The stated corner was
+honoured only for `[enclosure]` (#262), the size named its axes after the
+values, and positions had to follow the word "centre". All three are read now.
+A stated corner shifts both axes unless a position contradicts it. Replayed,
+this adds exactly that plan and changes nothing else. `test_plan_repair`
+covers it.
+
+## A cavity the plan's own pockets state — 2026-10-13
+
+The SD-holder rerun 20261013_090617 cut four pockets, each "length
+pocket_length, width pocket_width, depth pocket_depth", and gave
+`function.cavity_mm` nothing. The gate's first round asked for "the space it
+sits in". Meanwhile the fit and release checks, which read `cavity_mm`, were
+silent. The real defect, that the card sits below the mouth with no notch,
+had to wait a round to be seen. `plan_repair._cavity_from_pockets` states the
+cavity when:
+
+- the function holds an article and states no cavity;
+- every `[cut_pocket]` gives the same length, width and depth, which are
+  along X, along Y and down Z, the part's own axes;
+- the pocket can hold the article: its two smaller sizes at least the
+  article's two smaller sizes.
+
+Not in a box, whose cavity is its inside: a Pi case's 0.8 mm board recess is
+not where the board goes. On that plan the gate's FIRST round now names the
+real problem. Replayed over the logs, it fires on 6 runs, SD-card and USB
+holders, and every cavity is right. `test_plan_repair` covers the fill, and
+the different-pockets and box silences.
+
+**Every rounded box says it (2026-10-13).** I counted the gate's finishing
+objections over this series. 32 of the 127 logged objections were about
+fillets, and 9 of those asked for outer-corner fillets on an `[enclosure]`
+plan, which already rounds those corners. The sentence above was added only
+when a fillet step was removed. Plans whose planner never wrote one
+(20261012_151808, _155437) told the reviewer nothing, and it asked anyway.
+`_box_rounding_said` now runs last in `repair` and states the box's own
+rounding in every `[enclosure]` step that rounds its corners, at the radius
+it builds, and in the intent's finishing line. A box stated square says
+nothing. It runs last so that slots other repairs append (closure, body
+names) stay together; the board layout also now strips a trailing period from
+a body name it reads. `test_plan_repair` covers both cases.
+
+## The spec's article goes into a plan that leaves it out — 2026-10-13
+
+Of the gate objections since the last round of fixes, one asked for
+bookkeeping the harness already had: 20261012_155437_2's SD-holder plan held
+"a full-size SD card" with no `function.article_mm`, and the gate's reviewer
+spent a round asking for "[32, 24, 2.1]", the spec's own article.
+`article_into_plan` runs in `stage_plan` before `plan_repair`, so the repairs
+that read the article (the cavity from pockets, the board layout) can use it.
+It fills a missing `article_mm` from the spec's article. A plan that states
+the article DIFFERENTLY is left alone, because that contradicts a stated fact,
+and `_article_spec_findings` still refuses it. Replayed over the logs, it
+fills 7 plans in 7 runs. `test_design_checks` covers the fill, the
+different-article silence, and the real `stage_plan`.
+
+## An enclosure closes every side the plan left out — 2026-10-13
+
+20261012_155437's Pi 5 case listed -Z, +X, -Y and +Y under `closed_by` and left
+-X out. The gate spent a round on "the Raspberry Pi 5 can leave by -X", though
+`[enclosure]` builds a floor and four walls whatever the plan lists, and a port
+opening in one does not let the board out.
+`plan_repair._enclosure_closes_the_rest` runs after `_access_not_closed`. For
+an enclosing plan built on an `[enclosure]` step, every direction other than
+the access (and a `through` axis) that `closed_by` does not cover is listed as
+closed by the box's floor or wall, naming the box's step. A plan with no box is
+left to the gate. Replayed over the logs, it fills 2 plans, both Pi cases.
+`test_plan_repair` covers both.
 
 ## A lip the box never builds, and corners the box already rounded — 2026-10-13
 

@@ -21,7 +21,8 @@ import plan_repair
 #: The Pi 5 case's shape without the board, so `plan_repair`'s board layout
 #: leaves it alone (a real stored plan has already been through it): a
 #: screwed box and two openings. What `check_plan` says about it is standing
-#: — the part was accepted with it.
+#: — the part was accepted with it. Put through `plan_repair` here, as every
+#: stored plan has been, so the fixture is what a run would hand an amendment.
 PI = {
     "design_intent": {
         "archetype": "Sensor project box", "stance": "stands on XY",
@@ -38,6 +39,7 @@ PI = {
         "4. [face_pocket] Switch opening on the -Y face of 'Base', through=yes.",
     ],
 }
+PI = plan_repair.repair(PI)[0]
 
 check("the fixture is a plan as a run stores it: plan_repair leaves it alone",
       plan_repair.repair(PI)[0] == PI, plan_repair.repair(PI)[1])
@@ -161,7 +163,7 @@ check("  ...it sends the planner back ONCE, with its last edits and what was fou
       and "YOUR LAST EDITS, AND WHAT THE REVIEW OF THEM FOUND"
       in PROMPTS["designPlannerAgent"][1], CALLS)
 check("  ...and the revised edits are what gets built, clean",
-      out.changed() == [2] and ctx.plan["steps"][1].endswith("screw_head=counterbore.")
+      out.changed() == [2] and "screw_head=counterbore." in ctx.plan["steps"][1]
       and ctx.design_notes == [], (out.changed(), ctx.design_notes))
 
 ctx = fresh({"designPlannerAgent": [amend(COUNTERBORE)],
