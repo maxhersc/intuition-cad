@@ -337,6 +337,10 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         "revise_spec":  {"instruction": str},
         "replan":       {"instruction": str},
         "rebuild":      {"instruction": str},
+        # A change to the part as built: edits, a review of the change, and a
+        # build of only what changed, onto the open document (CHANGES.md).
+        "amend":        {"instruction": str},
+        "undo":         {},
         "review":       {},
         "materials":    {"instruction": str},
     },
@@ -7957,6 +7961,8 @@ def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
         sess.recipe = list(ctx.recipe)
     if ctx.clean_start:
         sess.sync, sess.sync_detail = design_session.MATCH, ""
+        # A design built from scratch is not the change `undo` would take back.
+        sess.previous = None
 
 
 def _close_session(sess, ctx: PipelineContext, run_dir: Path, ended: str) -> None:
@@ -8468,6 +8474,9 @@ def _replay_edit(request: str, edit: "revise.Edit",
 
     if not error or restored:
         session.recipe = recipe[:start] + entries
+        # The fast edit moved the part since the last change: undoing that
+        # change now would drop this edit too, so there is nothing to undo.
+        session.previous = None
     if error:
         summary = (f"Could not set {edit.name} to {edit.new}: {error}. "
                    + ("The part is unchanged." if restored else
@@ -9234,7 +9243,8 @@ def _apply_material(material: str) -> bool:
             and (backend.is_kernel() or "Applied" in (response.get("stdout") or "")))
 
 
-ENTRIES = ("research", "requirements", "plan", "geometry", "review", "materials")
+ENTRIES = ("research", "requirements", "plan", "geometry", "review", "materials",
+           "amend", "undo")
 BUILDING_ENTRIES = ("requirements", "plan", "geometry")
 #: Stages a run may be told to stop after. The gate is always run whenever a
 #: plan was written or has changed — there is no value here that skips it.
@@ -9245,6 +9255,44 @@ class EntryRefused(PipelineError):
     """A stage entry the harness will not start. NOTHING RAN: no run
     directory, no ledger row, no Fusion request. The message says what is
     missing, so the caller can choose an earlier stage."""
+
+
+def amend_refusal(sess: "design_session.DesignSession") -> str:
+    """Why a change cannot be built onto this session's part, or "".
+
+    An amendment builds IN the open document, onto the part the last build
+    left, so every condition here is about whether that part is what the
+    session's plan and recipe say it is. Refused, the lead picks `replan`,
+    which builds the changed design from scratch in a new document.
+    """
+    if not sess.plan:
+        return "there is no plan to change yet — start a design"
+    if not sess.recipe:
+        return ("nothing in the document was built by an action this harness "
+                "recorded, so there is no build to change — replan instead")
+    if any(not isinstance(e.get("plan_step"), int) for e in sess.recipe):
+        return ("the last build has actions that are not tied to a plan step, "
+                "so the harness cannot tell which to keep — replan instead")
+    if sess.ended != "completed":
+        return (f"the last run ended {sess.ended or 'without finishing'} part "
+                f"way, so the part is not what its plan says — rebuild it, or "
+                f"replan")
+    if sess.sync not in (design_session.MATCH, design_session.EDITED):
+        return (f"the open document is not this design's last build "
+                f"({sess.sync_detail or sess.sync or 'not checked'}); a change "
+                f"is built onto that document, so bring it forward, or replan")
+    return ""
+
+
+def undo_refusal(sess: "design_session.DesignSession") -> str:
+    """Why the last change cannot be undone, or ""."""
+    previous = sess.previous or {}
+    if not previous.get("plan") or not previous.get("recipe"):
+        return "there is no change to undo"
+    if sess.sync not in (design_session.MATCH, design_session.EDITED):
+        return (f"the open document is not this design's last build "
+                f"({sess.sync_detail or sess.sync or 'not checked'})")
+    return ""
 
 
 def entry_refusal(sess: "design_session.DesignSession", start: str,
@@ -9262,6 +9310,12 @@ def entry_refusal(sess: "design_session.DesignSession", start: str,
         return f"a run can stop after {', '.join(STOPS)}, not {stop!r}"
     if start == "research":
         return "" if (instruction or "").strip() else "a lookup needs a question"
+    if start == "amend":
+        if not (instruction or "").strip():
+            return "a change needs an instruction saying what to change"
+        return amend_refusal(sess)
+    if start == "undo":
+        return undo_refusal(sess)
     if start == "requirements" and not (sess.brief or instruction or "").strip():
         return "there is no design yet — start one with a brief"
     if start in ("plan", "materials") and not sess.requirements:
@@ -9283,6 +9337,148 @@ def entry_refusal(sess: "design_session.DesignSession", start: str,
                 "a fresh document, so those changes would not be carried over. "
                 "Ask the user; pass discard_changes only if they agree")
     return ""
+
+
+def _set_aside(outcome: dict | None) -> set[int]:
+    """The plan steps the last build left unbuilt on purpose, or never reached."""
+    outcome = outcome or {}
+    out = {n for n, *_ in outcome.get("skipped") or []
+           if isinstance(n, int) and not isinstance(n, bool)}
+    return out | {n for n in outcome.get("unreached") or [] if isinstance(n, int)}
+
+
+def _run_amend(sess, instruction: str, user_words: str = "",
+               reference_image: Path | None = None) -> str:
+    """Change the part as built: edits, a review of them, a build of only them.
+
+    The fourth way into the harness for a design that exists, beside the
+    parametric fast path (one parameter, no model) and `replan` (a new plan,
+    built from scratch in a new document). CHANGES.md is the note. No clean
+    document: the change is built onto the open part, and `build_amendment`
+    puts that part back exactly if the change cannot be built.
+    """
+    ctx = _context_from_session(sess, sess.brief or instruction, reference_image)
+    ctx.entry, ctx.instruction = "amend", instruction
+    base_plan = json.loads(json.dumps(sess.plan))
+    base_recipe = [dict(e) for e in sess.recipe]
+    material = _canonical_material(
+        (sess.materials_plan or {}).get("material") or "")
+    with _metered_run(ctx.brief, ctx.reference_image, session=sess, ctx=ctx,
+                      clean_document=False) as run:
+        log = run.log
+        ctx.stage = STAGES[2]
+        amended = stage_amend_plan(ctx, base_plan, instruction, user_words, log)
+        if isinstance(amended, str):
+            ctx.plan = base_plan
+            ctx.stage = STAGES[7]
+            run.summary = (f"I could not make that as a change to the part as "
+                           f"it is ({amended}). Nothing was changed. Ask me to "
+                           f"replan it if it should be redesigned.")
+            return run.summary
+        raise_if_cancelled()
+        ctx.stage = STAGES[3]
+        amended = _amend_gate(ctx, base_plan, amended, instruction, user_words, log)
+        raise_if_cancelled()
+        ctx.stage = STAGES[4]
+        words = (user_words or "").strip()
+        ok, why = build_amendment(
+            ctx, base_plan, base_recipe, amended, log,
+            set_aside=_set_aside(sess.build_outcome), material=material,
+            context=[instruction] + ([f"the user's own words: {words}"]
+                                     if words and words != instruction else []))
+        if not ok:
+            ctx.stage = STAGES[7]
+            run.summary = f"Could not make the change: {why}"
+            return run.summary
+        sess.previous = {"plan": base_plan, "recipe": base_recipe}
+        # ONE LOOK AT THE RESULT, AND IT CANNOT START A REBUILD. The part
+        # before the change was accepted; a review that sent this into the
+        # critique loop could rebuild a lid change into a new case, which is
+        # 20261012_231545's rebuild. What it finds is reported, and the user
+        # decides whether it is the next change.
+        verdict = stage_analysis(ctx, "geometry", log)
+        ctx.stage = STAGES[7]
+        ctx.refresh_state()
+        issues = verdict.get("issues") or []
+        run.summary = ("Changed the part: " + "; ".join(amended.lines[:4])
+                       + (f" (+{len(amended.lines) - 4} more)"
+                          if len(amended.lines) > 4 else "")
+                       + ". Built onto the existing part; say \"undo\" to put "
+                         "it back."
+                       + ("" if verdict.get("pass") or not issues else
+                          f" The review raised {len(issues)} point(s): "
+                          + "; ".join(_clip(str(i), 140) for i in issues[:3])))
+    return run.summary
+
+
+def _run_undo(sess) -> str:
+    """Put the design back as it was before the last change. No model call.
+
+    The rewind and replay an amendment's own failure uses: back to the first
+    recipe entry the change made different, the parameters the old plan had,
+    and the old recipe from there. One level — the change undone is forgotten.
+    """
+    previous = sess.previous or {}
+    old_plan, old_recipe = previous["plan"], [dict(e) for e in previous["recipe"]]
+    ctx = _context_from_session(sess, sess.brief, None)
+    ctx.entry, ctx.instruction = "undo", ""
+    material = _canonical_material(
+        (sess.materials_plan or {}).get("material") or "")
+
+    def key(e):
+        return (e.get("action"), json.dumps(e.get("args"), sort_keys=True),
+                e.get("plan_step"))
+
+    current = list(sess.recipe)
+    same = 0
+    while (same < min(len(current), len(old_recipe))
+           and key(current[same]) == key(old_recipe[same])):
+        same += 1
+    with _metered_run(ctx.brief, None, session=sess, ctx=ctx,
+                      clean_document=False) as run:
+        _stage_banner("Undoing the last change", "harness")
+        ctx.stage = STAGES[4]
+        ctx.refresh_state()
+        design = str((ctx.state or {}).get("design_name") or "")
+        if same < len(current):
+            response = revert_design_to(current[same]["timeline_before"],
+                                        list(current[same].get("params_before") or []),
+                                        design)
+            ctx.state = response.get("state") or ctx.state
+            if response.get("status") != "success":
+                ctx.stage = STAGES[7]
+                run.summary = ("Could not undo the change: the part could not be "
+                               "rewound. Nothing was changed.")
+                return run.summary
+        olds = {str(p.get("name")): p.get("value_mm")
+                for p in old_plan.get("parameters") or []
+                if isinstance(p, dict) and isinstance(p.get("value_mm"), (int, float))
+                and not isinstance(p.get("value_mm"), bool)}
+        nows = {str(p.get("name")): p.get("value_mm")
+                for p in (sess.plan or {}).get("parameters") or [] if isinstance(p, dict)}
+        moved = {n: v for n, v in olds.items() if nows.get(n) != v}
+        if moved:
+            with llm.no_render():
+                response = run_script_in_fusion(fusion_actions.render(
+                    fusion_actions.get("user_parameters"),
+                    {"names": list(moved), "values_mm": list(moved.values())}))
+            ctx.state = response.get("state") or ctx.state
+        error, replayed, ctx.state = _replay_entries(
+            old_recipe[same:], old_plan, ctx.state, values=moved,
+            render_last=not material, first_number=same + 1)
+        ctx.plan = old_plan
+        ctx.gated = _plan_substance(old_plan)
+        ctx.recipe = old_recipe[:same] + replayed
+        if material:
+            _apply_material(material)
+        ctx.refresh_state()
+        ctx.stage = STAGES[7]
+        sess.previous = None
+        run.summary = ("Undid the last change: the part is back as it was."
+                       if not error else
+                       f"Undoing the change stopped at {error}; the part is "
+                       f"left part way. Ask for a rebuild.")
+    return run.summary
 
 
 def _guidance(instruction: str, user_words: str = "") -> list[str] | None:
@@ -9352,6 +9548,10 @@ def run_from(sess: "design_session.DesignSession", start: str,
         raise EntryRefused(f"cannot start at {start}: {problem}.")
     if start == "research":
         return _research_on_request(sess, instruction.strip())
+    if start == "amend":
+        return _run_amend(sess, instruction.strip(), user_words, reference_image)
+    if start == "undo":
+        return _run_undo(sess)
 
     brief = sess.brief or instruction
     ctx = _context_from_session(sess, brief, reference_image)
@@ -9439,7 +9639,7 @@ LEAD_CHEAP_TOOLS = ("note", "inspect", "research")
 #: enters at. `start_design` is `run_pipeline`, unchanged.
 LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
                   "replan": "plan", "rebuild": "geometry", "review": "review",
-                  "materials": "materials"}
+                  "materials": "materials", "amend": "amend", "undo": "undo"}
 #: Chat turns the lead is shown — the window the orchestrator's triage had.
 MAX_LEAD_HISTORY = 8
 
@@ -9672,6 +9872,12 @@ def _lead_design_block(sess: "design_session.DesignSession",
         lines.append(_clip(f"document: {verdict}"
                            + (f" — {sess.sync_detail}" if sess.sync_detail else ""),
                            180))
+        if sess.plan:
+            cannot = amend_refusal(sess)
+            lines.append(_clip("changes: amend is available" + (
+                "; undo is available" if not undo_refusal(sess) else "")
+                if not cannot else f"changes: amend is NOT available — {cannot}",
+                180))
         if sess.document:
             lines.append(_clip(f"in Fusion now: {sess.document}", 160))
     lines += _lead_research_lines(sess)

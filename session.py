@@ -95,6 +95,10 @@ class DesignSession:
     #: The last build as a recipe, `PipelineContext.recipe`: what the
     #: parametric fast path replays. Empty for a design no run built.
     recipe: list = field(default_factory=list)
+    #: The design before the last amendment, {"plan", "recipe"}: what one
+    #: `undo` puts back (CHANGES.md, section 3g). One level; None when there
+    #: is nothing to undo.
+    previous: dict | None = None
     #: The last verdict `compare` reached, and what it found, in words.
     sync: str = ""
     sync_detail: str = ""
@@ -186,7 +190,7 @@ _FIELD_KINDS: dict[str, tuple] = {
     "build_outcome": (dict, type(None)), "snapshot": (dict, type(None)),
     "gated": (str, type(None)), "research_requests": (list,),
     "design_notes": (list,), "notes": (list,), "photo_is_researched": (bool,),
-    "recipe": (list,),
+    "recipe": (list,), "previous": (dict, type(None)),
     "sync": (str,), "sync_detail": (str,), "document": (str,),
     "last_run": (str,), "stage": (str,), "ended": (str,), "updated": (str,),
 }

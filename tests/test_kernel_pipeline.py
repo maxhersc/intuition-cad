@@ -707,5 +707,87 @@ check("  ...and the hole between them was replayed, not rebuilt",
       == [("user_parameters", 1), ("extrude_rectangle", 2), ("hole", 3),
           ("chamfer_edges", 4)], [(e["action"], e["plan_step"]) for e in actx.recipe])
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("A change through the lead's entry, then undone, with no new document")
+# The whole of `run_from(sess, "amend")`: the planner's edits, the review of
+# the change, the build of it and one look at the result — the model scripted
+# by what each prompt is, everything else real. Then `undo`, with no model.
+import dataclasses  # noqa: E402
+
+import ledger  # noqa: E402
+import session as design_session  # noqa: E402
+
+_o, _c = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
+    {"tool": "run_actions", "actions": [
+        {"action": e["action"], "plan_step": e["plan_step"], "args": e["args"]}
+        for e in BASE_RECIPE]},
+    {"tool": "done", "summary": "the plate"}])
+sess = design_session.DesignSession(
+    id="kernel-amend", brief="a lid plate", requirements={"part": "lid plate"},
+    plan=json.loads(json.dumps(PLATE)), recipe=[dict(e) for e in _c.recipe],
+    build_outcome=dataclasses.asdict(_o), ended="completed",
+    sync=design_session.MATCH, snapshot=design_session.snapshot(_c.state))
+_before = body(_c.state, "Lid")
+_tl_before = llm.timeline_len(_c.state)
+SAID = []
+
+
+def by_prompt(prompt, image_path=None, text_model=None):
+    if "THE CURRENT PLAN — ALL OF IT IS BUILT" in prompt:
+        SAID.append("planner")
+        reply = {"tool": "amend", "edits": [
+            {"op": "insert", "after": 4,
+             "step": "[counterbore] 'Lid' an M3 head recess on the hole at (20, 10)"}]}
+    elif "THE CHANGE UNDER REVIEW" in prompt:
+        SAID.append("reviewer")
+        reply = {"tool": "verdict", "pass": True, "issues": []}
+    elif "THIS BUILD IS A CHANGE" in prompt:
+        SAID.append("builder")
+        reply = {"tool": "run_action", "action": "counterbore", "plan_step": 5,
+                 "args": {"body_name": "Lid", "center_x_mm": 20, "center_y_mm": 10,
+                          "clearance_dia_mm": 3.4, "head_dia_mm": 6,
+                          "head_depth_mm": 2}}
+    else:
+        SAID.append("inspector")
+        reply = {"tool": "verdict", "pass": True, "issues": []}
+    return json.dumps({"thought": "scripted", **reply})
+
+
+_real = pipeline.call_vision_model
+pipeline.call_vision_model = by_prompt
+try:
+    _summary = pipeline.run_from(sess, "amend", "Add an M3 counterbore to the hole.",
+                                 user_words="counterbore the screw hole")
+finally:
+    pipeline.call_vision_model = _real
+_now = llm.get_fusion_state()["state"]
+check("one planner call, one review, one builder call, one look: four calls",
+      SAID == ["planner", "reviewer", "builder", "inspector"], SAID)
+check("the part has its counterbore, built onto it: the log grew by one feature",
+      body(_now, "Lid")["through_holes"] == 1
+      and body(_now, "Lid")["volume_cm3"] < _before["volume_cm3"]
+      and llm.timeline_len(_now) == _tl_before + 1, (body(_now, "Lid"), _now.get("timeline")))
+check("the summary says what changed and that it can be undone",
+      _summary.startswith("Changed the part: added step 5") and "undo" in _summary, _summary)
+check("the session holds the changed plan and recipe, and the one before it",
+      len(sess.plan["steps"]) == 5 and [e["plan_step"] for e in sess.recipe] == [1, 2, 3, 4, 5]
+      and sess.previous and len(sess.previous["plan"]["steps"]) == 4
+      and sess.ended == "completed", (sess.plan["steps"], sess.previous))
+_rows = ledger.read()
+check("the ledger records it as an amendment, with the instruction",
+      _rows and _rows[-1].entry == "amend"
+      and "counterbore" in _rows[-1].instruction, _rows[-1:] if _rows else None)
+
+_undone = pipeline.run_from(sess, "undo")
+_back = llm.get_fusion_state()["state"]
+check("undo puts the part back exactly, with no model call",
+      _undone.startswith("Undid the last change")
+      and body(_back, "Lid")["volume_cm3"] == _before["volume_cm3"]
+      and llm.timeline_len(_back) == _tl_before, (_undone, body(_back, "Lid")))
+check("  ...and the plan and recipe with it, and there is nothing left to undo",
+      sess.plan["steps"] == PLATE["steps"] and len(sess.recipe) == 4
+      and sess.previous is None
+      and "no change to undo" in pipeline.entry_refusal(sess, "undo"))
+
 KERNEL.stop()
-raise SystemExit(report(min_checks=68))
+raise SystemExit(report(min_checks=75))

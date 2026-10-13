@@ -237,6 +237,7 @@ _STAGE_NAMES = {
     # An amendment to a built design (CHANGES.md): the planner's edits, then a
     # build that keeps every step the edits did not touch.
     "Amending the plan": "Amend",
+    "Undoing the last change": "Undo",
 }
 
 _INDENT = 2      # left margin, in spaces

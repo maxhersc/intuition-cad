@@ -209,4 +209,92 @@ start, builder, unbuilt = pipeline._amend_starts(added, gap, set())
 check("  ...one with no recipe that was NOT set aside is the builder's to make",
       builder == {3, 5} and unbuilt == [], (builder, unbuilt))
 
-raise SystemExit(report(min_checks=24))
+section("amend is refused, with the reason, when there is no part to change")
+import session as design_session  # noqa: E402
+
+
+def built_session(**over):
+    sess = design_session.DesignSession(id="amend-test", brief="a project box",
+                                        requirements={"part": "project box"},
+                                        plan=json.loads(json.dumps(PLATE)),
+                                        recipe=[dict(e) for e in RECIPE],
+                                        ended="completed", sync=design_session.MATCH)
+    for k, v in over.items():
+        setattr(sess, k, v)
+    return sess
+
+
+check("a finished build in the open document can be amended",
+      pipeline.entry_refusal(built_session(), "amend", "add a vent") == "")
+check("  ...but not with no instruction",
+      "needs an instruction" in pipeline.entry_refusal(built_session(), "amend", ""))
+refusals = {
+    "no plan": (dict(plan=None), "no plan to change"),
+    "no recipe": (dict(recipe=[]), "replan instead"),
+    "an unlabelled action": (dict(recipe=RECIPE + [{"action": "hole", "plan_step": None}]),
+                             "not tied to a plan step"),
+    "a stopped run": (dict(ended="cancelled"), "ended cancelled part way"),
+    "another document": (dict(sync=design_session.FOREIGN, sync_detail="none of its bodies"),
+                         "not this design's last build"),
+    "a hand edit": (dict(sync=design_session.DIVERGED), "not this design's last build"),
+}
+for what, (over, said) in refusals.items():
+    got = pipeline.entry_refusal(built_session(**over), "amend", "add a vent")
+    check(f"refused on {what}, saying so", said in got, got)
+check("undo needs a change to undo",
+      "no change to undo" in pipeline.entry_refusal(built_session(), "undo")
+      and pipeline.entry_refusal(built_session(previous={"plan": PLATE, "recipe": RECIPE}),
+                                 "undo") == "")
+
+section("the lead sees whether amend is available, and can call it")
+block = pipeline._lead_design_block(built_session(), None)
+check("the design block says amend is available",
+      "changes: amend is available" in block, block)
+block = pipeline._lead_design_block(built_session(ended="cancelled"), None)
+check("  ...or why not, in the harness's words",
+      "amend is NOT available — the last run ended cancelled" in block, block)
+check("amend and undo are lead tools, and each starts its own entry",
+      pipeline.AGENT_TOOL_SPECS["leadAgent"]["amend"] == {"instruction": str}
+      and pipeline.AGENT_TOOL_SPECS["leadAgent"]["undo"] == {}
+      and pipeline.LEAD_RUN_TOOLS["amend"] == "amend"
+      and pipeline.LEAD_RUN_TOOLS["undo"] == "undo")
+_seen = []
+_real_run_from, _real_sync = pipeline.run_from, pipeline.sync_session
+pipeline.run_from = lambda sess, start, instruction="", **kw: (
+    _seen.append((start, instruction, kw.get("user_words"))) or "changed")
+pipeline.sync_session = lambda sess: None
+SCRIPT.clear()
+SCRIPT["leadAgent"] = [{"thought": "a change to the built part", "tool": "amend",
+                        "instruction": "Add M3 counterbores to the lid holes."}]
+CALLS.clear()
+try:
+    result = pipeline.lead_turn("counterbore the lid screws", [], built_session())
+finally:
+    pipeline.run_from, pipeline.sync_session = _real_run_from, _real_sync
+check("a lead that chooses amend starts the amend entry, with the user's words",
+      result.kind == "run" and _seen == [("amend", "Add M3 counterbores to the lid holes.",
+                                          "counterbore the lid screws")], (_seen, result))
+check("the lead's prompt makes amend the default for a change to a built part",
+      "default for any" in pipeline.agents.AGENTS["leadAgent"].INSTRUCTIONS
+      and '"tool": "amend"' in pipeline.agents.AGENTS["leadAgent"].INSTRUCTIONS)
+
+_fresh_ctx = pipeline.PipelineContext(brief="a project box")
+_fresh_ctx.clean_start = True
+_s = built_session(previous={"plan": PLATE, "recipe": RECIPE})
+pipeline._absorb(_s, _fresh_ctx, "completed")
+check("a design built from scratch afterwards leaves no change to undo",
+      _s.previous is None)
+_kept = built_session(previous={"plan": PLATE, "recipe": RECIPE})
+pipeline._absorb(_kept, pipeline.PipelineContext(brief="x"), "completed")
+check("  ...while a run that built nothing keeps it",
+      _kept.previous is not None)
+check("previous is a session field that survives the round trip",
+      design_session.DesignSession.from_dict(
+          built_session(previous={"plan": PLATE, "recipe": RECIPE}).to_dict()).previous
+      == {"plan": PLATE, "recipe": RECIPE})
+
+check("  ...and one of the wrong JSON type is a file nothing here wrote: unread",
+      design_session.DesignSession.from_dict(
+          dict(built_session().to_dict(), previous="the old plan")) is None)
+
+raise SystemExit(report(min_checks=41))

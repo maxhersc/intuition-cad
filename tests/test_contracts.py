@@ -544,11 +544,18 @@ check("the prompt's claim that a one-parameter edit never reaches it is true: "
       "the fast path runs first",
       "one-parameter change" in lead
       and _handle_src.index("try_parametric_edit(") < _handle_src.index("lead_turn("))
-check("the prompt's claim that every build is in a new document is true: "
-      "run_from builds only through a clean document",
-      "Every build happens in a NEW Fusion document" in lead
+check("the prompt's claim that a design built from the beginning is in a new "
+      "document is true: run_from builds only through a clean document",
+      "built from the beginning happens in a NEW Fusion document" in lead
       and "clean_document=will_build" in inspect.getsource(pipeline.run_from)
       and "clean_document" not in inspect.getsource(pipeline.run_pipeline))
+# CHANGES.md: an amendment is the one build that is NOT in a new document. The
+# prompt says so, and says the part is put back if the change cannot be built.
+check("  ...and its claim that a change is built onto the part, and put back "
+      "on failure, is true too",
+      "is built onto that part" in lead and "put back exactly as it was" in lead
+      and "clean_document=False" in inspect.getsource(pipeline._run_amend)
+      and "return put_back(" in inspect.getsource(pipeline.build_amendment))
 check("the prompt says the harness reports a run's outcome, not the lead",
       "do not promise" in lead and "the harness reports its outcome" in lead)
 check("  ...which is what happens: a run ends the turn with no further lead call",
