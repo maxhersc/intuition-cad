@@ -94,6 +94,7 @@ import fusion_actions
 import ledger
 import lessons
 import llm
+import plan_diff
 import plan_repair
 import research
 import revise
@@ -353,6 +354,9 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
     },
     "designPlannerAgent": {
         "plan":     {"parameters": list, "steps": list, "design_intent": dict},
+        # An amendment to a built design: edits against the plan's numbered
+        # steps, applied by `plan_diff`. See CHANGES.md.
+        "amend":    {"edits": list},
         "research": {"question": str},
         "pause":    {"question": str},
     },
@@ -8668,6 +8672,241 @@ def _finish_summary(ctx: PipelineContext) -> str:
 #: nothing; `review` and `materials` act on the part as it stands; the other
 #: three BUILD (unless told to stop first), and so open a fresh document
 #: (LEAD_AGENT.md section 5).
+# ═══════════════════════════════════════════════════════════════════════════
+# Amending a built design — edit the plan, judge the change, build only it
+# ═══════════════════════════════════════════════════════════════════════════
+#
+# CHANGES.md is the design note. A change to a finished part used to cost a
+# whole new design: 20261012_231545 asked a Pi 5 case for lid counterbores and
+# spent 44 calls and 57 minutes rewriting, re-reviewing and rebuilding all of
+# it. An amendment is ONE planner call that returns edits, ONE review of the
+# change, and a build that rewinds only as far as the change reaches.
+
+#: Times the planner may revise its edits after the change's one review.
+#: After that the change builds with what still stands as notes, as the full
+#: gate does at its cap.
+MAX_AMEND_REVISIONS = 1
+
+AMEND_PROTOCOL = """\
+Respond with exactly ONE JSON object, the `amend` tool:
+  {"thought": "...", "tool": "amend", "edits": [ ... ]}
+Each edit is one of these, every step number in the CURRENT PLAN's numbering:
+  {"op": "insert", "after": N, "step": "[action] ..."}    N = 0 puts it first
+  {"op": "replace", "step": N, "with": "[action] ..."}
+  {"op": "remove", "step": N}
+  {"op": "parameter", "name": "...", "value_mm": 4, "description": "..."}
+A step you do not name is kept exactly as it is, and it is already built:
+the harness keeps its geometry and builds only what your edits change. So
+change only what the change needs, and nothing it does not. Write a new or
+replaced step the way every plan step is written: its [action] marker, the
+body it acts on, and its numbers. At most """
+
+
+def _amend_block(plan: dict, instruction: str, user_words: str = "",
+                 previous: list[str] | None = None,
+                 issues: list[str] | None = None) -> str:
+    """What the planner is shown to amend a plan: the plan, the change, the protocol."""
+    out = (_hr("THE CURRENT PLAN — ALL OF IT IS BUILT IN THE OPEN DOCUMENT")
+           + "\n" + plan_diff.numbered(plan)
+           + "\n\nParameters: " + json.dumps(plan.get("parameters") or [])
+           + "\nDesign intent: " + json.dumps(plan.get("design_intent") or {})
+           + _hr("THE USER ASKED FOR THIS CHANGE") + "\n" + instruction.strip())
+    words = (user_words or "").strip()
+    if words and words != instruction.strip():
+        out += f"\n\nTheir own words: {words}"
+    if previous:
+        out += (_hr("YOUR LAST EDITS, AND WHAT THE REVIEW OF THEM FOUND")
+                + "\n" + "\n".join(f"- {line}" for line in previous)
+                + "\n\nFound:\n" + "\n".join(f"- {i}" for i in issues or [])
+                + "\n\nWrite the edits again, against the CURRENT PLAN above "
+                  "(not against your last edits), so that the change is made "
+                  "and these are answered.")
+    return (out + _hr("HOW TO ANSWER: EDITS, NOT A PLAN") + "\n"
+            + AMEND_PROTOCOL + f"{plan_diff.MAX_AMEND_EDITS} edits; a change "
+              f"that needs more is a new plan, and the user should ask for one.")
+
+
+def stage_amend_plan(ctx: PipelineContext, base: dict, instruction: str,
+                     user_words: str = "", log=None,
+                     previous: "plan_diff.Amended | None" = None,
+                     issues: list[str] | None = None,
+                     findings: list | None = None) -> "plan_diff.Amended | str":
+    """Ask the planner for edits to *base*; return them applied, or why not.
+
+    A `plan` answer instead of `amend` is accepted and COMPARED with *base*
+    (`plan_diff.compare`), so the guarantee is the same either way: a step it
+    reworded is a changed step and is built again, and one it rewrote the
+    whole plan around is refused as the replan it is. The applied plan then
+    goes through `plan_repair` like every plan, and is compared again if the
+    repair moved anything, so the steps a build keeps are the ones that are
+    really unchanged.
+    """
+    _stage_banner("Amending the plan", "designPlannerAgent")
+
+    def build(qa):
+        return (
+            _instructions("designPlannerAgent")
+            + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _brief_block(ctx)
+            + _research_block(ctx)
+            + _amend_block(base, instruction, user_words,
+                           previous.lines if previous else None, issues)
+            + (_plan_check_block(findings, "planner") if findings else "")
+            + _qa_block(qa)
+            + _hr("YOUR TASK")
+            + "\nEmit the amend JSON now: the fewest edits that make the change."
+        )
+
+    decision = run_stage_with_pause("designPlannerAgent", build,
+                                    status="amending the plan...", ctx=ctx,
+                                    log=log)
+    if decision["tool"] == "amend":
+        amended = plan_diff.apply(base, decision["edits"])
+    else:
+        whole = {"design_intent": decision.get("design_intent") or base.get("design_intent"),
+                 "parameters": decision.get("parameters") or base.get("parameters"),
+                 "steps": _step_strings(decision.get("steps") or [])}
+        amended = plan_diff.compare(base, whole)
+        if not isinstance(amended, str):
+            emit("note", text="the planner wrote a whole plan instead of edits; "
+                              "it was compared with the current one step by step")
+    if isinstance(amended, str):
+        if log:
+            log("designPlannerAgent", decision, {"amend_refused": amended})
+        return amended
+    repaired, repairs = plan_repair.repair(amended.plan)
+    # A repair can report itself on a plan it leaves as it was (the board
+    # layout restates a box it already laid out), so only a CHANGED plan is
+    # compared again and said.
+    if repairs and repaired != amended.plan:
+        for note in repairs:
+            emit("note", text=f"fixed in the plan: {note}")
+        again = plan_diff.compare(base, repaired)
+        if isinstance(again, str):
+            return again
+        again.lines = amended.lines + [f"plan repair: {n}" for n in repairs]
+        if not again.parameters:
+            again.parameters = amended.parameters
+        amended = again
+    emit("plan", parameters=amended.plan.get("parameters") or [],
+         steps=amended.plan["steps"],
+         design_intent=amended.plan.get("design_intent") or {})
+    if log:
+        log("designPlannerAgent", decision,
+            {"amended": amended.plan, "edits": amended.lines,
+             "changed": amended.changed(), "first_touched": amended.first_touched()})
+    return amended
+
+
+def _finding_key(text: str) -> str:
+    """A finding as compared before and after an amendment: step numbers set
+    aside, since an insert renumbers every step after it."""
+    return " ".join(plan_repair._STEP_REFS.sub(
+        lambda m: m.group(1) + m.group(2) + "#", str(text)).split())
+
+
+def _new_findings(ctx: PipelineContext, base: dict, plan: dict) -> tuple[list, list[str]]:
+    """`check_plan` on *plan*, and the blocking texts *base* did not already have.
+
+    THE PART THE USER ACCEPTED IS NOT RE-LITIGATED. A finding *base* carried
+    was standing when the part was built and accepted, and an amendment that
+    does not touch it is not the place to raise it again; the full gate in
+    20261012_231545 spent four replans on objections to steps the change never
+    touched.
+    """
+    def check(p):
+        return design_checks.check_plan(p, ctx.requirements, brief=ctx.brief,
+                                        evidenced=ctx.has_reference_evidence())
+
+    standing = {_finding_key(t) for t in design_checks.blocking_texts(check(base))}
+    findings = check(plan)
+    return findings, [t for t in design_checks.blocking_texts(findings)
+                      if _finding_key(t) not in standing]
+
+
+def _amend_review_block(amended: "plan_diff.Amended", instruction: str,
+                        user_words: str = "") -> str:
+    """The change, as the gate's reviewer is shown it."""
+    changed = amended.changed()
+    words = (user_words or "").strip()
+    return (_hr("THE CHANGE UNDER REVIEW — JUDGE THE CHANGE, NOT THE PART")
+            + "\nThe user asked: " + instruction.strip()
+            + (f"\nTheir own words: {words}" if words and words != instruction.strip() else "")
+            + "\n\nThe edits:\n" + "\n".join(f"- {line}" for line in amended.lines)
+            + "\n\nThe whole plan after the change follows. "
+            + (f"Step{'s' if len(changed) > 1 else ''} "
+               f"{', '.join(map(str, changed))} {'are' if len(changed) > 1 else 'is'} "
+               f"new or changed. " if changed else "No step is new or changed. ")
+            + "Every other step is ALREADY BUILT and was accepted: do not "
+              "object to one unless the change itself breaks it. Judge whether "
+              "the change does what the user asked, and whether it collides "
+              "with anything it touches."
+            + _hr("THE PLAN AFTER THE CHANGE") + "\n"
+            + json.dumps(amended.plan, indent=2))
+
+
+def _amend_gate(ctx: PipelineContext, base: dict, amended: "plan_diff.Amended",
+                instruction: str, user_words: str, log) -> "plan_diff.Amended":
+    """The design gate for an amendment: the arithmetic, and one review of the change.
+
+    Only a finding the change brought is blocking (`_new_findings`). The
+    reviewer is asked about the change alone, ONCE. Whatever it and the
+    arithmetic raise goes back to the planner for at most
+    `MAX_AMEND_REVISIONS` revised sets of edits, checked by arithmetic only;
+    whatever still stands goes to the builder as notes. Like the full gate at
+    its cap, nothing here can stop the build — the build's own guards and the
+    review after it still run.
+    """
+    _stage_banner("Design review", "designReviewAgent")
+    findings, measured = _new_findings(ctx, base, amended.plan)
+    new_findings = [f for f in findings
+                    if f.blocking and _finding_key(f"{f.code}: {f.text}")
+                    in {_finding_key(t) for t in measured}]
+
+    def build(qa):
+        return (
+            _instructions("designReviewAgent")
+            + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
+            + _brief_block(ctx)
+            + _reviewer_catalog_block()
+            + _amend_review_block(amended, instruction, user_words)
+            + (_plan_check_block(new_findings) if new_findings else "")
+            + _qa_block(qa)
+            + _hr("YOUR TASK")
+            + "\nJudge the change, then emit the verdict JSON. This is the "
+              "only review the change gets."
+        )
+
+    try:
+        verdict = run_stage_with_pause("designReviewAgent", build,
+                                       status="reviewing the change...")
+    except PipelineError as exc:
+        verdict = _unread_review("designReviewAgent", exc)
+    issues = _merge_measured(measured, verdict.get("issues", []) or [])
+    log("designReviewAgent", verdict, {"phase": "amend", "measured": measured,
+                                       "issues": issues})
+    _trail(ctx, f"amendment review: {len(measured)} new measured, "
+                f"{len(issues)} raised")
+    for _round in range(MAX_AMEND_REVISIONS):
+        if not issues:
+            break
+        again = stage_amend_plan(ctx, base, instruction, user_words, log,
+                                 previous=amended, issues=issues,
+                                 findings=new_findings)
+        if isinstance(again, str):
+            emit("note", text=f"the revised edits could not be applied ({again}); "
+                              f"building the first ones")
+            break
+        amended = again
+        findings, measured = _new_findings(ctx, base, amended.plan)
+        issues = measured
+    ctx.plan = amended.plan
+    ctx.design_notes = list(issues)
+    ctx.gated = _plan_substance(ctx.plan)
+    emit("design_verdict", passed=not issues, issues=issues, revision=0)
+    return amended
+
+
 ENTRIES = ("research", "requirements", "plan", "geometry", "review", "materials")
 BUILDING_ENTRIES = ("requirements", "plan", "geometry")
 #: Stages a run may be told to stop after. The gate is always run whenever a

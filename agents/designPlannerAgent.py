@@ -146,6 +146,11 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
   Pause if the spec is contradictory or impossible to build as written
     {"thought": "...", "tool": "pause", "question": "..."}
 
+  Amend a plan that is already built — ONLY when the harness shows you THE
+  CURRENT PLAN and a change to make. Edits against its step numbers, not a
+  new plan; the block itself says how they are written.
+    {"thought": "...", "tool": "amend", "edits": [ ... ]}
+
 USE `research` FOR THE NUMBER YOU ARE NOT ALLOWED TO INVENT. FUNCTIONAL FIT
 below says it in capitals: an object built around an article is sized by the
 article, you do not get to invent the article's size, and if it is not in the

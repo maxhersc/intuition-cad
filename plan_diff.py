@@ -244,6 +244,76 @@ def apply(plan: dict | None, edits) -> Amended | str:
                    parameters=parameters, lines=lines)
 
 
+def _same_step(text: str) -> str:
+    """A step as compared across two plans: no number, citations unnumbered.
+
+    A kept step's own number and the "step N" it cites both move when a step
+    is inserted before it, and neither changes what the step builds.
+    """
+    body = _LEADING_NUMBER.sub("", str(text or ""))
+    return " ".join(plan_repair._STEP_REFS.sub(
+        lambda m: m.group(1) + m.group(2) + "#", body).split())
+
+
+def compare(old: dict | None, new: dict | None) -> Amended | str:
+    """What changed from *old* to *new*, step by step, as an `Amended`.
+
+    For a plan arrived at some other way than `apply` — the planner wrote a
+    whole plan when asked for edits, or `plan_repair` moved a step after the
+    edits were applied. Steps are matched by their text with numbers and
+    citations set aside (`_same_step`), in order, so a step the new plan
+    reworded is a changed step: that is the guarantee `apply` gives, checked
+    rather than assumed. More changed steps than `MAX_AMEND_EDITS` is refused:
+    it is a replan, whoever wrote it.
+    """
+    import difflib
+
+    a = [str(s) for s in (old or {}).get("steps") or []]
+    b = [str(s) for s in (new or {}).get("steps") or []]
+    if not a or not b:
+        return "there is no plan to compare"
+    match = difflib.SequenceMatcher(a=[_same_step(s) for s in a],
+                                    b=[_same_step(s) for s in b], autojunk=False)
+    origin: list[int | None] = [None] * len(b)
+    step_map: dict[int, int | None] = {n: None for n in range(1, len(a) + 1)}
+    lines: list[str] = []
+    edits = 0
+    for op, i1, i2, j1, j2 in match.get_opcodes():
+        if op == "equal":
+            for k in range(i2 - i1):
+                origin[j1 + k] = i1 + k + 1
+                step_map[i1 + k + 1] = j1 + k + 1
+            continue
+        edits += max(i2 - i1, j2 - j1)
+        if op == "replace" and i2 - i1 == j2 - j1:
+            lines += [f"changed step {i1 + k + 1}: {_clip(_text(b[j1 + k]))}"
+                      for k in range(i2 - i1)]
+            continue
+        lines += [f"removed step {n}: {_clip(_text(a[n - 1]))}"
+                  for n in range(i1 + 1, i2 + 1)]
+        lines += [f"added step {j + 1}: {_clip(_text(b[j]))}"
+                  for j in range(j1, j2)]
+    if edits > MAX_AMEND_EDITS:
+        return (f"{edits} steps changed, which is a new plan rather than an "
+                f"amendment (the most is {MAX_AMEND_EDITS}): replan instead")
+    parameters: dict[str, float] = {}
+    was = {str(p.get("name")): p.get("value_mm")
+           for p in (old or {}).get("parameters") or [] if isinstance(p, dict)}
+    for p in (new or {}).get("parameters") or []:
+        if not isinstance(p, dict):
+            continue
+        name, value = str(p.get("name")), p.get("value_mm")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if was.get(name) != value:
+            parameters[name] = float(value)
+            lines.append(f"{name} {was[name]:g} -> {value:g} mm"
+                         if isinstance(was.get(name), (int, float))
+                         else f"added parameter {name} = {value:g} mm")
+    return Amended(plan=copy.deepcopy(new), origin=origin, step_map=step_map,
+                   parameters=parameters, lines=lines)
+
+
 def steps_naming(plan: dict | None, names) -> list[int]:
     """Step numbers whose text names any of *names* as a whole word."""
     wanted = [n for n in names if n]

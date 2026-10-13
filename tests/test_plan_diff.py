@@ -166,4 +166,31 @@ check("removing every step is a new design",
 check("no edits at all", "at least one edit" in refused([]))
 check("no plan to amend", "no plan" in refused([{"op": "remove", "step": 1}], {}))
 
-raise SystemExit(report(min_checks=36))
+section("a whole plan written when edits were asked for is compared, step by step")
+# A planner that answers an amendment with a full plan is held to the same
+# guarantee by comparing: what it reworded is a changed step, said as such.
+via_edits = applied([{"op": "insert", "after": 2, "step": "[counterbore] heads at step 2's holes"}])
+same = plan_diff.compare(PI, via_edits.plan)
+check("comparing the old plan with the edited one finds exactly the edit",
+      same.origin == via_edits.origin and same.step_map == via_edits.step_map
+      and same.first_touched() == 3, (same.origin, same.step_map))
+check("  ...a kept step whose citations were renumbered is still the same step",
+      same.origin[9] == 9)
+whole = copy.deepcopy(PI)
+whole["steps"][3] = "4. [face_pocket] USB-A opening on the +X wall, 1 mm wider, through=yes."
+whole["parameters"][0]["value_mm"] = 4
+cmp = plan_diff.compare(PI, whole)
+check("a reworded step is a changed step, and nothing else is",
+      cmp.changed() == [4] and cmp.first_touched() == 4
+      and cmp.lines[0].startswith("changed step 4:"), (cmp.changed(), cmp.lines))
+check("  ...and a parameter that moved is said and reported",
+      cmp.parameters == {"lid_thickness": 4.0} and "lid_thickness 3 -> 4 mm" in cmp.lines,
+      cmp.lines)
+drifted = copy.deepcopy(PI)
+drifted["steps"] = [f"{n}. [face_pocket] something else {n}" for n in range(1, 10)]
+check("a 'plan' that rewrote every step is refused: that is a replan",
+      "replan instead" in str(plan_diff.compare(PI, drifted)))
+check("  ...and with no plan on either side, refused",
+      isinstance(plan_diff.compare(PI, {}), str))
+
+raise SystemExit(report(min_checks=42))

@@ -1,0 +1,178 @@
+"""A change to a built part is edits, one review of the change, and a build of it.
+
+20261012_231545 is the whole argument. A Pi 5 case was built, and then "add
+a counterbore to the lid screw holes" cost a full design: the planner wrote
+the whole plan again four times, the gate spent four replans on objections
+to steps the change never touched, and every step was built again in a new
+document. 44 calls, 57 minutes, and no counterbores. CHANGES.md is the note.
+
+This module drives the amendment with the model scripted: the planner's
+edits (`stage_amend_plan`), the gate that judges only the change
+(`_amend_gate`), and the build that keeps what the change does not touch.
+"""
+
+import json
+
+from _harness import check, report, section
+
+import pipeline
+import plan_repair
+
+#: The Pi 5 case's shape without the board, so `plan_repair`'s board layout
+#: leaves it alone (a real stored plan has already been through it): a
+#: screwed box and two openings. What `check_plan` says about it is standing
+#: — the part was accepted with it.
+PI = {
+    "design_intent": {
+        "archetype": "Sensor project box", "stance": "stands on XY",
+        "key_move": "one [enclosure] (step 2) with the ports cut in its walls",
+        "finishing": "the box's own rounded corners",
+        "function": {"mode": "none", "holds": "none"},
+        "envelope_mm": {"width": 91, "depth": 62, "height": 25.5}},
+    "parameters": [{"name": "lid_thickness", "value_mm": 3, "description": "lid"}],
+    "steps": [
+        "1. [user_parameters] Create user parameters lid_thickness.",
+        "2. [enclosure] Base and lid: length_mm=91, width_mm=62, height_mm=25.5, "
+        "wall_mm=2, lid_mm=3, closure=screws, screw=M3.",
+        "3. [face_pocket] Cable gland opening on the +X face of 'Base', through=yes.",
+        "4. [face_pocket] Switch opening on the -Y face of 'Base', through=yes.",
+    ],
+}
+
+check("the fixture is a plan as a run stores it: plan_repair leaves it alone",
+      plan_repair.repair(PI)[0] == PI, plan_repair.repair(PI)[1])
+
+CALLS: list[str] = []
+PROMPTS: dict[str, list[str]] = {}
+SCRIPT: dict[str, list[dict]] = {}
+
+
+def fake_decision(agent, prompt, image_path=None, status=None):
+    PROMPTS.setdefault(agent, []).append(prompt)
+    replies = SCRIPT[agent]
+    reply = replies[min(CALLS.count(agent), len(replies) - 1)]
+    CALLS.append(agent)
+    return pipeline.parse_agent_output(json.dumps(reply), agent)
+
+
+pipeline.get_agent_decision = fake_decision
+LOGGED: list = []
+
+
+def log(agent, decision, response=None):
+    LOGGED.append((agent, decision, response))
+
+
+def fresh(script):
+    CALLS.clear()
+    PROMPTS.clear()
+    LOGGED.clear()
+    SCRIPT.clear()
+    SCRIPT.update(script)
+    ctx = pipeline.PipelineContext(brief="a project box with a screw-on lid")
+    ctx.requirements = {"part": "project box"}
+    ctx.plan = json.loads(json.dumps(PI))
+    return ctx
+
+
+def amend(*edits):
+    return {"thought": "the change", "tool": "amend", "edits": list(edits)}
+
+
+PASS = {"thought": "fine", "tool": "verdict", "pass": True, "issues": []}
+COUNTERBORE = {"op": "insert", "after": 4,
+               "step": "[counterbore] M3 heads in the lid at the enclosure's holes"}
+SLOT = {"op": "replace", "step": 2,
+        "with": "[enclosure] Base and lid: length_mm=91, width_mm=62, "
+                "height_mm=25.5, wall_mm=2, lid_mm=4, closure=screws, screw=M3, "
+                "screw_head=counterbore."}
+
+section("the planner is asked for edits to the plan it is shown")
+ctx = fresh({"designPlannerAgent": [amend(SLOT)]})
+got = pipeline.stage_amend_plan(ctx, PI, "counterbore the lid screw holes",
+                                "add counterbores for the lid screws", log)
+prompt = PROMPTS["designPlannerAgent"][0]
+check("one planner call, and the edits come back applied",
+      CALLS == ["designPlannerAgent"] and not isinstance(got, str)
+      and got.changed() == [2] and got.first_touched() == 2, got)
+check("  ...it was shown the plan as built, numbered, and told it is built",
+      "THE CURRENT PLAN — ALL OF IT IS BUILT" in prompt
+      and "3. [face_pocket] Cable gland opening" in prompt, prompt[-3000:])
+check("  ...with the change and the user's own words beside it",
+      "counterbore the lid screw holes" in prompt
+      and "Their own words: add counterbores for the lid screws" in prompt)
+check("  ...and how to answer: edits, not a plan",
+      "HOW TO ANSWER: EDITS, NOT A PLAN" in prompt and '"op": "insert"' in prompt)
+check("the steps it did not name are exactly the plan's own",
+      got.plan["steps"][2:] == PI["steps"][2:] and got.plan["steps"][0] == PI["steps"][0])
+
+section("a whole plan where edits were asked for is compared, not trusted")
+whole = {"thought": "rewrote it", "tool": "plan",
+         "design_intent": PI["design_intent"], "parameters": PI["parameters"],
+         "steps": PI["steps"][:3] + ["4. [face_pocket] Switch opening on the -Y "
+                                     "face of 'Base', 1 mm wider, through=yes."]}
+ctx = fresh({"designPlannerAgent": [whole]})
+got = pipeline.stage_amend_plan(ctx, PI, "widen the switch opening by 1 mm", "", log)
+check("its one reworded step is the one changed step",
+      not isinstance(got, str) and got.changed() == [4] and got.first_touched() == 4,
+      got)
+drift = dict(whole, steps=[f"{n}. [face_pocket] something else {n}" for n in range(1, 12)])
+ctx = fresh({"designPlannerAgent": [drift]})
+check("  ...and one that rewrote the plan is refused as the replan it is",
+      "replan instead" in str(pipeline.stage_amend_plan(ctx, PI, "x", "", log)))
+ctx = fresh({"designPlannerAgent": [amend({"op": "remove", "step": 9})]})
+check("edits naming a step that does not exist are refused, not guessed at",
+      "there is no step 9" in str(pipeline.stage_amend_plan(ctx, PI, "x", "", log)))
+
+section("the gate judges the change: one review, new findings only")
+ctx = fresh({"designPlannerAgent": [amend(SLOT)], "designReviewAgent": [PASS]})
+first = pipeline.stage_amend_plan(ctx, PI, "counterbore the lid screw holes", "", log)
+standing = pipeline._new_findings(ctx, PI, PI)[1]
+check("the accepted plan carries a blocking finding of its own (no signature)",
+      any("signature is missing" in t for t in pipeline.design_checks.blocking_texts(
+          pipeline.design_checks.check_plan(PI, ctx.requirements, brief=ctx.brief))))
+check("  ...and an amendment is not blocked by it: only the change's own count",
+      standing == [] and not any("signature" in t for t in
+                                 pipeline._new_findings(ctx, PI, first.plan)[1]),
+      standing)
+out = pipeline._amend_gate(ctx, PI, first, "counterbore the lid screw holes", "", log)
+review = PROMPTS["designReviewAgent"][0]
+check("one review and no replan when the change is clean",
+      CALLS == ["designPlannerAgent", "designReviewAgent"] and out is first, CALLS)
+check("  ...the reviewer is told to judge the change and that step 2 is it",
+      "JUDGE THE CHANGE, NOT THE PART" in review and "Step 2 is new or changed" in review
+      and "ALREADY BUILT and was accepted" in review, review[-2500:])
+check("  ...the gated plan is the amended one, with nothing left as notes",
+      ctx.plan == first.plan and ctx.design_notes == []
+      and ctx.gated == pipeline._plan_substance(first.plan))
+
+# A change that brings its own defect: the lid drilled again after the screwed
+# box drilled it — D9, measured. It is new, so it blocks, and it goes back to
+# the planner once with the review's words and the measurement.
+ctx = fresh({"designPlannerAgent": [amend(COUNTERBORE), amend(SLOT)],
+             "designReviewAgent": [PASS]})
+first = pipeline.stage_amend_plan(ctx, PI, "counterbore the lid screw holes", "", log)
+new = pipeline._new_findings(ctx, PI, first.plan)[1]
+check("the change's own defect is a new finding (the lid drilled twice)",
+      any("drill" in t and "screw_head counterbore" in t for t in new), new)
+out = pipeline._amend_gate(ctx, PI, first, "counterbore the lid screw holes", "", log)
+check("  ...it sends the planner back ONCE, with its last edits and what was found",
+      CALLS == ["designPlannerAgent", "designReviewAgent", "designPlannerAgent"]
+      and "YOUR LAST EDITS, AND WHAT THE REVIEW OF THEM FOUND"
+      in PROMPTS["designPlannerAgent"][1], CALLS)
+check("  ...and the revised edits are what gets built, clean",
+      out.changed() == [2] and ctx.plan["steps"][1].endswith("screw_head=counterbore.")
+      and ctx.design_notes == [], (out.changed(), ctx.design_notes))
+
+ctx = fresh({"designPlannerAgent": [amend(COUNTERBORE)],
+             "designReviewAgent": [{"thought": "no", "tool": "verdict", "pass": False,
+                                    "issues": ["the counterbore duplicates step 2"]}]})
+first = pipeline.stage_amend_plan(ctx, PI, "counterbore the lid screw holes", "", log)
+out = pipeline._amend_gate(ctx, PI, first, "counterbore the lid screw holes", "", log)
+check("a revision that still blocks is not revised again: the cap is one",
+      CALLS.count("designPlannerAgent") == 2 and CALLS.count("designReviewAgent") == 1,
+      CALLS)
+check("  ...and what still stands goes to the builder as notes",
+      any("drill" in n for n in ctx.design_notes), ctx.design_notes)
+
+raise SystemExit(report(min_checks=19))
