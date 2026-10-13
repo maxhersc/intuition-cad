@@ -3659,3 +3659,16 @@ real problem. Replayed over the logs, it fires on 6 runs, SD-card and USB
 holders, and every cavity is right. `test_plan_repair` covers the fill, and
 the different-pockets and box silences.
 
+**Every rounded box says it (2026-10-13).** I counted the gate's finishing
+objections over this series. 32 of the 127 logged objections were about
+fillets, and 9 of those asked for outer-corner fillets on an `[enclosure]`
+plan, which already rounds those corners. The sentence above was added only
+when a fillet step was removed. Plans whose planner never wrote one
+(20261012_151808, _155437) told the reviewer nothing, and it asked anyway.
+`_box_rounding_said` now runs last in `repair` and states the box's own
+rounding in every `[enclosure]` step that rounds its corners, at the radius
+it builds, and in the intent's finishing line. A box stated square says
+nothing. It runs last so that slots other repairs append (closure, body
+names) stay together; the board layout also now strips a trailing period from
+a body name it reads. `test_plan_repair` covers both cases.
+

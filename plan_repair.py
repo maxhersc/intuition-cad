@@ -160,6 +160,7 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _board_case_layout(fixed)
     if note:
         notes.append(note)
+    _box_rounding_said(fixed)       # last: other repairs append slots to the box
     return fixed, notes
 
 
@@ -528,23 +529,6 @@ def _rounded_by_enclosure(plan: dict) -> str:
         set_radius = f" and set corner_r_mm={radius} on it"
     for i, line in trimmed.items():
         steps[i] = line
-    # SAID WHERE THE REVIEWER LOOKS. The step that finished these corners is
-    # gone, and a gate reviewer reading "R2 on all outer vertical corners" in
-    # the intent and no fillet step asked for it back, round after round
-    # (20261012_155437). The box step and the intent now say the box's own
-    # rounding is that finish, at the radius it really builds.
-    now = _CORNER_SLOT.search(steps[box])
-    built_r = now.group(1) if now else "3"
-    said = "the plan's finish for its four upright outside corners"
-    if said not in steps[box]:
-        steps[box] = (steps[box].rstrip() + f" The box's own {built_r} mm rounded "
-                      f"corners are {said}.")
-    intent = plan.get("design_intent")
-    if isinstance(intent, dict) and isinstance(intent.get("finishing"), str) \
-            and "rounds its own upright corners" not in intent["finishing"]:
-        intent["finishing"] = (intent["finishing"].rstrip().rstrip(".")
-                               + f". The box step rounds its own upright corners "
-                               f"at {built_r} mm.")
     what = []
     if drop:
         what.append(f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)}")
@@ -558,6 +542,40 @@ def _rounded_by_enclosure(plan: dict) -> str:
             f"[enclosure] (step {box + 1}) already rounds the box's four "
             f"vertical outside corners at corner_r_mm, so there is no edge left "
             f"there to fillet{set_radius}")
+
+
+_ROUNDING_SAID = "the plan's finish for its four upright outside corners"
+
+
+def _box_rounding_said(plan: dict) -> str:
+    """Say in a rounded box's step, and in the intent, that it rounds its corners.
+
+    A gate reviewer asked for "R2 fillets on all outer vertical corners" on
+    plan after plan whose `[enclosure]` already rounds them — 9 of 32 logged
+    finishing objections. When the repair removed such a fillet it said so
+    (20261012_155437); when the planner never wrote one, as 20261012_151808
+    and _155437 did not, nothing told the reviewer, and it asked anyway. So
+    every box that rounds its corners says it, at the radius it builds, and
+    a box stated square (corner_r 0) says nothing.
+    """
+    steps = plan["steps"]
+    box = next((i for i, st in enumerate(steps)
+                if fusion_actions.step_action(st) == "enclosure"), None)
+    if box is None or _ROUNDING_SAID in steps[box]:
+        return ""
+    now = _CORNER_SLOT.search(steps[box])
+    built_r = now.group(1) if now else "3"
+    if re.fullmatch(r"0+(?:\.0*)?", built_r):
+        return ""
+    steps[box] = (steps[box].rstrip() + f" The box's own {built_r} mm rounded "
+                  f"corners are {_ROUNDING_SAID}.")
+    intent = plan.get("design_intent")
+    if isinstance(intent, dict) and isinstance(intent.get("finishing"), str) \
+            and "rounds its own upright corners" not in intent["finishing"]:
+        intent["finishing"] = (intent["finishing"].rstrip().rstrip(".")
+                               + f". The box step rounds its own upright corners "
+                               f"at {built_r} mm.")
+    return ""
 
 
 def _corner_over_wall(plan: dict) -> str:
@@ -1244,7 +1262,7 @@ def _board_case_layout(plan: dict) -> str:
     L, W, H = float(sl["length_mm"]), float(sl["width_mm"]), float(box["height"])
     # The bodies the box step names: `_enclosure_box` reads its numbers, not
     # its names, and a plan that calls them 'BaseBody' has no 'Base'.
-    base, top = (next((m.group(1) for m in re.finditer(
+    base, top = (next((m.group(1).rstrip(".") for m in re.finditer(
         rf"\b{slot}\s*[=:]\s*[\x22\x27`]?([A-Za-z_][\w.\-]*)", tsteps[box_i], re.I)),
         default) for slot, default in (("base_body", sl["base_body"]),
                                         ("lid_body", sl["lid_body"])))
