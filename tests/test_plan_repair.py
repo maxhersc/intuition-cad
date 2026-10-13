@@ -762,6 +762,23 @@ _square = plan_repair.repair({"design_intent": {"archetype": "a box"}, "paramete
                                         "closure=screws."]})[0]
 check("  ...and a box stated square says nothing of the kind",
       "upright outside corners" not in _square["steps"][0], _square["steps"][0])
+# 20261012_155437: closed_by left -X out of a Pi 5 case built on [enclosure],
+# and the gate spent a round on "the board can leave by -X".
+_cb = plan_repair.repair({"design_intent": {"archetype": "a case", "function": {
+    "mode": "encloses", "holds": "spare parts", "access": "+Z",
+    "closed_by": {"-Z": "floor (step 1)", "+X": "wall", "-Y": "wall", "+Y": "wall"}}},
+    "parameters": [], "steps": ["1. [enclosure] Build base and lid: length_mm=80, "
+                                "width_mm=50, height_mm=30, closure=screws."]})[0]
+check("an enclosure plan's closed_by gains the walls the box builds and it left out",
+      "-X" in _cb["design_intent"]["function"]["closed_by"]
+      and "[enclosure]" in _cb["design_intent"]["function"]["closed_by"]["-X"],
+      _cb["design_intent"]["function"]["closed_by"])
+_nob = plan_repair.repair({"design_intent": {"archetype": "a tray", "function": {
+    "mode": "encloses", "holds": "parts", "access": "+Z",
+    "closed_by": {"-Z": "floor"}}},
+    "parameters": [], "steps": ["1. [extrude_rectangle] Tray 80 x 50 x 10."]})[0]
+check("  ...but not a plan with no box to close them",
+      list(_nob["design_intent"]["function"]["closed_by"]) == ["-Z"])
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -849,4 +866,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=112))
+raise SystemExit(report(min_checks=114))

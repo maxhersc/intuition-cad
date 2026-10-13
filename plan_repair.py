@@ -136,6 +136,9 @@ def repair(plan: dict | None) -> tuple[dict | None, list[str]]:
     note = _access_not_closed(fixed)
     if note:
         notes.append(note)
+    note = _enclosure_closes_the_rest(fixed)
+    if note:
+        notes.append(note)
     note = _rounded_by_enclosure(fixed)
     if note:
         notes.append(note)
@@ -576,6 +579,48 @@ def _box_rounding_said(plan: dict) -> str:
                                + f". The box step rounds its own upright corners "
                                f"at {built_r} mm.")
     return ""
+
+
+def _enclosure_closes_the_rest(plan: dict) -> str:
+    """List as closed every direction an `[enclosure]` box closes and the plan left out.
+
+    20261012_155437's Pi 5 case listed -Z, +X, -Y and +Y under closed_by and
+    left -X out, and the gate spent a round on "the Raspberry Pi 5 can leave
+    by -X". `[enclosure]` builds a floor and four walls whatever the plan
+    lists; a port opening in one does not let the article out. So for an
+    enclosing plan built on one, a direction other than the access (and a
+    through axis) that closed_by does not cover is closed by the box.
+    """
+    steps = plan["steps"]
+    box = next((i for i, st in enumerate(steps)
+                if fusion_actions.step_action(st) == "enclosure"), None)
+    intent = plan.get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if box is None or not isinstance(fn, dict):
+        return ""
+    if str(fn.get("mode") or "").strip().lower() != "encloses":
+        return ""
+    closed_by = fn.get("closed_by")
+    if not isinstance(closed_by, dict):
+        return ""
+    access = design_checks._directions(fn.get("access"))
+    if len(access) != 1:
+        return ""
+    closed = set()
+    for key, what in closed_by.items():
+        closed |= design_checks._directions(key, lateral=True) | design_checks._directions(what)
+    axis = design_checks._through_axis(fn.get("through"))
+    exempt = {f"+{axis}", f"-{axis}"} if axis else set()
+    missing = [d for d in design_checks._ALL_DIRECTIONS
+               if d not in closed and d not in access and d not in exempt]
+    if not missing:
+        return ""
+    for d in missing:
+        closed_by[d] = (f"the [enclosure] box's {'floor' if d == '-Z' else 'wall'} "
+                        f"(step {box + 1})")
+    return (f"listed {', '.join(missing)} under design_intent.function.closed_by — "
+            f"the [enclosure] box (step {box + 1}) closes {'it' if len(missing) == 1 else 'them'}, "
+            f"and the plan left {'it' if len(missing) == 1 else 'them'} out")
 
 
 def _corner_over_wall(plan: dict) -> str:
