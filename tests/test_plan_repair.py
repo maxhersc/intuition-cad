@@ -779,6 +779,14 @@ _nob = plan_repair.repair({"design_intent": {"archetype": "a tray", "function": 
     "parameters": [], "steps": ["1. [extrude_rectangle] Tray 80 x 50 x 10."]})[0]
 check("  ...but not a plan with no box to close them",
       list(_nob["design_intent"]["function"]["closed_by"]) == ["-Z"])
+# 20261013_095457: the plan's Pi 5 was the spec's 85 x 56 x 18; the layout
+# wrote the table's 17.6 over it and the gate refused the plan for it.
+_tall_pi = copy.deepcopy(_pi_plan)
+_tall_pi["design_intent"]["function"]["article_mm"] = [85, 56, 18]
+_tp = plan_repair.repair(_tall_pi)[0]
+check("the layout keeps a stated board taller than its table height",
+      _tp["design_intent"]["function"]["article_mm"] == [85.0, 56.0, 18.0],
+      _tp["design_intent"]["function"]["article_mm"])
 _PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
 _layout_checks = [
     design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
@@ -866,4 +874,4 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
-raise SystemExit(report(min_checks=114))
+raise SystemExit(report(min_checks=115))

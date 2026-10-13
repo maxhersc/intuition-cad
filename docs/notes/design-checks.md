@@ -3702,6 +3702,16 @@ closed by the box's floor or wall, naming the box's step. A plan with no box is
 left to the gate. Replayed over the logs, it fills 2 plans, both Pi cases.
 `test_plan_repair` covers both.
 
+**The layout never shrinks a stated board (2026-10-13).** In the Pi 5 run
+20261013_095457 the spec gave the board as 85 x 56 x 18. The plan copied it,
+and `_board_case_layout` wrote the table's 17.6 over it. The gate then
+refused the plan, with `_article_spec_findings` on one side and the reviewer
+on the other: "declare it at the spec's size". The harness was overruling the
+spec and failing itself for it. The layout now keeps the plan's own height
+when it states the same footprint, within 1 mm, and something taller. On that
+plan, `check_plan` then has no blocking finding. `test_plan_repair` covers
+it.
+
 ## A lip the box never builds, and corners the box already rounded — 2026-10-13
 
 20261012_231545's geometry review failed a correct Pi 5 case on two
