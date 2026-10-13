@@ -76,6 +76,7 @@ what it was load-bearing for.
 - A block whose features are measured from its corner — 2026-10-12
 - A cavity the plan's own pockets state — 2026-10-13
 - The spec's article goes into a plan that leaves it out — 2026-10-13
+- An enclosure closes every side the plan left out — 2026-10-13
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3686,4 +3687,17 @@ the article DIFFERENTLY is left alone, because that contradicts a stated fact,
 and `_article_spec_findings` still refuses it. Replayed over the logs, it
 fills 7 plans in 7 runs. `test_design_checks` covers the fill, the
 different-article silence, and the real `stage_plan`.
+
+## An enclosure closes every side the plan left out — 2026-10-13
+
+20261012_155437's Pi 5 case listed -Z, +X, -Y and +Y under `closed_by` and left
+-X out. The gate spent a round on "the Raspberry Pi 5 can leave by -X", though
+`[enclosure]` builds a floor and four walls whatever the plan lists, and a port
+opening in one does not let the board out.
+`plan_repair._enclosure_closes_the_rest` runs after `_access_not_closed`. For
+an enclosing plan built on an `[enclosure]` step, every direction other than
+the access (and a `through` axis) that `closed_by` does not cover is listed as
+closed by the box's floor or wall, naming the box's step. A plan with no box is
+left to the gate. Replayed over the logs, it fills 2 plans, both Pi cases.
+`test_plan_repair` covers both.
 
