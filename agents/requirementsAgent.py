@@ -94,6 +94,41 @@ WHAT THE SPEC MUST COVER
                 downstream can tell which two axes a pair means. A connector
                 on the board's edge is reached through the SIDE WALL it
                 faces, never the lid.
+                NEVER GUESS WHAT THE DEVICE HAS OR WHERE. Every opening on a
+                case for a device is placed from a fact: the user's words, or a
+                line of the RESEARCH block above (VERIFIED, or at the very
+                least reported). Each opening feature carries "source":
+                "research" | "user" | "assumed". Before you write one as
+                "assumed", ask — emit `research` naming EVERYTHING still
+                missing in one question ("positions and sizes of the volume
+                buttons, the action button, the camera module and its lenses,
+                the speaker and microphone grilles on the iPhone 16") — and if
+                the RESEARCH block carries a NOT FOUND line, that is the
+                request to make. Only a fact still unfindable after that may
+                be "assumed", and then say so in `assumptions` with the
+                feature's name. Never default an unknown position to the
+                centre of a face, and never leave out a feature the device has
+                because its place is unknown: a case with no opening for the
+                camera, or one cut where the camera is not, is useless.
+                Every position the research gives is measured on the DEVICE
+                (from its bottom edge or a corner): convert it to the case's
+                frame below before you write it.
+                EVERY POSITION IS MEASURED ON THE CASE, FROM ITS OWN CENTRE —
+                never along the thing it holds, and never from an edge or
+                corner of either. The case's X runs along its length, Y along
+                its width, Z up through its thickness, and its centre is the
+                origin. On a SIDE wall (±X, ±Y): along_mm is the offset from
+                the wall's centre line, so a button 30 mm up a 150 mm wall is
+                at along_mm -45 (30 - 150/2), never 30 or 120; z_mm is the
+                height above the floor, 0 to the case's height — a 12 mm case
+                has no z_mm of 74. On the TOP or BOTTOM (±Z) there is no
+                height: the place is along_mm (offset in X) and across_mm
+                (offset in Y), each from the centre, so a camera 10 mm from
+                the top edge of a 150 mm case is at across_mm 65, and an
+                opening that fills the face is at 0 and 0. Convert any
+                position the research or the user gives "from the bottom edge"
+                or "from the corner" before you write it. The harness
+                checks every opening against the case's own size.
                 HOW THE LID IS HELD is a feature too, never an assumption
                 left for later: {"type": "closure", "by": "screws",
                 "screw": "M3"} when the user asked for screws. The
@@ -112,8 +147,14 @@ WHAT THE SPEC MUST COVER
                 checked on exactly this.
 - article       ONLY for a part that holds, carries, encloses or fits round
                 something: {"what": "TV remote control", "size_mm": [45, 20,
-                170], "count": 1, "source": "user"} — source is user |
-                research | table | assumed. Each size is the LARGEST a real
+                170], "count": 1, "source": "user", "carried": false} — source is user |
+                research | table | assumed. "carried": true when the part is
+                picked up, pocketed, worn or moved WITH the article in it (a
+                case for a phone or glasses, a sleeve, a holster, a pouch, a
+                holder clipped to a belt), false when it stays where it is
+                used (a pen cup, a bench tray, a wall bracket, a drawer
+                organiser) — gravity keeps an article in only the second
+                kind, and the planner is checked on it. Each size is the LARGEST a real
                 one comes in (a researched range's upper end), so every real
                 one fits; when real ones vary in length, add "shortest_mm",
                 the shortest, so a pocket lets even that one stand proud.

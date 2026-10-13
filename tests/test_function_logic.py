@@ -818,4 +818,142 @@ check("a FLAT article lies flat, opening up, one pocket per article",
 check("  ...and with several, each cavity's notch goes through its own side wall",
       "EVERY cavity needs its OWN way out" in _MM and "not through the row's ends" in _MM)
 
-raise SystemExit(report(min_checks=86))
+# ═══════════════════════════════════════════════════════════════════════════
+section("a carried article is not held by gravity, and a lip has to overhang")
+# 20261013's iPhone case declared `down: -Z` (how it lies on a table) and a
+# 0.5 mm lip as the retainer, and built the lip as a ring OUTSIDE a screen
+# opening exactly as large as the cavity. The phone fell out of the front.
+_PHONE_FN = {
+    "job": "Protects a phone.", "holds": "phone 71.6 x 147.6 x 7.8",
+    "mode": "encloses", "access": "+Z", "down": "-Z", "through": "none",
+    "article_mm": [71.6, 147.6, 7.8], "cavity_mm": [72, 148, 8.4],
+    "closed_by": {"-Z": "the back wall", "sides": "the walls"},
+    "retainer": "a 0.5 mm lip round the opening",
+}
+_PH_INTENT = plan(_PHONE_FN)["design_intent"]
+
+
+def _fn(function, carried=False, steps=None):
+    return design_checks._function_findings(
+        plan(function, steps=steps)["design_intent"],
+        plan(function, steps=steps), None, carried)
+
+
+check("a fixed article under an up-facing mouth needs no retainer (a pen cup)",
+      not [f for f in _fn({**_PHONE_FN, "retainer": "none - gravity",
+                           "article_mm": None, "cavity_mm": None})
+           if "retainer" in f.text])
+_carried_none = _fn({**_PHONE_FN, "retainer": "none - gravity holds it"},
+                    carried=True)
+check("the same part, carried, is told gravity keeps nothing in it",
+      any("CARRIED" in f.text and f.blocking for f in _carried_none),
+      [f.text for f in _carried_none])
+check("  ...and that `down` is any, not the way it lies on a table",
+      any('"any"' in f.text for f in _carried_none))
+_no_mouth = _fn({**_PHONE_FN, "retainer": "a 0.5 mm lip round the opening"},
+                carried=True)
+check("a lip retainer with no `mouth_mm` is asked for the mouth",
+      any("mouth_mm" in f.text and f.blocking for f in _no_mouth),
+      [f.text for f in _no_mouth])
+_flush = _fn({**_PHONE_FN, "mouth_mm": [72, 148]}, carried=True)
+check("a mouth as large as the cavity overhangs nothing, and is refused",
+      any("overhangs the article by 0 mm" in f.text for f in _flush),
+      [f.text for f in _flush])
+check("  ...saying how the article is to get past a real lip",
+      any("flexible wall" in f.text for f in _flush))
+check("a mouth narrower than the cavity by a real overhang is silent",
+      not [f for f in _fn({**_PHONE_FN, "mouth_mm": [70, 146]}, carried=True)
+           if "mouth_mm" in f.text or "overhangs the article" in f.text])
+check("a lip claimed by a part that gravity holds is not examined (no churn)",
+      not [f for f in _fn({**_PHONE_FN, "mouth_mm": [72, 148]}, carried=False)
+           if "mouth_mm" in f.text or "overhangs the article" in f.text])
+check("a retainer that is not a lip (a detent bump) never asks for a mouth",
+      not [f for f in _fn({**_PHONE_FN, "down": "any",
+                           "retainer": "a 0.4 mm detent bump on the slot walls"},
+                          carried=True) if "mouth_mm" in f.text])
+check("_spec_carried reads the spec's own declaration, never the part's name",
+      design_checks._spec_carried({"article": {"carried": True}})
+      and not design_checks._spec_carried({"article": {"carried": False}})
+      and not design_checks._spec_carried({"part": "phone case"})
+      and not design_checks._spec_carried(None))
+check("the requirements prompt asks for `carried`, the planner for `mouth_mm`",
+      '"carried"' in __import__("agents.requirementsAgent",
+                                fromlist=["x"]).INSTRUCTIONS
+      and "mouth_mm" in planner.INSTRUCTIONS)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("the spec's openings have to be ON the part they are cut in")
+# The same run: openings measured from the phone's bottom edge (`z_mm` 74, 84,
+# 64, 94, 138) on a case 12 mm thick, which the plan copied as origin offsets.
+_PHONE_SPEC = {
+    "dimensions_mm": {"length": 75.6, "width": 151.6, "thickness": 12.0},
+    "features": [
+        {"type": "opening", "for": "screen", "face": "+Z", "along_mm": 0,
+         "z_mm": 74, "width_mm": 72, "height_mm": 148},
+        {"type": "opening", "for": "USB-C", "face": "-Y", "along_mm": 0,
+         "z_mm": 0, "width_mm": 12.5, "height_mm": 7},
+        {"type": "opening", "for": "volume up", "face": "-X", "along_mm": 0,
+         "z_mm": 84, "width_mm": 3, "height_mm": 6},
+        {"type": "opening", "for": "camera", "face": "-Z", "along_mm": 0,
+         "z_mm": 138, "width_mm": 12, "height_mm": 9},
+    ],
+}
+_probs = design_checks.spec_opening_problems(_PHONE_SPEC)
+check("openings measured from the article's edge are caught: 3 of the 4",
+      len(_probs) == 3, _probs)
+check("  ...a side opening is told its height above the floor is 0 to 12",
+      any("volume up" in p and "0 to 12" in p for p in _probs), _probs)
+check("  ...a top opening is told the place is along_mm and across_mm",
+      any("screen" in p and "across_mm" in p for p in _probs), _probs)
+check("  ...and spec_findings carries them, blocking",
+      sum(1 for f in design_checks.spec_findings(_PHONE_SPEC, "a phone case")
+          if f.blocking and "above the floor" in f.text
+          or "across the face" in f.text) == 3)
+_FIXED = {
+    "dimensions_mm": {"length": 75.6, "width": 151.6, "thickness": 12.0},
+    "features": [
+        {"type": "opening", "for": "screen", "face": "+Z", "along_mm": 0,
+         "across_mm": 0, "width_mm": 72, "height_mm": 148},
+        {"type": "opening", "for": "USB-C", "face": "-Y", "along_mm": 0,
+         "z_mm": 6, "width_mm": 12.5, "height_mm": 7},
+        {"type": "opening", "for": "volume up", "face": "-X",
+         "along_mm": 45, "z_mm": 6, "width_mm": 8, "height_mm": 3},
+        {"type": "opening", "for": "camera", "face": "-Z", "along_mm": -20,
+         "across_mm": 60, "width_mm": 30, "height_mm": 30},
+    ],
+}
+check("the same case with positions measured from its centre is silent",
+      design_checks.spec_opening_problems(_FIXED) == [])
+check("a board case's openings (z 3.6 above the floor, 6 mm of 20) are silent",
+      design_checks.spec_opening_problems({
+          "dimensions_mm": {"length": 93, "width": 64, "height": 20},
+          "features": [{"type": "opening", "for": "USB-C", "face": "-Y",
+                        "along_mm": -20, "z_mm": 3.6, "width_mm": 12.5,
+                        "height_mm": 7}]}) == [])
+check("a spec that states no size, or no position, is left alone",
+      design_checks.spec_opening_problems({"features": _PHONE_SPEC["features"]})
+      == []
+      and design_checks.spec_opening_problems({
+          "dimensions_mm": {"length": 40, "width": 20, "height": 10},
+          "features": [{"type": "opening", "face": "-Y"}]}) == [])
+check("a wall opening that runs to the very edge (a notch) is not a position fault",
+      design_checks.spec_opening_problems({
+          "dimensions_mm": {"length": 40, "width": 20, "height": 10},
+          "features": [{"type": "opening", "for": "notch", "face": "-Y",
+                        "along_mm": 0, "z_mm": 5, "width_mm": 40,
+                        "height_mm": 10}]}) == [])
+_plan_findings = design_checks._spec_position_findings({}, _PHONE_SPEC)
+check("the plan gate tells the planner not to copy the spec's numbers",
+      len(_plan_findings) == 1 and _plan_findings[0].blocking
+      and "Do not copy" in _plan_findings[0].text, _plan_findings)
+check("  ...and is silent for a correct spec",
+      design_checks._spec_position_findings({}, _FIXED) == [])
+check("the requirements prompt defines the frame for every face",
+      "FROM ITS OWN CENTRE" in __import__(
+          "agents.requirementsAgent", fromlist=["x"]).INSTRUCTIONS
+      and "across_mm" in __import__(
+          "agents.requirementsAgent", fromlist=["x"]).INSTRUCTIONS)
+
+
+raise SystemExit(report(min_checks=108))

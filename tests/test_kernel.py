@@ -926,6 +926,64 @@ check("  a depth past the wall and short of the far side is one window",
       and body(reply["state"], "Box")["through_holes"] == 2,
       reply["stdout"] or reply["error"])
 
+# A WINDOW THAT HANGS OFF ITS FACE. 20261013's iPhone case cut a 72 x 148 mm
+# screen opening centred 74 mm up a face that runs -75.8..75.8 (the position
+# was measured from the phone's bottom edge, not the case's centre). The blind
+# pocket was refused for cutting air; a through window was not, so the kernel
+# said "removed 51%" and succeeded, and half the front stayed shut.
+fresh()
+ok("ops.extrude_rectangle(body_name='Outer', length_mm=75.6, width_mm=151.6, "
+   "height_mm=12, base_z_mm=-6, center_x_mm=0, center_y_mm=0)")
+ok("ops.extrude_rectangle(body_name='Inner', length_mm=72, width_mm=148, "
+   "height_mm=8.4, base_z_mm=-4.2, center_x_mm=0, center_y_mm=0)")
+ok("ops.combine(target_body='Outer', tool_body='Inner', operation='cut', "
+   "result_name='Case')")
+screen = ("ops.face_pocket(body_name='Case', face='top', center_x_mm=0, "
+          "center_y_mm={y}, center_z_mm=6, length_mm=72, width_mm=148, "
+          "depth_mm=1.8, through='yes')")
+why = refused(screen.format(y=74))
+check("a through window hanging 72 mm off its face is refused",
+      "hangs off the top face" in why, why)
+check("  ...saying how much of it is off and how far it reaches",
+      "% of its area past the edge" in why and "beyond it" in why, why)
+check("  ...and the centre that fits it, and the face's own, measured on it",
+      "nearest centre that lies on the face is (0.00, 1.80," in why
+      and "face's own centre is (0.00, 0.00, 6.00)" in why, why)
+check("  ...and nothing was cut",
+      body(K.request("get_state")["state"], "Case")["volume_cm3"] == 48.0211)
+reply = ok(screen.format(y=0))
+check("the same window centred on the face is cut, and the front is open",
+      reply["status"] == "success"
+      and body(reply["state"], "Case")["top_opening_mm2"] > 10000,
+      reply["stdout"] or reply["error"])
+# A slot that overshoots the edge by a millimetre or two is a notch, not a
+# wrong frame, and stays allowed.
+fresh()
+ok("ops.extrude_rectangle(body_name='Box2', length_mm=60, width_mm=40, "
+   "height_mm=20)")
+reply = ok("ops.face_pocket(body_name='Box2', face='right', center_x_mm=0, "
+           "center_y_mm=0, center_z_mm=10, length_mm=12, width_mm=24, "
+           "depth_mm=3, through='no')")
+check("a pocket wholly on its face is untouched by the hang-off guard",
+      reply["status"] == "success", reply["stdout"] or reply["error"])
+fresh()
+ok("ops.extrude_rectangle(body_name='Case', length_mm=75.6, width_mm=151.6, "
+   "height_mm=12, base_z_mm=-6, center_x_mm=0, center_y_mm=0)")
+ok("ops.extrude_rectangle(body_name='In', length_mm=72, width_mm=148, "
+   "height_mm=8.4, base_z_mm=-4.2, center_x_mm=0, center_y_mm=0)")
+ok("ops.combine(target_body='Case', tool_body='In', operation='cut', "
+   "result_name='Shell')")
+reply = ok("ops.face_pocket(body_name='Shell', face='left', center_x_mm=-37.8, "
+           "center_y_mm=75.0, center_z_mm=0, length_mm=3, width_mm=6, "
+           "depth_mm=1.8, through='yes')")
+check("a notch that runs a little past the face's edge is still cut",
+      reply["status"] == "success", reply["stdout"] or reply["error"])
+why = refused("ops.face_pocket(body_name='Shell', face='left', "
+              "center_x_mm=-37.8, center_y_mm=84, center_z_mm=0, length_mm=3, "
+              "width_mm=6, depth_mm=1.8, through='yes')")
+check("a small window wholly off the face is refused, naming the face's extent",
+      "hangs off the left face" in why or "removed nothing" in why, why)
+
 block()
 ok("add_body('Drum', Part.makeCylinder(20, 30, V(100, 0, 0)))")
 check("a round side has no flat face to pocket",

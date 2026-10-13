@@ -1595,8 +1595,84 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
     return findings
 
 
+#: A retainer that is a LIP: something standing over the article's edge.
+_LIP_RETAINER = re.compile(r"\b(?:lip|bezel|overhang\w*|flange|ledge|rim|"
+                           r"shoulder|hook|catch)\b", re.I)
+#: The least a lip must stand over the article's edge, per side. Under this it
+#: is a scratch on the wall, not a stop.
+MOUTH_OVERHANG_MM = 0.5
+
+
+def _mouth_findings(fn: dict, access: str | None, retainer: str) -> list[Finding]:
+    """A lip that overhangs nothing: the mouth is as big as the article.
+
+    20261013's iPhone case named a 0.5 mm LIP as what kept the phone in, and
+    built it as a raised ring standing on the outside of a screen opening cut
+    exactly as large as the cavity. Nothing stood over the phone's edge, so the
+    phone fell out of the front the moment the case was turned over — and a
+    plan reads fine in words, since every word of it ("lip", "0.5") was built.
+    `mouth_mm` is the size of the opening at the access face; a lip is a
+    mouth smaller than the article by the lip's own overhang, per side, on every
+    edge it holds. Judged only when the retainer names a lip and the plan is
+    one that needs a retainer (`down` any, an opening that does not face up, or
+    an article the spec says is carried).
+    """
+    if not _LIP_RETAINER.search(retainer) or _NOTHING_HELD.match(retainer.strip()):
+        return []
+    cavity = fn.get("cavity_mm")
+    cav = [_number(v) for v in cavity] if isinstance(cavity, list) else []
+    mouth_raw = fn.get("mouth_mm")
+    mouth = ([_number(v) for v in mouth_raw]
+             if isinstance(mouth_raw, list) else [])
+    if len(cav) != 3 or None in cav or access is None:
+        return []
+    lateral = [c for c, a in zip(cav, "XYZ") if a != access[1]]
+    if len(mouth) != 2 or None in mouth or min(mouth) <= 0:
+        return [Finding(
+            "D3",
+            f"design_intent.function.retainer is a lip ({retainer.strip()!r}) "
+            f"and `mouth_mm` is not stated. A lip is the difference between "
+            f"the opening and the article: state `mouth_mm`, the size [a, b] "
+            f"of the opening at the {access} face in the part's own axes "
+            f"(across X and Y, or X and Z, whichever are not {access[1]}), "
+            f"so the harness can check that something stands over the "
+            f"article's edge.", blocking=True)]
+    over = [(c - m) / 2.0 for c, m in zip(lateral, mouth)]
+    if max(over) < MOUTH_OVERHANG_MM:
+        return [Finding(
+            "D3",
+            f"The retainer is a lip, and the mouth is {mouth[0]:g} x "
+            f"{mouth[1]:g} mm against a cavity {lateral[0]:g} x {lateral[1]:g} "
+            f"mm: it overhangs the article by {max(over):g} mm a side, so "
+            f"nothing stands over its edge and the article leaves through the "
+            f"mouth as freely as it went in. A lip is a mouth SMALLER than the "
+            f"cavity — by at least {MOUTH_OVERHANG_MM:g} mm on each edge it "
+            f"holds. Narrow the opening so the wall's own rim overhangs the "
+            f"article (a ring added OUTSIDE an opening as large as the "
+            f"cavity overhangs nothing), and say how the article gets past it: "
+            f"a flexible wall that springs over, a second piece, or an end "
+            f"it slides in through.", blocking=True)]
+    return []
+
+
+def _spec_carried(requirements) -> bool:
+    """Whether the spec says the article travels in the part: carried, worn, held.
+
+    DECLARED, never inferred from the part's name: `article.carried` is the
+    requirements stage's own answer (a phone in a case, glasses in a sleeve —
+    true; a pen in a cup, a screw in a bench tray — false). Gravity keeps an
+    article in a part that stays where it is used. It keeps nothing in a part
+    that is picked up, pocketed or swung with the article inside it.
+    """
+    art = (requirements or {}).get("article") if isinstance(
+        requirements, dict) else None
+    flag = art.get("carried") if isinstance(art, dict) else None
+    return flag is True or str(flag).strip().lower() in ("true", "yes", "carried")
+
+
 def _function_findings(intent: dict, plan: dict,
-                       shortest: float | None = None) -> list[Finding]:
+                       shortest: float | None = None,
+                       carried: bool = False) -> list[Finding]:
     """Check what the part says it holds against how it says it holds it.
 
     ONE FINDING PER KIND OF PROBLEM, never a pile, and the structural ones come
@@ -1743,7 +1819,8 @@ def _function_findings(intent: dict, plan: dict,
     # that only SUPPORTS is held by what is under it when its orientation is
     # known, so it needs a retainer only when it is not.
     if mode == "encloses":
-        needs_retainer = down is None or access != _OPPOSITE.get(down)
+        needs_retainer = (down is None or access != _OPPOSITE.get(down)
+                          or carried)
     else:
         needs_retainer = down is None
     if needs_retainer:
@@ -1751,7 +1828,11 @@ def _function_findings(intent: dict, plan: dict,
         why = ("the part's orientation is not fixed, so nothing keeps the "
                "article in" if down is None else
                "its opening does not face straight up, so gravity does not "
-               "keep the article in")
+               "keep the article in" if access != _OPPOSITE.get(down) else
+               "the spec says the article is CARRIED in this part (picked up, "
+               "pocketed, worn), and gravity keeps nothing in a part that is "
+               "moved with the article inside it — `down` is not the way the "
+               "part lies on a table, it is \"any\"")
         if not retainer or _NOTHING_HELD.match(retainer):
             findings.append(Finding(
                 "D3",
@@ -1790,6 +1871,9 @@ def _function_findings(intent: dict, plan: dict,
                     f"makes it, stating its dimensions, or name a retainer you "
                     f"are going to build.",
                     blocking=True))
+
+    if mode == "encloses" and needs_retainer:
+        findings += _mouth_findings(fn, access, str(fn.get("retainer") or ""))
 
     # The fit is judged once the directions are right: a plan that still leaks
     # has the bigger fix to make first, and reporting both buries it.
@@ -1870,7 +1954,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
         findings += _signature_findings(intent, plan or {})
         findings += _enclosure_lip_promise_findings(intent, plan or {})
         findings += _function_findings(intent, plan or {},
-                                       _article_shortest(requirements))
+                                       _article_shortest(requirements),
+                                       _spec_carried(requirements))
         findings += _article_spec_findings(intent, requirements)
         findings += _frame_findings(plan or {}, intent)
         findings += _enclosure_findings(plan or {})
@@ -1951,6 +2036,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _member_findings(plan)
     findings += _cavity_findings(plan, fam_name, fam, envelope, intent)
     findings += _spec_conflict_findings(plan, requirements)
+    findings += _spec_position_findings(plan, requirements)
     findings += _dropped_requirement_findings(plan, requirements)
     findings += _constraint_findings(plan, requirements, envelope, fam)
     findings += _family_feature_findings(plan, requirements,
@@ -2805,6 +2891,138 @@ def _gear_tip_dias(requirements: dict | None) -> list[float]:
     return out
 
 
+_SPEC_OPENING = re.compile(r"opening|cut-?out|window|port|slot|notch|vent",
+                           re.I)
+_SPEC_FACE_WORDS = {"top": "+Z", "bottom": "-Z", "front": "-Y", "back": "+Y",
+                    "left": "-X", "right": "+X"}
+#: How far past the part's edge a stated position may run before it is wrong
+#: rather than rounded.
+SPEC_POSITION_SLACK_MM = 1.0
+
+
+def _spec_face(raw) -> str | None:
+    text = str(raw or "").strip().lower()
+    if text in _SPEC_FACE_WORDS:
+        return _SPEC_FACE_WORDS[text]
+    hit = re.fullmatch(r"([+-])\s*([xyz])", text)
+    return f"{hit.group(1)}{hit.group(2).upper()}" if hit else None
+
+
+def _spec_extents(spec: dict) -> tuple[float | None, float | None, float | None]:
+    """The part's X, Y and Z sizes as the spec states them, or None for each.
+
+    Named the way the planner's own actions name them: length runs along X,
+    width (or depth) along Y, height (or thickness) along Z.
+    """
+    dims = spec.get("dimensions_mm")
+    out: list[float | None] = [None, None, None]
+    if not isinstance(dims, dict):
+        return tuple(out)
+    for key, raw in dims.items():
+        v = _number(raw)
+        if not v or v <= 0:
+            continue
+        k = _dim_name(key)
+        for i, rx in enumerate((r"length|^x$|^l$", r"width|depth|^y$|^w$",
+                                r"height|thickness|^h$|^z$|^t$")):
+            if out[i] is None and re.search(rx, k):
+                out[i] = v
+                break
+    return tuple(out)
+
+
+def assumed_openings(spec: dict | None) -> list[str]:
+    """Names of the openings the spec marks `assumed`: placed from no fact.
+
+    ADVISORY, and said to the user: an opening the requirements stage placed
+    because nothing it was given said where is a guess about the real device,
+    and the part can be perfect to the spec and still be wrong. A feature with
+    no `source` at all is not counted — that is a spec from before the field.
+    """
+    feats = (spec or {}).get("features") if isinstance(spec, dict) else None
+    if not isinstance(feats, list):
+        return []
+    return [str(f.get("for") or f.get("type") or "opening")
+            for f in feats if isinstance(f, dict)
+            and _SPEC_OPENING.search(str(f.get("type") or ""))
+            and str(f.get("source") or "").strip().lower() == "assumed"]
+
+
+def spec_opening_problems(spec: dict | None) -> list[str]:
+    """Openings whose stated position or size runs off the part they are in.
+
+    ARITHMETIC ON THE SPEC'S OWN NUMBERS, and the one place the position
+    frame can be caught before it is built into a plan. 20261013's iPhone
+    case listed its openings measured from the PHONE'S bottom edge — the
+    screen at `z_mm: 74`, the volume buttons at 84 and 64, the camera at 138 —
+    on a case 12 mm thick. The prompt defines `z_mm` as the height above the
+    case's floor, so none of those can be on the part; the planner copied them
+    as offsets from the origin, the screen opening ran 72 mm past its face, and
+    half the front stayed shut. Each opening is checked against the part's own
+    size: its height range against the wall's height (`z_mm` +- half its
+    height, within 0..height), and its place along the wall against the wall's
+    length. A top or bottom opening takes its place across the face from
+    `across_mm` (or, in an older spec, `z_mm`). Only what the spec states in
+    full is checked; anything missing is left alone.
+    """
+    spec = spec if isinstance(spec, dict) else {}
+    feats = spec.get("features")
+    x, y, z = _spec_extents(spec)
+    problems: list[str] = []
+    slack = SPEC_POSITION_SLACK_MM
+    for f in feats if isinstance(feats, list) else []:
+        if not isinstance(f, dict) or not _SPEC_OPENING.search(
+                str(f.get("type") or "")):
+            continue
+        face = _spec_face(f.get("face"))
+        if face is None:
+            continue
+        name = str(f.get("for") or f.get("type") or "opening")
+        w, h = _number(f.get("width_mm")), _number(f.get("height_mm"))
+        along = _number(f.get("along_mm"))
+        if face[1] in "XY":
+            # The longer of the two plan sizes: a spec that swaps its length
+            # and width is still read as stating the wall it means.
+            run = max(v for v in (x, y) if v) if (x or y) else None
+            zc = _number(f.get("z_mm"))
+            if z and zc is not None and h:
+                lo, hi = zc - h / 2.0, zc + h / 2.0
+                if lo < -slack or hi > z + slack:
+                    problems.append(
+                        f"the {name} opening on the {face} face spans "
+                        f"{lo:g} to {hi:g} mm above the floor (z_mm {zc:g}, "
+                        f"height {h:g}), but the part is only {z:g} mm tall. "
+                        f"`z_mm` is the height of the opening's centre above "
+                        f"the part's own floor, 0 to {z:g} — not a distance "
+                        f"along the article")
+            if run and along is not None and w and abs(along) + w / 2.0 > (
+                    run / 2.0 + slack):
+                problems.append(
+                    f"the {name} opening on the {face} face is centred "
+                    f"{along:g} mm along the wall and {w:g} mm wide, so it "
+                    f"runs to {abs(along) + w / 2.0:g} mm from the centre line "
+                    f"of a wall only {run:g} mm long (±{run / 2.0:g}). "
+                    f"`along_mm` is measured from the part's centre line, "
+                    f"never from its edge or the article's")
+        else:
+            reach = max(v for v in (x, y) if v) if (x or y) else None
+            across = _number(f.get("across_mm"))
+            if across is None:
+                across = _number(f.get("z_mm"))
+            if reach and across is not None and h and abs(across) + h / 2.0 > (
+                    reach / 2.0 + slack):
+                problems.append(
+                    f"the {name} opening on the {face} face is centred "
+                    f"{across:g} mm across the face and {h:g} mm long, so it "
+                    f"runs to {abs(across) + h / 2.0:g} mm from the centre of "
+                    f"a part whose longest side is {reach:g} mm (±"
+                    f"{reach / 2.0:g}). On a top or bottom face the place is "
+                    f"`along_mm` (X) and `across_mm` (Y), each measured from "
+                    f"the part's centre, never from its edge or the "
+                    f"article's")
+    return problems
+
+
 def spec_findings(requirements: dict | None,
                   brief: str | None = None) -> list[Finding]:
     """The SPEC contradicting the user, or a frame too small for its gears.
@@ -2860,6 +3078,8 @@ def spec_findings(requirements: dict | None,
             f"it. Size the {frame.group(1)} to span every tip circle with a "
             f"margin; the gears' face width is their THICKNESS, not the "
             f"{frame.group(1)}'s width.", blocking=True))
+    for problem in spec_opening_problems(spec):
+        findings.append(Finding("D9", f"{problem}.", blocking=True))
     if needs_article(spec, brief):
         findings.append(Finding(
             "D9",
@@ -7667,6 +7887,30 @@ def _device_fit_findings(plan: dict) -> list[Finding]:
                 f"rim (top under z {base_h - floor:g}).",
                 blocking=True))
     return findings
+
+
+def _spec_position_findings(plan, requirements) -> list[Finding]:
+    """The spec's openings stated off the part, copied into the plan.
+
+    `spec_findings` sends a spec like that back to requirementsAgent once; when
+    that does not fix it the planner is handed the same numbers as the thing to
+    build, and 20261013's did exactly that: the spec's `z_mm: 74` for the
+    screen on a 12 mm case became the plan's `screen_opening_z = 74`, a Y
+    offset, and the opening ran 72 mm past its face. The plan is what is built,
+    so the plan is told to place those openings itself — from the part's centre
+    — rather than carry the spec's numbers over.
+    """
+    problems = spec_opening_problems(requirements)
+    if not problems:
+        return []
+    return [Finding(
+        "D9",
+        "The spec places openings where they cannot be on the part: "
+        + "; ".join(problems[:4]) + ". Do not copy those numbers into this "
+        "plan. Work each position out on the part itself — an offset from its "
+        "centre along the wall (or across the face) and a height above its "
+        "floor — and state the result in the parameters and the step that "
+        "cuts it.", blocking=True)]
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:

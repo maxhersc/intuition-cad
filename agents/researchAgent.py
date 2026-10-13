@@ -121,6 +121,14 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
         "source": "https://...", "quote": "193 mm tall, 63.5 mm across"}
      ]}
 
+  FOR A PART BUILT ROUND A DEVICE (the block below says so) `findings` also
+  carries `"coverage"`, one entry per class of feature on the device's
+  surface — ports, controls, optics, audio, face — each "found", "none" (the
+  device has no such feature) or "unstated" (it has them and no page you read
+  says where):
+    "coverage": {"ports": "found", "controls": "found", "optics": "found",
+                 "audio": "unstated", "face": "found"}
+
   Give up cleanly — there was nothing to research, or nothing readable
     {"thought": "...", "tool": "skip", "reason": "<one line, plainly>"}
 
@@ -270,6 +278,15 @@ spend them like this:
    below. Do not re-fetch what you have already been shown.
 2. If that page is the object, emit "findings" immediately. One good page is a
    complete answer — do not go looking for a second one to confirm it.
+   THAT DOES NOT HOLD FOR A PART BUILT ROUND A DEVICE. There, a page that
+   gives the outline is the START: the part is mostly openings, and each is
+   placed from a fact about one feature on the device — so the outline is one
+   of about a dozen things to find, and you have more turns (the block says
+   how many). Search for the maker's accessory or case design guidelines, a
+   case maker's dimension sheet, a teardown, a CAD page; report one fact per
+   feature, and account for every class in `coverage`. Do not stop at the
+   first page, and do not report a class as "found" for one feature of it
+   when the device has several (one port is not the ports).
 3. If it is not (a shop's front page, a listing, a 404), either fetch a more
    specific link FROM that page, or search once with the most specific words
    you have: brand, model, and the word "dimensions" or "specifications".
@@ -286,6 +303,17 @@ spend them like this:
    turns before skipping, and if the object's own size is unfindable but its
    article's is not, report the article — a partial answer is worth far more
    here than it is on job A.
+
+A DEVICE'S EXTERNAL FEATURES — WHAT "ALL THE INFO" MEANS FOR A CASE OR MOUNT
+For a case, cover, mount, dock or housing built round a named device, the
+facts that matter are, beyond its outline: every port and connector, every
+button, switch and dial, the camera module and each lens, flash and sensor
+(and how far the module stands proud), every speaker and microphone grille,
+and the screen with its bezel, notch and curve. Each is reported WITH where it
+is (mm from a named edge or corner of the device, in the device's standing
+orientation) and how big it is. A feature you cannot locate is still reported:
+"unstated" in `coverage`, never silently dropped, because the stage that places
+the opening will otherwise place it from nothing.
 
 WHAT IS WORTH REPORTING (in this order)
 - Overall dimensions: height, width, depth, diameter. These are what the

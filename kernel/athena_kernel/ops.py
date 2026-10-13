@@ -1529,6 +1529,129 @@ def _footprint_on_face(face_obj, centre, normal, shape, length_mm, width_mm,
         return False
 
 
+def _pocket_outline(centre, normal, shape, length_mm, width_mm, corner_r_mm,
+                    face):
+    """The pocket's footprint as a planar face centred at *centre*."""
+    if shape == "round":
+        return Part.Face(Part.Wire([Part.makeCircle(
+            length_mm / 2.0, centre, normal)]))
+    u, v = (V(*a) for a in _FACE_AXES[face])
+    ha, hb = length_mm / 2.0, width_mm / 2.0
+    corners = [(-ha, -hb), (ha, -hb), (ha, hb), (-ha, hb)]
+    loop = (helpers.round_loop(corners, float(corner_r_mm), "face_pocket")
+            if corner_r_mm else corners)
+    return Part.Face(helpers.outline_wire(
+        loop, lambda a, b: centre + u * a + v * b, "face_pocket"))
+
+
+#: A footprint is "hanging off" a face when more than this share of it is past
+#: the face's edge AND it reaches further past than HANG_REACH_MM. A finger
+#: notch or a slot open to the edge overshoots on purpose, by a millimetre or
+#: two; an opening in the wrong coordinate frame overshoots by a part's width.
+HANG_SHARE = 0.30
+HANG_REACH_MM = 5.0
+
+
+def _hang_off(solid, face_obj, centre, normal, shape, length_mm, width_mm,
+              corner_r_mm, face, level):
+    """How far a pocket's footprint hangs past the edge of the face it is on.
+
+    Returns None when it does not (or this cannot be told), else a sentence:
+    what share of the footprint is off the face and how far it reaches, and —
+    when the face is wide enough to take the opening at all — the centre that
+    fits it, measured on the body.
+
+    A THROUGH-CUT WAS NEVER ASKED WHERE IT LANDED. The blind pocket was
+    refused for cutting air, and a window (through='yes') was not: 20261013's
+    iPhone case cut a 72 x 148 screen opening centred 74 mm up a 151.6 mm face
+    — it ran 0..148 on a face that ends at 75.8 — and the kernel answered
+    "removed 51%" and succeeded. Half the front stayed shut, the lip built
+    from the same coordinates sat in the wrong place, and nothing said so
+    until the render. The cause was upstream (the position was measured from
+    the phone's bottom edge, not from the case's centre), but a position that
+    is off the face is something the face can say.
+    """
+    try:
+        outline = _pocket_outline(centre, normal, shape, length_mm, width_mm,
+                                  corner_r_mm, face)
+        # Every flat face at the same level counts: a part whose top is two
+        # separate faces is not hung over by a slot that spans both.
+        level_faces = [f for f in solid.Faces if model.is_planar(f)
+                       and abs(sum(a * b for a, b in zip(
+                           model.outward(f), (normal.x, normal.y, normal.z)))
+                           - 1.0) < 1e-3
+                       and abs(f.CenterOfMass.x * normal.x
+                               + f.CenterOfMass.y * normal.y
+                               + f.CenterOfMass.z * normal.z - level) < 1e-3]
+        filled = [Part.Face(f.OuterWire) for f in (level_faces or [face_obj])]
+        on = outline.common(filled[0]) if len(filled) == 1 else None
+        if on is None:
+            union = filled[0]
+            for extra in filled[1:]:
+                union = union.fuse(extra)
+            on = outline.common(union)
+        off = outline.cut(on)
+        share = off.Area / outline.Area if outline.Area > 0 else 0.0
+        if share <= HANG_SHARE or not off.Vertexes:
+            return None
+        reach = max(Part.Vertex(v.Point).distToShape(
+            on if on.Area > 0 else Part.Face(face_obj.OuterWire))[0]
+            for v in off.Vertexes)
+        if reach <= HANG_REACH_MM:
+            return None
+    except Exception:  # noqa: BLE001 — cannot tell; the other guards stay on
+        return None
+    size = (f"Ø{length_mm:g}" if shape == "round"
+            else f"{length_mm:g} x {width_mm:g}")
+    said = (f"a {size} {face} opening centred at ({centre.x:.2f}, "
+            f"{centre.y:.2f}, {centre.z:.2f}) has {100 * share:.0f}% of its "
+            f"area past the edge of the {face} face, reaching {reach:.1f} mm "
+            f"beyond it")
+    # The centre that fits it: slide the centre back inside the face's own
+    # extent along each of the face's axes, then check the result is on the face.
+    try:
+        u, v = (V(*a) for a in _FACE_AXES[face])
+        lo = [1e9, 1e9]
+        hi = [-1e9, -1e9]
+        for f in (level_faces or [face_obj]):
+            for p in f.OuterWire.Vertexes:
+                for k, axis in enumerate((u, v)):
+                    d = p.Point.dot(axis)
+                    lo[k], hi[k] = min(lo[k], d), max(hi[k], d)
+        half = ((length_mm / 2.0, length_mm / 2.0) if shape == "round"
+                else (length_mm / 2.0, width_mm / 2.0))
+        fit = V(centre.x, centre.y, centre.z)
+        for k, axis in enumerate((u, v)):
+            span = hi[k] - lo[k]
+            if span + 1e-6 < 2.0 * half[k]:
+                return said + (f". The face is only {span:.1f} mm across that "
+                               f"way, narrower than the opening: it needs a "
+                               f"smaller opening or a plan change, and "
+                               f"resending cannot work")
+            here = centre.dot(axis)
+            want = min(max(here, lo[k] + half[k]), hi[k] - half[k])
+            fit = fit + axis * (want - here)
+        trial = _pocket_outline(fit, normal, shape, length_mm, width_mm,
+                                corner_r_mm, face)
+        if trial.cut(Part.Face(face_obj.OuterWire)).Area <= 0.01 * trial.Area:
+            mid = V(0, 0, 0)
+            for axis, a, b in ((u, lo[0], hi[0]), (v, lo[1], hi[1])):
+                mid = mid + axis * ((a + b) / 2.0)
+            mid = mid + normal * centre.dot(normal)
+            return (said + f". The nearest centre that lies on the face is "
+                    f"({fit.x:.2f}, {fit.y:.2f}, {fit.z:.2f}); the face's own "
+                    f"centre is ({mid.x:.2f}, {mid.y:.2f}, {mid.z:.2f}). The "
+                    f"face runs "
+                    f"{lo[0]:.2f}..{hi[0]:.2f} along its first axis and "
+                    f"{lo[1]:.2f}..{hi[1]:.2f} along its second; a position "
+                    f"measured from the part's own edge or from the article's "
+                    f"corner, instead of from this origin, lands here")
+    except Exception:  # noqa: BLE001
+        pass
+    return said + (". Move it onto the face — the position is measured from "
+                   "this part's origin, in millimetres")
+
+
 def _pocket_miss(solid, face_obj, centre, normal, face, shape, length_mm,
                  width_mm):
     """Why a pocket at *centre* removed nothing, as one actionable sentence.
@@ -1782,6 +1905,15 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
         raise KernelError(
             f"the cut severed {body_name!r} into {len(result.Solids)} "
             f"pieces. The pocket is deeper than the material behind it")
+    if is_through and not on_face:
+        hung = _hang_off(solid, face_obj, centre, normal, shape, length_mm,
+                         width_mm, corner_r_mm, face, level)
+        if hung:
+            raise KernelError(
+                f"the window hangs off the {face} face: {hung}. If it is "
+                f"MEANT to run out past the edge (a slot open to the side), "
+                f"cut it as its own `extrude_rectangle` body with `combine` "
+                f"operation cut")
     if not is_through and removed < 0.6 * want and not on_face:
         raise KernelError(
             f"the pocket removed only {removed:.1f} mm3 of the {want:.1f} it "

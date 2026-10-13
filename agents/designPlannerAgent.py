@@ -130,6 +130,7 @@ Respond with exactly ONE JSON object. No markdown fences, no prose outside it.
          "through":   "X | Y | Z if the article is longer than the part and runs through it (a cable, a pipe, a rod) — otherwise \"none\"",
          "article_mm": "encloses only, for a RIGID article: its three sizes [a, b, c] in mm — from the brief, the research facts or the spec, never invented; when the spec has an `article`, EXACTLY its size_mm. Omit it for a liquid, a hand or anything with no fixed size",
          "cavity_mm": "required when article_mm is given: the space the article sits in, X x Y x Z in mm in the PART's own axes, as [x, y, z] — each section a little larger than the article (0.2 mm total for a press fit, 0.4-0.7 for a slip fit), and the SAME numbers your cutting step and parameters state",
+         "mouth_mm":  "encloses only, when the retainer is a lip, bezel, rim or overhang: the size [a, b] in mm of the opening at the access face, across the two axes that are not the access axis (X then Y, X then Z, or Y then Z) — it has to be SMALLER than the cavity by at least 0.5 mm on the edges the lip holds, or nothing stands over the article",
          "closed_by": {"<direction or sides>": "what stops the article leaving that way, and the step that builds it"},
          "retainer":  "what keeps the article in when the opening does NOT face straight up — a feature with a size, built in a step — or \"none\" when it does"
        },
@@ -205,7 +206,11 @@ axes (Z is up, the part stands on XY). Work it through in this order:
   2. `encloses` or `supports`? If the article sits INSIDE a slot, pocket,
      sleeve, case or cavity it is `encloses`. If it rests ON the part or hangs
      FROM it (a shelf, a stand, a hook, a tray) it is `supports`.
-  3. WHICH WAY IS DOWN while it is used? That is `down`.
+  3. WHICH WAY IS DOWN while it is used? That is `down`. Not the way the part
+     lies on a table or prints: if the user picks it up, pockets it, wears it
+     or moves it with the article in it (a case, a sleeve, a holster), `down`
+     is "any", and the spec's `article.carried` says which. Only a part that
+     stays put where it is used has one down.
   4. For `encloses`: ONE `access` direction where the article goes in and out,
      and EVERY other direction closed — list each under `closed_by` with the
      wall, floor, lip or stop that closes it and the step that builds it. Two
@@ -216,6 +221,12 @@ axes (Z is up, the part stands on XY). Work it through in this order:
      is tilted, knocked or carried — so you MUST name a `retainer`: a detent
      bump, a lip or snap hook, an interference fit, a latch, a magnet, a closing
      lid. It carries a number (its size), and the retainer is BUILT by a step.
+     A LIP IS AN OVERHANG, NOT A RING. An opening as large as the cavity has
+     nothing standing over the article's edge, and a raised ring added outside
+     it overhangs nothing: the article falls out of the front. A lip is an
+     opening SMALLER than the cavity — state it as `mouth_mm` — and the plan
+     says how the article gets past it (a flexible wall that springs over, a
+     second piece, an end it slides in through).
   6. `supports` needs only a surface or hook under the article, listed in
      `closed_by` under the `down` direction.
   7. SIZE THE SPACE FROM THE ARTICLE (the method, with the fit sizes, is

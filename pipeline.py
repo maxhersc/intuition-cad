@@ -205,6 +205,18 @@ MAX_PAUSE_ROUNDS       = 6    # clarifying questions one agent may ask in a row
 # costs ONE call — the harness pre-fetches the link in the brief, so the
 # researcher's first turn already has the page in front of it and can answer.
 MAX_RESEARCH_STEPS     = 4
+# A part built round a DEVICE is located by everything on the device's surface
+# (every connector, button, lens and grille), and each of those is a fact to
+# find, not a number the pipeline can derive. Four turns found a phone's
+# outline and one port's edge and stopped (20261013_154755); the rest was then
+# written from nothing. Such a pass gets more turns, and the harness checks its
+# answer for gaps (`research.device_gaps`) rather than accepting the first
+# page's worth.
+MAX_RESEARCH_STEPS_DEVICE = 8
+# Times a device pass's findings are sent back for the classes of feature it
+# left out. Twice, because the second round is for what the first search could
+# not have found, and a third would only repeat it.
+MAX_DEVICE_GAP_ROUNDS  = 2
 # Targeted research REQUESTS one run may spend, across every stage that can
 # make one. A request costs a whole research pass — up to MAX_RESEARCH_STEPS
 # agent calls at the measured 60-1000 s — on top of the stage that asked, and
@@ -2472,15 +2484,35 @@ def _research_task_block(targets: research.Targets,
     parts.append("No dimension table for: "
                  + (", ".join(targets.unfamiliar) or "(none)"))
     if targets.device and not targets.question:
+        classes = "\n".join(f"  - {key}: {label}"
+                            for key, label, _rx in research.DEVICE_FEATURE_CLASSES)
         parts.append(
-            f"A case or mount for a DEVICE: {targets.device}. Its openings go "
-            f"where its connectors are, so besides the outline and the "
-            f"mounting holes, report WHICH EDGE each connector the user plugs "
-            f"into is on — one fact per connector or group, its `field` naming "
-            f"the connector (\"usb_ethernet_edge\"), its `value` naming the "
-            f"edge in words (\"one short edge\", \"the long edge opposite the "
-            f"GPIO header\"), and a `quote` from a page saying so. Give a "
-            f"position in mm only where a page states it in words.")
+            f"A case or mount for a DEVICE: {targets.device}. EVERY opening, "
+            f"clearance and cut-out the part needs comes from a fact about "
+            f"this device's surface, and none of them can be derived — a part "
+            f"whose openings were guessed is the one failure this stage "
+            f"exists to prevent. Besides the outline (all three sizes, corner "
+            f"radius, and any mounting holes), find for EACH of these classes "
+            f"of feature:\n{classes}\n"
+            f"For every individual feature report: which face or edge it is "
+            f"on, WHERE on it (mm from a named reference — measure from a "
+            f"corner or edge of the device, and say which, with the device "
+            f"standing screen-side toward you and its connector end down), "
+            f"and its SIZE (and how far it stands proud, if it does). One "
+            f"fact per feature, its `field` naming the feature in the words "
+            f"of its class (\"volume_up_button_position\", "
+            f"\"camera_module_size\"), with a `quote` where a page says it. "
+            f"Good sources: the maker's accessory or case design guidelines "
+            f"(a published drawing with the cut-outs located), a case "
+            f"maker's specification sheet, a teardown, a CAD or STEP model "
+            f"page. A position a page states only in words is still a fact "
+            f"(\"on the left edge, upper third\"); a number is better.\n"
+            f"THEN COVER THE LIST: `findings` takes a `coverage` object with "
+            f"one entry per class above (ports, controls, optics, audio, "
+            f"face) — \"found\" when you reported facts for it, \"none\" "
+            f"when the device has no such feature, \"unstated\" when it has "
+            f"them and no page you read says where. The harness sends an "
+            f"answer with a class missing back to you.")
     if targets.article:
         parts.append(
             f"Built around: {targets.article} — the brief names this as what "
@@ -2764,6 +2796,10 @@ def _unsourced_facts(raw_facts) -> bool:
 def _run_research(ctx: PipelineContext, targets: research.Targets,
                   log=None) -> research.Research:
     """The bounded fetch/search/answer loop. Wrapped by stage_research."""
+    max_steps = (MAX_RESEARCH_STEPS_DEVICE
+                 if targets.device and not targets.question
+                 else MAX_RESEARCH_STEPS)
+    gap_rounds = 0
     sources: list[research.Source] = []
     photos: list[research.Photo] = []
     hits: list[tuple[str, list]] = []
@@ -2901,6 +2937,11 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         if targets.device and not targets.question:
             raise_if_cancelled()
             _search(f"{targets.device} ports connectors layout which side")
+            # ...AND BY EVERYTHING ELSE ON ITS SURFACE. A case is mostly
+            # openings, and the second search was for ports only.
+            raise_if_cancelled()
+            _search(f"{targets.device} case cutout dimensions button camera "
+                    f"position mm accessory design guidelines")
 
     # ONE ANSWER-ONLY TURN when the last one was spent looking. 2026-10-10's
     # researcher read eight pages — two of them answering "how long is a
@@ -2910,9 +2951,9 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     # round a guess costs the run. Granted once, only with a readable page in
     # hand, and the look it asked for is not run.
     grace = False
-    for turn in range(MAX_RESEARCH_STEPS + 1):
-        if turn == MAX_RESEARCH_STEPS and not grace:
-            result.skipped = (f"the researcher used all {MAX_RESEARCH_STEPS} "
+    for turn in range(max_steps + 1):
+        if turn == max_steps and not grace:
+            result.skipped = (f"the researcher used all {max_steps} "
                               "turns without producing findings")
             break
         raise_if_cancelled()
@@ -2927,7 +2968,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         prompt = (_instructions("researchAgent")
                   + _hr("USER DESIGN BRIEF") + "\n" + ctx.brief
                   + "\n" + _research_task_block(targets, sources, hits, qa,
-                                                max(1, MAX_RESEARCH_STEPS - turn),
+                                                max(1, max_steps - turn),
                                                 shot, refusals))
         # Attaching the photo moves this call to VISION_MODEL and drops the
         # text model — see call_vision_model. That is fine here and would not
@@ -2957,7 +2998,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
                   if url not in tried]
         if (nothing_found and targets.question and not refusals
                 and not any(s.ok for s in sources) and (unread or not hits)
-                and turn < MAX_RESEARCH_STEPS - 1):
+                and turn < max_steps - 1):
             refusals.append(
                 "You were asked a direct question and gave up with nothing "
                 "read. " + ("The search results above include pages nobody "
@@ -2990,7 +3031,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             untried = not sources and not hits
             unread = any(s.ok for s in sources) and not refusals
             if (_unsourced_facts(facts_in) and (untried or unread)
-                    and turn < MAX_RESEARCH_STEPS - 1):
+                    and turn < max_steps - 1):
                 refusals.append(
                     ("You reported at least one fact with no `source` before "
                      "trying a single `fetch` or `search` this pass. Try one "
@@ -3009,13 +3050,45 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             result.summary = str(decision.get("summary") or "").strip()
             linked = tuple(targets.urls) + tuple(
                 s.final_url for s in sources if s.url in targets.urls)
-            result.facts = research.verify(facts_in, sources, photos,
-                                           trusted=linked)
+            facts_out = research.verify(facts_in, sources, photos,
+                                        trusted=linked)
+            coverage = decision.get("coverage")
+            coverage = {str(k).strip().lower(): str(v).strip()
+                        for k, v in coverage.items()} if isinstance(
+                            coverage, dict) else {}
+            # A PART ROUND A DEVICE IS NOT RESEARCHED WHEN ITS OUTLINE IS. The
+            # answer is held until every class of feature on the device's
+            # surface is either found or said to be absent or unfindable —
+            # the researcher's own word for it, so "unstated" is an answer
+            # and a silence is not.
+            gaps = (research.device_gaps(facts_out, coverage)
+                    if targets.device and not targets.question else [])
+            if (gaps and gap_rounds < MAX_DEVICE_GAP_ROUNDS
+                    and turn < max_steps - 1):
+                gap_rounds += 1
+                refusals.append(
+                    "Your findings say nothing about: "
+                    + "; ".join(f"{key} ({label})" for key, label in gaps)
+                    + ". A part built round this device is mostly openings "
+                      "and clearances, and every one of them is placed from "
+                      "what you report. For each class above: `search` or "
+                      "`fetch` for it now (the maker's accessory design "
+                      "guidelines, a case maker's dimension sheet, a "
+                      "teardown), then report facts for it — or put it in "
+                      "`coverage` as \"none\" (this device has no such "
+                      "feature) or \"unstated\" (it has them and no page "
+                      "you read says where). Do not leave a class out.")
+                emit("note", detail=True,
+                     text="findings held — classes of device feature "
+                          "unaccounted for: " + ", ".join(k for k, _ in gaps))
+                continue
+            result.facts = facts_out
+            result.coverage = coverage
             break
         if tool == "skip":
             result.skipped = str(decision.get("reason") or "").strip() or "no reason given"
             break
-        if tool in ("fetch", "search") and turn >= MAX_RESEARCH_STEPS - 1:
+        if tool in ("fetch", "search") and turn >= max_steps - 1:
             if not grace and any(s.ok for s in sources):
                 grace = True
                 refusals.append(
@@ -3057,7 +3130,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         # too. Everything read is still worth keeping: the run log records
         # which pages were fetched, and `render` reports that nothing was
         # verified rather than implying the object is unknown.
-        result.skipped = (f"the researcher used all {MAX_RESEARCH_STEPS} turns "
+        result.skipped = (f"the researcher used all {max_steps} turns "
                           "without producing findings")
 
     result.sources = sources
@@ -3319,7 +3392,7 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
         if log:
             log("requirementsAgent", decision, {"spec": decision.get("spec"),
                                                 "spec_issues": issues})
-        emit("note", text="The spec contradicts the brief — asking "
+        emit("note", text="The spec contradicts the brief or its own numbers — asking "
                           "requirementsAgent to fix it: " + " ".join(issues))
         spec_issues[:] = issues
         decision = run_stage_with_pause(
@@ -3327,6 +3400,12 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
             image_path=ctx.reference_image if has_ref else None,
             status="respecifying...", ctx=ctx, log=log)
     ctx.requirements = decision["spec"]
+    guessed = design_checks.assumed_openings(ctx.requirements)
+    if guessed:
+        emit("note", text="Placed without a source for where they are on the "
+                          "real device (estimated, not found): "
+                          + ", ".join(guessed) + ". Check these against "
+                          "the device.")
     widened = design_checks.widen_frame(ctx.requirements, ctx.brief)
     if widened:
         ctx.requirements, note = widened
