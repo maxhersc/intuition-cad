@@ -32,7 +32,8 @@ There are **two independent pipelines** that both drive the same Fusion bridge:
    (`run_script`, `get_state`, `done`). Run: `python llm.py`, then `/design <request>`.
 2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Ten specialized agents.
    This is the primary system, and the only one with a UI over it (below).
-   The user talks to `leadAgent`, which starts runs from any stage; see
+   The user talks to `leadAgent`, which starts runs from any stage, and builds
+   a change onto the part as it stands (`amend`, see `CHANGES.md`); see
    **The lead agent** below.
 
 `llm.py` also holds the **shared infrastructure** both use — Fusion IPC, state

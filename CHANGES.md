@@ -1,7 +1,10 @@
 # Changing a design — design note
 
-**Status: approved 2026-10-13, being built** in the commit order of
-section 5. Section 7 records the decisions.
+**Status: implemented 2026-10-13**, in the commit order of section 5.
+Section 7 records the decisions, and section 9 records where the build
+differs from the proposal. Driven end to end on the real kernel with the
+model scripted. **Not yet run against a live model or in Fusion**; see
+section 8.
 
 Goal: a change to a part that already exists costs about what the change is.
 It should not cost a whole new design. Adding four counterbores to a finished
@@ -185,16 +188,15 @@ in `entry_refusal`, not in the prompt.
 
 ### (f) Review after the build
 
-`check_geometry` runs on the result as always. `analysisAgent` gets one pass,
-told what changed. Its findings are about the change, and anything it raises
-about untouched geometry is only a note. That keeps a review of a lid change
-from rebuilding the case. A failing pass gets at most one fix round, scoped
-to the changed steps, through the same builder restriction.
+`check_geometry` runs on the result as always, and `analysisAgent` gets one
+pass. **Built differently from the proposal (section 9):** the pass reports
+what it finds in the run's summary and starts no fix round. That keeps a
+review of a lid change from rebuilding the case.
 
 ### (g) Undo
 
-The session keeps the previous recipe and plan (`previous_recipe`,
-`previous_plan`). "Undo that" from the lead is then a rewind plus a replay of
+The session keeps the previous recipe and plan (`DesignSession.previous`, as
+`{"plan", "recipe"}`). "Undo that" from the lead is then a rewind plus a replay of
 the old recipe: no model call. One level only.
 
 ## 4. What this does not change
@@ -271,18 +273,70 @@ commit depends on it.
    onto, the harness refuses `amend`, and the lead falls back to `replan`.
 5. **Undo is one level.** A history waits until there is a reason for one.
 
-## 8. What will and will not be verified
+## 8. What is verified, and what is not
 
-Will be verified without a model: the diff, the step map, the rewind and
-replay, rollback, and the refusals. The diff, step map and refusals are pure
-functions; rewind, replay and rollback run on the real kernel with the model
-scripted. Each new guard will be mutation-checked.
+Verified without a live model or Fusion. Each new guard was mutation-checked:
+removing it turns its test red.
 
-Not verified until a live run:
+- `test_plan_diff`: applying edits, comparing two plans, the step map,
+  citations following a renumbering, the steps a board layout builds itself
+  following their steps, and every refusal.
+- `test_amend`, with the model scripted:
+  - the planner's prompt and its answer, as edits or as a whole plan;
+  - only the change's own findings blocking;
+  - one review, one revision;
+  - where a build starts when a parameter changes;
+  - every refusal of `amend` and `undo`;
+  - the lead calling `amend` with the user's words.
+- `test_actions`: the scoped builder. An action labelled with a step outside
+  the change is refused before it runs; the build ends by itself once the
+  change's steps are built; an ordinary build is unchanged.
+- `test_kernel_pipeline`, on the real kernel with the model scripted:
+  - a counterbore added at the end: one model call, no rewind;
+  - a hole added before the chamfer: one call, the chamfer replayed;
+  - a removal: no model call;
+  - a kept chamfer that the change broke: rebuilt, with the error;
+  - a change that cannot be built: the part, plan and recipe put back exactly;
+  - the whole `run_from(sess, "amend")`: four model calls for a counterbore
+    and a ledger row with `entry: amend`;
+  - a change that is only a parameter: no builder call;
+  - `undo` after each, restoring the part exactly.
 
-- whether the real planner writes valid diffs;
-- whether the lead picks `amend` over `replan`;
-- whether a scoped reviewer really stays within the change.
+Not verified:
 
-The live check is this exact case: the Pi 5 case, then "counterbore the lid
-screws", on the kernel. Then the same change on Fusion.
+- **A live model.** Whether the real planner writes valid edits, whether
+  the lead picks `amend` over `replan`, and whether a reviewer told to judge
+  only the change stays inside it.
+- **Fusion.** The rewind and replay are the ones the parametric fast path
+  already uses there (verified live on 2026-10-09). An amendment's build has
+  not been run in Fusion.
+- **A recipe from a build that used hand-written scripts.** It is refused
+  only when an action has no plan step. A plan step built partly by a
+  `run_script` that the recipe never saw would replay without it. The
+  geometry builder has no `run_script`, so this cannot happen on the
+  shipped agents, but it is not guarded.
+- **The Mac app.** An amendment is one run card, like any `run_from` entry.
+  The `Amend` and `Undo` stage names are in `tui._STAGE_NAMES`, and the app
+  has not been looked at with them.
+
+The live check is the case that started this: the Pi 5 case, then
+"counterbore the lid screws", on the kernel. Then the same change in Fusion.
+
+## 9. Where the build differs from the proposal
+
+1. **The review after the build reports; it does not fix.** Section 3f
+   proposed one fix round. A fix would have to rewind into the change and
+   replay the tail a second time. Its only input would be the inspector's
+   opinion of a part the user is about to look at anyway, and in
+   20261012_231545 both of the inspector's objections were false. The
+   findings go into the summary, and the user decides whether they are the
+   next change.
+2. **A planner that writes a whole plan is accepted and compared**
+   (`plan_diff.compare`), rather than refused. The guarantee is the same:
+   a reworded step is a changed step, and one that rewrote more than
+   `MAX_AMEND_EDITS` steps is refused as the replan it is.
+3. **`plan_repair` runs on the amended plan**, as on every plan. When it
+   changes anything, the result is compared again, so the steps a build
+   keeps are the ones that really are unchanged.
+4. **A kept step that the last build set aside stays set aside**, and the
+   build says so, rather than being handed to the builder to fail again.
