@@ -9118,12 +9118,21 @@ def build_amendment(ctx: PipelineContext, base_plan: dict, base_recipe: list,
                 + llm._condense_error(str(response.get("error") or "")))
 
     def with_values(entries: list[dict], which: dict) -> list[dict]:
+        """Entries with each changed value written into the parameters entry
+        that sets it — and ONLY into one that sets it: rewriting any other
+        respells its lists, and `undo` then sees two recipes that part at step
+        1 and rebuilds the whole part to undo one step."""
         out = []
         for e in entries:
             if e.get("action") == "user_parameters":
                 args = dict(e.get("args") or {})
+                names = {design_checks._dim_name(n) for n in re.split(
+                    r"\s*,\s*", str(args.get("names") or "")
+                    if not isinstance(args.get("names"), (list, tuple))
+                    else ",".join(map(str, args["names"]))) if n}
                 for name, value in which.items():
-                    args = _with_value(args, name, value)
+                    if design_checks._dim_name(name) in names:
+                        args = _with_value(args, name, value)
                 e = {**e, "args": args}
             out.append(e)
         return out

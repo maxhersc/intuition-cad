@@ -833,6 +833,8 @@ check("a change that adds a parameter sets it in the document",
       "head_depth" in [p["name"] for p in _now["parameters"]]
       and body(_now, "Lid")["volume_cm3"] < _before["volume_cm3"],
       (_now.get("parameters"), body(_now, "Lid")))
+check("  ...the parameters entry it does not set is left exactly as it was",
+      sess.recipe[0] == sess.previous["recipe"][0], (sess.recipe[0], sess.previous["recipe"][0]))
 pipeline.run_from(sess, "undo")
 _back = llm.get_fusion_state()["state"]
 check("  ...and undo takes the parameter away with the step",
@@ -841,4 +843,4 @@ check("  ...and undo takes the parameter away with the step",
       (_back.get("parameters"), body(_back, "Lid")))
 
 KERNEL.stop()
-raise SystemExit(report(min_checks=80))
+raise SystemExit(report(min_checks=81))
