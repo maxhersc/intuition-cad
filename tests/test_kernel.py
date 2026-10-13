@@ -849,6 +849,29 @@ check("a round pocket with a width is refused",
           "ops.face_pocket(body_name='Blk', face='top', center_x_mm=0, "
           "center_y_mm=0, center_z_mm=20, length_mm=20, width_mm=5, "
           "depth_mm=3, shape='round')"))
+# A FINGER NOTCH THROUGH AN OPEN RIM IS A U-CUT: it adds no hole, and four of
+# them on 20261012's SD-card holder were refused as "opened no passage".
+fresh()
+ok("ops.extrude_rectangle(body_name='Card', length_mm=40, width_mm=28.4, "
+   "height_mm=4.3)")
+ok("ops.cut_pocket(body_name='Card', center_x_mm=0, center_y_mm=0, "
+   "length_mm=32.4, width_mm=24.4, depth_mm=2.3)")
+reply = ok("ops.face_pocket(body_name='Card', face='front', center_x_mm=0, "
+           "center_y_mm=-14.2, center_z_mm=3.15, length_mm=12, width_mm=4.3, "
+           "depth_mm=2, through='yes')")
+check("a notch through an open pocket's rim is a window, though it adds no hole",
+      reply["status"] == "success" and "breaks through the wall" in reply["stdout"],
+      reply["stdout"] or reply["error"])
+fresh()
+ok("ops.extrude_rectangle(body_name='Card', length_mm=40, width_mm=28.4, "
+   "height_mm=4.3)")
+ok("ops.cut_pocket(body_name='Card', center_x_mm=0, center_y_mm=0, "
+   "length_mm=32.4, width_mm=24.4, depth_mm=2.3)")
+why = refused("ops.face_pocket(body_name='Card', face='front', center_x_mm=0, "
+              "center_y_mm=-14.2, center_z_mm=3.15, length_mm=12, width_mm=4.3, "
+              "depth_mm=1, through='yes')")
+check("  ...while one that stops short of the rim's far side is still refused",
+      "opened no passage" in why, why)
 # A WINDOW THROUGH A WALL. Nothing in the catalog could open a side wall:
 # 20261002_145745 asked `slot_cut` (which cuts down, along Z) and then a blind
 # `face_pocket` (refused for coming out the far side) for a GPIO opening,
@@ -2413,4 +2436,4 @@ for took, script in SLOW:
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=360))
+raise SystemExit(report(min_checks=362))
