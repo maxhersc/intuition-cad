@@ -589,6 +589,14 @@ class PipelineContext:
     #: able to go back into the attempt before it. Cleared when a phase's
     #: FIRST build starts, which is a fresh document.
     rewind_points: dict = field(default_factory=dict)
+    #: The plan steps this build may build, when it is an AMENDMENT's build
+    #: (`build_amendment`): every other step is the part as built, or is
+    #: replayed by the harness after these. None for an ordinary build, which
+    #: behaves exactly as it always has.
+    build_scope: set | None = None
+    #: What an amendment's builder is told about the change: the user's ask,
+    #: their words, and any kept step that failed to replay after it.
+    amend_context: list = field(default_factory=list)
     #: The build as a RECIPE: every catalog action that stuck, in order, as
     #: {"seq", "action", "args", "timeline_before", "params_before"} — the
     #: args as the builder WROTE them, parameter names and all, so the
@@ -4289,6 +4297,8 @@ def _infer_plan_step(ctx: PipelineContext, action_id: str, args: dict,
     for index, step in enumerate(planned, 1):
         if index in claimed or fusion_actions.step_action(step) != action_id:
             continue
+        if ctx.build_scope is not None and index not in ctx.build_scope:
+            continue
         quoted = set(re.findall(r"'([^'\n]{1,60})'", step))
         if quoted and named and not (named & quoted):
             continue
@@ -4342,6 +4352,9 @@ def _unbuilt_plan_steps(ctx: PipelineContext, steps: list[dict]) -> list[int]:
     if not isinstance(planned, list) or not planned:
         return []
     claimed = _claimed_plan_steps(steps)
+    if ctx.build_scope is not None:
+        # An amendment's build answers for its own steps and no others.
+        return sorted(n for n in ctx.build_scope if not claimed.get(n))
     if not claimed:
         return []
     # Only the steps PAST the last one claimed: a gap below it is a step the
@@ -4356,9 +4369,38 @@ def _unlabelled_plan_steps(ctx: PipelineContext, steps: list[dict]) -> list[int]
     `BuildOutcome.unlabelled`."""
     planned = ctx.plan.get("steps") if isinstance(ctx.plan, dict) else None
     claimed = _claimed_plan_steps(steps)
-    if not isinstance(planned, list) or not claimed:
+    if not isinstance(planned, list) or not claimed or ctx.build_scope is not None:
         return []
     return [i for i in range(1, max(claimed)) if i not in claimed]
+
+
+def _outside_scope(ctx: PipelineContext, extras: list[dict]) -> list[int]:
+    """The plan steps a call labels that an amendment's build may not build."""
+    if ctx.build_scope is None:
+        return []
+    return sorted({e["plan_step"] for e in extras
+                   if isinstance(e.get("plan_step"), int)
+                   and e["plan_step"] not in ctx.build_scope})
+
+
+def _amend_scope_block(ctx: PipelineContext) -> str:
+    """What an amendment's builder is told about the part it is changing."""
+    scope = sorted(ctx.build_scope or ())
+    if not scope:
+        return ""
+    names = ", ".join(map(str, scope))
+    plural = len(scope) > 1
+    context = "".join(f"\n- {line}" for line in ctx.amend_context)
+    return (_hr("THIS BUILD IS A CHANGE TO A PART THAT IS ALREADY BUILT")
+            + (f"\nThe change:{context}\n" if context else "")
+            + f"\nBuild ONLY plan step{'s' if plural else ''} {names} "
+              f"(marked [ ] above). Everything before {'them' if plural else 'it'} "
+              f"is in the document exactly as it was built, and the steps after "
+              f"{'them' if plural else 'it'} marked [=] are rebuilt by the "
+              f"harness from the last build once yours are done. Do not build, "
+              f"delete or rewind a [=] step, and label every action with the "
+              f"step it builds. The build ends by itself once "
+              f"{'every one of them is' if plural else 'it is'} built.")
 
 
 def _plan_block(ctx: PipelineContext, phase: str,
@@ -4372,8 +4414,9 @@ def _plan_block(ctx: PipelineContext, phase: str,
     claimed = _claimed_plan_steps(builder_steps or [])
     given_up = {n for n, _ in _skipped_plan_steps(builder_steps or [])}
     marks = {True: "[x]", False: "[!]"}
+    scope = ctx.build_scope
     steps = "\n".join(
-        f"{'[-]' if i in given_up else marks.get(claimed.get(i), '[ ]')} {i}. "
+        f"{'[-]' if i in given_up else '[=]' if scope is not None and i not in scope and i not in claimed else marks.get(claimed.get(i), '[ ]')} {i}. "
         f"{s if isinstance(s, str) else json.dumps(s)}"
         for i, s in enumerate(ctx.plan.get("steps", []), 1)
     )
@@ -5331,7 +5374,9 @@ def _step_to_skip(ctx: PipelineContext, steps: list[dict],
     if not buildable:
         return None
     planned = _plan_steps_count(ctx)
-    left = [i for i in range(1, planned + 1)
+    mine = (sorted(ctx.build_scope) if ctx.build_scope is not None
+            else range(1, planned + 1))
+    left = [i for i in mine
             if i != which and i not in skipped and not claimed.get(i)]
     return which if left else None
 
@@ -5601,6 +5646,10 @@ def _batch_plan_steps(ctx: PipelineContext, decision: dict,
             record = {"plan_step": turn_step}
         else:
             guess = _infer_plan_step(ctx, action_id, args, taken)
+            if guess is None and ctx.build_scope is not None \
+                    and len(ctx.build_scope) == 1:
+                # A change with one step to build: an unlabelled action is it.
+                guess = next(iter(ctx.build_scope))
             record = {"plan_step": guess, "plan_step_inferred": True} if guess else {}
         if record.get("plan_step"):
             taken.add(record["plan_step"])
@@ -5745,9 +5794,11 @@ def run_builder(
     learned = lessons.block(agent=agent_name, state=ctx.state)
 
     max_steps = max(1, min(max_steps, MAX_BUILDER_STEPS))
-    if not critique:
+    if not critique and ctx.build_scope is None:
         # A first build is a fresh document: a point recorded in any earlier
-        # one is an index into a design this build is not building.
+        # one is an index into a design this build is not building. An
+        # amendment's build is not: its recipe is the part as built, seeded by
+        # `build_amendment`, and this build adds to it.
         ctx.rewind_points = {}
         ctx.recipe = []
         ctx.build_seq = 0
@@ -6259,6 +6310,24 @@ def run_builder(
         if response.get("render_updated"):
             emit("render")
 
+    def _refuse_outside(outside: list[int], decision: dict, thought: str) -> None:
+        """An amendment's builder reaching for a step that is not its own.
+
+        Nothing runs: building a kept step again would put a second copy of
+        it on the part, which is the dirty-document chimera the rewind exists
+        to avoid."""
+        scope = ", ".join(map(str, sorted(ctx.build_scope or ())))
+        message = (f"REFUSED — plan step{'s' if len(outside) > 1 else ''} "
+                   f"{', '.join(map(str, outside))} "
+                   f"{'are' if len(outside) > 1 else 'is'} not part of this "
+                   f"change. Steps marked [=] are the part as built, or are "
+                   f"rebuilt by the harness after yours. This build makes only "
+                   f"step{'s' if len(ctx.build_scope or ()) > 1 else ''} {scope}: "
+                   f"label each action with one of those.")
+        steps.append({"tool": decision.get("tool"), "thought": thought,
+                      "status": "failure", "error": message, "preflight": True})
+        log(agent_name, decision, {"status": "refused", "error": message})
+
     # Counted in SCRIPTS SENT, not in turns, because `run_actions` breaks the
     # one-to-one between them. A turn that executes four actions spends four,
     # so the phase budget bounds the same amount of Fusion work it always did
@@ -6279,7 +6348,9 @@ def run_builder(
     # every one of them not yet built, through the same `_execute` and under
     # its own `plan_step`, and the builder sees them ticked.
     harness_pending = [item for item in (ctx.plan or {}).get("harness_actions") or []
-                       if isinstance(item, dict) and item.get("action")]
+                       if isinstance(item, dict) and item.get("action")
+                       and (ctx.build_scope is None
+                            or item.get("plan_step") in ctx.build_scope)]
     harness_after = (ctx.plan or {}).get("harness_after_step")
     # Set by a rewind that left the box standing: its laid-out steps run
     # again at once, whatever this run has or has not claimed.
@@ -6326,6 +6397,16 @@ def run_builder(
         spent += 1
         raise_if_cancelled()
         _run_harness_actions()
+
+        # AN AMENDMENT'S BUILD ENDS WHEN ITS STEPS ARE BUILT. The steps after
+        # them are the harness's to replay, so there is nothing left for the
+        # builder, and asking it to say `done` costs a call for no decision.
+        if ctx.build_scope and all(_claimed_plan_steps(steps).get(n)
+                                   for n in ctx.build_scope):
+            summary = (f"built plan step{'s' if len(ctx.build_scope) > 1 else ''} "
+                       f"{', '.join(map(str, sorted(ctx.build_scope)))}")
+            emit("build_done", agent=agent_name, phase=phase, summary=summary)
+            return _record_outcome(ctx, phase, "done", steps, summary)
 
         # Checked BEFORE the call, not after the step, because the agent call
         # is the expensive thing here — 60-1000 s of the run. A build that has
@@ -6391,6 +6472,7 @@ def run_builder(
             + _hr("ORIGINAL REQUIREMENTS") + "\n" + json.dumps(ctx.requirements, indent=2)
             + _brief_block(ctx)
             + _plan_block(ctx, phase, steps)
+            + _amend_scope_block(ctx)
             + _critique_block(critique)
             + previous_attempt
             + _state_block(ctx, steps)
@@ -6645,6 +6727,10 @@ def run_builder(
             emit("note", detail=True,
                  text="actions " + ", ".join(a for a, _ in scripts))
             extras = _batch_plan_steps(ctx, decision, batch, labels, steps)
+            outside = _outside_scope(ctx, extras)
+            if outside:
+                _refuse_outside(outside, decision, thought)
+                continue
             # Where the design stood before the batch, so a batch that fails
             # partway can be put back exactly there (`_undo_batch`).
             before_batch = (len(steps), llm.timeline_len(ctx.state),
@@ -6713,11 +6799,14 @@ def run_builder(
             args = decision.get("args") if isinstance(decision.get("args"), dict) else {}
             label = ({"plan_step": args["plan_step"]} if "plan_step" in args
                      and "plan_step" not in decision else decision)
+            extra = _batch_plan_steps(ctx, label, [(action_id, args)], [{}], steps)[0]
+            outside = _outside_scope(ctx, [extra])
+            if outside:
+                _refuse_outside(outside, decision, thought)
+                continue
             _execute(script, decision, thought,
                      {"action": action_id, "batch_index": 1, "batch_size": 1,
-                      "action_args": _recipe_args(action_id, args),
-                      **_batch_plan_steps(ctx, label, [(action_id, args)],
-                                          [{}], steps)[0]})
+                      "action_args": _recipe_args(action_id, args), **extra})
             continue
 
         # tool == "run_script"
@@ -8905,6 +8994,244 @@ def _amend_gate(ctx: PipelineContext, base: dict, amended: "plan_diff.Amended",
     ctx.gated = _plan_substance(ctx.plan)
     emit("design_verdict", passed=not issues, issues=issues, revision=0)
     return amended
+
+
+#: Builder calls an amendment's build may spend across all its steps. A
+#: change is a few steps; a build that needs more than this is not a change.
+MAX_AMEND_BUILDER_STEPS = 16
+
+
+def _recipe_by_step(recipe: list) -> dict[int, list[dict]]:
+    out: dict[int, list[dict]] = {}
+    for entry in recipe or []:
+        if isinstance(entry.get("plan_step"), int):
+            out.setdefault(entry["plan_step"], []).append(entry)
+    return out
+
+
+def _amend_starts(amended: "plan_diff.Amended", recipe: list,
+                  set_aside: set[int]) -> tuple[int, set[int], list[int]]:
+    """Where an amendment's build starts, which steps the builder makes, and
+    which stay unbuilt. All in the NEW plan's numbering.
+
+    The edits decide most of it (`Amended.first_touched`, `changed`). A
+    parameter the edits changed decides the rest: a kept step whose recipe
+    READS it is replayed with the new value, so the build starts no later
+    than it; a kept step whose text names it but whose recipe has the number
+    written in is the builder's, or it would be rebuilt at the old size. A
+    kept step with nothing in the recipe was never built by an action: the
+    builder makes it, unless the last build set it aside, and then it stays
+    as it was — unbuilt, and said so.
+    """
+    plan = amended.plan
+    by_old = _recipe_by_step(recipe)
+    builder = set(amended.changed())
+    start = amended.first_touched()
+    names = list(amended.parameters)
+    for j, old in enumerate(amended.origin, 1):
+        if old is None or not names:
+            continue
+        entries = by_old.get(old, [])
+        reads = any(_reads_parameter(e, n) for e in entries for n in names)
+        if reads:
+            start = min(start, j)
+        elif j in plan_diff.steps_naming(plan, names) and not all(
+                e.get("action") == "user_parameters" for e in entries):
+            builder.add(j)
+            start = min(start, j)
+    unbuilt: list[int] = []
+    for j in range(start, len(plan.get("steps") or []) + 1):
+        old = amended.origin[j - 1]
+        if old is not None and j not in builder and not by_old.get(old):
+            if old in set_aside:
+                unbuilt.append(j)
+            else:
+                builder.add(j)
+    return start, builder, unbuilt
+
+
+def build_amendment(ctx: PipelineContext, base_plan: dict, base_recipe: list,
+                    amended: "plan_diff.Amended", log, *,
+                    set_aside: set[int] | None = None,
+                    material: str = "",
+                    context: list[str] | None = None) -> tuple[bool, str]:
+    """Build *amended* onto the part *base_recipe* built. Returns (ok, why).
+
+    REWIND, REPLAY, BUILD ONLY THE CHANGE (CHANGES.md, section 3c). The
+    document goes back to just before the first step the change reaches —
+    the revert the batch undo and the fast path already use, so nothing is
+    torn down by hand and nothing collides with an old copy of itself. From
+    there each step of the amended plan, in order: a kept step replays its
+    recipe entries with no model call; a new or changed step is built by the
+    builder, scoped to that step (`ctx.build_scope`). A kept step that no
+    longer replays after the change goes to the builder with the error.
+
+    ALL OR NOTHING. If a step cannot be built the document is rewound again
+    and the old tail replayed, so the part is exactly as it was, the plan and
+    the recipe are put back, and *why* names the step and the error. A
+    half-applied change is never left in the document.
+    """
+    plan = amended.plan
+    total = len(plan.get("steps") or [])
+    by_old = _recipe_by_step(base_recipe)
+    start, builder, unbuilt = _amend_starts(amended, base_recipe, set_aside or set())
+    values = dict(amended.parameters)
+    old_values = {str(p.get("name")): p.get("value_mm")
+                  for p in base_plan.get("parameters") or [] if isinstance(p, dict)}
+    ctx.refresh_state()
+    design = str((ctx.state or {}).get("design_name") or "")
+    prefix = [dict(e) for e in base_recipe if e["plan_step"] < start]
+    tail = [e for e in base_recipe if e["plan_step"] >= start]
+    point = ((tail[0]["timeline_before"], list(tail[0].get("params_before") or []))
+             if tail else (llm.timeline_len(ctx.state) or 0,
+                           _param_names(ctx.state)))
+    emit("note", text=f"building the change onto the part: from step {start} of "
+                      f"{total}; the builder makes "
+                      + (f"step{'s' if len(builder) > 1 else ''} "
+                         f"{', '.join(map(str, sorted(builder)))}" if builder
+                         else "nothing")
+                      + (f"; step{'s' if len(unbuilt) > 1 else ''} "
+                         f"{', '.join(map(str, unbuilt))} stay set aside as in "
+                         f"the last build" if unbuilt else ""))
+    _trail(ctx, f"amendment build from step {start}: builder for "
+                f"{sorted(builder) or 'none'}, replay for the rest")
+
+    def set_values(which: dict) -> str:
+        if not which:
+            return ""
+        with llm.no_render():
+            response = run_script_in_fusion(fusion_actions.render(
+                fusion_actions.get("user_parameters"),
+                {"names": list(which), "values_mm": list(which.values())}))
+        ctx.state = response.get("state") or ctx.state
+        return ("" if response.get("status") == "success" else
+                "setting " + ", ".join(which) + " failed: "
+                + llm._condense_error(str(response.get("error") or "")))
+
+    def with_values(entries: list[dict], which: dict) -> list[dict]:
+        out = []
+        for e in entries:
+            if e.get("action") == "user_parameters":
+                args = dict(e.get("args") or {})
+                for name, value in which.items():
+                    args = _with_value(args, name, value)
+                e = {**e, "args": args}
+            out.append(e)
+        return out
+
+    def rewind() -> bool:
+        if llm.timeline_len(ctx.state) == point[0]:
+            return True
+        response = revert_design_to(point[0], point[1], design)
+        ctx.state = response.get("state") or ctx.state
+        return response.get("status") == "success"
+
+    def put_back(why: str) -> tuple[bool, str]:
+        """Rewind again and replay the build that already worked."""
+        emit("note", text=f"the change did not build ({_clip(why, 160)}); "
+                          f"putting the part back as it was")
+        restored = rewind()
+        olds = {n: v for n, v in old_values.items()
+                if n in values and isinstance(v, (int, float))}
+        if restored:
+            restored = not set_values(olds)
+        replayed: list[dict] = []
+        if restored:
+            error, replayed, ctx.state = _replay_entries(
+                tail, base_plan, ctx.state, values=olds, render_last=True)
+            restored = not error
+        ctx.plan = base_plan
+        ctx.recipe = [dict(e) for e in base_recipe if e["plan_step"] < start] + replayed
+        ctx.gated = _plan_substance(base_plan)
+        if material:
+            _apply_material(material)
+        ctx.refresh_state()
+        return False, (f"{why}. The part is back as it was."
+                       if restored else
+                       f"{why}. Putting it back failed as well, so the part "
+                       f"stops before step {start}: ask for a rebuild.")
+
+    if not rewind():
+        # Nothing has changed yet: the revert itself was refused.
+        return False, "could not rewind the part to before the change"
+    problem = set_values(values)
+    if problem:
+        return put_back(problem)
+    ctx.recipe = with_values(prefix, values)
+    ctx.build_seq = max([e.get("seq", 0) for e in base_recipe] + [-1]) + 1
+    ctx.rewind_points = {}
+    ctx.build_outcome = None
+    budget = MAX_AMEND_BUILDER_STEPS
+    replay_errors: dict[int, str] = {}
+    j = start
+    while j <= total:
+        raise_if_cancelled()
+        old = amended.origin[j - 1]
+        if j in unbuilt:
+            j += 1
+            continue
+        if j not in builder:
+            entries = with_values(by_old.get(old, []), values)
+            marker = (llm.timeline_len(ctx.state), _param_names(ctx.state))
+            error, done, ctx.state = _replay_entries(
+                entries, plan, ctx.state, values=values,
+                render_last=j == total and not material, plan_steps={old: j})
+            for e in done:
+                e["seq"] = ctx.build_seq
+                ctx.build_seq += 1
+            if not error:
+                ctx.recipe += done
+                j += 1
+                continue
+            # A KEPT STEP THE CHANGE BROKE is the builder's now, with the
+            # error. What of it did replay is taken back first, so the
+            # builder starts from before the step rather than half of it.
+            if done:
+                response = revert_design_to(marker[0], marker[1], design)
+                ctx.state = response.get("state") or ctx.state
+                if response.get("status") != "success":
+                    return put_back(f"step {j} would not replay ({error}) and "
+                                    f"could not be taken back")
+            replay_errors[j] = error
+            builder.add(j)
+            emit("note", text=f"step {j} no longer replays after the change "
+                              f"({_clip(error, 140)}); the builder makes it")
+            continue
+        segment = [j]
+        while segment[-1] + 1 <= total and segment[-1] + 1 in builder:
+            segment.append(segment[-1] + 1)
+        ctx.build_scope = set(segment)
+        ctx.amend_context = list(context or []) + [f"step {n} as it was built no longer fits after "
+                              f"the change: {replay_errors[n]}"
+                              for n in segment if n in replay_errors]
+        try:
+            outcome = run_builder("geometryAgent", ctx, "geometry", None, log,
+                                  max_steps=max(1, budget))
+        finally:
+            ctx.build_scope = None
+            ctx.amend_context = []
+        budget -= outcome.steps_used
+        missing = [n for n in segment if n in outcome.unreached
+                   or n in {m for m, _ in outcome.skipped}]
+        if outcome.ended != "done" or missing:
+            why = (f"step{'s' if len(missing) > 1 else ''} "
+                   f"{', '.join(map(str, missing or segment))} could not be built"
+                   + (f" ({outcome.stall_reason or outcome.final_error})"
+                      if outcome.stall_reason or outcome.final_error else
+                      f" (the build ended: {outcome.ended})"))
+            return put_back(why)
+        j = segment[-1] + 1
+    if material:
+        _apply_material(material)
+    ctx.refresh_state()
+    return True, ""
+
+
+def _apply_material(material: str) -> bool:
+    """Give the bodies *material* again, as a replay leaves new bodies bare."""
+    response = run_script_in_fusion(_material_script(material))
+    return (response.get("status") == "success"
+            and (backend.is_kernel() or "Applied" in (response.get("stdout") or "")))
 
 
 ENTRIES = ("research", "requirements", "plan", "geometry", "review", "materials")

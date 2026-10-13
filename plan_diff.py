@@ -240,6 +240,24 @@ def apply(plan: dict | None, edits) -> Amended | str:
     for j, old in enumerate(order):
         if old is not None:
             step_map[old + 1] = j + 1
+    # THE STEPS THE HARNESS BUILDS ITSELF follow their steps too. A board
+    # case's laid-out posts and openings carry their plan step
+    # (`plan_repair._board_case_layout`); left in the old numbering, an
+    # insert before them would hand each to the wrong step. One whose step
+    # was removed or replaced no longer describes anything in the plan.
+    kept = {n: m for n, m in step_map.items()
+            if m is not None and n not in replaced}
+    if isinstance(out.get("harness_actions"), list):
+        out["harness_actions"] = [
+            {**item, "plan_step": kept[item["plan_step"]]}
+            for item in out["harness_actions"]
+            if isinstance(item, dict) and item.get("plan_step") in kept]
+    if isinstance(out.get("harness_after_step"), int):
+        after = kept.get(out["harness_after_step"])
+        if after is None:
+            out.pop("harness_after_step")
+        else:
+            out["harness_after_step"] = after
     return Amended(plan=out, origin=origin, step_map=step_map,
                    parameters=parameters, lines=lines)
 

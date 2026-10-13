@@ -175,4 +175,38 @@ check("a revision that still blocks is not revised again: the cap is one",
 check("  ...and what still stands goes to the builder as notes",
       any("drill" in n for n in ctx.design_notes), ctx.design_notes)
 
-raise SystemExit(report(min_checks=19))
+section("where the build starts when a parameter changes")
+import plan_diff  # noqa: E402
+
+PLATE = {"design_intent": {}, "parameters": [{"name": "plate_t", "value_mm": 4}],
+         "steps": ["1. [user_parameters] plate_t.",
+                   "2. [extrude_rectangle] 'Lid' 60 x 40 x plate_t.",
+                   "3. [hole] 'Lid' at (20, 10), through plate_t.",
+                   "4. [chamfer_edges] 'Lid' 0.5 on the top edges."]}
+RECIPE = [
+    {"seq": 0, "plan_step": 1, "action": "user_parameters",
+     "args": {"names": "plate_t", "values_mm": "4"}},
+    {"seq": 1, "plan_step": 2, "action": "extrude_rectangle",
+     "args": {"body_name": "Lid", "length_mm": 60, "width_mm": 40, "height_mm": "plate_t"}},
+    {"seq": 2, "plan_step": 3, "action": "hole",
+     "args": {"body_name": "Lid", "center_x_mm": 20, "center_y_mm": 10, "dia_mm": 3.4}},
+    {"seq": 3, "plan_step": 4, "action": "chamfer_edges",
+     "args": {"body_name": "Lid", "distance_mm": 0.5}}]
+thicker = plan_diff.apply(PLATE, [{"op": "parameter", "name": "plate_t", "value_mm": 5}])
+start, builder, unbuilt = pipeline._amend_starts(thicker, RECIPE, set())
+check("a parameter a kept step READS starts the build at that step, replayed",
+      start == 2 and 2 not in builder, (start, builder))
+check("  ...a kept step that NAMES it but built it as a number is the builder's",
+      3 in builder, builder)
+check("  ...the parameters step itself is never the builder's",
+      1 not in builder and 4 not in builder and unbuilt == [], (builder, unbuilt))
+gap = [e for e in RECIPE if e["plan_step"] != 4]
+added = plan_diff.apply(PLATE, [{"op": "insert", "after": 2, "step": "[hole] a vent"}])
+start, builder, unbuilt = pipeline._amend_starts(added, gap, {4})
+check("a step the last build set aside stays set aside, and is said",
+      start == 3 and builder == {3} and unbuilt == [5], (start, builder, unbuilt))
+start, builder, unbuilt = pipeline._amend_starts(added, gap, set())
+check("  ...one with no recipe that was NOT set aside is the builder's to make",
+      builder == {3, 5} and unbuilt == [], (builder, unbuilt))
+
+raise SystemExit(report(min_checks=24))

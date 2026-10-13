@@ -1329,7 +1329,7 @@ LAST_CTX = None
 
 
 def _drive(decisions, max_steps=8, fail_marker=None, params=None,
-           agent="geometryAgent", bodies=None):
+           agent="geometryAgent", bodies=None, scope=None):
     """Run the real builder over a scripted list of tool calls.
 
     Returns (outcome, scripts actually sent to Fusion, model prompts). Every
@@ -1386,6 +1386,7 @@ def _drive(decisions, max_steps=8, fail_marker=None, params=None,
                               "3. [hole] z"]}
         ctx.materials_plan = {"material": "PLA Plastic",
                               "process": "3d_print", "rationale": "printed"}
+        ctx.build_scope = scope
         ctx.refresh_state()
         phase = "materials" if agent == "scriptBuilderAgent" else "geometry"
         out = pipeline.run_builder(
@@ -1674,6 +1675,27 @@ check("  ...and where the timeline stood before it",
 check("  ...and which plan step each one built",
       [e["plan_step"] for e in LAST_CTX.recipe] == [1, 2],
       [e.get("plan_step") for e in LAST_CTX.recipe])
+# AN AMENDMENT'S BUILD (CHANGES.md) makes only its own steps. The others are
+# the part as built or the harness's to replay, and building one again would
+# put a second copy of it on the part.
+_sc, _scs, _scp = _drive([{"tool": "run_action", **_A2, "plan_step": 1},
+                          {"tool": "run_action", **_A2, "plan_step": 2},
+                          _DONE], scope={2})
+check("an amendment's builder labelling a step outside the change is refused, "
+      "and nothing runs", len(_scs) == 1 and "not part of this change" in _scp[1],
+      (len(_scs), _scp[1][-1500:] if len(_scp) > 1 else ""))
+check("  ...the build ends by itself once the change's step is built: no `done` call",
+      len(_scp) == 2 and _sc.ended == "done", (len(_scp), _sc.ended))
+check("  ...the builder is shown the other steps as kept, [=]",
+      "[=] 1." in _scp[0] and "[=] 3." in _scp[0] and "[ ] 2." in _scp[0]
+      and "THIS BUILD IS A CHANGE" in _scp[0], _scp[0][-2500:])
+_su, _sus, _sup = _drive([{"tool": "run_action", **_A3}, _DONE], scope={2})
+check("  ...an unlabelled action in a one-step change is credited to that step",
+      [e["plan_step"] for e in LAST_CTX.recipe] == [2] and _su.ended == "done",
+      [e.get("plan_step") for e in LAST_CTX.recipe])
+check("  ...and an ordinary build still resets the recipe and ignores scope",
+      _drive([{"tool": "run_action", **_A2, "plan_step": 1}, _DONE])[0].ended == "done")
+
 _rf, _rfs, _rfp = _drive([{"tool": "run_actions", "actions": [_A1, _A2, _A3]},
                           _DONE], fail_marker="chamferFeatures")
 check("a batch that was rolled back leaves nothing in the recipe",

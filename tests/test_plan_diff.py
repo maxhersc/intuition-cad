@@ -166,6 +166,19 @@ check("removing every step is a new design",
 check("no edits at all", "at least one edit" in refused([]))
 check("no plan to amend", "no plan" in refused([{"op": "remove", "step": 1}], {}))
 
+section("the steps the harness builds itself follow their steps")
+laid = dict(copy.deepcopy(PI), harness_after_step=2, harness_actions=[
+    {"action": "face_pocket", "plan_step": 3, "args": {}},
+    {"action": "face_pocket", "plan_step": 4, "args": {}}])
+a = applied([{"op": "insert", "after": 2, "step": "[hole] a vent"},
+             {"op": "remove", "step": 4}], laid)
+check("a laid-out step moves with its step, and one whose step went goes too",
+      a.plan["harness_actions"] == [{"action": "face_pocket", "plan_step": 4, "args": {}}]
+      and a.plan["harness_after_step"] == 2, a.plan.get("harness_actions"))
+a = applied([{"op": "replace", "step": 3, "with": "[face_pocket] a wider RJ45"}], laid)
+check("  ...and a replaced step's laid-out action no longer describes it",
+      [h["plan_step"] for h in a.plan["harness_actions"]] == [4])
+
 section("a whole plan written when edits were asked for is compared, step by step")
 # A planner that answers an amendment with a full plan is held to the same
 # guarantee by comparing: what it reworded is a changed step, said as such.
@@ -193,4 +206,4 @@ check("a 'plan' that rewrote every step is refused: that is a replan",
 check("  ...and with no plan on either side, refused",
       isinstance(plan_diff.compare(PI, {}), str))
 
-raise SystemExit(report(min_checks=42))
+raise SystemExit(report(min_checks=44))
