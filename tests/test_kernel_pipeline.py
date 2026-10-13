@@ -730,14 +730,14 @@ sess = design_session.DesignSession(
 _before = body(_c.state, "Lid")
 _tl_before = llm.timeline_len(_c.state)
 SAID = []
+EDITS = [{"op": "insert", "after": 4,
+          "step": "[counterbore] 'Lid' an M3 head recess on the hole at (20, 10)"}]
 
 
 def by_prompt(prompt, image_path=None, text_model=None):
     if "THE CURRENT PLAN — ALL OF IT IS BUILT" in prompt:
         SAID.append("planner")
-        reply = {"tool": "amend", "edits": [
-            {"op": "insert", "after": 4,
-             "step": "[counterbore] 'Lid' an M3 head recess on the hole at (20, 10)"}]}
+        reply = {"tool": "amend", "edits": EDITS}
     elif "THE CHANGE UNDER REVIEW" in prompt:
         SAID.append("reviewer")
         reply = {"tool": "verdict", "pass": True, "issues": []}
@@ -789,5 +789,32 @@ check("  ...and the plan and recipe with it, and there is nothing left to undo",
       and sess.previous is None
       and "no change to undo" in pipeline.entry_refusal(sess, "undo"))
 
+# A change that is only a parameter the build READS: the plate made 6 mm
+# thick. Every step from the block on is replayed at the new size, so the
+# builder is never called; undo then sets the old value back and replays.
+SAID.clear()
+EDITS = [{"op": "parameter", "name": "plate_t", "value_mm": 6}]
+pipeline.call_vision_model = by_prompt
+try:
+    _thick = pipeline.run_from(sess, "amend", "Make the plate 6 mm thick.")
+finally:
+    pipeline.call_vision_model = _real
+_now = llm.get_fusion_state()["state"]
+check("a parameter change is replayed through every step that reads it, with "
+      "no builder call",
+      SAID == ["planner", "reviewer", "inspector"]
+      and body(_now, "Lid")["bounding_box_mm"]["max"][2] == 6.0
+      and body(_now, "Lid")["through_holes"] == 1
+      and next(p["value_mm"] for p in _now["parameters"] if p["name"] == "plate_t") == 6.0,
+      (SAID, body(_now, "Lid"), _thick))
+check("  ...and the recipe keeps the new value for the next replay",
+      "6" in str(sess.recipe[0]["args"]["values_mm"]), sess.recipe[0])
+pipeline.run_from(sess, "undo")
+_back = llm.get_fusion_state()["state"]
+check("undo sets the parameter back and the plate is 4 mm again",
+      body(_back, "Lid")["bounding_box_mm"]["max"][2] == 4.0
+      and next(p["value_mm"] for p in _back["parameters"] if p["name"] == "plate_t") == 4.0,
+      (body(_back, "Lid"), _back.get("parameters")))
+
 KERNEL.stop()
-raise SystemExit(report(min_checks=75))
+raise SystemExit(report(min_checks=78))
