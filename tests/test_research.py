@@ -2698,8 +2698,12 @@ finally:
     research.search, pipeline.get_agent_decision = _saved_d
 check("the harness searches for the device's connector layout beside its size",
       any("ports connectors layout" in q and "Jetson Nano" in q for q in _dq), _dq)
-check("  ...and asks the researcher which EDGE each connector is on",
-      _dp and "WHICH EDGE each connector" in _dp[0])
+check("  ...and asks for EVERY class of feature on the device, located and sized",
+      _dp and all(f"- {k}:" in _dp[0] for k in
+                  ("ports", "controls", "optics", "audio", "face"))
+      and "WHERE on it" in _dp[0] and "its SIZE" in _dp[0])
+check("  ...and a second search for cut-outs, buttons and the camera",
+      any("case cutout dimensions button camera" in q for q in _dq), _dq)
 section("a device the knowledge already holds gets no layout search")
 # Where design_knowledge carries board footprints (`board_named`), a case for
 # one of those boards needs no search for where its connectors are.
@@ -2734,4 +2738,132 @@ check("  ...a brief with no quoted words is read as before",
       research.targets("design a holder for a TV remote").article == "TV remote")
 
 
-raise SystemExit(report(min_checks=286))
+section("a part round a device is not researched until its surface is accounted for")
+# 20261013_154755: an iPhone 16 case was researched for the outline and one
+# port's edge, on one page, and the researcher stopped. The buttons, the camera
+# and the speakers — most of what a case cuts — were then written from nothing.
+def _fact(field_name):
+    return research.Fact(field=field_name, value="x")
+
+
+check("device_gaps: facts for the outline alone leave every class open",
+      [k for k, _ in research.device_gaps([_fact("height"), _fact("width")], {})]
+      == ["ports", "controls", "optics", "audio", "face"])
+check("  ...a fact whose field names a class closes it",
+      "controls" not in [k for k, _ in research.device_gaps(
+          [_fact("volume_up_button_position")], {})]
+      and "optics" not in [k for k, _ in research.device_gaps(
+          [_fact("camera_module_size")], {})])
+check("  ...so does the researcher saying the device has none, or nothing states it",
+      [k for k, _ in research.device_gaps([], {
+          "controls": "none", "optics": "unstated - no page gives it",
+          "audio": "n/a", "face": "none"})] == ["ports"])
+check("  ...but a bare 'found' with no fact behind it closes nothing",
+      "ports" in [k for k, _ in research.device_gaps([], {"ports": "found"})])
+check("  ...and a coverage that is not an object is treated as absent",
+      len(research.device_gaps([], "everything")) == 5)
+_r = research.Research(coverage={"audio": "unstated - no page", "ports": "found"})
+_r.facts = [research.Fact(field="height", value="147.6 mm", source="u",
+                          quote="Height: 147.6 mm", value_mm=147.6,
+                          status=research.VERIFIED)]
+check("an 'unstated' class is carried to every later stage as NOT FOUND",
+      "NOT FOUND" in research.render(_r) and "speakers" in research.render(_r)
+      and "mark every one `assumed`" in research.render(_r))
+check("  ...a class reported found or none is not listed there",
+      "connectors and ports" not in research.render(_r))
+
+_asked: list[str] = []
+_answers: list[dict] = []
+_OUTLINE = [{"field": "height", "value": "147.6 mm", "value_mm": 147.6,
+             "source": "https://example.com/p", "quote": "Height: 147.6 mm"}]
+_FULL = _OUTLINE + [
+    {"field": f, "value": "x"} for f in
+    ("usb_c_port_position", "volume_button_position", "camera_module_size",
+     "speaker_grille_position", "screen_size")]
+
+
+def _device_decisions(agent, prompt, **_kw):
+    _asked.append(prompt)
+    return _answers.pop(0) if _answers else {"thought": "t", "tool": "skip",
+                                             "reason": "x"}
+
+
+_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
+pipeline.get_agent_decision = _device_decisions
+research.search = lambda q: [("Phone", "https://example.com/p")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
+try:
+    _answers[:] = [
+        {"thought": "t", "tool": "findings", "subject": "phone", "summary": "s",
+         "facts": _OUTLINE},
+        {"thought": "t", "tool": "findings", "subject": "phone", "summary": "s",
+         "facts": _FULL, "coverage": {"ports": "found", "controls": "found",
+                                      "optics": "found", "audio": "unstated",
+                                      "face": "found"}}]
+    _dctx = pipeline.PipelineContext(
+        brief="Design a protective case for a Jetson Nano.")
+    _dres = pipeline.stage_research(_dctx)
+finally:
+    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+check("findings with only the outline are held, not accepted",
+      len(_asked) == 2 and "Your findings say nothing about" in _asked[1]
+      and "controls" in _asked[1] and "optics" in _asked[1], len(_asked))
+check("  ...and the second answer, with every class accounted for, is kept",
+      _dres is not None and len(_dres.facts) == len(_FULL)
+      and _dres.coverage.get("audio") == "unstated" and _dres.unstated(),
+      _dres and _dres.coverage)
+check("a device pass gets more turns than an ordinary one",
+      pipeline.MAX_RESEARCH_STEPS_DEVICE > pipeline.MAX_RESEARCH_STEPS)
+
+_asked.clear()
+_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
+pipeline.get_agent_decision = _device_decisions
+research.search = lambda q: [("Phone", "https://example.com/p")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
+try:
+    _answers[:] = [{"thought": "t", "tool": "findings", "subject": "phone",
+                    "summary": "s", "facts": _OUTLINE}] * 6
+    _dres2 = pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a protective case for a Jetson Nano."))
+finally:
+    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+check("a researcher that keeps leaving classes out is held only "
+      "MAX_DEVICE_GAP_ROUNDS times, then what it has is kept",
+      len(_asked) == pipeline.MAX_DEVICE_GAP_ROUNDS + 1
+      and _dres2 is not None and len(_dres2.facts) == 1,
+      (len(_asked), _dres2 and len(_dres2.facts)))
+_asked.clear()
+_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
+pipeline.get_agent_decision = _device_decisions
+research.search = lambda q: [("Remote", "https://example.com/p")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Remote", text="Height: 147.6 mm")
+try:
+    _answers[:] = [{"thought": "t", "tool": "findings", "subject": "remote",
+                    "summary": "s", "facts": _OUTLINE}]
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a holder for a TV remote control."))
+finally:
+    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+check("a part that is not built round a device is never held for coverage",
+      len(_asked) == 1, len(_asked))
+check("the researcher's prompt carries the coverage object and the inventory duty",
+      "coverage" in __import__("agents.researchAgent",
+                               fromlist=["x"]).INSTRUCTIONS
+      and "one port is not the ports" in __import__(
+          "agents.researchAgent", fromlist=["x"]).INSTRUCTIONS)
+check("the requirements prompt forbids guessing a device's openings",
+      "NEVER GUESS WHAT THE DEVICE HAS OR WHERE" in __import__(
+          "agents.requirementsAgent", fromlist=["x"]).INSTRUCTIONS)
+check("assumed_openings names the guessed ones, and only those",
+      __import__("design_checks").assumed_openings({"features": [
+          {"type": "opening", "for": "camera", "source": "assumed"},
+          {"type": "opening", "for": "USB-C", "source": "research"},
+          {"type": "opening", "for": "old spec"}]}) == ["camera"]
+      and __import__("design_checks").assumed_openings({}) == []
+      and __import__("design_checks").assumed_openings(
+          {"features": None}) == [])
+
+raise SystemExit(report(min_checks=300))

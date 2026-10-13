@@ -2318,6 +2318,61 @@ def verify(raw_facts, sources: list[Source], photos=(),
 # What the rest of the pipeline is shown
 # ═══════════════════════════════════════════════════════════════════════════
 
+#: What a part built round a DEVICE has to know about the device, as classes
+#: of external feature, each with the words a fact's `field` uses for it.
+#: Nothing here names a product: a phone, a controller, a router, a camera and
+#: a smart speaker all have some of these and not others, which is why a class
+#: is satisfied by a fact OR by the researcher saying the device has none.
+DEVICE_FEATURE_CLASSES: tuple[tuple[str, str, str], ...] = (
+    ("ports", "connectors and ports a cable or card goes into (charging, data, "
+              "audio, memory-card, SIM tray)",
+     r"port|connector|usb|lightning|jack|hdmi|ethernet|socket|slot|sim\b|"
+     r"header|plug|charging|audio_?in|aux"),
+    ("controls", "buttons, switches, dials and sliders (power, volume, mute or "
+                 "action, any dedicated key)",
+     r"button|switch|dial|toggle|slider|lever|volume|mute|action|power_?key|"
+     r"side_?key|control"),
+    ("optics", "cameras, lenses, flash, sensors and the raised module they sit "
+               "in, including how far it stands proud of the back",
+     r"camera|lens|flash|lidar|sensor|module|bump|optic|led\b|proximity|"
+     r"face_?id|light"),
+    ("audio", "speakers, earpieces and microphones, with the grilles' places",
+     r"speaker|earpiece|microphone|\bmic\b|grille|grill|audio_?hole|vent"),
+    ("face", "the screen or active face: its size, and any bezel, notch, "
+             "raised rim or curve the part has to clear",
+     r"screen|display|bezel|notch|island|active_?area|face\b|curve|corner_?r"),
+)
+#: What the researcher may say in place of a fact for a class.
+COVERAGE_NONE = ("none", "absent", "no", "n/a")
+COVERAGE_UNSTATED = ("unstated", "not found", "not_found", "unknown")
+
+
+def device_gaps(facts, coverage: dict | None) -> list[tuple[str, str]]:
+    """The classes of device feature nothing in a researcher's answer covers.
+
+    A class is covered by a fact whose `field` names it, or by the researcher
+    saying the device has none, or that no page read states it. Anything else
+    is a feature the part may need to leave open and nobody said a word about:
+    20261013's iPhone case was researched for its outline and one port's edge,
+    and the buttons, the camera and the speakers — the openings the case is
+    mostly made of — were then placed by the requirements stage from nothing.
+    """
+    said = {str(k).strip().lower(): str(v).strip().lower()
+            for k, v in (coverage or {}).items()} if isinstance(
+                coverage, dict) else {}
+    gaps = []
+    for key, label, rx in DEVICE_FEATURE_CLASSES:
+        if any(re.search(rx, getattr(f, "field", "") or "", re.I)
+               for f in facts):
+            continue
+        answer = said.get(key, "")
+        if answer and (answer.split()[0].strip(".,;:") in COVERAGE_NONE
+                       or any(answer.startswith(w) for w in COVERAGE_UNSTATED)):
+            continue
+        gaps.append((key, label))
+    return gaps
+
+
 @dataclass
 class Research:
     """The finished result of the research stage, as later stages see it."""
@@ -2328,6 +2383,16 @@ class Research:
     photos: list[Photo] = field(default_factory=list)
     summary: str = ""
     skipped: str = ""
+    #: For a part built round a device: per feature class, what the researcher
+    #: said — "none" (the device has no such feature) or "unstated" (it has
+    #: them and no page read gives where). See `device_gaps`.
+    coverage: dict[str, str] = field(default_factory=dict)
+
+    def unstated(self) -> list[str]:
+        """Feature classes the device has and no page read locates."""
+        return [label for key, label, _rx in DEVICE_FEATURE_CLASSES
+                if str(self.coverage.get(key, "")).strip().lower().startswith(
+                    COVERAGE_UNSTATED)]
 
     def verified(self) -> list[Fact]:
         return [f for f in self.facts if f.verified()]
@@ -2518,6 +2583,14 @@ def render(result: Research | None, audience: str = "maker") -> str:
             # already travels under.
             if fact.profile_mm:
                 lines.append(_profile_line(fact))
+
+    unstated = result.unstated()
+    if unstated:
+        lines.append(
+            "\nNOT FOUND — the device has these, and no page the researcher "
+            "read says where or how big: " + "; ".join(unstated) + ". Nothing "
+            "downstream may place them from a guess: ask for them by name, or "
+            "mark every one `assumed` and say so.")
 
     read = result.read()
     if read:

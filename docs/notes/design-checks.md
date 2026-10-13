@@ -36,6 +36,7 @@ Sections in this file:
 - An opening named for one wall and centred on another
 
 - One part judged against the size of the whole
+- A phone case whose openings were measured from the phone, and whose lip overhung nothing — 20261013_154755
 
 
 ## Design quality (the thing this system is actually for)
@@ -3825,4 +3826,88 @@ purpose and its test failed.
 `corner_r_mm` slot's value as it read it, so the reviewer was told of
 "3. mm" corners when the slot ended its sentence and of "corner_r_mm. mm"
 ones when it named a parameter. It now writes the number.
+
+## A phone case whose openings were measured from the phone, and whose lip overhung nothing — 20261013_154755
+
+"Make a phone case for an iPhone 16." Research and requirements were right
+(phone 71.6 x 147.6 x 7.8, case 75.6 x 151.6 x 12, 1.8 mm walls). Everything
+after them was built on three faults, each general, none about phones.
+
+1. **Positions in the wrong frame.** The spec listed every opening measured
+   from the PHONE's bottom edge — screen `z_mm: 74`, volume buttons 84 and 64,
+   camera 138 — on a case 12 mm thick. The prompt defined `z_mm` (height above
+   the floor) and `along_mm` for a side wall and said nothing about a top or
+   bottom face, nor that the case's own centre is the origin. The planner
+   copied the numbers as offsets from that origin (`screen_opening_z = 74`),
+   the 148 mm screen opening ran 0..148 on a face that ends at 75.8, and the
+   lip built from the same parameter landed in the same wrong place: half the
+   front was a flat slab, half open. The next batch failed on the volume
+   button at Y = 84, 8.2 mm past the wall.
+2. **A through window was never asked where it landed.** The kernel refused a
+   BLIND pocket for hanging off its face ("cutting air") and let a
+   `through='yes'` window do the same: it reported "removed 51%" and
+   succeeded, and the builder carried on.
+3. **A lip that overhangs nothing.** The plan declared `down: -Z` (how the
+   case lies on a table) and a 0.5 mm lip as the retainer. With the mouth
+   facing up, `needs_retainer` was false and the retainer was never read. The
+   lip was a raised ring outside a screen opening as large as the cavity, so
+   nothing stood over the phone's edge and it fell out of the front. The
+   design reviewer passed it; its one objection was a `closed_by` bookkeeping
+   entry.
+
+**What changed, all general.**
+
+- `design_checks.spec_opening_problems`: every opening in the spec is checked
+  against the part's own size — height range within 0..height, place along
+  the wall within the wall's length, place across a top/bottom face within the
+  face. Carried by `spec_findings` (back to requirementsAgent once) and by
+  `check_plan` (`_spec_position_findings`: do not copy those numbers). The
+  prompt now defines the frame for every face, with a worked conversion, and a
+  top/bottom opening takes `along_mm` and `across_mm`.
+- `ops.face_pocket`: a through window with more than `HANG_SHARE` (30%) of its
+  area past its face and reaching `HANG_REACH_MM` (5 mm) past the edge is
+  refused, and the refusal names the nearest centre that lies on the face, the
+  face's own centre and the face's extent. A notch that overshoots by a
+  millimetre or two is still cut. Measured on the body, all coplanar faces
+  counted, so a slot across a part whose top is two faces is not hung over.
+  Fusion's template has no such guard (not verified live).
+- `article.carried` (spec) and `function.mouth_mm` (plan). A carried article
+  makes `needs_retainer` true whatever `down` says — declared, never inferred
+  from the part's name. A retainer that names a lip must state `mouth_mm`, and
+  the mouth must be smaller than the cavity by `MOUTH_OVERHANG_MM` (0.5 mm) on
+  at least one edge. Only when a retainer is needed at all, so a gravity-held
+  part that mentions a rim is untouched.
+
+**The research stage stopped at the outline** (the cause the three fixes
+above cannot reach). The run's research returned four facts: three sizes and
+"the USB-C port is on the bottom edge". Nothing about the volume and action
+buttons, the camera module, the speakers or the microphones, which are most of
+what a case cuts. The requirements stage then wrote those positions from
+nothing, and they were the numbers in the wrong frame. Why research stopped:
+the device paragraph asked only "WHICH EDGE each connector is on" (no buttons,
+no camera, no position, no size), the prompt said "one good page is a complete
+answer", the pass had four turns, and nothing checked what came back against
+what the part needs. What changed, all general:
+
+- `research.DEVICE_FEATURE_CLASSES`: ports, controls, optics, audio, face.
+  A part built round a device asks for every feature in each class, located
+  (mm from a named edge or corner) and sized, with a second search for the
+  cut-outs, buttons and camera and a pass of `MAX_RESEARCH_STEPS_DEVICE` (8)
+  turns.
+- `findings` carries `coverage`; `research.device_gaps` finds the classes with
+  no fact and no "none"/"unstated" from the researcher, and the answer is held
+  (`MAX_DEVICE_GAP_ROUNDS`, 2) until each is found or accounted for. Silence is
+  not an answer, "unstated" is.
+- An "unstated" class reaches every later stage as a NOT FOUND line in
+  `research.render`, and the requirements prompt forbids guessing a device's
+  openings: each carries `source` (research, user or assumed), the agent
+  requests research for what is missing before assuming, and an `assumed`
+  opening is announced to the user (`design_checks.assumed_openings`).
+
+Not verified live: the new searches and the coverage round against the real
+network. The unit tests drive the loop with a scripted researcher.
+
+**Not fixed, and not the harness's:** the speaker and microphone hole sizes
+are only as good as what a page states, and a lip that overhangs the article
+needs a flexible wall or a second piece, which the plan has to choose.
 
