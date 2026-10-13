@@ -776,7 +776,7 @@ def _box_at_its_corner(plan: dict) -> str:
 _FACE_OF = {f: re.compile(rf"{re.escape(f)}(?:\s*face)?\b|face\s*[=:]?\s*['\"`]?{re.escape(f)}\b")
             for f in ("-Y", "+Y", "-X", "+X")}
 _FEATURE_CENTRE = re.compile(
-    r"cent(?:er|re)[ds]?\s*(?:at|=|:)?\s*\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*[,)]", re.I)
+    r"(?:cent(?:er|re)[ds]?\s*(?:at|=|:)?|\bat)\s*\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*[,)]", re.I)
 
 
 def _block_at_its_corner(plan: dict) -> str:
@@ -805,15 +805,18 @@ def _block_at_its_corner(plan: dict) -> str:
         return ""
     if any(fusion_actions.step_action(st) == "enclosure" for st in steps):
         return ""
+    stated = bool(_CORNER_AT_ORIGIN.search(steps[base]))
     sizes = {}
-    for key in ("length", "width"):
+    # "size holder_width X, holder_depth Y": the axis named after the value.
+    axed = re.search(r"([\w.]+)\s*(?:mm\s*)?(?:along\s+|in\s+)?X\b[^Y]*?"
+                     r"([\w.]+)\s*(?:mm\s*)?(?:along\s+|in\s+)?Y\b", steps[base])
+    for key, k in (("length", 1), ("width", 2)):
         m = re.search(rf"\b{key}(?:_mm)?\s*[=:]?\s*([\w.]+)", steps[base], re.I)
-        if not m:
-            return ""
-        val = design_checks._plan_value(m.group(1), params)
+        word = m.group(1) if m else (axed.group(k) if axed else None)
+        val = design_checks._plan_value(word, params) if word else None
         if not val:
             return ""
-        sizes[key] = (m.group(1), val)
+        sizes[key] = (word, val)
     size = {"x": sizes["length"][1], "y": sizes["width"][1]}
     corner = {"x": False, "y": False}
     centre = {"x": False, "y": False}
@@ -844,9 +847,13 @@ def _block_at_its_corner(plan: dict) -> str:
                         centre[ax] = True     # ...a centred block's are +-half
                 elif v > half + eps:
                     corner[ax] = True         # past the centred block's edge
-    if not seen:
+    if not seen and not stated:
         return ""
-    shift = [ax for ax in ("x", "y") if corner[ax] and not centre[ax]]
+    # A block that SAYS its corner is at the origin (20261012's upright SD
+    # holder: "with one corner at the origin (0,0,0)") is measured from it on
+    # both axes, unless a position contradicts it.
+    shift = [ax for ax in ("x", "y")
+             if (corner[ax] or stated) and not centre[ax]]
     if not shift:
         return ""
     names = {"x": sizes["length"][0], "y": sizes["width"][0]}
