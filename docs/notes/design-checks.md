@@ -75,6 +75,7 @@ what it was load-bearing for.
 - The spec's openings follow the board's laid-out openings — 2026-10-12
 - A block whose features are measured from its corner — 2026-10-12
 - A cavity the plan's own pockets state — 2026-10-13
+- The spec's article goes into a plan that leaves it out — 2026-10-13
   itself. `check_plan()` runs at the design gate on the planner's own numbers
   **and on whether its `design_intent` prose was written at all** (see below);
   `check_geometry()` runs after a build on what Fusion reports. A **blocking**
@@ -3671,4 +3672,18 @@ it builds, and in the intent's finishing line. A box stated square says
 nothing. It runs last so that slots other repairs append (closure, body
 names) stay together; the board layout also now strips a trailing period from
 a body name it reads. `test_plan_repair` covers both cases.
+
+## The spec's article goes into a plan that leaves it out — 2026-10-13
+
+Of the gate objections since the last round of fixes, one asked for
+bookkeeping the harness already had: 20261012_155437_2's SD-holder plan held
+"a full-size SD card" with no `function.article_mm`, and the gate's reviewer
+spent a round asking for "[32, 24, 2.1]", the spec's own article.
+`article_into_plan` runs in `stage_plan` before `plan_repair`, so the repairs
+that read the article (the cavity from pockets, the board layout) can use it.
+It fills a missing `article_mm` from the spec's article. A plan that states
+the article DIFFERENTLY is left alone, because that contradicts a stated fact,
+and `_article_spec_findings` still refuses it. Replayed over the logs, it
+fills 7 plans in 7 runs. `test_design_checks` covers the fill, the
+different-article silence, and the real `stage_plan`.
 

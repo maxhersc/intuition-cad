@@ -3488,7 +3488,10 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     # a gate round each: see `plan_repair`. The reviewer reads the repaired
     # plan, and a replan starts from it as YOUR PREVIOUS PLAN.
     before = design_checks.box_size(ctx.plan)
+    copied = design_checks.article_into_plan(ctx.plan, ctx.requirements)
     ctx.plan, repairs = plan_repair.repair(ctx.plan)
+    if copied:
+        repairs = [copied] + repairs
     for note in repairs:
         emit("note", text=f"fixed in the plan: {note}")
     # A BOX THE HARNESS RESIZED IS THE SPEC'S SIZE FROM HERE ON. The gate's

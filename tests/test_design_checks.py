@@ -5641,6 +5641,36 @@ finally:
     _plr.get_agent_decision = _saved_decide
 check("  ...and leaves a spec alone when nothing was laid out",
       design_checks.spec_openings_from_layout(_pi5spec, {"steps": []}) is None)
+section("the spec's article goes into a plan that leaves it out")
+_specA = {"part": "SD holder", "article": {"what": "full-size SD card",
+                                           "size_mm": [32, 24, 2.1]}}
+_pA = {"design_intent": {"function": {"holds": "a full-size SD card"}}}
+check("a plan that leaves the article out gets the spec's",
+      design_checks.article_into_plan(_pA, _specA) != ""
+      and _pA["design_intent"]["function"]["article_mm"] == [32.0, 24.0, 2.1])
+_pB = {"design_intent": {"function": {"holds": "a card", "article_mm": [30, 20, 2]}}}
+check("  ...one that states it differently is left for the gate to refuse",
+      design_checks.article_into_plan(_pB, _specA) == ""
+      and _pB["design_intent"]["function"]["article_mm"] == [30, 20, 2])
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps({
+            "thought": "p", "tool": "plan",
+            "design_intent": {"archetype": "a card tray",
+                              "function": {"mode": "encloses",
+                                           "holds": "a full-size SD card",
+                                           "access": "+Z"}},
+            "parameters": [],
+            "steps": ["1. [extrude_rectangle] Block length 40, width 30, height 5."]}),
+            agent)
+    _ctxa = _plr.PipelineContext(brief="an sd card tray")
+    _ctxa.requirements = json.loads(json.dumps(_specA))
+    _plr.stage_plan(_ctxa)
+    check("the REAL plan stage writes it before the gate reads the plan",
+          _ctxa.plan["design_intent"]["function"].get("article_mm") == [32.0, 24.0, 2.1],
+          _ctxa.plan["design_intent"]["function"])
+finally:
+    _plr.get_agent_decision = _saved_decide
 section("a wall opening is kept clear of the screw bosses behind it")
 # 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
 # wide centred at x 35 on the -Y wall. The boss in that corner stands behind
@@ -6103,4 +6133,4 @@ check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
 
 
-raise SystemExit(report(min_checks=1043))
+raise SystemExit(report(min_checks=1046))
