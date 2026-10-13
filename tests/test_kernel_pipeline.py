@@ -816,5 +816,29 @@ check("undo sets the parameter back and the plate is 4 mm again",
       and next(p["value_mm"] for p in _back["parameters"] if p["name"] == "plate_t") == 4.0,
       (body(_back, "Lid"), _back.get("parameters")))
 
+# A change that ADDS a parameter: the recess depth, named, and used by the new
+# step. Undo has to take the parameter away with the step.
+SAID.clear()
+EDITS = [{"op": "parameter", "name": "head_depth", "value_mm": 2,
+          "description": "the M3 head recess"},
+         {"op": "insert", "after": 4,
+          "step": "[counterbore] 'Lid' an M3 head recess head_depth deep at (20, 10)"}]
+pipeline.call_vision_model = by_prompt
+try:
+    pipeline.run_from(sess, "amend", "Add an M3 counterbore, its depth a parameter.")
+finally:
+    pipeline.call_vision_model = _real
+_now = llm.get_fusion_state()["state"]
+check("a change that adds a parameter sets it in the document",
+      "head_depth" in [p["name"] for p in _now["parameters"]]
+      and body(_now, "Lid")["volume_cm3"] < _before["volume_cm3"],
+      (_now.get("parameters"), body(_now, "Lid")))
+pipeline.run_from(sess, "undo")
+_back = llm.get_fusion_state()["state"]
+check("  ...and undo takes the parameter away with the step",
+      [p["name"] for p in _back["parameters"]] == ["plate_t"]
+      and body(_back, "Lid")["volume_cm3"] == _before["volume_cm3"],
+      (_back.get("parameters"), body(_back, "Lid")))
+
 KERNEL.stop()
-raise SystemExit(report(min_checks=78))
+raise SystemExit(report(min_checks=80))

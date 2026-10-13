@@ -9440,32 +9440,32 @@ def _run_undo(sess) -> str:
         ctx.stage = STAGES[4]
         ctx.refresh_state()
         design = str((ctx.state or {}).get("design_name") or "")
-        if same < len(current):
-            response = revert_design_to(current[same]["timeline_before"],
-                                        list(current[same].get("params_before") or []),
-                                        design)
+        # THE OLD VALUES COME BACK WITH THE OLD RECIPE. A changed parameter
+        # changed the `[user_parameters]` entry that sets it (`build_amendment`
+        # writes the new value in), so the two recipes part at or before that
+        # entry and the replay below sets the old value itself. A parameter
+        # the change ADDED is set by no entry, so the revert drops it here.
+        added = ({str(p.get("name")) for p in (sess.plan or {}).get("parameters") or []
+                  if isinstance(p, dict)}
+                 - {str(p.get("name")) for p in old_plan.get("parameters") or []
+                    if isinstance(p, dict)})
+        if same < len(current) or added:
+            at = (current[same] if same < len(current) else
+                  {"timeline_before": llm.timeline_len(ctx.state) or 0,
+                   "params_before": _param_names(ctx.state)})
+            response = revert_design_to(
+                at["timeline_before"],
+                [n for n in at.get("params_before") or [] if n not in added],
+                design)
             ctx.state = response.get("state") or ctx.state
             if response.get("status") != "success":
                 ctx.stage = STAGES[7]
                 run.summary = ("Could not undo the change: the part could not be "
                                "rewound. Nothing was changed.")
                 return run.summary
-        olds = {str(p.get("name")): p.get("value_mm")
-                for p in old_plan.get("parameters") or []
-                if isinstance(p, dict) and isinstance(p.get("value_mm"), (int, float))
-                and not isinstance(p.get("value_mm"), bool)}
-        nows = {str(p.get("name")): p.get("value_mm")
-                for p in (sess.plan or {}).get("parameters") or [] if isinstance(p, dict)}
-        moved = {n: v for n, v in olds.items() if nows.get(n) != v}
-        if moved:
-            with llm.no_render():
-                response = run_script_in_fusion(fusion_actions.render(
-                    fusion_actions.get("user_parameters"),
-                    {"names": list(moved), "values_mm": list(moved.values())}))
-            ctx.state = response.get("state") or ctx.state
         error, replayed, ctx.state = _replay_entries(
-            old_recipe[same:], old_plan, ctx.state, values=moved,
-            render_last=not material, first_number=same + 1)
+            old_recipe[same:], old_plan, ctx.state, render_last=not material,
+            first_number=same + 1)
         ctx.plan = old_plan
         ctx.gated = _plan_substance(old_plan)
         ctx.recipe = old_recipe[:same] + replayed
