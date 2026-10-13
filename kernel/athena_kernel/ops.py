@@ -1759,9 +1759,49 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
               through=is_through)
 
 
+def _through_holes_near(shape, x, y, reach, lo, hi):
+    """Round holes already through *shape* within *reach* of (x, y).
+
+    Each is (centre x, centre y, diameter, distance), nearest first. A hole is
+    a CLOSED circular edge on a vertical axis whose bore holds no material
+    from the bottom of the part to the top. The closed test is what leaves
+    out a rounded corner, which is a quarter arc about a vertical axis too.
+    """
+    found = {}
+    for edge in shape.Edges:
+        curve = getattr(edge, "Curve", None)
+        if type(curve).__name__ != "Circle" or not edge.isClosed():
+            continue
+        if abs(abs(curve.Axis.z) - 1.0) > 1e-6:
+            continue
+        cx, cy, dia = curve.Center.x, curve.Center.y, 2.0 * curve.Radius
+        away = math.hypot(cx - x, cy - y)
+        key = (round(cx, 2), round(cy, 2), round(dia, 2))
+        if away > reach or key in found:
+            continue
+        probe = Part.makeCylinder(0.49 * dia, (hi - lo) + 2.0,
+                                  V(cx, cy, lo - 1.0))
+        if shape.common(probe).Volume <= 0.02 * probe.Volume:
+            found[key] = away
+    return [(*key, found[key]) for key in sorted(found, key=found.get)]
+
+
 def counterbore(body_name, center_x_mm, center_y_mm, clearance_dia_mm,
                 head_dia_mm, head_depth_mm):
-    """A through hole for a screw's shank with a recess for its head."""
+    """A through hole for a screw's shank with a recess for its head.
+
+    OR THE RECESS ALONE, OVER A HOLE ALREADY THERE. `[enclosure]` with screws
+    drills the lid's clearance holes itself, and a counterbore centred on one
+    of them adds no new passage — so the old test, "the part must gain a
+    hole", refused every correctly placed counterbore as having "clipped an
+    edge". 20261012_231545's builder then moved the centre four times, never
+    told where the hole was, and the step was given up. A hole already under
+    the centre is now read before the cut: the recess must then leave the
+    hole count as it was and remove the RING the hole left. A centre that
+    lands BESIDE a hole, close enough to merge with it, is refused with that
+    hole's centre in the message, because that is the number the caller is
+    missing.
+    """
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
     if head_dia_mm <= clearance_dia_mm:
@@ -1774,6 +1814,9 @@ def counterbore(body_name, center_x_mm, center_y_mm, clearance_dia_mm,
             "the head recess is as deep as the whole part, which leaves no "
             "material for the screw to pull against")
     before, genus_before = shape.Volume, model.genus(shape)
+    near = _through_holes_near(shape, center_x_mm, center_y_mm,
+                               (head_dia_mm + clearance_dia_mm) / 2.0, lo, hi)
+    over = next((h for h in near if h[3] <= 0.05), None)
     shank = Part.makeCylinder(clearance_dia_mm / 2.0, (hi - lo) + 2.0,
                               V(center_x_mm, center_y_mm, lo - 1.0))
     head = Part.makeCylinder(head_dia_mm / 2.0, head_depth_mm + 1.0,
@@ -1784,21 +1827,46 @@ def counterbore(body_name, center_x_mm, center_y_mm, clearance_dia_mm,
     print(f"counterbore Ø{clearance_dia_mm} shank, Ø{head_dia_mm} head "
           f"{head_depth_mm} deep; volume {before:.1f} -> "
           f"{result.Volume:.1f} mm3; holes {genus_before} -> {genus_after}")
+    if over is not None:
+        print(f"over the Ø{over[2]:g} hole already through {body_name!r} at "
+              f"({over[0]:g}, {over[1]:g}): the recess is cut into it")
     if result.Volume >= before - 1e-6:
         raise KernelError(
+            f"the counterbore removed no material — {body_name!r} already "
+            f"has a recess this size there" if over is not None else
             "the counterbore removed no material — its centre is outside "
             "the body")
     if len(result.Solids) != 1:
         raise KernelError(
             f"the counterbore cut {body_name!r} into {len(result.Solids)} "
             f"pieces")
-    if (isinstance(genus_before, int) and isinstance(genus_after, int)
-            and genus_after <= genus_before):
+    counted = isinstance(genus_before, int) and isinstance(genus_after, int)
+    if over is None and counted and genus_after <= genus_before:
+        beside = next((h for h in near if h[3] > 0.05), None)
+        if beside is not None:
+            raise KernelError(
+                f"the counterbore at ({center_x_mm:g}, {center_y_mm:g}) is "
+                f"{beside[3]:.2f} mm from the Ø{beside[2]:g} hole already "
+                f"through {body_name!r} at ({beside[0]:g}, {beside[1]:g}), so "
+                f"it ran into that hole instead of making its own. A recess "
+                f"for that hole goes at its centre: send center_x_mm="
+                f"{beside[0]:g}, center_y_mm={beside[1]:g}")
         raise KernelError(
             f"the counterbore did not go THROUGH {body_name!r}: it clipped "
             f"an edge. Check its centre lands on solid material")
-    want = (math.pi / 4.0 * clearance_dia_mm ** 2 * (hi - lo - head_depth_mm)
-            + math.pi / 4.0 * head_dia_mm ** 2 * head_depth_mm)
+    if over is not None and counted and genus_after != genus_before:
+        raise KernelError(
+            f"the recess over the hole at ({over[0]:g}, {over[1]:g}) changed "
+            f"the holes through {body_name!r} from {genus_before} to "
+            f"{genus_after}: it broke into something beside it")
+    if over is None:
+        want = (math.pi / 4.0 * clearance_dia_mm ** 2 * (hi - lo - head_depth_mm)
+                + math.pi / 4.0 * head_dia_mm ** 2 * head_depth_mm)
+    else:
+        bore = min(over[2], clearance_dia_mm)
+        want = (math.pi / 4.0 * (head_dia_mm ** 2 - bore ** 2) * head_depth_mm
+                + math.pi / 4.0 * (clearance_dia_mm ** 2 - bore ** 2)
+                * (hi - lo - head_depth_mm))
     if before - result.Volume < 0.6 * want:
         raise KernelError(
             f"the counterbore removed {before - result.Volume:.1f} mm3 of "

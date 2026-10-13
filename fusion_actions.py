@@ -1810,6 +1810,38 @@ def _assembly_steps(frame: str, names: list, pairs: list,
 #: an M3 screw is Ø3.4, not Ø3").
 ENCLOSURE_SCREWS = {"M2": (1.6, 2.4), "M2.5": (2.0, 2.9),
                     "M3": (2.5, 3.4), "M4": (3.3, 4.5)}
+#: (recess diameter, recess depth) for a cap screw's head sunk flush in the
+#: lid — the counterbore planner note's M3 and M4 figures, and the same
+#: proportions (head about twice the thread, as tall as the thread) below.
+ENCLOSURE_HEADS = {"M2": (4.0, 2.0), "M2.5": (5.0, 2.5),
+                   "M3": (6.0, 3.0), "M4": (8.0, 4.0)}
+#: What a sunk head must leave under it for the screw to pull against.
+ENCLOSURE_HEAD_FLOOR_MM = 1.0
+
+
+def enclosure_head_problem(a: dict) -> str:
+    """Why `[enclosure]`'s screw heads cannot be sunk flush, or "".
+
+    Its own function because two places ask: `enclosure_layout` refuses the
+    box, and `design_checks` turns the same sentence into a plan finding — a
+    refusal there alone would make every check that reads the box through
+    `enclosure_layout` go quiet instead.
+    """
+    if a.get("closure") != "screws" or a.get("screw_head") != "counterbore":
+        return ""
+    screw = a.get("screw") or "M3"
+    if screw not in ENCLOSURE_HEADS:
+        return ""
+    depth = ENCLOSURE_HEADS[screw][1]
+    need = depth + ENCLOSURE_HEAD_FLOOR_MM
+    lid = float(a.get("lid_mm") or 0)
+    if lid < need:
+        return (f"an {screw} head sunk flush needs a recess {depth:g} mm deep "
+                f"and {ENCLOSURE_HEAD_FLOOR_MM:g} mm of lid under it, so the "
+                f"lid must be at least {need:g} mm thick; lid_mm is {lid:g}. "
+                f"Set lid_mm to {need:g} or more (height_mm is the closed box, "
+                f"so keep it and the cavity gives up the difference)")
+    return ""
 
 
 def enclosure_layout(a: dict) -> dict:
@@ -1898,6 +1930,11 @@ def enclosure_layout(a: dict) -> dict:
             raise ActionError(
                 f"four Ø{boss:g} bosses do not fit a {length:g} x {width:g} "
                 f"box — use a smaller screw or a bigger box")
+        problem = enclosure_head_problem(a)
+        if problem:
+            raise ActionError(problem)
+        if a.get("screw_head") == "counterbore":
+            out["head"] = ENCLOSURE_HEADS[a["screw"]]
         out.update(boss_dia=boss, pilot=pilot, clearance=clear,
                    pilot_depth=round(min(depth - 1.0, 4.0 * nominal), 1),
                    inset=round(t, 2), bosses=[
@@ -1967,9 +2004,16 @@ def _expand_enclosure(a: dict) -> list:
                 "length_mm": k["pilot_depth"] + 1.0,
                 "dia_mm": k["pilot"], "operation": "cut"}))
         for x, y in k["bosses"]:
-            steps.append(("hole", {"body_name": lid, "center_x_mm": x,
-                                   "center_y_mm": y,
-                                   "dia_mm": k["clearance"]}))
+            if "head" in k:
+                steps.append(("counterbore", {
+                    "body_name": lid, "center_x_mm": x, "center_y_mm": y,
+                    "clearance_dia_mm": k["clearance"],
+                    "head_dia_mm": k["head"][0],
+                    "head_depth_mm": k["head"][1]}))
+            else:
+                steps.append(("hole", {"body_name": lid, "center_x_mm": x,
+                                       "center_y_mm": y,
+                                       "dia_mm": k["clearance"]}))
     return steps
 
 
@@ -4384,7 +4428,8 @@ if before - after <= 1e-6:
                 "sit in.",
         planner_note="A mounting hole in a bracket or an enclosure lid almost "
                      "always wants one. M3 cap: Ø3.4 clear, Ø6 head, 3 deep. "
-                     "M4: Ø4.5, Ø8, 4. M5: Ø5.5, Ø10, 5.",
+                     "M4: Ø4.5, Ø8, 4. M5: Ø5.5, Ø10, 5. An [enclosure] "
+                     "lid: use its screw_head counterbore.",
         expect="through_holes goes up by one; the volume drops twice",
         tags=("cut",),
         slots=(
@@ -6073,7 +6118,8 @@ else:
                      "locating ring under the lid; `screws` puts a boss with "
                      "a pilot hole in each inside corner and a clearance hole "
                      "through the lid above it — keep mounted parts clear of "
-                     "the corners. Then, BEFORE filing: port cutouts "
+                     "the corners; screw_head `counterbore` sinks the heads "
+                     "(lid 4 for M3) and nothing drills the lid again. Then, BEFORE filing: port cutouts "
                      "([face_pocket] through=yes on the base's sides), edge "
                      "breaks, any [hinge]; then [make_component] the base "
                      "(grounded) and the lid. access is +Z, and the lid is "
@@ -6114,6 +6160,10 @@ else:
             Slot("screw", "enum", "screws only: the screw size",
                  choices=tuple(ENCLOSURE_SCREWS), required=False,
                  default="M3"),
+            Slot("screw_head", "enum", "screws only: `plain` clearance "
+                 "holes in the lid, or `counterbore` to sink each head "
+                 "flush in them", choices=("plain", "counterbore"),
+                 required=False, default="plain"),
             Slot("base_body", "name", "name for the base", required=False,
                  default="Base"),
             Slot("lid_body", "name", "name for the lid", required=False,
@@ -6121,7 +6171,8 @@ else:
         ),
         template="",
         expand=_expand_enclosure,
-        uses=("extrude_rectangle", "shell_body", "combine", "rod", "hole"),
+        uses=("extrude_rectangle", "shell_body", "combine", "rod", "hole",
+              "counterbore"),
     ),
     Action(
         id="hinge",

@@ -1602,6 +1602,26 @@ said = run(probe)["stdout"]
 check("screws: each pilot is open, ringed by solid boss, under a lid hole",
       said.count("pilot 0.0 boss 1.0 lid 0.0") == 4, said)
 
+reply = enclosed("screws", screw_head="counterbore", lid_mm=4)
+state = reply["state"]
+check("screws, heads sunk: it builds, and the lid still has four holes",
+      reply["status"] == "success"
+      and body(state, "Lid")["through_holes"] == 4, reply.get("error") or state)
+_k4 = fusion_actions.enclosure_layout(
+    {**{sl.name: sl.default for sl in fusion_actions.get("enclosure").slots},
+     **_ENC, "closure": "screws", "lid_mm": 4})
+probe = ""
+for x, y in _k4["bosses"]:
+    probe += (
+        f"recess = Part.makeCylinder(0.4, 0.5, V({x} + 2.3, {y}, 29))\n"
+        f"under = Part.makeCylinder(0.4, 0.5, V({x} + 2.3, {y}, 26.3))\n"
+        f"print('recess', round(body('Lid').common(recess).Volume, 4), "
+        f"'under', round(body('Lid').common(under).Volume / under.Volume, 3))\n")
+said = run(probe)["stdout"]
+check("screws, heads sunk: each hole has an open Ø6 recess at the top and "
+      "solid lid under it",
+      said.count("recess 0.0 under 1.0") == 4, said)
+
 reply = enclosed("plain")
 hinged_box = ok("ops.hinge(base_body='Base', lid_body='Lid', edge='max_y', "
                 "pin_dia_mm=4)")
@@ -2002,6 +2022,49 @@ check("a rectangular pocket over a hole is accepted too", ok(
     "ops.face_pocket(body_name='Boss', face='top', center_x_mm=0, "
     "center_y_mm=0, center_z_mm=7.5, length_mm=4.4, width_mm=4.4, "
     "depth_mm=1)")["status"] == "success")
+# 20261012_231545: [enclosure] with screws drilled the lid's Ø3.4 holes, and a
+# counterbore centred on one added no NEW hole — so "the part must gain a
+# hole" refused it as having "clipped an edge" wherever it was put. The
+# builder, never told where the holes were, tried four centres and gave up.
+fresh()
+ok("ops.extrude_rectangle(body_name='LidPlate', length_mm=20, width_mm=20, "
+   "height_mm=4, center_x_mm=0, center_y_mm=0, base_z_mm=0)")
+ok("ops.hole(body_name='LidPlate', center_x_mm=0, center_y_mm=0, dia_mm=3.4)")
+reply = run("ops.counterbore(body_name='LidPlate', center_x_mm=0, "
+            "center_y_mm=0, clearance_dia_mm=3.4, head_dia_mm=6, "
+            "head_depth_mm=3)")
+check("a counterbore centred on a hole already through the part is accepted",
+      reply["status"] == "success"
+      and body(reply["state"], "LidPlate")["through_holes"] == 1,
+      reply.get("error") or reply["state"])
+check("  ...and says it is recessing the hole that was there",
+      "over the Ø3.4 hole already through 'LidPlate' at (0, 0)"
+      in reply["stdout"], reply["stdout"])
+_ring = math.pi / 4 * (6 ** 2 - 3.4 ** 2) * 3 / 1000
+check("  ...and removed the ring round it: 20x20x4 less the hole and the ring",
+      abs(body(reply["state"], "LidPlate")["volume_cm3"]
+          - (1.6 - math.pi / 4 * 3.4 ** 2 * 4 / 1000 - _ring)) < 1e-3,
+      body(reply["state"], "LidPlate"))
+check("the same recess again removes nothing, and says it is already there",
+      "already has a recess this size" in refused(
+          "ops.counterbore(body_name='LidPlate', center_x_mm=0, "
+          "center_y_mm=0, clearance_dia_mm=3.4, head_dia_mm=6, "
+          "head_depth_mm=3)"))
+fresh()
+ok("ops.extrude_rectangle(body_name='LidPlate', length_mm=20, width_mm=20, "
+   "height_mm=4, center_x_mm=0, center_y_mm=0, base_z_mm=0)")
+ok("ops.hole(body_name='LidPlate', center_x_mm=0, center_y_mm=0, dia_mm=3.4)")
+_beside = refused("ops.counterbore(body_name='LidPlate', center_x_mm=0.45, "
+                  "center_y_mm=0, clearance_dia_mm=3.4, head_dia_mm=6, "
+                  "head_depth_mm=3)")
+check("a counterbore that lands beside a hole is refused with THAT hole's "
+      "centre, the number the caller is missing",
+      "0.45 mm from the Ø3.4 hole" in _beside
+      and "center_x_mm=0, center_y_mm=0" in _beside, _beside)
+check("a counterbore clear of every hole still makes its own",
+      body(ok("ops.counterbore(body_name='LidPlate', center_x_mm=-5, "
+              "center_y_mm=-5, clearance_dia_mm=3.4, head_dia_mm=6, "
+              "head_depth_mm=3)")["state"], "LidPlate")["through_holes"] == 2)
 fresh()
 ok("ops.extrude_rectangle(body_name='Boss', length_mm=5, width_mm=5, "
    "height_mm=5, center_x_mm=0, center_y_mm=0, base_z_mm=2.5)")
