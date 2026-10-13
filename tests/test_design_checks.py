@@ -15,6 +15,7 @@ Every check below was confirmed to fail when the thing it tests was broken on
 purpose; a check that cannot fail on its own subject is worse than none.
 """
 
+import copy
 import json
 
 from _harness import check, report, section
@@ -6220,6 +6221,147 @@ _negw = _walls("[face_pocket] Ethernet opening on right face (+X): "
 _negw["parameters"] = [{"name": "ex", "value_mm": -15}, {"name": "ey", "value_mm": -32}]
 check("a centre named by negative parameters is read (20261011_214700)",
       len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
+
+
+section("one reader for an [enclosure] closure, however the step says it")
+# 20261012_231545/01, verbatim in the part that matters. Three readers took
+# this step three ways: `_enclosure_box` read the closure as "base" and gave
+# up on the box, `_box_closure` read screws, and the asked-for-screws check
+# read it as unstated and blocked the plan — in both 2026-10-12 Pi 5 runs.
+_SAID_BOX = ("2. [enclosure] length_mm=external_length, width_mm=external_width, "
+             "height_mm=external_height; Build base and lid with screw closure: "
+             "base external footprint external_length × external_width, height "
+             "external_height - lid_thickness (lid sits on top), wall thickness "
+             "wall_thickness, lid thickness lid_thickness; add M3 screw bosses in "
+             "each inside corner; closure set to screws, screw=M3, corner_r_mm=3.")
+_SAID_PARAMS = {"external_length": 101.0, "external_width": 69.0,
+                "external_height": 29.0, "wall_thickness": 2.0,
+                "lid_thickness": 3.0}
+for _said, _want in (("closure=screws.", "screws"), ("closure: lip", "lip"),
+                     ("closure set to lip", "lip"), ("closure is plain", "plain"),
+                     ("Build base and lid with screw closure", "screws"),
+                     ("a lip closure, 1 mm", "lip"),
+                     ("screw=M3 base_body=Tray", "screws"),
+                     ("with no screws, closure=lip", "lip"),
+                     ("Build the box, wall 2", None)):
+    check(f"closure_said({_said!r}) is {_want}",
+          design_checks.closure_said(_said) == _want,
+          design_checks.closure_said(_said))
+_sb = design_checks._enclosure_box(_SAID_BOX, _SAID_PARAMS)
+check("the logged step is read as a box, closed with screws",
+      _sb is not None and _sb["slots"]["closure"] == "screws",
+      _sb and _sb["slots"])
+check("  ...its lid is the plan's 3 mm lid_thickness, not the 2 mm default "
+      "('lid with', 'lid thickness' are prose, not sizes)",
+      _sb is not None and _sb["slots"]["lid_mm"] == 3.0
+      and _sb["slots"]["wall_mm"] == 2.0, _sb and _sb["slots"])
+_SAID_BRIEF = ("Design a case for a Raspberry Pi 5 that leaves all ports "
+               "accessible, and includes a screw-on lid for M3 screws.")
+_sa = design_checks._asked_closure_findings(
+    {"steps": ["1. [user_parameters] sizes", _SAID_BOX],
+     "parameters": [{"name": k, "value_mm": v} for k, v in _SAID_PARAMS.items()]},
+    None, _SAID_BRIEF)
+check("a box that says 'screw closure ... closure set to screws' is not "
+      "blocked as unstated when the user asked for screws",
+      _sa == [], [f.text for f in _sa])
+_sp = design_checks._asked_closure_findings(
+    {"steps": ["1. [user_parameters] sizes",
+               _SAID_BOX.replace("screw closure", "lid").replace(
+                   "closure set to screws, screw=M3", "closure set to lip")
+                        .replace("add M3 screw bosses in each inside corner; ", "")],
+     "parameters": [{"name": k, "value_mm": v} for k, v in _SAID_PARAMS.items()]},
+    None, _SAID_BRIEF)
+check("  ...one that says 'closure set to lip' still is",
+      len(_sp) == 1 and "closure lip" in _sp[0].text, [f.text for f in _sp])
+
+section("a gate reviewer's claim that the plan leaves out what it holds")
+# Verbatim from 20261012_212825 and _231545's gate reviews.
+_FP = {"design_intent": {"function": {
+           "mode": "encloses", "access": "+Z",
+           "article_mm": [85, 56, 17.6], "cavity_mm": [97, 65, 25],
+           "closed_by": {"-Z": "the floor (step 2)", "+X": "wall", "-X": "wall",
+                         "+Y": "wall", "-Y": "wall"}}},
+       "parameters": [{"name": k, "value_mm": v} for k, v in _SAID_PARAMS.items()],
+       "steps": ["1. [user_parameters] sizes", _SAID_BOX]}
+_OMITS_Z = ("The design intent's function.closed_by omits the +Z direction "
+            "(the lid). Add \"+Z\": \"the lid held down by M3 screws in the "
+            "corner bosses\" to closed_by.")
+_NO_CLOSURE = ("Step 2 [enclosure] does not explicitly set closure=screws and "
+               "screw=M3 (as required by the user's request for a screw-on "
+               "lid). Add closure=screws and screw=M3 to the parameters of the "
+               "[enclosure] step.")
+_NO_CAVITY = ("The design_intent.function does not state the cavity dimensions "
+              "(cavity_mm) that the part provides, preventing a fit check.")
+_NO_ARTICLE = ("The design_intent.function.article_mm is missing; it should be "
+               "set to [85, 56, 17.6].")
+_r = dict(design_checks.refuted_issues(
+    [_OMITS_Z, _NO_CLOSURE, _NO_CAVITY, _NO_ARTICLE], _FP))
+check("'closed_by omits +Z' when +Z is the access: answered, and why",
+      "is the access" in _r.get(_OMITS_Z, ""), _r)
+check("'does not set closure=screws and screw=M3' on a box closed with screws "
+      "at M3: answered", "closed with screws, at M3" in _r.get(_NO_CLOSURE, ""), _r)
+check("'does not state cavity_mm' beside a stated cavity_mm: answered",
+      "[97, 65, 25]" in _r.get(_NO_CAVITY, ""), _r)
+check("'article_mm is missing' beside a stated article_mm: answered",
+      "[85, 56, 17.6]" in _r.get(_NO_ARTICLE, ""), _r)
+_lists_y = copy.deepcopy(_FP)
+check("  ...'closed_by is missing -Y' where it lists -Y: answered",
+      len(design_checks.refuted_issues(
+          ["design_intent.function.closed_by is missing -Y."], _lists_y)) == 1)
+_no_y = copy.deepcopy(_FP)
+del _no_y["design_intent"]["function"]["closed_by"]["-Y"]
+check("  ...where it does NOT list -Y, and -Y is not the access: stands",
+      design_checks.refuted_issues(
+          ["design_intent.function.closed_by is missing -Y."], _no_y) == [])
+_no_cav = copy.deepcopy(_FP)
+del _no_cav["design_intent"]["function"]["cavity_mm"]
+check("  ...'does not state cavity_mm' with none stated: stands",
+      design_checks.refuted_issues([_NO_CAVITY], _no_cav) == [])
+check("  ...an objection to the cavity's VALUE names no absence: stands",
+      design_checks.refuted_issues(
+          ["cavity_mm [97, 65, 25] is too tight for the board's connectors; "
+           "raise it to 30 mm tall."], _FP) == [])
+check("  ...'does not set screw=M4' on a box at M3: stands (a different screw)",
+      design_checks.refuted_issues(
+          ["Step 2 [enclosure] does not set screw=M4; the user asked for M4."],
+          _FP) == [])
+_lipped = copy.deepcopy(_FP)
+_lipped["steps"][1] = _SAID_BOX.replace(
+    "screw closure", "lid").replace("closure set to screws, screw=M3",
+                                    "closure=lip").replace(
+    "add M3 screw bosses in each inside corner; ", "")
+check("  ...'does not set closure=screws' on a box closed with a lip: stands",
+      design_checks.refuted_issues([_NO_CLOSURE], _lipped) == [])
+
+section("a reviewer asking for edge finishing AFTER the [hinge]")
+# 6 of the 20 logged objections pairing finishing with a hinge asked for it
+# after; 7 asked for it before, which is what `_finish_before_hinge` does.
+_HINGED = {"steps": ["1. [extrude_rectangle] Base", "2. [extrude_rectangle] Lid",
+                     "3. [fillet_edges] Base and Lid at R1",
+                     "4. [hinge] base_body=Base lid_body=Lid"]}
+_AFTER = ("The fillet_edges step (step 5) occurs before the hinge (step 6), so "
+          "hinge edges remain sharp; move the fillet_edges step to after the "
+          "hinge (or add a second fillet after hinge) to ensure all external "
+          "edges are finished.")                            # 20261002_071405
+_SECOND = ("Finishing step (fillet_edges) occurs before hinge, leaving hinge "
+           "knuckles sharp. Add a second fillet_edges step after hinge (before "
+           "make_component) with radius 2 mm.")             # 20261002_095255
+_FIRST = ("Filleting of external edges is performed before the hinge is "
+          "created. Create the hinge first, then fillet all external edges.")
+_BEFORE = ("The [fillet_edges] step (step 6) runs after the hinge geometry is "
+           "added, requiring the fillet to navigate around the knuckles. Fix: "
+           "Move the fillet operation to before the [hinge] step.")
+_ra = dict(design_checks.refuted_issues([_AFTER, _SECOND, _FIRST, _BEFORE], _HINGED))
+check("'move the fillet after the hinge': answered by the hinge's own rule",
+      "knuckles" in _ra.get(_AFTER, ""), _ra)
+check("  ...'add a second fillet after hinge': answered", _SECOND in _ra, _ra)
+check("  ...'create the hinge first, then fillet': answered", _FIRST in _ra, _ra)
+check("  ...'move the fillet before the hinge' agrees with the repair: stands",
+      _BEFORE not in _ra, _ra)
+check("  ...and with no [hinge] in the plan, every one stands",
+      design_checks.refuted_issues(
+          [_AFTER, _SECOND, _FIRST],
+          {"steps": ["1. [extrude_rectangle] Base", "2. [fillet_edges] R1"]}) == [])
 
 
 raise SystemExit(report(min_checks=1046))

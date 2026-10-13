@@ -874,4 +874,54 @@ check("  ...a box step that names them already is left alone",
           "2. [fillet_edges] Fillet 'Tray' at R1."]})[1]))
 
 
+section("a closure said in words is written as the slot")
+# 20261012_212825 and _231545: "Build base and lid with screw closure ...
+# closure set to screws". The reviewer asked for closure=screws round after
+# round; the builder is now handed it.
+_worded = copy.deepcopy(_pi_plan)
+_worded["steps"][1] = ("2. [enclosure] Build base and lid with screw closure: "
+                       "length_mm=L, width_mm=W, height_mm=H, wall=2, lid=2; "
+                       "closure set to screws, screw=M3.")
+_wd, _wd_notes = plan_repair.repair(_worded)
+check("'closure set to screws' gains closure=screws",
+      "closure=screws" in _wd["steps"][1]
+      and any("set closure=screws" in n and "in words" in n for n in _wd_notes),
+      (_wd["steps"][1], _wd_notes))
+_lipword = copy.deepcopy(_pi_plan)
+_lipword["steps"][1] = ("2. [enclosure] Build base and lid with a lip closure: "
+                        "length_mm=L, width_mm=W, height_mm=H, wall=2, lid=2.")
+check("  ...'a lip closure' gains closure=lip",
+      "closure=lip" in plan_repair.repair(_lipword)[0]["steps"][1])
+_slotted = copy.deepcopy(_pi_plan)
+_slotted["steps"][1] = ("2. [enclosure] length_mm=L, width_mm=W, height_mm=H, "
+                        "wall=2, lid=2, closure=screws.")
+check("  ...a closure already written as the slot is left as it is",
+      len(_re_minus.findall(r"\bclosure\b",
+                     plan_repair.repair(_slotted)[0]["steps"][1])) == 1,
+      plan_repair.repair(_slotted)[0]["steps"][1])
+_unsaid = copy.deepcopy(_pi_plan)
+_unsaid["steps"][1] = ("2. [enclosure] length_mm=L, width_mm=W, height_mm=H, "
+                       "wall=2, lid=2.")
+check("  ...and a box that states no closure at all is not given one",
+      not _re_minus.search(r"\bclosure\b", plan_repair.repair(_unsaid)[0]["steps"][1]))
+
+section("a rounded box says its corner radius as a number")
+# Written as read, the reviewer was told of "3. mm" corners when the slot
+# ended its sentence, and of "corner_r_mm. mm" ones when it named a parameter.
+_r_end = plan_repair.repair({"steps": [
+    "1. [enclosure] length_mm=90, width_mm=60, height_mm=30, closure=plain, "
+    "corner_r_mm=3."], "design_intent": {"finishing": "R3 on edges."}})[0]
+check("'corner_r_mm=3.' is said as 3 mm, not '3. mm'",
+      "own 3 mm rounded" in _r_end["steps"][0] and "3. mm" not in _r_end["steps"][0]
+      and "at 3 mm." in _r_end["design_intent"]["finishing"], _r_end)
+_r_name = plan_repair.repair({
+    "parameters": [{"name": "corner_r_mm", "value_mm": 4}],
+    "steps": ["1. [enclosure] length_mm=90, width_mm=60, height_mm=30, "
+              "closure=plain, corner_r_mm=corner_r_mm."],
+    "design_intent": {"finishing": "R4 on edges."}})[0]
+check("  ...and 'corner_r_mm=corner_r_mm' as the parameter's 4 mm",
+      "own 4 mm rounded" in _r_name["steps"][0]
+      and "corner_r_mm. mm" not in _r_name["steps"][0], _r_name["steps"][0])
+
+
 raise SystemExit(report(min_checks=115))
