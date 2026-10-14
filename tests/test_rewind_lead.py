@@ -69,6 +69,9 @@ look = pipeline._lead_recipe(built_session())
 check("the actions are numbered, one line each, with their slots and plan steps",
       "3. [hole] body_name=Lid, center_x_mm=20, center_y_mm=10, dia_mm=3.4  "
       "(plan step 3)" in look, look[:1500])
+check("  ...with the plan's parameters, so a value can name one",
+      "THE PLAN'S PARAMETERS (a value may name one of these, and nothing else): "
+      "plate_t = 4 mm" in look, look[:900])
 check("  ...beside the plan, for what each was for",
       "3. [hole] 'Lid' at (20, 10), Ø3.4." in look)
 check("  ...and the catalog's index, with the slots of the actions the part uses",
@@ -106,6 +109,9 @@ for what, changes, said in [
 check("  ...but not with no instruction",
       "needs an instruction" in pipeline.entry_refusal(
           built_session(), "rewind", "", changes=[WIDER]))
+check("an add with no plan line is accepted: the harness writes one",
+      pipeline.entry_refusal(built_session(), "rewind", "counterbore",
+                             changes=[{k: v for k, v in COUNTERBORE.items() if k != "step"}]) == "")
 for what, (over, said) in {
     "no plan": (dict(plan=None), "no plan to change"),
     "no recipe": (dict(recipe=[]), "replan instead"),
@@ -181,6 +187,9 @@ check("  ...the second call was shown the look at the recipe",
       "THE ACTIONS THAT BUILT THE PART" in PROMPTS[1] and "head_depth_mm" in PROMPTS[1])
 check("  ...the third was told what was wrong with the first change, and by whom",
       "REFUSED" in PROMPTS[2] and "there is no entry 9" in PROMPTS[2], PROMPTS[2][-900:])
+check("  ...beside the reason it saw the change it had written, to correct rather than redo",
+      '"changes": [{"change": "remove", "entry": 9}]' in PROMPTS[2]
+      and '"instruction": "Counterbore the hole."' in PROMPTS[2], PROMPTS[2][-1100:])
 check("  ...and the corrected change ran, with the user's own words beside it",
       result.kind == "run" and result.tool == "rewind" and len(_ran) == 1
       and _ran[0][0] == "Counterbore the hole."
@@ -196,10 +205,49 @@ try:
     result = pipeline.lead_turn("remove it", [], built_session())
 finally:
     pipeline.sync_session = _real[1]
-check("a lead that keeps writing a change the harness refuses runs out of turns, "
-      "and the user is told why",
-      CALLS == ["leadAgent"] * 3 and result.kind == "chat"
-      and "there is no entry 9" in result.text, (CALLS, result))
+check("a lead that keeps writing a change the harness refuses runs out of turns "
+      "(the three, and the two more a rewind is given), and the user is told why",
+      CALLS == ["leadAgent"] * (pipeline.MAX_LEAD_STEPS + pipeline.REWIND_RETRY_STEPS)
+      and result.kind == "chat" and "there is no entry 9" in result.text, (CALLS, result))
+
+section("a real build's unlabelled action does not make the part unchangeable")
+FILLETS = [dict(e) for e in RECIPE[:3]] + [
+    {"seq": 3, "plan_step": None, "action": "chamfer_edges",
+     "args": {"body_name": "Lid", "distance_mm": 0.5, "where": "top"},
+     "timeline_before": 2, "params_before": ["plate_t"]},
+    {"seq": 4, "plan_step": 4, "action": "chamfer_edges",
+     "args": {"body_name": "Lid", "distance_mm": 0.5, "where": "bottom"},
+     "timeline_before": 3, "params_before": ["plate_t"]},
+]
+unlabelled = built_session(recipe=FILLETS)
+check("a recipe with an action sent without its plan step is refused for both paths",
+      "not tied to a plan step" in pipeline.amend_refusal(unlabelled))
+_notes = []
+pipeline.emit = lambda kind, **kw: _notes.append(kw.get("text", ""))
+_real_sync = pipeline.sync_session
+pipeline.sync_session = lambda sess: None
+SCRIPT[:] = [{"thought": "hi", "tool": "chat", "message": "hello"}]
+CALLS.clear()
+try:
+    pipeline.lead_turn("hello", [], unlabelled)
+finally:
+    pipeline.sync_session = _real_sync
+    pipeline.emit = lambda kind, **kw: None
+check("at the start of a turn the session is healed from the twin beside it",
+      pipeline.amend_refusal(unlabelled) == ""
+      and unlabelled.recipe[3]["plan_step"] == 4
+      and unlabelled.recipe[3]["plan_step_inferred"] is True, unlabelled.recipe[3])
+check("  ...and the user is told it was a guess",
+      any("1 action(s) the last build sent without a plan step" in t for t in _notes), _notes)
+withprev = built_session(recipe=[dict(e) for e in RECIPE],
+                         previous={"plan": PLAN, "recipe": FILLETS})
+pipeline._heal_recipe_labels(withprev)
+check("  ...the previous recipe, kept for undo, is healed the same way",
+      withprev.previous["recipe"][3]["plan_step"] == 4, withprev.previous["recipe"][3])
+other = built_session(recipe=RECIPE + [{"action": "hole", "plan_step": None, "args": {}}])
+pipeline._heal_recipe_labels(other)
+check("an action with no twin is left alone, and the part is still refused",
+      "not tied to a plan step" in pipeline.amend_refusal(other))
 
 section("the protocol arrives with the look and is gone with the turn")
 PROTOCOL = pipeline.agents.leadAgent.REWIND_PROTOCOL
@@ -235,6 +283,7 @@ def run_turn(script, session, user="make it wider"):
 
 
 MARK = "HOW TO WRITE A REWIND"
+LIMIT = pipeline.MAX_LEAD_STEPS + pipeline.REWIND_RETRY_STEPS
 _ran.clear()
 result = run_turn([{"thought": "look", "tool": "recipe"},
                    {"thought": "write", "tool": "rewind", "instruction": "wider",
@@ -263,11 +312,110 @@ check("  ...it did not run, and the next one, written with the look, did",
 
 _ran.clear()
 result = run_turn([{"thought": "i", "tool": "inspect"}, {"thought": "i", "tool": "inspect"},
-                   {"thought": "blind, last call", "tool": "rewind",
+                   {"thought": "blind, third call", "tool": "rewind",
+                    "instruction": "wider", "changes": [WIDER]},
+                   {"thought": "write", "tool": "rewind",
                     "instruction": "wider", "changes": [WIDER]}], built_session())
-check("on the LAST call a blind rewind is not held up: it has no turn left to "
-      "use the look, and the entry checks it anyway",
-      CALLS == ["leadAgent"] * 3 and _ran == ["wider"], (CALLS, _ran))
+check("a blind rewind on the third call is still held up: the turn is given the room",
+      CALLS == ["leadAgent"] * 4 and _ran == ["wider"]
+      and "you have not looked" in PROMPTS[3] and f"call 4 of {LIMIT}" in PROMPTS[3],
+      (CALLS, _ran, PROMPTS[3][-300:]))
+
+section("a turn that writes a rewind has room for the writes the harness refuses")
+_ran.clear()
+bad = {"thought": "wrong", "tool": "rewind", "instruction": "wider",
+       "changes": [{"change": "remove", "entry": 9}]}
+good = {"thought": "right", "tool": "rewind", "instruction": "wider", "changes": [WIDER]}
+result = run_turn([{"thought": "look", "tool": "recipe"}, bad, bad, bad, good], built_session())
+check("a look, three refused writes and a good one: five calls, and it runs",
+      CALLS == ["leadAgent"] * 5 and _ran == ["wider"] and result.kind == "run", (CALLS, _ran))
+check("  ...the prompts say how many calls there are, and the last says it is the last",
+      f"call 2 of {LIMIT}" in PROMPTS[1] and "call 5 of" in PROMPTS[4]
+      and "It is your LAST" not in PROMPTS[4] and "It is your LAST" not in PROMPTS[3],
+      [p[-200:] for p in PROMPTS])
+check("  ...and a refusal says to keep what was right and fix only what it names",
+      "keep every change that was right, and fix only what the reason names" in PROMPTS[2])
+run_turn([{"thought": "hi", "tool": "chat", "message": "hello"}], built_session())
+check("a turn that never looks or writes one is still the ordinary three calls",
+      "call 1 of 3" in PROMPTS[0], PROMPTS[0][-120:])
+
+section("a rewind that did not build and left the part as it was goes back to the lead")
+_summaries = ["Could not make the change: entry 5 ([face_pocket], plan step 14) would "
+              "not build: depth_mm 2.0 stops inside the material. The part is back as it was.",
+              "changed"]
+_ran = []
+
+
+def run_with_summaries(summaries, script):
+    PROMPTS.clear()
+    CALLS.clear()
+    SCRIPT[:] = script
+    replies = list(summaries)
+    real = pipeline._run_rewind, pipeline.sync_session
+    pipeline._run_rewind = lambda sess, instruction, rewound, *a, **k: (
+        _ran.append(instruction) or replies.pop(0))
+    pipeline.sync_session = lambda sess: None
+    try:
+        return pipeline.lead_turn("make it thicker", [], built_session())
+    finally:
+        pipeline._run_rewind, pipeline.sync_session = real
+
+
+write = {"thought": "write", "tool": "rewind", "instruction": "thicker", "changes": [WIDER]}
+fixed = {"thought": "fixed", "tool": "rewind", "instruction": "thicker and deeper",
+         "changes": [WIDER, {"change": "number", "entry": 2, "slot": "length_mm", "to": 70}]}
+result = run_with_summaries(_summaries, [{"thought": "look", "tool": "recipe"}, write, fixed])
+check("a change that did not build is a result the lead can correct, not the end of the turn",
+      CALLS == ["leadAgent"] * 3 and result.kind == "run" and result.text == "changed"
+      and _ran == ["thicker", "thicker and deeper"], (CALLS, result, _ran))
+check("  ...it was told the part is as it was, and what to do about it",
+      "DID NOT BUILD, and the part is exactly as it was" in PROMPTS[2]
+      and "entry 5 ([face_pocket], plan step 14)" in PROMPTS[2]
+      and "depth that must follow a thickness" in PROMPTS[2], PROMPTS[2][-900:])
+check("  ...and was shown its own change beside the reason, to edit rather than rewrite",
+      '"changes": [{"change": "number", "entry": 3, "slot": "dia_mm", "to": 6}]'
+      in PROMPTS[2], PROMPTS[2][-1400:])
+_ran.clear()
+result = run_with_summaries(
+    ["Could not make the change: entry 5 would not build: x. Putting it back failed as well, "
+     "so the part stops before entry 5: ask for a rebuild."],
+    [{"thought": "look", "tool": "recipe"}, write, fixed])
+check("a part left PART WAY is not handed back: the turn ends with what happened",
+      CALLS == ["leadAgent"] * 2 and result.kind == "run" and "stops before entry 5" in result.text
+      and _ran == ["thicker"], (CALLS, result, _ran))
+_ran.clear()
+result = run_with_summaries(
+    [_summaries[0]] * (LIMIT - 1), [{"thought": "look", "tool": "recipe"}] + [write] * LIMIT)
+check("on the LAST call a failure is the result, and the user is told what happened",
+      CALLS == ["leadAgent"] * LIMIT and result.kind == "run"
+      and result.text.startswith("Could not make the change:") and len(_ran) == LIMIT - 1,
+      (CALLS, result, _ran))
+
+section("an amend written without the look is refused with it")
+_amended = []
+_real_amend = pipeline._run_amend
+pipeline._run_amend = lambda sess, instruction, *a, **k: _amended.append(instruction) or "amended"
+try:
+    result = run_turn([{"thought": "blind", "tool": "amend", "instruction": "counterbore"},
+                       {"thought": "after the look", "tool": "amend",
+                        "instruction": "counterbore"}], built_session())
+finally:
+    pipeline._run_amend = _real_amend
+check("a blind amend is refused: a rewind makes most changes with no model call",
+      "an amend makes the change with several model calls" in PROMPTS[1]
+      and "THE ACTIONS THAT BUILT THE PART" in PROMPTS[1], PROMPTS[1][-400:])
+check("  ...and once the lead has looked, an amend is allowed, and runs",
+      _amended == ["counterbore"] and result.kind == "run" and CALLS == ["leadAgent"] * 2,
+      (_amended, CALLS))
+_amended.clear()
+pipeline._run_amend = lambda sess, instruction, *a, **k: _amended.append(instruction) or "amended"
+try:
+    result = run_turn([{"thought": "blind", "tool": "amend", "instruction": "counterbore"}],
+                      built_session(ended="cancelled"))
+finally:
+    pipeline._run_amend = _real_amend
+check("with no recipe to look at an amend is the entry's to refuse, not the look's",
+      _amended == [] and "you have not looked" not in PROMPTS[-1], PROMPTS[-1][-300:])
 
 _ran.clear()
 result = run_turn([{"thought": "blind", "tool": "rewind", "instruction": "wider",
@@ -278,7 +426,7 @@ check("with no recipe to look at, a blind rewind is refused by the entry in its 
       and "REFUSED: cannot start at rewind" in PROMPTS[1]
       and "ended cancelled" in PROMPTS[1], PROMPTS[1][-500:])
 check("  ...and a refused rewind is told to write it again against the numbers",
-      "Write the change again, against the numbered actions you were shown."
+      "Write the change again, against the numbered actions you were shown"
       in PROMPTS[1])
 check("  ...and a lead that keeps at it is stopped with the reason, in the user's terms",
       result.kind == "chat" and "ended cancelled" in result.text, result)
@@ -321,4 +469,4 @@ check("the lead's design block still fits its bound with all this in the prompt"
       len(pipeline._lead_design_block(built_session(), None))
       <= pipeline.LEAD_DESIGN_BLOCK_CHARS)
 
-raise SystemExit(report(min_checks=46))
+raise SystemExit(report(min_checks=68))

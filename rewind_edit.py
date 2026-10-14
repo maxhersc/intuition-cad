@@ -62,12 +62,56 @@ class Rewound:
     first: int
     #: Indexes, in the NEW recipe, of the entries the changes added or altered.
     changed: list[int]
+    #: For each entry of the NEW recipe, the number it had in the list the agent
+    #: was shown (1-based), or None for one the changes added. What lets a
+    #: failure in the new recipe be reported in the numbers the lead knows.
+    origin: list[int | None]
     #: The entries removed, as they were in the OLD recipe (index, action).
     removed: list[tuple[int, str]]
     #: One line per change, for the user and the log.
     lines: list[str] = field(default_factory=list)
     #: Notes on where the changes did not land as asked.
     notes: list[str] = field(default_factory=list)
+
+
+def _is_step(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def infer_plan_steps(recipe: list[dict] | None) -> tuple[list[dict], int]:
+    """*recipe* with an unlabelled entry given its neighbour's plan step, and how many.
+
+    A builder that sends a batch of the same action labels some of them and
+    forgets one: 20261014_000458's Pi 5 case has three fillets, the first with
+    no plan step and the next two with step 18, and a recipe with ONE
+    unlabelled entry is refused by `amend` and `rewind` as "not tied to a plan
+    step" — on the very build they exist for.
+
+    CONSERVATIVE ON PURPOSE. An entry takes a step only from an ADJACENT entry
+    that has one AND is the same action: the next one first (the builder began
+    the run unlabelled), else the one before it. A run of unlabelled entries
+    takes it from whichever end of the run has a labelled neighbour. Anything
+    else stays unlabelled and the recipe is still refused, because what
+    belongs to what is then a guess. An inferred entry says so
+    (`plan_step_inferred`). Never mutates *recipe*.
+    """
+    out = [dict(e) for e in recipe or []]
+    count = 0
+
+    def adopt(i: int, j: int) -> int:
+        if (0 <= j < len(out) and not _is_step(out[i].get("plan_step"))
+                and _is_step(out[j].get("plan_step"))
+                and out[j].get("action") == out[i].get("action")):
+            out[i]["plan_step"] = out[j]["plan_step"]
+            out[i]["plan_step_inferred"] = True
+            return 1
+        return 0
+
+    for i in range(len(out) - 1, -1, -1):       # from the entry after it
+        count += adopt(i, i + 1)
+    for i in range(len(out)):                   # else from the entry before it
+        count += adopt(i, i - 1)
+    return out, count
 
 
 def _text(value) -> str:
@@ -193,11 +237,9 @@ def validate(changes, recipe: list[dict] | None,
             if unknown:
                 return (f"change {k}: `{action.id}` has no slot {', '.join(unknown)}. "
                         f"Its slots are: {', '.join(s.name for s in action.slots)}")
-            text = plan_diff._text(change.get("step"))
-            if not text:
-                return f"change {k} adds `{action.id}` with no `step` line for the plan"
             out.append({"change": kind, "after": n, "action": action.id,
-                        "slots": dict(slots), "step": text})
+                        "slots": dict(slots),
+                        "step": plan_diff._text(change.get("step"))})
             continue
         # number
         if "parameter" in change:
@@ -353,6 +395,14 @@ def apply(recipe: list[dict] | None, plan: dict | None, changes) -> Rewound | st
                 notes.append(f"added `{c['action']}` goes after entry {position}, the "
                              f"end of plan step {anchor}, not after entry {n}")
         per_step[anchor] = per_step.get(anchor, 0) + 1
+        if not c["step"]:
+            # THE PLAN LINE IS OPTIONAL: the harness can write one from the
+            # action and its slots, in the plan's own `[action] ...` form, and a
+            # change that was right should not be refused for the line.
+            c = {**c, "step": f"[{c['action']}] " + ", ".join(
+                f"{key}={_shown(value)}" for key, value in c["slots"].items())}
+            notes.append(f"wrote the plan line for the added `{c['action']}` "
+                         f"from its slots")
         adds_at.setdefault(position, []).append(
             {**c, "anchor": anchor, "nth": per_step[anchor]})
         plan_edits.append({"op": "insert", "after": anchor, "step": c["step"]})
@@ -365,6 +415,7 @@ def apply(recipe: list[dict] | None, plan: dict | None, changes) -> Rewound | st
     step_map = amended.step_map if amended else {n: n for n in range(1, top_step + 1)}
 
     result: list[dict] = []
+    origin: list[int | None] = []
     changed_new: list[int] = []
     removed_info = [(i, old[i]["action"]) for i in sorted(removed)]
 
@@ -373,6 +424,7 @@ def apply(recipe: list[dict] | None, plan: dict | None, changes) -> Rewound | st
             step = (step_map[c["anchor"]] if c["anchor"] else 0) + c["nth"]
             action = fusion_actions.get(c["action"])
             changed_new.append(len(result))
+            origin.append(None)
             result.append({"action": c["action"], "plan_step": step,
                            "args": fusion_actions.normalise_args(
                                action, dict(c["slots"]))})
@@ -389,9 +441,10 @@ def apply(recipe: list[dict] | None, plan: dict | None, changes) -> Rewound | st
             entry["plan_step"] = mapped
             if i in changed_old:
                 changed_new.append(len(result))
+            origin.append(i + 1)
             result.append(entry)
         put_adds(i + 1)
 
     first = min(list(changed_old | removed) + list(adds_at) or [len(old)])
     return Rewound(recipe=result, plan=new_plan, first=first, changed=changed_new,
-                   removed=removed_info, lines=lines, notes=notes)
+                   origin=origin, removed=removed_info, lines=lines, notes=notes)

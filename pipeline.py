@@ -236,6 +236,15 @@ RESEARCH_PREFETCH      = 3
 # Documents an earlier research pass read, carried into a requested one.
 RESEARCH_CARRIED_DOCS  = 2
 MAX_LEAD_STEPS         = 3    # lead tool calls per turn, of which one may be a run
+#: Extra lead calls a turn that looks at a part's recipe or writes a rewind may
+#: use, for the writes the harness refuses. Live, 20261014: the lead looked,
+#: wrote the right change, was told the lid must be 4 mm thick, and had one
+#: call left; a change is written against numbers and a catalog, and one
+#: refusal then one correction is not much room. The next run took four
+#: writes to reach a change that built (a lid too thin, then the opening cut
+#: through it too shallow, then a value that was not a number), so two more
+#: were not enough either.
+REWIND_RETRY_STEPS    = 4
 #: How long the lead's pre-turn read of the document may take. That read is a
 #: convenience, not a stage: with the add-in stopped but its response file
 #: still on disk, the full `RESPONSE_TIMEOUT_SECONDS` would hold a chat turn
@@ -9272,7 +9281,7 @@ def build_amendment(ctx: PipelineContext, base_plan: dict, base_recipe: list,
         if material:
             _apply_material(material)
         ctx.refresh_state()
-        return False, (f"{why}. The part is back as it was."
+        return False, (f"{why}. {REWIND_ROLLED_BACK}"
                        if restored else
                        f"{why}. Putting it back failed as well, so the part "
                        f"stops before step {start}: ask for a rebuild.")
@@ -9376,6 +9385,27 @@ def _dry_render(entry: dict, plan: dict, state: dict) -> str:
     return ""
 
 
+#: What a rewind that could not be built says first and last. `lead_turn` reads
+#: both to tell a change that did not build and left the part as it was (the
+#: lead may write another) from one that left it part way (it may not).
+REWIND_FAILED = "Could not make the change:"
+REWIND_ROLLED_BACK = "The part is back as it was."
+
+
+def _rewind_failure(rewound: "rewind_edit.Rewound", index: int, error: str) -> str:
+    """*error* from replaying entry *index* (0-based, in the NEW recipe), said in
+    the numbers the lead was shown.
+
+    The replay numbers its entries in the new recipe, which an add shifts, so
+    "recipe step 21" was an entry the lead had never been given a number for.
+    """
+    entry = rewound.recipe[index] if 0 <= index < len(rewound.recipe) else {}
+    was = rewound.origin[index] if 0 <= index < len(rewound.origin) else None
+    who = (f"the `{entry.get('action')}` you added" if was is None else
+           f"entry {was} ([{entry.get('action')}], plan step {entry.get('plan_step')})")
+    return f"{who} would not build: {error}"
+
+
 def build_rewind(ctx: PipelineContext, base_plan: dict, base_recipe: list,
                  rewound: "rewind_edit.Rewound", *,
                  material: str = "") -> tuple[bool, str]:
@@ -9461,7 +9491,7 @@ def build_rewind(ctx: PipelineContext, base_plan: dict, base_recipe: list,
         new_tail, rewound.plan, ctx.state, render_last=not material,
         first_number=start + 1)
     if error:
-        return put_back(error)
+        return put_back(_rewind_failure(rewound, start + len(replayed), error))
     ctx.plan = rewound.plan
     ctx.recipe = prefix + sequenced(replayed)
     ctx.gated = _plan_substance(ctx.plan)
@@ -9687,7 +9717,7 @@ def _run_rewind(sess, instruction: str, rewound: "rewind_edit.Rewound",
                                material=material)
         ctx.stage = STAGES[7]
         if not ok:
-            run.summary = f"Could not make the change: {why}"
+            run.summary = f"{REWIND_FAILED} {why}"
             return run.summary
         sess.previous = {"plan": base_plan, "recipe": base_recipe}
         # WHAT THE CHANGE BROUGHT, NOT WHAT WAS ALREADY THERE. The part was
@@ -10214,7 +10244,9 @@ def _lead_design_block(sess: "design_session.DesignSession",
 def _lead_prompt(user_input: str, history: list[dict],
                  sess: "design_session.DesignSession",
                  reference_image: Path | None,
-                 results: list[tuple[str, str]], step: int) -> str:
+                 results: list[tuple[str, str]], step: int,
+                 limit: int | None = None) -> str:
+    limit = MAX_LEAD_STEPS if limit is None else limit
     hist_text = ""
     if history:
         hist_text = _hr("CONVERSATION SO FAR") + "\n" + "\n".join(
@@ -10224,8 +10256,8 @@ def _lead_prompt(user_input: str, history: list[dict],
     if results:
         done = _hr("WHAT YOUR TOOLS RETURNED THIS TURN") + "\n" + "\n\n".join(
             f"{call}\n→ {result}" for call, result in results)
-    last = step >= MAX_LEAD_STEPS
-    task = (f"\nThis is call {step} of {MAX_LEAD_STEPS} this turn. "
+    last = step >= limit
+    task = (f"\nThis is call {step} of {limit} this turn. "
             + ("It is your LAST: answer with chat or one run tool."
                if last else
                "Use a cheap tool if you need one, then chat or start one run."))
@@ -10258,6 +10290,12 @@ def _rewind_example(recipe: list) -> str:
     return ""
 
 
+def _call_text(tool: str, decision: dict) -> str:
+    """A tool call as the lead is shown it again beside its result."""
+    return f"{tool} " + json.dumps({k: v for k, v in decision.items()
+                                     if k not in ("thought", "tool")})
+
+
 def _lead_recipe(sess: "design_session.DesignSession", actions=None) -> str:
     """What `recipe` returns: how to write a rewind, and what it is written against.
 
@@ -10282,6 +10320,11 @@ def _lead_recipe(sess: "design_session.DesignSession", actions=None) -> str:
         [agents.leadAgent.REWIND_PROTOCOL]
         + (["THE PART: " + llm.state_digest(state)] if state else [])
         + ["THE PLAN:", plan_diff.numbered(sess.plan),
+           "THE PLAN'S PARAMETERS (a value may name one of these, and nothing "
+           "else): " + (", ".join(
+               f"{p.get('name')} = {p.get('value_mm')} mm"
+               for p in (sess.plan or {}).get("parameters") or []
+               if isinstance(p, dict)) or "none"),
            "THE ACTIONS THAT BUILT THE PART (name them by these numbers):",
            rewind_edit.numbered(sess.recipe)]
         + ([example] if example else [])
@@ -10377,6 +10420,32 @@ def _emit_lead_context(prompt: str) -> None:
          window=llm.CONTEXT_WINDOW_TOKENS, estimated=estimated)
 
 
+def _heal_recipe_labels(sess: "design_session.DesignSession") -> None:
+    """Give an action the builder sent without a plan step its twin's, if it has one.
+
+    A real Pi 5 build had three fillets in one batch, the first unlabelled,
+    and `amend_refusal` refuses a recipe with ANY action it cannot place — so
+    the one build these paths were written for could not be changed by either
+    (`rewind_edit.infer_plan_steps` says when it is safe to infer). Done on the
+    session at the start of every turn, which also repairs one saved before
+    this existed, and said, because it is a guess the user can see.
+    """
+    recipe, n = rewind_edit.infer_plan_steps(sess.recipe)
+    if n:
+        sess.recipe = recipe
+    previous = sess.previous if isinstance(sess.previous, dict) else None
+    if previous and previous.get("recipe"):
+        older, m = rewind_edit.infer_plan_steps(previous["recipe"])
+        if m:
+            sess.previous = {**previous, "recipe": older}
+            n += m
+    if n:
+        emit("note", text=f"{n} action(s) the last build sent without a plan step "
+                          f"were given the step of the action beside them "
+                          f"(the same action, in the same batch)")
+        _save_between_runs(sess)
+
+
 def lead_turn(user_input: str, history: list[dict],
               sess: "design_session.DesignSession",
               reference_image: Path | None = None) -> LeadResult:
@@ -10384,7 +10453,8 @@ def lead_turn(user_input: str, history: list[dict],
 
     Four guarantees, all the harness's rather than the prompt's:
 
-      * AT MOST `MAX_LEAD_STEPS` CALLS, AND AT MOST ONE RUN. A run tool ends
+      * AT MOST `MAX_LEAD_STEPS` CALLS (`REWIND_RETRY_STEPS` more once a turn
+        looks at a recipe or writes a rewind), AND AT MOST ONE RUN. A run tool ends
         the turn the moment it returns; the cheap tools chain before it.
       * EVERY RUN GOES THROUGH `run_pipeline` OR `run_from`, so nothing the
         lead chooses reaches Fusion around the gate, the preflight or the
@@ -10402,12 +10472,15 @@ def lead_turn(user_input: str, history: list[dict],
     sync_session(sess)
     if (sess.sync, sess.plan) != before:
         _save_between_runs(sess)
+    _heal_recipe_labels(sess)
     results: list[tuple[str, str]] = []
     looked = False      # has `recipe` been asked for this turn, and answered
-    for step in range(1, MAX_LEAD_STEPS + 1):
+    limit, step = MAX_LEAD_STEPS, 0
+    while step < limit:
+        step += 1
         raise_if_cancelled()
         prompt = _lead_prompt(user_input, history, sess, reference_image,
-                              results, step)
+                              results, step, limit)
         try:
             decision = get_agent_decision("leadAgent", prompt,
                                           status="thinking...")
@@ -10419,6 +10492,9 @@ def lead_turn(user_input: str, history: list[dict],
         _emit_lead_context(prompt)
         tool = decision["tool"]
         _thought(decision.get("thought", ""))
+        # A turn that looks or writes a rewind is given room to correct one.
+        if tool in ("recipe", "rewind") or (tool == "amend" and not looked):
+            limit = max(limit, MAX_LEAD_STEPS + REWIND_RETRY_STEPS)
 
         if tool == "chat":
             message = decision.get("message", "")
@@ -10467,15 +10543,20 @@ def lead_turn(user_input: str, history: list[dict],
         # has not seen how to write one. Not on the last call, which has no
         # turn left to use it, and not when there is no recipe to look at —
         # the entry says why, in its own words.
-        if tool == "rewind" and not looked and step < MAX_LEAD_STEPS:
+        if tool in ("rewind", "amend") and not looked and step < limit:
             look = _lead_recipe(sess, None)
             if not look.startswith("REFUSED"):
                 looked = True
+                why = ("you have not looked at the part's actions this turn, so "
+                       "you have not been shown how to write a rewind. Here it "
+                       "is; write the change again." if tool == "rewind" else
+                       "an amend makes the change with several model calls and "
+                       "a review, and a rewind makes most changes with none. "
+                       "Here are the actions the part was built with: write a "
+                       "rewind, and choose amend only if no action in the "
+                       "catalog can make the change.")
                 results.append((f"{tool} {json.dumps({k: v for k, v in decision.items() if k not in ('thought', 'tool')})}",
-                                "REFUSED: not run — you have not looked at the "
-                                "part's actions this turn, so you have not been "
-                                "shown how to write a rewind. Here it is; write "
-                                "the change again.\n" + look))
+                                f"REFUSED: not run — {why}\n" + look))
                 continue
         # A run. It ends the turn whether it builds or is refused on the last
         # call; a refusal on an earlier call goes back to the lead.
@@ -10495,11 +10576,25 @@ def lead_turn(user_input: str, history: list[dict],
                     discard_changes=bool(decision.get("discard_changes") is True),
                     changes=decision.get("changes") if tool == "rewind" else None)
         except EntryRefused as exc:
-            results.append((tool, f"REFUSED: {exc}" + (
+            results.append((_call_text(tool, decision), f"REFUSED: {exc}" + (
                 " Write the change again, against the numbered actions you "
-                "were shown." if tool == "rewind" else "")))
-            if step >= MAX_LEAD_STEPS:
+                "were shown: keep every change that was right, and fix only "
+                "what the reason names." if tool == "rewind" else "")))
+            if step >= limit:
                 return LeadResult("chat", f"I couldn't do that: {exc}", tool=tool)
+            continue
+        # A REWIND THAT DID NOT BUILD, AND LEFT THE PART AS IT WAS, is a refusal
+        # the harness found by trying: the lead may write another. Only then —
+        # a part left part way (`put_back` failed too) ends the turn.
+        if (tool == "rewind" and summary.startswith(REWIND_FAILED)
+                and summary.rstrip().endswith(REWIND_ROLLED_BACK) and step < limit):
+            results.append((_call_text(tool, decision),
+                            f"DID NOT BUILD, and the part is exactly as it was — "
+                            f"{summary} Write the change again against the same "
+                            f"numbered actions: keep every change that was right, "
+                            f"and change what the reason names (an action kept "
+                            f"as it was may need a change of its own, such as a "
+                            f"depth that must follow a thickness)."))
             continue
         return LeadResult("run", summary, tool=tool)
 

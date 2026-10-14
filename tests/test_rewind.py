@@ -271,6 +271,8 @@ ok, why, _r = change(ctx, plan, recipe,
                       "step": "[hole] 'Lid' at (200, 0), off the plate"})
 check("a hole off the plate is reported, not left half done",
       not ok and "hole" in why and "back as it was" in why, why)
+check("  ...and said as the `hole` the lead added, not as a step in a recipe it never saw",
+      "the `hole` you added would not build" in why and "recipe step" not in why.split(":")[0], why)
 check("  ...the plate has the same volume, the same hole and the same log",
       lid(ctx)["volume_cm3"] == volume and lid(ctx)["through_holes"] == holes
       and kinds(ctx) == log, (lid(ctx), kinds(ctx), log))
@@ -304,6 +306,8 @@ ok, why, _r = change(ctx, plan, recipe,
 check("a change that breaks a LATER entry (a chamfer wider than the plate is thick) "
       "is rolled back too",
       not ok and "back as it was" in why and lid(ctx)["volume_cm3"] == volume, why)
+check("  ...and the entry that broke is named by the number the lead was shown",
+      "entry 4 ([chamfer_edges], plan step 4) would not build" in why, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The whole of run_from(sess, \"rewind\"): no model call at all, and undo with none")
@@ -489,4 +493,4 @@ check("  ...the wrong change was refused with its reason before the right one",
 
 KERNEL.stop()
 
-raise SystemExit(report(min_checks=53))
+raise SystemExit(report(min_checks=55))

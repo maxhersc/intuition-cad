@@ -194,15 +194,15 @@ every value is in millimetres.
   {"change": "number", "entry": 3, "slot": "dia_mm", "to": 4}
   {"change": "number", "parameter": "lid_thickness", "to": 4}
   {"change": "add", "after": 3, "action": "counterbore",
-   "slots": {"body_name": "Lid", "center_x_mm": 20, ...},
-   "step": "[counterbore] 'Lid' M3 head at (20, 10), 6 wide x 2 deep"}
+   "slots": {"body_name": "Lid", "center_x_mm": 20, ...}}
   {"change": "remove", "entry": 4}
 number  changes one slot of one action (or a parameter, by name). If that
         action's plan step states the old number, also give `step`: the plan
         line reworded with the new number.
 add     puts a catalog action in after action `after` (0 puts it first),
-        filling its slots exactly as the catalog lists them, with one plan
-        line for it: its [action] marker, the body, its numbers.
+        filling its slots exactly as the catalog lists them. `step`, the plan
+        line for it ([action] marker, body, numbers), is optional: leave it
+        out and the harness writes one from the slots.
 remove  takes one action out; what came after it is built again without it.
 - Change only what was asked. A resize is a `number`, not a remove and an add.
 - Copy body names and numbers from the actions shown. Positions are from the
@@ -210,11 +210,17 @@ remove  takes one action out; what came after it is built again without it.
   at (5, 10).
 - A new action goes after the one that makes the body it cuts, and before the
   finishing actions (fillet, chamfer) when the finish should cover it.
-- A value may be a number, or an expression of the plan's parameters
-  ("plate_t + 1") where the slot takes a number.
+- A value is a number, or an expression of the plan's PARAMETERS listed below
+  ("plate_t + 1") where the slot takes a number: not the name of another
+  action's slot.
+- An action you leave as it is may still need a change of its own: when a
+  thickness grows, an opening cut through it needs a depth to match.
 - Do not remove an action that later ones depend on without changing them.
 - The harness checks every change before anything runs. One it refuses comes
-  back with the reason, and you write it again.
+  back with the reason: keep every change that was right, fix only what the
+  reason names, and write the list again. Do not switch to a different
+  approach because one change was refused; a slot of an action you already
+  have (an enclosure's `screw_head`, say) is often the whole answer.
 - A size the user did not give is yours to choose only where the change cannot
   be made without one; say what you chose when the harness reports back.
 - A change no action in the catalog can make is an `amend`; a different form

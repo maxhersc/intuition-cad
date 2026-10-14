@@ -210,6 +210,31 @@ check("  ...with the plan to match: the chamfer's step replaced by the new hole'
       got.plan["steps"][3] == "4. " + HOLE2["step"] and len(got.plan["steps"]) == 4
       and [e["plan_step"] for e in got.recipe] == [1, 2, 3, 4], got.plan["steps"])
 
+section("every entry of the new recipe remembers the number it was shown as")
+got = run({"change": "number", "entry": 3, "slot": "dia_mm", "to": 4})
+check("with no entry added or removed the numbers are the same", got.origin == [1, 2, 3, 4], got.origin)
+got = run(HOLE2)
+check("an added entry has no number, and what follows it keeps its own",
+      got.origin == [1, 2, 3, None, 4], got.origin)
+got = run({"change": "remove", "entry": 2})
+check("a removed entry is gone from the list, and the rest keep theirs",
+      got.origin == [1, 3, 4], got.origin)
+got = run(dict(HOLE2, after=0, step="[hole] first"), {"change": "remove", "entry": 4})
+check("an add first and a remove last", got.origin == [None, 1, 2, 3], got.origin)
+
+section("the plan line for an add is optional: the harness writes one")
+got = run(dict(HOLE2, step=""))
+check("an add with no plan line is applied, not refused",
+      not isinstance(got, str) and len(got.plan["steps"]) == 5, got)
+check("  ...with a line in the plan's own form, from the action and its slots",
+      got.plan["steps"][3] == "4. [hole] body_name=Lid, center_x_mm=-20, "
+                              "center_y_mm=10, dia_mm=3.4", got.plan["steps"][3])
+check("  ...and the result says it wrote it",
+      any("wrote the plan line for the added `hole`" in n for n in got.notes), got.notes)
+got = run({k: v for k, v in HOLE2.items() if k != "step"})
+check("  ...the same when the key is absent altogether",
+      not isinstance(got, str) and got.plan["steps"][3].startswith("4. [hole] body_name=Lid"))
+
 section("a change that cannot be applied is refused, and says why")
 refusals = [
     ("no changes", [], "at least one"),
@@ -226,7 +251,6 @@ refusals = [
     ("a slot the action does not have",
      [dict(HOLE2, slots={"body_name": "Lid", "depth_furlongs": 2})], "has no slot"),
     ("an add with no slots", [dict(HOLE2, slots={})], "no `slots`"),
-    ("an add with no plan line", [dict(HOLE2, step="")], "no `step` line"),
     ("a number on a slot the action does not have",
      [{"change": "number", "entry": 3, "slot": "radius_mm", "to": 2}], "has no slot"),
     ("a number that is not a value",
@@ -285,4 +309,48 @@ for label, changes in {
 check("plan_diff's own numbering helper agrees with what the agent was shown",
       plan_diff.numbered(PLAN).splitlines()[2].startswith("3. [hole]"))
 
-raise SystemExit(report(min_checks=60))
+section("an unlabelled entry takes its step from an adjacent entry of the same action")
+FILLETS = [
+    {"seq": 0, "action": "face_pocket", "plan_step": 17, "args": {}},
+    {"seq": 1, "action": "fillet_edges", "plan_step": None, "args": {"body_name": "Base"}},
+    {"seq": 2, "action": "fillet_edges", "plan_step": 18, "args": {"body_name": "Lid"}},
+    {"seq": 3, "action": "fillet_edges", "plan_step": 18, "args": {"body_name": "Lid"}},
+    {"seq": 4, "action": "make_component", "plan_step": 19, "args": {}},
+]
+keep = copy.deepcopy(FILLETS)
+got, n = rw.infer_plan_steps(FILLETS)
+check("the first of a run of fillets, sent without a step, takes the next one's",
+      n == 1 and got[1]["plan_step"] == 18 and got[1]["plan_step_inferred"] is True, got[1])
+check("  ...and it says so, and nothing else changed",
+      [e for i, e in enumerate(got) if i != 1] == [e for i, e in enumerate(FILLETS) if i != 1]
+      and "plan_step_inferred" not in got[2])
+check("  ...the input was not touched", FILLETS == keep)
+got, n = rw.infer_plan_steps([{"action": "hole", "plan_step": 3}, {"action": "hole", "plan_step": None}])
+check("the last of a run takes the previous one's", n == 1 and got[1]["plan_step"] == 3, got)
+got, n = rw.infer_plan_steps([{"action": "hole", "plan_step": None},
+                              {"action": "hole", "plan_step": None},
+                              {"action": "hole", "plan_step": 5}])
+check("a run of unlabelled entries takes it from the end that has a neighbour",
+      n == 2 and [e["plan_step"] for e in got] == [5, 5, 5], got)
+got, n = rw.infer_plan_steps([{"action": "hole", "plan_step": 3},
+                              {"action": "chamfer_edges", "plan_step": None}])
+check("a different action beside it is not enough: it stays unlabelled",
+      n == 0 and got[1]["plan_step"] is None and "plan_step_inferred" not in got[1], got)
+got, n = rw.infer_plan_steps([{"action": "hole", "plan_step": None}])
+check("an entry with no neighbour at all stays unlabelled", n == 0 and got[0]["plan_step"] is None)
+got, n = rw.infer_plan_steps([{"action": "hole", "plan_step": True},
+                              {"action": "hole", "plan_step": 3}])
+check("True is not plan step 1", n == 1 and got[0]["plan_step"] == 3, got)
+two_holes = copy.deepcopy(RECIPE)
+two_holes.insert(2, dict(RECIPE[2], plan_step=None))   # a hole sent without its step
+widen = [{"change": "number", "entry": 4, "slot": "dia_mm", "to": 5}]
+check("the raw recipe, with a hole sent without its step, is refused",
+      "not tied to a plan step" in str(rw.apply(two_holes, PLAN, widen)),
+      rw.apply(two_holes, PLAN, widen))
+healed, _n = rw.infer_plan_steps(two_holes)
+got = rw.apply(healed, PLAN, widen)
+check("  ...and the same change applies once the step is inferred from its twin",
+      not isinstance(got, str) and got.recipe[3]["args"]["dia_mm"] == 5
+      and [e["plan_step"] for e in got.recipe] == [1, 2, 3, 3, 4], got)
+
+raise SystemExit(report(min_checks=77))
