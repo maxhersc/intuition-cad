@@ -260,12 +260,19 @@ model. Then "counterbore the lid screws" went to the real lead, five times.
    `rewind` refuse a recipe with an action they cannot place. Fixed:
    `infer_plan_steps`, section 3.
 2. **`amend` chose first, and failed.** With no look required, the lead went
-   straight to `amend`; its planner's edit then had `plan_repair` re-lay-out
-   the board case (15 steps replaced), and 7 changed steps exceeds the cap of 6,
-   so it was refused as a replan. **Not fixed**: any amendment to a known
-   board's case will meet this, because `plan_repair._board_case_layout` runs on
-   the amended plan. It is the reason `rewind` does not go through the plan
-   gate, and a defect in `amend` as it stands.
+   straight to `amend`. Its planner's edit (switch to screws) grew the box,
+   because the screw bosses collide with the 85 x 56 board, and
+   `plan_repair._board_case_layout` re-laid out the six port openings on the
+   box's outer walls: 7 changed steps against the cap of 6, refused as a
+   replan. The refusal was a miscount, not a defect in the idea: six of those
+   steps are the harness's own derived ones. Fixed (CHANGES.md section 9, items
+   5 and 6): derived steps no longer count toward the cap, and an edit to a step
+   the harness lays out is refused with a reason instead of reported as a change.
+   Driven on the kernel with the recorded build: the amendment builds
+   (`tests/test_amend_board_case.py`). **Not fixed here, and a hazard for
+   `rewind`:** a `rewind` that changes the closure or the box's size does not
+   re-lay out the openings, because it skips the plan gate. The harness's
+   derived steps go stale; only the geometry checks can notice.
 3. **The right first change, refused, then abandoned.** The lead's first write
    was the one a person would make (the enclosure's `closure=screws` and
    `screw_head=counterbore`); the enclosure refused it ("the lid must be at

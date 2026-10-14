@@ -299,4 +299,56 @@ check("  ...and one of the wrong JSON type is a file nothing here wrote: unread"
       design_session.DesignSession.from_dict(
           dict(built_session().to_dict(), previous="the old plan")) is None)
 
-raise SystemExit(report(min_checks=41))
+section("an amendment to a known board's case: what the harness lays out is not the planner's edit")
+# 20261014_004308: "use screws" on a Pi 5 case was refused as "7 steps changed",
+# with one edit from the planner. The screw bosses grow the box, and the six port
+# openings on its outer walls, laid out by the harness from the drawing, move with
+# it. Those are derived, not edited; the cap is for a planner rewriting a plan.
+import copy  # noqa: E402
+
+_pi_lip = {
+    "design_intent": {"archetype": "A Raspberry Pi 5 case",
+                      "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
+                                   "access": "+Z", "article_mm": [85, 56, 1.6]}},
+    "parameters": [{"name": "L", "value_mm": 92}, {"name": "W", "value_mm": 62},
+                   {"name": "H", "value_mm": 28}],
+    "steps": ["1. [user_parameters] Create L, W, H.",
+              "2. [enclosure] Build base and lid: length_mm=L, width_mm=W, height_mm=H, "
+              "wall=2, lid=2, closure lip.",
+              "3. [fillet_edges] Fillet the lid's top edges, radius 1."]}
+BOARD = plan_repair.repair(copy.deepcopy(_pi_lip))[0]
+check("the fixture is a laid-out board case that repair leaves alone",
+      len(BOARD["harness_actions"]) == 15 and plan_repair.repair(copy.deepcopy(BOARD))[0] == BOARD)
+_step2 = BOARD["steps"][1].split(". ", 1)[1]
+SCREWS = {"op": "replace", "step": 2, "with": _step2.replace("closure lip", "closure screws")}
+ctx = fresh({"designPlannerAgent": [amend(SCREWS)]})
+ctx.plan = copy.deepcopy(BOARD)
+got = pipeline.stage_amend_plan(ctx, BOARD, "use screws", "", log)
+check("one edit that grows the box is ONE amendment, not a refused replan",
+      not isinstance(got, str) and CALLS == ["designPlannerAgent"], got)
+check("  ...the harness's own steps (the box's, and the six ports on its outer walls) "
+      "are still changed steps, so they are built again",
+      got.changed() == [2, 11, 12, 13, 14, 15, 16], got.changed())
+check("  ...and the box's growth is a parameter change the build sets",
+      got.parameters.get("L") == 101.0 and got.parameters.get("W") == 69.0, got.parameters)
+check("  ...the build starts at the enclosure, and keeps the posts it does not move",
+      got.first_touched() == 2 and 3 not in got.changed() and 10 not in got.changed())
+
+_gpio = next(n for n, st in enumerate(BOARD["steps"], 1) if "GPIO header slot" in st)
+_edit = {"op": "replace", "step": _gpio, "with": BOARD["steps"][_gpio - 1].split(". ", 1)[1]
+         .replace("length_mm=51.8", "length_mm=60")}
+ctx = fresh({"designPlannerAgent": [amend(_edit)]})
+ctx.plan = copy.deepcopy(BOARD)
+got = pipeline.stage_amend_plan(ctx, BOARD, "widen the GPIO slot", "", log)
+check("an edit to a step the harness lays out is put back, and refused with that "
+      "reason, not reported as a change",
+      isinstance(got, str) and f"lays out step {_gpio} from the board's drawing" in got
+      and "would do nothing" in got, got)
+ctx = fresh({"designPlannerAgent": [amend({"op": "insert", "after": len(BOARD["steps"]),
+                                           "step": "[chamfer_edges] chamfer the lid, 0.5 mm"})]})
+ctx.plan = copy.deepcopy(BOARD)
+got = pipeline.stage_amend_plan(ctx, BOARD, "chamfer the lid", "", log)
+check("an ordinary edit on a board case is applied, as before",
+      not isinstance(got, str) and got.changed() == [len(BOARD["steps"]) + 1], got)
+
+raise SystemExit(report(min_checks=49))

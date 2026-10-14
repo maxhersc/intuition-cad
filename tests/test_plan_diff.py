@@ -206,4 +206,40 @@ check("a 'plan' that rewrote every step is refused: that is a replan",
 check("  ...and with no plan on either side, refused",
       isinstance(plan_diff.compare(PI, {}), str))
 
-raise SystemExit(report(min_checks=44))
+section("steps the harness lays out do not count toward the cap, and still count as changed")
+# 20261014_004308: a Pi 5 case switched to screws had ONE edit and was refused as
+# "7 steps changed": the screw bosses grew the box and the six port openings on
+# its outer walls (laid out by the harness from the drawing) moved with it.
+OLD = {"parameters": [], "steps": [f"{n}. [face_pocket] step {n}" for n in range(1, 11)],
+       "harness_actions": [{"plan_step": n, "action": "face_pocket"} for n in range(3, 10)]}
+NEW = copy.deepcopy(OLD)
+NEW["steps"] = [OLD["steps"][0], "2. [enclosure] now with screws"] + [
+    f"{n}. [face_pocket] step {n} moved" for n in range(3, 10)] + [OLD["steps"][9]]
+got = plan_diff.compare(OLD, NEW)
+check("eight changed steps, seven of them the harness's, is one amendment",
+      not isinstance(got, str) and got.changed() == [2, 3, 4, 5, 6, 7, 8, 9], got)
+check("  ...every one is still a changed step: the build makes them again",
+      got.first_touched() == 2 and len(got.changed()) == 8)
+bare = {k: v for k, v in OLD.items() if k != "harness_actions"}
+bare_new = {k: v for k, v in NEW.items() if k != "harness_actions"}
+check("the same eight with nothing laid out by the harness are refused: that is a replan",
+      "replan instead" in str(plan_diff.compare(bare, bare_new)))
+mixed = copy.deepcopy(NEW)
+mixed["steps"][0] = "1. [user_parameters] reworded"
+mixed["steps"][9] = "10. [fillet_edges] a step the planner added a finish to"
+check("a planner's own edits still count: two of its own plus the harness's is fine, "
+      "seven of its own are not",
+      not isinstance(plan_diff.compare(OLD, mixed), str))
+many = copy.deepcopy(OLD)
+many["steps"] = [f"{n}. [hole] the planner rewrote {n}" for n in range(1, 11)]
+many["harness_actions"] = OLD["harness_actions"]
+check("  ...rewriting the planner's own steps (1, 2, 10) plus all else is only three of its own",
+      not isinstance(plan_diff.compare(OLD, many), str))
+only_own = {"parameters": [], "steps": [f"{n}. [hole] own {n}" for n in range(1, 11)],
+            "harness_actions": [{"plan_step": 1, "action": "hole"}]}
+rewritten = copy.deepcopy(only_own)
+rewritten["steps"] = [f"{n}. [hole] rewritten {n}" for n in range(1, 11)]
+check("a plan with ONE harness step, every step rewritten, is still a replan",
+      "replan instead" in str(plan_diff.compare(only_own, rewritten)))
+
+raise SystemExit(report(min_checks=50))

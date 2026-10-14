@@ -9283,6 +9283,19 @@ def stage_amend_plan(ctx: PipelineContext, base: dict, instruction: str,
         again = plan_diff.compare(base, repaired)
         if isinstance(again, str):
             return again
+        # AN EDIT THE REPAIR PUT BACK IS NO CHANGE. A known board's case has its
+        # posts, openings and header slot laid out from the drawing on every
+        # plan, so an edit to one of those steps is rewritten as it was and the
+        # amendment would go on to "change" a part it never touches, and say so
+        # (`widen the GPIO slot` -> changed step 17, nothing built).
+        if (not again.changed() and not again.removed() and not again.parameters
+                and (amended.changed() or amended.removed() or amended.parameters)):
+            put_back = sorted(set(amended.changed()) | set(amended.removed()))
+            return (f"the harness lays out step{'s' if len(put_back) > 1 else ''} "
+                    f"{', '.join(map(str, put_back))} from the board's drawing and "
+                    f"put {'them' if len(put_back) > 1 else 'it'} back as "
+                    f"{'they were' if len(put_back) > 1 else 'it was'}, so this "
+                    f"change would do nothing")
         again.lines = amended.lines + [f"plan repair: {n}" for n in repairs]
         if not again.parameters:
             again.parameters = amended.parameters

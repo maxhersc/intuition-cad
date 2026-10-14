@@ -273,6 +273,18 @@ def _same_step(text: str) -> str:
         lambda m: m.group(1) + m.group(2) + "#", body).split())
 
 
+def _harness_steps(plan: dict | None) -> set[int]:
+    """The plan steps the harness lays out itself (`harness_actions`).
+
+    A known board's case has its posts, pilots, port openings and header slot
+    written by `plan_repair._board_case_layout` from the drawing, not by the
+    planner: a function of the box. They are in the plan as ordinary steps so
+    the build and the checks read them, and they move when the box does.
+    """
+    return {item["plan_step"] for item in (plan or {}).get("harness_actions") or []
+            if isinstance(item, dict) and isinstance(item.get("plan_step"), int)}
+
+
 def compare(old: dict | None, new: dict | None) -> Amended | str:
     """What changed from *old* to *new*, step by step, as an `Amended`.
 
@@ -283,6 +295,14 @@ def compare(old: dict | None, new: dict | None) -> Amended | str:
     reworded is a changed step: that is the guarantee `apply` gives, checked
     rather than assumed. More changed steps than `MAX_AMEND_EDITS` is refused:
     it is a replan, whoever wrote it.
+
+    THE STEPS THE HARNESS LAYS OUT DO NOT COUNT TOWARD THAT CAP, though they are
+    changed steps all the same (the build makes them again). The cap is there to
+    stop a planner rewriting a plan; a step whose numbers are a function of the
+    box is not the planner's edit. A live amendment that switched a Pi 5 case to
+    screws had one edit and was refused as "7 steps changed": the screw bosses
+    grew the box 92 x 62 -> 100 x 69, and the six port openings on its outer
+    walls moved with it (20261014_004308).
     """
     import difflib
 
@@ -296,13 +316,15 @@ def compare(old: dict | None, new: dict | None) -> Amended | str:
     step_map: dict[int, int | None] = {n: None for n in range(1, len(a) + 1)}
     lines: list[str] = []
     edits = 0
+    derived_old, derived_new = _harness_steps(old), _harness_steps(new)
     for op, i1, i2, j1, j2 in match.get_opcodes():
         if op == "equal":
             for k in range(i2 - i1):
                 origin[j1 + k] = i1 + k + 1
                 step_map[i1 + k + 1] = j1 + k + 1
             continue
-        edits += max(i2 - i1, j2 - j1)
+        edits += max(sum(1 for n in range(i1 + 1, i2 + 1) if n not in derived_old),
+                     sum(1 for n in range(j1 + 1, j2 + 1) if n not in derived_new))
         if op == "replace" and i2 - i1 == j2 - j1:
             lines += [f"changed step {i1 + k + 1}: {_clip(_text(b[j1 + k]))}"
                       for k in range(i2 - i1)]
