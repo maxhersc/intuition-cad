@@ -39,6 +39,9 @@ describe it. Do not add one to silence a trigger.
 parametric fast path (one parameter changed; no agent call)
 leadAgent (the user's point of contact: replies, notes, lookups, and ONE run
            per turn from the stage it chooses — pipeline.lead_turn / run_from)
+  [rewind: a change to the built part — the lead looks (`recipe`), writes
+   changes to the numbered actions that built it → rewind_edit → the harness
+   rewinds and replays, no model call (REWIND.md)]
   [amend: a change to the built part — designPlannerAgent's edits → plan_diff
    → one designReviewAgent pass on the change → rewind, replay the kept steps,
    geometryAgent builds only the changed ones → one analysisAgent look]
@@ -124,7 +127,10 @@ dicts.
 - `materialsPlanningAgent`: `materials_plan`. `leadAgent`: `chat`; the cheap
   `note` / `inspect` / `research`; and one run: `start_design` /
   `revise_spec` / `replan` / `rebuild` / `review` / `materials` / `amend` /
-  `undo`. `designPlannerAgent` also has `amend`: edits to a built plan,
+  `rewind` / `undo`; `rewind` carries a list of at most six changes to the
+  numbered recipe (a number, an add, a remove), applied by `rewind_edit`, and
+  the cheap `recipe` shows the lead what to write them against (see
+  `REWIND.md`). `designPlannerAgent` also has `amend`: edits to a built plan,
   applied by `plan_diff` (see `CHANGES.md`).
 - **`pause`** is available to every agent — the universal way to ask the user a
   question. It does **not** route through the lead: `ask_user()` shows

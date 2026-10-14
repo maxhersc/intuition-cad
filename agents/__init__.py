@@ -21,6 +21,8 @@ PIPELINE — exact flow as drawn
         → parametric fast path       (one parameter changed; no agent)
         → leadAgent                  (the user's point of contact; starts ONE
                                       run per turn, at the stage it chooses)
+          [rewind: the lead writes changes to the built part's actions after
+           a `recipe` look; the harness replays them with no model]
         → researchAgent                (only when the brief names something
                                         real to look up — see research.py)
         → requirementsAgent            (may pause to query the user)
