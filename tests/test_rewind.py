@@ -481,9 +481,12 @@ check("  ...and the part has its counterbore, built onto it",
       result.kind == "run" and result.tool == "rewind"
       and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
       and llm.timeline_len(state) == tl_before + 1, (result, body(state, "Lid")))
+check("  ...the protocol reached the lead with the look, and not before it",
+      "HOW TO WRITE A REWIND" not in LEAD_ASKED[0]
+      and "HOW TO WRITE A REWIND" in LEAD_ASKED[1])
 check("  ...the wrong change was refused with its reason before the right one",
       "there is no entry 9" in LEAD_ASKED[2], LEAD_ASKED[2][-700:])
 
 KERNEL.stop()
 
-raise SystemExit(report(min_checks=52))
+raise SystemExit(report(min_checks=53))

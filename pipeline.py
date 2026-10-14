@@ -10237,16 +10237,38 @@ def _lead_prompt(user_input: str, history: list[dict],
             + _hr("YOUR TASK") + task + " Emit one JSON object.")
 
 
-def _lead_recipe(sess: "design_session.DesignSession", actions=None) -> str:
-    """What `recipe` returns: the actions that built the part, numbered, with
-    the slots of every action in them and of any the lead names.
+def _rewind_example(recipe: list) -> str:
+    """A `number` change on the part's own first sized action, as a worked example.
 
-    THIS IS WHAT LETS THE LEAD WRITE A CHANGE (REWIND.md). A change is written
-    against these numbers, and an action added needs its slots, so the look
-    shows the plan's steps, the numbered recipe, and the catalog: an index of
-    every action and the full slots of the ones the part was built with plus
-    the ones named in *actions*. Refused, with the reason, when there is no
-    recipe a change could be written against.
+    Built from the recipe so the example uses numbers and slot names the lead
+    can see below it, which is the form a model copies. "" when no action has
+    a numeric slot (nothing then to show).
+    """
+    for n, entry in enumerate(recipe or [], start=1):
+        action = fusion_actions.get(str(entry.get("action") or ""))
+        for slot in (action.slots if action else ()):
+            value = (entry.get("args") or {}).get(slot.name)
+            if (slot.kind in ("mm", "coord", "deg", "num")
+                    and isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and value > 0):
+                return ("FOR EXAMPLE, to make entry %d's %s %g instead of %g:\n  "
+                        % (n, slot.name, round(value * 1.25, 2), value)
+                        + json.dumps({"change": "number", "entry": n,
+                                      "slot": slot.name, "to": round(value * 1.25, 2)}))
+    return ""
+
+
+def _lead_recipe(sess: "design_session.DesignSession", actions=None) -> str:
+    """What `recipe` returns: how to write a rewind, and what it is written against.
+
+    THE PROTOCOL LIVES HERE AND NOT IN THE LEAD'S PROMPT (REWIND.md). It is
+    needed on the turns that change a part and on no other, and the prompt is
+    resent on every call; a tool result is in front of the lead for the turn
+    it was asked for and in no later prompt. After the protocol: the part, the
+    plan, the numbered actions that built it, a worked example made from them,
+    and the catalog — an index of every action, with the full slots of the ones
+    the part uses and the ones named in *actions*. Refused, with the reason,
+    when there is no recipe a change could be written against.
     """
     problem = amend_refusal(sess)
     if problem:
@@ -10255,12 +10277,15 @@ def _lead_recipe(sess: "design_session.DesignSession", actions=None) -> str:
     shown = {str(e.get("action")) for e in sess.recipe} | set(named)
     unknown = [a for a in named if fusion_actions.get(a) is None]
     state = _quick_state()
+    example = _rewind_example(sess.recipe)
     return "\n".join(
-        (["THE PART: " + llm.state_digest(state)] if state else [])
+        [agents.leadAgent.REWIND_PROTOCOL]
+        + (["THE PART: " + llm.state_digest(state)] if state else [])
         + ["THE PLAN:", plan_diff.numbered(sess.plan),
            "THE ACTIONS THAT BUILT THE PART (name them by these numbers):",
-           rewind_edit.numbered(sess.recipe),
-           "THE CATALOG (an index of every action; slots for the ones the part "
+           rewind_edit.numbered(sess.recipe)]
+        + ([example] if example else [])
+        + ["THE CATALOG (an index of every action; slots for the ones the part "
            "uses and the ones you named — ask again with `actions` for more):",
            fusion_actions.builder_view(focus=shown)]
         + ([f"NOT IN THE CATALOG: {', '.join(unknown)}"] if unknown else []))
@@ -10378,6 +10403,7 @@ def lead_turn(user_input: str, history: list[dict],
     if (sess.sync, sess.plan) != before:
         _save_between_runs(sess)
     results: list[tuple[str, str]] = []
+    looked = False      # has `recipe` been asked for this turn, and answered
     for step in range(1, MAX_LEAD_STEPS + 1):
         raise_if_cancelled()
         prompt = _lead_prompt(user_input, history, sess, reference_image,
@@ -10419,6 +10445,7 @@ def lead_turn(user_input: str, history: list[dict],
                 result = _lead_inspect(sess)
             elif tool == "recipe":
                 result = _lead_recipe(sess, decision.get("actions"))
+                looked = looked or not result.startswith("REFUSED")
             else:
                 try:
                     result = run_from(sess, "research", decision["question"])
@@ -10435,6 +10462,21 @@ def lead_turn(user_input: str, history: list[dict],
                              result))
             continue
 
+        # A REWIND WRITTEN WITHOUT THE LOOK is refused with the look as the
+        # reason (REWIND.md): the protocol is not in the lead's prompt, so it
+        # has not seen how to write one. Not on the last call, which has no
+        # turn left to use it, and not when there is no recipe to look at —
+        # the entry says why, in its own words.
+        if tool == "rewind" and not looked and step < MAX_LEAD_STEPS:
+            look = _lead_recipe(sess, None)
+            if not look.startswith("REFUSED"):
+                looked = True
+                results.append((f"{tool} {json.dumps({k: v for k, v in decision.items() if k not in ('thought', 'tool')})}",
+                                "REFUSED: not run — you have not looked at the "
+                                "part's actions this turn, so you have not been "
+                                "shown how to write a rewind. Here it is; write "
+                                "the change again.\n" + look))
+                continue
         # A run. It ends the turn whether it builds or is refused on the last
         # call; a refusal on an earlier call goes back to the lead.
         try:
@@ -10453,7 +10495,9 @@ def lead_turn(user_input: str, history: list[dict],
                     discard_changes=bool(decision.get("discard_changes") is True),
                     changes=decision.get("changes") if tool == "rewind" else None)
         except EntryRefused as exc:
-            results.append((tool, f"REFUSED: {exc}"))
+            results.append((tool, f"REFUSED: {exc}" + (
+                " Write the change again, against the numbered actions you "
+                "were shown." if tool == "rewind" else "")))
             if step >= MAX_LEAD_STEPS:
                 return LeadResult("chat", f"I couldn't do that: {exc}", tool=tool)
             continue

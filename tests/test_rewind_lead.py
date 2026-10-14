@@ -201,6 +201,88 @@ check("a lead that keeps writing a change the harness refuses runs out of turns,
       CALLS == ["leadAgent"] * 3 and result.kind == "chat"
       and "there is no entry 9" in result.text, (CALLS, result))
 
+section("the protocol arrives with the look and is gone with the turn")
+PROTOCOL = pipeline.agents.leadAgent.REWIND_PROTOCOL
+check("how to write a rewind is NOT in the lead's standing prompt",
+      "HOW TO WRITE A REWIND" not in agents.AGENTS["leadAgent"].INSTRUCTIONS
+      and '"change": "number"' not in agents.AGENTS["leadAgent"].INSTRUCTIONS
+      and len(agents.AGENTS["leadAgent"].INSTRUCTIONS) < 10000,
+      len(agents.AGENTS["leadAgent"].INSTRUCTIONS))
+look = pipeline._lead_recipe(built_session())
+check("it is the first thing the look says, with all three kinds of change",
+      look.startswith(PROTOCOL) and all(f'"change": "{k}"' in look
+                                        for k in ("number", "add", "remove")), look[:300])
+check("  ...and the look gives a worked example made from the part's own actions",
+      "FOR EXAMPLE, to make entry 2's length_mm 75 instead of 60" in look
+      and '"entry": 2, "slot": "length_mm", "to": 75.0' in look, look[-1800:-900])
+check("  ...no example when no action has a number to change",
+      pipeline._rewind_example([{"action": "user_parameters",
+                                 "args": {"names": "a", "values_mm": "4"}}]) == "")
+
+
+def run_turn(script, session, user="make it wider"):
+    PROMPTS.clear()
+    CALLS.clear()
+    SCRIPT[:] = script
+    real = pipeline._run_rewind, pipeline.sync_session
+    pipeline._run_rewind = lambda sess, instruction, rewound, *a, **k: (
+        _ran.append(instruction) or "changed")
+    pipeline.sync_session = lambda sess: None
+    try:
+        return pipeline.lead_turn(user, [], session)
+    finally:
+        pipeline._run_rewind, pipeline.sync_session = real
+
+
+MARK = "HOW TO WRITE A REWIND"
+_ran.clear()
+result = run_turn([{"thought": "look", "tool": "recipe"},
+                   {"thought": "write", "tool": "rewind", "instruction": "wider",
+                    "changes": [WIDER]}], built_session())
+check("the first call of a turn is without it; the call after `recipe` has it",
+      MARK not in PROMPTS[0] and MARK in PROMPTS[1], [MARK in p for p in PROMPTS])
+check("  ...and the change was written and run",
+      result.kind == "run" and _ran == ["wider"], (result, _ran))
+run_turn([{"thought": "just chatting", "tool": "chat", "message": "hello"}],
+         built_session(), "thanks")
+check("the next turn's prompt does not carry it: a tool result stays in its turn",
+      MARK not in PROMPTS[0], len(PROMPTS[0]))
+
+_ran.clear()
+result = run_turn([{"thought": "blind", "tool": "rewind", "instruction": "wider",
+                    "changes": [WIDER]},
+                   {"thought": "write", "tool": "rewind", "instruction": "wider",
+                    "changes": [WIDER]}], built_session())
+check("a rewind written WITHOUT the look is refused, and the refusal is the look",
+      "you have not looked at the part's actions this turn" in PROMPTS[1]
+      and MARK in PROMPTS[1] and "THE ACTIONS THAT BUILT THE PART" in PROMPTS[1],
+      PROMPTS[1][-600:])
+check("  ...it did not run, and the next one, written with the look, did",
+      CALLS == ["leadAgent", "leadAgent"] and _ran == ["wider"]
+      and result.kind == "run", (CALLS, _ran))
+
+_ran.clear()
+result = run_turn([{"thought": "i", "tool": "inspect"}, {"thought": "i", "tool": "inspect"},
+                   {"thought": "blind, last call", "tool": "rewind",
+                    "instruction": "wider", "changes": [WIDER]}], built_session())
+check("on the LAST call a blind rewind is not held up: it has no turn left to "
+      "use the look, and the entry checks it anyway",
+      CALLS == ["leadAgent"] * 3 and _ran == ["wider"], (CALLS, _ran))
+
+_ran.clear()
+result = run_turn([{"thought": "blind", "tool": "rewind", "instruction": "wider",
+                    "changes": [WIDER]}], built_session(ended="cancelled"))
+check("with no recipe to look at, a blind rewind is refused by the entry in its "
+      "own words, not by the look-first rule",
+      "you have not looked" not in PROMPTS[1]
+      and "REFUSED: cannot start at rewind" in PROMPTS[1]
+      and "ended cancelled" in PROMPTS[1], PROMPTS[1][-500:])
+check("  ...and a refused rewind is told to write it again against the numbers",
+      "Write the change again, against the numbered actions you were shown."
+      in PROMPTS[1])
+check("  ...and a lead that keeps at it is stopped with the reason, in the user's terms",
+      result.kind == "chat" and "ended cancelled" in result.text, result)
+
 section("what the lead may say is typed at the boundary, and told")
 spec = pipeline.AGENT_TOOL_SPECS["leadAgent"]
 check("rewind carries its instruction and its changes as a list; recipe takes none",
@@ -226,8 +308,6 @@ check("the lead's prompt makes `recipe` then rewind the default, amend the fallb
       and "`recipe`, then rewind. That is the" in lead
       and "default for any change to a built design" in lead
       and "amend is for a change no action in" in lead, lead[-2500:])
-check("  ...and teaches the three kinds of change",
-      all(f'"change": "{k}"' in lead for k in ("number", "add", "remove")))
 block = pipeline._lead_design_block(built_session(), None)
 check("the design block says amend and rewind are available",
       "changes: amend is available; rewind is available" in block, block)
@@ -241,4 +321,4 @@ check("the lead's design block still fits its bound with all this in the prompt"
       len(pipeline._lead_design_block(built_session(), None))
       <= pipeline.LEAD_DESIGN_BLOCK_CHARS)
 
-raise SystemExit(report(min_checks=36))
+raise SystemExit(report(min_checks=46))

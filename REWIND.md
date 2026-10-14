@@ -23,7 +23,8 @@ So to change the part: change the recipe, rewind to the first entry that
 changed, and replay the rest.
 
 ```
-lead: recipe                                   a cheap look: the recipe numbered,
+lead: recipe                                   a cheap look: HOW TO WRITE a
+                                               rewind, the recipe numbered,
                                                the plan, the catalog
 lead: rewind(instruction, changes)             the lead writes the changes
   → the entry applies them to the recipe and plan (rewind_edit) and renders
@@ -128,22 +129,35 @@ a rewind point.
    writes the changes itself. The lead's rule that it never builds still holds:
    what it writes is numbers, additions and removals of the catalog's own
    actions, and the harness checks and applies them.
-3. **A refusal is a result, not a retry loop.** The harness already hands an
+3. **How to write a rewind is not in the lead's prompt.** The lead's
+   standing instructions say what `rewind` and `recipe` are for, and nothing
+   about how to write a change. The protocol (`REWIND_PROTOCOL`, about 2,000
+   characters) is the first thing the `recipe` look returns, so it is in front
+   of the lead when it writes a change and in no later prompt: a tool result
+   lives for its turn and is not in the history. That took the lead's
+   instructions from 11,036 to 9,039 characters, and every chat and design turn
+   stops paying for it. A `rewind` written without having looked this turn is
+   refused with the look as the reason, so a lead that skips it is shown how
+   rather than guessed at; not on the last call (no turn left to use it, and
+   the entry checks the change anyway), and not when there is no recipe to look
+   at (the entry says why). The look carries a worked example made from the
+   part's own first sized action, since a model copies what it can see.
+4. **A refusal is a result, not a retry loop.** The harness already hands an
    `EntryRefused` back to the lead and lets it choose again inside
    `MAX_LEAD_STEPS`; a change that does not apply uses exactly that. No cap or
    second prompt of its own.
-4. **`recipe` shows slots for the actions the part was built with, and for any
+5. **`recipe` shows slots for the actions the part was built with, and for any
    the lead names.** The whole catalog's slots are about 36,000 characters;
    the index plus the recipe's own actions is a few thousand. Adding an action
    the part has none of costs one more `recipe` call naming it, inside the
    same turn.
-5. **No automatic fallback from `rewind` to `amend`.** A run is one metered
+6. **No automatic fallback from `rewind` to `amend`.** A run is one metered
    unit with one ledger row; starting a second inside it would hide a second
    cost. The lead sees the catalog and chooses.
-6. **Findings are reported, not blocking.** `check_geometry` and the plan's
+7. **Findings are reported, not blocking.** `check_geometry` and the plan's
    arithmetic run on the result; only findings the change brought are named,
    and the part is left as asked, as the fast path does.
-7. **The name.** The builder already has a tool called `rewind` (`plan_step`),
+8. **The name.** The builder already has a tool called `rewind` (`plan_step`),
    and the harness has `rewind_points`. They belong to `geometryAgent` and to
    the build loop; the lead's tool is a different entry in a different
    agent's table, so nothing collides, but a grep for `rewind` finds both.
@@ -158,7 +172,7 @@ breaking it turns its test red.
   names coming out exactly as they went in, where an add lands, every refusal,
   and the inputs left untouched.
 - `test_rewind`, on the real kernel with every model entry point made to fail
-  the test if reached (52):
+  the test if reached (53):
   - a number, a parameter, an add at the end, an add before the finishing pass,
     a remove (middle and last), and several at once, each with no model call;
   - the recipe a rewind leaves can be rewound again;
@@ -172,9 +186,12 @@ breaking it turns its test red.
   - `lead_turn` over a real part, the lead's replies scripted: look, a change
     naming an entry that does not exist, the reason back, the right change,
     and the counterbore is cut. The lead is the only model asked.
-- `test_rewind_lead` (36, no kernel): what `recipe` shows and withholds, the
+- `test_rewind_lead` (48, no kernel): what `recipe` shows and withholds, the
   entry's refusals, the catalog refusal before a run opens, the lead's loop
-  with the reason in its next prompt, the typed boundary, the design block.
+  with the reason in its next prompt, the typed boundary, the design block, and
+  the protocol: absent from the standing prompt, present in the call after the
+  look and absent from the next turn's, a blind `rewind` refused with the look,
+  and the last-call and no-recipe exceptions.
 - `test_contracts`: the lead's claim that a change is built onto the part and
   put back on failure now holds for `_run_rewind` and `build_rewind` as well.
 
@@ -185,9 +202,9 @@ Not verified:
   correctly against a long recipe, whether it looks before it writes, and
   whether it picks `rewind` over `amend` and `replan`. This is the question
   the whole path rests on.
-- **The lead's context.** `recipe` puts a few thousand characters into a
-  prompt that persists across a conversation, and the lead's prompt grew by the
-  protocol above. Neither has been measured on a live turn.
+- **The lead's context.** `recipe` puts a few thousand characters into the
+  turn's prompt (more with a long recipe). Measured only by character count,
+  not on a live turn.
 - **Fusion.** The rewind and replay are the ones the fast path and `amend`
   already use there; `rewind` itself has not been run in Fusion.
 - **A recipe from a build that used hand-written scripts.** Refused only when
