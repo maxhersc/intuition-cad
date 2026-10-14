@@ -161,7 +161,23 @@ pipeline.ask_user = lambda q: "accept"
 tmp = Path(tempfile.mkdtemp(prefix="ai_cad_test_"))
 llm.create_run_log_dir = lambda brief: tmp
 
-summary = pipeline.run_pipeline("make me a mug")
+# A review only buys a rebuild when check_geometry holds a BLOCKING finding on
+# the part (an inspector quoting "fillet_radii_mm is empty" is not enough), so
+# the unfilleted mug above has to actually fail D1, as the real check does on a
+# part with no fillet in its timeline.
+_real_check_geometry = pipeline.design_checks.check_geometry
+
+
+def _unfilleted_check_geometry(*a, **k):
+    return list(_real_check_geometry(*a, **k)) + [pipeline.design_checks.Finding(
+        "D1", "no fillet in the timeline", blocking=True)]
+
+
+pipeline.design_checks.check_geometry = _unfilleted_check_geometry
+try:
+    summary = pipeline.run_pipeline("make me a mug")
+finally:
+    pipeline.design_checks.check_geometry = _real_check_geometry
 
 section("stage order")
 check("design gate runs before any geometry build",
@@ -1019,6 +1035,23 @@ check("  ...having been warned first",
 # for — which is how this insertion first broke three checks below it.
 pipeline.run_script_in_fusion = _fusion_fails
 
+def _review_loop_gate_open(ctx):
+    """Drive build_and_review with the rebuild gate held open.
+
+    These sections test the LOOP's own limits (stall, step caps, an unchanged
+    rebuild), which are only reachable by being allowed to rebuild. The gate
+    itself has its own section below; `test_convergence` and
+    `test_finish_summary` open it the same way for the same reason.
+    """
+    saved = pipeline._rebuild_warranted
+    pipeline._rebuild_warranted = lambda c, issues: True
+    try:
+        return pipeline.build_and_review("geometryAgent", ctx, "geometry",
+                                         lambda *a, **k: None)
+    finally:
+        pipeline._rebuild_warranted = saved
+
+
 section("the review loop stops adding builders")
 review_calls: list[str] = []
 
@@ -1045,7 +1078,7 @@ pipeline.ask_user = lambda q: (asked.append(q), "accept")[1]
 looping = pipeline.PipelineContext(brief="mug")
 looping.plan, looping.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
 looping.state = STATE
-pipeline.build_and_review("geometryAgent", looping, "geometry", lambda *a, **k: None)
+_review_loop_gate_open(looping)
 
 builds = review_calls.count("geometryAgent")
 check("a stalled build is NOT handed a critique and run again",
@@ -1088,7 +1121,7 @@ pipeline.run_script_in_fusion = _saved_run       # every script succeeds again
 endless = pipeline.PipelineContext(brief="mug")
 endless.plan, endless.requirements = PLAN_V2, SCRIPT["requirementsAgent"][0]["spec"]
 endless.state = STATE
-pipeline.build_and_review("geometryAgent", endless, "geometry", lambda *a, **k: None)
+_review_loop_gate_open(endless)
 
 spent = step_calls.count("geometryAgent")
 check("the phase's builder steps are capped across ALL attempts",
@@ -1388,7 +1421,7 @@ stuck.requirements = SCRIPT["requirementsAgent"][0]["spec"]
 stuck.state = STATE
 _saved = pipeline.get_agent_decision
 pipeline.get_agent_decision = _never_builds
-pipeline.build_and_review("geometryAgent", stuck, "geometry", lambda *a, **k: None)
+_review_loop_gate_open(stuck)
 pipeline.get_agent_decision = _saved
 
 check("the loop stopped after the first unchanged REBUILD",
@@ -1410,8 +1443,9 @@ check("the escalation names the real reason, not the review count",
 
 section("a failed review buys a rebuild only when something is measured")
 # A rebuild costs a critique and a builder phase. A verdict whose objections
-# name no measurement, with no blocking finding from check_geometry, is an
-# opinion of a render, and the part is accepted rather than rebuilt.
+# is an inspector's opinion, however many numbers it quotes, unless
+# check_geometry holds a BLOCKING finding on the part; otherwise the part is
+# accepted rather than rebuilt.
 
 
 def _gate_run(issues, findings):
@@ -1454,7 +1488,7 @@ check("unmeasured issues and no blocking finding: no critique",
       calls.count("critiqueAgent") == 0, str(calls))
 check("  ...and no rebuild", calls.count("geometryAgent") == 1, str(calls))
 check("  ...and the user is told why the part was accepted",
-      any("cite no measurement" in n for n in notes), str(notes[-3:]))
+      any("no measured check blocks" in n for n in notes), str(notes[-3:]))
 
 calls, _ = _gate_run(["D3: the handle looks a little thin."],
                      [_F("D1", "no fillet in the timeline", blocking=True)])
@@ -1462,17 +1496,27 @@ check("a blocking measured finding still buys a rebuild",
       calls.count("critiqueAgent") == 1 and calls.count("geometryAgent") == 2,
       str(calls))
 
-calls, _ = _gate_run(["D6: base_footprint_mm2 is 0, it balances on a point"], [])
-check("an issue citing a state field buys a rebuild",
+# 20261011_070636: the inspector quoted numbers, compared one body with the
+# planned size of the whole, was wrong, and the rebuild it bought made a right
+# part 24 mm tall. Quoting a number is no longer a reason to rebuild.
+calls, notes = _gate_run(["D6: base_footprint_mm2 is 0, it balances on a point"], [])
+check("an issue citing a state field alone buys no rebuild",
+      calls.count("critiqueAgent") == 0 and calls.count("geometryAgent") == 1,
+      str(calls))
+check("  ...and the user is told it was accepted",
+      any("no measured check blocks" in n for n in notes), str(notes[-3:]))
+calls, _ = _gate_run(["the base is 20.0 mm high instead of the required "
+                      "22.0 mm, causing it to lie on its side"], [])
+check("an issue citing a number with a unit alone buys no rebuild",
+      calls.count("critiqueAgent") == 0 and calls.count("geometryAgent") == 1,
+      str(calls))
+calls, _ = _gate_run(["the base is 20.0 mm high instead of 22.0 mm"],
+                     [_F("D4", "solid, no cavity", blocking=True)])
+check("the same objection WITH a blocking finding still buys a rebuild",
       calls.count("critiqueAgent") == 1 and calls.count("geometryAgent") == 2,
       str(calls))
-calls, _ = _gate_run(["D9: the rim is 3.3 mm tall, not 95"], [])
-check("an issue citing a number with a unit buys a rebuild",
-      calls.count("critiqueAgent") == 1, str(calls))
-check("the helper reads a measurement in either form",
-      pipeline._MEASURED_EVIDENCE.search("bbox_fill 0.785") is not None
-      and pipeline._MEASURED_EVIDENCE.search("wall 2 mm") is not None
-      and pipeline._MEASURED_EVIDENCE.search("D1: no fillets.") is None)
+check("the regex that made a quoted number sufficient is gone",
+      not hasattr(pipeline, "_MEASURED_EVIDENCE"))
 
 section("the agent boundary checks SHAPE, not just presence")
 # AGENT_TOOL_SPECS used to record which fields were required and nothing about
