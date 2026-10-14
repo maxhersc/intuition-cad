@@ -7653,32 +7653,24 @@ def _build_geometry_with_replan(ctx: PipelineContext, log,
               "different way.")
 
 
-#: What makes an inspector's objection MEASURED: a number with a unit, or a
-#: field of the exported state named outright. "D1: no fillets" is a reading of
-#: the render; "bbox_fill 0.785" and "rim 3.3 mm" are readings of the part.
-_MEASURED_EVIDENCE = re.compile(
-    r"\d(?:\.\d+)?\s*(?:mm2|mm3|mm²|mm³|mm|cm3|cm³|cm|%|deg\b|°)"
-    r"|\b(?:bbox_fill|base_footprint_mm2|base_span_mm|top_opening_mm2|"
-    r"through_holes|volume(?:_cm3)?|disjoint_lumps|max_overhang_deg|"
-    r"fillet_radii_mm|tangent_edges|bounding_box_mm)\b",
-    re.IGNORECASE)
-
-
 def _rebuild_warranted(ctx: PipelineContext, issues: list) -> bool:
     """Whether a failed review is worth a critique and a whole rebuild.
 
     A rebuild is the most expensive thing the review loop buys — a critique
-    call and a builder phase at ~50 s a call — and a verdict that names no
-    measurement is the reviewer's opinion of a picture. So a rebuild is bought
-    only when `check_geometry` holds a BLOCKING finding on the part as built,
-    or an issue cites measured evidence (a number with a unit, or a state field
-    by name). Anything else is accepted rather than rebuilt.
+    call and a builder phase at ~50 s a call — so it is bought only when
+    `check_geometry` holds a BLOCKING finding on the part as built: a fact the
+    harness measured itself. The inspector's own objection never buys one,
+    however many numbers it quotes.
+
+    That used to be enough when an issue merely cited "a number with a unit".
+    The number is the inspector's reading, not a measurement: 20261011_070636's
+    inspector wrote "the base is 20.0 mm high instead of the required 22.0 mm",
+    compared one body with the planned size of the whole, was wrong, and the
+    rebuild it bought made a correct part 24 mm tall. `issues` is kept in the
+    signature because the caller passes it and a later reader may want it.
     """
     findings = design_checks.check_geometry(ctx.plan, ctx.state, ctx.requirements)
-    if any(f.blocking for f in findings):
-        return True
-    return any(isinstance(i, str) and _MEASURED_EVIDENCE.search(i)
-               for i in issues or [])
+    return any(f.blocking for f in findings)
 
 
 def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
@@ -7767,9 +7759,9 @@ def build_and_review(agent_name: str, ctx: PipelineContext, phase: str,
         # materials review keeps its old behaviour.
         if phase == "geometry" and not _rebuild_warranted(ctx, issues):
             emit("note", text=(
-                f"accepting {phase} — the review's objections cite no "
-                f"measurement and no measured check blocks, so the part is "
-                f"accepted rather than rebuilt"))
+                f"accepting {phase} — no measured check blocks, and the "
+                f"review's objections alone do not buy a rebuild, so the "
+                f"part is accepted rather than rebuilt"))
             return
         # An issue that survived a rebuild AND the one after it is one this
         # builder cannot fix: the first rebuild was told about it, the second

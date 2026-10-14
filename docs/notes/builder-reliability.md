@@ -190,11 +190,13 @@ inspector at all. Two guards, both with tests:
     be allowed its rebuild.
   - **A failed geometry review only buys a rebuild when something is
     measured.** `_rebuild_warranted` lets the loop critique and rebuild only
-    when `check_geometry` holds a blocking finding on the part as built, or an
-    inspector issue cites measured evidence (a number with a unit, or a state
-    field such as `bbox_fill` by name). Otherwise the part is accepted with a
-    note, since a rebuild costs a critique and a builder phase to answer an
-    opinion of a render. The materials review is not gated. The review count
+    when `check_geometry` holds a blocking finding on the part as built. An
+    inspector issue alone, however many numbers it quotes, no longer buys one
+    (it used to, when it cited "a number with a unit" or a state field by
+    name; 20261011_070636's wrong "20.0 mm instead of 22.0 mm" bought a
+    rebuild that would have made a correct part 24 mm). Otherwise the part is
+    accepted with a note, since a rebuild costs a critique and a builder phase
+    to answer an opinion of a render. The materials review is not gated. The review count
     is checked after the stall, clock, budget and zero-script guards, so the
     user is told the guard's reason when both fire. `MAX_REVIEW_ITERATIONS`
     is 2: one rebuild.
