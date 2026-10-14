@@ -98,6 +98,7 @@ import plan_diff
 import plan_repair
 import research
 import revise
+import rewind_edit
 import session as design_session
 # Imported by name as well as by module, because `PipelineContext.research`
 # shadows the module inside its own annotation: in a class body the ASSIGNMENT
@@ -8358,18 +8359,9 @@ def _with_value(args: dict, name: str, value_mm: float) -> dict:
 
     A parameters step INSIDE the replayed range would otherwise set the old
     number straight back, and the edit would replay the build it replaced.
+    One copy, in `rewind_edit`, which sets the same number the same way.
     """
-    def items(raw):
-        if isinstance(raw, (list, tuple)):
-            return [str(x).strip() for x in raw]
-        return [x.strip() for x in str(raw or "").split(",") if x.strip()]
-
-    names, values = items(args.get("names")), items(args.get("values_mm"))
-    want = design_checks._dim_name(name)
-    values = [str(value_mm) if i < len(names)
-              and design_checks._dim_name(names[i]) == want else v
-              for i, v in enumerate(values)]
-    return {**args, "names": names, "values_mm": values}
+    return rewind_edit.with_value(args, name, value_mm)
 
 
 def _replay_from(recipe: list, start: int, plan: dict | None, name: str,
@@ -9360,6 +9352,119 @@ def _apply_material(material: str) -> bool:
     response = run_script_in_fusion(_material_script(material))
     return (response.get("status") == "success"
             and (backend.is_kernel() or "Applied" in (response.get("stdout") or "")))
+
+
+def _dry_render(entry: dict, plan: dict, state: dict) -> str:
+    """Why *entry* would not render with the plan's parameters and the document's,
+    or "". The catalog's own check, run before anything is rewound."""
+    action = fusion_actions.get(str(entry.get("action") or ""))
+    if action is None:
+        return f"`{entry.get('action')}` is not in this catalog"
+    lookup = PipelineContext(brief="")
+    lookup.plan, lookup.state = plan, state
+    try:
+        fusion_actions.render(
+            action, _resolve_slot_names(action, dict(entry.get("args") or {}), lookup))
+    except fusion_actions.ActionError as exc:
+        return f"{action.id}: {exc}"
+    return ""
+
+
+def build_rewind(ctx: PipelineContext, base_plan: dict, base_recipe: list,
+                 rewound: "rewind_edit.Rewound", *,
+                 material: str = "") -> tuple[bool, str]:
+    """Replay *rewound*'s recipe onto the part *base_recipe* built. Returns (ok, why).
+
+    REWIND, THEN REPLAY, WITH NO MODEL (REWIND.md). The document goes back to
+    just before the first entry the changes touch — the revert the fast path,
+    `build_amendment` and the batch undo already use — and every entry from
+    there is run again, the changed and added ones as the changes wrote them
+    and the rest as they were recorded. Each is rendered by the catalog and
+    guarded by its own outcome check, so a change is held to exactly what a
+    build is. Nothing before the first change is touched.
+
+    ALL OR NOTHING, as in `build_amendment`: an entry that does not replay
+    puts the document back (rewound again, the old tail replayed), restores
+    the plan and the recipe, and *why* names the entry and the error. Every
+    changed entry is also rendered BEFORE anything is rewound, so a change
+    the catalog refuses costs the part nothing.
+    """
+    start = rewound.first
+    new_tail = [dict(e) for e in rewound.recipe[start:]]
+    old_tail = [dict(e) for e in base_recipe[start:]]
+    prefix = [dict(e) for e in rewound.recipe[:start]]
+    ctx.refresh_state()
+    design = str((ctx.state or {}).get("design_name") or "")
+    for index in rewound.changed:
+        problem = _dry_render(rewound.recipe[index], rewound.plan, ctx.state)
+        if problem:
+            return False, (f"entry {index + 1} would not build ({problem}). "
+                           f"The part is as it was.")
+    point = ((old_tail[0]["timeline_before"], list(old_tail[0].get("params_before") or []))
+             if old_tail else (llm.timeline_len(ctx.state) or 0,
+                               _param_names(ctx.state)))
+    where = f"from entry {start + 1} of {len(rewound.recipe)}" if new_tail else "at the end"
+    emit("note", text=f"rewinding the part {where}: "
+                      + (f"replaying {len(new_tail)} entr{'y' if len(new_tail) == 1 else 'ies'} "
+                         f"with the change, no model call"
+                         if new_tail else "nothing after the change to replay"))
+    _trail(ctx, f"rewind from entry {start + 1}: replay {len(new_tail)} of "
+                f"{len(rewound.recipe)}, no model")
+
+    def rewind() -> bool:
+        if llm.timeline_len(ctx.state) == point[0]:
+            return True
+        response = revert_design_to(point[0], point[1], design)
+        ctx.state = response.get("state") or ctx.state
+        return response.get("status") == "success"
+
+    def sequenced(entries: list[dict]) -> list[dict]:
+        for entry in entries:
+            entry["seq"] = ctx.build_seq
+            ctx.build_seq += 1
+        return entries
+
+    def put_back(why: str) -> tuple[bool, str]:
+        """Rewind again and replay the build that already worked."""
+        emit("note", text=f"the change did not build ({_clip(why, 160)}); "
+                          f"putting the part back as it was")
+        restored = rewind()
+        replayed: list[dict] = []
+        if restored:
+            error, replayed, ctx.state = _replay_entries(
+                old_tail, base_plan, ctx.state, render_last=not material,
+                first_number=start + 1)
+            restored = not error
+        ctx.plan = base_plan
+        ctx.recipe = [dict(e) for e in base_recipe[:start]] + sequenced(replayed)
+        ctx.gated = _plan_substance(base_plan)
+        if material:
+            _apply_material(material)
+        ctx.refresh_state()
+        return False, (f"{why}. The part is back as it was."
+                       if restored else
+                       f"{why}. Putting it back failed as well, so the part "
+                       f"stops before entry {start + 1}: ask for a rebuild.")
+
+    if not rewind():
+        return False, "could not rewind the part to before the change"
+    ctx.build_seq = max([e.get("seq", 0) for e in base_recipe] + [-1]) + 1
+    ctx.rewind_points = {}
+    ctx.build_outcome = None
+    error, replayed, ctx.state = _replay_entries(
+        new_tail, rewound.plan, ctx.state, render_last=not material,
+        first_number=start + 1)
+    if error:
+        return put_back(error)
+    ctx.plan = rewound.plan
+    ctx.recipe = prefix + sequenced(replayed)
+    ctx.gated = _plan_substance(ctx.plan)
+    if material:
+        _apply_material(material)
+    ctx.refresh_state()
+    emit("state", state=ctx.state, state_text=ctx.state_text)
+    emit("render")
+    return True, ""
 
 
 ENTRIES = ("research", "requirements", "plan", "geometry", "review", "materials",
