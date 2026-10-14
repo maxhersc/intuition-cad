@@ -80,9 +80,12 @@ the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 - `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent),
   default: same as `NVIDIA_MODEL` (see below for why)
 - `NVIDIA_VISION_MODEL` — review agents that see the render
-  (default `meta/llama-3.2-90b-vision-instruct`). **The one model default no
-  measurement has ever touched** — see **The vision model was never
-  benchmarked** below, and `python model_bench.py --vision`.
+  (default `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`). Probed on 2026-10-14
+  with a test image: `meta/llama-3.2-90b-vision-instruct` and
+  `meta/llama-3.2-11b-vision-instruct` also answered correctly on the free key,
+  but the omni model had the steadiest latency. Still not benchmarked on a real
+  render — see **The vision model was never benchmarked** below, and
+  `python model_bench.py --vision`.
 - `NVIDIA_BASE_URL` — override the endpoint
 
 The free tier is **flaky and slow**: requests can queue for minutes and the
