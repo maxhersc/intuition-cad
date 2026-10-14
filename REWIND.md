@@ -1,9 +1,10 @@
 # Rewind — change a built part by editing its recipe
 
-**Status: implemented 2026-10-13**, in the commit order of section 5.
-Section 7 says what is and is not verified. Driven end to end on the real
-kernel, with the lead's replies scripted. **Not yet run against a live model
-or in Fusion.**
+**Status: implemented 2026-10-13, run live on the kernel 2026-10-14**, in the
+commit order of section 5. Section 7 says what is and is not verified, and
+section 8 what the live runs found. Driven end to end on the real kernel with
+the lead scripted, and on a real Pi 5 build with the real lead. **Not yet run
+in Fusion.**
 
 Goal: a change to a part that already exists costs what the lead's own turn
 costs, and nothing more. "Make the lid holes 4 mm", "add a counterbore", "drop
@@ -76,6 +77,28 @@ a rewind point.
   `EntryRefused`, which `lead_turn` already hands back to the lead as a tool
   result: nothing ran, no run opened, no ledger row, and the lead writes it
   again within its three calls.
+- **A change that did not build goes back to the lead.** The rolled-back
+  failure names the entry in the lead's own numbering ("entry 17
+  ([face_pocket], plan step 17) would not build", or "the `hole` you added"),
+  not the replay's, which an add shifts. If the part is exactly as it was
+  (`REWIND_ROLLED_BACK`) the lead gets it as a result and writes another change
+  inside its calls; if putting it back failed too, the turn ends.
+- **The calls a rewind turn has.** An ordinary turn has `MAX_LEAD_STEPS` (3).
+  A turn that looks at a recipe or writes a rewind has `REWIND_RETRY_STEPS` (4)
+  more, because a change is written against numbers and a catalog and the harness
+  refuses what does not build; the look and the first write already use two.
+- **An unlabelled action is placed, conservatively.** A builder that sends a
+  batch of one action labels some and forgets one, and a recipe with ONE action
+  it cannot place is refused by `amend` and `rewind`. `infer_plan_steps` gives
+  such an entry the plan step of an adjacent entry of the same action, marks it
+  `plan_step_inferred`, and `lead_turn` applies it to the session at the start
+  of each turn and says so. Anything it cannot place stays refused.
+- **An add's plan line is optional.** The harness writes one from the action
+  and its slots in the plan's own `[action] ...` form, and says it did.
+- **`amend` needs the look first.** An `amend` chosen without having looked at
+  `recipe` this turn is refused with the look: it costs several model calls and
+  `rewind` none, so the lead is made to see what the catalog can do before it
+  chooses the slow path. Not when there is no recipe to look at.
 - **All or nothing.** If an entry fails to replay, the document is rewound
   again and the old tail replayed, the plan and recipe are put back, and the
   user is told which entry failed. Same as `build_amendment`'s `put_back`.
@@ -147,10 +170,12 @@ a rewind point.
    `MAX_LEAD_STEPS`; a change that does not apply uses exactly that. No cap or
    second prompt of its own.
 5. **`recipe` shows slots for the actions the part was built with, and for any
-   the lead names.** The whole catalog's slots are about 36,000 characters;
-   the index plus the recipe's own actions is a few thousand. Adding an action
-   the part has none of costs one more `recipe` call naming it, inside the
-   same turn.
+   the lead names.** The whole catalog's slots are about 36,000 characters.
+   The look is about 20,000 on the live Pi 5 recipe (22 entries, eight kinds of
+   action, `[enclosure]` alone having 15 slots), which put the lead's prompt at
+   about 31,000 characters on the calls after it; the first estimate of "a few
+   thousand" was wrong. Adding an action the part has none of costs one more
+   `recipe` call naming it, inside the same turn.
 6. **No automatic fallback from `rewind` to `amend`.** A run is one metered
    unit with one ledger row; starting a second inside it would hide a second
    cost. The lead sees the catalog and chooses.
@@ -167,12 +192,12 @@ a rewind point.
 Verified without a live model or Fusion. Each new guard was mutation-checked:
 breaking it turns its test red.
 
-- `test_rewind_edit` (70): the three kinds of change, the plan following the
+- `test_rewind_edit` (87): the three kinds of change, the plan following the
   recipe (numbering, citations, `plan_step` on every entry), entries no change
   names coming out exactly as they went in, where an add lands, every refusal,
   and the inputs left untouched.
 - `test_rewind`, on the real kernel with every model entry point made to fail
-  the test if reached (53):
+  the test if reached (55):
   - a number, a parameter, an add at the end, an add before the finishing pass,
     a remove (middle and last), and several at once, each with no model call;
   - the recipe a rewind leaves can be rewound again;
@@ -186,27 +211,30 @@ breaking it turns its test red.
   - `lead_turn` over a real part, the lead's replies scripted: look, a change
     naming an entry that does not exist, the reason back, the right change,
     and the counterbore is cut. The lead is the only model asked.
-- `test_rewind_lead` (48, no kernel): what `recipe` shows and withholds, the
+- `test_rewind_lead` (68, no kernel): what `recipe` shows and withholds, the
   entry's refusals, the catalog refusal before a run opens, the lead's loop
   with the reason in its next prompt, the typed boundary, the design block, and
   the protocol: absent from the standing prompt, present in the call after the
   look and absent from the next turn's, a blind `rewind` refused with the look,
-  and the last-call and no-recipe exceptions.
+  and the no-recipe exception; the retry room, a rolled-back failure going back
+  to the lead and a half-built part not, the lead's own change echoed beside a
+  refusal, a blind `amend` refused with the look, and an unlabelled action
+  healed at the start of a turn.
 - `test_contracts`: the lead's claim that a change is built onto the part and
   put back on failure now holds for `_run_rewind` and `build_rewind` as well.
 
 Not verified:
 
-- **A live model.** Whether the real lead writes valid slots for an add
-  without a builder's retry loop to correct it, whether it numbers entries
-  correctly against a long recipe, whether it looks before it writes, and
-  whether it picks `rewind` over `amend` and `replan`. This is the question
-  the whole path rests on.
-- **The lead's context.** `recipe` puts a few thousand characters into the
-  turn's prompt (more with a long recipe). Measured only by character count,
-  not on a live turn.
+- **A live model, beyond one real case.** Section 8: it took three rounds of
+  fixes from live runs to get the Pi 5 counterbore to build, and the final
+  version has built it once. The lead's choices vary run to run (one run chose
+  `amend` without looking, before the look was enforced), so one success is not
+  a rate.
+- **The lead's context.** The look is about 20,000 characters on a 22-entry
+  recipe, and the prompt after it about 31,000 (section 6, item 5). It has been
+  run, not weighed against the free tier's latency over many turns.
 - **Fusion.** The rewind and replay are the ones the fast path and `amend`
-  already use there; `rewind` itself has not been run in Fusion.
+  already use there; `rewind` itself has been run only on the kernel.
 - **A recipe from a build that used hand-written scripts.** Refused only when
   an entry has no plan step, as for `amend`.
 - **The Mac app.** A rewind is one run card; `Rewind` is in `tui._STAGE_NAMES`
@@ -219,3 +247,57 @@ Not verified:
 
 The live check is the case that started this: the Pi 5 case, then
 "counterbore the lid screws", on the kernel. Then the same change in Fusion.
+
+## 8. What the live runs found (2026-10-14, kernel)
+
+A live Pi 5 case was built (20261014_000458), which took 30 minutes, one pause
+and an accepted review the inspector got wrong, and its recipe and plan (22
+actions, 20 plan steps) were replayed into a fresh kernel document with no
+model. Then "counterbore the lid screws" went to the real lead, five times.
+
+1. **The part could not be changed at all.** The builder had sent one of three
+   `fillet_edges` in a batch without a plan step, and both `amend` and
+   `rewind` refuse a recipe with an action they cannot place. Fixed:
+   `infer_plan_steps`, section 3.
+2. **`amend` chose first, and failed.** With no look required, the lead went
+   straight to `amend`; its planner's edit then had `plan_repair` re-lay-out
+   the board case (15 steps replaced), and 7 changed steps exceeds the cap of 6,
+   so it was refused as a replan. **Not fixed**: any amendment to a known
+   board's case will meet this, because `plan_repair._board_case_layout` runs on
+   the amended plan. It is the reason `rewind` does not go through the plan
+   gate, and a defect in `amend` as it stands.
+3. **The right first change, refused, then abandoned.** The lead's first write
+   was the one a person would make (the enclosure's `closure=screws` and
+   `screw_head=counterbore`); the enclosure refused it ("the lid must be at
+   least 4 mm thick; lid_mm is 2"), and the lead then dropped it for four hand
+   counterbores with no plan line, which was refused for that. Fixed: the plan
+   line is optional, the refusal echoes the lead's own change beside the
+   reason, and the protocol says to keep what was right and fix only what the
+   reason names.
+4. **A change that built, then broke a kept action.** With the lid at 4 mm the
+   GPIO opening's 2 mm depth no longer cut through, the replay failed at that
+   entry, the part was put back (same volumes, same 28 features), and the
+   turn ended. Fixed: the failure names the entry in the lead's numbering and
+   goes back to the lead as a result, and the protocol says a kept action may
+   need its own change.
+5. **A value that was another action's slot.** The lead wrote
+   `depth_mm: "lid_mm"` and was refused. Fixed: the look lists the plan's
+   parameters, and the protocol says a value names a parameter and nothing else.
+6. **Too few calls.** Each fix above needed a call, and three were not
+   enough: now `REWIND_RETRY_STEPS`.
+
+**The last run**, with all of the above in: the lead looked (`recipe`, naming
+`counterbore`), wrote four `counterbore` adds on the lid at the four post
+positions, and the harness replayed 24 entries in about 5 seconds with no model
+call. The Lid went from 1 to 5 through-holes, 33 to 45 faces and 28 to 32
+timeline features, and lost 0.105 cm³, which is four recesses of Ø4.5 x 1.5
+plus a Ø2.5 hole through the 0.5 mm left. "Undo that" was the lead's `undo`
+and returned the Lid to 11.6016 cm³, 1 hole, 28 features. Two lead calls made
+the change; nothing else called a model.
+
+**What it does not show.** The lid in this build is `closure=lip`, so there are
+no lid screws to counterbore, and the lead put holes at the board posts; that
+is the lead's reading of an ambiguous sentence and not checked against what the
+user meant. The driver (a scratchpad script, not in the repo) restored the
+saved session by replaying its recipe, then called `handle_input` with the
+kernel backend and the real model.
