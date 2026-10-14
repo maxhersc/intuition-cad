@@ -900,8 +900,19 @@ _PHONE_SPEC = {
     ],
 }
 _probs = design_checks.spec_opening_problems(_PHONE_SPEC)
-check("openings measured from the article's edge are caught: 3 of the 4",
-      len(_probs) == 3, _probs)
+# ALL FOUR. This said "3 of the 4" while positions were read through
+# `_number`, which is for sizes and drops zero and negatives: the USB-C
+# opening's `z_mm: 0` was never checked, and it hangs 3.5 mm below the case.
+check("openings measured from the article's edge are caught: all 4",
+      len(_probs) == 4, _probs)
+check("  ...the USB-C at z_mm 0 among them — a zero is a position",
+      any("USB-C" in p and "-3.5" in p for p in _probs), _probs)
+check("  ...and a NEGATIVE place is checked too",
+      len(design_checks.spec_opening_problems({
+          "dimensions_mm": {"length": 75.6, "width": 151.6, "thickness": 12.0},
+          "features": [{"type": "opening", "for": "volume up", "face": "-X",
+                        "along_mm": -80, "z_mm": 6, "width_mm": 8,
+                        "height_mm": 3}]})) == 1)
 check("  ...a side opening is told its height above the floor is 0 to 12",
       any("volume up" in p and "0 to 12" in p for p in _probs), _probs)
 check("  ...a top opening is told the place is along_mm and across_mm",
@@ -909,7 +920,7 @@ check("  ...a top opening is told the place is along_mm and across_mm",
 check("  ...and spec_findings carries them, blocking",
       sum(1 for f in design_checks.spec_findings(_PHONE_SPEC, "a phone case")
           if f.blocking and "above the floor" in f.text
-          or "across the face" in f.text) == 3)
+          or "across the face" in f.text) == 4)
 _FIXED = {
     "dimensions_mm": {"length": 75.6, "width": 151.6, "thickness": 12.0},
     "features": [
@@ -943,10 +954,21 @@ check("a wall opening that runs to the very edge (a notch) is not a position fau
           "features": [{"type": "opening", "for": "notch", "face": "-Y",
                         "along_mm": 0, "z_mm": 5, "width_mm": 40,
                         "height_mm": 10}]}) == [])
-_plan_findings = design_checks._spec_position_findings({}, _PHONE_SPEC)
+_copying = {"parameters": [{"name": "volume_up_z", "value_mm": 84.0}],
+            "steps": ["1. [face_pocket] Cut volume up opening on face -X at "
+                      "Y=volume_up_z."]}
+_plan_findings = design_checks._spec_position_findings(_copying, _PHONE_SPEC)
 check("the plan gate tells the planner not to copy the spec's numbers",
       len(_plan_findings) == 1 and _plan_findings[0].blocking
-      and "Do not copy" in _plan_findings[0].text, _plan_findings)
+      and "Do not copy" in _plan_findings[0].text and "states 84" in _plan_findings[0].text,
+      _plan_findings)
+# ...but blocks only a plan that DOES copy one: the planner cannot change the
+# spec, and 20261013_200602's gate failed every plan for a number none used.
+_clean_plan = design_checks._spec_position_findings(
+    {"parameters": [], "steps": ["1. [extrude_rectangle] Block -> solid 'Case'."]},
+    _PHONE_SPEC)
+check("  ...and leaves a plan that copies none of them with a note, not a block",
+      len(_clean_plan) == 1 and not _clean_plan[0].blocking, _clean_plan)
 check("  ...and is silent for a correct spec",
       design_checks._spec_position_findings({}, _FIXED) == [])
 check("the requirements prompt defines the frame for every face",
@@ -956,4 +978,238 @@ check("the requirements prompt defines the frame for every face",
           "agents.requirementsAgent", fromlist=["x"]).INSTRUCTIONS)
 
 
-raise SystemExit(report(min_checks=108))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a spec opening becomes a face_pocket call by arithmetic, not by model")
+# 20261013_154755 converted each opening's place three times, by model, in
+# three frames, and never got the volume buttons onto the part. The harness
+# now does the sum once, against the body as built.
+_box = {"min": [-37.8, -75.8, -6.0], "max": [37.8, 75.8, 6.5]}
+_place = {f["for"]: design_checks.spec_opening_place(f) for f in _FIXED["features"]}
+check("every opening of the centre-measured spec has a complete place",
+      all(_place.values()), _place)
+check("  ...and one with a position missing has none",
+      design_checks.spec_opening_place({"type": "opening", "face": "-Y",
+                                        "width_mm": 5, "height_mm": 3}) is None)
+_vol, _why = design_checks.opening_pocket_args(_place["volume up"], _box)
+check("a -X wall opening lands ON that wall, 45 along +Y, 6 above the bottom",
+      _vol is not None and _vol["face"] == "left"
+      and (_vol["center_x_mm"], _vol["center_y_mm"], _vol["center_z_mm"])
+      == (-37.8, 45.0, 0.0), (_vol, _why))
+check("  ...its size along the wall first (face_pocket's first axis is Y there)",
+      _vol["length_mm"] == 8 and _vol["width_mm"] == 3 and _vol["shape"] == "rect")
+_usb = design_checks.opening_pocket_args(_place["USB-C"], _box)[0]
+check("a -Y wall opening is on the front face, centred on the line",
+      _usb["face"] == "front" and _usb["center_y_mm"] == -75.8
+      and _usb["center_x_mm"] == 0.0 and _usb["length_mm"] == 12.5, _usb)
+_cam = design_checks.opening_pocket_args(_place["camera"], _box)[0]
+check("a -Z opening takes along_mm in X and across_mm in Y from the centre",
+      _cam["face"] == "bottom" and (_cam["center_x_mm"], _cam["center_y_mm"])
+      == (-20.0, 60.0) and _cam["center_z_mm"] == -6.0, _cam)
+_shifted = {"min": [10.0, 20.0, 5.0], "max": [85.6, 171.6, 17.0]}
+_vol2 = design_checks.opening_pocket_args(_place["volume up"], _shifted)[0]
+check("a part NOT centred on the origin is placed from its own centre and bottom",
+      (_vol2["center_x_mm"], _vol2["center_y_mm"], _vol2["center_z_mm"])
+      == (10.0, 140.8, 11.0), _vol2)
+_off = dict(_place["volume up"], along=80.0)
+check("an opening that does not fit on its wall is refused, not moved",
+      design_checks.opening_pocket_args(_off, _box)[0] is None
+      and "151.6" in design_checks.opening_pocket_args(_off, _box)[1])
+_turned = {"min": [-75.8, -37.8, -6.0], "max": [75.8, 37.8, 6.5]}
+check("  ...and so is the spec's camera on a part turned the other way round",
+      design_checks.opening_pocket_args(_place["camera"], _turned)[0] is None)
+check("a round opening (dia_mm only) is cut round",
+      design_checks.opening_pocket_args(design_checks.spec_opening_place(
+          {"type": "opening", "for": "lanyard", "face": "+Y", "along_mm": 30,
+           "z_mm": 6, "dia_mm": 4}), _box)[0]["shape"] == "round")
+check("no bounding box, no placement",
+      design_checks.opening_pocket_args(_place["USB-C"], {})[0] is None)
+
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a case round a device holds it, and leaves a screen open")
+# Both live iPhone 16 cases of 20261013 wrote `article: null` and listed no
+# screen: each plan shut the phone in a box with a 5 mm hole over its display.
+import research  # noqa: E402
+_F = lambda f, v: research.Fact(field=f, value=f"{v} mm", value_mm=v,  # noqa: E731
+                                source="https://example.com", quote=f"{v} mm",
+                                status=research.VERIFIED)
+_dims = [_F("height", 147.6), _F("width", 71.6), _F("depth", 7.8)]
+_brief = "A protective case.\n\nThe user's own words:\nMake a phone case for an iPhone 16"
+_live = {"dimensions_mm": {"length": 152.0, "width": 76.0, "thickness": 12.2},
+         "article": None, "features": [
+    {"type": "opening", "for": "rear camera", "face": "-Z", "along_mm": 45,
+     "across_mm": -20, "width_mm": 26, "height_mm": 26},
+    {"type": "opening", "for": "front speaker", "face": "+Z", "along_mm": 70,
+     "across_mm": 0, "width_mm": 3, "height_mm": 3}]}
+_art = design_checks.article_from_research(_live, _dims, "", _brief, device="iPhone 16")
+check("a case round a named device records it as the article, carried",
+      _art is not None and _art[0]["article"]["what"] == "iPhone 16"
+      and _art[0]["article"]["size_mm"] == [147.6, 71.6, 7.8]
+      and _art[0]["article"]["carried"] is True and "count" not in _art[0]["article"],
+      _art and _art[0]["article"])
+check("  ...never over an article the spec already has",
+      design_checks.article_from_research(_art[0], _dims, "", _brief,
+                                          device="iPhone 16") is None)
+check("  ...and not from unverified sizes",
+      design_checks.article_from_research(_live, [], "", _brief, device="iPhone 16") is None)
+_scr = design_checks.screen_opening(_art[0], "iPhone 16", _brief)
+_feats = {f["for"]: f for f in _scr[0]["features"]} if _scr else {}
+check("the screen is left open: its footprint less the lip, on +Z, along the case's length",
+      _scr is not None and _feats.get("screen", {}).get("face") == "+Z"
+      and (_feats["screen"]["width_mm"], _feats["screen"]["height_mm"])
+      == (round(147.6 - 2 * design_checks.SCREEN_LIP_MM, 2),
+          round(71.6 - 2 * design_checks.SCREEN_LIP_MM, 2)), _scr)
+check("  ...an earpiece hole inside it goes, the camera on the back stays",
+      "front speaker" not in _feats and "rear camera" in _feats, list(_feats))
+check("  ...and the screen opening is one the harness can place",
+      design_checks.opening_pocket_args(
+          design_checks.spec_opening_place(_feats["screen"]),
+          {"min": [-76, -38, 0], "max": [76, 38, 12.2]})[0] is not None)
+check("a spec that already opens the face is left alone",
+      design_checks.screen_opening(_scr[0], "iPhone 16", _brief) is None)
+check("a device used through no face, or a part that is not a case, is left alone",
+      design_checks.screen_opening(_art[0], "Jetson Nano", _brief) is None
+      and design_checks.screen_opening(
+          _art[0], "iPhone 16", "Make a stand that holds an iPhone 16") is None)
+
+
+section("the spec's frame is the part's frame — 20261013_185334")
+# Its spec was 150.64 x 74.63 x 10.81 (X along the length) with the display
+# 71.63 x 147.64 — the phone's own size, turned across — and the USB-C and
+# microphones placed with across_mm on the -X wall. Its plan stood the part
+# on end: envelope 74.63 x 10.81 x 150.64.
+_turned_spec = {
+    "dimensions_mm": {"length": 150.64, "width": 74.63, "thickness": 10.81},
+    "article": {"what": "iPhone 16", "size_mm": [71.63, 147.64, 7.81], "carried": True},
+    "features": [
+        {"type": "opening", "for": "display", "face": "+Z", "along_mm": 0,
+         "across_mm": 0, "width_mm": 71.63, "height_mm": 147.64},
+        {"type": "opening", "for": "USB-C", "face": "-X", "along_mm": 0,
+         "across_mm": 0, "width_mm": 6.6, "height_mm": 3.91},
+        {"type": "opening", "for": "bottom mic", "face": "-X", "along_mm": 10,
+         "z_mm": 5.4, "diameter_mm": 2.0}]}
+_tp = design_checks.spec_opening_problems(_turned_spec)
+check("a top opening is measured along X and across Y, each against its own side",
+      any("display" in p and "74.63 mm across in Y" in p for p in _tp), _tp)
+check("  ...a side-wall opening placed with across_mm is told to use z_mm",
+      any("USB-C" in p and "gives across_mm" in p for p in _tp), _tp)
+check("  ...and a ±X wall is as long as the part is wide, not as long as it is long",
+      design_checks.spec_opening_problems({
+          "dimensions_mm": {"length": 150, "width": 75, "thickness": 11},
+          "features": [{"type": "opening", "for": "button", "face": "-X",
+                        "along_mm": 50, "z_mm": 5, "width_mm": 8,
+                        "height_mm": 3}]}) != [])
+check("diameter_mm is read as a round opening's size",
+      design_checks.spec_opening_place(_turned_spec["features"][2])["w"] == 2.0)
+_fixed_scr = design_checks.screen_opening(_turned_spec, "iPhone 16", _brief)
+_disp = [f for f in (_fixed_scr[0]["features"] if _fixed_scr else [])
+         if f.get("face") == "+Z"]
+check("a display opening as big as the phone is given its lip, along the length",
+      len(_disp) == 1 and (_disp[0]["width_mm"], _disp[0]["height_mm"])
+      == (round(147.64 - 2 * design_checks.SCREEN_LIP_MM, 2),
+          round(71.63 - 2 * design_checks.SCREEN_LIP_MM, 2))
+      and "leaves no lip" in _fixed_scr[1], _fixed_scr)
+_on_end = {"design_intent": {"envelope_mm": {"width": 74.63, "depth": 10.81,
+                                             "height": 150.64}}, "steps": []}
+_ff = design_checks._spec_frame_findings(_on_end, _turned_spec)
+check("a plan that builds the spec's part on other axes is blocked",
+      len(_ff) == 1 and _ff[0].blocking and "X 150.64" in _ff[0].text, _ff)
+check("  ...and silent when it builds it in the spec's axes, or sized otherwise",
+      design_checks._spec_frame_findings({"design_intent": {"envelope_mm": {
+          "width": 150.64, "depth": 74.63, "height": 10.81}}}, _turned_spec) == []
+      and design_checks._spec_frame_findings({"design_intent": {"envelope_mm": {
+          "width": 80, "depth": 12, "height": 160}}}, _turned_spec) == [])
+check("  ...or when the spec places no opening, where the frame decides nothing",
+      design_checks._spec_frame_findings(_on_end, {
+          "dimensions_mm": _turned_spec["dimensions_mm"], "features": []}) == [])
+
+_stacked = {"dimensions_mm": {"length": 151.6, "width": 75.6, "thickness": 11.8},
+            "features": [
+    {"type": "opening", "for": f, "face": "+Y", "along_mm": 0, "z_mm": z,
+     "width_mm": 4, "height_mm": 4} for f, z in (("volume up", 5.9),
+                                                 ("volume down", 3.9))]}
+check("two openings stacked into one place on a wall are one hole, and said so",
+      any("volume up and volume down" in p and "overlap" in p
+          for p in design_checks.spec_opening_problems(_stacked)),
+      design_checks.spec_opening_problems(_stacked))
+_spaced = json.loads(json.dumps(_stacked))
+_spaced["features"][1].update(along_mm=-12, z_mm=5.9)
+check("  ...while the same buttons in a row along the wall are not",
+      design_checks.spec_opening_problems(_spaced) == [])
+
+# 20261013_200602: the overlap check sent back a good spec for a front camera
+# inside (and just clipping) the screen opening, and the re-ask was worse.
+_win = {"dimensions_mm": {"length": 151.8, "width": 75.8, "thickness": 12},
+        "features": [
+    {"type": "opening", "description": "Screen opening (lip 1 mm)", "face": "+Z",
+     "along_mm": 0, "across_mm": 0, "width_mm": 145.64, "height_mm": 69.63},
+    {"type": "opening", "description": "Front camera opening", "face": "+Z",
+     "along_mm": 71.82, "across_mm": 0, "width_mm": 3.83, "height_mm": 3.83},
+    {"type": "opening", "description": "Earpiece", "face": "+Z",
+     "along_mm": 60, "across_mm": 0, "width_mm": 10, "height_mm": 2}]}
+check("a hole inside or clipping a window is not two openings in one place",
+      design_checks.spec_opening_problems(_win) == [],
+      design_checks.spec_opening_problems(_win))
+check("an opening's name is read from its description when it has no `for`",
+      [design_checks._opening_name(f) for f in _win["features"]]
+      == ["Screen", "Front camera", "Earpiece"])
+
+# 20261013_203643: buttons 0.45 mm across (the drawing's protrusion read as
+# a size), and the rear camera, flash and rear mic placed on the screen side.
+check("an opening under a millimetre is reported as not a size",
+      any("0.45 mm across" in p for p in design_checks.spec_opening_problems({
+          "dimensions_mm": {"length": 152, "width": 76, "thickness": 12.2},
+          "features": [{"type": "opening", "for": "side button", "face": "-Y",
+                        "along_mm": 20, "z_mm": 6, "width_mm": 0.45,
+                        "height_mm": 0.45}]})))
+_rearz = {"dimensions_mm": {"length": 152, "width": 76, "thickness": 12.2},
+          "article": {"what": "iPhone 16", "size_mm": [147.64, 71.63, 7.81]},
+          "features": [{"type": "opening", "for": n, "face": "+Z", "along_mm": 60,
+                        "across_mm": a, "width_mm": 8, "height_mm": 8}
+                       for n, a in (("rear camera module", 25), ("flash", 15),
+                                    ("front camera", 0))]}
+_rz = design_checks.screen_opening(_rearz, "iPhone 16", _brief)
+_rzf = {f.get("for"): f.get("face") for f in _rz[0]["features"]} if _rz else {}
+check("a rear camera and flash on the screen side go to the back, not into the window",
+      _rzf.get("rear camera module") == "-Z" and _rzf.get("flash") == "-Z"
+      and "front camera" not in _rzf and _rzf.get("screen") == "+Z", _rzf)
+
+check("an opening the spec gives no name is reported",
+      any("says nothing of what it is for" in p
+          for p in design_checks.spec_opening_problems({
+              "dimensions_mm": {"length": 152, "width": 76, "thickness": 12},
+              "features": [{"type": "opening", "face": "-X", "along_mm": 0,
+                            "z_mm": 6, "width_mm": 12, "height_mm": 6}]})))
+
+# 20261013_212729: USB-C and speakers on the back, the rear camera on an end.
+_wrongfaces = {"article": {"what": "iPhone 16", "size_mm": [147.6, 71.6, 7.8]},
+               "dimensions_mm": {"length": 152, "width": 76, "thickness": 12},
+               "features": [
+    {"type": "opening", "for": f, "face": face, "along_mm": a, "z_mm": 6,
+     "across_mm": 0, "width_mm": 6, "height_mm": 4} for f, face, a in (
+        ("USB-C", "-Z", -38), ("rear camera", "-X", -20), ("volume up", "+Y", 30),
+        ("front camera", "+Z", 60), ("bottom speaker", "-X", 15))]}
+_wf = design_checks._device_face_findings(_wrongfaces, _brief)
+check("a phone case's connector on the back and rear camera on an end are reported",
+      len(_wf) == 1 and "USB-C on -Z" in _wf[0].text and "rear camera on -X" in _wf[0].text
+      and "volume up" not in _wf[0].text and "front camera" not in _wf[0].text, _wf)
+check("  ...and not for a part that is not a case round a screened device",
+      design_checks._device_face_findings(_wrongfaces, "Make a stand for an iPhone 16") == []
+      and design_checks._device_face_findings(
+          dict(_wrongfaces, article={"what": "Jetson Nano", "size_mm": [100, 80, 29]}),
+          _brief) == [])
+
+# 20261013_223041: a plain "camera" on +Z, on a spec with no article yet.
+_noart = {k: v for k, v in _wrongfaces.items() if k != "article"}
+check("the device is named by the brief when the spec has no article yet",
+      len(design_checks._device_face_findings(_noart, _brief)) == 1)
+_plaincam = dict(_rearz, features=[dict(_rearz["features"][0], **{"for": "camera"})])
+_pc = design_checks.screen_opening(_plaincam, "iPhone 16", _brief)
+check("  ...and a plain 'camera' on the screen side goes to the back, not into the window",
+      _pc is not None and {f.get("for"): f.get("face") for f in _pc[0]["features"]}.get("camera") == "-Z",
+      _pc and _pc[0]["features"])
+
+
+raise SystemExit(report(min_checks=158))

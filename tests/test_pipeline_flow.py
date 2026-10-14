@@ -757,8 +757,13 @@ def _interleave_fusion(script):
     interleave_calls.append(script)
     if "'op1'" in script:
         return _repeat_fusion(script)
-    return {"status": "success", "stdout": "", "state": STATE, "error": None,
-            "render_updated": False}
+    # A success MOVES the design — one more feature on the timeline — which
+    # is what lets the failed script through again afterwards.
+    return {"status": "success", "stdout": "",
+            "state": {**STATE, "timeline": STATE["timeline"] + [
+                {"index": len(STATE["timeline"]), "name": "Op3",
+                 "entity_type": "ExtrudeFeature"}]},
+            "error": None, "render_updated": False}
 
 
 interleave_decisions = iter([
@@ -800,6 +805,67 @@ check("  ...while the same script after a SUCCESS in between reaches Fusion",
       [next((t for t in ("op1", "op3") if f"'{t}'" in c), c)
        for c in interleave_calls[:3]] == ["op1", "op3", "op1"],
       [c[:40] for c in interleave_calls])
+
+# 20261013_154755 failed a volume-button pocket at step 20, rewound, rebuilt
+# the eight steps before it exactly, and sent the identical pocket again at
+# step 40 for the identical error: other work in between, and the design put
+# back where the first failure found it. The last-script test cannot see that.
+# The fake here moves the design on `op3` and puts it BACK on `op4`, which is
+# what a rewind and a faithful rebuild do.
+back_calls: list[str] = []
+_S1 = {**STATE, "timeline": STATE["timeline"] + [
+    {"index": len(STATE["timeline"]), "name": "Op3", "entity_type": "ExtrudeFeature"}]}
+
+
+def _back_fusion(script):
+    back_calls.append(script)
+    if "'op1'" in script:
+        return _repeat_fusion(script)
+    return {"status": "success", "stdout": "",
+            "state": _S1 if "'op3'" in script else STATE,
+            "error": None, "render_updated": False}
+
+
+back_decisions = iter([
+    _act("cut the button", "op1"),
+    _act("something else", "op3"),
+    _act("rebuilt back to where it was", "op4"),
+    _act("the button again", "op1"),
+    _act("and on the moved design it may run", "op3"),
+    _act("there it reaches Fusion", "op1"),
+])
+back_prompts: list[str] = []
+
+
+def _back_agent(agent, prompt, image_path=None, status=None):
+    back_prompts.append(prompt)
+    return pipeline.parse_agent_output(json.dumps(next(back_decisions)), agent)
+
+
+pipeline.get_agent_decision = _back_agent
+pipeline.run_script_in_fusion = _back_fusion
+back_ctx = pipeline.PipelineContext(brief="mug")
+back_ctx.plan = PLAN_V2
+back_ctx.requirements = SCRIPT["requirementsAgent"][0]["spec"]
+back_ctx.state = STATE
+try:
+    pipeline.run_builder("geometryAgent", back_ctx, "geometry", None,
+                         lambda *a, **k: None, max_steps=6)
+except StopIteration:
+    pass
+pipeline.get_agent_decision = _repeat_saved_decision
+pipeline.run_script_in_fusion = _repeat_saved_run
+check("a script that failed is refused on the SAME design, with work between",
+      [next((t for t in ("op1", "op3", "op4") if f"'{t}'" in c), c)
+       for c in back_calls] == ["op1", "op3", "op4", "op3", "op1"],
+      [c[:40] for c in back_calls])
+check("  ...and the builder is told it already failed on this design",
+      any("already failed on this exact design" in p for p in back_prompts),
+      "")
+check("  ...while the design key tells apart a design that moved",
+      pipeline._design_key(STATE) != pipeline._design_key(_S1)
+      and pipeline._design_key(STATE) == pipeline._design_key(dict(STATE))
+      and pipeline._design_key(None) is None)
 
 section("a build whose scripts succeed and build nothing is stopped too")
 # End-to-end, because `_stall_reason` returning a sentence is not evidence that

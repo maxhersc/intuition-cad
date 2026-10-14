@@ -2716,6 +2716,21 @@ def _join_research(ctx: PipelineContext, log=None) -> None:
 def _apply_research(ctx: PipelineContext, result, log=None):
     if result is None:
         return None
+    # FOLDED INTO WHAT THE DESIGN ALREADY KNOWS, never replacing it. A lookup
+    # the user asked for before the run is carried in by the session, and
+    # 20261013_181818's research stage then assigned its own pass over it:
+    # the three sizes the lookup had verified were gone, and the spec was
+    # written as if nothing had been found. `_merge_research` is the rule the
+    # requested passes already follow; a pass that found nothing new adds
+    # nothing and takes nothing away.
+    if ctx.research is not None and ctx.research.facts:
+        cover = getattr(result, "coverage", None)
+        _merge_research(ctx, result)
+        if cover and isinstance(getattr(ctx.research, "coverage", None), dict):
+            ctx.research.coverage = {**cover, **ctx.research.coverage}
+        elif cover:
+            ctx.research.coverage = cover
+        result = ctx.research
     ctx.research = result
     _adopt_research_photo(ctx, result)
     emit("research",
@@ -2800,6 +2815,9 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
                  if targets.device and not targets.question
                  else MAX_RESEARCH_STEPS)
     gap_rounds = 0
+    # The last answer held back for its missing classes: what stands if the
+    # pass ends without a better one.
+    held = None
     sources: list[research.Source] = []
     photos: list[research.Photo] = []
     hits: list[tuple[str, list]] = []
@@ -2917,6 +2935,14 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
     for url in targets.urls:
         raise_if_cancelled()
         _fetch(url)
+    # THE MAKER'S OWN DRAWING, READ BEFORE ANYTHING IS SEARCHED. Apple
+    # publishes a dimensional drawing of every iPhone, iPad and Watch for
+    # case makers, and it places every opening a case needs; two live
+    # iPhone 16 runs (20261013_181818 and the one after) searched for it and
+    # found it once, by luck, through a repair site's link.
+    for url in research.maker_drawings(targets.device):
+        raise_if_cancelled()
+        _fetch(url)
     # And with no link, the harness searches for the thing itself before the
     # first call, for the same reason: a DIRECT QUESTION is searched as
     # asked, a named product or an object class by its dimensions.
@@ -2977,9 +3003,22 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         # has nothing to lose. If the vision call fails, call_vision_model
         # degrades to a text-only call with the same prompt, and the picture
         # simply goes unseen.
-        decision = get_agent_decision("researchAgent", prompt,
-                                      image_path=Path(shot.path) if shot else None,
-                                      status="researching...")
+        try:
+            decision = get_agent_decision("researchAgent", prompt,
+                                          image_path=Path(shot.path) if shot else None,
+                                          status="researching...")
+        except PipelineError:
+            # AN UNREADABLE ANSWER DOES NOT TAKE THE HELD ONE WITH IT.
+            # 20261013_223041's device pass held its findings for two
+            # classes, then answered unreadably twice; the error reached the
+            # stage's catch-all and the run went on with no research at all.
+            if held is None:
+                raise
+            result.facts, result.coverage = held
+            emit("note", detail=True,
+                 text="the researcher's next answer could not be read — the "
+                      "held findings stand")
+            break
         _thought(decision.get("thought", ""))
         tool = decision["tool"]
 
@@ -3056,6 +3095,17 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             coverage = {str(k).strip().lower(): str(v).strip()
                         for k, v in coverage.items()} if isinstance(
                             coverage, dict) else {}
+            # EACH ANSWER ADDS TO THE ONE HELD BEFORE IT. 20261013_195630's
+            # researcher was held twice for its ports, then answered with no
+            # facts at all, and that empty answer was the one kept: 0
+            # verified, from a pass that had read Apple's drawing. A fact
+            # already reported stands unless this answer reports it again.
+            if held is not None:
+                seen = {(f.field, f.value) for f in facts_out}
+                facts_out = facts_out + [f for f in held[0]
+                                         if (f.field, f.value) not in seen]
+                coverage = {**{k: v for k, v in held[1].items()
+                               if not str(v).startswith("unstated")}, **coverage}
             # A PART ROUND A DEVICE IS NOT RESEARCHED WHEN ITS OUTLINE IS. The
             # answer is held until every class of feature on the device's
             # surface is either found or said to be absent or unfindable —
@@ -3066,6 +3116,8 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             if (gaps and gap_rounds < MAX_DEVICE_GAP_ROUNDS
                     and turn < max_steps - 1):
                 gap_rounds += 1
+                held = (facts_out, dict(coverage, **{
+                    key: "unstated" for key, _label in gaps}))
                 refusals.append(
                     "Your findings say nothing about: "
                     + "; ".join(f"{key} ({label})" for key, label in gaps)
@@ -3086,6 +3138,18 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             result.coverage = coverage
             break
         if tool == "skip":
+            # HELD FINDINGS ARE STILL FINDINGS. An answer held back for the
+            # classes it left out, followed by a skip, used to end the pass
+            # with nothing: 20261013_181818 verified the iPhone 16's three
+            # sizes, was held for the buttons and camera, skipped, and the
+            # spec was written from "no verified facts". The held answer
+            # stands, its missing classes recorded as unstated.
+            if held is not None:
+                result.facts, result.coverage = held
+                emit("note", detail=True,
+                     text="the researcher skipped after its findings were "
+                          "held — the held findings stand")
+                break
             result.skipped = str(decision.get("reason") or "").strip() or "no reason given"
             break
         if tool in ("fetch", "search") and turn >= max_steps - 1:
@@ -3129,9 +3193,13 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
         # Out of turns with no answer — the answer-only turn was spent looking
         # too. Everything read is still worth keeping: the run log records
         # which pages were fetched, and `render` reports that nothing was
-        # verified rather than implying the object is unknown.
-        result.skipped = (f"the researcher used all {max_steps} turns "
-                          "without producing findings")
+        # verified rather than implying the object is unknown. Findings held
+        # for their gaps are an answer (see `skip` above).
+        if held is not None:
+            result.facts, result.coverage = held
+        else:
+            result.skipped = (f"the researcher used all {max_steps} turns "
+                              "without producing findings")
 
     result.sources = sources
     result.photos = photos
@@ -3384,10 +3452,17 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     # gate's own arithmetic — treats as authoritative, so a spec contradicting
     # the brief is paid for at every one of them. Checked here, once, where it
     # costs one call to fix rather than a gate round per stage it misleads.
-    for _ in range(MAX_SPEC_REVISIONS):
+    # A RE-ASK CAN MAKE THE SPEC WORSE, and then the better one is kept.
+    # 20261013_200602's first spec had one finding; the answer to it swapped
+    # the case's axes, dropped every opening's name and the buttons, and put
+    # an opening 129.7 mm up a 12 mm wall — and it was the one built from.
+    best = None
+    for answer in range(MAX_SPEC_REVISIONS + 1):
         issues = [f.text for f in design_checks.spec_findings(
             decision.get("spec"), ctx.brief)]
-        if not issues:
+        if best is None or len(issues) < len(best[2]):
+            best = (answer, decision, issues)
+        if not issues or answer == MAX_SPEC_REVISIONS:
             break
         if log:
             log("requirementsAgent", decision, {"spec": decision.get("spec"),
@@ -3399,6 +3474,11 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
             "requirementsAgent", build,
             image_path=ctx.reference_image if has_ref else None,
             status="respecifying...", ctx=ctx, log=log)
+    if best is not None and best[0] != answer:
+        emit("note", text=f"the revised spec had {len(issues)} problem(s) where "
+                          f"the one before had {len(best[2])} — the earlier "
+                          f"spec is kept")
+        decision = best[1]
     ctx.requirements = decision["spec"]
     guessed = design_checks.assumed_openings(ctx.requirements)
     if guessed:
@@ -3426,11 +3506,17 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     # lid the spec being changed already has stays, since it was kept before.
     said = " ".join([ctx.brief or "", instruction or "", user_words or ""]
                     + [a for _, a in answered if a != ESTIMATE_INSTEAD])
+    device = research.targets(ctx.brief).device
     recorded = design_checks.article_from_research(
         ctx.requirements, ctx.research.verified() if ctx.research else [],
-        (ctx.research.subject if ctx.research else "") or "", ctx.brief)
+        (ctx.research.subject if ctx.research else "") or "", ctx.brief,
+        device=device)
     if recorded:
         ctx.requirements, note = recorded
+        emit("note", text="Spec corrected: " + note)
+    screened = design_checks.screen_opening(ctx.requirements, device, ctx.brief)
+    if screened:
+        ctx.requirements, note = screened
         emit("note", text="Spec corrected: " + note)
     sunk = design_checks.sink_less(ctx.requirements, ctx.brief)
     if sunk:
@@ -3584,7 +3670,7 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     # plan, and a replan starts from it as YOUR PREVIOUS PLAN.
     before = design_checks.box_size(ctx.plan)
     copied = design_checks.article_into_plan(ctx.plan, ctx.requirements)
-    ctx.plan, repairs = plan_repair.repair(ctx.plan)
+    ctx.plan, repairs = plan_repair.repair(ctx.plan, ctx.requirements)
     if copied:
         repairs = [copied] + repairs
     for note in repairs:
@@ -4407,6 +4493,26 @@ def _infer_plan_step(ctx: PipelineContext, action_id: str, args: dict,
             continue
         return index
     return None
+
+
+def _design_key(state: dict | None) -> str | None:
+    """The design as a script finds it, exactly enough to say two are the same.
+
+    Every body by name, volume and bounding box, the timeline's length and
+    the parameters by name and value. None when there is no state to read,
+    which makes every comparison against it fail.
+    """
+    if not isinstance(state, dict) or not state:
+        return None
+    bodies = sorted(
+        (str(b.get("name")), round(float(b.get("volume_cm3") or 0), 4),
+         json.dumps(b.get("bounding_box_mm"), sort_keys=True))
+        for b in state.get("bodies") or [] if isinstance(b, dict))
+    params = sorted(
+        (str(p.get("name")), p.get("value_mm"))
+        for p in state.get("parameters") or [] if isinstance(p, dict))
+    return json.dumps([bodies, len(state.get("timeline") or []), params],
+                      default=str)
 
 
 def _box_body(name: str, state: dict | None) -> str:
@@ -6066,12 +6172,35 @@ def run_builder(
         # the last script that RAN, which is never itself.
         last_ran = next((s for s in reversed(_scripts(steps))
                          if not s.get("preflight")), None)
+        # ...AND THE SAME SCRIPT ON THE SAME DESIGN, however long ago. A
+        # rewind or a rolled-back batch puts the design back where an earlier
+        # failure found it, and the builder copies its old batch out of the
+        # history: 20261013_154755 cut the same off-the-part volume-button
+        # pocket at step 20, rewound, rebuilt the eight steps before it
+        # exactly, and sent it again at step 40 for the same error. The
+        # design is read whole (`_design_key`), so a script that failed on a
+        # different design is never refused.
+        here = _design_key(ctx.state)
+        before = next((s for s in _scripts(steps)
+                       if not s.get("preflight") and s.get("status") == "failure"
+                       and s.get("script") == script and s.get("ran_on") == here
+                       and here is not None), None)
         if (last_ran is not None and last_ran.get("status") == "failure"
-                and last_ran.get("script") == script):
+                and last_ran.get("script") == script) or before is not None:
+            again = before is not None and not (
+                last_ran is not None and last_ran.get("status") == "failure"
+                and last_ran.get("script") == script)
             message = (
-                "This is the EXACT script that just failed. Resending it "
-                "cannot produce a different result — Fusion is deterministic "
-                "and nothing else has changed since the last attempt. Change "
+                ("This exact script already failed on this exact design, "
+                 "earlier in this build" + (f": {_clip(str(before.get('error') or ''), 240)}"
+                                            if before.get("error") else "")
+                 + ". The design has been put back to where that failure "
+                   "found it, so it cannot come out differently. "
+                 if again else
+                 "This is the EXACT script that just failed. Resending it "
+                 "cannot produce a different result — Fusion is deterministic "
+                 "and nothing else has changed since the last attempt. ")
+                + "Change "
                 "something before trying again: a different value, a "
                 "different API call, or a different approach to the "
                 "operation entirely. If nothing you try works, build the "
@@ -6211,6 +6340,9 @@ def run_builder(
             # makes that test silent rather than wrong.
             "timeline_len": llm.timeline_len(ctx.state),
             "timeline_before": before_len,
+            # The design a FAILED script found, never rewritten: a rolled-back
+            # batch replaces `state_digest` with where it was put back to.
+            "ran_on": _design_key(ctx.state) if status != "success" else None,
             **(extra or {}),
         })
         log(agent_name, decision, response)
@@ -6392,6 +6524,7 @@ def run_builder(
         if again:
             harness_pending = again
             harness_forced = isinstance(harness_after, int) and harness_after < which
+            harness_gave_up.difference_update(i.get("plan_step") for i in again)
         removed = (current - marker) if current is not None else None
         for step in steps:
             if (step.get("tool") == "run_script"
@@ -6458,28 +6591,75 @@ def run_builder(
     # Set by a rewind that left the box standing: its laid-out steps run
     # again at once, whatever this run has or has not claimed.
     harness_forced = False
+    # Every laid-out step, and the ones the harness tried and could not build
+    # (left to the builder from then on, never retried on its own).
+    harness_items = list(harness_pending)
+    harness_gave_up: set = set()
 
     # THE BOX'S BODIES ARE WHAT THE BUILDER NAMED THEM. The layout targets the
     # names the [enclosure] step gives; a Pi 4 builder read "-> base body
     # 'BaseBody'" in that step's prose and built 'BaseBody' and 'LidBody', and
     # all 16 laid-out steps failed on 'Base' (20261012_120658). The one body
     # whose name holds the layout's is the one meant.
-    def _run_harness_actions() -> None:
+    def _run_harness_actions(upto: int | None = None,
+                             finished: bool = False,
+                             only: int | None = None) -> None:
+        """Build the laid-out steps whose turn has come, in plan order.
+
+        *upto* runs only the spec-placed openings numbered below it — called
+        inside a batch, before each of the builder's own actions, so an
+        opening is cut where the plan put it and not after whatever the batch
+        built past it (a screen window cut after a lip ring is joined on top
+        of that face starts on the ring and stops short of the wall).
+        """
         nonlocal harness_pending, harness_forced
         claimed = _claimed_plan_steps(steps)
-        if not harness_pending or not (claimed.get(harness_after)
-                                       or harness_forced):
+        if not harness_pending:
             return
-        todo, harness_pending, harness_forced = harness_pending, [], False
+        ready, waiting = [], []
+        for item in sorted(harness_pending, key=lambda i: i.get("plan_step") or 0):
+            placed = "opening" in item
+            if only is not None:
+                (ready if item.get("plan_step") == only else waiting).append(item)
+                continue
+            if upto is not None and (not placed or not isinstance(
+                    item.get("plan_step"), int) or item["plan_step"] >= upto):
+                waiting.append(item)
+            elif harness_forced or (finished or _opening_due(item, claimed)
+                                    if placed else claimed.get(harness_after)):
+                ready.append(item)
+            else:
+                waiting.append(item)
+        harness_pending = waiting
+        if upto is None and only is None:
+            harness_forced = False
         built = 0
-        for item in todo:
+        for item in ready:
             if claimed.get(item.get("plan_step")):
                 continue
             action_id, args = str(item["action"]), dict(item.get("args") or {})
-            if args.get("body_name"):
-                args["body_name"] = _box_body(str(args["body_name"]), ctx.state)
+            if "opening" in item:
+                args, why = _place_opening(item)
+                if args is None:
+                    harness_gave_up.add(item.get("plan_step"))
+                    message = (f"the harness could not place plan step "
+                               f"{item.get('plan_step')} from the spec: {why}. "
+                               f"Build that step yourself.")
+                    steps.append({"tool": "run_script", "status": "failure",
+                                  "thought": "the harness places a spec opening",
+                                  "error": message, "preflight": True,
+                                  "plan_step": item.get("plan_step"),
+                                  "state_text": ctx.state_text,
+                                  "state_digest": llm.state_digest(ctx.state)})
+                    emit("note", text=message)
+                    continue
+                source = "placed from the spec"
+            else:
+                if args.get("body_name"):
+                    args["body_name"] = _box_body(str(args["body_name"]), ctx.state)
+                source = "laid out from the board's drawing"
             thought = (f"the harness builds plan step {item.get('plan_step')}, "
-                       f"laid out from the board's drawing")
+                       f"{source}")
             script = _render_action(action_id, args, thought)
             if script is None:
                 continue
@@ -6491,9 +6671,93 @@ def run_builder(
                                         "plan_step": item.get("plan_step"),
                                         "action_args": _recipe_args(action_id, args)})
             built += bool(ok)
-        if todo:
-            emit("note", text=f"the harness built {built} of {len(todo)} laid-out "
-                              f"step(s) from the board's drawing")
+            if not ok:
+                harness_gave_up.add(item.get("plan_step"))
+        if ready:
+            emit("note", text=f"the harness built {built} of {len(ready)} laid-out "
+                              f"step(s)")
+
+    def _opening_due(item: dict, claimed: dict) -> bool:
+        """Whether the plan has reached a spec-placed opening's step: the
+        builder has built the step before it, or anything after that."""
+        theirs = {i.get("plan_step") for i in harness_items}
+        n = item.get("plan_step")
+        if not isinstance(n, int):
+            return False
+        before = next((k for k in range(n - 1, 0, -1) if k not in theirs), None)
+        return before is None or any(ok and k >= before for k, ok in claimed.items())
+
+    def _place_opening(item: dict) -> tuple[dict | None, str]:
+        """The `face_pocket` slots for a spec opening, against the body as it
+        stands now — the named one, else the largest."""
+        bodies = [b for b in ((ctx.state or {}).get("bodies") or [])
+                  if isinstance(b, dict) and b.get("name")]
+        if not bodies:
+            return None, "the design has no body to cut it into"
+        names = [str(b["name"]) for b in bodies]
+        want = str((item.get("args") or {}).get("body_name") or "")
+        name = want if want in names else _box_body(want, ctx.state) if want else ""
+        if name not in names:
+            name = max(bodies, key=lambda b: float(b.get("volume_cm3") or 0))["name"]
+        body = next(b for b in bodies if b["name"] == name)
+        slots, why = design_checks.opening_pocket_args(
+            item["opening"], body.get("bounding_box_mm") or {})
+        if slots is None:
+            return None, why
+        extra = {k: v for k, v in (item.get("args") or {}).items()
+                 if k not in ("body_name",)}
+        return {**slots, **extra, "body_name": name}, ""
+
+    def _harness_owns(k) -> bool:
+        """Plan step *k* is a spec-placed opening the harness still means to
+        cut: the builder's own call for it is not run."""
+        return (isinstance(k, int) and k not in harness_gave_up
+                and any("opening" in i and i.get("plan_step") == k
+                        for i in harness_items))
+
+    def _harness_twin(action_id: str, args: dict) -> int | None:
+        """The plan step of a spec-placed opening the builder's own
+        `face_pocket` is an attempt at, by its face and size — whatever step
+        it was labelled with. 20261013_191526's builder cut the screen
+        window itself, filed under the lip's step, from a frame of its own,
+        and had it rolled back twice."""
+        if action_id != "face_pocket" or not isinstance(args, dict):
+            return None
+        face = str(args.get("face") or "").strip().lower()
+        face = fusion_actions.FACE_BY_AXIS.get(face.replace(" ", ""), face)
+        try:
+            sides = sorted(float(args[k]) for k in ("length_mm", "width_mm")
+                           if args.get(k) is not None)
+        except (TypeError, ValueError):
+            return None
+        if not sides:
+            return None
+        claimed = _claimed_plan_steps(steps)
+        for item in harness_items:
+            n = item.get("plan_step")
+            place = item.get("opening")
+            if (not isinstance(place, dict) or n in harness_gave_up
+                    or claimed.get(n)):
+                continue
+            word = fusion_actions.FACE_BY_AXIS.get(str(place.get("face")).lower())
+            want = sorted([place["w"]] if place.get("round") else
+                          [place["w"], place["h"]])
+            if (word == face and len(want) == len(sides)
+                    and all(abs(a - b) <= 0.6 for a, b in zip(want, sides))):
+                return n
+        return None
+
+    def _requeue_openings() -> None:
+        """Spec-placed openings a rolled-back batch took with it, back in the
+        queue — the ones the harness never gave up on."""
+        nonlocal harness_pending
+        claimed = _claimed_plan_steps(steps)
+        queued = {i.get("plan_step") for i in harness_pending}
+        harness_pending = harness_pending + [
+            i for i in harness_items if "opening" in i
+            and i.get("plan_step") not in queued
+            and i.get("plan_step") not in harness_gave_up
+            and not claimed.get(i.get("plan_step"))]
 
     while spent < max_steps:
         step_num = spent + 1
@@ -6611,7 +6875,7 @@ def run_builder(
         if tool == "done":
             # A builder that built the box and called `done` in one turn still
             # gets the laid-out steps, before the build is handed on.
-            _run_harness_actions()
+            _run_harness_actions(finished=True)
             summary = decision.get("summary", f"{phase} build complete.")
             log(agent_name, decision, {"status": "done", "summary": summary})
             emit("build_done", agent=agent_name, phase=phase, summary=summary)
@@ -6865,6 +7129,22 @@ def run_builder(
                 # batch was overwritten before anything read it (see
                 # `llm.no_render`). A failure renders nothing either way.
                 last = attempted == len(scripts)
+                # THE SPEC'S OPENINGS ARE CUT IN THEIR PLACE IN THE PLAN, and
+                # one the harness places is never the builder's to cut: its
+                # call for that step is not run (the harness's is).
+                own = extras[attempted - 1].get("plan_step")
+                twin = _harness_twin(action_id, batch[attempted - 1][1])
+                if twin is not None and twin != own:
+                    own = twin
+                    _run_harness_actions(only=twin)
+                if harness_pending and isinstance(own, int):
+                    _run_harness_actions(upto=own + 1 if _harness_owns(own) else own)
+                if _harness_owns(own) and _claimed_plan_steps(steps).get(own):
+                    emit("note", detail=True,
+                         text=f"plan step {own} is placed by the harness from the "
+                              f"spec — the builder's own {action_id} for it was "
+                              f"not run")
+                    continue
                 with (contextlib.nullcontext() if last else llm.no_render()):
                     ok = _execute(script, {**decision, "action": action_id,
                                            "script": script}, where + thought,
@@ -6877,6 +7157,7 @@ def run_builder(
                     break
             if not ok and attempted > 1:
                 _undo_batch(*before_batch)
+                _requeue_openings()
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
             # and never a bigger cap.
@@ -6906,6 +7187,18 @@ def run_builder(
             outside = _outside_scope(ctx, [extra])
             if outside:
                 _refuse_outside(outside, decision, thought)
+                continue
+            own = extra.get("plan_step")
+            twin = _harness_twin(action_id, args)
+            if twin is not None and twin != own:
+                own = twin
+                _run_harness_actions(only=twin)
+            if harness_pending and isinstance(own, int):
+                _run_harness_actions(upto=own + 1 if _harness_owns(own) else own)
+            if _harness_owns(own) and _claimed_plan_steps(steps).get(own):
+                emit("note", detail=True,
+                     text=f"plan step {own} is placed by the harness from the "
+                          f"spec — the builder's own {action_id} for it was not run")
                 continue
             _execute(script, decision, thought,
                      {"action": action_id, "batch_index": 1, "batch_size": 1,
@@ -8971,6 +9264,8 @@ def stage_amend_plan(ctx: PipelineContext, base: dict, instruction: str,
         if log:
             log("designPlannerAgent", decision, {"amend_refused": amended})
         return amended
+    # No spec here: an amendment changes the steps it names, and laying out
+    # the base plan's own openings anew would move steps it did not name.
     repaired, repairs = plan_repair.repair(amended.plan)
     # A repair can report itself on a plan it leaves as it was (the board
     # layout restates a box it already laid out), so only a CHANGED plan is
