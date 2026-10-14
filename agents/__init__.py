@@ -21,8 +21,8 @@ PIPELINE — exact flow as drawn
         → parametric fast path       (one parameter changed; no agent)
         → leadAgent                  (the user's point of contact; starts ONE
                                       run per turn, at the stage it chooses)
-          [rewind → rewindAgent: one call, changes to the built part's
-           actions, replayed by the harness with no model]
+          [rewind: the lead writes changes to the built part's actions after
+           a `recipe` look; the harness replays them with no model]
         → researchAgent                (only when the brief names something
                                         real to look up — see research.py)
         → requirementsAgent            (may pause to query the user)
@@ -61,7 +61,6 @@ from . import (
     analysisAgent,
     critiqueAgent,
     materialsPlanningAgent,
-    rewindAgent,
 )
 
 # name → module, in pipeline order
@@ -75,7 +74,6 @@ AGENTS = {
     analysisAgent.NAME: analysisAgent,
     critiqueAgent.NAME: critiqueAgent,
     materialsPlanningAgent.NAME: materialsPlanningAgent,
-    rewindAgent.NAME: rewindAgent,
 }
 
 # name → INSTRUCTIONS string, for quick lookup when dispatching

@@ -354,19 +354,13 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         # build of only what changed, onto the open document (CHANGES.md).
         "amend":        {"instruction": str},
         # A change as numbers, additions and removals of the actions that
-        # built the part, replayed with no model (REWIND.md).
-        "rewind":       {"instruction": str},
+        # built the part, written by the lead after a `recipe` look and
+        # replayed with no model (REWIND.md).
+        "rewind":       {"instruction": str, "changes": list},
+        "recipe":       {},
         "undo":         {},
         "review":       {},
         "materials":    {"instruction": str},
-    },
-    # The one call a rewind makes: changes to the numbered actions that built
-    # the part, applied by `rewind_edit`. `cannot` is the agent saying the
-    # change is not a number, an addition or a removal of catalog actions.
-    "rewindAgent": {
-        "rewind": {"changes": list},
-        "cannot": {"reason": str},
-        "pause":  {"question": str},
     },
     "researchAgent": {
         "fetch":    {"url": str},
@@ -428,6 +422,7 @@ AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
     # `bool(...)` — the live bug `pass` was typed for. "build": "false" would
     # start an hour of building the user was about to be shown the plan for.
     "leadAgent":         {"replan": {"build": bool, "discard_changes": bool},
+                          "recipe": {"actions": list},
                           "revise_spec": {"discard_changes": bool},
                           "rebuild": {"discard_changes": bool}},
     # `facts` is required and typed above; these two are the prose around it.
@@ -9478,92 +9473,6 @@ def build_rewind(ctx: PipelineContext, base_plan: dict, base_recipe: list,
     return True, ""
 
 
-#: Times the agent may write the changes: once, and once more when the
-#: harness refuses them and says why. A second refusal ends the run with the
-#: part untouched, so a model that cannot get a change right costs two calls.
-MAX_REWIND_ATTEMPTS = 2
-
-
-def _rewind_block(ctx: PipelineContext, plan: dict, recipe: list, instruction: str,
-                  user_words: str = "", previous: list | None = None,
-                  why: str = "") -> str:
-    """What the rewind agent is shown: the part, the plan, the numbered actions,
-    the catalog and the change."""
-    out = (_hr("THE PART AS IT STANDS") + "\n" + (ctx.state_text or "")
-           + _hr("THE PLAN — WHAT EACH ACTION WAS FOR") + "\n" + plan_diff.numbered(plan)
-           + _hr("THE ACTIONS THAT BUILT THE PART — NAME THEM BY THESE NUMBERS")
-           + "\n" + rewind_edit.numbered(recipe)
-           + _hr("THE ACTION CATALOG — EVERY ACTION AND ITS SLOTS") + "\n"
-           + fusion_actions.builder_view()
-           + _hr("THE USER ASKED FOR THIS CHANGE") + "\n" + instruction.strip())
-    words = (user_words or "").strip()
-    if words and words != instruction.strip():
-        out += f"\n\nTheir own words: {words}"
-    if previous is not None:
-        out += (_hr("YOUR LAST CHANGES WERE REFUSED") + "\n"
-                + json.dumps(previous) + f"\n\nWhy: {why}\n\nWrite the changes "
-                  "again, against the numbered actions above, so that the change "
-                  "is made and this is answered.")
-    return out
-
-
-def stage_rewind_changes(ctx: PipelineContext, base_plan: dict, base_recipe: list,
-                         instruction: str, user_words: str = "",
-                         log=None) -> "rewind_edit.Rewound | str":
-    """Ask the rewind agent for changes to the recipe; return them applied, or why not.
-
-    ONE CALL IN THE ORDINARY CASE. The harness checks what comes back before
-    anything moves — `rewind_edit.apply` (entries that exist, actions in the
-    catalog, slots they have) and a dry render of every changed entry — and a
-    refusal goes back to the agent ONCE with its reason. `cannot` ends it with
-    nothing changed; so does a second refusal. The string returned is the
-    reason, written for the user.
-    """
-    _stage_banner("Changing the part", "rewindAgent")
-    previous, why = None, ""
-    for _attempt in range(MAX_REWIND_ATTEMPTS):
-        def build(qa, _previous=previous, _why=why):
-            return (
-                _instructions("rewindAgent")
-                + _brief_block(ctx)
-                + _rewind_block(ctx, base_plan, base_recipe, instruction,
-                                user_words, _previous, _why)
-                + _qa_block(qa)
-                + _hr("YOUR TASK")
-                + "\nEmit the rewind JSON now: the fewest changes that make the change."
-            )
-
-        decision = run_stage_with_pause("rewindAgent", build,
-                                        status="working out the change...",
-                                        ctx=ctx, log=log)
-        if decision["tool"] == "cannot":
-            if log:
-                log("rewindAgent", decision, {"cannot": decision["reason"]})
-            return str(decision["reason"]).strip()
-        changes = decision["changes"]
-        rewound = rewind_edit.apply(base_recipe, base_plan, changes)
-        if not isinstance(rewound, str):
-            for index in rewound.changed:
-                problem = _dry_render(rewound.recipe[index], rewound.plan, ctx.state)
-                if problem:
-                    rewound = f"entry {index + 1} would not build: {problem}"
-                    break
-        if isinstance(rewound, str):
-            if log:
-                log("rewindAgent", decision, {"rewind_refused": rewound})
-            previous, why = changes, rewound
-            continue
-        emit("plan", parameters=rewound.plan.get("parameters") or [],
-             steps=rewound.plan["steps"],
-             design_intent=rewound.plan.get("design_intent") or {})
-        if log:
-            log("rewindAgent", decision,
-                {"changes": rewound.lines, "first": rewound.first,
-                 "changed": rewound.changed, "notes": rewound.notes})
-        return rewound
-    return why
-
-
 ENTRIES = ("research", "requirements", "plan", "geometry", "review", "materials",
            "amend", "rewind", "undo")
 BUILDING_ENTRIES = ("requirements", "plan", "geometry")
@@ -9618,7 +9527,7 @@ def undo_refusal(sess: "design_session.DesignSession") -> str:
 
 def entry_refusal(sess: "design_session.DesignSession", start: str,
                   instruction: str = "", *, discard_changes: bool = False,
-                  stop: str | None = None) -> str:
+                  stop: str | None = None, changes: list | None = None) -> str:
     """Why *start* cannot run for *sess* now, or "" when it can.
 
     Pure: reads the session and nothing else, so a refusal costs nothing. The
@@ -9634,7 +9543,14 @@ def entry_refusal(sess: "design_session.DesignSession", start: str,
     if start in ("amend", "rewind"):
         if not (instruction or "").strip():
             return "a change needs an instruction saying what to change"
-        return amend_refusal(sess)
+        problem = amend_refusal(sess)
+        if problem or start == "amend":
+            return problem
+        # THE CHANGES ARE CHECKED HERE, against the session's own recipe and
+        # plan, so a change that cannot apply is refused before anything runs
+        # and goes back to the lead as a result it can correct (REWIND.md).
+        checked = rewind_edit.apply(sess.recipe, sess.plan, changes)
+        return checked if isinstance(checked, str) else ""
     if start == "undo":
         return undo_refusal(sess)
     if start == "requirements" and not (sess.brief or instruction or "").strip():
@@ -9732,13 +9648,15 @@ def _run_amend(sess, instruction: str, user_words: str = "",
     return run.summary
 
 
-def _run_rewind(sess, instruction: str, user_words: str = "",
-                reference_image: Path | None = None) -> str:
-    """Change the part by editing its recipe: one model call, then a replay.
+def _run_rewind(sess, instruction: str, rewound: "rewind_edit.Rewound",
+                user_words: str = "", reference_image: Path | None = None) -> str:
+    """Change the part by editing its recipe: the lead's changes, then a replay.
 
     The fifth way into the harness for a design that exists (REWIND.md),
     beside the fast path (one named parameter), `amend` (the plan edited, the
     change reviewed, only the change built by a model), `undo` and `replan`.
+    NO MODEL IS CALLED HERE: the changes are the lead's, already applied to the
+    session's recipe and plan (`rewind_edit.apply`) and checked by the entry.
     No clean document: the change is built onto the open part, and
     `build_rewind` puts that part back exactly if it cannot be built.
     """
@@ -9750,19 +9668,17 @@ def _run_rewind(sess, instruction: str, user_words: str = "",
         (sess.materials_plan or {}).get("material") or "")
     with _metered_run(ctx.brief, ctx.reference_image, session=sess, ctx=ctx,
                       clean_document=False) as run:
-        log = run.log
         ctx.stage = STAGES[4]
+        _stage_banner("Changing the part", "harness")
+        for note in rewound.notes:
+            emit("note", text=note)
+        emit("plan", parameters=rewound.plan.get("parameters") or [],
+             steps=rewound.plan["steps"],
+             design_intent=rewound.plan.get("design_intent") or {})
+        run.log("harness", {"tool": "rewind", "thought": instruction},
+                {"changes": rewound.lines, "first": rewound.first,
+                 "changed": rewound.changed, "notes": rewound.notes})
         ctx.refresh_state()
-        rewound = stage_rewind_changes(ctx, base_plan, base_recipe, instruction,
-                                       user_words, log)
-        if isinstance(rewound, str):
-            ctx.plan = base_plan
-            ctx.stage = STAGES[7]
-            run.summary = (f"I could not make that as a change to the actions the "
-                           f"part was built with ({rewound}). Nothing was changed. "
-                           f"Ask me to make it as an amendment, or to replan it "
-                           f"if it should be redesigned.")
-            return run.summary
         raise_if_cancelled()
         standing = set(design_checks.blocking_texts(design_checks.check_geometry(
             None, ctx.state, ctx.requirements)))
@@ -9902,7 +9818,7 @@ def _research_on_request(sess, question: str) -> str:
 def run_from(sess: "design_session.DesignSession", start: str,
              instruction: str = "", *, user_words: str = "",
              stop: str | None = None, reference_image: Path | None = None,
-             discard_changes: bool = False) -> str:
+             discard_changes: bool = False, changes: list | None = None) -> str:
     """Run the pipeline for *sess* from *start*, told *instruction*.
 
     The lead's one way into the harness besides `run_pipeline`, and it goes
@@ -9925,7 +9841,7 @@ def run_from(sess: "design_session.DesignSession", start: str,
     Raises `EntryRefused`, having run nothing, when the entry cannot start.
     """
     problem = entry_refusal(sess, start, instruction, stop=stop,
-                            discard_changes=discard_changes)
+                            discard_changes=discard_changes, changes=changes)
     if problem:
         raise EntryRefused(f"cannot start at {start}: {problem}.")
     if start == "research":
@@ -9933,7 +9849,18 @@ def run_from(sess: "design_session.DesignSession", start: str,
     if start == "amend":
         return _run_amend(sess, instruction.strip(), user_words, reference_image)
     if start == "rewind":
-        return _run_rewind(sess, instruction.strip(), user_words, reference_image)
+        rewound = rewind_edit.apply(sess.recipe, sess.plan, changes)
+        # What the catalog would refuse to render is found against the document
+        # as it stands, before a run is opened: the lead gets the reason as a
+        # result and can write the change again.
+        state = _quick_state() or {}
+        for index in rewound.changed:
+            unbuildable = _dry_render(rewound.recipe[index], rewound.plan, state)
+            if unbuildable:
+                raise EntryRefused(f"cannot start at rewind: entry {index + 1} "
+                                   f"would not build ({unbuildable}).")
+        return _run_rewind(sess, instruction.strip(), rewound, user_words,
+                           reference_image)
     if start == "undo":
         return _run_undo(sess)
 
@@ -10018,7 +9945,7 @@ def run_from(sess: "design_session.DesignSession", start: str,
 
 #: Tools that cost at most a lookup and change no geometry. They may chain,
 #: within `MAX_LEAD_STEPS`, before the turn's final call.
-LEAD_CHEAP_TOOLS = ("note", "inspect", "research")
+LEAD_CHEAP_TOOLS = ("note", "inspect", "research", "recipe")
 #: Tools that start ONE pipeline run and end the turn, and the stage each
 #: enters at. `start_design` is `run_pipeline`, unchanged.
 LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
@@ -10310,6 +10237,35 @@ def _lead_prompt(user_input: str, history: list[dict],
             + _hr("YOUR TASK") + task + " Emit one JSON object.")
 
 
+def _lead_recipe(sess: "design_session.DesignSession", actions=None) -> str:
+    """What `recipe` returns: the actions that built the part, numbered, with
+    the slots of every action in them and of any the lead names.
+
+    THIS IS WHAT LETS THE LEAD WRITE A CHANGE (REWIND.md). A change is written
+    against these numbers, and an action added needs its slots, so the look
+    shows the plan's steps, the numbered recipe, and the catalog: an index of
+    every action and the full slots of the ones the part was built with plus
+    the ones named in *actions*. Refused, with the reason, when there is no
+    recipe a change could be written against.
+    """
+    problem = amend_refusal(sess)
+    if problem:
+        return f"REFUSED: there is no recipe to change — {problem}."
+    named = [str(a) for a in (actions or []) if isinstance(a, str)]
+    shown = {str(e.get("action")) for e in sess.recipe} | set(named)
+    unknown = [a for a in named if fusion_actions.get(a) is None]
+    state = _quick_state()
+    return "\n".join(
+        (["THE PART: " + llm.state_digest(state)] if state else [])
+        + ["THE PLAN:", plan_diff.numbered(sess.plan),
+           "THE ACTIONS THAT BUILT THE PART (name them by these numbers):",
+           rewind_edit.numbered(sess.recipe),
+           "THE CATALOG (an index of every action; slots for the ones the part "
+           "uses and the ones you named — ask again with `actions` for more):",
+           fusion_actions.builder_view(focus=shown)]
+        + ([f"NOT IN THE CATALOG: {', '.join(unknown)}"] if unknown else []))
+
+
 def _lead_inspect(sess: "design_session.DesignSession") -> str:
     """What `inspect` returns: the part as Fusion reports it, never the plan."""
     state = _quick_state()
@@ -10461,6 +10417,8 @@ def lead_turn(user_input: str, history: list[dict],
                 result = f"noted: {decision['text']}"
             elif tool == "inspect":
                 result = _lead_inspect(sess)
+            elif tool == "recipe":
+                result = _lead_recipe(sess, decision.get("actions"))
             else:
                 try:
                     result = run_from(sess, "research", decision["question"])
@@ -10492,7 +10450,8 @@ def lead_turn(user_input: str, history: list[dict],
                     user_words=user_input,
                     stop="design gate" if tool == "replan" and build is False else None,
                     reference_image=reference_image,
-                    discard_changes=bool(decision.get("discard_changes") is True))
+                    discard_changes=bool(decision.get("discard_changes") is True),
+                    changes=decision.get("changes") if tool == "rewind" else None)
         except EntryRefused as exc:
             results.append((tool, f"REFUSED: {exc}"))
             if step >= MAX_LEAD_STEPS:

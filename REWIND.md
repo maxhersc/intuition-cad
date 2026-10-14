@@ -2,13 +2,14 @@
 
 **Status: implemented 2026-10-13**, in the commit order of section 5.
 Section 7 says what is and is not verified. Driven end to end on the real
-kernel with the model scripted. **Not yet run against a live model or in
-Fusion.**
+kernel, with the lead's replies scripted. **Not yet run against a live model
+or in Fusion.**
 
-Goal: a change to a part that already exists costs one model call, or none.
-"Make the lid holes 4 mm", "add a counterbore", "drop the chamfer" should not
-need a planner, a reviewer and a builder (`amend`, CHANGES.md: about 4–5
-calls), and certainly not a whole new design.
+Goal: a change to a part that already exists costs what the lead's own turn
+costs, and nothing more. "Make the lid holes 4 mm", "add a counterbore", "drop
+the chamfer" should not need a planner, a reviewer and a builder (`amend`,
+CHANGES.md: about 4–5 calls on top of the lead's), and certainly not a whole
+new design.
 
 ## 1. The idea
 
@@ -22,20 +23,23 @@ So to change the part: change the recipe, rewind to the first entry that
 changed, and replay the rest.
 
 ```
-lead: rewind(instruction)
-  → rewindAgent, shown the recipe numbered, one line per entry   1 call
-        returns changes: number / add / remove
-  → harness applies them to the recipe and the plan (no model)
+lead: recipe                                   a cheap look: the recipe numbered,
+                                               the plan, the catalog
+lead: rewind(instruction, changes)             the lead writes the changes
+  → the entry applies them to the recipe and plan (rewind_edit) and renders
+    every changed entry; a refusal goes back to the lead as a result, and it
+    writes the change again
   → rewind the document to the first changed entry
-  → replay every entry from there, edits in place               0 calls
+  → replay every entry from there, edits in place               0 model calls
   → check_geometry; the change's own plan findings, as notes
   → any entry that fails: rewind again, replay the old tail, say why
 ```
 
-## 2. What the agent writes
+## 2. What the lead writes
 
-One tool, `rewind`, with a list of at most `MAX_REWIND_CHANGES` (6) changes.
-Each is one of three kinds, and carries only that kind's fields:
+A `rewind` carries `instruction` (the change in words, for the ledger and the
+log) and `changes`: at most `MAX_REWIND_CHANGES` (6), each ONE of three kinds,
+carrying only that kind's fields:
 
 ```json
 {"change": "number", "entry": 2, "slot": "dia_mm", "to": 4}
@@ -44,11 +48,9 @@ Each is one of three kinds, and carries only that kind's fields:
 {"change": "remove", "entry": 3}
 ```
 
-Entries are named by the number they have in the list the agent is shown
-(`1.` to `N.`). It never writes a plan edit, a step number, a timeline
-position or a rewind point. `{"tool": "cannot", "reason": "…"}` is the agent
-saying the change is not a number, an addition or a removal of catalog
-actions.
+Entries are named by the number they have in the list `recipe` showed (`1.` to
+`N.`). The lead never writes a plan edit, a step number, a timeline position or
+a rewind point.
 
 ## 3. What the harness does with it
 
@@ -60,15 +62,19 @@ actions.
   the recipe's `plan_step` labels, `undo` and the lead's view stay in step.
   An add inserts a plan step (its `step` text) after the plan step that holds
   the entry it follows. A remove takes the plan step out when it was that
-  step's only entry. A number change keeps its step; if the agent gives a new
+  step's only entry. A number change keeps its step; if the lead gives a new
   `step` text it replaces the old, otherwise a note says the number moved.
 - **An add lands between plan steps.** Recipe order is plan order, so a new
   entry goes after the last entry of the plan step that holds the entry it
   names, and the result says where it went.
-- **Validation before anything moves.** The action must exist in the catalog,
-  every slot must be one it has, and the entry must render
-  (`fusion_actions.render` is the catalog's own check). A change that does not
-  validate is refused with the reason, and the part is untouched.
+- **Validation before anything moves, at the entry.** `entry_refusal` applies
+  the changes to the session's own recipe and plan (the action must exist in
+  the catalog, every slot must be one it has, every entry must exist), and
+  `run_from` renders every changed entry through the catalog's own check
+  against the document as it stands. A change that does not validate raises
+  `EntryRefused`, which `lead_turn` already hands back to the lead as a tool
+  result: nothing ran, no run opened, no ledger row, and the lead writes it
+  again within its three calls.
 - **All or nothing.** If an entry fails to replay, the document is rewound
   again and the old tail replayed, the plan and recipe are put back, and the
   user is told which entry failed. Same as `build_amendment`'s `put_back`.
@@ -82,8 +88,8 @@ actions.
 
 ## 4. What it does not do
 
-- Anything the catalog cannot express. The agent answers `cannot`, nothing is
-  changed, and the summary says so; the lead's next choice is `amend`.
+- Anything the catalog cannot express. `recipe` shows the lead the catalog, so
+  it chooses `amend` instead, before writing anything.
 - A different form ("make it round"). That is `replan`.
 - Judge the design. There is no reviewer. It checks what the outcome guards
   and `check_geometry` can measure, so a valid change that is a bad idea goes
@@ -95,16 +101,17 @@ actions.
 
 1. This note.
 2. `rewind_edit.py`: parse, validate and apply changes to a recipe and a
-   plan, with the numbered view the agent is shown. Pure functions, wired to
+   plan, with the numbered view of the recipe. Pure functions, wired to
    nothing, with `test_rewind_edit`.
 3. `build_rewind`: the rewind, the replay, the rollback and the catalog's own
    check before anything moves, with `test_rewind` on the real kernel and the
    model made unreachable.
-4. `rewindAgent` and the lead's `rewind` tool: the agent's prompt and its one
-   retry (`stage_rewind_changes`), `_run_rewind`, the `rewind` entry in
-   `run_from` and `entry_refusal`, `AGENT_TOOL_SPECS`, the registry, the lead's
-   prompt and design block, the UI stage name. `test_rewind_stage` (no kernel)
-   and the whole-run half of `test_rewind` (kernel).
+4. The lead's `rewind` and `recipe` tools (a first version asked a separate
+   `rewindAgent` to write the changes; section 6 says why it was removed):
+   `_lead_recipe`, the changes checked at `entry_refusal` and `run_from`,
+   `_run_rewind`, `AGENT_TOOL_SPECS`, the lead's prompt and design block, the
+   UI stage name. `test_rewind_lead` (no kernel) and the whole-run half of
+   `test_rewind` (kernel).
 5. Docs: this note, the root `CLAUDE.md` and `agents/CLAUDE.md`.
 
 ## 6. Decisions
@@ -112,24 +119,31 @@ actions.
 1. **`rewind` is the lead's default for a change to a built part**, and
    `amend` stays for what the catalog cannot express. `amend` is not removed:
    it is the tested path, and this one has not met a live model.
-2. **No automatic fallback from `rewind` to `amend`.** A run is one metered
+2. **There is no agent for it.** The first version had a `rewindAgent`: the
+   lead picked `rewind` with a sentence, and a second model call, shown the
+   recipe and the whole catalog, wrote the changes. That is two slow calls
+   where the lead needed one, a 43,000-character prompt per change, and — worse
+   — the lead chose between `rewind` and `amend` without being able to see the
+   catalog that decides it. Now the lead looks (`recipe`, a cheap tool) and
+   writes the changes itself. The lead's rule that it never builds still holds:
+   what it writes is numbers, additions and removals of the catalog's own
+   actions, and the harness checks and applies them.
+3. **A refusal is a result, not a retry loop.** The harness already hands an
+   `EntryRefused` back to the lead and lets it choose again inside
+   `MAX_LEAD_STEPS`; a change that does not apply uses exactly that. No cap or
+   second prompt of its own.
+4. **`recipe` shows slots for the actions the part was built with, and for any
+   the lead names.** The whole catalog's slots are about 36,000 characters;
+   the index plus the recipe's own actions is a few thousand. Adding an action
+   the part has none of costs one more `recipe` call naming it, inside the
+   same turn.
+5. **No automatic fallback from `rewind` to `amend`.** A run is one metered
    unit with one ledger row; starting a second inside it would hide a second
-   cost. `cannot` ends the run and says so.
-3. **The agent is shown the whole catalog, with every action's slots.** To add
-   an action the part was not built with, it needs that action's slots, and
-   there is no way to know in advance which. The prompt is about 43,000
-   characters (about 11,000 tokens), 36,000 of them the catalog, once per
-   change. A focused view (the recipe's actions in full, the rest as an index)
-   would cut that to about a fifth and could not add a feature the part had
-   none of. Revisit when a live run says what a call costs.
-4. **One retry.** A change the harness refuses (an entry that does not exist,
-   an action not in the catalog, an add whose sizes the catalog will not
-   render) goes back to the agent once with its reason; a second refusal ends
-   the run with the part untouched. The worst case is two calls.
-5. **Findings are reported, not blocking.** `check_geometry` and the plan's
+   cost. The lead sees the catalog and chooses.
+6. **Findings are reported, not blocking.** `check_geometry` and the plan's
    arithmetic run on the result; only findings the change brought are named,
    and the part is left as asked, as the fast path does.
-6. **The name.** The builder already has a tool called `rewind` (`plan_step`),
+7. **The name.** The builder already has a tool called `rewind` (`plan_step`),
    and the harness has `rewind_points`. They belong to `geometryAgent` and to
    the build loop; the lead's tool is a different entry in a different
    agent's table, so nothing collides, but a grep for `rewind` finds both.
@@ -144,29 +158,36 @@ breaking it turns its test red.
   names coming out exactly as they went in, where an add lands, every refusal,
   and the inputs left untouched.
 - `test_rewind`, on the real kernel with every model entry point made to fail
-  the test if reached (50):
+  the test if reached (52):
   - a number, a parameter, an add at the end, an add before the finishing pass,
     a remove (middle and last), and several at once, each with no model call;
   - the recipe a rewind leaves can be rewound again;
   - a hole off the plate, a chamfer the thinner plate cannot take, and an add
     the catalog refuses: each leaves the volume, holes, feature log, plan and
     recipe as they were;
-  - `run_from(sess, "rewind")`: exactly one model call for a counterbore, a
-    wider hole and a parameter, a ledger row with `entry: rewind`, `undo` after
-    each with none, and `cannot`, a double refusal and a failed replay each
-    leaving the session untouched.
-- `test_rewind_stage` (33, no kernel): what the agent is shown, the one retry
-  and its prompt, `cannot`, the typed boundary, the entry refusals, the lead's
-  tool and design block.
+  - `run_from(sess, "rewind")`: no model call for a counterbore, a wider hole
+    and a parameter, a ledger row with `entry: rewind`, `undo` after each with
+    none, and two refusals before any run opens, each leaving the session and
+    the ledger untouched;
+  - `lead_turn` over a real part, the lead's replies scripted: look, a change
+    naming an entry that does not exist, the reason back, the right change,
+    and the counterbore is cut. The lead is the only model asked.
+- `test_rewind_lead` (36, no kernel): what `recipe` shows and withholds, the
+  entry's refusals, the catalog refusal before a run opens, the lead's loop
+  with the reason in its next prompt, the typed boundary, the design block.
 - `test_contracts`: the lead's claim that a change is built onto the part and
   put back on failure now holds for `_run_rewind` and `build_rewind` as well.
 
 Not verified:
 
-- **A live model.** Whether the real agent writes valid slots for an add
+- **A live model.** Whether the real lead writes valid slots for an add
   without a builder's retry loop to correct it, whether it numbers entries
-  correctly against a long recipe, and whether the lead picks `rewind` over
-  `amend` and `replan`. This is the question the whole path rests on.
+  correctly against a long recipe, whether it looks before it writes, and
+  whether it picks `rewind` over `amend` and `replan`. This is the question
+  the whole path rests on.
+- **The lead's context.** `recipe` puts a few thousand characters into a
+  prompt that persists across a conversation, and the lead's prompt grew by the
+  protocol above. Neither has been measured on a live turn.
 - **Fusion.** The rewind and replay are the ones the fast path and `amend`
   already use there; `rewind` itself has not been run in Fusion.
 - **A recipe from a build that used hand-written scripts.** Refused only when
@@ -176,8 +197,8 @@ Not verified:
 - **What the missing review costs.** `amend`'s delta gate caught a real fault
   in 20261012_231545 (a counterbore as deep as the lid is thick). Here that is
   caught only if an outcome guard or `check_geometry` measures it.
-- **A part built onto after a rewind and an amend in turn.** Each path keeps
-  one level of `undo`, shared; the order they interleave in is untested.
+- **A part changed by a rewind and an amend in turn.** Each path keeps one
+  level of `undo`, shared; the order they interleave in is untested.
 
 The live check is the case that started this: the Pi 5 case, then
 "counterbore the lid screws", on the kernel. Then the same change in Fusion.

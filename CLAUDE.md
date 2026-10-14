@@ -33,8 +33,9 @@ There are **two independent pipelines** that both drive the same Fusion bridge:
 2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Ten specialized agents.
    This is the primary system, and the only one with a UI over it (below).
    The user talks to `leadAgent`, which starts runs from any stage, and builds
-   a change onto the part as it stands (`rewind`, one model call and a
-   replay of the part's recipe, see `REWIND.md`; or `amend`, see `CHANGES.md`); see
+   a change onto the part as it stands (`rewind`: the lead writes changes to the
+   part's recipe and the harness replays it with no model, see `REWIND.md`; or
+   `amend`, see `CHANGES.md`); see
    **The lead agent** below.
 
 `llm.py` also holds the **shared infrastructure** both use — Fusion IPC, state

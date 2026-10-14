@@ -306,24 +306,11 @@ check("a change that breaks a LATER entry (a chamfer wider than the plate is thi
       not ok and "back as it was" in why and lid(ctx)["volume_cm3"] == volume, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The whole of run_from(sess, \"rewind\"): one model call, then undo with none")
+section("The whole of run_from(sess, \"rewind\"): no model call at all, and undo with none")
 import dataclasses  # noqa: E402
 
 import ledger  # noqa: E402
 import session as design_session  # noqa: E402
-
-ASKED: list[str] = []
-REPLIES: list[dict] = []
-
-
-def agent_says(prompt, image_path=None, text_model=None):
-    """The rewind agent, scripted: anything else asking for a model is a failure."""
-    if "THE ACTIONS THAT BUILT THE PART" not in prompt:
-        ASKED.append("something else")
-        raise AssertionError("a rewind asked a model that is not the rewind agent")
-    ASKED.append("rewindAgent")
-    reply = REPLIES[min(len(ASKED) - 1, len(REPLIES) - 1)]
-    return json.dumps({"thought": "scripted", **reply})
 
 
 def session_for(ctx, plan, recipe):
@@ -334,16 +321,17 @@ def session_for(ctx, plan, recipe):
         sync=design_session.MATCH, snapshot=design_session.snapshot(ctx.state))
 
 
-def go(sess, instruction, *replies):
-    ASKED.clear()
-    REPLIES[:] = list(replies)
-    real = pipeline.call_vision_model
-    pipeline.call_vision_model = agent_says
+def go(sess, instruction, *changes):
+    """`run_from` with the lead's changes, and no model reachable anywhere."""
+    MODEL_CALLS.clear()
+    real = (pipeline.call_vision_model, pipeline.get_agent_decision)
+    pipeline.call_vision_model = pipeline.get_agent_decision = no_model
     try:
         return pipeline.run_from(sess, "rewind", instruction,
-                                 user_words="in the user's words")
+                                 user_words="in the user's words",
+                                 changes=list(changes))
     finally:
-        pipeline.call_vision_model = real
+        pipeline.call_vision_model, pipeline.get_agent_decision = real
 
 
 def now():
@@ -353,11 +341,10 @@ def now():
 ctx, plan, recipe = plate()
 sess = session_for(ctx, plan, recipe)
 before, tl_before = body(now(), "Lid"), llm.timeline_len(now())
-summary = go(sess, "Add an M3 counterbore to the hole.",
-             {"tool": "rewind", "changes": [COUNTERBORE]})
+summary = go(sess, "Add an M3 counterbore to the hole.", COUNTERBORE)
 state = now()
-check("the whole change is ONE model call",
-      ASKED == ["rewindAgent"], ASKED)
+check("the whole change calls no model",
+      MODEL_CALLS == [], MODEL_CALLS)
 check("  ...and the part has its counterbore, the log one feature longer",
       body(state, "Lid")["through_holes"] == 1
       and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
@@ -374,10 +361,6 @@ rows = ledger.read()
 check("  ...the ledger records it as a rewind, with the instruction",
       rows and rows[-1].entry == "rewind" and "counterbore" in rows[-1].instruction,
       rows[-1:] if rows else None)
-check("  ...and the lead is told the part is still this design's last build "
-      "(the plan it holds is gated)",
-      sess.gated == pipeline._plan_substance(sess.plan)
-      if sess.gated is not None else True)
 
 undone = pipeline.run_from(sess, "undo")
 back = now()
@@ -389,26 +372,23 @@ check("  ...and the plan and the recipe with it",
       sess.plan["steps"] == PLATE["steps"] and len(sess.recipe) == 4
       and sess.previous is None)
 
-summary = go(sess, "Make the hole 6 mm.",
-             {"tool": "rewind", "changes": [WIDERHOLE]})
+summary = go(sess, "Make the hole 6 mm.", WIDERHOLE)
 state = now()
-check("a wider hole is one call, and the part lost the material",
-      ASKED == ["rewindAgent"] and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
+check("a wider hole takes no model, and the part lost the material",
+      MODEL_CALLS == [] and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
       and sess.recipe[2]["args"]["dia_mm"] == 6
-      and "dia_mm 3.4 -> 6" in summary, (ASKED, summary))
+      and "dia_mm 3.4 -> 6" in summary, (MODEL_CALLS, summary))
 pipeline.run_from(sess, "undo")
 check("  ...and undo sets the old size back",
       sess.recipe[2]["args"]["dia_mm"] == 3.4
       and body(now(), "Lid")["volume_cm3"] == before["volume_cm3"])
 
 summary = go(sess, "Make the plate 6 mm thick.",
-             {"tool": "rewind", "changes": [
-                 {"change": "number", "parameter": "plate_t", "to": 6}]})
+             {"change": "number", "parameter": "plate_t", "to": 6})
 state = now()
-check("a parameter is one call, and the plate is 6 mm",
-      ASKED == ["rewindAgent"]
-      and body(state, "Lid")["bounding_box_mm"]["max"][2] == 6.0
-      and body(state, "Lid")["through_holes"] == 1, (ASKED, body(state, "Lid")))
+check("a parameter takes no model, and the plate is 6 mm",
+      MODEL_CALLS == [] and body(state, "Lid")["bounding_box_mm"]["max"][2] == 6.0
+      and body(state, "Lid")["through_holes"] == 1, (MODEL_CALLS, body(state, "Lid")))
 pipeline.run_from(sess, "undo")
 back = now()
 check("  ...and undo sets the parameter back and the plate is 4 mm again",
@@ -419,27 +399,36 @@ check("  ...and undo sets the parameter back and the plate is 4 mm again",
 section("a change that does not happen leaves the session as it was")
 recipe_before = [dict(e) for e in sess.recipe]
 plan_before = json.loads(json.dumps(sess.plan))
-summary = go(sess, "Knurl the edge.",
-             {"tool": "cannot", "reason": "no action makes a knurled grip"})
-check("`cannot` is said, nothing changed, and amend is offered",
-      "Nothing was changed" in summary and "no action makes a knurled grip" in summary
-      and "amendment" in summary and ASKED == ["rewindAgent"], summary)
+rows_before = len(ledger.read())
+try:
+    go(sess, "Move the hole.", {"change": "remove", "entry": 99})
+    refused = ""
+except pipeline.EntryRefused as exc:
+    refused = str(exc)
+check("changes naming an entry that does not exist are refused with the reason, "
+      "before any run opens",
+      "there is no entry 99" in refused and len(ledger.read()) == rows_before
+      and MODEL_CALLS == [], refused)
 check("  ...the part, the plan, the recipe and the undo state are untouched",
       body(now(), "Lid")["volume_cm3"] == before["volume_cm3"]
       and sess.plan == plan_before and sess.recipe == recipe_before
       and sess.previous is None)
 
-summary = go(sess, "Move the hole.",
-             {"tool": "rewind", "changes": [{"change": "remove", "entry": 99}]})
-check("changes refused twice end it with the reason, after two calls",
-      ASKED == ["rewindAgent", "rewindAgent"] and "Nothing was changed" in summary
-      and "there is no entry 99" in summary, (ASKED, summary))
+try:
+    go(sess, "Add a counterbore.", {"change": "add", "after": 4, "action": "counterbore",
+                                    "slots": {"body_name": "Lid", "center_x_mm": 20,
+                                              "center_y_mm": 10},
+                                    "step": "[counterbore] with no sizes"})
+    refused = ""
+except pipeline.EntryRefused as exc:
+    refused = str(exc)
+check("an add the catalog would not render is refused the same way",
+      "entry 5 would not build" in refused and len(ledger.read()) == rows_before, refused)
 
 summary = go(sess, "Add a hole off the plate.",
-             {"tool": "rewind", "changes": [
-                 {"change": "add", "after": 3, "action": "hole",
-                  "slots": {"body_name": "Lid", "center_x_mm": 200, "center_y_mm": 0,
-                            "dia_mm": 3}, "step": "[hole] 'Lid' at (200, 0)"}]})
+             {"change": "add", "after": 3, "action": "hole",
+              "slots": {"body_name": "Lid", "center_x_mm": 200, "center_y_mm": 0,
+                        "dia_mm": 3}, "step": "[hole] 'Lid' at (200, 0)"})
 check("a change that will not replay is reported, and the part is back as it was",
       summary.startswith("Could not make the change") and "back as it was" in summary
       and body(now(), "Lid")["volume_cm3"] == before["volume_cm3"], summary)
@@ -450,15 +439,51 @@ check("  ...with the session as it was, and nothing to undo",
       (sess.plan == plan_before, sess.previous is None))
 
 sess.sync = design_session.DIVERGED
-ASKED.clear()
 try:
-    pipeline.run_from(sess, "rewind", "make it wider")
+    go(sess, "make it wider", WIDERHOLE)
     refused = False
 except pipeline.EntryRefused as exc:
     refused = "not this design's last build" in str(exc)
-check("a document that is not this design's last build refuses the entry, "
-      "before any model is asked", refused and ASKED == [], ASKED)
+check("a document that is not this design's last build refuses the entry", refused)
+
+section("The lead, over a real part: look, write the change, and it is built")
+ctx, plan, recipe = plate()
+sess = session_for(ctx, plan, recipe)
+before, tl_before = body(now(), "Lid"), llm.timeline_len(now())
+LEAD_ASKED: list[str] = []
+LEAD_SAYS = [
+    {"thought": "look", "tool": "recipe", "actions": ["counterbore"]},
+    {"thought": "write it", "tool": "rewind", "instruction": "Counterbore the hole.",
+     "changes": [{"change": "number", "entry": 9, "slot": "dia_mm", "to": 6}]},
+    {"thought": "again", "tool": "rewind", "instruction": "Counterbore the hole.",
+     "changes": [COUNTERBORE]},
+]
+
+
+def lead_says(agent, prompt, image_path=None, status=None):
+    if agent != "leadAgent":
+        raise AssertionError(f"{agent} was asked; only the lead writes a change")
+    LEAD_ASKED.append(prompt)
+    reply = LEAD_SAYS[len(LEAD_ASKED) - 1]
+    return pipeline.parse_agent_output(json.dumps(reply), agent)
+
+
+_real_decision, _real_vision = pipeline.get_agent_decision, pipeline.call_vision_model
+pipeline.get_agent_decision, pipeline.call_vision_model = lead_says, no_model
+try:
+    result = pipeline.lead_turn("counterbore the screw hole", [], sess)
+finally:
+    pipeline.get_agent_decision, pipeline.call_vision_model = _real_decision, _real_vision
+state = now()
+check("the lead is the only model asked, three times: look, a wrong change, the right one",
+      len(LEAD_ASKED) == 3 and MODEL_CALLS == [], (len(LEAD_ASKED), MODEL_CALLS))
+check("  ...and the part has its counterbore, built onto it",
+      result.kind == "run" and result.tool == "rewind"
+      and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
+      and llm.timeline_len(state) == tl_before + 1, (result, body(state, "Lid")))
+check("  ...the wrong change was refused with its reason before the right one",
+      "there is no entry 9" in LEAD_ASKED[2], LEAD_ASKED[2][-700:])
 
 KERNEL.stop()
 
-raise SystemExit(report(min_checks=50))
+raise SystemExit(report(min_checks=52))
