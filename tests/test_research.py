@@ -2414,6 +2414,19 @@ for _q in ("Would you like the Raspberry Pi 5 case in black?",
            "How thick should the walls of the Raspberry Pi 5 case be?"):
     check(f"  still the user's, subject or not: {_q!r}",
           not research.pause_is_researchable(_q, "Raspberry Pi 5"))
+# The part is named only as the reason for asking (20261014_122329): the phone
+# case's camera cutout. That is a fact about the phone, not a question about
+# the case, and went to the user because the word "case" matched.
+for _q in ("What are the width and height (in mm) of the rear camera module "
+           "on the iPhone 16 that the case cutout must accommodate?",
+           "Where is the mute switch on the iPhone 16 that the case needs to "
+           "leave open?"):
+    check(f"  researchable, the part is only the purpose: {_q!r}",
+          research.pause_is_researchable(_q, "iPhone 16"))
+for _q in ("What lip around the screen does the iPhone 16 case need?",
+           "What size should the iPhone 16 case camera cutout be?"):
+    check(f"  still the user's, the part is the subject: {_q!r}",
+          not research.pause_is_researchable(_q, "iPhone 16"))
 import pipeline as _pl_subject  # noqa: E402
 _ctx_subject = _pl_subject.PipelineContext(brief="a pi case")
 _ctx_subject.research = research.Research(subject="Raspberry Pi 5")

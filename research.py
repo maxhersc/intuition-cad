@@ -769,6 +769,18 @@ _OPENING_FOR_A_PORT = re.compile(
 _ABOUT_THE_PART = re.compile(
     r"\b(?:intended|desired|preferred|target|enclosure|case|housing|holder|"
     r"lid|box|cover|stand|mount|bracket)\b", re.I)
+#: The clause that says what the answer is FOR: "the rear camera module on the
+#: iPhone 16 that the case cutout must accommodate". The part is named in it as
+#: the reason for asking, not as the thing asked about, so it must not turn a
+#: question about the object into one about the part. Without this, a case for
+#: a phone could never have a world fact researched: every question about the
+#: phone mentions the case (20261014_122329 asked the user the camera module's
+#: size after both research requests were spent). Only a RELATIVE clause that
+#: ends in a need ("must", "needs to", "has to") is dropped, so "the intended
+#: height of the iPhone 16 case" still names the part.
+_PURPOSE_CLAUSE = re.compile(
+    r"\b(?:that|which)\b[^?]*?\b(?:must|needs? to|has to|have to|will need to)\b[^?]*",
+    re.I)
 
 
 def pause_is_researchable(question: str, subject: str | None = None) -> bool:
@@ -805,8 +817,9 @@ def pause_is_researchable(question: str, subject: str | None = None) -> bool:
     # "the intended external height of the Raspberry Pi 5 enclosure" names
     # the Pi and asks a design decision (20261011_093121).
     named = (subject or "").strip().lower()
-    if (len(named) >= 4 and named in text and " or " not in text
-            and not _ABOUT_THE_PART.search(text)):
+    asked_about = _PURPOSE_CLAUSE.sub("", text)
+    if (len(named) >= 4 and named in asked_about and " or " not in text
+            and not _ABOUT_THE_PART.search(asked_about)):
         return True
     # A board the knowledge holds is never researched (`targets`), so there
     # is no subject for the rule above to match — and 20261011_22xx paused,
