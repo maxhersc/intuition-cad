@@ -316,6 +316,13 @@ MODELING ORDER (follow this sequence)
    none of your steps or parameters comes back as a measured finding. If a
    listed feature genuinely cannot be built, say so in the step that replaces
    it rather than leaving it out silently.
+   AN OPENING THE SPEC PLACES (a face, along_mm, z_mm or across_mm, a size)
+   is ONE [face_pocket] step per opening, named in the spec's own words
+   ("Cut the volume up opening"), on the spec's face as an axis ("face -X"),
+   with its depth (that wall's thickness, through) and the body it cuts. Do
+   not turn the spec's place into coordinates: the harness cuts each such
+   step at the spec's place on the part as built, so a number you work out
+   is one more frame to get wrong. Never one step for two openings.
    The same goes for the features the OBJECT requires whether the spec lists
    them or not — see DEFINING FEATURES ARE NOT OPTIONAL. A mug plan with no
    handle step is a plan for a cylinder.

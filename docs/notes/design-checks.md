@@ -37,6 +37,12 @@ Sections in this file:
 
 - One part judged against the size of the whole
 - A phone case whose openings were measured from the phone, and whose lip overhung nothing — 20261013_154755
+- A case's openings are cut where the spec puts them, by the harness — 20261013_154755, second pass
+- Three live iPhone 16 runs of the fixes, and what each one found — 20261013_181818, _183315, _185334
+- The fourth run's build, where the harness first cut a phone's openings — 20261013_191526
+- Two runs lost at the spec, by the harness's own rules — 20261013_195630, _200602
+- An unmarked plan, buttons 0.45 mm across, a camera on the screen side — 20261013_203643
+- The first iPhone 16 case finished end to end — 20261013_212729
 
 
 ## Design quality (the thing this system is actually for)
@@ -3910,4 +3916,294 @@ network. The unit tests drive the loop with a scripted researcher.
 **Not fixed, and not the harness's:** the speaker and microphone hole sizes
 are only as good as what a page states, and a lip that overhangs the article
 needs a flexible wall or a second piece, which the plan has to choose.
+
+
+## A case's openings are cut where the spec puts them, by the harness — 20261013_154755, second pass
+
+The section above fixed what the spec says and what the kernel accepts. The
+same run's BUILD log shows the cause it did not reach: every opening's place
+was converted, by a model, from one frame to another, three times.
+
+- The spec stated each opening as a wall, `along_mm` and `z_mm`.
+- The planner restated it as prose over its own parameter names: step 13 cut
+  the volume-up opening at "Z=volume_up_along, Y=volume_up_z on the -X face",
+  which makes the spec's `z_mm` a Y.
+- The builder turned that prose into `face_pocket`'s face word and world
+  point. Across 45 logged builder entries (9 calls, 1,177 s) it used three
+  frames. First it copied the parameters as they stood (Y = 84 on a wall
+  ending at 75.8: "no material under (-37.80, 84.00, 0.00)"). Then it wrote
+  its own sum (`Y_case = -73.8 + z_mm`), and that batch worked. Then it
+  rewound for the half-open screen window and resent the first batch verbatim,
+  which failed on the same button for the same reason. After that it named the
+  screen's face "front", the screen's side of a phone but the -Y wall in
+  `face_pocket`, which cut 8% of a 72 x 148 window into the bottom end. It was
+  stopped with 4 of 19 steps standing.
+
+Board cases never had this problem after `_board_case_layout`, because the
+harness computes their coordinates itself (83 of 83, 92 of 92 live). Nothing
+did the same for any other part with openings.
+
+**What changed, all general:**
+
+- `design_checks.spec_opening_place` reads a spec opening's whole place (face,
+  `along_mm`, `z_mm` or `across_mm`, size, or `dia_mm` for a round one).
+  `opening_pocket_args` turns it into `face_pocket` slots against a body's
+  bounding box: the wall's plane, the box's centre plus `along_mm`, its bottom
+  plus `z_mm`, size along the face's first axis first. It REFUSES an opening
+  that does not fit on its face of that body instead of moving it. A part
+  turned 90° from the spec, or a spec that is simply wrong, is not something
+  arithmetic can settle.
+- `plan_repair._spec_opening_layout` (`repair(plan, requirements)`, called from
+  `stage_plan` only, never from an amendment) handles each `[face_pocket]`
+  step that names exactly one spec opening in the spec's own words, on the
+  spec's face, with a depth it can read. It rewrites the step to state the
+  place in the spec's frame, marks it `HARNESS_PLACED`, and records it in
+  `harness_actions` with the PLACE, not a world point. The article's name
+  ("iPhone 16") does not count as a word to match. Two openings with one name
+  go to their two steps in order. An opening on the access face of a part
+  whose retainer is a lip takes the plan's `mouth_mm`. It refuses rather than
+  guesses: a step naming several openings, a name matching none or two
+  equally, a face the spec does not give that opening, no depth, an opening
+  the declared envelope cannot hold, and any plan the board layout already
+  laid out.
+- `run_builder` runs each placed opening when the plan reaches it (the
+  builder has built the step before, or anything after), against the body as
+  it stands then: the one the step names, else the largest. Inside a batch it
+  runs before the builder's next action, so an opening is cut in its place in
+  the plan. A screen window cut after a lip ring is joined on that face starts
+  on the ring and stops short of the wall. The builder's own call for a step
+  the harness still owns is not run. A rolled-back batch puts its placed
+  openings back in the queue. An opening the harness cannot place or cut is
+  the builder's from then on, with the reason in its history, and a rewind
+  gives it back to the harness.
+- **The frame is pinned.** `z_mm` is the height of the centre above the part's
+  OUTSIDE bottom. `along_mm` is positive toward +X on a ±Y wall and toward +Y
+  on a ±X wall. `width_mm` runs along the wall (X on a top or bottom) and
+  `height_mm` up it (Y). The prompt said "above the case's floor", and the
+  board layout's spec correction wrote heights above the INSIDE floor
+  (`center_z - wall`), so the same field meant two things. It now writes
+  `center_z` (`[enclosure]` stands on z 0).
+- **Half the openings were never checked.** `spec_opening_problems` read
+  positions through `_number`, which is for sizes and returns None for zero
+  and negatives. An opening at `along_mm: 0` or `-45`, or at `z_mm: 0`, was
+  skipped, so this run's own USB-C at `z_mm 0`, hanging 3.5 mm below the case,
+  passed, and the test written from this run said "3 of the 4". Positions now
+  go through `_coord`.
+
+Tested against the real kernel (`test_kernel_pipeline`): a phone case whose
+builder sends one batch with the shell, its own USB-C pocket 30 mm off the
+spec's place, and a microphone hole. The harness cuts the screen window,
+USB-C, speaker, volume button and camera at the spec's places, the builder's
+USB-C call never runs, and the walls are probed solid everywhere else.
+Breaking the ownership rule fails the probe.
+
+**Not verified:** a live run end to end, and the Fusion backend. The harness
+renders the same `face_pocket` template either way, but no Fusion test drives
+it. Matching is by words: a plan that names an opening differently from the
+spec ("charge port" for "USB-C") leaves that step to the builder, exactly as
+before.
+
+
+## Three live iPhone 16 runs of the fixes, and what each one found — 20261013_181818, _183315, _185334
+
+"Make a phone case for an iPhone 16", kernel backend, run from the branch
+after the section above. Each run was stopped once it showed a general fault,
+that fault was fixed, and the next run started from the fix. None of the three
+is a finished part. What each one showed:
+
+**Research lost what it had verified, in two places.** The lead's lookup
+verified 147.6 x 71.6 x 7.8 before the run. The run's own research stage then
+ASSIGNED its pass over it (`_apply_research`), while the request path had
+always merged (`_merge_research`). And the device pass held its answer back for
+the classes it left out (#323), the researcher then skipped, and the held answer
+went with it. The spec was written from "no verified facts". Now the stage
+merges into what the design already knows, and held findings stand when the pass
+ends without better ones, with their missing classes recorded as unstated.
+
+**A request was searched as a paragraph.** "Please provide the iPhone 16's
+overall length, width, and thickness ..." (60 words) went to the engine as
+typed, and the first result was Wikipedia's article on "Please".
+`clean_query` handled only questions. A request is now searched as its first
+clause, without the asking words or the asides, with a trailing subject ("...
+on the iPhone 16") moved to the front, at most `QUERY_MAX_WORDS` (12) words.
+
+**The one document that places every opening was unreadable.** Apple publishes
+a dimensional drawing of every iPhone, iPad and Watch for accessory makers.
+The iPhone 16's was fetched in the first run and reported as "only page
+numbers". Its labels are in a CID font (`/Identity-H`) inside form XObjects, and
+`pdf_text` read every string as Latin-1. It now decodes a font's `/ToUnicode`
+CMap (bfchar and bfrange) for the strings shown in that font. A drawing that
+shows each word as its own text object is regrouped so each label sits on one
+line with its value ("PRODUCT LENGTH 147.64", "DISPLAY ACTIVE AREA 65.08").
+`_pdf_source` drops lines over `PDF_PROSE_MAX_CHARS` (600) that state no
+measurement, which removed a 5,000-character licence paragraph that had filled
+most of the page budget. And the pass now reads the maker's drawing BEFORE it
+searches (`research.maker_drawings`): the address follows from the product's
+name, checked live for ten iPhones from the SE (3rd generation) to the 17 and
+Air, and for two iPads. The searches had found it once in three runs. Run
+three verified **24 facts** from it, where the runs before verified 0 to 4.
+The button positions are still drawn as dimension chains with no label, which
+text extraction cannot attribute.
+
+**No `article`, no screen.** Both of the first two specs wrote `article: null`,
+so #323's carried article, retainer and lip never applied. Neither listed a
+screen, so both plans closed the phone in a box with a 5 mm hole over the
+display. `article_from_research` now records a case's named device as its
+carried article from verified sizes. `screen_opening` gives a case round a device
+used through its face (`_SCREEN_DEVICE`) a +Z opening of the device's footprint
+less `SCREEN_LIP_MM` (1.5) a side, and drops the +Z holes it already opens. It
+also resizes a screen opening listed at the device's full size, which holds
+nothing in: run three listed 71.63 x 147.64, turned across the case. The
+requirements prompt now says which way a phone lies: back down, face +Z, its
+bottom (the port) at -X, its left edge +Y.
+
+**The planner moved the openings it had been handed.** A replan copied the
+laid-out steps as text, rewrote two of their faces ("rear camera ... face -Y"
+for the spec's -Z), and returned no `harness_actions`. The steps still said the
+harness placed them, nothing did, and the builder cut them on the wrong faces
+and rolled back three batches. A step that claims harness placement with no
+action is now matched by name alone and written again from the spec. One that
+matches nothing loses the claim, so it never tells the builder something
+builds it.
+
+**A plan the spec names nothing in.** Run two's planner wrote "cut a
+rectangular opening size usb_w x usb_h, centered at (along_mm=0, z_mm=5.9)":
+the spec's face and place, and none of its words. Such a step now matches the
+one opening on that face whose two numbers it states (`_states_place`).
+
+**The frame was not held between the spec and the plan.**
+`spec_opening_problems` measured every wall against the part's longest side, so
+a swapped spec passed. Now a ±X wall is measured against Y, a ±Y wall against X,
+and a top or bottom opening's width against X and its height against Y. A side
+wall placed with `across_mm` is told to use `z_mm`, and `diameter_mm` is read
+like `dia_mm`. `_spec_frame_findings` blocks a plan whose envelope is the spec's
+three sizes in another order. Run three's plan stood the case on its end
+(74.63 x 10.81 x 150.64 for a 150.64 x 74.63 x 10.81 spec), which put every
+opening on the wrong wall.
+
+What did work live: the spec arrived in the frame the section above defines
+(positions from the centre, `z_mm` at mid-phone). Matching by place handed run
+two's openings to the harness, and the gate's measured checks caught each plan
+that could not hold the phone.
+
+
+## The fourth run's build, where the harness first cut a phone's openings — 20261013_191526
+
+The first run with every fix above reached the build. Research verified 13 of
+16 facts from Apple's drawing. The spec was in the case's frame: X along 151.6,
+the screen opening on +Z at Apple's display active area (141.09 x 65.08, a lip
+of 3.3 a side), USB-C, speaker and mic on the -X end. The frame check turned
+back a plan that had stood the case on its end. In the build the harness cut
+five of its seven placed openings, in the spec's places, on the part as the
+kernel built it. Four faults remained, all general:
+
+- **The builder cut the harness's screen window itself**, filed under the
+  lip's step, from a frame of its own: rolled back twice. The ownership test
+  read only the step label. `_harness_twin` now recognises a builder
+  `face_pocket` with the face and size of an opening the harness still owns,
+  whatever its label, and runs the harness's at that moment instead.
+- **A camera hole took the mouth's size.** The plan's access was the open back,
+  where the camera is, and "an opening on the access face takes `mouth_mm`"
+  inflated a 10 mm hole into a 140 mm window that fitted nowhere. Only an
+  opening at least half the mouth's area is the mouth.
+- **Four buttons stacked at one spot.** The spec guessed the side buttons at
+  one `along_mm`, 4 mm tall at 2 mm steps. They merged into one slot, and the
+  lowest ran into the floor and opened nothing. `spec_opening_problems` now
+  reports two openings on one face that overlap.
+- **The access listed as closed, two gate rounds running.** "+Z": "the opening
+  for phone insertion; retained by the internal lip". `_access_not_closed`
+  repaired only an entry naming a lid, or one starting with "none" or "open".
+  An entry that describes the way in (`_ACCESS_ENTRY`) and names no wall is now
+  dropped, because what holds the article there is the retainer.
+
+
+## Two runs lost at the spec, by the harness's own rules — 20261013_195630, _200602
+
+**An empty answer replaced two held ones.** 20261013_195630's device pass read
+Apple's drawing, was held twice for its ports, and then answered with no facts
+at all. That answer was accepted, because the rounds were spent, and the held
+ones were discarded: 0 verified, and the spec stage stopped to ask the user for
+every position. Each answer is now merged into the one held before it, so a
+fact already reported stands unless the new answer reports it again.
+
+**The overlap check sent back a good spec, and the re-ask was worse.**
+20261013_200602's first spec was right: its frame, every opening described,
+positions in the case's frame. Its one finding was the front camera "overlapping"
+the screen opening it sits inside. The re-ask swapped the case's axes, dropped
+every opening's name and the buttons, and put an opening 129.7 mm up a 12 mm
+wall, and that was the spec built from. Three changes:
+
+- The overlap check ignores an opening wholly inside another, and one less
+  than a tenth the size of the window it clips: a window opens a hole inside
+  it, and a pinhole on its edge only notches it. Two openings of comparable
+  size in one place, stacked buttons or a grille under a port, are still
+  reported.
+- `stage_requirements` keeps the spec with the fewest findings: a revision with
+  more than the spec it answered is not kept.
+- An opening's name is read from `for`, then `name`, then the head of its
+  `description` (`_opening_name`). That spec wrote only descriptions, and every
+  opening was announced as "opening".
+
+**A gate finding no plan could pass.** `_spec_position_findings` was blocking
+on the SPEC alone, and the planner cannot change the spec, so with one bad
+opening left after the re-ask every plan was rejected. It now blocks a plan that
+states one of the spec's impossible numbers, as its own text says ("Do not copy
+those numbers"), and is a note on a plan that does not.
+
+
+## An unmarked plan, buttons 0.45 mm across, a camera on the screen side — 20261013_203643
+
+The seventh run had the best spec and plan yet: 9 of 18 facts verified in the
+stage and 15 more in a lookup, the screen opening given its lip by the harness,
+the access repair firing, and the frame check turning back a plan built on its
+side. Three faults remained:
+
+- **No markers.** The last plan wrote every step as prose ("Cut the USB-C
+  opening: on the -X face ... centered at (along_mm=0.0, z_mm=4.2)"), and the
+  layout read only `[face_pocket]` steps, so every opening went to the builder
+  again. An unmarked step that cuts on a named face (`_UNMARKED_CUT` and a face)
+  now counts. It still has to match a spec opening by name or by place, and the
+  harness's rewrite gives it its marker.
+- **Buttons 0.45 x 0.45 mm.** Apple's drawing says "SIDE BUTTON 0.45", how far
+  the button stands proud, and the spec read it as the size.
+  `spec_opening_problems` now reports any opening under `SPEC_OPENING_MIN_MM`
+  (1.0) across.
+- **The rear camera, flash and rear microphone on +Z,** the screen side, where
+  the screen window swallowed them. `screen_opening` moves an opening named
+  rear, back or flash from +Z to -Z instead of dropping it.
+
+
+## The first iPhone 16 case finished end to end — 20261013_212729
+
+The ninth run completed: 18 facts verified, the spec's screen opening given
+its lip, the harness taking every spec opening in each plan, a build that cut
+all 8 of 8 on its first pass, a rewind by the critic whose openings the harness
+cut again, inspection passed on the second look (an outer fillet the first
+build left off), TPU, finished. The part is an open tray with a lipped screen
+opening, side buttons, a finger notch, and openings at the bottom end and in
+the back. What was wrong with it was in the spec, and three faults stayed:
+
+- **Features on faces the device has none on.** The spec put the USB-C and
+  speakers on -Z (the back) and the rear camera on the -X end, and the harness
+  cut them faithfully there. `_device_face_findings` (in `spec_findings`)
+  reports, for a case round a screened device, a connector anywhere but the ±X
+  ends, a button off the ±Y sides, and a rear camera or flash off -Z.
+- **A depth taken from copied text.** A replan wrote `depth_mm=11.91` (the whole
+  case) into its copies of the laid-out steps, and three openings went through
+  both walls on the rebuild. A depth thicker than every wall the plan declares
+  is now the wall on that face's axis (`_wall_for`: `wall_z` for ±Z, `wall_xy`
+  for a side).
+- **An unreadable answer took the held findings with it** (20261013_223041,
+  the run after). The device pass held its findings for two classes, then the
+  researcher answered unreadably twice. The `PipelineError` reached the stage's
+  catch-all, and the run went on with no research at all. Held findings now
+  stand when the next answer cannot be read.
+- **Seven of ten rejected facts were one slip.** "product width = 71.63" with
+  `value_mm` 71630. A `value_mm` off by exactly 10 or 1000 from the number in its
+  own value, where the quote states that number, is mended to it
+  (`research._unit_slip`) and noted.
+
+Not fixed: the button positions on Apple's drawing are dimension chains with no
+label. Text extraction cannot say which chain belongs to which button, so they
+are still estimated and announced as such.
 

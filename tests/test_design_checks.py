@@ -6363,5 +6363,32 @@ check("  ...and with no [hinge] in the plan, every one stands",
           [_AFTER, _SECOND, _FIRST],
           {"steps": ["1. [extrude_rectangle] Base", "2. [fillet_edges] R1"]}) == [])
 
+section("a re-ask that makes the spec worse is not the one kept")
+# 20261013_200602: one finding sent back a good spec, and the answer swapped
+# the case's axes, lost every opening's name and put one 129.7 mm up a 12 mm
+# wall — and it was the spec built from.
+_good = {"part": "Phone case", "dimensions_mm": {"length": 150, "width": 75,
+                                                "thickness": 12},
+         "features": [{"type": "opening", "for": "USB-C", "face": "-X",
+                       "along_mm": 0, "z_mm": 30, "width_mm": 12, "height_mm": 6}]}
+_worse = {"part": "Phone case", "dimensions_mm": {"length": 75, "width": 150,
+                                                 "thickness": 12},
+          "features": [{"type": "opening", "face": f, "along_mm": 0, "z_mm": z,
+                        "width_mm": 12, "height_mm": 6}
+                       for f, z in (("-Y", 129.7), ("-X", 75.9), ("+X", 75.9))]}
+_specs = iter([_good, _worse])
+try:
+    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
+        _plr.parse_agent_output(json.dumps(
+            {"thought": "s", "tool": "requirements", "spec": next(_specs)}), agent)
+    _ctxw = _plr.PipelineContext(brief="make a phone case")
+    _plr.stage_requirements(_ctxw)
+    check("the spec with fewer problems is kept when the revision has more",
+          _ctxw.requirements["dimensions_mm"]["length"] == 150
+          and _ctxw.requirements["features"][0].get("for") == "USB-C",
+          _ctxw.requirements)
+finally:
+    _plr.get_agent_decision = _saved_decide
 
-raise SystemExit(report(min_checks=1046))
+
+raise SystemExit(report(min_checks=1047))

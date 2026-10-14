@@ -22,6 +22,7 @@ builds is a design decision nobody made.
 
 import copy
 import json
+import re
 
 from _harness import check, report, section
 
@@ -924,4 +925,237 @@ check("  ...and 'corner_r_mm=corner_r_mm' as the parameter's 4 mm",
       and "corner_r_mm. mm" not in _r_name["steps"][0], _r_name["steps"][0])
 
 
-raise SystemExit(report(min_checks=115))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("a case's openings are placed by the harness from the spec")
+# 20261013_154755's iPhone 16 plan, trimmed: every opening as a prose step
+# restating the spec's place in another frame ("centre at Z=volume_up_along,
+# Y=volume_up_z on the -X face"), which the builder then converted a third
+# time. With the spec in the case's own frame, each is handed to the harness.
+_PHONE_PLAN = {
+    "design_intent": {
+        "envelope_mm": {"width": 75.6, "depth": 151.6, "height": 12.0},
+        "function": {"mode": "encloses", "access": "+Z",
+                     "holds": "iPhone 16", "article_mm": [71.6, 147.6, 7.8]}},
+    "parameters": [{"name": "wall_thickness", "value_mm": 1.8},
+                   {"name": "outer_height", "value_mm": 12.0}],
+    "steps": [
+        "1. [user_parameters] Create all parameters listed above.",
+        "2. [extrude_rectangle] Outer block 75.6 x 151.6 x 12, base_z_mm = "
+        "-outer_height/2 \u2192 solid 'Outer'.",
+        "3. [extrude_rectangle] Inner block 72 x 148 x 8.4 \u2192 solid 'Inner'.",
+        "4. [combine] Cut 'Inner' from 'Outer' operation cut \u2192 solid 'Case'.",
+        "5. [face_pocket] Cut screen opening on face +Z: width screen_opening_width, "
+        "height screen_opening_height, depth wall_thickness (through), centre at "
+        "X=screen_opening_along, Y=screen_opening_z \u2192 modifies 'Case'.",
+        "6. [face_pocket] Cut USB-C opening on face -Y: depth wall_thickness "
+        "(through), centre at X=usb_c_along, Z=usb_c_z on the -Y face.",
+        "7. [face_pocket] Cut speaker 1 opening on face -Y: depth wall_thickness.",
+        "8. [face_pocket] Cut speaker 2 opening on face -Y: depth wall_thickness.",
+        "9. [face_pocket] Cut volume-up opening on face -X: depth wall_thickness "
+        "(through), centre at Z=volume_up_along, Y=volume_up_z on the -X face.",
+        "10. [face_pocket] Cut volume-down opening on face -X: depth wall_thickness.",
+        "11. [face_pocket] Cut both microphone holes on face -Y: depth 1.8.",
+        "12. [face_pocket] Cut side button opening on face -X: depth wall_thickness.",
+        "13. [fillet_edges] Fillet all outer vertical edges of 'Case' R0.5.",
+    ]}
+_PHONE_SPEC = {
+    "dimensions_mm": {"length": 75.6, "width": 151.6, "thickness": 12.0},
+    "article": {"what": "iPhone 16", "size_mm": [71.6, 147.6, 7.8]},
+    "features": [
+        {"type": "opening", "for": "iPhone 16 screen", "face": "+Z", "along_mm": 0,
+         "across_mm": 0, "width_mm": 72, "height_mm": 148},
+        {"type": "opening", "for": "USB-C", "face": "-Y", "along_mm": 0,
+         "z_mm": 6, "width_mm": 12.5, "height_mm": 7},
+        {"type": "opening", "for": "speaker", "face": "-Y", "along_mm": -20,
+         "z_mm": 6, "width_mm": 14, "height_mm": 3},
+        {"type": "opening", "for": "speaker", "face": "-Y", "along_mm": 20,
+         "z_mm": 6, "width_mm": 14, "height_mm": 3},
+        {"type": "opening", "for": "volume up", "face": "-X", "along_mm": 30,
+         "z_mm": 6, "width_mm": 10, "height_mm": 3},
+        {"type": "opening", "for": "volume down", "face": "-X", "along_mm": 16,
+         "z_mm": 6, "width_mm": 10, "height_mm": 3},
+        {"type": "opening", "for": "microphone", "face": "-Y", "along_mm": -30,
+         "z_mm": 6, "width_mm": 2, "height_mm": 2},
+        {"type": "opening", "for": "side button", "face": "+X", "along_mm": 25,
+         "z_mm": 6, "width_mm": 12, "height_mm": 3},
+    ]}
+_laid, _notes = plan_repair.repair(_PHONE_PLAN, _PHONE_SPEC)
+_acts = {a["plan_step"]: a for a in _laid.get("harness_actions") or []}
+check("each one-opening step naming a spec opening is handed to the harness",
+      sorted(_acts) == [5, 6, 7, 8, 9, 10], sorted(_acts))
+check("  ...and said so in the plan, once",
+      any("placed by the harness from the spec" in n for n in _notes), _notes)
+check("  ...carrying the spec's PLACE, not a world point the plan guessed",
+      _acts[9]["opening"]["face"] == "-X" and _acts[9]["opening"]["along"] == 30
+      and _acts[9]["opening"]["level"] == 6 and _acts[9]["args"]["depth_mm"] == 1.8,
+      _acts[9])
+check("  ...the step text says where, in the spec's frame, and that the harness cuts it",
+      "volume up opening, placed by the harness" in _laid["steps"][8]
+      and "30 mm along the wall" in _laid["steps"][8]
+      and plan_repair.HARNESS_PLACED in _laid["steps"][8], _laid["steps"][8])
+check("two openings with one name go to their two steps in order",
+      (_acts[7]["opening"]["along"], _acts[7]["opening"]["spec_index"],
+       _acts[8]["opening"]["along"]) == (-20, 2, 20), (_acts[7], _acts[8]))
+check("the article's own name does not count as a word to match ('iPhone 16 screen')",
+      _acts[5]["opening"]["name"] == "iPhone 16 screen" and _acts[5]["args"]["body_name"] == "Case",
+      _acts[5])
+check("a step naming SEVERAL openings is left to the builder",
+      11 not in _acts and "[face_pocket] Cut both microphone holes" in _laid["steps"][10])
+check("a step on a face the spec does not give that opening is left alone",
+      12 not in _acts and _laid["steps"][11] == _PHONE_PLAN["steps"][11])
+check("the fillet and the body-making steps are untouched",
+      _laid["steps"][:4] == _PHONE_PLAN["steps"][:4]
+      and _laid["steps"][12] == _PHONE_PLAN["steps"][12])
+_again, _n2 = plan_repair.repair(_laid, _PHONE_SPEC)
+check("repairing the laid-out plan again changes nothing",
+      _again == _laid and not any("placed by the harness" in n for n in _n2), _n2)
+check("no spec, no layout — repair() alone is what it always was",
+      plan_repair.repair(_PHONE_PLAN)[0].get("harness_actions") is None)
+_bad = copy.deepcopy(_PHONE_SPEC)
+_bad["features"][4].update(z_mm=84)          # the run's own frame mistake
+_badlaid = plan_repair.repair(_PHONE_PLAN, _bad)[0]
+check("an opening the declared part cannot hold is not handed over",
+      9 not in {a["plan_step"] for a in _badlaid["harness_actions"]}
+      and 10 in {a["plan_step"] for a in _badlaid["harness_actions"]})
+_lip = copy.deepcopy(_PHONE_PLAN)
+_lip["design_intent"]["function"].update(retainer="a 1.5 mm lip", mouth_mm=[68, 144])
+_liplaid = plan_repair.repair(_lip, _PHONE_SPEC)[0]
+_scr = next(a for a in _liplaid["harness_actions"] if a["plan_step"] == 5)
+check("the opening on a lipped part's access face is cut at the plan's mouth_mm",
+      (_scr["opening"]["w"], _scr["opening"]["h"]) == (68.0, 144.0), _scr)
+_backdoor = copy.deepcopy(_PHONE_PLAN)
+_backdoor["design_intent"]["function"].update(access="-Y", mouth_mm=[68, 8])
+_bdacts = {a["plan_step"]: a["opening"] for a in
+           plan_repair.repair(_backdoor, _PHONE_SPEC)[0]["harness_actions"]}
+check("  ...never a small hole that only shares the access face with it",
+      (_bdacts.get(7, {}).get("w"), _bdacts.get(7, {}).get("h")) == (14, 3),
+      _bdacts.get(7))
+check("  ...and only that one: a side opening keeps the spec's size",
+      next(a for a in _liplaid["harness_actions"]
+           if a["plan_step"] == 6)["opening"]["w"] == 12.5)
+_pi = {"steps": ["1. [face_pocket] Cut USB-C opening on face -Y: depth 2."],
+       "harness_actions": [{"plan_step": 9, "action": "rod", "args": {}}]}
+check("never over a board case the drawing already laid out",
+      plan_repair.repair(_pi, _PHONE_SPEC)[0]["harness_actions"]
+      == _pi["harness_actions"])
+
+# 20261013_181818's planner named no opening at all: "On the -X face, cut a
+# rectangular opening size spk_w x spk_h, centered at (along_mm=-20,
+# z_mm=5.9)". The face and the place are the spec's, so those match it.
+_bypos = {
+    "design_intent": {"envelope_mm": {"width": 151.6, "depth": 75.6, "height": 11.8},
+                      "function": {"mode": "encloses", "access": "+Z"}},
+    "parameters": [{"name": "wall", "value_mm": 2.0}],
+    "steps": [
+        "1. [extrude_rectangle] Outer block \u2192 solid 'CaseBlock'.",
+        "2. [face_pocket] On the -X face (bottom), cut a rectangular opening size "
+        "usb_w \u00d7 usb_h, centered at (along_mm=0, z_mm=5.9) as per spec.",
+        "3. [face_pocket] On the -X face, cut a rectangular opening size spk_w "
+        "\u00d7 spk_h, centered at (along_mm=-20, z_mm=5.9), operation `cut`.",
+        "4. [face_pocket] On the -Y face (left side), cut an opening at 30, 5.9.",
+        "5. [face_pocket] On the -X face, cut an opening centered at "
+        "(along_mm=-7, z_mm=5.9).",
+        "6. [face_pocket] On the +Z face (front), cut a rectangular opening size "
+        "fc_w \u00d7 fc_h, centered at (along_mm=+50, across_mm=0)."]}
+_posspec = {"dimensions_mm": {"length": 151.6, "width": 75.6, "thickness": 11.8},
+            "features": [
+    {"type": "opening", "for": "USB-C", "face": "-X", "along_mm": 0, "z_mm": 5.9,
+     "width_mm": 12.5, "height_mm": 7},
+    {"type": "opening", "for": "Speaker", "face": "-X", "along_mm": -20,
+     "z_mm": 5.9, "width_mm": 6, "height_mm": 2},
+    {"type": "opening", "for": "Volume Up", "face": "-Y", "along_mm": 30,
+     "z_mm": 5.9, "width_mm": 2, "height_mm": 4},
+    {"type": "opening", "for": "Front Camera", "face": "+Z", "along_mm": 50,
+     "across_mm": 0, "width_mm": 5, "height_mm": 5}]}
+_posacts = {a["plan_step"]: a["opening"]["name"] for a in
+            plan_repair.repair(_bypos, _posspec)[0].get("harness_actions") or []}
+check("an opening the plan names only by its face and place is matched by them",
+      _posacts == {2: "USB-C", 3: "Speaker", 4: "Volume Up", 6: "Front Camera"},
+      _posacts)
+check("  ...and a place the spec does not have is left to the builder",
+      5 not in _posacts)
+
+# 20261013_183315: the replan copied the laid-out steps as TEXT — with the
+# camera's face rewritten to "-Y (back)" — and returned no harness_actions,
+# so nothing owned them and the builder cut them itself on the wrong faces.
+_copied = copy.deepcopy(_laid)
+_copied.pop("harness_actions")
+_copied["steps"][8] = _copied["steps"][8].replace("face -X (left)", "face -Z (bottom)")
+_relaid, _ = plan_repair.repair(_copied, _PHONE_SPEC)
+_racts = {a["plan_step"]: a for a in _relaid.get("harness_actions") or []}
+check("a replan's copied harness steps are the harness's again",
+      sorted(_racts) == sorted(_acts), sorted(_racts))
+check("  ...written again from the spec, not from the copy's face",
+      _racts[9]["opening"]["face"] == "-X"
+      and "face -X (left)" in _relaid["steps"][8], _relaid["steps"][8])
+_orphan = copy.deepcopy(_copied)
+_orphan["steps"][5] = _orphan["steps"][5].replace("USB-C", "lanyard loop")
+_unlaid, _ = plan_repair.repair(_orphan, _PHONE_SPEC)
+check("  ...and one that matches nothing in the spec loses the claim, not the step",
+      6 not in {a["plan_step"] for a in _unlaid["harness_actions"]}
+      and plan_repair.HARNESS_PLACED not in _unlaid["steps"][5]
+      and "[face_pocket]" in _unlaid["steps"][5], _unlaid["steps"][5])
+
+# 20261013_191526 spent two gate rounds on "+Z": "the opening for phone
+# insertion; retained by the internal lip" — its access, listed as closed.
+_ins = {"design_intent": {"function": {
+    "mode": "encloses", "access": "+Z",
+    "retainer": "internal lip 0.5 mm high x 2 mm inward (step 15)",
+    "closed_by": {"-Z": "the closed floor (step 3)",
+                  "+Z": "the opening for phone insertion; retained by the internal lip (step 15)",
+                  "-X": "the 2 mm wall (step 3)", "+X": "the 2 mm wall (step 3)",
+                  "-Y": "the 2 mm wall (step 3)", "+Y": "the 2 mm wall (step 3)"}}},
+    "parameters": [], "steps": ["1. [extrude_rectangle] Block -> solid 'Case'."]}
+_insfix, _insn = plan_repair.repair(_ins)
+check("an access entry that describes the way in is not a closure",
+      "+Z" not in _insfix["design_intent"]["function"]["closed_by"]
+      and any("retainer, not a closure" in n for n in _insn), _insn)
+_wallish = copy.deepcopy(_ins)
+_wallish["design_intent"]["function"]["closed_by"]["+Z"] = (
+    "the front wall with the opening for the screen (step 5)")
+check("  ...while one that names a WALL is the gate's question, and stays",
+      "+Z" in plan_repair.repair(_wallish)[0]["design_intent"]["function"]["closed_by"])
+
+# 20261013_203643's last plan had no markers at all.
+_unmarked = copy.deepcopy(_bypos)
+_unmarked["steps"] = [re.sub(r"\[face_pocket\]\s*", "", st) for st in _bypos["steps"]]
+_unacts = {a["plan_step"] for a in
+           plan_repair.repair(_unmarked, _posspec)[0].get("harness_actions") or []}
+check("an unmarked step that cuts a spec opening on a named face is the harness's too",
+      _unacts == {2, 3, 4, 6}, _unacts)
+check("  ...while an unmarked step that matches no spec opening is left alone",
+      1 not in _unacts and 5 not in _unacts)
+
+# 20261013_210938 marked every opening [extrude_rectangle] — "Cut on face -X
+# ... centered at (Y=15, Z=5.9)" — which makes a body and cannot cut a wall.
+_bodymade = copy.deepcopy(_bypos)
+_bodymade["steps"] = [st.replace("[face_pocket] On the", "[extrude_rectangle] Cut on the")
+                      for st in _bypos["steps"]]
+_bmfix, _ = plan_repair.repair(_bodymade, _posspec)
+check("a cut marked with a body-maker is the harness's, written as the cut it is",
+      {a["plan_step"] for a in _bmfix.get("harness_actions") or []} == {2, 3, 4, 6}
+      and "[face_pocket]" in _bmfix["steps"][1], _bmfix["steps"][1])
+check("  ...while the body-maker step that cuts nothing is left as it was",
+      _bmfix["steps"][0] == _bypos["steps"][0])
+_nameless = {"dimensions_mm": _posspec["dimensions_mm"], "features": [
+    {k: v for k, v in f.items() if k != "for"} for f in _posspec["features"]]}
+_nlfix, _ = plan_repair.repair(_bypos, _nameless)
+check("  ...and a spec opening with no name is written as the face's opening",
+      "the -X opening, placed by the harness" in _nlfix["steps"][1], _nlfix["steps"][1])
+
+# 20261013_212729's replan rewrote the laid-out steps with depth_mm=11.91,
+# the whole case; three openings went through both walls.
+_deep = copy.deepcopy(_PHONE_PLAN)
+_deep["parameters"] = [{"name": "wall_xy", "value_mm": 2.1},
+                       {"name": "wall_z", "value_mm": 2.0},
+                       {"name": "envelope_thk", "value_mm": 12.0}]
+_deep["steps"] = [st.replace("depth wall_thickness", "depth envelope_thk")
+                  for st in _deep["steps"]]
+_dacts = {a["plan_step"]: a["args"]["depth_mm"] for a in
+          plan_repair.repair(_deep, _PHONE_SPEC)[0]["harness_actions"]}
+check("a window's depth thicker than every wall becomes the wall on its face's axis",
+      _dacts.get(5) == 2.0 and _dacts.get(9) == 2.1 and _dacts.get(6) == 2.1, _dacts)
+
+
+raise SystemExit(report(min_checks=146))

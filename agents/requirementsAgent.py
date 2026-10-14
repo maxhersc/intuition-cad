@@ -89,8 +89,10 @@ WHAT THE SPEC MUST COVER
                 {"type": "opening", "for": "USB-C", "face": "-Y",
                 "along_mm": -20, "z_mm": 9, "width_mm": 12.5,
                 "height_mm": 7} — along_mm is the centre's distance ALONG
-                that wall from the case's centre line, z_mm its height above
-                the case's floor. Never a bare pair of numbers: nobody
+                that wall from the case's centre line (positive toward +X on
+                a ±Y wall, toward +Y on a ±X wall), z_mm the height of its
+                centre above the case's OUTSIDE bottom; width_mm runs along
+                the wall and height_mm up it. Never a bare pair of numbers: nobody
                 downstream can tell which two axes a pair means. A connector
                 on the board's edge is reached through the SIDE WALL it
                 faces, never the lid.
@@ -120,15 +122,31 @@ WHAT THE SPEC MUST COVER
                 origin. On a SIDE wall (±X, ±Y): along_mm is the offset from
                 the wall's centre line, so a button 30 mm up a 150 mm wall is
                 at along_mm -45 (30 - 150/2), never 30 or 120; z_mm is the
-                height above the floor, 0 to the case's height — a 12 mm case
-                has no z_mm of 74. On the TOP or BOTTOM (±Z) there is no
-                height: the place is along_mm (offset in X) and across_mm
-                (offset in Y), each from the centre, so a camera 10 mm from
-                the top edge of a 150 mm case is at across_mm 65, and an
-                opening that fills the face is at 0 and 0. Convert any
-                position the research or the user gives "from the bottom edge"
-                or "from the corner" before you write it. The harness
-                checks every opening against the case's own size.
+                height of the centre above the case's OUTSIDE bottom, 0 to
+                the case's height — a 12 mm case has no z_mm of 74, and a
+                port centred on a 7.8 mm phone lying on a 1.8 mm back wall
+                with 0.2 mm under it is at z_mm 5.9 (1.8 + 0.2 + 3.9). On the
+                TOP or BOTTOM (±Z) there is no height: the place is along_mm
+                (offset in X) and across_mm (offset in Y), each from the
+                centre, with width_mm along X and height_mm along Y, so a
+                camera 10 mm from the top edge of a 150 mm case is at
+                across_mm 65, and an opening that fills the face is at 0 and
+                0. Convert any position the research or the user gives "from
+                the bottom edge" or "from the corner" before you write it.
+                A DEVICE USED THROUGH ITS FACE (a phone, a tablet, a watch,
+                a handheld console) lies on its back in its case, face +Z,
+                its length along X with its bottom end (the charging port)
+                at -X — so its top end is +X, its left edge (seen from the
+                screen) +Y and its right edge -Y: a phone's port and
+                speakers are on the -X wall and its buttons on ±Y, never on
+                an end. The case leaves that face OPEN: list the screen as an
+                opening on +Z, the device's footprint less the 1-2 mm lip
+                that keeps it in, and the device itself as the `article`,
+                carried. An earpiece or front camera is inside that opening,
+                not a hole of its own.
+                THE HARNESS CUTS EVERY OPENING AT EXACTLY THESE NUMBERS — no
+                later stage converts them — and checks each against the
+                case's own size first.
                 HOW THE LID IS HELD is a feature too, never an assumption
                 left for later: {"type": "closure", "by": "screws",
                 "screw": "M3"} when the user asked for screws. The

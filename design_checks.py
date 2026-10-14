@@ -414,6 +414,20 @@ def _number(value) -> float | None:
     return float(value) if value > 0 else None
 
 
+def _coord(value) -> float | None:
+    """A position: any finite real, zero and negatives included.
+
+    `_number` is for SIZES and returns None for anything not positive, which
+    is right for a size and wrong for a place. `spec_opening_problems` read
+    `along_mm` through it, so an opening centred on the line or left of it
+    (`along_mm: 0`, `-45`) was never checked at all — half the openings a
+    case has, in a check written to catch openings placed off the part.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
 def _envelope(intent: dict) -> dict | None:
     """The declared envelope, only when all three axes are usable numbers."""
     declared = intent.get("envelope_mm")
@@ -2037,6 +2051,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _cavity_findings(plan, fam_name, fam, envelope, intent)
     findings += _spec_conflict_findings(plan, requirements)
     findings += _spec_position_findings(plan, requirements)
+    findings += _spec_frame_findings(plan, requirements)
     findings += _dropped_requirement_findings(plan, requirements)
     findings += _constraint_findings(plan, requirements, envelope, fam)
     findings += _family_feature_findings(plan, requirements,
@@ -2898,6 +2913,8 @@ _SPEC_FACE_WORDS = {"top": "+Z", "bottom": "-Z", "front": "-Y", "back": "+Y",
 #: How far past the part's edge a stated position may run before it is wrong
 #: rather than rounded.
 SPEC_POSITION_SLACK_MM = 1.0
+#: Smallest opening a case lists: under this, a size is not a size.
+SPEC_OPENING_MIN_MM = 1.0
 
 
 def _spec_face(raw) -> str | None:
@@ -2942,7 +2959,7 @@ def assumed_openings(spec: dict | None) -> list[str]:
     feats = (spec or {}).get("features") if isinstance(spec, dict) else None
     if not isinstance(feats, list):
         return []
-    return [str(f.get("for") or f.get("type") or "opening")
+    return [_opening_name(f)
             for f in feats if isinstance(f, dict)
             and _SPEC_OPENING.search(str(f.get("type") or ""))
             and str(f.get("source") or "").strip().lower() == "assumed"]
@@ -2977,14 +2994,44 @@ def spec_opening_problems(spec: dict | None) -> list[str]:
         face = _spec_face(f.get("face"))
         if face is None:
             continue
-        name = str(f.get("for") or f.get("type") or "opening")
+        name = _opening_name(f)
         w, h = _number(f.get("width_mm")), _number(f.get("height_mm"))
-        along = _number(f.get("along_mm"))
+        along = _coord(f.get("along_mm"))
+        if (spec_opening_place(f) is not None
+                and not any(str(f.get(k) or "").strip()
+                            for k in ("for", "name", "description"))):
+            problems.append(
+                f"an opening on the {face} face says nothing of what it is for: "
+                f"give it \"for\" (\"USB-C\", \"volume buttons\") — the "
+                f"plan, the build and the user are told which opening is which "
+                f"by it")
+        # AN OPENING NOTHING PASSES THROUGH. 20261013_203643's buttons were
+        # 0.45 x 0.45: Apple's drawing says "SIDE BUTTON 0.45", how far the
+        # button stands PROUD, and that was read as its size.
+        least = min(v for v in (w, h, _number(f.get("dia_mm")),
+                                _number(f.get("diameter_mm")), 99.0) if v)
+        if least < SPEC_OPENING_MIN_MM:
+            problems.append(
+                f"the {name} opening is {least:g} mm across, too small for a "
+                f"finger, a plug or sound to pass: check that the number is "
+                f"the feature's size and not how far it stands proud or a "
+                f"clearance")
         if face[1] in "XY":
-            # The longer of the two plan sizes: a spec that swaps its length
-            # and width is still read as stating the wall it means.
-            run = max(v for v in (x, y) if v) if (x or y) else None
-            zc = _number(f.get("z_mm"))
+            # THE WALL'S OWN LENGTH: a ±X wall runs along Y, a ±Y wall along
+            # X. This took the longer of the two for every wall, so a spec
+            # that swapped them still passed — and 20261013_185334 stood a
+            # 147.64 mm display along a 74.63 mm side that way. The frame is
+            # the prompt's (X along the length), so a swap is a fault.
+            run = (y if face[1] == "X" else x) or (
+                max(v for v in (x, y) if v) if (x or y) else None)
+            zc = _coord(f.get("z_mm"))
+            if zc is None and f.get("across_mm") is not None:
+                problems.append(
+                    f"the {name} opening on the {face} wall gives across_mm, "
+                    f"which places an opening on a top or bottom face. On a "
+                    f"side wall the place is along_mm (along the wall from "
+                    f"its centre line) and z_mm (the height of its centre "
+                    f"above the part's outside bottom)")
             if z and zc is not None and h:
                 lo, hi = zc - h / 2.0, zc + h / 2.0
                 if lo < -slack or hi > z + slack:
@@ -3005,22 +3052,214 @@ def spec_opening_problems(spec: dict | None) -> list[str]:
                     f"`along_mm` is measured from the part's centre line, "
                     f"never from its edge or the article's")
         else:
-            reach = max(v for v in (x, y) if v) if (x or y) else None
-            across = _number(f.get("across_mm"))
+            reach = y or (max(v for v in (x, y) if v) if (x or y) else None)
+            across = _coord(f.get("across_mm"))
             if across is None:
-                across = _number(f.get("z_mm"))
+                across = _coord(f.get("z_mm"))
+            if x and along is not None and w and abs(along) + w / 2.0 > (
+                    x / 2.0 + slack):
+                problems.append(
+                    f"the {name} opening on the {face} face is centred "
+                    f"{along:g} mm along X and {w:g} mm wide that way, so it "
+                    f"runs to {abs(along) + w / 2.0:g} mm from the centre of a "
+                    f"part {x:g} mm long in X (±{x / 2.0:g}). On a top or "
+                    f"bottom face width_mm runs along X, the part's length, "
+                    f"and height_mm along Y")
             if reach and across is not None and h and abs(across) + h / 2.0 > (
                     reach / 2.0 + slack):
                 problems.append(
                     f"the {name} opening on the {face} face is centred "
                     f"{across:g} mm across the face and {h:g} mm long, so it "
                     f"runs to {abs(across) + h / 2.0:g} mm from the centre of "
-                    f"a part whose longest side is {reach:g} mm (±"
+                    f"a part {reach:g} mm across in Y (±"
                     f"{reach / 2.0:g}). On a top or bottom face the place is "
                     f"`along_mm` (X) and `across_mm` (Y), each measured from "
                     f"the part's centre, never from its edge or the "
                     f"article's")
+    # TWO OPENINGS IN ONE PLACE ARE ONE HOLE. 20261013_191526 stacked four
+    # buttons at one spot on the +Y wall, 4 mm tall at 2 mm steps: they
+    # merged into one slot, and the lowest ran into the floor. Each opening
+    # on a face needs its own place on it.
+    placed = [p for p in (spec_opening_place(f) for f in (
+        feats if isinstance(feats, list) else [])) if p]
+    for i, a in enumerate(placed):
+        for b in placed[i + 1:]:
+            if a["face"] != b["face"]:
+                continue
+            gap_u = abs(a["along"] - b["along"]) - (a["w"] + b["w"]) / 2.0
+            gap_v = abs(a["level"] - b["level"]) - (a["h"] + b["h"]) / 2.0
+            # A hole INSIDE a window is not two holes in one place: the
+            # window opens it (a front camera inside the screen opening).
+            small, big = sorted((a, b), key=lambda p: p["w"] * p["h"])
+            inside = (abs(small["along"] - big["along"]) + small["w"] / 2.0
+                      <= big["w"] / 2.0 + 0.01
+                      and abs(small["level"] - big["level"]) + small["h"] / 2.0
+                      <= big["h"] / 2.0 + 0.01)
+            # Nor is a pinhole clipping a window: it notches it. What merges
+            # two openings into one is two of comparable size.
+            minor = small["w"] * small["h"] < 0.1 * big["w"] * big["h"]
+            if gap_u < -0.01 and gap_v < -0.01 and not inside and not minor:
+                problems.append(
+                    f"the {a['name']} and {b['name']} openings on the "
+                    f"{a['face']} face overlap ({a['w']:g} x {a['h']:g} at "
+                    f"{a['along']:g}, {a['level']:g} and {b['w']:g} x "
+                    f"{b['h']:g} at {b['along']:g}, {b['level']:g}), so they "
+                    f"cut one hole. Give each its own place on the face — "
+                    f"buttons in a row along a wall differ in along_mm")
     return problems
+
+
+def _opening_name(f: dict) -> str:
+    """What an opening is FOR, in the spec's words: `for`, else `name`, else
+    the head of its `description` ("USB-C charging port opening (position
+    from ...)" -> "USB-C charging port"). 20261013_200602's spec gave only
+    descriptions, and every opening was reported as "opening"."""
+    for key in ("for", "name"):
+        if str(f.get(key) or "").strip():
+            return str(f[key]).strip()
+    head = re.split(r"[(:;,]", str(f.get("description") or ""), maxsplit=1)[0]
+    head = re.sub(r"(?i)\s+(?:opening|cut-?out|hole|window)s?\s*$", "", head.strip())
+    return head or str(f.get("type") or "opening")
+
+
+def spec_opening_place(f) -> dict | None:
+    """A spec opening's place on the part, when the spec states all of it.
+
+    {"name", "face" ("+X"...), "along", "level" (z_mm on a side wall,
+    across_mm on a top or bottom), "w", "h"}, or None when the feature is not
+    an opening or leaves any of those out. `w` runs along the wall (X on a
+    top or bottom), `h` up it (Y on a top or bottom).
+    """
+    if not isinstance(f, dict) or not _SPEC_OPENING.search(str(f.get("type") or "")):
+        return None
+    face = _spec_face(f.get("face"))
+    if face is None:
+        return None
+    level = _coord(f.get("z_mm")) if face[1] in "XY" else (
+        _coord(f.get("across_mm")) if f.get("across_mm") is not None
+        else _coord(f.get("z_mm")))
+    dia = _number(f.get("dia_mm")) or _number(f.get("diameter_mm"))
+    w = _number(f.get("width_mm")) or dia
+    h = _number(f.get("height_mm")) or dia
+    along = _coord(f.get("along_mm"))
+    if None in (level, along) or not w or not h or w <= 0 or h <= 0:
+        return None
+    return {"name": _opening_name(f), "face": face, "along": along, "level": level, "w": w, "h": h,
+            "round": bool(dia) and not _number(f.get("width_mm"))}
+
+
+def opening_pocket_args(place: dict, bbox: dict) -> tuple[dict | None, str]:
+    """The `face_pocket` slots that cut a spec opening into a body as built.
+
+    THE SPEC'S FRAME, TURNED INTO WORLD COORDINATES BY ARITHMETIC. A spec
+    places an opening on the part itself: a wall, an offset from that wall's
+    centre line, and a height above the part's outside bottom (or, on a top
+    or bottom face, offsets from its centre). `face_pocket` takes a face word
+    and a world point. 20261013_154755's iPhone case went through that
+    conversion three times, by model, in three frames: the spec's
+    `z_mm: 84` became a plan's `Y=volume_up_z`, a builder's
+    `Y_case = -73.8 + z_mm`, and, after a rewind, the original 84 again — off
+    a part whose walls end at 75.8. Every one of those is a sum the harness
+    can do once, against the body's own bounding box (*bbox*, the state's
+    `bounding_box_mm`), so nothing downstream has a frame to get wrong.
+
+    Returns (slots without body_name, depth or through; "") or (None, why):
+    an opening that does not fit on its face of THIS body is refused rather
+    than moved, because a part turned the other way round from the spec, or
+    a spec that is simply wrong, is not something arithmetic can settle.
+    """
+    try:
+        lo = [float(v) for v in bbox["min"]]
+        hi = [float(v) for v in bbox["max"]]
+    except (KeyError, TypeError, ValueError):
+        return None, "the body has no bounding box to place the opening on"
+    if len(lo) != 3 or len(hi) != 3:
+        return None, "the body has no bounding box to place the opening on"
+    face, along, level = place["face"], place["along"], place["level"]
+    w, h = place["w"], place["h"]
+    centre = [(a + b) / 2.0 for a, b in zip(lo, hi)]
+    size = [b - a for a, b in zip(lo, hi)]
+    axis = "XYZ".index(face[1])
+    plane = hi[axis] if face[0] == "+" else lo[axis]
+    slack = SPEC_POSITION_SLACK_MM
+    if face[1] in "XY":
+        run = 1 if face[1] == "X" else 0           # the axis the wall runs along
+        point = [0.0, 0.0, lo[2] + level]
+        point[run] = centre[run] + along
+        point[axis] = plane
+        if abs(along) + w / 2.0 > size[run] / 2.0 + slack:
+            return None, (f"the {place['name']} opening on the {face} wall is "
+                          f"{along:g} mm along it and {w:g} mm wide, but that "
+                          f"wall of the part is {size[run]:g} mm long")
+        if level - h / 2.0 < -slack or level + h / 2.0 > size[2] + slack:
+            return None, (f"the {place['name']} opening on the {face} wall is "
+                          f"{level:g} mm above the part's bottom and {h:g} mm "
+                          f"tall, but the part is {size[2]:g} mm tall")
+    else:
+        point = [centre[0] + along, centre[1] + level, plane]
+        if (abs(along) + w / 2.0 > size[0] / 2.0 + slack
+                or abs(level) + h / 2.0 > size[1] / 2.0 + slack):
+            return None, (f"the {place['name']} opening on the {face} face is "
+                          f"at {along:g}, {level:g} from its centre and "
+                          f"{w:g} x {h:g} mm, but that face of the part is "
+                          f"{size[0]:g} x {size[1]:g} mm")
+    word = {v: k for k, v in _SPEC_FACE_WORDS.items()}[face]
+    slots = {"face": word, "center_x_mm": round(point[0], 3),
+             "center_y_mm": round(point[1], 3), "center_z_mm": round(point[2], 3),
+             "length_mm": round(w, 3)}
+    if place.get("round"):
+        slots["shape"] = "round"
+    else:
+        slots.update(shape="rect", width_mm=round(h, 3))
+    return slots, ""
+
+
+#: Where a screened handheld's features are, in the case's frame (it lies on
+#: its back, face +Z, its length along X): (what, faces it may be on).
+_DEVICE_FACES = (
+    (re.compile(r"usb|charg|lightning|connector|\bport\b", re.I), ("-X", "+X"),
+     "a connector is on an END of the device (its bottom, -X), never its face, "
+     "its back or a long side"),
+    (re.compile(r"button|volume|switch|power|action|\bside\b", re.I), ("-Y", "+Y"),
+     "a button is on a long SIDE (±Y)"),
+    (re.compile(r"^(?=.*(?:camera|flash|lens))(?!.*front)", re.I), ("-Z",),
+     "a rear camera or flash is on the BACK (-Z)"),
+)
+
+
+def _device_face_findings(spec: dict, brief: str | None) -> list[Finding]:
+    """A screened device's features placed on faces the device has none on.
+
+    20261013_212729's spec put the iPhone 16's USB-C and speakers on -Z (its
+    back) and its rear camera on the -X end; the prompt states which way the
+    phone lies, and the model did not keep to it. Only for a case round a
+    device used through its face, whose `article` names it.
+    """
+    art = spec.get("article") if isinstance(spec.get("article"), dict) else {}
+    # The brief names the device too: this runs on the spec as WRITTEN, and
+    # the harness records the article only after it (20261013_223041's
+    # camera on +Z went unreported that way).
+    named = str(art.get("what") or "") or (brief or "").split("own words:")[-1]
+    if not (_SCREEN_DEVICE.search(named) and _CARRIED_CASE.search(brief or "")):
+        return []
+    wrong = []
+    for f in spec.get("features") or []:
+        place = spec_opening_place(f) if isinstance(f, dict) else None
+        if not place:
+            continue
+        for rx, faces, why in _DEVICE_FACES:
+            if rx.search(place["name"]):
+                if place["face"] not in faces:
+                    wrong.append(f"the {place['name']} on {place['face']} ({why})")
+                break
+    if not wrong:
+        return []
+    return [Finding(
+        "D9",
+        "Openings on faces the device has no such feature on: " + "; ".join(wrong)
+        + ". In the case's frame the device lies on its back with its screen +Z "
+        "and its length along X, bottom end at -X: its left edge is +Y, its "
+        "right edge -Y, its back -Z.", blocking=True)]
 
 
 def spec_findings(requirements: dict | None,
@@ -3080,6 +3319,7 @@ def spec_findings(requirements: dict | None,
             f"{frame.group(1)}'s width.", blocking=True))
     for problem in spec_opening_problems(spec):
         findings.append(Finding("D9", f"{problem}.", blocking=True))
+    findings += _device_face_findings(spec, brief)
     if needs_article(spec, brief):
         findings.append(Finding(
             "D9",
@@ -6622,7 +6862,8 @@ _COUNT_WORD = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
 
 
 def article_from_research(requirements: dict | None, facts, subject: str,
-                          brief: str | None = None) -> tuple[dict, str] | None:
+                          brief: str | None = None,
+                          device: str = "") -> tuple[dict, str] | None:
     """The spec with the article it holds recorded from VERIFIED research.
 
     20261012_105938 (five USB drives) wrote a spec with five pockets and no
@@ -6635,7 +6876,15 @@ def article_from_research(requirements: dict | None, facts, subject: str,
     sizes, or a diameter and a length; never a guess.
     """
     spec = requirements or {}
-    if not needs_article(spec, brief) or not subject:
+    # A CASE ROUND A NAMED DEVICE HOLDS THAT DEVICE. Both live iPhone 16
+    # cases of 20261013 wrote `article: null`, so the carried article, its
+    # retainer and its lip — all read from `article` — never applied, while
+    # research had the phone's three sizes. *device* is the one research
+    # found the brief built round (`research.Targets.device`).
+    cased = bool(device) and not isinstance(spec.get("article"), dict)
+    if cased:
+        subject = device
+    elif not needs_article(spec, brief) or not subject:
         return None
     best: dict[str, float] = {}
     shortest: float | None = None
@@ -6670,10 +6919,13 @@ def article_from_research(requirements: dict | None, facts, subject: str,
     else:
         return None
     article = {"what": subject, "size_mm": size, "source": "research"}
+    if cased:
+        article["carried"] = bool(_CARRIED_CASE.search(brief or ""))
     if shortest is not None and shortest < max(size):
         article["shortest_mm"] = shortest
-    count = re.search(r"\b(\d+|" + "|".join(_COUNT_WORD) + r")\b",
-                      (brief or "").split("own words:")[-1], re.I)
+    count = None if cased else re.search(
+        r"\b(\d+|" + "|".join(_COUNT_WORD) + r")\b",
+        (brief or "").split("own words:")[-1], re.I)
     if count:
         word = count.group(1).lower()
         article["count"] = int(word) if word.isdigit() else _COUNT_WORD[word]
@@ -6683,6 +6935,100 @@ def article_from_research(requirements: dict | None, facts, subject: str,
             f"largest each size comes in, so every pocket takes any real one"
             + (f"; the shortest is {shortest:g} mm long, and a pocket's depth "
                f"lets that one stand proud" if "shortest_mm" in article else ""))
+    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
+    return fixed, note
+
+
+#: A part that goes everywhere with the device in it.
+_CARRIED_CASE = re.compile(r"\b(?:case|sleeve|cover|bumper|holster|skin|pouch|"
+                           r"shell)\b", re.I)
+#: A device used THROUGH its face: a case for one leaves the face open.
+_SCREEN_DEVICE = re.compile(r"\b(?:i?phone|smartphone|pixel|galaxy|ipad|tablet|"
+                            r"kindle|e-?reader|watch|switch|steam\s+deck|"
+                            r"game\s*boy|console)\b", re.I)
+#: A feature on a device's back: named so, a flash, or a camera or lens not
+#: called front (a phone's "camera" with no qualifier is its main one).
+_REAR = re.compile(r"\b(?:rear|back|flash)\b|^(?!.*\bfront\b).*\b(?:camera|lens)", re.I)
+#: How far a case's lip reaches over a screened device's face, each side.
+SCREEN_LIP_MM = 1.5
+
+
+def screen_opening(requirements: dict | None, device: str,
+                   brief: str | None = None) -> tuple[dict, str] | None:
+    """The spec with its device's screen left open, when it covers it.
+
+    BOTH LIVE iPHONE 16 CASES OF 20261013 SHUT THE SCREEN IN. Their specs
+    listed the camera, the ports and the buttons, an earpiece hole on +Z,
+    and nothing for the screen, so each plan built a closed box round the
+    phone with a 5 mm hole over its display. A case for a device used
+    through its face (a phone, a tablet, a watch, a handheld console) leaves
+    that face open: in the case's frame the device lies on its back, so its
+    face looks +Z, and the opening is the device's footprint less
+    `SCREEN_LIP_MM` a side — the lip that keeps it in. Openings the spec
+    put on +Z inside that one (an earpiece, a front camera) go: the window
+    already opens them, and a pocket over a window cuts nothing.
+
+    Only for a CASE (`_CARRIED_CASE` in the brief) round a screened device
+    whose spec records it as the `article`, and only when no opening already
+    takes half the device's face.
+    """
+    spec = requirements or {}
+    art = spec.get("article")
+    if not (device and _SCREEN_DEVICE.search(device)
+            and _CARRIED_CASE.search(brief or "") and isinstance(art, dict)):
+        return None
+    size = _three_dims(art.get("size_mm"))
+    if not size:
+        return None
+    long_, wide, _thin = sorted(size, reverse=True)
+    feats = [f for f in spec.get("features") or [] if isinstance(f, dict)]
+    x, y, _z = _spec_extents(spec)
+    along_x = not (x and y and y > x)        # the device's length runs along X
+    w = round((long_ if along_x else wide) - 2 * SCREEN_LIP_MM, 2)
+    h = round((wide if along_x else long_) - 2 * SCREEN_LIP_MM, 2)
+    # A SCREEN OPENING AS BIG AS THE DEVICE HOLDS NOTHING IN. 20261013_185334
+    # listed the display at the phone's own 71.63 x 147.64 — no lip, so the
+    # phone falls out of the front — and turned across the case's length.
+    # One on +Z that leaves no lip, or runs the wrong way, is made the
+    # lipped one; one that already has its lip stands.
+    resized = ""
+    for i, f in enumerate(feats):
+        place = spec_opening_place(f)
+        if not place or place["w"] * place["h"] < 0.5 * long_ * wide:
+            continue
+        if place["face"] != "+Z" or (place["w"] <= w + 0.01 and place["h"] <= h + 0.01
+                                     and abs(place["along"]) < 1e-6
+                                     and abs(place["level"]) < 1e-6):
+            return None
+        resized = (f"{place['w']:g} x {place['h']:g} mm, which "
+                   + ("leaves no lip" if place["w"] * place["h"] >= w * h
+                      else "runs across the case's length"))
+        feats = feats[:i] + feats[i + 1:]
+        break
+    covered = [i for i, f in enumerate(feats)
+               if (p := spec_opening_place(f)) and p["face"] == "+Z"
+               and abs(p["along"]) + p["w"] / 2 <= w / 2
+               and abs(p["level"]) + p["h"] / 2 <= h / 2]
+    # A REAR camera on the screen side is on the wrong face, not inside the
+    # screen: it goes to the back, where the window cannot swallow it
+    # (20261013_203643 put its rear camera, flash and mic on +Z).
+    rear = [i for i in covered if _REAR.search(_opening_name(feats[i]))]
+    moved = [dict(feats[i], face="-Z") for i in rear]
+    covered = [i for i in covered if i not in rear]
+    inside = [feats[i] for i in covered]
+    kept = [f for i, f in enumerate(feats) if i not in covered and i not in rear] + moved
+    screen = {"type": "opening", "for": "screen", "face": "+Z", "along_mm": 0,
+              "across_mm": 0, "width_mm": w, "height_mm": h, "source": "harness"}
+    note = (f"the {device}'s screen left open: a {w:g} x {h:g} mm opening on "
+            f"+Z, its footprint less a {SCREEN_LIP_MM:g} mm lip each side"
+            + (f" (the spec's was {resized})" if resized else "")
+            + (", which already opens the "
+               + ", ".join(_opening_name(f) for f in inside)
+               if inside else "")
+            + ("; the " + ", ".join(_opening_name(f) for f in moved)
+               + " moved from +Z, the screen side, to -Z, the back"
+               if moved else ""))
+    fixed = dict(spec, features=kept + [screen])
     fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
     return fixed, note
 
@@ -7469,9 +7815,6 @@ def spec_openings_from_layout(requirements: dict | None,
         return None
     raw = (plan or {}).get("steps")
     steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = _plan_params(plan or {})
-    wall = next((b["slots"].get("wall_mm") for b in (
-        _enclosure_box(st, params) for st in steps if "[enclosure]" in st) if b), 2.0)
     laid = []
     for a in acts:
         args = a.get("args") or {}
@@ -7487,7 +7830,9 @@ def spec_openings_from_layout(requirements: dict | None,
                 "along_mm": along, "width_mm": args.get("length_mm"),
                 "height_mm": args.get("width_mm"), "source": "board drawing"}
         if face != "+Z":
-            feat["z_mm"] = round(float(args.get("center_z_mm", 0)) - float(wall), 2)
+            # Above the box's OUTSIDE bottom, which `[enclosure]` stands at
+            # z 0 — the frame the spec states every opening in.
+            feat["z_mm"] = round(float(args.get("center_z_mm", 0)), 2)
         laid.append(feat)
     if not laid:
         return None
@@ -7903,14 +8248,69 @@ def _spec_position_findings(plan, requirements) -> list[Finding]:
     problems = spec_opening_problems(requirements)
     if not problems:
         return []
+    # BLOCKING ONLY WHEN THE PLAN COPIES THEM. The planner cannot change the
+    # spec, so a finding read off the spec alone failed every plan the gate
+    # was shown: 20261013_200602's spec kept one opening at z_mm 129.7 after
+    # its re-ask, and no plan could pass whatever it did with it. What the
+    # planner CAN do is not build the impossible number — so the finding
+    # blocks a plan that states one, and is a note on a plan that does not.
+    spec = requirements if isinstance(requirements, dict) else {}
+    bad: set[float] = set()
+    for f in spec.get("features") or []:
+        if isinstance(f, dict) and spec_opening_problems(dict(spec, features=[f])):
+            bad |= {abs(v) for v in (_coord(f.get(k)) for k in
+                                     ("along_mm", "z_mm", "across_mm"))
+                    if v is not None and abs(v) > 0.5}
+    _words, used = _plan_vocabulary(plan or {})
+    copied = sorted(v for v in bad if any(abs(abs(u) - v) < 1e-6 for u in used))
     return [Finding(
         "D9",
         "The spec places openings where they cannot be on the part: "
         + "; ".join(problems[:4]) + ". Do not copy those numbers into this "
-        "plan. Work each position out on the part itself — an offset from its "
+        "plan" + (f" (this one states {', '.join(f'{v:g}' for v in copied)})"
+                  if copied else "")
+        + ". Work each position out on the part itself — an offset from its "
         "centre along the wall (or across the face) and a height above its "
         "floor — and state the result in the parameters and the step that "
-        "cuts it.", blocking=True)]
+        "cuts it.", blocking=bool(copied))]
+
+
+def _spec_frame_findings(plan, requirements) -> list[Finding]:
+    """A plan that builds the spec's part turned onto other axes.
+
+    Every opening a spec places is placed in ITS axes — X along the part's
+    length, Y across it, Z up through it — and the harness cuts each one in
+    those axes (`plan_repair._spec_opening_layout`). 20261013_185334's spec
+    was 150.64 x 74.63 x 10.81 and its plan's envelope 74.63 x 10.81 x
+    150.64: the same box, stood on its end, so every wall the spec named was
+    a different wall of the plan's part. Blocking, and only when the plan's
+    three sizes are the spec's three in another order, on a spec that places
+    at least one opening — the one case where which axis is which decides
+    whether the part works.
+    """
+    spec = requirements if isinstance(requirements, dict) else {}
+    if not any(spec_opening_place(f) for f in spec.get("features") or []):
+        return []
+    want = _spec_extents(spec)
+    intent = (plan or {}).get("design_intent")
+    env = _envelope(intent) if isinstance(intent, dict) else None
+    if None in want or env is None:
+        return []
+    have = (env["width"], env["depth"], env["height"])
+    close = lambda a, b: abs(a - b) <= max(1.0, 0.03 * max(a, b))  # noqa: E731
+    if all(close(a, b) for a, b in zip(have, want)):
+        return []
+    if not all(close(a, b) for a, b in zip(sorted(have), sorted(want))):
+        return []
+    return [Finding(
+        "D9",
+        f"The plan builds the spec's part on other axes: the spec's part is "
+        f"{want[0]:g} along X, {want[1]:g} along Y and {want[2]:g} along Z, and "
+        f"the envelope is width (X) {have[0]:g}, depth (Y) {have[1]:g}, height "
+        f"(Z) {have[2]:g}. Every opening the spec lists is placed in the spec's "
+        f"axes and is cut in them, so on this part each lands on the wrong "
+        f"wall. Build it as the spec states: X {want[0]:g}, Y {want[1]:g}, Z "
+        f"{want[2]:g}, and declare that envelope.", blocking=True)]
 
 
 def _spec_conflict_findings(plan, requirements) -> list[Finding]:
