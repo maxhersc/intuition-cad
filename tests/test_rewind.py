@@ -66,6 +66,7 @@ BUILD = [
     {"tool": "done", "summary": "the plate"}]
 
 MODEL_CALLS: list[str] = []
+LAST: dict = {}
 
 
 def no_model(*args, **kwargs):
@@ -101,6 +102,7 @@ def plate():
     finally:
         pipeline.call_vision_model = real
     assert outcome.ended == "done", outcome.final_error
+    LAST["outcome"] = outcome
     return ctx, json.loads(json.dumps(ctx.plan)), [dict(e) for e in ctx.recipe]
 
 
@@ -193,6 +195,7 @@ check("  ...and the parameter and the plan's say so",
 section("An entry added at the end is built onto the part, nothing rewound")
 ctx, plan, recipe = plate()
 base_timeline = len(ctx.state["timeline"])
+WIDERHOLE = {"change": "number", "entry": 3, "slot": "dia_mm", "to": 6}
 COUNTERBORE = {"change": "add", "after": 4, "action": "counterbore",
                "slots": {"body_name": "Lid", "center_x_mm": 20, "center_y_mm": 10,
                          "clearance_dia_mm": 3.4, "head_dia_mm": 6,
@@ -302,4 +305,160 @@ check("a change that breaks a LATER entry (a chamfer wider than the plate is thi
       "is rolled back too",
       not ok and "back as it was" in why and lid(ctx)["volume_cm3"] == volume, why)
 
-raise SystemExit(report(min_checks=31))
+# ═════════════════════════════════════════════════════════════════════════════
+section("The whole of run_from(sess, \"rewind\"): one model call, then undo with none")
+import dataclasses  # noqa: E402
+
+import ledger  # noqa: E402
+import session as design_session  # noqa: E402
+
+ASKED: list[str] = []
+REPLIES: list[dict] = []
+
+
+def agent_says(prompt, image_path=None, text_model=None):
+    """The rewind agent, scripted: anything else asking for a model is a failure."""
+    if "THE ACTIONS THAT BUILT THE PART" not in prompt:
+        ASKED.append("something else")
+        raise AssertionError("a rewind asked a model that is not the rewind agent")
+    ASKED.append("rewindAgent")
+    reply = REPLIES[min(len(ASKED) - 1, len(REPLIES) - 1)]
+    return json.dumps({"thought": "scripted", **reply})
+
+
+def session_for(ctx, plan, recipe):
+    return design_session.DesignSession(
+        id="kernel-rewind", brief="a lid plate", requirements={"part": "lid plate"},
+        plan=json.loads(json.dumps(plan)), recipe=[dict(e) for e in recipe],
+        build_outcome=dataclasses.asdict(LAST["outcome"]), ended="completed",
+        sync=design_session.MATCH, snapshot=design_session.snapshot(ctx.state))
+
+
+def go(sess, instruction, *replies):
+    ASKED.clear()
+    REPLIES[:] = list(replies)
+    real = pipeline.call_vision_model
+    pipeline.call_vision_model = agent_says
+    try:
+        return pipeline.run_from(sess, "rewind", instruction,
+                                 user_words="in the user's words")
+    finally:
+        pipeline.call_vision_model = real
+
+
+def now():
+    return llm.get_fusion_state()["state"]
+
+
+ctx, plan, recipe = plate()
+sess = session_for(ctx, plan, recipe)
+before, tl_before = body(now(), "Lid"), llm.timeline_len(now())
+summary = go(sess, "Add an M3 counterbore to the hole.",
+             {"tool": "rewind", "changes": [COUNTERBORE]})
+state = now()
+check("the whole change is ONE model call",
+      ASKED == ["rewindAgent"], ASKED)
+check("  ...and the part has its counterbore, the log one feature longer",
+      body(state, "Lid")["through_holes"] == 1
+      and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
+      and llm.timeline_len(state) == tl_before + 1, (body(state, "Lid"), state.get("timeline")))
+check("  ...the summary says what changed, that no model rebuilt it, and how to undo",
+      summary.startswith("Changed the part: added [counterbore] as plan step 5")
+      and "no further model call" in summary and "undo" in summary, summary)
+check("  ...the session holds the changed plan and recipe, and the one before them",
+      len(sess.plan["steps"]) == 5
+      and [e["plan_step"] for e in sess.recipe] == [1, 2, 3, 4, 5]
+      and sess.previous and len(sess.previous["plan"]["steps"]) == 4
+      and sess.ended == "completed", (sess.plan["steps"], sess.previous))
+rows = ledger.read()
+check("  ...the ledger records it as a rewind, with the instruction",
+      rows and rows[-1].entry == "rewind" and "counterbore" in rows[-1].instruction,
+      rows[-1:] if rows else None)
+check("  ...and the lead is told the part is still this design's last build "
+      "(the plan it holds is gated)",
+      sess.gated == pipeline._plan_substance(sess.plan)
+      if sess.gated is not None else True)
+
+undone = pipeline.run_from(sess, "undo")
+back = now()
+check("undo puts the part back exactly, with no model call",
+      undone.startswith("Undid the last change")
+      and body(back, "Lid")["volume_cm3"] == before["volume_cm3"]
+      and llm.timeline_len(back) == tl_before, (undone, body(back, "Lid")))
+check("  ...and the plan and the recipe with it",
+      sess.plan["steps"] == PLATE["steps"] and len(sess.recipe) == 4
+      and sess.previous is None)
+
+summary = go(sess, "Make the hole 6 mm.",
+             {"tool": "rewind", "changes": [WIDERHOLE]})
+state = now()
+check("a wider hole is one call, and the part lost the material",
+      ASKED == ["rewindAgent"] and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
+      and sess.recipe[2]["args"]["dia_mm"] == 6
+      and "dia_mm 3.4 -> 6" in summary, (ASKED, summary))
+pipeline.run_from(sess, "undo")
+check("  ...and undo sets the old size back",
+      sess.recipe[2]["args"]["dia_mm"] == 3.4
+      and body(now(), "Lid")["volume_cm3"] == before["volume_cm3"])
+
+summary = go(sess, "Make the plate 6 mm thick.",
+             {"tool": "rewind", "changes": [
+                 {"change": "number", "parameter": "plate_t", "to": 6}]})
+state = now()
+check("a parameter is one call, and the plate is 6 mm",
+      ASKED == ["rewindAgent"]
+      and body(state, "Lid")["bounding_box_mm"]["max"][2] == 6.0
+      and body(state, "Lid")["through_holes"] == 1, (ASKED, body(state, "Lid")))
+pipeline.run_from(sess, "undo")
+back = now()
+check("  ...and undo sets the parameter back and the plate is 4 mm again",
+      body(back, "Lid")["bounding_box_mm"]["max"][2] == 4.0
+      and next(p["value_mm"] for p in back["parameters"] if p["name"] == "plate_t") == 4.0,
+      (body(back, "Lid"), back.get("parameters")))
+
+section("a change that does not happen leaves the session as it was")
+recipe_before = [dict(e) for e in sess.recipe]
+plan_before = json.loads(json.dumps(sess.plan))
+summary = go(sess, "Knurl the edge.",
+             {"tool": "cannot", "reason": "no action makes a knurled grip"})
+check("`cannot` is said, nothing changed, and amend is offered",
+      "Nothing was changed" in summary and "no action makes a knurled grip" in summary
+      and "amendment" in summary and ASKED == ["rewindAgent"], summary)
+check("  ...the part, the plan, the recipe and the undo state are untouched",
+      body(now(), "Lid")["volume_cm3"] == before["volume_cm3"]
+      and sess.plan == plan_before and sess.recipe == recipe_before
+      and sess.previous is None)
+
+summary = go(sess, "Move the hole.",
+             {"tool": "rewind", "changes": [{"change": "remove", "entry": 99}]})
+check("changes refused twice end it with the reason, after two calls",
+      ASKED == ["rewindAgent", "rewindAgent"] and "Nothing was changed" in summary
+      and "there is no entry 99" in summary, (ASKED, summary))
+
+summary = go(sess, "Add a hole off the plate.",
+             {"tool": "rewind", "changes": [
+                 {"change": "add", "after": 3, "action": "hole",
+                  "slots": {"body_name": "Lid", "center_x_mm": 200, "center_y_mm": 0,
+                            "dia_mm": 3}, "step": "[hole] 'Lid' at (200, 0)"}]})
+check("a change that will not replay is reported, and the part is back as it was",
+      summary.startswith("Could not make the change") and "back as it was" in summary
+      and body(now(), "Lid")["volume_cm3"] == before["volume_cm3"], summary)
+check("  ...with the session as it was, and nothing to undo",
+      sess.plan == plan_before and sess.previous is None
+      and [(e["action"], e["plan_step"], e["args"]) for e in sess.recipe]
+      == [(e["action"], e["plan_step"], e["args"]) for e in recipe_before],
+      (sess.plan == plan_before, sess.previous is None))
+
+sess.sync = design_session.DIVERGED
+ASKED.clear()
+try:
+    pipeline.run_from(sess, "rewind", "make it wider")
+    refused = False
+except pipeline.EntryRefused as exc:
+    refused = "not this design's last build" in str(exc)
+check("a document that is not this design's last build refuses the entry, "
+      "before any model is asked", refused and ASKED == [], ASKED)
+
+KERNEL.stop()
+
+raise SystemExit(report(min_checks=50))

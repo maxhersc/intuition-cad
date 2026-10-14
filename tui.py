@@ -237,6 +237,9 @@ _STAGE_NAMES = {
     # An amendment to a built design (CHANGES.md): the planner's edits, then a
     # build that keeps every step the edits did not touch.
     "Amending the plan": "Amend",
+    # A change to a built part as changes to its recipe, replayed with no
+    # model (REWIND.md).
+    "Changing the part": "Rewind",
     "Undoing the last change": "Undo",
 }
 

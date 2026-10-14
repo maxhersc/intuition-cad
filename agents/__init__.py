@@ -59,6 +59,7 @@ from . import (
     analysisAgent,
     critiqueAgent,
     materialsPlanningAgent,
+    rewindAgent,
 )
 
 # name → module, in pipeline order
@@ -72,6 +73,7 @@ AGENTS = {
     analysisAgent.NAME: analysisAgent,
     critiqueAgent.NAME: critiqueAgent,
     materialsPlanningAgent.NAME: materialsPlanningAgent,
+    rewindAgent.NAME: rewindAgent,
 }
 
 # name → INSTRUCTIONS string, for quick lookup when dispatching
