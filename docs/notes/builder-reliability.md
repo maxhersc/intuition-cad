@@ -15,6 +15,7 @@ Sections in this file:
 - A step that will not build is set aside, not the build — 20261008_144235
 - The harness's laid-out steps find the box's real bodies — 2026-10-12
 - A rewind hands the laid-out steps back to the harness — 2026-10-12
+- The same failed call on the same design is refused, however long ago — 20261013_154755
 
 
 ## Builder reliability
@@ -1458,4 +1459,23 @@ second `run_builder` on the same context whose builder rewinds to the first
 port and calls done. Every post, port and the header slot come back. Without
 the queueing the probe reads posts True, ports and header False, which is
 the live failure exactly.
+
+
+## The same failed call on the same design is refused, however long ago — 20261013_154755
+
+The identical-script refusal compared a script only with the LAST one that
+ran. 20261013_154755's builder failed a volume-button pocket at entry 20 (the
+batch rolled back), rewound to plan step 5, rebuilt the eight steps before it
+exactly, and sent the same batch again. Entry 40 failed with the same error on
+the same design, and twenty successful scripts between the two hid it.
+
+Every failed script now records the design it ran on (`ran_on`,
+`pipeline._design_key`: each body's name, volume and bounding box, the
+timeline's length, the parameters by name and value). A rolled-back batch
+rewrites `state_digest`, so the key is kept separately. A script identical to
+an earlier failure on an identical design is refused before it runs, with that
+failure's error quoted. A script that failed on a design that has since moved
+still runs. A fake design that does not move on success is not one: the
+interleave test's fake now adds a timeline feature on success, which is what
+any script that changes something does.
 

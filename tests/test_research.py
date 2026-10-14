@@ -2866,4 +2866,217 @@ check("assumed_openings names the guessed ones, and only those",
       and __import__("design_checks").assumed_openings(
           {"features": None}) == [])
 
-raise SystemExit(report(min_checks=300))
+
+# ═══════════════════════════════════════════════════════════════════════════
+section("research the run found is not thrown away — 20261013_181818")
+# The device pass held its answer for the buttons and camera, the researcher
+# then skipped, and the iPhone 16's three verified sizes went with it: the
+# spec was written from "no verified facts".
+_asked.clear()
+_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
+pipeline.get_agent_decision = _device_decisions
+research.search = lambda q: [("Phone", "https://example.com/p")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
+try:
+    _answers[:] = [{"thought": "t", "tool": "findings", "subject": "phone",
+                    "summary": "s", "facts": _OUTLINE},
+                   {"thought": "t", "tool": "skip", "reason": "no drawing"}]
+    _held = pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a protective case for a Jetson Nano."))
+finally:
+    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+check("findings held for their gaps stand when the researcher then skips",
+      _held is not None and len(_held.facts) == 1 and not _held.skipped
+      and _held.facts[0].status == research.VERIFIED,
+      _held and (len(_held.facts), _held.skipped))
+check("  ...the classes it never accounted for recorded as unstated",
+      _held is not None and _held.coverage.get("optics") == "unstated"
+      and _held.unstated(), _held and _held.coverage)
+
+# A lookup before the run carried the sizes in; the run's own research stage
+# then ASSIGNED its pass over them.
+_asked.clear()
+_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
+pipeline.get_agent_decision = _device_decisions
+research.search = lambda q: [("Phone", "https://example.com/p")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
+try:
+    _known = pipeline.PipelineContext(brief="Design a holder for a TV remote control.")
+    _answers[:] = [{"thought": "t", "tool": "findings", "subject": "remote",
+                    "summary": "s", "facts": _OUTLINE}]
+    pipeline.stage_research(_known)
+    _answers[:] = [{"thought": "t", "tool": "skip", "reason": "nothing new"}]
+    pipeline.stage_research(_known)
+finally:
+    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+check("a later research pass is folded into what is known, never assigned over it",
+      _known.research is not None and len(_known.research.verified()) == 1
+      and not _known.research.skipped,
+      _known.research and (_known.research.facts, _known.research.skipped))
+
+section("a request is searched as its first clause, not as a paragraph")
+_req = ("Please provide the iPhone 16's overall length, width, and thickness in "
+        "millimetres, and for each feature that needs an opening (rear camera "
+        "array, front camera/sensor, speaker) give its centre position measured "
+        "from the phone's bottom-left corner and its size.")
+_q = research.clean_query(_req)
+check("the asking words and the asides go, the subject and the sizes stay",
+      "iPhone 16" in _q and "length" in _q and "Please" not in _q
+      and "(" not in _q and len(_q.split()) <= research.QUERY_MAX_WORDS, _q)
+_q2 = research.clean_query("positions and sizes of the volume buttons, the action "
+                           "button, the camera module and its lenses, the speaker "
+                           "and microphone grilles on the iPhone 16")
+check("  ...a subject named LAST leads, so the word cap cannot cut it off",
+      _q2.startswith("iPhone 16") and len(_q2.split()) <= research.QUERY_MAX_WORDS, _q2)
+check("  ...and a short query is left as it was",
+      research.clean_query("iPhone 16 dimensions mm") == "iPhone 16 dimensions mm")
+
+section("a drawing in a font with its own map is read through the map")
+# Apple's accessory drawing for the iPhone 16: every label in a CID font
+# (two bytes a glyph, `/Identity-H`) inside a form. Read as Latin-1 it was
+# stray digits; its `/ToUnicode` CMap says what every code is.
+_chars = sorted(set("PRODUCTLENGTHWIDSEBO0123456789."))
+_code = {c: 0x0100 + i for i, c in enumerate(_chars)}
+_cmap = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+         b"1 begincodespacerange <0000> <FFFF> endcodespacerange\n"
+         + f"{len(_chars)} beginbfchar\n".encode()
+         + b"".join(f"<{_code[c]:04X}> <{ord(c):04X}>\n".encode() for c in _chars)
+         + b"endbfchar\nendcmap end end\n")
+_labels = ["PRODUCT", "LENGTH", "147.64", "PRODUCT", "WIDTH", "71.63",
+           "SIDE", "BUTTON", "0.45"] + ["0.00", "13.62", "30.01"] * 5
+_content = b"".join(
+    b"BT /G1 8 Tf 1 0 0 1 10 10 Tm <"
+    + "".join(f"{_code[c]:04X}" for c in w).encode() + b"> Tj ET\n"
+    for w in _labels)
+_cid_pdf = (b"%PDF-1.7\n"
+            b"1 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAB+f "
+            b"/Encoding /Identity-H /ToUnicode 2 0 R >>\nendobj\n"
+            b"2 0 obj\n<< /Length " + str(len(_cmap)).encode() + b" >>\nstream\n"
+            + _cmap + b"\nendstream\nendobj\n"
+            b"3 0 obj\n<< /Type /XObject /Subtype /Form /Resources << /Font "
+            b"<< /G1 1 0 R >> >> /Length " + str(len(_content)).encode()
+            + b" >>\nstream\n" + _content + b"\nendstream\nendobj\n%%EOF")
+_drawn = research.pdf_text(_cid_pdf)
+check("the labels of a CID-font drawing come out as text",
+      "PRODUCT LENGTH 147.64" in _drawn and "PRODUCT WIDTH 71.63" in _drawn,
+      _drawn[:300])
+check("  ...each value on the line of the words before it, the bare numbers grouped",
+      "SIDE BUTTON 0.45" in _drawn.splitlines()
+      and any(line.startswith("0.00 13.62 30.01") for line in _drawn.splitlines()),
+      _drawn.splitlines()[:8])
+check("  ...where read as Latin-1 the same bytes say nothing",
+      "147.64" not in research.pdf_text(_cid_pdf.replace(b"/ToUnicode 2 0 R", b"")))
+
+
+section("the maker's own drawing is read before anything is searched")
+check("an Apple device names its accessory drawing, a phone from anyone else none",
+      research.maker_drawings("iPhone 16 Pro Max") == [
+          "https://developer.apple.com/download/files/accessories/"
+          "dimensional-drawings/iphone-16-pro-max.pdf"]
+      and research.maker_drawings("Pixel 9") == []
+      and research.maker_drawings("") == [])
+_order: list[str] = []
+_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
+pipeline.get_agent_decision = _device_decisions
+research.search = lambda q: (_order.append("search:" + q), [])[1]
+research.fetch = lambda url, **_kw: (_order.append(url), research.Source(
+    url=url, final_url=url, title="Drawing", text="PRODUCT LENGTH 147.64 mm"))[1]
+try:
+    _answers[:] = [{"thought": "t", "tool": "skip", "reason": "x"}]
+    pipeline.stage_research(pipeline.PipelineContext(
+        brief="A case for a phone.\n\nThe user's own words:\n"
+              "Make a phone case for an iPhone 16"))
+finally:
+    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+check("  ...and a case for an iPhone reads it first",
+      _order[:1] == research.maker_drawings("iPhone 16"), _order[:3])
+_terms = (b"%PDF-1.4\n1 0 obj\n<< /Length 9999 >>\nstream\nBT ("
+          + b"You agree to the following terms and conditions " * 40
+          + b") Tj ET\nBT (PRODUCT LENGTH 147.64 mm) Tj ET\nendstream\nendobj")
+_with_response(_FakeResponse(_terms))
+_tsrc = research.fetch("https://example.com/drawing.pdf")
+check("a long line of a PDF that states no measurement is dropped, a measured one kept",
+      "PRODUCT LENGTH 147.64 mm" in _tsrc.text and "terms and conditions" not in _tsrc.text,
+      _tsrc.text[:200] or _tsrc.error)
+
+# 20261013_195630: held twice for its ports, then an answer with no facts at
+# all — and that empty answer was the one kept.
+_asked.clear()
+_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
+pipeline.get_agent_decision = _device_decisions
+research.search = lambda q: [("Phone", "https://example.com/p")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
+try:
+    _answers[:] = ([{"thought": "t", "tool": "findings", "subject": "phone",
+                     "summary": "s", "facts": _OUTLINE}] * pipeline.MAX_DEVICE_GAP_ROUNDS
+                   + [{"thought": "t", "tool": "findings", "subject": "phone",
+                       "summary": "s", "facts": []}])
+    _emptied = pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a protective case for a Jetson Nano."))
+finally:
+    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+check("a later, emptier answer adds to the held findings, never replaces them",
+      _emptied is not None and len(_emptied.verified()) == 1,
+      _emptied and [(f.field, f.status) for f in _emptied.facts])
+
+
+section("a value_mm off by a power of ten from its own value is mended")
+# 20261013_212729: "product width = 71.63" with value_mm 71630 — seven of ten
+# rejected facts were that slip, the phone's three sizes among them.
+_drw = research.Source(url="https://x/d.pdf", final_url="https://x/d.pdf",
+                       title="d", text="PRODUCT WIDTH 71.63\nPRODUCT LENGTH 147.64")
+_slips = research.verify([
+    {"field": "product width", "value": "71.63", "value_mm": 71630,
+     "source": "https://x/d.pdf", "quote": "PRODUCT WIDTH 71.63"},
+    {"field": "product length", "value": "147.64", "value_mm": 14.764,
+     "source": "https://x/d.pdf", "quote": "PRODUCT LENGTH 147.64"},
+    {"field": "bogus", "value": "71.63", "value_mm": 5000,
+     "source": "https://x/d.pdf", "quote": "PRODUCT WIDTH 71.63"}], [_drw])
+check("a value_mm 1000x or 1/10 its value, the quote stating the value, verifies as the value",
+      [(f.status, f.value_mm) for f in _slips[:2]]
+      == [(research.VERIFIED, 71.63), (research.VERIFIED, 147.64)]
+      and "slip of a power of ten" in _slips[0].note, [(f.status, f.value_mm, f.note) for f in _slips])
+check("  ...while a number with no such relation to it is still unsupported",
+      _slips[2].status == research.UNSUPPORTED)
+
+check("a one-byte font's map adds to Latin-1 and never takes from it",
+      research._pdf_decode(b"AB\x01", ({b"\x01": "\u00d8"}, 1)) == "AB\u00d8")
+_bomb_cmap = (b"begincmap " + b"1 beginbfrange " + b"<0000> <FFFF> <0041> endbfrange " * 3
+              + b"endcmap")
+_bc = research._pdf_cmap(_bomb_cmap)
+check("a CMap's ranges stop expanding at the cap",
+      _bc is not None and len(_bc[0]) <= research.PDF_CMAP_MAX + 65536)
+
+
+# 20261013_223041: findings held, then two unreadable answers — the error
+# reached the stage's catch-all and the run had no research at all.
+_unread = iter([{"thought": "t", "tool": "findings", "subject": "phone",
+                 "summary": "s", "facts": _OUTLINE}])
+
+
+def _then_garbled(agent, prompt, **_kw):
+    try:
+        return next(_unread)
+    except StopIteration:
+        raise pipeline.PipelineError("researchAgent failed to produce valid output")
+
+
+_saved_dev = (pipeline.get_agent_decision, research.search, research.fetch)
+pipeline.get_agent_decision = _then_garbled
+research.search = lambda q: [("Phone", "https://example.com/p")]
+research.fetch = lambda url, **_kw: research.Source(
+    url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
+try:
+    _garbled = pipeline.stage_research(pipeline.PipelineContext(
+        brief="Design a protective case for a Jetson Nano."))
+finally:
+    pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
+check("held findings stand when the researcher's next answer cannot be read",
+      _garbled is not None and len(_garbled.verified()) == 1,
+      _garbled and _garbled.facts)
+
+
+raise SystemExit(report(min_checks=322))

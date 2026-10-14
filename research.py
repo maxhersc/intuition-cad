@@ -549,6 +549,28 @@ def _device(brief: str, subjects: list[str], article: str) -> str:
     return ""
 
 
+#: Makers that publish a dimensional drawing of each product for accessory
+#: makers, at an address the product's name gives: (name pattern, URL with
+#: {slug}). Apple's accessory drawings place every button, port, lens,
+#: microphone and the display on the device, in millimetres; they are what
+#: a case maker designs from, and no search reliably finds them.
+MAKER_DRAWINGS = (
+    (re.compile(r"^\s*(?:iphone|ipad|apple\s+watch|airpods|ipod)\b", re.I),
+     "https://developer.apple.com/download/files/accessories/"
+     "dimensional-drawings/{slug}.pdf"),
+)
+
+
+def maker_drawings(device: str) -> list[str]:
+    """The maker's own dimensional drawing(s) for *device*, where its maker
+    publishes one at an address its name gives. "iPhone 16 Pro Max" ->
+    .../iphone-16-pro-max.pdf. A guess at a URL, read like any other: a
+    product the maker has no drawing for comes back as a page that failed."""
+    slug = re.sub(r"[^a-z0-9]+", "-", (device or "").lower()).strip("-")
+    return [url.format(slug=slug) for pattern, url in MAKER_DRAWINGS
+            if slug and pattern.search(device or "")]
+
+
 def _unfamiliar(brief: str) -> list[str]:
     """The object kind this brief names that the knowledge cannot describe.
 
@@ -1193,12 +1215,14 @@ PDF_TOTAL_MAX = 12_000_000
 
 _PDF_STREAM = re.compile(rb"<<(.{0,2000}?)>>\s*stream\r?\n", re.S)
 _PDF_TEXT_OPS = re.compile(
+    rb"/[\w.+\-]+\s+[-\d.]+\s+Tf|"
     rb"\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>|\[|\]|T[*dDJjm]|'|\"|ET\b")
 _PDF_ESCAPES = {b"n": b"\n", b"r": b"", b"t": b" ", b"b": b"", b"f": b""}
 
 
-def _pdf_streams(data: bytes):
-    """The inflated content of each stream in *data*, within the caps."""
+def _pdf_streams(data: bytes, with_head: bool = False):
+    """The inflated content of each stream in *data*, within the caps — with
+    its dictionary, as (head, content), when *with_head*."""
     total = 0
     for match in _PDF_STREAM.finditer(data):
         start = match.end()
@@ -1216,7 +1240,7 @@ def _pdf_streams(data: bytes):
         total += len(raw)
         if total > PDF_TOTAL_MAX:
             return
-        yield raw
+        yield (head, raw) if with_head else raw
 
 
 #: A drawing's dimension label: a number, perhaps with a diameter or radius
@@ -1249,6 +1273,94 @@ def _pdf_line_readable(line: str) -> bool:
     return words >= max(1, 0.6 * len(tokens))
 
 
+#: Most codes one ToUnicode map is read to: a font has a few thousand glyphs,
+#: and a hostile range must not expand without bound.
+PDF_CMAP_MAX = 70_000
+_PDF_OBJ = re.compile(rb"(?<![\d])(\d+)\s+0\s+obj\b(.*?)\bendobj", re.S)
+_PDF_REF = rb"(\d+)\s+0\s+R"
+
+
+def _pdf_inflate(body: bytes) -> bytes | None:
+    """The content of the stream in one object's *body*, or None."""
+    m = re.search(rb"stream\r?\n", body)
+    if not m:
+        return None
+    head, raw = body[:m.start()], body[m.end():]
+    end = raw.rfind(b"endstream")
+    raw = raw[:end].rstrip(b"\r\n") if end >= 0 else raw
+    if b"/FlateDecode" in head:
+        try:
+            return zlib.decompressobj().decompress(raw, PDF_STREAM_MAX)
+        except zlib.error:
+            return None
+    return None if b"/Filter" in head else raw
+
+
+def _pdf_cmap(text: bytes) -> tuple[dict[bytes, str], int] | None:
+    """A ToUnicode CMap as {code: text}, and how many bytes a code takes."""
+    out: dict[bytes, str] = {}
+
+    def uni(hexed: bytes) -> str:
+        return bytes.fromhex(hexed.decode()).decode("utf-16-be", "replace")
+
+    for block in re.findall(rb"beginbfchar(.*?)endbfchar", text, re.S):
+        for code, dst in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block):
+            out[bytes.fromhex(code.decode())] = uni(dst)
+    for block in re.findall(rb"beginbfrange(.*?)endbfrange", text, re.S):
+        for lo, hi, dst in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*"
+                                      rb"(<[0-9A-Fa-f]+>|\[[^\]]*\])", block):
+            first, last, width = int(lo, 16), int(hi, 16), len(lo) // 2
+            if last - first > 65535 or len(out) > PDF_CMAP_MAX:
+                continue
+            if dst.startswith(b"["):
+                for i, each in enumerate(re.findall(rb"<([0-9A-Fa-f]+)>", dst)):
+                    out[(first + i).to_bytes(width, "big")] = uni(each)
+            else:
+                base, size = int(dst[1:-1], 16), (len(dst) - 2) // 2
+                for i in range(last - first + 1):
+                    try:
+                        out[(first + i).to_bytes(width, "big")] = (
+                            (base + i).to_bytes(size, "big").decode("utf-16-be", "replace"))
+                    except OverflowError:
+                        break
+    if not out:
+        return None
+    return out, max(1, min(len(k) for k in out))
+
+
+def _pdf_decode(raw: bytes, cmap: tuple[dict[bytes, str], int]) -> str:
+    """*raw* shown in a font with a ToUnicode map, as text; unmapped codes
+    are dropped."""
+    table, width = cmap
+    # A one-byte font whose map leaves a code out still shows that byte as
+    # the standard encoding would: the map adds what Latin-1 could not read,
+    # it never takes away what it could.
+    if width == 1:
+        return "".join(table.get(bytes([b]), chr(b)) for b in raw)
+    return "".join(table.get(raw[i:i + width], "")
+                   for i in range(0, len(raw) - width + 1, width))
+
+
+def _pdf_fonts(data: bytes) -> tuple[dict[int, tuple], dict[bytes, int], dict[int, bytes]]:
+    """The fonts that carry their own ToUnicode map, by object number; every
+    font resource name the file uses, to its object (the first one wins); and
+    each object's body."""
+    objs = {int(m.group(1)): m.group(2) for m in _PDF_OBJ.finditer(data)}
+    fonts: dict[int, tuple] = {}
+    for num, body in objs.items():
+        to = re.search(rb"/ToUnicode\s+" + _PDF_REF, body)
+        if to and b"/Font" in body:
+            raw = _pdf_inflate(objs.get(int(to.group(1)), b""))
+            cmap = _pdf_cmap(raw) if raw else None
+            if cmap:
+                fonts[num] = cmap
+    names: dict[bytes, int] = {}
+    for block in re.findall(rb"/Font\s*<<(.*?)>>", data, re.S):
+        for name, num in re.findall(rb"/([\w.+\-]+)\s+" + _PDF_REF, block):
+            names.setdefault(name, int(num))
+    return fonts, names, objs
+
+
 def pdf_text(data: bytes) -> str:
     """The text a PDF shows, one text object per line. "" when none can be read.
 
@@ -1259,15 +1371,48 @@ def pdf_text(data: bytes) -> str:
     """
     if not data.startswith(b"%PDF"):
         return ""
+    # A FONT WITH ITS OWN ENCODING IS READ THROUGH ITS OWN MAP. Apple's
+    # accessory drawing for the iPhone 16 labels every dimension in a CID
+    # font (`/Identity-H`, two bytes a glyph) inside a form, and read as
+    # Latin-1 those labels were stray digits: the one document that places
+    # the buttons, the camera and the ports on the phone was "not readable"
+    # (20261013_181818). Each such font carries a `/ToUnicode` CMap saying
+    # what every code is; a string shown in it is decoded through that map.
+    fonts, names, _objs = _pdf_fonts(data)
     lines: list[str] = []
-    for stream in _pdf_streams(data):
+    for head, stream in _pdf_streams(data, with_head=True):
         if b"BT" not in stream:
             continue
+        # A form names its fonts in its own dictionary; a page's content
+        # stream does not, and takes the file's names.
+        own = dict(names)
+        for block in re.findall(rb"/Font\s*<<(.*?)>>", head, re.S):
+            own.update({n: int(o) for n, o in re.findall(
+                rb"/([\w.+\-]+)\s+" + _PDF_REF, block)})
+        cmap = None
+        shown: list[str] = []
         for block in re.findall(rb"BT(.*?)ET", stream, re.S):
             parts: list[str] = []
             for tok in _PDF_TEXT_OPS.finditer(block):
                 t = tok.group(0)
-                if t.startswith(b"("):
+                if t.endswith(b"Tf"):
+                    font = re.match(rb"/([\w.+\-]+)", t)
+                    cmap = fonts.get(own.get(font.group(1))) if font else None
+                    continue
+                if t.startswith(b"(") and cmap:
+                    body = re.sub(rb"\\([nrtbf()\\])",
+                                  lambda m: _PDF_ESCAPES.get(m.group(1), m.group(1)),
+                                  t[1:-1])
+                    body = re.sub(rb"\\([0-7]{1,3})",
+                                  lambda m: bytes([int(m.group(1), 8) & 0xFF]), body)
+                    parts.append(_pdf_decode(body, cmap))
+                elif t.startswith(b"<") and len(t) > 2 and cmap:
+                    try:
+                        raw = bytes.fromhex(re.sub(rb"\s", b"", t[1:-1]).decode())
+                    except ValueError:
+                        continue
+                    parts.append(_pdf_decode(raw, cmap))
+                elif t.startswith(b"("):
                     body = re.sub(rb"\\([nrtbf()\\])",
                                   lambda m: _PDF_ESCAPES.get(m.group(1), m.group(1)),
                                   t[1:-1])
@@ -1283,18 +1428,69 @@ def pdf_text(data: bytes) -> str:
                     parts.append(" ")
             line = " ".join("".join(ch if ch.isprintable() else " "
                                     for ch in "".join(parts)).split())
-            if _pdf_line_readable(line):
-                lines.append(line)
+            if line:
+                shown.append(line)
+        if len(shown) >= 20 and sum(len(x.split()) for x in shown) <= 1.5 * len(shown):
+            shown = _pdf_labels(shown)
+        lines += [x for x in shown if _pdf_line_readable(x)]
     return "\n".join(lines)
+
+
+def _pdf_labels(blocks: list[str]) -> list[str]:
+    """A drawing's one-word text objects, put back together as its labels.
+
+    A CAD export shows every word of a callout as its own text object, so
+    "PRODUCT", "LENGTH" and "147.64" came out on three lines and nothing
+    said which number belonged to which name. The words before a number are
+    its label: they are joined up to and including it. Numbers in a row with
+    no words between are one line of up to ten.
+    """
+    out: list[str] = []
+    words: list[str] = []
+    numbers: list[str] = []
+    for block in blocks:
+        if len(block.split()) > 3:
+            out += [" ".join(x) for x in (numbers, words) if x]
+            numbers, words = [], []
+            out.append(block)
+        elif _PDF_LABEL.match(block):
+            if words:
+                out.append(" ".join(words + [block]))
+                words = []
+            else:
+                numbers.append(block)
+                if len(numbers) == 10:
+                    out.append(" ".join(numbers))
+                    numbers = []
+        else:
+            if numbers:
+                out.append(" ".join(numbers))
+                numbers = []
+            words.append(block)
+            if len(words) >= 12:
+                out.append(" ".join(words))
+                words = []
+    out += [" ".join(x) for x in (numbers, words) if x]
+    return out
 
 
 #: What a server calls a PDF. An octet-stream is read only when its bytes
 #: really are one (`%PDF`); anything else under that type is still refused.
 PDF_TYPES = ("application/pdf", "application/x-pdf", "application/octet-stream")
 
+#: A PDF line longer than this with no measurement in it is boilerplate.
+PDF_PROSE_MAX_CHARS = 600
+
+
 def _pdf_source(url: str, got, focus, limit: int) -> Source:
     """A fetched PDF as a Source: its text, quotable like any page's."""
-    text = pdf_text(got.raw)
+    # TERMS AND CONDITIONS ARE NOT DIMENSIONS. Apple's accessory drawing
+    # opens with a 5,000-character licence paragraph, one line with no
+    # number in it, and that took most of the page budget the researcher is
+    # shown. A long line that states no measurement is dropped; every line
+    # kept is still verbatim, so a quote from it still verifies.
+    text = "\n".join(line for line in pdf_text(got.raw).split("\n")
+                     if len(line) <= PDF_PROSE_MAX_CHARS or _MEASURE.search(line))
     # Two stray numbers out of a page of symbol soup are not a document.
     if (not re.search(r"[A-Za-z]{3,}", text)
             and len(re.findall(r"\d+(?:\.\d+)?", text)) < 8):
@@ -1483,11 +1679,40 @@ _HOW = {"big": "size", "large": "size", "long": "length", "wide": "width",
         "deep": "depth", "heavy": "weight"}
 
 
+#: Most words a search is sent with. Past this an engine matches whichever
+#: word it likes, and the first is often the asking word.
+QUERY_MAX_WORDS = 12
+
+
 def clean_query(query: str) -> str:
     """*query* as a search: the words in `QUERY_NOISE` dropped, and a question
     turned into keywords with its subject first. Unchanged if that would leave
     nothing."""
     text = " ".join((query or "").split())
+    # A REQUEST, NOT A QUESTION, AND A PARAGRAPH OF ONE. 20261013_181818's
+    # spec stage asked "Please provide the iPhone 16's overall length, width,
+    # and thickness in millimetres, and for each feature that needs an
+    # opening (rear camera array, ...) give its centre position ..." — sixty
+    # words, searched as typed, and the engine answered with Wikipedia's
+    # article on "Please". A search is the request's first clause: its
+    # asides and the asking words dropped, at most `QUERY_MAX_WORDS` words.
+    asked = text.endswith("?") or re.match(r"(?i)(?:what|which|how)\b", text)
+    if not asked and (len(text.split()) > QUERY_MAX_WORDS
+            or re.match(r"(?i)(?:please|provide|give|list|find|tell|state|"
+                        r"report|look\s+up|get)\b", text)):
+        text = re.sub(r"\([^()]*\)", " ", text)
+        text = re.split(r"(?i),?\s+and\s+(?:for|of)\s+(?:each|every|all)\b"
+                        r"|;|\.\s|:\s", text)[0]
+        text = re.sub(r"(?i)^\s*(?:please\s+)?(?:provide|give|list|find|"
+                      r"tell\s+me|state|report|look\s+up|get)\s+(?:me\s+)?",
+                      "", text).strip()
+        # "... on the iPhone 16": a subject at the END leads the search, or
+        # the word cap cuts it off.
+        tail = re.search(r"(?i)\s+\b(?:on|of|for)\s+(?:the|a|an)\s+((?:\S+\s*){1,4})$",
+                         text)
+        if tail:
+            text = tail.group(1) + " " + text[:tail.start()]
+        text = _QUESTION_WORDS.sub(" ", text)
     if text.endswith("?") or re.match(r"(?i)(?:what|which|how)\b", text):
         for asked, measure in _HOW.items():
             text = re.sub(rf"(?i)\bhow\s+{asked}\b", measure, text)
@@ -1495,8 +1720,8 @@ def clean_query(query: str) -> str:
         head = about.group(1) if about else ""
         rest = text[:about.start()] if about else text
         text = head + " " + _QUESTION_WORDS.sub(" ", rest)
-    cleaned = " ".join(_QUERY_NOISE.sub(" ", text).split())
-    return cleaned or " ".join((query or "").split())
+    cleaned = " ".join(_QUERY_NOISE.sub(" ", text).split()[:QUERY_MAX_WORDS])
+    return cleaned or " ".join((query or "").split()[:QUERY_MAX_WORDS])
 
 
 #: Hosts that never state the size of an object: a dictionary defines the
@@ -2157,6 +2382,36 @@ def _quote_says(value, quote) -> bool:
     return bool(words & said)
 
 
+def _unit_slip(fact: "Fact") -> bool:
+    """Mend a `value_mm` that is the value's own number scaled by a power of
+    ten, when the quote states the plain number; True when it did.
+
+    20261013_212729 reported "product width = 71.63" with value_mm 71630,
+    and seven of its ten rejected facts were that one slip — the phone's
+    three sizes among them, off Apple's drawing, which states them bare
+    ("PRODUCT WIDTH 71.63"). A number off by exactly 10 or 1000 from the
+    value written beside it, that the quote supports as written, has one
+    reading.
+    """
+    if fact.value_mm is None:
+        return False
+    hit = re.search(r"-?\d+(?:\.\d+)?", fact.value or "")
+    if not hit:
+        return False
+    plain = float(hit.group(0))
+    if plain <= 0 or abs(plain - fact.value_mm) < 1e-9:
+        return False
+    if not any(abs(plain * k - fact.value_mm) <= 1e-6 * max(1.0, fact.value_mm)
+               for k in (10.0, 1000.0, 0.1, 0.001)):
+        return False
+    if not _quote_supports(plain, fact.quote):
+        return False
+    fact.note = (f"value_mm read as {plain:g} mm, the number in the value — "
+                 f"{fact.value_mm:g} was a slip of a power of ten")
+    fact.value_mm = plain
+    return True
+
+
 def verify(raw_facts, sources: list[Source], photos=(),
            trusted: tuple[str, ...] = ()) -> list[Fact]:
     """Grade each claimed fact against the pages the harness actually read.
@@ -2257,7 +2512,8 @@ def verify(raw_facts, sources: list[Source], photos=(),
             fact.note = ("that sentence is not in the page text the harness read"
                          if page is not None else
                          "no page fetched in this run contains that sentence")
-        elif not _quote_supports(fact.value_mm, fact.quote):
+        elif (not _quote_supports(fact.value_mm, fact.quote)
+              and not _unit_slip(fact)):
             fact.status = UNSUPPORTED
             fact.note = f"the quote does not contain {fact.value_mm:g} mm"
         elif fact.value_mm is not None and not re.search(r"[A-Za-z]{2,}",
