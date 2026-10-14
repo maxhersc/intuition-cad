@@ -1,0 +1,911 @@
+{
+ "brief": "make a case for a pi5",
+ "requirements": {
+  "part": "Raspberry Pi 5 case",
+  "process": "3d_print",
+  "dimensions_mm": {
+   "length": 92,
+   "width": 62,
+   "height": 28.0
+  },
+  "features": [
+   {
+    "type": "opening",
+    "for": "RJ45 Ethernet",
+    "face": "+X",
+    "along_mm": -17.8,
+    "width_mm": 17.0,
+    "height_mm": 14.5,
+    "source": "board drawing",
+    "z_mm": 11.35
+   },
+   {
+    "type": "opening",
+    "for": "USB-A stacked pair",
+    "face": "+X",
+    "along_mm": 1.1,
+    "width_mm": 15.5,
+    "height_mm": 17.5,
+    "source": "board drawing",
+    "z_mm": 12.6
+   },
+   {
+    "type": "opening",
+    "for": "USB-A stacked pair",
+    "face": "+X",
+    "along_mm": 19.0,
+    "width_mm": 15.5,
+    "height_mm": 17.5,
+    "source": "board drawing",
+    "z_mm": 12.6
+   },
+   {
+    "type": "opening",
+    "for": "USB-C",
+    "face": "-Y",
+    "along_mm": -31.3,
+    "width_mm": 13.0,
+    "height_mm": 7.5,
+    "source": "board drawing",
+    "z_mm": 6.25
+   },
+   {
+    "type": "opening",
+    "for": "micro-HDMI",
+    "face": "-Y",
+    "along_mm": -16.7,
+    "width_mm": 10.5,
+    "height_mm": 7.5,
+    "source": "board drawing",
+    "z_mm": 6.35
+   },
+   {
+    "type": "opening",
+    "for": "micro-HDMI",
+    "face": "-Y",
+    "along_mm": -3.3,
+    "width_mm": 10.5,
+    "height_mm": 7.5,
+    "source": "board drawing",
+    "z_mm": 6.35
+   },
+   {
+    "type": "opening",
+    "for": "40-pin GPIO header",
+    "face": "+Z",
+    "along_mm": -10.0,
+    "width_mm": 51.8,
+    "height_mm": 6.0,
+    "source": "board drawing"
+   }
+  ],
+  "article": {
+   "what": "Raspberry Pi 5",
+   "size_mm": [
+    85.0,
+    56.0,
+    17.6
+   ],
+   "count": 1,
+   "source": "user",
+   "carried": false
+  },
+  "constraints": [],
+  "assumptions": [
+   "wall thickness assumed 2 mm for 3D printing",
+   "standoff height assumed 2 mm to raise board above base",
+   "case outer dimensions assumed 92\u00d762\u00d722 mm to accommodate connectors with clearance",
+   "board assumed centred within internal cavity",
+   "clearance of 2 mm assumed between board edges and internal cavity walls",
+   "This case is built as ONE [enclosure] step (base and lid, closure as asked) with no posts or port openings of its own: the harness lays the board's posts, every port and the header out from the Raspberry Pi 5's published drawing",
+   "the Raspberry Pi 5 raised from 1.6 to 17.6 mm tall by the harness: its USB-A stacked pair stands 16 above a 1.6 board, and a case is sized by the device, never by its bare board",
+   "the case's 7 openings made the ones the harness laid out from the board's drawing (the header, pins up, through the lid)",
+   "the case's size made the approved box's by the harness: height 28 (was 22) \u2014 the plan grew it to fit what it holds, and the gate approved it",
+   "the case's 7 openings made the ones the harness laid out from the board's drawing (the header, pins up, through the lid)",
+   "the case's 7 openings made the ones the harness laid out from the board's drawing (the header, pins up, through the lid)"
+  ]
+ },
+ "plan": {
+  "design_intent": {
+   "archetype": "Raspberry Pi 5 case: a two-part enclosure that holds the board, exposes its ports via cutouts, and closes with a snap-fit lid.",
+   "stance": "Stands on XY, outer envelope 92 mm \u00d7 62 mm \u00d7 28 mm, wall thickness 2 mm, lid thickness 2 mm, internal cavity 88 mm \u00d7 58 mm \u00d7 24 mm.",
+   "key_move": "A single [enclosure] step creates the base and lid with a lip closure; the harness then adds the port cutouts from the board drawing.",
+   "signature": "A 1.5 mm deep lid lip all around, providing a snap-fit closure without screws and giving a clean edge.",
+   "finishing": "Fillet all outer vertical corners with R1 mm; fillet the lid-to-base inner edge where fingers lift with R0.5 mm (applied to the lid\u2019s bottom face); all other edges left sharp. The box step rounds its own upright corners at 3.5 mm.",
+   "function": {
+    "job": "Holds a Raspberry Pi 5 board and protects it while exposing its connectors.",
+    "holds": "Raspberry Pi 5, 85 x 56 x 17.6 mm with its connectors",
+    "mode": "encloses",
+    "access": "+Z",
+    "down": "-Z",
+    "through": "none",
+    "closed_by": {
+     "-Z": "the base floor, one wall thickness left under the cavity (step 2)",
+     "sides": "the surrounding wall all around (step 2)"
+    },
+    "retainer": "none \u2014 the opening faces straight up, so gravity keeps the board in place",
+    "article_mm": [
+     85.0,
+     56.0,
+     17.6
+    ],
+    "cavity_mm": [
+     88.0,
+     58.0,
+     24.0
+    ]
+   },
+   "envelope_mm": {
+    "width": 92.0,
+    "depth": 62.0,
+    "height": 28.0
+   }
+  },
+  "parameters": [
+   {
+    "name": "outer_length",
+    "value_mm": 92,
+    "description": "Overall length of the case (X axis)"
+   },
+   {
+    "name": "outer_width",
+    "value_mm": 62,
+    "description": "Overall width of the case (Y axis)"
+   },
+   {
+    "name": "outer_height",
+    "value_mm": 28,
+    "description": "Overall height of the case (Z axis)"
+   },
+   {
+    "name": "wall_thickness",
+    "value_mm": 2,
+    "description": "Thickness of the base and lid walls"
+   },
+   {
+    "name": "lid_thickness",
+    "value_mm": 2,
+    "description": "Thickness of the lid (same as wall)"
+   },
+   {
+    "name": "cavity_length",
+    "value_mm": 88.0,
+    "description": "inside of the Raspberry Pi 5 case"
+   },
+   {
+    "name": "cavity_width",
+    "value_mm": 58.0,
+    "description": "inside of the Raspberry Pi 5 case"
+   },
+   {
+    "name": "cavity_height",
+    "value_mm": 24.0,
+    "description": "inside of the Raspberry Pi 5 case"
+   }
+  ],
+  "steps": [
+   "1. [user_parameters] Create user parameters outer_length, outer_width, outer_height, wall_thickness, lid_thickness.",
+   "2. [enclosure] Build base_body and lid_body: length outer_length, width outer_width, height outer_height, wall wall_thickness, lid lid_thickness, closure lip, closure=lip, base_body='Base', lid_body='Lid', corner_r_mm=3.5. The box step rounds its own upright corners at 3.5 mm. The box's own 3.5 mm rounded corners are the plan's finish for its four upright outside corners.",
+   "3. [rod] Board post 1 under the Raspberry Pi 5's mounting hole 1: body_name='Base', axis=z, start at (-39, -24.5, 1), length_mm=4, dia_mm=6, operation=join. (The harness builds this step once the box exists.)",
+   "4. [hole] Pilot for the board's M2.5 screw in post 1: body_name='Base', centre at (-39, -24.5), dia_mm=2. (The harness builds this step once the box exists.)",
+   "5. [rod] Board post 2 under the Raspberry Pi 5's mounting hole 2: body_name='Base', axis=z, start at (19, -24.5, 1), length_mm=4, dia_mm=6, operation=join. (The harness builds this step once the box exists.)",
+   "6. [hole] Pilot for the board's M2.5 screw in post 2: body_name='Base', centre at (19, -24.5), dia_mm=2. (The harness builds this step once the box exists.)",
+   "7. [rod] Board post 3 under the Raspberry Pi 5's mounting hole 3: body_name='Base', axis=z, start at (-39, 24.5, 1), length_mm=4, dia_mm=6, operation=join. (The harness builds this step once the box exists.)",
+   "8. [hole] Pilot for the board's M2.5 screw in post 3: body_name='Base', centre at (-39, 24.5), dia_mm=2. (The harness builds this step once the box exists.)",
+   "9. [rod] Board post 4 under the Raspberry Pi 5's mounting hole 4: body_name='Base', axis=z, start at (19, 24.5, 1), length_mm=4, dia_mm=6, operation=join. (The harness builds this step once the box exists.)",
+   "10. [hole] Pilot for the board's M2.5 screw in post 4: body_name='Base', centre at (19, 24.5), dia_mm=2. (The harness builds this step once the box exists.)",
+   "11. [face_pocket] RJ45 Ethernet opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, -17.8, 13.35), length_mm=17, width_mm=14.5, depth_mm=2, through=yes \u2014 the drawing's 10.2 along its X = 85 edge. (The harness builds this step once the box exists.)",
+   "12. [face_pocket] USB-A stacked pair opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, 1.1, 14.6), length_mm=15.5, width_mm=17.5, depth_mm=2, through=yes \u2014 the drawing's 29.1 along its X = 85 edge. (The harness builds this step once the box exists.)",
+   "13. [face_pocket] USB-A stacked pair opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, 19, 14.6), length_mm=15.5, width_mm=17.5, depth_mm=2, through=yes \u2014 the drawing's 47 along its X = 85 edge. (The harness builds this step once the box exists.)",
+   "14. [face_pocket] USB-C opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-31.3, -31, 8.25), length_mm=13, width_mm=7.5, depth_mm=2, through=yes \u2014 the drawing's 11.2 along its Y = 0 edge. (The harness builds this step once the box exists.)",
+   "15. [face_pocket] micro-HDMI opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-16.7, -31, 8.35), length_mm=10.5, width_mm=7.5, depth_mm=2, through=yes \u2014 the drawing's 25.8 along its Y = 0 edge. (The harness builds this step once the box exists.)",
+   "16. [face_pocket] micro-HDMI opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-3.3, -31, 8.35), length_mm=10.5, width_mm=7.5, depth_mm=2, through=yes \u2014 the drawing's 39.2 along its Y = 0 edge. (The harness builds this step once the box exists.)",
+   "17. [face_pocket] 40-pin GPIO header slot through the lid: body_name='length', face=top (+Z), centre at (-10, 24.5, 28), length_mm=51.8, width_mm=6, depth_mm=2, through=yes. (The harness builds this step once the box exists.)",
+   "18. [fillet_edges] Fillet the bottom edges of the lid at radius 0.5 mm, body_name='Lid', where=bottom.",
+   "19. [make_component] File base_body as component 'Base' (grounded).",
+   "20. [make_component] File lid_body as component 'Lid'."
+  ],
+  "harness_actions": [
+   {
+    "plan_step": 3,
+    "action": "rod",
+    "args": {
+     "body_name": "Base",
+     "axis": "z",
+     "start_x_mm": -39.0,
+     "start_y_mm": -24.5,
+     "start_z_mm": 1.0,
+     "length_mm": 4.0,
+     "dia_mm": 6.0,
+     "operation": "join"
+    }
+   },
+   {
+    "plan_step": 4,
+    "action": "hole",
+    "args": {
+     "body_name": "Base",
+     "center_x_mm": -39.0,
+     "center_y_mm": -24.5,
+     "dia_mm": 2.0
+    }
+   },
+   {
+    "plan_step": 5,
+    "action": "rod",
+    "args": {
+     "body_name": "Base",
+     "axis": "z",
+     "start_x_mm": 19.0,
+     "start_y_mm": -24.5,
+     "start_z_mm": 1.0,
+     "length_mm": 4.0,
+     "dia_mm": 6.0,
+     "operation": "join"
+    }
+   },
+   {
+    "plan_step": 6,
+    "action": "hole",
+    "args": {
+     "body_name": "Base",
+     "center_x_mm": 19.0,
+     "center_y_mm": -24.5,
+     "dia_mm": 2.0
+    }
+   },
+   {
+    "plan_step": 7,
+    "action": "rod",
+    "args": {
+     "body_name": "Base",
+     "axis": "z",
+     "start_x_mm": -39.0,
+     "start_y_mm": 24.5,
+     "start_z_mm": 1.0,
+     "length_mm": 4.0,
+     "dia_mm": 6.0,
+     "operation": "join"
+    }
+   },
+   {
+    "plan_step": 8,
+    "action": "hole",
+    "args": {
+     "body_name": "Base",
+     "center_x_mm": -39.0,
+     "center_y_mm": 24.5,
+     "dia_mm": 2.0
+    }
+   },
+   {
+    "plan_step": 9,
+    "action": "rod",
+    "args": {
+     "body_name": "Base",
+     "axis": "z",
+     "start_x_mm": 19.0,
+     "start_y_mm": 24.5,
+     "start_z_mm": 1.0,
+     "length_mm": 4.0,
+     "dia_mm": 6.0,
+     "operation": "join"
+    }
+   },
+   {
+    "plan_step": 10,
+    "action": "hole",
+    "args": {
+     "body_name": "Base",
+     "center_x_mm": 19.0,
+     "center_y_mm": 24.5,
+     "dia_mm": 2.0
+    }
+   },
+   {
+    "plan_step": 11,
+    "action": "face_pocket",
+    "args": {
+     "body_name": "Base",
+     "face": "right",
+     "center_x_mm": 46.0,
+     "center_y_mm": -17.8,
+     "center_z_mm": 13.35,
+     "length_mm": 17.0,
+     "width_mm": 14.5,
+     "depth_mm": 2.0,
+     "through": "yes",
+     "shape": "rect"
+    }
+   },
+   {
+    "plan_step": 12,
+    "action": "face_pocket",
+    "args": {
+     "body_name": "Base",
+     "face": "right",
+     "center_x_mm": 46.0,
+     "center_y_mm": 1.1,
+     "center_z_mm": 14.6,
+     "length_mm": 15.5,
+     "width_mm": 17.5,
+     "depth_mm": 2.0,
+     "through": "yes",
+     "shape": "rect"
+    }
+   },
+   {
+    "plan_step": 13,
+    "action": "face_pocket",
+    "args": {
+     "body_name": "Base",
+     "face": "right",
+     "center_x_mm": 46.0,
+     "center_y_mm": 19.0,
+     "center_z_mm": 14.6,
+     "length_mm": 15.5,
+     "width_mm": 17.5,
+     "depth_mm": 2.0,
+     "through": "yes",
+     "shape": "rect"
+    }
+   },
+   {
+    "plan_step": 14,
+    "action": "face_pocket",
+    "args": {
+     "body_name": "Base",
+     "face": "front",
+     "center_x_mm": -31.3,
+     "center_y_mm": -31.0,
+     "center_z_mm": 8.25,
+     "length_mm": 13.0,
+     "width_mm": 7.5,
+     "depth_mm": 2.0,
+     "through": "yes",
+     "shape": "rect"
+    }
+   },
+   {
+    "plan_step": 15,
+    "action": "face_pocket",
+    "args": {
+     "body_name": "Base",
+     "face": "front",
+     "center_x_mm": -16.7,
+     "center_y_mm": -31.0,
+     "center_z_mm": 8.35,
+     "length_mm": 10.5,
+     "width_mm": 7.5,
+     "depth_mm": 2.0,
+     "through": "yes",
+     "shape": "rect"
+    }
+   },
+   {
+    "plan_step": 16,
+    "action": "face_pocket",
+    "args": {
+     "body_name": "Base",
+     "face": "front",
+     "center_x_mm": -3.3,
+     "center_y_mm": -31.0,
+     "center_z_mm": 8.35,
+     "length_mm": 10.5,
+     "width_mm": 7.5,
+     "depth_mm": 2.0,
+     "through": "yes",
+     "shape": "rect"
+    }
+   },
+   {
+    "plan_step": 17,
+    "action": "face_pocket",
+    "args": {
+     "body_name": "length",
+     "face": "top",
+     "center_x_mm": -10.0,
+     "center_y_mm": 24.5,
+     "center_z_mm": 28.0,
+     "length_mm": 51.8,
+     "width_mm": 6.0,
+     "depth_mm": 2.0,
+     "through": "yes",
+     "shape": "rect"
+    }
+   }
+  ],
+  "harness_after_step": 2
+ },
+ "recipe": [
+  {
+   "seq": 0,
+   "action": "user_parameters",
+   "args": {
+    "names": [
+     "outer_length",
+     "outer_width",
+     "outer_height",
+     "wall_thickness",
+     "lid_thickness"
+    ],
+    "values_mm": [
+     92,
+     62,
+     28,
+     2,
+     2
+    ]
+   },
+   "timeline_before": 0,
+   "params_before": [],
+   "plan_step": 1
+  },
+  {
+   "seq": 75,
+   "action": "enclosure",
+   "args": {
+    "length_mm": "outer_length",
+    "width_mm": "outer_width",
+    "height_mm": "outer_height",
+    "wall_mm": "wall_thickness",
+    "lid_mm": "lid_thickness",
+    "closure": "lip",
+    "base_body": "Base",
+    "lid_body": "Lid",
+    "corner_r_mm": 0
+   },
+   "timeline_before": 0,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 2
+  },
+  {
+   "seq": 76,
+   "action": "rod",
+   "args": {
+    "body_name": "Base",
+    "axis": "z",
+    "start_x_mm": -39.0,
+    "start_y_mm": -24.5,
+    "start_z_mm": 1.0,
+    "length_mm": 4.0,
+    "dia_mm": 6.0,
+    "operation": "join"
+   },
+   "timeline_before": 7,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 3
+  },
+  {
+   "seq": 77,
+   "action": "hole",
+   "args": {
+    "body_name": "Base",
+    "center_x_mm": -39.0,
+    "center_y_mm": -24.5,
+    "dia_mm": 2.0
+   },
+   "timeline_before": 8,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 4
+  },
+  {
+   "seq": 78,
+   "action": "rod",
+   "args": {
+    "body_name": "Base",
+    "axis": "z",
+    "start_x_mm": 19.0,
+    "start_y_mm": -24.5,
+    "start_z_mm": 1.0,
+    "length_mm": 4.0,
+    "dia_mm": 6.0,
+    "operation": "join"
+   },
+   "timeline_before": 9,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 5
+  },
+  {
+   "seq": 79,
+   "action": "hole",
+   "args": {
+    "body_name": "Base",
+    "center_x_mm": 19.0,
+    "center_y_mm": -24.5,
+    "dia_mm": 2.0
+   },
+   "timeline_before": 10,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 6
+  },
+  {
+   "seq": 80,
+   "action": "rod",
+   "args": {
+    "body_name": "Base",
+    "axis": "z",
+    "start_x_mm": -39.0,
+    "start_y_mm": 24.5,
+    "start_z_mm": 1.0,
+    "length_mm": 4.0,
+    "dia_mm": 6.0,
+    "operation": "join"
+   },
+   "timeline_before": 11,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 7
+  },
+  {
+   "seq": 81,
+   "action": "hole",
+   "args": {
+    "body_name": "Base",
+    "center_x_mm": -39.0,
+    "center_y_mm": 24.5,
+    "dia_mm": 2.0
+   },
+   "timeline_before": 12,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 8
+  },
+  {
+   "seq": 82,
+   "action": "rod",
+   "args": {
+    "body_name": "Base",
+    "axis": "z",
+    "start_x_mm": 19.0,
+    "start_y_mm": 24.5,
+    "start_z_mm": 1.0,
+    "length_mm": 4.0,
+    "dia_mm": 6.0,
+    "operation": "join"
+   },
+   "timeline_before": 13,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 9
+  },
+  {
+   "seq": 83,
+   "action": "hole",
+   "args": {
+    "body_name": "Base",
+    "center_x_mm": 19.0,
+    "center_y_mm": 24.5,
+    "dia_mm": 2.0
+   },
+   "timeline_before": 14,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 10
+  },
+  {
+   "seq": 84,
+   "action": "face_pocket",
+   "args": {
+    "body_name": "Base",
+    "face": "right",
+    "center_x_mm": 46.0,
+    "center_y_mm": -17.8,
+    "center_z_mm": 13.35,
+    "length_mm": 17.0,
+    "width_mm": 14.5,
+    "depth_mm": 2.0,
+    "through": "yes",
+    "shape": "rect"
+   },
+   "timeline_before": 15,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 11
+  },
+  {
+   "seq": 85,
+   "action": "face_pocket",
+   "args": {
+    "body_name": "Base",
+    "face": "right",
+    "center_x_mm": 46.0,
+    "center_y_mm": 1.1,
+    "center_z_mm": 14.6,
+    "length_mm": 15.5,
+    "width_mm": 17.5,
+    "depth_mm": 2.0,
+    "through": "yes",
+    "shape": "rect"
+   },
+   "timeline_before": 16,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 12
+  },
+  {
+   "seq": 86,
+   "action": "face_pocket",
+   "args": {
+    "body_name": "Base",
+    "face": "right",
+    "center_x_mm": 46.0,
+    "center_y_mm": 19.0,
+    "center_z_mm": 14.6,
+    "length_mm": 15.5,
+    "width_mm": 17.5,
+    "depth_mm": 2.0,
+    "through": "yes",
+    "shape": "rect"
+   },
+   "timeline_before": 17,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 13
+  },
+  {
+   "seq": 87,
+   "action": "face_pocket",
+   "args": {
+    "body_name": "Base",
+    "face": "front",
+    "center_x_mm": -31.3,
+    "center_y_mm": -31.0,
+    "center_z_mm": 8.25,
+    "length_mm": 13.0,
+    "width_mm": 7.5,
+    "depth_mm": 2.0,
+    "through": "yes",
+    "shape": "rect"
+   },
+   "timeline_before": 18,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 14
+  },
+  {
+   "seq": 88,
+   "action": "face_pocket",
+   "args": {
+    "body_name": "Base",
+    "face": "front",
+    "center_x_mm": -16.7,
+    "center_y_mm": -31.0,
+    "center_z_mm": 8.35,
+    "length_mm": 10.5,
+    "width_mm": 7.5,
+    "depth_mm": 2.0,
+    "through": "yes",
+    "shape": "rect"
+   },
+   "timeline_before": 19,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 15
+  },
+  {
+   "seq": 89,
+   "action": "face_pocket",
+   "args": {
+    "body_name": "Base",
+    "face": "front",
+    "center_x_mm": -3.3,
+    "center_y_mm": -31.0,
+    "center_z_mm": 8.35,
+    "length_mm": 10.5,
+    "width_mm": 7.5,
+    "depth_mm": 2.0,
+    "through": "yes",
+    "shape": "rect"
+   },
+   "timeline_before": 20,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 16
+  },
+  {
+   "seq": 90,
+   "action": "face_pocket",
+   "args": {
+    "body_name": "Lid",
+    "face": "top",
+    "center_x_mm": -10.0,
+    "center_y_mm": 24.5,
+    "center_z_mm": 28.0,
+    "length_mm": 51.8,
+    "width_mm": 6.0,
+    "depth_mm": 2.0,
+    "shape": "rect",
+    "corner_r_mm": 0.0,
+    "through": "yes"
+   },
+   "timeline_before": 21,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 17
+  },
+  {
+   "seq": 91,
+   "action": "fillet_edges",
+   "args": {
+    "body_name": "Base",
+    "radius_mm": 1,
+    "where": "outer_vertical"
+   },
+   "timeline_before": 22,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 18,
+   "plan_step_inferred": true
+  },
+  {
+   "seq": 92,
+   "action": "fillet_edges",
+   "args": {
+    "body_name": "Lid",
+    "radius_mm": 1,
+    "where": "outer_vertical"
+   },
+   "timeline_before": 23,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 18
+  },
+  {
+   "seq": 93,
+   "action": "fillet_edges",
+   "args": {
+    "body_name": "Lid",
+    "radius_mm": 0.5,
+    "where": "bottom"
+   },
+   "timeline_before": 24,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 18
+  },
+  {
+   "seq": 94,
+   "action": "make_component",
+   "args": {
+    "body_names": "Base",
+    "component_name": "Base",
+    "grounded": "yes"
+   },
+   "timeline_before": 25,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 19
+  },
+  {
+   "seq": 95,
+   "action": "make_component",
+   "args": {
+    "body_names": "Lid",
+    "component_name": "Lid",
+    "grounded": "no"
+   },
+   "timeline_before": 26,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 20
+  }
+ ],
+ "materials_plan": {
+  "material": "PETG",
+  "process": "3d_print",
+  "rationale": "2 mm walls are well within PETG's printable range; PETG provides adequate impact resistance and temperature tolerance for a Raspberry Pi case."
+ },
+ "build_outcome": null,
+ "_source": "run 20261014_000458: a Pi 5 case built live on the kernel backend (nemotron-3-super), review accepted as it stood. One fillet was sent without a plan step."
+}

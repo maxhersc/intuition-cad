@@ -340,3 +340,21 @@ The live check is the case that started this: the Pi 5 case, then
    keeps are the ones that really are unchanged.
 4. **A kept step that the last build set aside stays set aside**, and the
    build says so, rather than being handed to the builder to fail again.
+5. **The steps the harness lays out do not count toward `MAX_AMEND_EDITS`**
+   (`plan_diff.compare`), though they are changed steps and are built again.
+   A live Pi 5 amendment to screws had one edit and was refused as "7 steps
+   changed" (20261014_004308): the screw bosses grew the box 92 x 62 ->
+   100 x 69, and the six port openings on its outer walls, which
+   `plan_repair._board_case_layout` lays out from the drawing, moved with it.
+   They are a function of the box, not the planner's edit, and the cap is there
+   to stop a planner rewriting a plan. Driven on the real kernel with the
+   recorded Pi 5 build (`tests/test_amend_board_case.py`): the enclosure is
+   rebuilt, the kept posts replayed, the six openings built in the grown box, and
+   the GPIO slot (kept, 2 mm deep) handed to the builder because the 4 mm lid it
+   must now cut through breaks it.
+6. **An edit to a step the harness lays out is refused with that reason.**
+   `plan_repair` writes those steps back as they were, so an edit to one is no
+   change, and the amendment used to go on to report "Changed the part: changed
+   step 17" having built nothing. It now says "the harness lays out step 17 from
+   the board's drawing and put it back as it was, so this change would do
+   nothing".
