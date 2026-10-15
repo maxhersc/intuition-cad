@@ -117,6 +117,13 @@ SAMPLE = {
                   "closure": "screws", "wall_mm": 2.4, "lid_mm": 2.5,
                   "corner_r_mm": 5, "center_x_mm": 10, "center_y_mm": -4,
                   "screw": "M2.5", "base_body": "Case", "lid_body": "Cover"},
+    # Off the default on every slot: a sharp-cornered article would leave
+    # the cavity square, so give it a radius the concentric arithmetic uses.
+    "fitted_case": {"article_length_mm": 170, "article_width_mm": 48,
+                    "article_thickness_mm": 21, "article_corner_r_mm": 6,
+                    "wall_mm": 2.4, "clearance_mm": 0.3, "lip_mm": 2,
+                    "edge_r_mm": 1.5, "center_x_mm": 5, "center_y_mm": -3,
+                    "body_name": "Sleeve"},
     "hinge": {"base_body": "Box", "lid_body": "Lid", "edge": "max_x",
               "pin_dia_mm": 4, "knuckles": 3, "span_mm": 40,
               "clearance_mm": 0.3, "gap_mm": 0.5, "wall_mm": 2.4,
@@ -9133,12 +9140,15 @@ check("  ...and every action with a note has it",
 # told the planner to centre a lid counterbore on the enclosure's own holes,
 # which the builder was never shown, and the step was given up. The gate has
 # to know the box sinks its own heads, or it keeps prescribing a [counterbore].
+# 33,000 on 2026-10-14 for the seventh, fitted_case: every logged phone case
+# composed its case from square blocks, and a reviewer that cannot see the
+# action keeps prescribing the blocks, the cavity cut and the lip piecemeal.
 # 20261012: three of three Pi 4 case plans built their own box, so the board
 # layout (which reads [enclosure]) never ran until the gate sent them back.
 check("the box action tells the planner a board's case is ALWAYS it",
       "for a board's case" in fusion_actions.get("enclosure").planner_note
       and "harness lays those out" in fusion_actions.get("enclosure").planner_note)
-check("  ...and it stays within the gate's budget", len(_RV) < 32_200,
+check("  ...and it stays within the gate's budget", len(_RV) < 33_000,
       f"{len(_RV):,}")
 
 section("delete_bodies — the removal that took a run down by its absence")

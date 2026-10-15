@@ -309,9 +309,14 @@ For a case, cover, mount, dock or housing built round a named device, the
 facts that matter are, beyond its outline: every port and connector, every
 button, switch and dial, the camera module and each lens, flash and sensor
 (and how far the module stands proud), every speaker and microphone grille,
-and the screen with its bezel, notch and curve. Each is reported WITH where it
-is (mm from a named edge or corner of the device, in the device's standing
-orientation) and how big it is. A feature you cannot locate is still reported:
+and the screen with its bezel, notch and curve, and the device's corner
+radius seen from the front. Each is reported WITH where it is — WHICH SIDE of
+the device (front, back, top, bottom, left, right; left and right as seen
+from the front with the top end up) and its centre's mm from named edges
+("rear camera centre: back, 18 from top, 17 from left as drawn on the back")
+— and how big it is. Put the feature's name in the field ("usb_c_position")
+and quote the line that names IT: a figure quoted off another feature's
+label is graded UNSUPPORTED. A feature you cannot locate is still reported:
 "unstated" in `coverage`, never silently dropped, because the stage that places
 the opening will otherwise place it from nothing.
 

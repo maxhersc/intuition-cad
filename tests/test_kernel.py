@@ -2574,9 +2574,64 @@ if _os_pat is None:
 else:
     os.environ["AI_CAD_BACKEND"] = _os_pat
 
+section("a fitted case: round its article, an even wall, a lip, broken edges")
+# Every logged iPhone 16 case was square blocks: the outside stayed square
+# because rounding it round a square cavity thins the wall at the corner to
+# nothing. [fitted_case] is the case drawn round the article's own outline.
+import design_checks  # noqa: E402
+
+_os_fc = os.environ.get("AI_CAD_BACKEND")
+os.environ["AI_CAD_BACKEND"] = "kernel"
+fresh()
+_fc = ok(fusion_actions.render(fusion_actions.get("fitted_case"), {
+    "article_length_mm": 147.6, "article_width_mm": 71.6,
+    "article_thickness_mm": 7.8, "article_corner_r_mm": 10}))
+_fs = _fc["state"]
+check("a phone's fitted case builds as one body, 152 x 76 x 12, open at the top",
+      _fc["status"] == "success" and names(_fs) == ["Case"]
+      and body(_fs, "Case")["bounding_box_mm"] == {
+          "min": [-76.0, -38.0, 0.0], "max": [76.0, 38.0, 12.0]}
+      and body(_fs, "Case")["top_opening_mm2"] > 10000,
+      (names(_fs), body(_fs, "Case")))
+check("  ...with both of its edge breaks in the timeline",
+      sum("Fillet" in str(e.get("entity_type")) for e in _fs["timeline"]) == 2,
+      _fs["timeline"])
+_diag = 1 / math.sqrt(2)
+_probe = ""
+for _label, _r, _z in (("wall", 11.2, 6), ("cavity", 9.7, 6),
+                       ("outside", 12.6, 6)):
+    _x, _y = 63.8 + _r * _diag, 25.8 + _r * _diag
+    _probe += (f"print('{_label}', round(body('Case').common(Part.makeBox("
+               f"0.2, 0.2, 0.2, V({_x - 0.1}, {_y - 0.1}, {_z}))).Volume / "
+               f"0.008, 2))\n")
+for _label, _x, _z in (("rim", 73.2, 11.0), ("under", 73.2, 8.0)):
+    _probe += (f"print('{_label}', round(body('Case').common(Part.makeBox("
+               f"0.2, 0.2, 0.2, V({_x}, -0.1, {_z}))).Volume / 0.008, 2))\n")
+_said = run(_probe)["stdout"]
+check("the corner is concentric: solid mid-wall, cavity a wall in, air outside",
+      "wall 1.0" in _said and "cavity 0.0" in _said and "outside 0.0" in _said,
+      _said)
+check("the lip overhangs the article: solid rim over air under it",
+      "rim 1.0" in _said and "under 0.0" in _said, _said)
+_usb = design_checks.opening_pocket_args(
+    design_checks.spec_opening_place({"type": "opening", "for": "USB-C",
+                                      "face": "-X", "along_mm": 0, "z_mm": 6,
+                                      "width_mm": 12.5, "height_mm": 7}),
+    body(_fs, "Case")["bounding_box_mm"])[0]
+_cut = ok(fusion_actions.render(fusion_actions.get("face_pocket"), {
+    **_usb, "body_name": "Case", "depth_mm": 2, "through": "yes"}))
+check("a spec opening on its end goes through the wall into the cavity",
+      _cut["status"] == "success"
+      and body(_cut["state"], "Case")["through_holes"] == 1,
+      (_cut.get("error") or "")[-200:] or body(_cut["state"], "Case"))
+if _os_fc is None:
+    os.environ.pop("AI_CAD_BACKEND")
+else:
+    os.environ["AI_CAD_BACKEND"] = _os_fc
+
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=362))
+raise SystemExit(report(min_checks=367))

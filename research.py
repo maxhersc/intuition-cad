@@ -2425,6 +2425,58 @@ def _unit_slip(fact: "Fact") -> bool:
     return True
 
 
+#: A fact field that claims WHERE something is, not how big.
+_PLACE_FIELD = re.compile(r"position|centre|center|location|offset|"
+                          r"\bfrom\b|distance|placement|\bx\b|\by\b", re.I)
+#: Words in a field that say what kind of claim it is, not what it is about.
+_FIELD_FILLER = {
+    "position", "positions", "centre", "center", "location", "offset",
+    "from", "distance", "placement", "the", "and", "of", "to", "mm", "edge",
+    "edges", "top", "bottom", "left", "right", "side", "front", "back",
+    "rear", "size", "width", "height", "length", "depth", "diameter", "dia",
+    "x", "y", "z", "xy", "xyz", "coordinate", "coordinates", "axis", "point",
+    "midpoint", "middle", "start", "end", "outer", "inner", "main", "number"}
+#: Names one feature goes by on a drawing. A field naming any word of a
+#: group is about whatever any other word of it names.
+_FEATURE_SYNONYMS = (
+    {"usb", "usbc", "port", "connector", "charging", "lightning", "jack",
+     "plug", "socket", "receptacle"},
+    {"camera", "lens", "lenses", "module", "optics", "plateau", "bump"},
+    {"button", "buttons", "key", "keys", "switch", "rocker", "volume",
+     "action", "power", "sleep", "wake", "mute"},
+    {"speaker", "speakers", "grille", "grill", "audio"},
+    {"mic", "mics", "microphone", "microphones"},
+    {"screen", "display", "glass", "bezel"},
+    {"flash", "led", "torch"},
+)
+
+
+def _about_something_else(field: str, quote: str) -> bool:
+    """A claimed PLACE whose quote names none of what it is the place of.
+
+    Only for a field about where a feature is: a size's quote names its
+    dimension ("PRODUCT LENGTH 147.64") and is checked elsewhere. A field
+    that names nothing particular ("position_1") has nothing to compare, and
+    a quote with no words at all is the bare-numbers rule's to report.
+    """
+    if not _PLACE_FIELD.search(field or ""):
+        return False
+    said = {w for w in re.findall(r"[a-z]+", (quote or "").lower().replace("-", ""))}
+    if not said:
+        return False
+    subject = {w for w in re.findall(r"[a-z]+", (field or "").lower()
+                                     .replace("usb-c", "usbc").replace("_", " "))
+               if len(w) > 2 and w not in _FIELD_FILLER}
+    if not subject:
+        return False
+    wanted = set(subject)
+    for group in _FEATURE_SYNONYMS:
+        if subject & group:
+            wanted |= group
+    stems = {w.rstrip("s") for w in said}
+    return not any(w in said or w.rstrip("s") in stems for w in wanted)
+
+
 def verify(raw_facts, sources: list[Source], photos=(),
            trusted: tuple[str, ...] = ()) -> list[Fact]:
     """Grade each claimed fact against the pages the harness actually read.
@@ -2540,6 +2592,15 @@ def verify(raw_facts, sources: list[Source], photos=(),
             fact.status = UNSUPPORTED
             fact.note = ("the quote is only numbers, so it shows the figure is "
                          "on the page but not what it measures")
+        elif _about_something_else(fact.field, fact.quote):
+            # A POSITION QUOTED OFF ANOTHER FEATURE'S LABEL. A drawing's text
+            # is labels and figures in drawing order, so a figure is always
+            # near SOME label. 20261013_212729 filed "USB-C port center
+            # position = 35.81, 12.45" VERIFIED on "BOTTOM MIC 2 35.81 12.45"
+            # — a microphone — and a case was specified round it.
+            fact.status = UNSUPPORTED
+            fact.note = ("the quote is about something else: it does not "
+                         "name the feature whose place the fact claims")
         elif (fact.value_mm is None and fact.profile_mm is None
               and not _quote_says(fact.value, fact.quote)):
             # A WORD CLAIM NEEDS WORDS IN ITS QUOTE. 20261011_051812 came back

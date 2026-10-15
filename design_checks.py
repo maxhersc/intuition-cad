@@ -1132,6 +1132,10 @@ RELEASE_MIN_PROUD_MM = 6.0
 #: MECHANISM_METHODS line 6 again: at least 12 mm wide and 4 mm deep.
 RELEASE_NOTCH_WIDTH_MM = 12.0
 RELEASE_NOTCH_DEPTH_MM = 4.0
+#: The largest lip a `[fitted_case]` can be peeled back over to let its
+#: article out. A rim this narrow flexes; a wider one is a wall the article
+#: is shut behind, and then it needs the notch like any other pocket.
+FITTED_SNAP_LIP_MM = 3.0
 
 #: Words in a step or a parameter that name a way for a finger to reach an
 #: article that does not stand proud. Matched in the BUILD (steps and
@@ -1368,6 +1372,13 @@ def _release_findings(fn: dict, plan: dict, holds: str, access: str,
                                        default=str)])
     if _COVERED_MOUTH.search(build_text):
         return []
+    # A FITTED CASE IS SNAPPED OVER ITS ARTICLE AND PEELED OFF IT. Its lip is
+    # a rim of a millimetre or two over the article's front edge, so the
+    # article comes out by flexing that rim, as every phone case does; a
+    # finger notch through the wall asked for here was what 20261013_212729's
+    # planner added to satisfy this, and it is a hole in the side for nothing.
+    if any(0 < c["lip"] <= FITTED_SNAP_LIP_MM for c in fitted_cases(plan)):
+        return []
     # A NAMED WAY IN HAS TO REACH THE ARTICLE. The battery stand above named
     # one — a 0.5 mm counterbore "for easy finger grip" — and a word test
     # passed it. A fingertip has to get RELEASE_NOTCH_DEPTH_MM below the
@@ -1588,8 +1599,24 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
                             json.dumps((plan or {}).get("parameters"),
                                        default=str)])
     stated = _numbers(build_text)
-    present = [c for c in cavity if c in stated]
-    if not present:
+    # A [fitted_case] derives its cavity from the article it is given, so the
+    # cavity's numbers are what the step BUILDS whether or not it writes them.
+    fitted = fitted_cases(plan)
+    for case in fitted:
+        stated = list(stated) + [round(v, 2) for v in case["cavity"]]
+    present = [c for c in cavity
+               if c in stated or any(abs(c - v) <= 0.05 for v in stated)]
+    if fitted and len(set(present)) < len(set(cavity)):
+        built = fitted[0]["cavity"]
+        findings.append(Finding(
+            "D3",
+            f"design_intent.function.cavity_mm is {mm(cavity)} mm, but the "
+            f"[fitted_case] step builds a cavity of "
+            f"{mm([round(v, 2) for v in built])} mm (the article plus "
+            f"clearance_mm a side and over it). State the cavity it builds, "
+            f"or change the article or clearance the step is given.",
+            blocking=True))
+    elif not present:
         findings.append(Finding(
             "D3",
             f"design_intent.function.cavity_mm is {mm(cavity)} mm and not one "
@@ -2002,6 +2029,8 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _device_fit_findings(plan or {})
     findings += _unsized_box_findings(plan or {})
     findings += _board_case_box_findings(plan or {}, requirements, brief)
+    findings += _fitted_case_findings(plan or {}, requirements, brief)
+    findings += _corner_radius_findings(plan or {})
     findings += _board_hole_findings(plan or {}, requirements, brief)
     findings += _port_edge_findings(plan or {}, requirements, brief)
     findings += _port_height_findings(plan or {})
@@ -3148,6 +3177,274 @@ def spec_opening_place(f) -> dict | None:
             "round": bool(dia) and not _number(f.get("width_mm"))}
 
 
+#: The ARTICLE's own sides, as a datasheet names them, and the face of the
+#: case each one looks out of. The article lies on its back in the case,
+#: length along X with its bottom end at -X, its front up through the mouth;
+#: seen from that front with its top end away, its left edge is +Y.
+ARTICLE_SIDES = {"front": "+Z", "back": "-Z", "bottom": "-X", "top": "+X",
+                 "left": "+Y", "right": "-Y"}
+_ARTICLE_SIDE_WORDS = (
+    ("front", r"front|screen|display|face"), ("back", r"back|rear"),
+    ("bottom", r"bottom|lower"), ("top", r"top|upper"),
+    ("left", r"left"), ("right", r"right"))
+#: The axis of the article each of its sides faces along.
+_SIDE_AXIS = {"bottom": "x", "top": "x", "left": "y", "right": "y",
+              "front": "z", "back": "z"}
+#: Case wall and clearance assumed round an article when the spec states no
+#: thickness for the part, to put a side opening at the article's height.
+ARTICLE_DEFAULT_WALL_MM = 2.0
+
+
+#: The least an ESTIMATED opening for each kind of feature is cut at, as
+#: (along, across) in mm — `DEVICE_FEATURE_OPENINGS`, which the requirements
+#: stage is shown and did not keep to: 20261014_194041 estimated its buttons
+#: at 2.5 x 2.5, its camera at 12 x 12 and its grilles at 2 x 2. At a guessed
+#: place a hole that small misses the feature it is for; one this size takes
+#: in the feature wherever on its stretch it really is.
+ESTIMATED_OPENING_MIN_MM = (
+    (re.compile(r"button|key|switch|rocker|volume|power|action|mute", re.I),
+     (10.0, 5.0)),
+    (re.compile(r"speaker|grille|grill|micro|\bmic\b", re.I), (6.0, 2.5)),
+)
+#: A rear camera module's estimated opening, as a share of the article's
+#: width, and the most that share asks for.
+ESTIMATED_CAMERA_SHARE = 0.45
+ESTIMATED_CAMERA_MAX_MM = 35.0
+
+
+def _estimated_floor(name: str, width: float) -> tuple[float, float] | None:
+    """The least size (along, across) an estimated opening for *name* is cut at."""
+    if re.search(r"camera|lens", name, re.I) and not re.search(r"front|selfie",
+                                                                name, re.I):
+        side = min(ESTIMATED_CAMERA_MAX_MM, ESTIMATED_CAMERA_SHARE * width)
+        return side, side
+    return next((least for rx, least in ESTIMATED_OPENING_MIN_MM
+                 if rx.search(name)), None)
+
+
+def _article_side(raw) -> str | None:
+    text = str(raw or "").strip().lower()
+    # A case face is one side of the article as it lies (`ARTICLE_SIDES`):
+    # 20261014_194041 wrote "on": "+Y" for the side button.
+    face = re.fullmatch(r"([+-])\s*([xyz])", text)
+    if face:
+        want = f"{face.group(1)}{face.group(2).upper()}"
+        return next((k for k, v in ARTICLE_SIDES.items() if v == want), None)
+    for side, words in _ARTICLE_SIDE_WORDS:
+        if re.search(rf"\b(?:{words})\b", text):
+            return side
+    return None
+
+
+def place_on_article(spec: dict | None) -> tuple[dict, list[str]] | None:
+    """The spec with every opening placed ON THE ARTICLE put on the case.
+
+    A DATASHEET PLACES A FEATURE ON THE DEVICE, AND THE MODEL COULD NOT MOVE
+    IT ONTO THE CASE. Every iPhone 16 case logged (20261013_154755 to
+    20261014_174328) was asked to turn "the camera is 10 mm from the top and
+    the left edge of the back" into a case face, a signed offset from the
+    case's centre and a height above its outside bottom, and none did it
+    right: the USB-C on the back, the camera on a side wall, the speakers on
+    the back, the USB-C and a speaker on one spot, buttons at 6.18 mm from a
+    centre line nobody measured. The prompt said how, the gate measured it,
+    and it was still wrong — because it is arithmetic and orientation, which
+    the harness does once and exactly. So an opening may say which side of
+    the ARTICLE it is on and how far its centre is from the article's edges,
+    in the article's own words:
+
+        {"type": "opening", "for": "rear camera", "on": "back",
+         "from_mm": {"top": 18, "left": 17}, "seen_from": "back",
+         "size_mm": [32, 32]}
+
+    `from_mm` measures the centre from the named edges (an edge it leaves
+    out is the centre of that side); `seen_from: "back"` says left and right
+    were read off a drawing of the back, where they swap. `size_mm` is
+    [along, across]: on the front or back, along the article's length then
+    its width; on a left or right side, along the length then the
+    thickness; on the top or bottom end, along the width then the thickness.
+
+    The article lies in the case as `ARTICLE_SIDES` says, centred in the
+    case's length and width and in its thickness; the case's thickness is the
+    spec's, else the article's with `ARTICLE_DEFAULT_WALL_MM` each side. The
+    case-frame keys (`face`, `along_mm`, `z_mm`/`across_mm`, `width_mm`,
+    `height_mm`) are WRITTEN, replacing any the spec gave for that opening:
+    two frames for one opening is the confusion this removes. Returns None
+    when no opening says `on`; otherwise (spec, notes), each note a problem
+    for the spec to fix (an opening off the article, an unknown side).
+    """
+    if not isinstance(spec, dict):
+        return None
+    feats = spec.get("features")
+    if not isinstance(feats, list) or not any(
+            isinstance(f, dict) and f.get("on") is not None for f in feats):
+        return None
+    art = spec.get("article") if isinstance(spec.get("article"), dict) else {}
+    size = _three_dims(art.get("size_mm"))
+    problems: list[str] = []
+    if not size:
+        return spec, ["openings are placed `on` the article, and the spec "
+                      "records no `article` with its three sizes to place "
+                      "them by: give `article.size_mm`"]
+    length, width, thick = sorted(size, reverse=True)
+    # THE CASE LIES AS ITS ARTICLE DOES. 20261014_192223 sized its case
+    # "height 152.24, width 76.23, thickness 12.41" — a phone's height is its
+    # length — and read in the part's frame (height is Z) the case stood 152
+    # tall: the buttons went 78 mm up its wall and a right spec was sent
+    # back, to come back worse. Three sizes that each hold the article's,
+    # sorted alike, are the case's length, width and thickness, whatever the
+    # spec called them.
+    dims = spec.get("dimensions_mm") if isinstance(spec.get("dimensions_mm"), dict) else {}
+    sizes = [v for v in (_number(x) for x in dims.values()) if v]
+    if len(sizes) == 3 and all(c >= a - SPEC_POSITION_SLACK_MM for c, a in zip(
+            sorted(sizes, reverse=True), (length, width, thick))):
+        flat = dict(zip(("length", "width", "thickness"), sorted(sizes, reverse=True)))
+        if _spec_extents(dict(spec, dimensions_mm=flat)) != _spec_extents(spec):
+            problems_note = (f"dimensions_mm read as the case lying as its "
+                             f"article does: {flat}")
+            spec = dict(spec, dimensions_mm=flat,
+                        assumptions=list(spec.get("assumptions") or [])
+                        + [problems_note])
+    _x, _y, case_z = _spec_extents(spec)
+    case_z = case_z if case_z and case_z >= thick else (
+        thick + 2 * ARTICLE_DEFAULT_WALL_MM)
+    lift = (case_z - thick) / 2.0           # the article's back above the floor
+    out = []
+    for f in feats:
+        if not isinstance(f, dict) or f.get("on") is None:
+            out.append(f)
+            continue
+        f = dict(f)
+        name = _opening_name(f)
+        side = _article_side(f.get("on"))
+        if side is None:
+            problems.append(
+                f"the {name} opening is `on` {f.get('on')!r}, which is not a "
+                f"side of the article: say front, back, top, bottom, left or "
+                f"right")
+            out.append(f)
+            continue
+        raw = f.get("from_mm") if isinstance(f.get("from_mm"), dict) else {}
+        back_view = _article_side(f.get("seen_from")) == "back"
+        dist: dict[str, float] = {}
+        for key, val in raw.items():
+            edge = _article_side(key)
+            v = _coord(val)
+            if edge is None or v is None:
+                problems.append(
+                    f"the {name} opening's from_mm names {key!r}: {val!r}; "
+                    f"each entry is an edge of the article (top, bottom, "
+                    f"left, right, front, back) and the distance in mm from "
+                    f"it to the opening's centre")
+                continue
+            # A DISTANCE IS NEVER BELOW NOTHING, and none lies on the edge of
+            # the side the opening is on. 20261014_202310 wrote volume down at
+            # "top": -15.2 and every button at "front": 0, an offset from the
+            # centre and "centred" written as distances: one ran 163 mm along
+            # a 148 mm phone, the others sat on the screen's edge.
+            normal = _SIDE_AXIS[side]
+            if v < 0 or (v == 0 and _SIDE_AXIS[edge] != normal):
+                problems.append(
+                    f"the {name} opening is {v:g} mm from the article's "
+                    f"{edge}: from_mm is the DISTANCE from that edge to the "
+                    f"opening's centre, more than 0 — not an offset from the "
+                    f"centre. Leave the edge out where the opening is centred "
+                    f"that way")
+                continue
+            if back_view and edge in ("left", "right"):
+                edge = "right" if edge == "left" else "left"
+            dist[edge] = v
+        # BOTH ENDS OF ONE AXIS have to agree: 20261014_190553 gave the
+        # camera 29 from the top AND 118.6 from the bottom of a 147.6 mm
+        # phone, which says the same place twice. Two that do not add up
+        # to the article say two places, and neither can be chosen.
+        for a, b, span in (("bottom", "top", length), ("right", "left", width),
+                           ("back", "front", thick)):
+            if a in dist and b in dist and abs(dist[a] + dist[b] + 0 - span) > (
+                    2 * SPEC_POSITION_SLACK_MM):
+                problems.append(
+                    f"the {name} opening is {dist[b]:g} mm from the {b} and "
+                    f"{dist[a]:g} mm from the {a}, which add up to "
+                    f"{dist[a] + dist[b]:g} on an article {span:g} mm that "
+                    f"way: give one of them")
+        # Article coordinates: from its bottom end, its right edge, its back.
+        ax = (dist["bottom"] if "bottom" in dist else
+              length - dist["top"] if "top" in dist else length / 2.0)
+        ay = (dist["right"] if "right" in dist else
+              width - dist["left"] if "left" in dist else width / 2.0)
+        az = (dist["back"] if "back" in dist else
+              thick - dist["front"] if "front" in dist else thick / 2.0)
+        for axis, val, span in (("its length", ax, length),
+                                ("its width", ay, width),
+                                ("its thickness", az, thick)):
+            if val < -SPEC_POSITION_SLACK_MM or val > span + SPEC_POSITION_SLACK_MM:
+                problems.append(
+                    f"the {name} opening's centre is {val:g} mm along "
+                    f"{axis} from the article's edge, and the article is "
+                    f"only {span:g} mm that way: from_mm is the distance from "
+                    f"the named edge of the ARTICLE to the opening's centre")
+        dims = f.get("size_mm")
+        pair = ([_number(v) for v in dims] if isinstance(dims, (list, tuple))
+                else [])
+        # "size_mm": {"dia_mm": 5.5} (20261014_194041's flash) is a round one.
+        inner = dims if isinstance(dims, dict) else {}
+        dia = (_number(f.get("dia_mm")) or _number(f.get("diameter_mm"))
+               or _number(inner.get("dia_mm")) or _number(inner.get("diameter_mm")))
+        if dia and inner:
+            f["dia_mm"] = dia
+        if len(pair) == 2 and all(pair):
+            a, b = pair
+        elif dia:
+            a = b = dia
+        else:
+            a, b = _number(f.get("width_mm")), _number(f.get("height_mm"))
+        floor = (_estimated_floor(name, width)
+                 if str(f.get("source") or "assumed").lower() not in (
+                     "user", "research") else None)
+        if floor and not (dia and len(pair) != 2):
+            grown = (max(a or 0, floor[0]), max(b or 0, floor[1]))
+            if grown != (a, b):
+                f.setdefault("estimated_mm", [a, b])
+                a, b = grown
+        elif floor and dia and dia < min(floor):
+            f.setdefault("estimated_mm", [dia])
+            f["dia_mm"] = min(floor)
+        face = ARTICLE_SIDES[side]
+        ox, oy = ax - length / 2.0, ay - width / 2.0
+        for key in ("face", "along_mm", "z_mm", "across_mm"):
+            f.pop(key, None)
+        f["face"] = face
+        if face[1] == "Z":
+            f.update(along_mm=round(ox, 3), across_mm=round(oy, 3))
+        else:
+            f.update(along_mm=round(oy if face[1] == "X" else ox, 3),
+                     z_mm=round(lift + az, 3))
+        if a and b and not (dia and len(pair) != 2):
+            f.update(width_mm=round(a, 3), height_mm=round(b, 3))
+            f.pop("dia_mm", None)
+            f.pop("diameter_mm", None)
+        out.append(f)
+    # THE HARNESS MAKES NO FAULT THE SPEC DID NOT HAVE. A grown opening that
+    # now overlaps another on its face (20261014_194041's 2 mm microphone,
+    # 3 mm from the USB-C) goes back to the size the spec estimated.
+    for i, f in enumerate(out):
+        was = f.get("estimated_mm") if isinstance(f, dict) else None
+        if not was:
+            continue
+        mine = spec_opening_place(f)
+        others = [spec_opening_place(g) for j, g in enumerate(out) if j != i]
+        if mine and any(o and o["face"] == mine["face"]
+                        and abs(o["along"] - mine["along"]) < (o["w"] + mine["w"]) / 2
+                        and abs(o["level"] - mine["level"]) < (o["h"] + mine["h"]) / 2
+                        for o in others):
+            g = {k: v for k, v in f.items() if k != "estimated_mm"}
+            if len(was) == 2:
+                g.update(width_mm=was[0], height_mm=was[1])
+            else:
+                g["dia_mm"] = was[0]
+            out[i] = g
+    return dict(spec, features=out), problems
+
+
 def opening_pocket_args(place: dict, bbox: dict) -> tuple[dict | None, str]:
     """The `face_pocket` slots that cut a spec opening into a body as built.
 
@@ -3286,6 +3583,11 @@ def spec_findings(requirements: dict | None,
     """
     findings: list[Finding] = []
     spec = requirements or {}
+    # Openings placed on the ARTICLE are judged where they land on the case.
+    placed = place_on_article(spec)
+    if placed:
+        spec, misplaced = placed
+        findings += [Finding("D9", f"{p}.", blocking=True) for p in misplaced]
     listed = _spec_gear_count(spec)
     asked = brief_gear_count(brief)
     # A DOUBLE gear is two gears on one axle, and a spec may list it as one
@@ -5847,7 +6149,12 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
     boxed = any(fusion_actions.step_action(ln) == "enclosure"
                 and not re.search(r"corner_r(?:_mm)?\s*[=:]\s*0(?:\.0*)?\b", ln)
                 for ln in steps.splitlines())
-    if not _FINISHING.search(steps) and not trained and not boxed:
+    # [FITTED_CASE] ROUNDS ITS OWN CORNERS INTO ITS OUTLINE AND BREAKS ITS
+    # TOP AND BOTTOM EDGES as part of the step, so a separate pass over the
+    # same edges is not wanted, and none is a plan with no finishing.
+    fitted = any(fusion_actions.step_action(ln) == "fitted_case"
+                 for ln in steps.splitlines())
+    if not _FINISHING.search(steps) and not trained and not boxed and not fitted:
         findings.append(Finding(
             "D1",
             "No step in this plan breaks any edge. The planner's own rule is "
@@ -5855,7 +6162,7 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
             "all-sharp model is the loudest signal a part was machine-"
             "generated. Add a fillet/chamfer step naming edges and radii.",
             blocking=True))
-    elif _FINISHING.search(steps) and not (
+    elif _FINISHING.search(steps) and not fitted and not (
             _FINISHING.search(lines[-1])
             or fusion_actions.step_action(lines[-1]) == "gear_train"):
         findings.append(Finding(
@@ -7366,6 +7673,147 @@ def _board_case_box_findings(plan: dict | None, requirements,
         f"(vents, fillets) as its own step after it.", blocking=True)]
 
 
+def _fitted_case_findings(plan: dict | None, requirements,
+                          brief) -> list[Finding]:
+    """A case that wraps one carried article builds it with [fitted_case].
+
+    Every logged phone case composed its case from square blocks — an outer
+    block, an inner one cut from it, two more for the lip and a join — and
+    every one came out a sharp brick: rounding the outside of a box round a
+    square cavity thins the wall at the corner to nothing, so no plan rounded
+    it, and the R0.5 finishing pass on 20261013_212729 read as sharp. With
+    [fitted_case] the case is drawn round the article's own rounded outline,
+    with the wall the same all the way round and its edges broken.
+
+    Blocking, for a spec whose one article is CARRIED in a case, sleeve or
+    cover the brief asks for, on a plan that builds it with neither
+    [fitted_case] nor [enclosure] (a box with a lid). And, as a note, a
+    [fitted_case] given a different corner radius than the spec's article.
+    """
+    req = requirements if isinstance(requirements, dict) else {}
+    art = req.get("article") if isinstance(req.get("article"), dict) else {}
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    if not steps or not art or art.get("carried") is not True:
+        return []
+    if _number(art.get("count")) not in (None, 1.0):
+        return []
+    words = " ".join([str(brief or ""), str(req.get("part") or "")])
+    if not _CARRIED_CASE.search(words):
+        return []
+    acts = {fusion_actions.step_action(st) for st in steps}
+    what = str(art.get("what") or "article")
+    if "fitted_case" not in acts:
+        if acts & {"enclosure", "hinge"}:
+            return []
+        return [Finding(
+            "D3",
+            f"This is a case that wraps the {what}, and no step builds it with "
+            f"[fitted_case]. Build the case as ONE [fitted_case] step, first, "
+            f"given the {what}'s own length, width, thickness and corner "
+            f"radius: it draws the cavity round the article's outline, the "
+            f"outside one wall further out with concentric corners, the lip "
+            f"over the open face, and rounds the outside edges. Leave out "
+            f"your own blocks, cavity cuts, lip and finishing; keep the "
+            f"openings as [face_pocket] steps after it.", blocking=True)]
+    want = _coord(art.get("corner_r_mm"))
+    if not want:
+        return []
+    out = []
+    for case in fitted_cases(plan):
+        got = float(case["slots"].get("article_corner_r_mm") or 0.0)
+        if abs(got - want) > 0.5:
+            out.append(Finding(
+                "D3",
+                f"The [fitted_case] is given article_corner_r_mm {got:g}, and "
+                f"the {what}'s corners are R{want:g} (the spec's article): "
+                f"the cavity's corners follow that radius, so give it "
+                f"article_corner_r_mm={want:g}.", blocking=False))
+    return out
+
+
+#: EDGE_TREATMENT's floor for an outside corner: "never below R2".
+CORNER_R_FLOOR_MM = 2.0
+#: Below this shorter side a part is small enough that a smaller radius is
+#: still a visible round, and the floor is only advised.
+CORNER_R_FLOOR_PART_MM = 40.0
+_CORNER_R_SAID = re.compile(r"\bcorner[_ ]r(?:adius)?(?:_mm)?\s*(?:[=:]|of|is)?\s*"
+                            r"[\x22\x27`]?([A-Za-z_]\w*|\d+(?:\.\d+)?)", re.I)
+_FILLET_R_SAID = re.compile(r"\bradius(?:_mm)?\s*(?:[=:]|of|is)?\s*[\x22\x27`]?"
+                            r"([A-Za-z_]\w*|\d+(?:\.\d+)?)|\bR\s?(\d+(?:\.\d+)?)\b")
+#: A fillet step that reaches the upright outside corners.
+_CORNER_EDGES = re.compile(r"vertical|corner|\ball\b|every|outer|outside|"
+                           r"perimeter", re.I)
+
+
+def _corner_radius_findings(plan: dict | None) -> list[Finding]:
+    """A rectangular part whose outside corners are rounded too little to see.
+
+    20261013_212729's case was 152 x 76 mm with every corner square in its
+    block (`corner_r_mm` 0) and a finishing pass of R0.5 on the vertical
+    edges — the analysis passed it as "filleted", and on a part that size it
+    reads as sharp. EDGE_TREATMENT's rule is R = 0.05-0.12 x the shorter side
+    and never below R2, and nothing measured it: the finishing check asks
+    only whether there IS a fillet. Read off the plan: the largest radius any
+    block step draws into its corners (`corner_r_mm`) or any fillet step
+    reaching the corners puts on them, for a part whose first body is an
+    `[extrude_rectangle]` (a revolved part has no corners). Silent when no
+    radius can be read, and when a case action rounds the part itself.
+    Blocking under the R2 floor on a part at least
+    `CORNER_R_FLOOR_PART_MM` across; a note when it is over the floor and
+    under 0.05 x the shorter side.
+    """
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    acts = [fusion_actions.step_action(st) for st in steps]
+    makers = _body_making_actions()
+    first = next((a for a in acts if a in makers), None)
+    if first != "extrude_rectangle":
+        return []
+    intent = (plan or {}).get("design_intent")
+    env = _envelope(intent) if isinstance(intent, dict) else None
+    if not env:
+        return []
+    short = min(env["width"], env["depth"])
+    params = _plan_params(plan or {})
+    radii: list[float] = []
+    for st, act in zip(steps, acts):
+        if act == "extrude_rectangle" and not re.search(
+                r"operation\s*[=:]?\s*[\x22\x27`]?cut", st, re.I):
+            for m in _CORNER_R_SAID.finditer(st):
+                v = _plan_value(m.group(1), params)
+                if v is not None:
+                    radii.append(v)
+        elif act == "fillet_edges" and _CORNER_EDGES.search(st):
+            for m in _FILLET_R_SAID.finditer(st):
+                v = _plan_value(m.group(1) or m.group(2), params)
+                if v is not None and v > 0:
+                    radii.append(v)
+    if not radii:
+        return []
+    r = max(radii)
+    lo, hi = 0.05 * short, 0.12 * short
+    advice = (f"EDGE_TREATMENT asks for R {max(lo, CORNER_R_FLOOR_MM):.1f}-"
+              f"{max(hi, CORNER_R_FLOOR_MM):.1f} here (0.05-0.12 x the "
+              f"{short:g} mm shorter side, never below "
+              f"R{CORNER_R_FLOOR_MM:g}). Draw it into the block that makes "
+              f"the outside as its corner_r_mm, and give a cavity cut inside "
+              f"it the radius MINUS the wall, so the wall stays the same "
+              f"thickness round the corner")
+    if r < CORNER_R_FLOOR_MM and short >= CORNER_R_FLOOR_PART_MM:
+        return [Finding(
+            "D1",
+            f"The outside corners are rounded at R{r:g} at most, on a part "
+            f"{short:g} mm across: on a part this size that reads as sharp. "
+            + advice + ".", blocking=True)]
+    if r < lo:
+        return [Finding(
+            "D1",
+            f"The outside corners are rounded at R{r:g} at most, small for a "
+            f"part {short:g} mm across. " + advice + ".", blocking=False)]
+    return []
+
+
 def _board_hole_findings(plan: dict | None, requirements,
                          brief) -> list[Finding]:
     """A known board's standoffs, against the holes the board actually has.
@@ -7776,6 +8224,55 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
             dict(slots, screw_head="plain") if head else slots), slots=slots)
     except (fusion_actions.ActionError, KeyError, TypeError, ValueError):
         return None
+
+
+_FITTED_SLOT = r"\b{name}\s*[=:]\s*[\x22\x27`]?([\w.+\-*/()]+)"
+
+
+def fitted_case_of(step: str, params: dict) -> dict | None:
+    """The numbers a `[fitted_case]` step builds, through `fitted_case_layout`.
+
+    Each slot is read as `name=value` (or `name: value`), a value being a
+    number, a parameter or arithmetic over them; a parameter named exactly as
+    the slot is its value too. None when the step is not one, or does not
+    state the article's three sizes.
+    """
+    import fusion_actions
+    if fusion_actions.step_action(step) != "fitted_case":
+        return None
+    act = fusion_actions.get("fitted_case") or next(
+        a for a in fusion_actions.ACTIONS if a.id == "fitted_case")
+    slots = {sl.name: sl.default for sl in act.slots if not sl.required}
+    for sl in act.slots:
+        if sl.kind not in ("mm", "coord"):
+            continue
+        val = None
+        for found in re.finditer(_FITTED_SLOT.format(name=re.escape(sl.name)),
+                                 step, re.I):
+            val = _plan_value(found.group(1).rstrip(".,;"), params)
+            if val is not None:
+                break
+        if val is None and sl.name in params and re.search(
+                rf"(?<![\w]){re.escape(sl.name)}(?![\w])", step):
+            val = params[sl.name]
+        if val is not None:
+            slots[sl.name] = val
+    if not all(slots.get(k) for k in ("article_length_mm", "article_width_mm",
+                                      "article_thickness_mm")):
+        return None
+    try:
+        return dict(fusion_actions.fitted_case_layout(slots), slots=slots)
+    except (fusion_actions.ActionError, KeyError, TypeError, ValueError):
+        return None
+
+
+def fitted_cases(plan: dict | None) -> list[dict]:
+    """Every `[fitted_case]` a plan builds that can be read, in step order."""
+    raw = (plan or {}).get("steps")
+    steps = [str(st) for st in raw] if isinstance(raw, list) else []
+    params = _plan_params(plan or {})
+    return [c for c in (fitted_case_of(st, params) for st in steps
+                        if "[fitted_case]" in st) if c]
 
 
 def box_size(plan: dict | None) -> dict | None:
