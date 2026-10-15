@@ -28,6 +28,7 @@ Sections in this file:
 - A counterbore over a hole is not cutting air; a polygon can be placed — 20261008_144235
 - A box with a lid was a fifteen-step composition, and came out wrong a different way each time
 - A box with one slot took 52 timeline features — 20261008_181909
+- A repeated shell blamed the profile, and a borrowed slot was named but not placed — 20261012_204700
 - A face named by its axis was refused for its spelling
 - The box action tells the planner a board's case is always it — 2026-10-12
 - A notch through an open rim is a window — 2026-10-13
@@ -5359,3 +5360,31 @@ The gate's reviewer view grew 160 characters for the slot and the notes, to
 earlier raises: the gate has to know the box sinks its own heads, or it keeps
 prescribing a separate `[counterbore]`.
 
+## A repeated shell blamed the profile, and a borrowed slot was named but not placed — 20261012_204700
+
+A curved-vase run spent most of a half hour on three things that looked like
+kernel limits on curved bodies and were not. The shell refusals ("could not
+hollow at a 4.0 mm wall: BRepOffsetAPI_MakeOffsetShape not done") came on a
+body that was **already hollow** (163.6 cm³ against 706 solid): the builder
+had put plan step 3 back into a batch, and `shell_body` of a shell has
+nothing to remove. The refusal told it to build the cavity as a separate
+solid, which is right for a body that cannot be shelled and wrong for one
+that has been, so it was followed three times. The fillet refusal at 2 mm on
+a 4 mm wall was a real limit, and its message already named the fix (1.6).
+
+`ops.shell_body` now asks, **only after all three methods have failed**,
+whether the cap is a rim round an open cavity (`helpers.open_cavity_at_cap`:
+a point just inside a hole of the cap lies in empty space, not wall). If it
+is, the refusal says the body is already hollow, not to repeat the step, and
+to rewind to before the shell to change the wall. Asking only on the failure
+path is deliberate: a shell that works cannot be turned into a refusal, and
+`test_kernel` pins both halves, with a solid body's cap as the control.
+
+The other failure was a slot carried over from another action: `flute_band`
+was sent `radial_ribs`' heights and thickness, was told which slots it has,
+fixed two of the three and sent `thickness_mm` again.
+`fusion_actions._slot_hints` adds, for each unknown slot, the action(s) it
+belongs to, or the nearest real slot, or says to drop it. `test_actions` pins
+the three cases. Neither change adds a capability: ribs on a curved body are
+still not expressible (`radial_ribs` takes two diameters, a straight cone),
+which is its own problem.

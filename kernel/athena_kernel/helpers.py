@@ -263,6 +263,33 @@ def cap_face(shape, which):
     return max(flat, key=key)
 
 
+def open_cavity_at_cap(shape, face, up):
+    """Whether the flat cap *face* is a RIM: it rings an open cavity.
+
+    A body that was already shelled open at that end has an annular cap, and
+    the point just inside each hole of it lies in empty space, not in the
+    wall. A second shell of such a body cannot work, and the reason is worth
+    saying, because the failure otherwise reads as a problem with the profile
+    (20261012_204700 re-ran a finished shell three times and was told to build
+    the cavity as a separate solid each time).
+
+    A cap with no holes, or whose holes are solid just beneath (a pad on top),
+    is not one. Only ever asked after a shell has already failed, so it can
+    never turn a shell that works into a refusal.
+    """
+    try:
+        for wire in face.Wires:
+            if wire.isSame(face.OuterWire):
+                continue
+            inner = Part.Face(wire)
+            probe = inner.CenterOfMass + V(0.0, 0.0, -0.5 * up)
+            if not shape.isInside(probe, 1e-6, False):
+                return True
+    except Exception:
+        return False
+    return False
+
+
 #: Two faces whose normals along an edge are within this many degrees meet
 #: SMOOTHLY: the edge is the seam of a round already there, not a corner.
 SMOOTH_SEAM_DEG = 1.0

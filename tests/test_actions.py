@@ -758,6 +758,17 @@ def _refuses(label: str, action_id: str, args: dict, expect: str = "") -> None:
 
 _refuses("a missing required slot is refused", "shell_body",
          {"body_name": "MugBody", "wall_mm": 3.5}, "missing")
+_refuses("a slot that belongs to another action names it", "flute_band",
+         {"body_name": "V", "thickness_mm": 1, "height_bottom_mm": 1},
+         "`radial_ribs`")
+_refuses("...and says it is not this action's", "flute_band",
+         {"body_name": "V", "thickness_mm": 1}, "not of `flute_band`")
+_refuses("a misspelt slot is given the nearest real one", "flute_band",
+         {"body_name": "V", "countt": 8}, "did you mean `count`?")
+_refuses("a slot no action has is told to be dropped", "flute_band",
+         {"body_name": "V", "zzzqq": 1}, "not a slot of any action")
+_refuses("the list of real slots is still there", "flute_band",
+         {"body_name": "V", "zzzqq": 1}, "Its slots are:")
 _refuses("an unknown slot is refused", "shell_body",
          {**SAMPLE["shell_body"], "wobble": 1}, "no slot")
 _refuses("a non-numeric length is refused", "shell_body",

@@ -445,6 +445,36 @@ def normalise_args(action: Action, args: dict) -> dict:
     return out
 
 
+def _slot_hints(action: Action, unknown: list[str], known: set[str]) -> str:
+    """For each slot that is not this action's, where it came from.
+
+    A builder that names a slot an action lacks is almost always carrying it
+    over from another action (20261012_204700 sent `radial_ribs`' heights and
+    thickness to `flute_band`, was told which slots `flute_band` has, fixed two
+    of the three and sent `thickness_mm` again). Naming the action it belongs
+    to, or the nearest real slot, is the part the bare list does not say.
+    """
+    import difflib
+    hints = []
+    for name in unknown:
+        owners = [a.id for a in ACTIONS
+                  if a.id != action.id and name in {s.name for s in a.slots}]
+        close = difflib.get_close_matches(name, sorted(known), n=1, cutoff=0.6)
+        if owners:
+            owned = ", ".join(f"`{o}`" for o in owners[:3])
+            hints.append(f"`{name}` is a slot of {owned}, not of "
+                         f"`{action.id}` — leave it out or choose the action "
+                         f"it belongs to")
+        elif close:
+            hints.append(f"`{name}` is not a slot; did you mean `{close[0]}`?")
+        else:
+            hints.append(f"`{name}` is not a slot of any action — drop it")
+    if not hints:
+        return ""
+    text = "; ".join(hints)
+    return " " + text + ("" if text.endswith("?") else ".")
+
+
 def render(action: Action, args: dict) -> str:
     """The Fusion script for *action* with *args* filled in.
 
@@ -462,7 +492,7 @@ def render(action: Action, args: dict) -> str:
     if unknown:
         raise ActionError(
             f"`{action.id}` has no slot {', '.join(unknown)}. Its slots are: "
-            + ", ".join(sorted(known)) + ".")
+            + ", ".join(sorted(known)) + "." + _slot_hints(action, unknown, known))
 
     values: dict[str, str] = {}
     missing: list[str] = []
