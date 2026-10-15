@@ -274,6 +274,28 @@ check("a body that does not exist is named, with what does exist",
           "ops.shell_body(body_name='Nope', wall_mm=2.0, open_face='top')"))
 
 # ═════════════════════════════════════════════════════════════════════════════
+# 20261012_204700: a builder re-ran a finished shell three times on a hollow
+# vase and was told, each time, to build the cavity as a separate solid.
+fresh()
+ok("ops.revolve_curved_profile(body_name='Vase', rim_dia_mm=38, "
+   "foot_dia_mm=46, height_mm=200, bulge_mm=18, profile_kind='arc')")
+ok("ops.shell_body(body_name='Vase', wall_mm=4, open_face='top')")
+why = refused("ops.shell_body(body_name='Vase', wall_mm=4, open_face='top')")
+check("a second shell of a hollow body says it is ALREADY HOLLOW, and not to "
+      "repeat the step", "already hollow" in why and "Do not repeat" in why,
+      why)
+check("...and does not send the builder to build the cavity as its own solid",
+      "its own solid" not in why, why)
+fresh()
+ok("ops.revolve_curved_profile(body_name='Solid', rim_dia_mm=38, "
+   "foot_dia_mm=46, height_mm=200, bulge_mm=18, profile_kind='arc')")
+check("a SOLID body's cap is not taken for a rim (the check cannot fire on a "
+      "shell that works)",
+      refused("_s = model.shape_of(model.get_body('Solid'))\n"
+              "_f = helpers.cap_face(_s, 'top')\n"
+              "assert not helpers.open_cavity_at_cap(_s, _f, 1.0)") == "",
+      "")
+
 section("Fillet and chamfer: which edges, and what the kernel refuses")
 
 

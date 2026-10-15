@@ -316,6 +316,13 @@ def shell_body(body_name, wall_mm, open_face):
         if result is not None:
             break
         print(f"{how} did not work: {why}")
+    if result is None and helpers.open_cavity_at_cap(shape, face, up):
+        raise KernelError(
+            f"{body_name!r} is already hollow: its {open_face} is a rim round "
+            f"an open cavity, so it has been shelled once and a second shell "
+            f"has nothing to remove. Do not repeat this step — it is built. "
+            f"Go on to the next step of the plan; to change the wall, "
+            f"rewind to before the shell")
     if result is None:
         raise KernelError(
             f"the kernel could not hollow {body_name!r} at a {wall_mm} mm "
