@@ -17,7 +17,8 @@ sizes that are wrong for the object.
 """
 
 from .design_knowledge import (BOARD_FOOTPRINTS, CONNECTOR_OPENINGS,
-                               HUMAN_FACTORS, PROCESS_RULES, PROPORTION_LIBRARY)
+                               DEVICE_FEATURE_OPENINGS, HUMAN_FACTORS,
+                               PROCESS_RULES, PROPORTION_LIBRARY)
 
 NAME = "requirementsAgent"
 
@@ -85,17 +86,7 @@ WHAT THE SPEC MUST COVER
                 constraint, its HEIGHT included (the tallest connector, not
                 the bare board), and each opening the user needs (a port, a
                 header, a vent) as a feature on the face it is reached from,
-                naming the connector and sized from CONNECTORS below:
-                {"type": "opening", "for": "USB-C", "face": "-Y",
-                "along_mm": -20, "z_mm": 9, "width_mm": 12.5,
-                "height_mm": 7} — along_mm is the centre's distance ALONG
-                that wall from the case's centre line (positive toward +X on
-                a ±Y wall, toward +Y on a ±X wall), z_mm the height of its
-                centre above the case's OUTSIDE bottom; width_mm runs along
-                the wall and height_mm up it. Never a bare pair of numbers: nobody
-                downstream can tell which two axes a pair means. A connector
-                on the board's edge is reached through the SIDE WALL it
-                faces, never the lid.
+                naming the connector and sized from CONNECTORS below.
                 NEVER GUESS WHAT THE DEVICE HAS OR WHERE. Every opening on a
                 case for a device is placed from a fact: the user's words, or a
                 line of the RESEARCH block above (VERIFIED, or at the very
@@ -112,38 +103,57 @@ WHAT THE SPEC MUST COVER
                 centre of a face, and never leave out a feature the device has
                 because its place is unknown: a case with no opening for the
                 camera, or one cut where the camera is not, is useless.
-                Every position the research gives is measured on the DEVICE
-                (from its bottom edge or a corner): convert it to the case's
-                frame below before you write it.
-                EVERY POSITION IS MEASURED ON THE CASE, FROM ITS OWN CENTRE —
-                never along the thing it holds, and never from an edge or
-                corner of either. The case's X runs along its length, Y along
-                its width, Z up through its thickness, and its centre is the
-                origin. On a SIDE wall (±X, ±Y): along_mm is the offset from
-                the wall's centre line, so a button 30 mm up a 150 mm wall is
-                at along_mm -45 (30 - 150/2), never 30 or 120; z_mm is the
-                height of the centre above the case's OUTSIDE bottom, 0 to
-                the case's height — a 12 mm case has no z_mm of 74, and a
-                port centred on a 7.8 mm phone lying on a 1.8 mm back wall
-                with 0.2 mm under it is at z_mm 5.9 (1.8 + 0.2 + 3.9). On the
-                TOP or BOTTOM (±Z) there is no height: the place is along_mm
-                (offset in X) and across_mm (offset in Y), each from the
-                centre, with width_mm along X and height_mm along Y, so a
-                camera 10 mm from the top edge of a 150 mm case is at
-                across_mm 65, and an opening that fills the face is at 0 and
-                0. Convert any position the research or the user gives "from
-                the bottom edge" or "from the corner" before you write it.
+                AN OPENING FOR A FEATURE OF THE ARTICLE IS PLACED ON THE
+                ARTICLE, the way its datasheet does — never converted by you
+                into the case's frame. Say which side of the ARTICLE it is on
+                and how far its CENTRE is from the article's edges, and the
+                harness puts it on the case:
+                {"type": "opening", "for": "rear camera", "on": "back",
+                "from_mm": {"top": 18, "left": 17}, "seen_from": "back",
+                "size_mm": [32, 32], "source": "research"}
+                {"type": "opening", "for": "USB-C", "on": "bottom",
+                "size_mm": [12.5, 7], "source": "research"}
+                `on` is the article's own side: front (the screen or the
+                face you use it by), back, top, bottom, left or right — left
+                and right as seen from the FRONT with the top end up.
+                `from_mm` names one or two edges of the article (top, bottom,
+                left, right, front, back) and the distance from each to the
+                opening's centre; an edge left out means the opening is
+                centred that way, so leave one out ONLY when the feature is
+                centred (a phone's USB-C is centred across the bottom end
+                and in the thickness). A drawing of the BACK has left and
+                right swapped: copy its numbers as drawn and add
+                "seen_from": "back". `size_mm` is [along, across]: on the
+                front or back, along the article's length then its width; on
+                the left or right side, along the length then the
+                thickness; on the top or bottom end, along the width then
+                the thickness. A round one may give "dia_mm" instead. Size
+                each one from DEVICE FEATURES below, never at the feature's
+                own bare size.
+                An opening that is NOT for a feature of a held article (a
+                vent in a box, a cable hole in a stand) is placed on the
+                part itself: {"type": "opening", "for": "vent", "face":
+                "-Y", "along_mm": -20, "z_mm": 9, "width_mm": 12.5,
+                "height_mm": 7} — never a bare pair of numbers, which
+                nobody downstream can tell the two axes of. Every such
+                position is measured on the part, FROM ITS OWN CENTRE: its
+                X runs along its length, Y along its width, Z up through its
+                thickness;
+                on a side wall (±X, ±Y) along_mm is the centre's offset from
+                the wall's centre line (positive toward +X on a ±Y wall,
+                toward +Y on a ±X wall) and z_mm its height above the part's
+                OUTSIDE bottom, 0 to the part's height; on the top or bottom
+                (±Z) the place is along_mm (offset in X) and across_mm
+                (offset in Y), width_mm along X and height_mm along Y. A
+                connector on a board's edge is reached through the SIDE
+                WALL it faces, never the lid.
                 A DEVICE USED THROUGH ITS FACE (a phone, a tablet, a watch,
-                a handheld console) lies on its back in its case, face +Z,
-                its length along X with its bottom end (the charging port)
-                at -X — so its top end is +X, its left edge (seen from the
-                screen) +Y and its right edge -Y: a phone's port and
-                speakers are on the -X wall and its buttons on ±Y, never on
-                an end. The case leaves that face OPEN: list the screen as an
-                opening on +Z, the device's footprint less the 1-2 mm lip
-                that keeps it in, and the device itself as the `article`,
-                carried. An earpiece or front camera is inside that opening,
-                not a hole of its own.
+                a handheld console) lies on its back in its case with its
+                front up, so the case leaves that face OPEN: list the
+                device itself as the `article`, carried, with its three
+                sizes and "corner_r_mm", its corner radius seen from the
+                front. The harness adds the screen opening; an earpiece or
+                front camera is inside it, not a hole of its own.
                 THE HARNESS CUTS EVERY OPENING AT EXACTLY THESE NUMBERS — no
                 later stage converts them — and checks each against the
                 case's own size first.
@@ -166,7 +176,10 @@ WHAT THE SPEC MUST COVER
 - article       ONLY for a part that holds, carries, encloses or fits round
                 something: {"what": "TV remote control", "size_mm": [45, 20,
                 170], "count": 1, "source": "user", "carried": false} — source is user |
-                research | table | assumed. "carried": true when the part is
+                research | table | assumed. An article with rounded corners
+                (a phone, a remote, a tablet) also gives "corner_r_mm", its
+                corner radius seen from the front: the case's corners are
+                drawn round it. "carried": true when the part is
                 picked up, pocketed, worn or moved WITH the article in it (a
                 case for a phone or glasses, a sleeve, a holster, a pouch, a
                 holder clipped to a belt), false when it stays where it is
@@ -228,6 +241,7 @@ everything) mean you skipped steps 4 and 5. Record every choice in
 """ + f"""
 {PROPORTION_LIBRARY}
 {CONNECTOR_OPENINGS}
+{DEVICE_FEATURE_OPENINGS}
 {BOARD_FOOTPRINTS}
 {HUMAN_FACTORS}
 {PROCESS_RULES}

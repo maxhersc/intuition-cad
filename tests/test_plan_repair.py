@@ -983,7 +983,7 @@ _PHONE_SPEC = {
 _laid, _notes = plan_repair.repair(_PHONE_PLAN, _PHONE_SPEC)
 _acts = {a["plan_step"]: a for a in _laid.get("harness_actions") or []}
 check("each one-opening step naming a spec opening is handed to the harness",
-      sorted(_acts) == [5, 6, 7, 8, 9, 10], sorted(_acts))
+      sorted(_acts) == [5, 6, 7, 8, 9, 10, 12], sorted(_acts))
 check("  ...and said so in the plan, once",
       any("placed by the harness from the spec" in n for n in _notes), _notes)
 check("  ...carrying the spec's PLACE, not a world point the plan guessed",
@@ -1002,8 +1002,18 @@ check("the article's own name does not count as a word to match ('iPhone 16 scre
       _acts[5])
 check("a step naming SEVERAL openings is left to the builder",
       11 not in _acts and "[face_pocket] Cut both microphone holes" in _laid["steps"][10])
-check("a step on a face the spec does not give that opening is left alone",
-      12 not in _acts and _laid["steps"][11] == _PHONE_PLAN["steps"][11])
+# A step restating a uniquely named opening on another face was left to the
+# builder, which cut it there: 20261014_202310's replan put the side button
+# and the volume buttons on the sides opposite the spec's. The spec decides.
+check("a step naming one opening on a face the spec does not give it is cut "
+      "where the spec puts it",
+      _acts[12]["opening"]["face"] == "+X" and "face +X" in _laid["steps"][11],
+      (_acts.get(12), _laid["steps"][11]))
+_twin = copy.deepcopy(_PHONE_PLAN)
+_twin["steps"][6] = "7. [face_pocket] Cut speaker opening on face +Y: depth wall_thickness."
+check("  ...but not when two spec openings share the name, and neither is on "
+      "that face", 7 not in {a["plan_step"] for a in plan_repair.repair(
+          _twin, _PHONE_SPEC)[0].get("harness_actions") or []})
 check("the fillet and the body-making steps are untouched",
       _laid["steps"][:4] == _PHONE_PLAN["steps"][:4]
       and _laid["steps"][12] == _PHONE_PLAN["steps"][12])

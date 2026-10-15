@@ -474,6 +474,46 @@ the wall's own y, z), on a -X or +X wall (the wall's own x, y along it, z),
 where z = floor + standoff + board + half the connector's "stands" height.
 """
 
+# What an opening round a device's own feature has to clear. A case's openings
+# were cut at the feature's bare size or at a round guess — a 6 x 6 hole for a
+# phone camera module four times that size, 4 x 4 for a 26 mm volume rocker,
+# 0.45 x 0.45 for a button whose datasheet figure was how far it stands proud
+# (20261013_203643, 20261013_212729). An opening clears the feature, the
+# finger or plug that reaches it, and the fit's tolerance, so each kind has a
+# margin, and a size to fall back on that is the large end of real devices.
+DEVICE_FEATURE_OPENINGS = """
+DEVICE FEATURES — HOW BIG A CASE'S OPENING FOR EACH ONE IS
+An opening is the feature's own outline PLUS the margin here, each side.
+A datasheet's small figures (0.45, 1.85, 3.48) are how far a button or a
+camera stands PROUD, never its size. Where nothing gives the feature's size,
+use the fallback, which is the large end of real devices — too big costs
+a little protection, too small makes the case useless.
+  camera module / lens group   module footprint + 1.5 each side; fallback
+                               phone 35 x 35 at the top corner of the back
+  flash, sensor, single lens   + 1 each side; fallback dia 8
+  button / rocker / switch     length + 2 each end, height >= 4 (the wall
+                               is cut through so a finger reaches it);
+                               fallback phone volume rocker 30 x 5, side
+                               button 20 x 5, mute/action 10 x 5
+  charging / data port         the CONNECTORS table's cut (USB-C 12.5 x 7)
+  speaker or mic grille        the grille's extent + 1 each side; one slot
+                               over a row of holes, not a hole per hole
+  screen                       the harness opens it: footprint less a lip
+  corner radius (the article)  fallback phone 10, tablet 15, remote 6
+Openings for features side by side on one wall (volume up and down, a port
+and its speakers) are listed apart, each at its own place.
+WHERE NOTHING SAYS WHERE A FEATURE IS, COVER WHERE IT CAN BE — never a point
+guessed in the middle of a face. One opening over the stretch the feature
+occupies on devices of its kind is right on every one of them; a small hole
+at a guessed place is wrong on nearly all. For a phone: its camera module in
+the top-left corner of the back as seen from the back ("on": "back",
+"from_mm": {"top": 20, "left": 20}, "seen_from": "back"), at the fallback
+size; its buttons one slot per side over
+the upper half of that side, 25 to 75 below the top end, 5 high; its
+speakers and microphones one slot along the bottom end each side of the
+port. Say in `assumptions` that the place is covered, not known.
+"""
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Methods — how a part that holds something is made to work
 # ═══════════════════════════════════════════════════════════════════════════

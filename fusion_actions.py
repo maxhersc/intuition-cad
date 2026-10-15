@@ -2017,6 +2017,116 @@ def _expand_enclosure(a: dict) -> list:
     return steps
 
 
+def fitted_case_layout(a: dict) -> dict:
+    """Every number `[fitted_case]` builds, derived once from the article.
+
+    A CASE ROUND AN ARTICLE WAS SIX TO EIGHT STEPS OF ARITHMETIC, AND EVERY
+    ONE CAME OUT A SHARP BRICK. Each logged phone case (20261013_154755 to
+    20261014_174328) built it as an outer block, an inner block cut out of it,
+    two more blocks for a lip and a join — every one of them square-cornered,
+    because rounding the outside of a box whose cavity is square thins the
+    wall at the corner to nothing (an R6 corner on a 2 mm wall round a square
+    cavity leaves 0.34 mm) and the planner never derived the concentric
+    inner radius. The finishing pass that was meant to make up for it was an
+    R0.5 on the vertical edges, which on a 150 mm part reads as sharp. The
+    radii follow from the article, so they live here once: the cavity is the
+    article's own outline plus the clearance, its corners the article's
+    radius plus the clearance, and the outside is one wall further out on
+    every side with its corner one wall larger — the same wall all the way
+    round.
+
+    Raises ActionError, written for whoever filled the slots, when the case
+    cannot be built round the article it is given.
+    """
+    length, width = float(a["article_length_mm"]), float(a["article_width_mm"])
+    thick = float(a["article_thickness_mm"])
+    r_art, wall = float(a["article_corner_r_mm"]), float(a["wall_mm"])
+    c, lip = float(a["clearance_mm"]), float(a["lip_mm"])
+    if width > length:
+        raise ActionError(
+            f"article_width_mm {width:g} is more than article_length_mm "
+            f"{length:g}: the article lies with its LENGTH along X, so give "
+            f"the longer side as the length")
+    if r_art < 0 or c < 0 or lip < 0:
+        raise ActionError(
+            "article_corner_r_mm, clearance_mm and lip_mm cannot be negative")
+    if r_art >= width / 2.0:
+        raise ActionError(
+            f"article_corner_r_mm {r_art:g} does not fit an article "
+            f"{width:g} mm wide: a corner radius is under half the narrower "
+            f"side ({width / 2.0:g} mm)")
+    cavity = (length + 2 * c, width + 2 * c, thick + c)
+    r_cav = r_art + c if r_art > 0 else 0.0
+    outer = (cavity[0] + 2 * wall, cavity[1] + 2 * wall)
+    # The rim over the article is one more wall, so a face laid down rests on
+    # the rim and not on what the case holds.
+    height = wall + cavity[2] + (wall if lip > 0 else 0.0)
+    mouth = (cavity[0] - 2 * lip, cavity[1] - 2 * lip)
+    if min(mouth) < 2.0:
+        raise ActionError(
+            f"a {lip:g} mm lip closes the mouth over a {length:g} x {width:g} "
+            f"article to {mouth[0]:.1f} x {mouth[1]:.1f} mm; the lip is how "
+            f"far the rim OVERHANGS the article's edge, 1-2 mm, not the "
+            f"opening's size")
+    ring = wall + c + lip               # the rim's width, outside to mouth
+    # Two rounds on one rim meet when they reach half its width, and a round
+    # deeper than the wall it breaks takes the wall with it.
+    limit = min(wall, (0.45 * ring) if lip > 0 else 0.45 * wall)
+    edge = a.get("edge_r_mm")
+    edge = (0.8 * wall) if edge is None else float(edge)
+    if edge < 0:
+        raise ActionError("edge_r_mm cannot be negative")
+    return {
+        "outer": tuple(round(v, 3) for v in outer), "height": round(height, 3),
+        "r_out": round(r_cav + wall, 3), "cavity": tuple(round(v, 3) for v in cavity),
+        "r_cav": round(r_cav, 3), "mouth": tuple(round(v, 3) for v in mouth),
+        "r_mouth": round(max(r_cav - lip, 0.0), 3),
+        "floor": wall, "lip": lip,
+        "edge_bottom": round(min(edge, wall), 3),
+        "edge_top": round(min(edge, limit), 3),
+    }
+
+
+def _expand_fitted_case(a: dict) -> list:
+    """The case: a rounded block, the mouth through its top, the cavity under
+    the lip, and its outside edges broken top and bottom.
+
+    The mouth is cut BEFORE the wider cavity, so neither cut is a closed void
+    inside the block: the mouth opens the top, and the cavity widens it under
+    the rim.
+    """
+    k = fitted_case_layout(a)
+    body = a["body_name"]
+    centre = {"center_x_mm": a["center_x_mm"], "center_y_mm": a["center_y_mm"]}
+    floor = k["floor"]
+    steps = [
+        ("extrude_rectangle", {
+            "body_name": body, "length_mm": k["outer"][0],
+            "width_mm": k["outer"][1], "height_mm": k["height"],
+            "corner_r_mm": k["r_out"], "base_z_mm": 0.0, **centre}),
+        ("extrude_rectangle", {
+            "body_name": body, "length_mm": k["mouth"][0],
+            "width_mm": k["mouth"][1], "height_mm": k["height"] - floor + 1.0,
+            "corner_r_mm": k["r_mouth"], "base_z_mm": floor,
+            "operation": "cut", **centre}),
+    ]
+    if k["lip"] > 0:
+        steps.append(("extrude_rectangle", {
+            "body_name": body, "length_mm": k["cavity"][0],
+            "width_mm": k["cavity"][1], "height_mm": k["cavity"][2],
+            "corner_r_mm": k["r_cav"], "base_z_mm": floor,
+            "operation": "cut", **centre}))
+    if k["edge_bottom"] > 0:
+        steps.append(("fillet_edges", {"body_name": body,
+                                       "radius_mm": k["edge_bottom"],
+                                       "where": "bottom"}))
+    if k["edge_top"] > 0:
+        steps.append(("fillet_edges", {"body_name": body,
+                                       "radius_mm": k["edge_top"],
+                                       "where": "top"}))
+    return steps
+
+
 def _expand_assemble_gears(a: dict) -> list:
     """Make a finished design's gears MOVE: file the frame (grounded, with any
     other fixed bodies), file each gear with whatever was joined into it,
@@ -6173,6 +6283,58 @@ else:
         expand=_expand_enclosure,
         uses=("extrude_rectangle", "shell_body", "combine", "rod", "hole",
               "counterbore"),
+    ),
+    Action(
+        id="fitted_case",
+        purpose="A one-piece case fitted round an article that lies in it "
+                "flat: its own rounded outline plus a clearance, an even "
+                "wall, a lip over the open face, and rounded outside edges.",
+        # See `fitted_case_layout`: every logged phone case composed this
+        # from square blocks and came out a sharp brick with a wall that
+        # could not be rounded.
+        planner_note="ONE step for any case that wraps one article with no "
+                     "lid (a phone case, a remote's sleeve, a snap-in "
+                     "holder), never blocks and cuts. Give the ARTICLE's own "
+                     "length, width, thickness and corner radius (a phone's "
+                     "8-12). It lies on its back, length along X, face +Z. "
+                     "cavity_mm = article + clearance_mm a side and on top; "
+                     "envelope_mm = cavity + 2 wall_mm in X and Y, + 2 "
+                     "wall_mm in Z; mouth_mm = cavity - 2 lip_mm; access +Z, "
+                     "the lip is the retainer. It rounds every edge itself; "
+                     "openings follow as [face_pocket] through=yes.",
+        expect="exactly one new body: hollow, open at the top through a mouth "
+               "narrower than the cavity under it, with rounded corners and "
+               "rounded top and bottom edges",
+        tags=("body", "hollow", "cut", "finish"),
+        slots=(
+            Slot("article_length_mm", "mm", "the ARTICLE's length, along X"),
+            Slot("article_width_mm", "mm", "the article's width, along Y"),
+            Slot("article_thickness_mm", "mm", "the article's thickness, "
+                 "along Z"),
+            Slot("article_corner_r_mm", "coord", "the article's own corner "
+                 "radius seen from its front; 0 for a square one",
+                 required=False, default=0.0),
+            Slot("wall_mm", "mm", "wall, floor and rim thickness, 1.5-2.5 "
+                 "for a printed case", required=False, default=2.0),
+            Slot("clearance_mm", "coord", "gap round the article on every "
+                 "side and over it: 0.2 for a snug printed fit, 0 for a "
+                 "flexible TPU case that grips", required=False, default=0.2),
+            Slot("lip_mm", "coord", "how far the rim overhangs the "
+                 "article's front edge, inward; 0 leaves the top open the "
+                 "whole size of the cavity", required=False, default=1.5),
+            Slot("edge_r_mm", "coord", "radius of the outside top and bottom "
+                 "edges; 0.8 x wall_mm by default, held under the wall",
+                 required=False, default=None),
+            Slot("center_x_mm", "coord", "centre of the case in X",
+                 required=False, default=0.0),
+            Slot("center_y_mm", "coord", "centre of the case in Y",
+                 required=False, default=0.0),
+            Slot("body_name", "name", "name for the case", required=False,
+                 default="Case"),
+        ),
+        template="",
+        expand=_expand_fitted_case,
+        uses=("extrude_rectangle", "fillet_edges"),
     ),
     Action(
         id="hinge",

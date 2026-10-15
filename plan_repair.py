@@ -173,6 +173,18 @@ def repair(plan: dict | None,
     note = _board_case_layout(fixed)
     if note:
         notes.append(note)
+    note = _fitted_case_from_article(fixed, requirements)
+    if note:
+        notes.append(note)
+    note = _mouth_of_fitted_case(fixed, requirements)
+    if note:
+        notes.append(note)
+    note = _lip_is_the_retainer(fixed)
+    if note:
+        notes.append(note)
+    note = _finished_by_fitted_case(fixed)
+    if note:
+        notes.append(note)
     note = _spec_opening_layout(fixed, requirements)
     if note:
         notes.append(note)
@@ -1573,6 +1585,212 @@ def _name_tokens(text: str, drop: set[str]) -> set[str]:
             for w in words if w not in _OPENING_FILLER and w not in drop}
 
 
+def _fitted_case_from_article(plan: dict, requirements) -> str:
+    """Give a `[fitted_case]` the spec's article where the step leaves it out.
+
+    The article's sizes and corner radius are the spec's facts, and the case
+    is derived from nothing else: a step that does not state one would build
+    from the slot's default — a square-cornered cavity round a phone whose
+    corners are R10 leaves the wall at each corner as thick as it is anywhere
+    else, but the phone rattles in four empty corners. A slot the plan sizes
+    by a parameter it only names in prose is written as that parameter. Only
+    a slot the step does not state at all is written; one it states is the
+    planner's choice.
+    """
+    spec = requirements if isinstance(requirements, dict) else {}
+    art = spec.get("article") if isinstance(spec.get("article"), dict) else {}
+    size = design_checks._three_dims(art.get("size_mm"))
+    radius = design_checks._coord(art.get("corner_r_mm"))
+    steps = plan["steps"]
+    params = design_checks._plan_params(plan)
+    added: list[str] = []
+    for i, step in enumerate(steps):
+        if fusion_actions.step_action(step) != "fitted_case":
+            continue
+        want = {}
+        if size:
+            length, width, thick = sorted(size, reverse=True)
+            want.update(article_length_mm=length, article_width_mm=width,
+                        article_thickness_mm=thick)
+        if radius and radius > 0:
+            want["article_corner_r_mm"] = radius
+        # A SLOT THE PLAN SIZES BY A PARAMETER IT NAMES ONLY IN PROSE. The
+        # live 2026-10-14 replan said "using the phone dimensions, corner
+        # radius, clearance, wall thickness, and lip" with parameters
+        # `clearance` 0.25, `wall`, `lip`: the builder fills the slots from
+        # them, and the gate, reading the step, took the 0.2 default and
+        # blocked a cavity_mm that was right. The one parameter whose name
+        # carries the slot's word is written in as the slot's value.
+        for slot, word in (("wall_mm", "wall"), ("clearance_mm", "clearance"),
+                           ("lip_mm", "lip"), ("edge_r_mm", "edge"),
+                           ("article_corner_r_mm", "corner")):
+            named = [n for n in params if re.search(rf"(?:^|_){word}(?:_|$)",
+                                                    n, re.I)]
+            if len(named) == 1 and (slot not in want or slot == "article_corner_r_mm"
+                                    and not radius):
+                want[slot] = named[0]
+        missing = {k: v for k, v in want.items()
+                   if not re.search(rf"\b{k}\s*[=:]", step, re.I)
+                   and not (k in params and re.search(rf"(?<![\w]){k}(?![\w])", step))}
+        if not missing:
+            continue
+        end = step.rstrip()
+        tail = "." if end.endswith(".") else ""
+        body = end[:-1] if tail else end
+        said = [f"{k}={v:g}" if isinstance(v, (int, float)) else f"{k}={v}"
+                for k, v in missing.items()]
+        steps[i] = body + "".join(f", {w}" for w in said) + tail
+        added += said
+        break
+    if not added:
+        return ""
+    return (f"stated on the [fitted_case] what it is built from: "
+            f"{', '.join(added)} — the spec's article and the plan's own "
+            f"parameters, so the builder and the gate read the same case")
+
+
+#: Edges a `[fitted_case]` has already broken, as a fillet step names them.
+_CASE_EDGES = re.compile(r"vertical|corner|outer|outside|exterior|\btop\b|"
+                         r"\bbottom\b|\brim\b|mouth|screen|perimeter|"
+                         r"\ball\b|every|\bedges? of the case", re.I)
+#: ...and the edges it has not: an opening's, cut after it.
+_OPENING_EDGES = re.compile(r"\bport\b|button|camera|usb|speaker|grille|"
+                            r"micro|notch|cut-?out|\bhole", re.I)
+
+
+def _finished_by_fitted_case(plan: dict) -> str:
+    """Drop a finishing pass over edges a `[fitted_case]` already broke.
+
+    The case draws its corners into its outline and fillets its top and
+    bottom loops in the same step. A plan that then asks for "all exterior
+    vertical edges R2" and "the inner edges of the screen opening R2" — the
+    live 2026-10-14 replan did both — sends the builder after edges that
+    are already round: the kernel answers that there is nothing to fillet,
+    or fails on a round it cannot carry a second round across, and two
+    failures set the step aside. A pass that names an opening's edges is
+    the openings' own and stays.
+    """
+    steps = plan["steps"]
+    box = next((i for i, s in enumerate(steps)
+                if fusion_actions.step_action(s) == "fitted_case"), None)
+    if box is None:
+        return ""
+    drop = [i for i, s in enumerate(steps)
+            if i > box and fusion_actions.step_action(s) in ("fillet_edges",
+                                                            "chamfer_edges")
+            and _CASE_EDGES.search(_NUMBER_PREFIX.sub("", s, count=1))
+            and not _OPENING_EDGES.search(s)]
+    if not drop:
+        return ""
+    kept = [i for i in range(len(steps)) if i not in drop]
+    _renumber(plan, kept, [steps[i] for i in kept], alias={i: box for i in drop})
+    return (f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)} — "
+            f"the [fitted_case] of step {box + 1} rounds its corners into its "
+            f"outline and breaks its top and bottom edges itself, so there is "
+            f"no edge left there to finish")
+
+
+#: Actions that build a whole case, which no opening step can stand for.
+_CASE_ACTIONS = frozenset({"fitted_case", "enclosure"})
+
+
+def _lip_is_the_retainer(plan: dict) -> str:
+    """Name a `[fitted_case]`'s lip as the plan's retainer when it names none.
+
+    The case is built with a rim `lip_mm` over the article's front edge, and
+    that rim is what keeps a carried article in. 20261014_202310's replan
+    wrote "retainer: none — the opening faces straight up ... the lip around
+    the screen opening further retains the phone", was blocked for having no
+    retainer, and spent a replan on it. A retainer that is missing or says
+    "none" becomes the lip the step builds; a retainer it does name stands.
+    """
+    intent = plan.get("design_intent")
+    fn = intent.get("function") if isinstance(intent, dict) else None
+    if not isinstance(fn, dict):
+        return ""
+    said = str(fn.get("retainer") or "").strip()
+    if said and not re.match(r"none\b", said, re.I):
+        return ""
+    params = design_checks._plan_params(plan)
+    for n, step in enumerate(plan["steps"], 1):
+        case = design_checks.fitted_case_of(step, params)
+        if case and case["lip"] > 0:
+            fn["retainer"] = (f"the {case['lip']:g} mm lip of the [fitted_case] "
+                              f"rim (step {n}), over the article's front edge")
+            return (f"named the [fitted_case]'s {case['lip']:g} mm lip (step "
+                    f"{n}) as the retainer — the plan said "
+                    f"{('none' if said else 'nothing')}, and the lip is what "
+                    f"keeps the article in")
+    return ""
+
+
+_SIZE_PAIR = re.compile(r"([\w.]+)\s*(?:mm)?\s*[×xX\*]\s*([\w.]+)")
+
+
+def _mouth_of_fitted_case(plan: dict, requirements) -> str:
+    """Drop the step that cuts the opening a `[fitted_case]` mouth already is.
+
+    A case round a device used through its face has the face as a spec
+    opening (`design_checks.screen_opening`), and every plan cut it as a
+    [face_pocket] on +Z. On a fitted case the mouth IS that opening, so the
+    pocket lies wholly inside air: the kernel refuses a cut that removes
+    nothing, and the build stalls on a step that has nothing to do. Any
+    pocket on the case's open top as big as half the mouth or more — read
+    from the step's own size, or the spec opening it names — goes, and the
+    case's step says which opening its mouth is, so every check that looks
+    for the opening finds it named.
+    """
+    steps = plan["steps"]
+    box = next((i for i, s in enumerate(steps)
+                if fusion_actions.step_action(s) == "fitted_case"), None)
+    if box is None:
+        return ""
+    params = design_checks._plan_params(plan)
+    case = design_checks.fitted_case_of(steps[box], params)
+    if case is None:
+        return ""
+    area = case["mouth"][0] * case["mouth"][1]
+    spec = requirements if isinstance(requirements, dict) else {}
+    big = [p for p in (design_checks.spec_opening_place(f)
+                       for f in spec.get("features") or [])
+           if p and p["face"] == "+Z" and p["w"] * p["h"] >= 0.5 * area]
+    drop: list[int] = []
+    names: list[str] = []
+    for i, step in enumerate(steps):
+        act = fusion_actions.step_action(step)
+        if i <= box or not (act == "face_pocket" or (
+                act is None and _UNMARKED_CUT.search(step))):
+            continue
+        hit = _STEP_FACE.search(step)
+        raw = next((g for g in hit.groups() if g), "") if hit else ""
+        face = design_checks._spec_face(raw.replace(" ", ""))
+        if face != "+Z":
+            continue
+        body = _NUMBER_PREFIX.sub("", step, count=1)
+        sizes = [(design_checks._plan_value(a, params),
+                  design_checks._plan_value(b, params))
+                 for a, b in _SIZE_PAIR.findall(body)]
+        sized = any(w and h and w * h >= 0.5 * area for w, h in sizes)
+        words = _name_tokens(body, set())
+        named = [p for p in big if _name_tokens(p["name"], set())
+                 and _name_tokens(p["name"], set()) <= words]
+        if sized or named:
+            drop.append(i)
+            names.append(named[0]["name"] if named else "top")
+    if not drop:
+        return ""
+    line = steps[box].rstrip()
+    said = ", ".join(dict.fromkeys(names))
+    if "mouth is the" not in line:
+        steps[box] = line + f" Its mouth is the {said} opening."
+    kept = [i for i in range(len(steps)) if i not in drop]
+    _renumber(plan, kept, [steps[i] for i in kept], alias={i: box for i in drop})
+    return (f"removed step{'s' if len(drop) > 1 else ''} {_numbers(drop)} — "
+            f"the [fitted_case] of step {box + 1} is open at the top through "
+            f"its mouth ({case['mouth'][0]:g} x {case['mouth'][1]:g} mm), "
+            f"which is the {said} opening; a pocket there cuts nothing")
+
+
 def _spec_opening_layout(plan: dict, requirements) -> str:
     """Hand every opening the spec places to the harness to cut.
 
@@ -1647,7 +1865,12 @@ def _spec_opening_layout(plan: dict, requirements) -> str:
         # every opening `[extrude_rectangle]` ("Cut on face -X ... centered at
         # (Y=15, Z=5.9)"), an action that makes a body and cannot cut a wall.
         # Matched to a spec opening, the harness writes it as the cut it is.
-        unmarked = ((act is None or act in design_checks._body_making_actions())
+        # A CASE ACTION IS NEVER AN OPENING, whatever it says of one: the
+        # live 2026-10-14 replan's [fitted_case] step described "a retaining
+        # lip over the +Z face (screen opening)", was matched to the spec's
+        # screen, and was rewritten as a pocket — the case itself gone.
+        unmarked = ((act is None or act in design_checks._body_making_actions()
+                     - _CASE_ACTIONS)
                     and bool(_UNMARKED_CUT.search(st)) and bool(_STEP_FACE.search(st)))
         if (act != "face_pocket" and not unmarked) or n in owned:
             continue
@@ -1673,13 +1896,25 @@ def _spec_opening_layout(plan: dict, requirements) -> str:
             raw = next(g for g in hit.groups() if g)
             said = design_checks._spec_face(raw.replace(" ", ""))
         fits = []
+        elsewhere = []
         for i, p in places:
             need = _name_tokens(p["name"], drop)
             if i in taken or not need or not need <= words:
                 continue
             if said and said != p["face"]:
+                elsewhere.append((len(need), i, p))
                 continue
             fits.append((len(need), i, p))
+        # NAMED, ON ANOTHER FACE THAN THE SPEC'S. 20261014_202310's replan
+        # put the side button on +Y and the volume and action buttons on -Y,
+        # each the opposite of the spec, and the builder would have cut them
+        # there. The spec decides where an opening is; a step naming exactly
+        # one of its openings, by a name no other opening shares, is that
+        # opening wherever the step restates it.
+        if not fits and len(elsewhere) == 1 and sum(
+                _name_tokens(q["name"], drop) == _name_tokens(elsewhere[0][2]["name"], drop)
+                for _j, q in places) == 1:
+            fits = elsewhere
         if not fits and said:
             # NAMED BY WHERE IT IS, NOT WHAT IT IS. A live plan wrote "cut a
             # rectangular opening size usb_w x usb_h, centred at (along_mm=0,

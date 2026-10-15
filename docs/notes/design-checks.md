@@ -4207,3 +4207,168 @@ Not fixed: the button positions on Apple's drawing are dimension chains with no
 label. Text extraction cannot say which chain belongs to which button, so they
 are still estimated and announced as such.
 
+
+## Why a phone case came out a sharp brick with its holes in the wrong places — 2026-10-14
+
+Five logged iPhone 16 cases (20261013_154755 to 20261014_174328), one of them
+finished, all with the same two faults the user saw: the edges were not
+rounded, and the openings were the wrong size and in the wrong place. Neither
+was about phones. Each was a general fault that any case round an article
+would meet.
+
+**Edges.** Every plan composed the case from square blocks: an outer block, an
+inner block cut from it, two more blocks for a lip, and a join. Nothing
+derived the concentric inside radius that lets the outside be rounded. Rounding
+the outside of a box round a square cavity thins the wall at the corner (R6 on
+a 2 mm wall leaves 0.34 mm, and R8 breaks through), so the outside stayed
+square (`corner_r_mm: 0.0` in 20261013_212729's recipe). The finishing pass that
+was meant to make up for it was R0.5 on the vertical edges of a 152 x 76 mm
+part. The analysis passed it as "filleted". The finishing check asks only
+whether there IS a fillet, and EDGE_TREATMENT's "R = 0.05-0.12 x the shorter
+side, never below R2" was measured nowhere.
+
+- `[fitted_case]` (`fusion_actions.fitted_case_layout`) is the case in one
+  step, derived from the article: the cavity is the article plus the clearance,
+  with corners at the article's radius plus the clearance. The outside is one
+  wall further out with its corner one wall larger, so the wall is the same all
+  the way round. A rim one wall thick sits over the article, with a mouth
+  `lip_mm` smaller than the cavity, and the top and bottom loops are broken
+  under the wall. It is a macro of `extrude_rectangle` and `fillet_edges`, so
+  both backends run it. The mouth is cut before the wider cavity, so neither
+  cut is a closed void. On the real kernel, a phone's case builds as one body,
+  152 x 76 x 12, solid mid-wall at the corner diagonal with air a wall in, and
+  solid rim over air under the lip (`test_kernel`).
+- `_fitted_case_findings` sends a plan back to it when the spec's one article
+  is carried in a case, sleeve or cover and nothing builds it with
+  `[fitted_case]` or `[enclosure]`. Each of the 36 logged phone-case plans was
+  of that kind.
+- The gate learned what the step builds: it is the finishing pass
+  (`_step_findings`), its cavity is the one `cavity_mm` has to match, and a
+  lip up to `FITTED_SNAP_LIP_MM` is peeled back to take the article out, not a
+  pocket that needs a finger notch. That notch is what 20261013_212729's planner
+  added to satisfy the release check: a hole in the side for nothing.
+- `plan_repair._mouth_of_fitted_case` drops the screen pocket the mouth already
+  is, which would otherwise cut air and stall the build.
+  `_fitted_case_from_article` gives the step the spec's article sizes and corner
+  radius where it leaves them out.
+- `_corner_radius_findings`: on a part whose first body is an
+  `[extrude_rectangle]`, the largest radius any block draws into its corners or
+  any corner fillet puts on them is held to R2 when the part is 40 mm across or
+  more, and advised up to 0.05 x the shorter side. Replayed over the 239 logged
+  plans it fires on 100 and blocks 69, in 36 runs. All of them are boxes and
+  cases composed from blocks with R0.5-R1 corners on parts 60-80 mm across.
+  Plans built with `[enclosure]` or `[fitted_case]` are silent.
+
+**Openings.** Three faults, each upstream of the build:
+
+- *A model converted every position between frames.* The requirements prompt
+  asked it to turn "18 mm from the top and 17 from the left of the back" into a
+  case face, a signed offset from the case's centre, and a height above its
+  outside bottom. The prompt said how, the gate measured it, and it still put
+  the USB-C on the back, the camera on a side wall, and the USB-C and a speaker
+  on one spot. An opening for a feature of the article is now placed ON THE
+  ARTICLE (`on`, `from_mm`, `seen_from`, `size_mm`), the way a datasheet does,
+  and `design_checks.place_on_article` puts it on the case by arithmetic
+  (`ARTICLE_SIDES`). It runs on every requirements answer before the spec is
+  judged, and again once the article is recorded and the spec is final. A side
+  the article does not have, or a distance past its edge, blocks the spec.
+- *Research filed another feature's figure.* "USB-C port center position =
+  35.81, 12.45" was VERIFIED on "BOTTOM MIC 2 35.81 12.45": the number was in
+  the quote, and the quote was about a microphone. A claimed place whose quote
+  names nothing of what it is the place of is now UNSUPPORTED
+  (`research._about_something_else`, with synonyms such as port/connector and
+  button/rocker).
+- *Sizes were guesses at the feature's bare size.* 6 x 6 for a camera module
+  four times that size, 4 x 4 for a 26 mm volume rocker. `DEVICE_FEATURE_OPENINGS`
+  gives the requirements stage a margin per kind of feature, and a fallback at
+  the large end of real devices.
+
+**The first live run of the fixes (20261014_183617, kernel backend)** placed
+every opening on the face the phone has it on: camera on the back, buttons on
+the left side, USB-C and grilles on the bottom end. The first plan composed
+blocks and was sent back to `[fitted_case]`, and the replan used it. The
+harness cut all seven openings, and the part was a rounded, lipped case. It
+found four more faults, each fixed and then tested:
+
+- *The gate misread a slot named in prose.* "Using the phone dimensions,
+  corner radius, clearance, wall thickness, and lip", with a `clearance`
+  parameter of 0.25, was read as the 0.2 default, and a right `cavity_mm` was
+  blocked. `_fitted_case_from_article` now writes the one parameter whose name
+  carries a slot's word into the step as that slot, so the builder and the
+  gate read the same case.
+- *Finishing over edges the case already rounded.* "All exterior vertical
+  edges R2" and "the inner edges of the screen opening R2" cost the builder
+  six turns of failed fillets. `_finished_by_fitted_case` removes such a pass,
+  and keeps one over an opening's edges.
+- *Guessed points instead of covered regions.* With no position found, the
+  spec centred a 13 mm camera opening on the back and put the volume buttons
+  25 mm from each end. `DEVICE_FEATURE_OPENINGS` now says to cover where a
+  feature can be on devices of its kind, with a phone's regions given.
+- *A 2 mm corner radius for a phone.* The table now has a corner-radius
+  fallback per kind.
+
+**The second live run (20261014_190553)** wrote its openings on the article
+from the fallback regions: a 38 mm camera opening in the back's top-left
+corner, a 30 mm volume slot and the side button in the upper half of their
+sides, and grilles along the bottom end. It found two more faults:
+
+- *The case step was taken for the screen opening.* The replan's
+  `[fitted_case]` described "a retaining lip over the +Z face (screen
+  opening)". `_spec_opening_layout` takes a body-maker step that names a face
+  and an opening as a mismarked cut, and it rewrote the case as a pocket, so
+  the plan lost its case. A case action (`_CASE_ACTIONS`) is never an opening.
+- *A position given from both ends.* The camera was "29 from the top" and
+  "118.6 from the bottom" of a 147.6 mm phone. That agrees, but nothing checked
+  that it did. Two distances that do not add up to the article are now a
+  problem for the spec.
+
+**The third (20261014_192223)** lost a good spec to its own frame. The
+case was sized "height 152.24, width 76.23, thickness 12.41", which is how a
+phone's size is quoted, with height as its length. Read in the part's frame,
+where height is Z, the case stood 152 tall: the buttons went 78 mm up its wall,
+the spec was sent back as wrong, and the re-ask came back worse (the article on
+end, no longer carried). When openings are placed on the article, the case
+lies as its article does, so `place_on_article` now takes three sizes that each
+hold the article's, sorted alike, as the case's length, width and thickness.
+
+**The fourth (20261014_194041)** wrote `"on": "+Y"`, a case face, for a
+button. That is one side of the article as it lies, so `_article_side` reads
+it as that side rather than sending the spec back. Its sizes ignored the table
+it is shown: buttons 2.5 x 2.5, the camera 12 x 12, the grilles 2 x 2. An
+opening the spec ESTIMATED (not from the user or research) is now grown, about
+its centre, to the least size for its kind (`ESTIMATED_OPENING_MIN_MM`, and a
+rear camera at `ESTIMATED_CAMERA_SHARE` of the article's width, at most
+`ESTIMATED_CAMERA_MAX_MM`). The spec's own size is kept in `estimated_mm`.
+Growth that would overlap another opening is undone: the harness makes no
+fault the spec did not have.
+
+**The sixth (20261014_202310)** built the case: the article's R10 corners
+carried through concentrically, with rounded edges, a lip over the screen, and
+a 35 mm camera opening in the corner of the back beside the flash. It did not
+finish. Three more faults, each fixed and tested, ran it into a builder loop:
+
+- *Distances that were offsets.* Volume down was at `"top": -15.2`, and every
+  button was at `"front": 0`: an offset from the centre, and "centred", written
+  as distances. A negative distance, or 0 from an edge across the opening's own
+  side, is now reported as exactly that, so the re-ask can correct it.
+- *A plan restating an opening on another face.* The replan put the side
+  button on +Y and the volume buttons on -Y, each the opposite of the spec.
+  `_spec_opening_layout` left a step whose face disagreed to the builder, which
+  cut it where the step said. A step that names one opening, by a name no other
+  opening shares, is now placed where the spec puts it.
+- *"retainer: none" on a fitted case.* That cost three replans.
+  `_lip_is_the_retainer` names the case's lip.
+
+The planner composed blocks on its first plan in the first two runs, and the
+gate sent it back each time. The base-body step of its build order now points at
+`[fitted_case]` too.
+
+Every new guard was mutation-checked by breaking it on purpose and seeing
+`test_fitted_case`, `test_plan_repair` or `test_kernel` fail.
+
+Not verified live: a run of every fix end to end. The six runs above each
+stopped, or were stopped, on a fault that was then fixed.
+
+Not verified: `[fitted_case]` on Fusion. Its pieces are Fusion's own
+`extrude_rectangle` and `fillet_edges`, but Fusion's `top` edge pick on a rim
+with a mouth has never run.

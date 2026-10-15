@@ -3425,6 +3425,17 @@ def _spec_issues_block(issues: list[str]) -> str:
               "words, not opinions. Emit the corrected spec.")
 
 
+def _placed_on_article(decision: dict) -> dict:
+    """*decision* with the openings its spec places ON THE ARTICLE written on
+    the case as well (`design_checks.place_on_article`): the harness's
+    arithmetic, so no model converts a datasheet's frame into the case's."""
+    spec = decision.get("spec") if isinstance(decision, dict) else None
+    placed = design_checks.place_on_article(spec)
+    if not placed:
+        return decision
+    return dict(decision, spec=placed[0])
+
+
 def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
                        user_words: str = "") -> dict:
     """Write the spec, or — given *instruction* — change the current one."""
@@ -3473,7 +3484,21 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     # the case's axes, dropped every opening's name and the buttons, and put
     # an opening 129.7 mm up a 12 mm wall — and it was the one built from.
     best = None
+    device = research.targets(ctx.brief).device
     for answer in range(MAX_SPEC_REVISIONS + 1):
+        # An opening placed on the article is placed by the article's sizes,
+        # so a spec that leaves the article out gets the one research
+        # verified BEFORE it is judged: 20261014_200946 was sent back for
+        # "no article" that the harness records from research a step later.
+        spec = decision.get("spec") if isinstance(decision, dict) else None
+        if isinstance(spec, dict) and not isinstance(spec.get("article"), dict):
+            held = design_checks.article_from_research(
+                spec, ctx.research.verified() if ctx.research else [],
+                (ctx.research.subject if ctx.research else "") or "", ctx.brief,
+                device=device)
+            if held:
+                decision = dict(decision, spec=held[0])
+        decision = _placed_on_article(decision)
         issues = [f.text for f in design_checks.spec_findings(
             decision.get("spec"), ctx.brief)]
         if best is None or len(issues) < len(best[2]):
@@ -3530,6 +3555,10 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     if recorded:
         ctx.requirements, note = recorded
         emit("note", text="Spec corrected: " + note)
+        # The article may only now have its sizes, and an opening placed on
+        # it is placed by them.
+        ctx.requirements = _placed_on_article(
+            {"spec": ctx.requirements})["spec"]
     screened = design_checks.screen_opening(ctx.requirements, device, ctx.brief)
     if screened:
         ctx.requirements, note = screened
@@ -3543,6 +3572,9 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
         if unasked:
             ctx.requirements, note = unasked
             emit("note", text="Spec corrected: " + note)
+    # Last, because the corrections above may change the part's thickness,
+    # which is where an opening on the article's edge stands.
+    ctx.requirements = _placed_on_article({"spec": ctx.requirements})["spec"]
     emit("requirements", spec=ctx.requirements)
     if log:
         log("requirementsAgent", decision, {"spec": ctx.requirements})
