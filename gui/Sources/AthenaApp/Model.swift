@@ -515,6 +515,14 @@ final class AppModel {
         (selected?.parts ?? []).map { Mention(kind: .part, name: $0.name, component: $0.component) }
     }
 
+    /// The mesh file the selected design's part is drawn from, if the CAD makes
+    /// one and the file is still there. What a part's preview is drawn from.
+    var latestMesh: String? {
+        guard let path = selected?.items.last(where: { $0.mesh != nil })?.mesh,
+              FileManager.default.fileExists(atPath: path) else { return nil }
+        return path
+    }
+
     /// The project the new-design screen is currently aimed at.
     var draftProjectValue: Project? {
         guard let draftProject else { return nil }

@@ -63,7 +63,7 @@ struct Mention: Identifiable, Hashable {
         kind == .part ? ["kind": "part", "name": name] : ["kind": kind.rawValue, "path": name]
     }
 
-    static func fileSymbol(_ path: String) -> String {
+    nonisolated static func fileSymbol(_ path: String) -> String {
         switch (path as NSString).pathExtension.lowercased() {
         case "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic": "photo"
         case "step", "stp", "stl", "obj", "3mf", "f3d", "iges", "igs", "dxf", "dwg", "fcstd": "cube.transparent"

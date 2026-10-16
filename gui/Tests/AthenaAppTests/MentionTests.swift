@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import AthenaApp
@@ -159,5 +160,68 @@ struct MentionTests {
         item.mentions = [Mention.Wire(Self.lid)]
         let back = try JSONDecoder().decode(Item.self, from: JSONEncoder().encode(item))
         #expect(back.mentions?.map(\.mention) == [Self.lid])
+    }
+
+    // MARK: The preview beside the list
+
+    static func scratch() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        return root
+    }
+
+    @Test func eachKindOfFileGetsItsOwnPreview() throws {
+        let root = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data((0..<30).map { "line \($0)" }.joined(separator: "\n").utf8).write(to: root.appendingPathComponent("notes.txt"))
+        try Data("ISO-10303-21;".utf8).write(to: root.appendingPathComponent("bracket.step"))
+        try Data([0, 1, 2, 3, 0, 5]).write(to: root.appendingPathComponent("blob.bin"))
+        try Data("x".utf8).write(to: root.appendingPathComponent("sub/inner.md"))
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 400, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try #require(rep.representation(using: .png, properties: [:])).write(to: root.appendingPathComponent("ref.png"))
+
+        func load(_ kind: Mention.Kind, _ name: String) -> MentionPreviewContent {
+            MentionPreviewLoader.load(Mention(kind: kind, name: name), root: root)
+        }
+        guard case .text(let text) = load(.file, "notes.txt") else { Issue.record("text"); return }
+        #expect(text.hasPrefix("line 0\nline 1") && !text.contains("line 20"), "only the start of the file")
+        guard case .image(let image) = load(.file, "ref.png") else { Issue.record("image"); return }
+        #expect(max(image.size.width, image.size.height) <= CGFloat(MentionPreviewLoader.thumbnailSide),
+                "a picture is shrunk before it is drawn")
+        #expect(image.size.width == 2 * image.size.height, "and keeps its shape")
+        guard case .listing(let names) = load(.folder, "sub") else { Issue.record("folder"); return }
+        #expect(names == ["inner.md"])
+        guard case .info(let step) = load(.file, "bracket.step") else { Issue.record("step"); return }
+        #expect(step.contains("STEP") && !step.contains("ISO-10303"), "a CAD file is described, not read")
+        guard case .info(let binary) = load(.file, "blob.bin") else { Issue.record("binary"); return }
+        #expect(binary.contains("Not readable as text"))
+    }
+
+    @Test func aPreviewNeverLeavesTheProjectFolder() throws {
+        let root = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = root.deletingLastPathComponent().appendingPathComponent("outside-\(UUID().uuidString).txt")
+        try Data("TOP SECRET".utf8).write(to: outside)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link.txt"), withDestinationURL: outside)
+        for name in ["../" + outside.lastPathComponent, "link.txt", "gone.txt"] {
+            guard case .info(let text) = MentionPreviewLoader.load(Mention(kind: .file, name: name), root: root) else {
+                Issue.record("\(name) was previewed"); continue
+            }
+            #expect(!text.contains("SECRET"))
+        }
+        guard case .info = MentionPreviewLoader.load(Mention(kind: .file, name: "a.txt"), root: nil) else {
+            Issue.record("no project, no files"); return
+        }
+    }
+
+    @Test func aPartIsDrawnAloneFromTheMesh() throws {
+        let mesh = try PartTests.fixture()
+        let mug = try #require(MentionPreviewLoader.partImage(named: "Mug", meshPath: mesh, side: 120))
+        #expect(mug.size.width == 120)
+        #expect(MentionPreviewLoader.partImage(named: "Nothing", meshPath: mesh) == nil, "a name the mesh lacks draws nothing")
+        #expect(MentionPreviewLoader.partImage(named: "Mug", meshPath: "/no/such/file") == nil)
     }
 }

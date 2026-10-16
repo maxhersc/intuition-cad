@@ -720,7 +720,15 @@ struct Composer: View {
             // room for the list by growing the box upward, and it can never
             // run off the edge. A floating list did.
             if !matches.isEmpty {
-                MentionList(matches: matches, highlighted: highlighted) { choose($0) }
+                HStack(alignment: .top, spacing: 12) {
+                    MentionList(matches: matches, highlighted: highlighted,
+                                hover: { highlighted = $0 }, choose: { choose($0) })
+                    if matches.indices.contains(highlighted) {
+                        MentionPreview(mention: matches[highlighted], project: model.composerProject?.url,
+                                       mesh: model.latestMesh)
+                            .padding(.top, 6)
+                    }
+                }
             }
             if let photo = model.currentAttachment {
                 AttachmentChip(path: photo) { model.setAttachment(nil) }
@@ -914,6 +922,8 @@ struct Composer: View {
 struct MentionList: View {
     let matches: [Mention]
     let highlighted: Int
+    /// The pointer is over this row; it takes the highlight, as the arrow keys do.
+    let hover: (Int) -> Void
     let choose: (Mention) -> Void
 
     var body: some View {
@@ -941,6 +951,7 @@ struct MentionList: View {
                                 in: .rect(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in if inside { hover(row) } }
                 .accessibilityLabel("\(mention.kind.rawValue) \(mention.name)")
             }
         }
