@@ -17,6 +17,7 @@ import agents
 import faces
 import gui_bridge
 import pipeline
+import rewind_edit
 import session as design_session
 
 # The kernel's own descriptors for the two bores of the 80 x 40 x 3 bracket
@@ -208,6 +209,109 @@ try:
 finally:
     pipeline.lead_turn = real_lead
 
+
+section("the lead is told which action made each picked face")
+import face_origin  # noqa: E402
+
+BRACKET_PLAN = {"parameters": [], "steps": ["1. [extrude_rectangle] 'L_Bracket' 80 x 40 x 3",
+                                           "2. [hole] two Ø8 holes at (-25, 0) and (25, 0)"]}
+BRACKET_RECIPE = [
+    {"seq": 0, "plan_step": 1, "action": "extrude_rectangle",
+     "args": {"body_name": "L_Bracket", "length_mm": 80, "width_mm": 40, "height_mm": 3},
+     "timeline_before": 0, "params_before": []},
+    {"seq": 1, "plan_step": 2, "action": "hole",
+     "args": {"body_name": "L_Bracket", "center_x_mm": -25, "center_y_mm": 0, "dia_mm": 8,
+              "more_centers_mm": "25,0"},
+     "timeline_before": 1, "params_before": []},
+]
+
+
+def built(selected, **over):
+    sess = design_session.DesignSession(
+        id="origin", brief="an L bracket", requirements={"part": "bracket"},
+        plan=json.loads(json.dumps(BRACKET_PLAN)), recipe=[dict(e) for e in BRACKET_RECIPE],
+        ended="completed", sync=design_session.MATCH,
+        selected_faces=faces.normalize(selected))
+    for k, v in over.items():
+        setattr(sess, k, v)
+    return sess
+
+
+one = built([HOLE_RIGHT])
+block = pipeline._lead_faces_block(one)
+line = numbered(block)[0]
+check("the picked hole's line says which action made it, in the recipe's own number",
+      "action 2 [hole] made this face" in line and "the Ø8 hole at (25, 0)" in line, line)
+check("  ...and that the one action made two, so a number on it changes both",
+      "made 2 like it" in line and "(Ø8 at (-25, 0))" in line and "unless it is split" in line,
+      line)
+check("  ...and the heading says the number is the one `recipe` shows",
+      "the number is the one `recipe` shows" in block)
+unmatched = built([TOP])
+check("a face no action claims keeps its line exactly as before, with no origin",
+      numbered(pipeline._lead_faces_block(unmatched))[0].count(" — ") == 0
+      and "made this face" not in pipeline._lead_faces_block(unmatched))
+check("a session with no recipe is shown exactly what it was before this existed",
+      pipeline._lead_faces_block(built([HOLE_RIGHT], recipe=[]))
+      == pipeline._lead_faces_block(design_session.DesignSession(
+          id="x", brief="b", selected_faces=faces.normalize([HOLE_RIGHT]))))
+both = built([HOLE_RIGHT, HOLE_LEFT])
+lines = numbered(pipeline._lead_faces_block(both))
+check("two picks of one action are told so on both lines",
+      "so are picked face 2" in lines[0] and "so are picked face 1" in lines[1], lines)
+check("the origin changes with the click: the other hole is the other centre",
+      face_origin.made_by(BRACKET_RECIPE, HOLE_LEFT).nth == 1
+      and face_origin.made_by(BRACKET_RECIPE, HOLE_RIGHT).nth == 2)
+
+LONG = "x" * 5000
+huge_recipe = [dict(BRACKET_RECIPE[1], plan_step=1, args=dict(
+    BRACKET_RECIPE[1]["args"], body_name=LONG,
+    more_centers_mm=",".join(f"{i * 3 - 60},{i}" for i in range(1, 40))))]
+worst = [dict(HOLE_RIGHT, index=i, body=LONG,
+              axis_point_mm=[3 * i - 60 + 3, i + 1, 0]) for i in range(40)]
+hugest = built(worst, recipe=huge_recipe)
+wb = pipeline._lead_faces_block(hugest)
+check("the worst case, with an origin on every line, is still inside the block's budget "
+      "and every line inside its clip",
+      len(wb) <= pipeline.LEAD_FACES_BLOCK_CHARS and len(numbered(wb)) == pipeline.LEAD_FACES_SHOWN
+      and max(len(l) for l in numbered(wb)) <= pipeline.LEAD_FACE_LINE_CHARS,
+      (len(wb), max(len(l) for l in numbered(wb))))
+
+look = pipeline._lead_recipe(one)
+check("`recipe` shows the same lines, beside the numbered actions they name",
+      "THE FACES THE USER PICKED, AND THE ACTION THAT MADE EACH" in look
+      and look.index("THE ACTIONS THAT BUILT THE PART") < look.index("THE FACES THE USER PICKED")
+      and "action 2 [hole] made this face" in look)
+check("  ...and with nothing picked it has no such section",
+      "THE FACES THE USER PICKED" not in pipeline._lead_recipe(built([])))
+check("`recipe` teaches the split, which is how a pick of one of several becomes a change",
+      '"change": "split"' in look and "takes ONE centre out of a `hole`" in look)
+words = pipeline._words_with_faces("make this hole 10 mm", one)
+check("the stages that make the change are told the origin as well",
+      "action 2 [hole] made this face" in words)
+
+section("a pick reaches a rewind that changes only that hole")
+real_decision, real_run = pipeline.get_agent_decision, pipeline.run_from
+sent = {}
+try:
+    pipeline.get_agent_decision = lambda agent, prompt, image=None, status=None: \
+        pipeline.parse_agent_output(json.dumps(
+            {"thought": "t", "tool": "rewind", "instruction": "make the picked hole 10 mm",
+             "changes": [{"change": "split", "entry": 2, "centre": 2,
+                          "set": {"dia_mm": 10}}]}), agent)
+    pipeline.run_from = lambda sess, start, instruction="", **kw: sent.update(
+        start=start, changes=kw.get("changes")) or "(stubbed)"
+    pipeline.lead_turn("make this hole 10 mm", [], built([HOLE_RIGHT]), None)
+finally:
+    pipeline.get_agent_decision, pipeline.run_from = real_decision, real_run
+check("the lead's split reaches the rewind as written",
+      sent.get("start") == "rewind" and sent["changes"][0]["change"] == "split", sent)
+done = rewind_edit.apply(BRACKET_RECIPE, BRACKET_PLAN, sent["changes"])
+check("  ...and the harness turns it into two holes, only the picked one at Ø10",
+      not isinstance(done, str)
+      and [(e["args"]["center_x_mm"], e["args"]["dia_mm"]) for e in done.recipe[1:]]
+      == [(-25, 8), (25.0, 10)], done)
+
 section("the session and the bridge")
 kept = design_session.DesignSession(id="s", brief="b", selected_faces=faces.normalize([TOP]))
 back = design_session.DesignSession.from_dict(json.loads(json.dumps(kept.to_dict())))
@@ -233,4 +337,4 @@ check("only a list is taken off the wire",
       if hasattr(gui_bridge.Bridge, "start") else
       'isinstance(cmd.get("selection"), list)' in Path(gui_bridge.__file__).read_text())
 
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=58))

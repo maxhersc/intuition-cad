@@ -353,4 +353,101 @@ check("  ...and the same change applies once the step is inferred from its twin"
       not isinstance(got, str) and got.recipe[3]["args"]["dia_mm"] == 5
       and [e["plan_step"] for e in got.recipe] == [1, 2, 3, 3, 4], got)
 
+section("a split takes one centre out of a hole that cuts several")
+MULTI = copy.deepcopy(RECIPE)
+MULTI[2]["args"] = {"body_name": "Lid", "center_x_mm": -20, "center_y_mm": 10, "dia_mm": 3.4,
+                    "more_centers_mm": "20,10, 0,-10"}
+MULTI_BEFORE = copy.deepcopy(MULTI)
+split = lambda centre, **kw: {"change": "split", "entry": 3, "centre": centre,
+                              "set": {"dia_mm": 5}, **kw}
+got = run(split(2), recipe=MULTI)
+holes = [e for e in got.recipe if e["action"] == "hole"] if not isinstance(got, str) else []
+check("the picked centre becomes a hole of its own, with the new diameter and every "
+      "other slot as it was",
+      len(holes) == 2 and holes[1]["args"] == {"body_name": "Lid", "center_x_mm": 20.0,
+                                                 "center_y_mm": 10.0, "dia_mm": 5}, holes)
+check("  ...the hole left behind keeps the other centres, in order, at the old size",
+      holes[0]["args"] == {"body_name": "Lid", "center_x_mm": -20, "center_y_mm": 10,
+                           "dia_mm": 3.4, "more_centers_mm": "0,-10"}, holes[0])
+check("  ...both belong to the plan step the hole had, and nothing else moved",
+      [e["plan_step"] for e in got.recipe] == [1, 2, 3, 3, 4]
+      and [e["action"] for e in got.recipe]
+      == ["user_parameters", "extrude_rectangle", "hole", "hole", "chamfer_edges"], got.recipe)
+check("  ...entries before and after are exactly as they were, timeline and all",
+      got.recipe[0] == MULTI[0] and got.recipe[1] == MULTI[1] and got.recipe[4] == MULTI[3])
+check("  ...the replay starts at the split hole and covers both of its parts",
+      got.first == 2 and got.changed == [2, 3], (got.first, got.changed))
+check("  ...both are the lead's entry 3, for a failure to be reported in its numbers",
+      got.origin == [1, 2, 3, 3, 4], got.origin)
+check("  ...the new entry carries no recorded timeline: the replay records its own",
+      "timeline_before" not in got.recipe[3] and "seq" not in got.recipe[3], got.recipe[3])
+check("  ...it says what it did, and that the plan line still reads as before",
+      any("centre 2 (20, 10)" in ln and "dia_mm 3.4 -> 5" in ln for ln in got.lines)
+      and any("plan step 3 still reads" in n for n in got.notes), (got.lines, got.notes))
+check("  ...the input was not touched", MULTI == MULTI_BEFORE)
+
+got = run(split(1), recipe=MULTI)
+check("splitting the FIRST centre makes the next one the hole's own first centre",
+      got.recipe[2]["args"]["center_x_mm"] == 20.0
+      and got.recipe[2]["args"]["more_centers_mm"] == "0,-10"
+      and got.recipe[3]["args"]["center_x_mm"] == -20.0, got.recipe[2:4])
+got = run(split(1), split(3), recipe=MULTI)
+check("two centres split at once: the middle one stays, the others move out",
+      [e["args"]["center_x_mm"] for e in got.recipe if e["action"] == "hole"]
+      == [20.0, -20.0, 0.0], got.recipe)
+two = {"change": "split", "entry": 3, "centre": 1, "set": {"dia_mm": 5}}
+three = dict(two, centre=2, set={"dia_mm": 6})
+four = dict(two, centre=3, set={"dia_mm": 7})
+got = run(two, three, four, recipe=MULTI)
+check("splitting EVERY centre leaves no hole behind: three holes, the first in its place",
+      [(e["args"]["center_x_mm"], e["args"]["dia_mm"]) for e in got.recipe if e["action"] == "hole"]
+      == [(-20.0, 5), (20.0, 6), (0.0, 7)]
+      and got.recipe[2].get("timeline_before") == 2, got.recipe)
+got = run(split(2, step="3. [hole] 'Lid' Ø3.4 at (-20, 10) and (0, -10), Ø5 at (20, 10)"),
+          recipe=MULTI)
+check("a `step` rewrites the plan line, as it does for a number",
+      not isinstance(got, str) and "Ø5 at (20, 10)" in got.plan["steps"][2], got)
+check("a split can move the new hole as well as resize it",
+      run({"change": "split", "entry": 3, "centre": 2,
+           "set": {"center_x_mm": 30, "dia_mm": 5}}, recipe=MULTI).recipe[3]["args"]["center_x_mm"] == 30)
+check("a split and a number on another entry travel together",
+      not isinstance(run(split(2), {"change": "number", "entry": 4, "slot": "distance_mm",
+                                    "to": 0.3}, recipe=MULTI), str))
+
+for name, changes, why in (
+    ("an action that cuts one thing",
+     [{"change": "split", "entry": 2, "centre": 1, "set": {"length_mm": 5}}], "only hole can be split"),
+    ("a hole with one centre", [split(1)], "nothing to split off"),
+    ("a centre it does not have", [split(4)], "from 1 to 3"),
+    ("centre 0", [split(0)], "from 1 to 3"),
+    ("a centre named by a string", [split("2")], "whole number"),
+    ("a fractional centre", [split(1.5)], "whole number"),
+    ("nothing set", [{"change": "split", "entry": 3, "centre": 2}], "changes nothing"),
+    ("an empty set", [split(2, **{"set": {}})], "changes nothing"),
+    ("a slot the hole does not have", [split(2, **{"set": {"depth_mm": 3}})], "no slot"),
+    ("the list the split manages", [split(2, **{"set": {"more_centers_mm": "1,2"}})],
+     "split itself manages"),
+    ("a list as a value", [split(2, **{"set": {"dia_mm": [4, 5]}})], "not a value"),
+    ("the same centre twice", [split(2), split(2)], "a second time"),
+    ("an entry that does not exist", [dict(split(2), entry=9)], "no entry 9"),
+    ("a split and a number on one entry",
+     [split(2), {"change": "number", "entry": 3, "slot": "dia_mm", "to": 4}],
+     "split and also changed"),
+    ("a split and a remove of one entry", [split(2), {"change": "remove", "entry": 3}],
+     "split and also changed or removed"),
+):
+    recipe = RECIPE if name == "a hole with one centre" else MULTI
+    got = run(*changes, recipe=recipe)
+    check(f"refused: {name}", isinstance(got, str) and why in got, got)
+unreadable = copy.deepcopy(MULTI)
+unreadable[2]["args"]["center_x_mm"] = "hole_x"
+check("a centre that is not a number or a parameter is refused, not guessed",
+      "cannot be read" in str(run(split(2), recipe=unreadable)))
+named = copy.deepcopy(MULTI)
+named[2]["args"]["center_x_mm"] = "hole_x"
+param_plan = dict(PLAN, parameters=PLAN["parameters"] + [{"name": "hole_x", "value_mm": -20}])
+got = rw.apply(named, param_plan, [split(2)])
+check("  ...but one stated in the plan's parameters is read, and stays parametric when it stays",
+      not isinstance(got, str) and got.recipe[2]["args"]["center_x_mm"] == "hole_x", got)
+
 raise SystemExit(report(min_checks=77))

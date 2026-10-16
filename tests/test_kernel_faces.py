@@ -15,8 +15,15 @@ SKIPS when no kernel is installed.
 """
 import json
 import math
+import os
+
+os.environ["AI_CAD_BACKEND"] = "kernel"     # before fusion_actions is imported
 
 from _harness import check, report, section
+
+import face_origin
+import fusion_actions
+import rewind_edit
 
 from _kernel_harness import K, TMP, SLOW, fresh, ok  # noqa: E402
 
@@ -161,7 +168,86 @@ check("  ...the same face of each is the same size and apart by position",
       and bodies["Left"]["faces"][0]["centroid_mm"][0]
       < bodies["Right"]["faces"][0]["centroid_mm"][0])
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("Which action made each face — against the real kernel")
+
+PLAN = {"parameters": [], "steps": ["1. [extrude_rectangle] 'P' 80 x 40 x 10, R4 corners",
+                                    "2. [hole] 'P' two Ø8 holes at (-25, 0) and (25, 0)",
+                                    "3. [cut_pocket] 'P' 20 x 10 x 4 at (0, 10)",
+                                    "4. [extrude_rectangle] cut a 10 x 6 opening at (0, -10)"]}
+RECIPE = [
+    {"action": "extrude_rectangle", "plan_step": 1,
+     "args": {"body_name": "P", "length_mm": 80, "width_mm": 40, "height_mm": 10,
+              "corner_r_mm": 4}},
+    {"action": "hole", "plan_step": 2,
+     "args": {"body_name": "P", "center_x_mm": -25, "center_y_mm": 0, "dia_mm": 8,
+              "more_centers_mm": "25,0"}},
+    {"action": "cut_pocket", "plan_step": 3,
+     "args": {"body_name": "P", "center_x_mm": 0, "center_y_mm": 10, "length_mm": 20,
+              "width_mm": 10, "depth_mm": 4}},
+    {"action": "extrude_rectangle", "plan_step": 4,
+     "args": {"body_name": "P", "length_mm": 10, "width_mm": 6, "height_mm": 20,
+              "center_y_mm": -10, "operation": "cut", "base_z_mm": -5}},
+]
+
+
+def replay(recipe):
+    """Run *recipe*'s entries in a fresh kernel, as the harness replays them."""
+    fresh()
+    for entry in recipe:
+        action = fusion_actions.get(entry["action"])
+        reply = ok(fusion_actions.render(action, entry["args"]))
+        assert reply["status"] == "success", (entry, reply["error"])
+
+
+def pieces(body="P"):
+    part = only_body(body)
+    return [dict(f, body=body, index=i) for i, f in enumerate(part["faces"])]
+
+
+replay(RECIPE)
+every = pieces()
+claimed = [(f, face_origin.origins(RECIPE, f)) for f in every]
+check("every face of a part built from four actions is claimed by exactly one of them",
+      len(every) == 21 and all(len(c) == 1 for _, c in claimed),
+      [(f["kind"], [o.entry for o in c]) for f, c in claimed])
+made = {}
+for f, c in claimed:
+    if c:
+        made.setdefault(c[0].entry, []).append(f)
+check("  ...1 made the block (4 corners, 4 sides, top, bottom), 2 the bores, 3 the pocket "
+      "(floor and 4 walls), 4 the opening (4 walls)",
+      {k: len(v) for k, v in made.items()} == {1: 10, 2: 2, 3: 5, 4: 4},
+      {k: len(v) for k, v in made.items()})
+bores = sorted(made.get(2, []), key=lambda f: f["centroid_mm"][0])
+left, right = (face_origin.made_by(RECIPE, f) for f in bores)
+check("THE TWO IDENTICAL BORES ARE ONE ACTION, AND EACH KNOWS WHICH CENTRE IT IS",
+      left.entry == right.entry == 2 and (left.nth, right.nth) == (1, 2)
+      and left.of == 2 and left.splittable, (left, right))
+
+# THE WHOLE ROUTE: pick one bore, split it out, change its size, replay -----
+rewound = rewind_edit.apply(RECIPE, PLAN, [
+    {"change": "split", "entry": 2, "centre": right.nth, "set": {"dia_mm": 10}}])
+check("the harness splits the picked centre out of the hole", not isinstance(rewound, str),
+      rewound)
+replay(rewound.recipe)
+after = pieces()
+holes = sorted((f for f in after if f["kind"] == "cylinder" and f.get("concave")
+                and abs(f["axis"][2]) == 1.0 and f["bbox_mm"][2] < 0.01 and f["radius_mm"] < 6),
+               key=lambda f: f["centroid_mm"][0])
+check("replayed in the real kernel, ONLY the picked bore changed: -25 is still Ø8, +25 is Ø10",
+      [(round(f["centroid_mm"][0]), f["radius_mm"] * 2) for f in holes]
+      == [(-25, 8.0), (25, 10.0)], [(f["centroid_mm"][0], f["radius_mm"]) for f in holes])
+check("  ...and the rest of the part is untouched: the same 21 faces, each still "
+      "claimed by one action",
+      len(after) == 21 and all(len(face_origin.origins(rewound.recipe, f)) == 1 for f in after),
+      [(f["kind"], [o.entry for o in face_origin.origins(rewound.recipe, f)])
+       for f in after if len(face_origin.origins(rewound.recipe, f)) != 1])
+again = [face_origin.made_by(rewound.recipe, f) for f in holes]
+check("  ...and after the split each bore is its own action, so a second pick is exact",
+      all(again) and again[0].entry != again[1].entry and all(o.of == 1 for o in again), again)
+
 K.stop()
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
-raise SystemExit(report(min_checks=17))
+raise SystemExit(report(min_checks=26))

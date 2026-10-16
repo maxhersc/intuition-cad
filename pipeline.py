@@ -90,6 +90,7 @@ import budget as run_budget
 import backend
 import convergence
 import design_checks
+import face_origin
 import faces as face_picks
 import fusion_actions
 import ledger
@@ -10662,8 +10663,13 @@ def _lead_design_block(sess: "design_session.DesignSession",
 #: Faces the lead is shown. Each is one line of at most `LEAD_FACE_LINE_CHARS`,
 #: so the block is bounded without being cut off at its end.
 LEAD_FACES_SHOWN = 8
-LEAD_FACE_LINE_CHARS = 260
-LEAD_FACES_BLOCK_CHARS = 2600
+#: A face in words (clipped to `LEAD_FACE_WORDS_CHARS`), then — when an action of
+#: the recipe is found to have made it (`face_origin`) — which one, clipped to
+#: `LEAD_FACE_ORIGIN_CHARS`.
+LEAD_FACE_WORDS_CHARS = 260
+LEAD_FACE_ORIGIN_CHARS = 300
+LEAD_FACE_LINE_CHARS = LEAD_FACE_WORDS_CHARS + LEAD_FACE_ORIGIN_CHARS + 4
+LEAD_FACES_BLOCK_CHARS = 5200
 
 
 def _lead_faces_block(sess: "design_session.DesignSession") -> str:
@@ -10682,18 +10688,32 @@ def _lead_faces_block(sess: "design_session.DesignSession") -> str:
                       "The user clicked these faces on the part as it stands now. Body, then what "
                       "the face is, where, and how big, in millimetres (Z is up, the front is -Y). "
                       "Their message says what to do with them: the faces say WHICH feature they "
-                      "mean. Where two faces are alike, the position tells them apart."] + body)
+                      "mean. Where two faces are alike, the position tells them apart. Where a line ends "
+                      "with an action, the harness matched the face to that action's own "
+                      "position and size, and the number is the one `recipe` shows."] + body)
 
 
 def _face_lines(sess: "design_session.DesignSession") -> list[str]:
     """One clipped line per selected face, `LEAD_FACES_SHOWN` at most, then a count
-    of the rest. Empty when nothing is selected."""
-    chosen = list(getattr(sess, "selected_faces", None) or [])
-    lines = [_clip(f"{n}. body '{face.get('body', '?')}': {face_picks.describe(face)}",
-                   LEAD_FACE_LINE_CHARS)
-             for n, face in enumerate(chosen[:LEAD_FACES_SHOWN], start=1)]
-    if len(chosen) > LEAD_FACES_SHOWN:
-        lines.append(f"(+{len(chosen) - LEAD_FACES_SHOWN} more)")
+    of the rest. Empty when nothing is selected.
+
+    A line says what the face is and where, then — only when the harness has
+    found it by arithmetic (`face_origin`) — which action of the recipe made it.
+    Nothing here asks a model which action that is.
+    """
+    chosen = list(getattr(sess, "selected_faces", None) or [])[:LEAD_FACES_SHOWN]
+    origins = face_origin.lines(sess.recipe, chosen, face_origin.parameter_table(sess.plan)) \
+        if getattr(sess, "recipe", None) else [""] * len(chosen)
+    lines = []
+    for n, (face, origin) in enumerate(zip(chosen, origins), start=1):
+        text = _clip(f"{n}. body '{face.get('body', '?')}': {face_picks.describe(face)}",
+                     LEAD_FACE_WORDS_CHARS)
+        if origin:
+            text += " — " + _clip(origin, LEAD_FACE_ORIGIN_CHARS)
+        lines.append(text)
+    total = len(getattr(sess, "selected_faces", None) or [])
+    if total > LEAD_FACES_SHOWN:
+        lines.append(f"(+{total - LEAD_FACES_SHOWN} more)")
     return lines
 
 
@@ -10802,11 +10822,26 @@ def _lead_recipe(sess: "design_session.DesignSession", actions=None) -> str:
                if isinstance(p, dict)) or "none"),
            "THE ACTIONS THAT BUILT THE PART (name them by these numbers):",
            rewind_edit.numbered(sess.recipe)]
+        + _recipe_faces_section(sess)
         + ([example] if example else [])
         + ["THE CATALOG (an index of every action; slots for the ones the part "
            "uses and the ones you named — ask again with `actions` for more):",
            fusion_actions.builder_view(focus=shown)]
         + ([f"NOT IN THE CATALOG: {', '.join(unknown)}"] if unknown else []))
+
+
+def _recipe_faces_section(sess: "design_session.DesignSession") -> list[str]:
+    """The faces the user picked, beside the actions they are named against.
+
+    Only on a turn with a selection. The same lines as the faces block, so the
+    action numbers the lead sees there and here are the same numbers.
+    """
+    body = _face_lines(sess)
+    if not body:
+        return []
+    return ["THE FACES THE USER PICKED, AND THE ACTION THAT MADE EACH (matched by "
+            "position and size, not guessed; a face with no action named could not "
+            "be matched to one):"] + body
 
 
 def _lead_inspect(sess: "design_session.DesignSession") -> str:
