@@ -272,6 +272,7 @@ struct PartView: NSViewRepresentable {
 struct PartCard: View {
     let mesh: String
     let image: String?
+    var markUpAllowed = false
     /// Bumped to put the view back where it started.
     @State private var reset = 0
 
@@ -296,6 +297,7 @@ struct PartCard: View {
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
+                if markUpAllowed, let image { MarkUpButton(image: image).padding(.leading, 4) }
             }
             Spacer(minLength: 80)
         }

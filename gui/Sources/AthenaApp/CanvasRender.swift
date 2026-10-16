@@ -50,7 +50,7 @@ enum CanvasRender {
         }
     }
 
-    private static func draw(_ element: CanvasElement, colour: CGColor, in context: CGContext) {
+    static func draw(_ element: CanvasElement, colour: CGColor, in context: CGContext) {
         let p = element.points.map(\.cg)
         context.saveGState()
         defer { context.restoreGState() }

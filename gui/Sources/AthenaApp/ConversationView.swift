@@ -128,6 +128,12 @@ struct ItemView: View {
     let item: Item
     let design: Design
 
+    /// Only the part as it NOW stands can be marked up: the marks are about
+    /// that picture, and the pipeline is told so.
+    private var isLatestRender: Bool {
+        design.items.last { $0.kind == .render }?.id == item.id
+    }
+
     var body: some View {
         switch item.kind {
         case .user:
@@ -147,9 +153,9 @@ struct ItemView: View {
             }
         case .render:
             if let mesh = item.mesh, FileManager.default.fileExists(atPath: mesh) {
-                PartCard(mesh: mesh, image: item.image)
+                PartCard(mesh: mesh, image: item.image, markUpAllowed: isLatestRender)
             } else if let path = item.image {
-                RenderCard(path: path, fromKernel: model.cad.isKernel)
+                RenderCard(path: path, fromKernel: model.cad.isKernel, markUpAllowed: isLatestRender)
             }
         case .question:
             QuestionCard(question: item.text, answered: item.answered)
@@ -314,6 +320,7 @@ struct RenderCard: View {
     let path: String
     /// The picture came from Athena's own CAD rather than from Fusion.
     var fromKernel = false
+    var markUpAllowed = false
 
     var body: some View {
         HStack {
@@ -342,6 +349,7 @@ struct RenderCard: View {
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
+                if markUpAllowed { MarkUpButton(image: path).padding(.leading, 4) }
             }
             Spacer(minLength: 80)
         }
@@ -697,6 +705,15 @@ struct Composer: View {
             if let photo = model.currentAttachment {
                 AttachmentChip(path: photo) { model.setAttachment(nil) }
             }
+            if !model.currentCanvases.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(model.currentCanvases) { document in
+                        CanvasChip(document: document,
+                                   open: { model.editCanvas(document.id) },
+                                   remove: { model.removeCanvas(document.id) })
+                    }
+                }
+            }
             TextField(placeholder, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 17))
@@ -710,8 +727,9 @@ struct Composer: View {
                 .onSubmit(send)
 
             HStack(spacing: 14) {
-                Button {
-                    choosingPhoto = true
+                Menu {
+                    Button("Attach a Reference Photo…") { choosingPhoto = true }
+                    Button("Draw a Sketch…") { model.openCanvas() }
                 } label: {
                     // Drawn like the send button when the box is empty, in the
                     // same pale grey as the context ring at 0: send is then the
@@ -722,8 +740,11 @@ struct Composer: View {
                         .frame(width: 28, height: 28)
                         .background(ContextRing.restingFill, in: .circle)
                 }
-                .help("Attach a reference photo (⇧⌘A)")
-                .accessibilityLabel("Attach reference photo")
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Attach a reference photo (⇧⌘A) or draw a sketch (⇧⌘D)")
+                .accessibilityLabel("Attach a photo or draw a sketch")
 
                 Spacer()
 
@@ -998,6 +1019,23 @@ struct ContextReadoutView: View {
 
 extension Notification.Name {
     static let attachPhoto = Notification.Name("AthenaAttachPhoto")
+}
+
+/// "Mark up" under the part's latest picture: draw on it to show where a
+/// change goes. Opens the canvas editor on that picture.
+struct MarkUpButton: View {
+    @Environment(AppModel.self) private var model
+    let image: String
+
+    var body: some View {
+        Button { model.markUp(renderAt: image) } label: {
+            Label("Mark up", systemImage: "pencil.tip.crop.circle")
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 14))
+        .foregroundStyle(.secondary)
+        .help("Draw on this picture to show where a change goes")
+    }
 }
 
 // MARK: - Empty state

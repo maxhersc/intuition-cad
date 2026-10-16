@@ -156,6 +156,11 @@ struct Design: Identifiable, Codable, Hashable {
     /// after every turn and sent with the next one.
     var history: [[String: String]] = []
     var attachment: String?
+    /// The drawings made for this design (a sketch, or marks on its render).
+    /// Optional so designs saved before the canvas still decode. They are
+    /// saved as strokes, not pixels: the picture sent to the pipeline is drawn
+    /// again from them on every send (`reference(forDesignAt:)`).
+    var canvases: [CanvasDocument]?
     var parameters: [Parameter] = []
     var tokens = 0
     var imported = false
@@ -257,6 +262,11 @@ final class AppModel {
     var busySession: Design.ID?
     /// The photo attached in the new-design composer, before a design exists.
     var draftAttachment: String?
+    /// The drawings made in the new-design composer, before a design exists.
+    var draftCanvases: [CanvasDocument] = []
+    /// The canvas editor, while it is open. Worked on as a copy and written
+    /// back only by Done, so closing it any other way changes nothing.
+    var canvasEditing: CanvasEditing?
     var composerNotice: String?
 
     // Bridge status, from its `ready` event.
@@ -363,7 +373,7 @@ final class AppModel {
         return designs.first { $0.id == selection }
     }
 
-    private func index(of id: Design.ID) -> Int? {
+    func index(of id: Design.ID) -> Int? {
         designs.firstIndex { $0.id == id }
     }
 
@@ -408,6 +418,8 @@ final class AppModel {
             draftProject = nil
             design.attachment = draftAttachment
             draftAttachment = nil
+            design.canvases = draftCanvases.isEmpty ? nil : draftCanvases
+            draftCanvases = []
             designs.insert(design, at: 0)
             selection = design.id
             start(designIndex: 0, text: text, demo: demo)
@@ -419,14 +431,20 @@ final class AppModel {
     }
 
     private func start(designIndex i: Int, text: String, demo: Bool) {
-        designs[i].items.append(Item(kind: .user, text: text, image: designs[i].attachment))
+        // What goes with this message: the drawings as one picture, else the
+        // photo. Decided here, once, so the bubble shows exactly what is sent.
+        let reference = reference(forDesignAt: i)
+        designs[i].items.append(Item(kind: .user, text: text, image: reference?.path))
         designs[i].status = .running
         busySession = designs[i].id
         var command: [String: Any] = [
             "cmd": "input", "session": designs[i].id.uuidString, "text": text,
             "history": designs[i].history, "demo": demo,
         ]
-        if let image = designs[i].attachment { command["image"] = image }
+        if let reference {
+            command["image"] = reference.path
+            command["image_kind"] = reference.kind
+        }
         if let project = project(of: designs[i]) { command["project"] = project.path }
         bridge.send(command)
         touch(i)
@@ -448,6 +466,12 @@ final class AppModel {
     }
 
     func setAttachment(_ path: String?) {
+        // One reference at a time: it is one slot in the pipeline, and quietly
+        // choosing between a photo and a drawing would drop one of them.
+        if path != nil, !currentCanvases.isEmpty {
+            composerNotice = "Remove the drawing first — a design takes one reference at a time."
+            return
+        }
         if let id = selection, let i = index(of: id) {
             designs[i].attachment = path
             scheduleSave()
