@@ -21,6 +21,29 @@ struct PartTests {
 
     // MARK: Reading the mesh
 
+    /// The kernel now lists each body's faces (descriptors and the triangles
+    /// that are each one's) for face selection. A mesh that carries them must
+    /// still draw exactly as one that does not.
+    @Test func aMeshThatListsItsFacesStillLoadsAndDrawsTheSame() throws {
+        let plain = try Self.bodies()
+        var root = try #require(JSONSerialization.jsonObject(
+            with: Data(contentsOf: URL(fileURLWithPath: try Self.fixture()))) as? [String: Any])
+        var listed = try #require(root["bodies"] as? [[String: Any]])
+        listed[0]["faces"] = [["kind": "plane", "normal": [0.0, 0.0, 1.0], "area_mm2": 12.5,
+                               "centroid_mm": [0.0, 0.0, 3.0], "first_triangle": 0,
+                               "triangle_count": 2],
+                              ["kind": "cylinder", "concave": true, "radius_mm": 4.0,
+                               "first_triangle": 2, "triangle_count": 116]]
+        root["bodies"] = listed
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("with-faces-\(UUID().uuidString).json")
+        try JSONSerialization.data(withJSONObject: root).write(to: url)
+        let withFaces = try #require(PartMesh.load(path: url.path))
+        #expect(withFaces.map(\.name) == plain.map(\.name))
+        #expect(withFaces.map(\.triangleCount) == plain.map(\.triangleCount))
+        #expect(withFaces[0].vertices == plain[0].vertices)
+    }
+
     @Test func aRealMeshFromTheKernelLoads() throws {
         let bodies = try Self.bodies()
         #expect(bodies.map(\.name) == ["Mug", "Coaster"])

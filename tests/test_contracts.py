@@ -741,7 +741,7 @@ check("the stages that decide or judge the form get the photo",
       PIPELINE_SRC_REF.count("image_path=ctx.ref_photo()") >= 2,
       f"{PIPELINE_SRC_REF.count('image_path=ctx.ref_photo()')} stages")
 check("the reviewers composite it into the sheet",
-      PIPELINE_SRC_REF.count("review_image(ctx.ref_photo())") >= 2)
+      PIPELINE_SRC_REF.count("review_image(ctx.wanted_photo())") >= 2)
 
 # Handing a builder an image would silently move it off NVIDIA_CODE_MODEL,
 # because call_vision_model switches to VISION_MODEL and ignores text_model.
@@ -1254,8 +1254,9 @@ check("a user photo is described as the user's",
       "The user attached" in pipeline._photo_origin(_mine))
 check("a fetched one is described as evidence, not as a preference",
       "not one the user chose" in pipeline._photo_origin(_theirs))
-check("the reviewers' WANTED cell is fed from the same ref_photo()",
-      PIPELINE_SRC_REF.count("review_image(ctx.ref_photo())") >= 2,
+check("the reviewers' WANTED cell is fed from the same photo (wanted_photo "
+      "is ref_photo() except for an annotation)",
+      PIPELINE_SRC_REF.count("review_image(ctx.wanted_photo())") >= 2,
       "which is what makes a fetched photo reach the built-part comparison")
 
 section("the defect rubric the reviewers share")

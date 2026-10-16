@@ -78,6 +78,8 @@ struct DesignCommands: Commands {
             .keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Remove Reference Photo") { model.setAttachment(nil) }
                 .disabled(model.currentAttachment == nil)
+            Button("Draw a Sketch…") { model.openCanvas() }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
             Divider()
             Button("Show Run Folder in Finder") {
                 if let dir = model.selected?.runDir {
