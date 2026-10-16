@@ -171,36 +171,45 @@ struct ItemView: View {
 
 struct UserBubble: View {
     let text: String
+    /// The reference photo attached to the message, if any.
     let image: String?
     var mentions: [Mention.Wire] = []
-    /// What the chips need to draw their pictures.
+    /// What the previews need to find what the names refer to.
     var project: URL?
     var mesh: String?
+
+    private var shown: [Mention] { mentions.map(\.mention) }
+
+    private var context: MentionContext {
+        MentionContext(project: project, mesh: mesh, photo: image)
+    }
+
+    /// What is shown as a name above the text because the text does not carry
+    /// it: references from a message sent before they were written into the
+    /// sentence, and the photo when it was not put into the sentence. Always a
+    /// name and an icon, never the picture; the picture is the hover preview.
+    private var apart: [Mention] {
+        var out = shown.filter { !text.contains($0.inlineToken) }
+        if let image {
+            let photo = Mention(kind: .photo, name: URL(fileURLWithPath: image).lastPathComponent)
+            if !text.contains(photo.inlineToken) { out.append(photo) }
+        }
+        return out
+    }
 
     var body: some View {
         HStack {
             Spacer(minLength: 120)
             VStack(alignment: .trailing, spacing: 6) {
-                if let image, let nsImage = NSImage(contentsOfFile: image) {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 120, height: 90)
-                        .clipShape(.rect(cornerRadius: 12))
-                }
-                if !mentions.isEmpty {
-                    let shown = mentions.map(\.mention)
+                if !apart.isEmpty {
                     ChipFlow(alignment: .trailing) {
-                        ForEach(shown) { mention in
-                            MentionChip(mention: mention, label: mention.label(among: shown),
-                                        project: project, mesh: mesh)
+                        ForEach(apart) { mention in
+                            MentionChip(mention: mention, label: mention.label(among: apart), context: context)
                         }
                     }
                 }
                 // The size it was typed at in the message box.
-                Text(text)
-                    .font(.system(size: 17))
-                    .textSelection(.enabled)
+                SentSentence(text: text, mentions: shown, context: context)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(.fill.tertiary, in: .rect(cornerRadius: 18))
@@ -687,11 +696,9 @@ struct Composer: View {
     @Environment(AppModel.self) private var model
     let placeholder: String
     var minLines = 1
-    @State private var draft = ""
+    /// The sentence, with its pills. See `PromptEditor`.
+    @State private var editor = PromptController()
     @State private var choosingPhoto = false
-    @FocusState private var focused: Bool
-    /// Where the caret is, which is what says whether an `@` is being typed.
-    @State private var selection: TextSelection?
     /// The project's files, read when an `@` is first typed there.
     @State private var files: [Mention] = []
     @State private var filesFor: String?
@@ -699,9 +706,6 @@ struct Composer: View {
     @State private var highlighted = 0
     /// The `@` that Escape closed, so it stays closed while it is being typed.
     @State private var dismissedAt: Int?
-    /// What has been picked from the list: shown as chips above the text and
-    /// sent with the message, never written into it.
-    @State private var chosen: [Mention] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -720,21 +724,11 @@ struct Composer: View {
                 }
                 .font(.system(size: 14.5))
             }
-            // One row for everything attached: the reference photo from the +
-            // button and what was picked with @, side by side, wrapping onto a
-            // second line only when they do not fit. They used to be two rows.
-            if model.currentAttachment != nil || !chosen.isEmpty {
-                ChipFlow {
-                    if let photo = model.currentAttachment {
-                        AttachmentChip(path: photo) { model.setAttachment(nil) }
-                    }
-                    ForEach(chosen) { mention in
-                        MentionChip(mention: mention, label: mention.label(among: chosen),
-                                    project: model.composerProject?.url, mesh: model.latestMesh) {
-                            chosen.removeAll { $0.id == mention.id }
-                        }
-                    }
-                }
+            // The reference photo from the + button. Drag it into the sentence
+            // to say where in it the photo belongs; it stays here as well,
+            // since it is still attached to the message.
+            if let photo = model.currentAttachment, !editor.hasPhotoPill {
+                AttachmentChip(path: photo) { model.setAttachment(nil) }
             }
             // In the box's own layout, above the text, rather than floating:
             // the box sits at the bottom of the window, so the window makes
@@ -745,31 +739,17 @@ struct Composer: View {
                     MentionList(matches: matches, highlighted: highlighted,
                                 hover: { highlighted = $0 }, choose: { choose($0) })
                     if matches.indices.contains(highlighted) {
-                        MentionPreview(mention: matches[highlighted], project: model.composerProject?.url,
-                                       mesh: model.latestMesh)
+                        MentionPreview(mention: matches[highlighted], context: hoverContext())
                             .padding(.top, 6)
                     }
                 }
             }
-            TextField(placeholder, text: $draft, selection: $selection, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 17))
-                .lineLimit(minLines...10)
-                // About a line and a quarter tall at rest (17 pt text is ~20 pt
-                // a line), so the box is not cramped but not two lines either.
-                .frame(minHeight: 24, alignment: .topLeading)
-                .focused($focused)
-                // Typing stays open while Athena works, so the next message
-                // can be written ahead; it is sent once the run is over.
-                .onSubmit(send)
-                // While the `@` list is open the keys belong to it. Each
-                // returns `.ignored` otherwise, so the box types as before.
-                .onKeyPress(.upArrow) { moveHighlight(-1) }
-                .onKeyPress(.downArrow) { moveHighlight(1) }
-                .onKeyPress(.return) { chooseHighlighted() }
-                .onKeyPress(.tab) { chooseHighlighted() }
-                .onKeyPress(.escape) { closeList() }
-                .onChange(of: draft) { highlighted = 0 }
+            // Typing stays open while Athena works, so the next message can be
+            // written ahead; it is sent once the run is over.
+            PromptEditor(controller: editor, placeholder: placeholder, minLines: minLines,
+                         onCommand: command, onDropImage: dropped, hoverContext: hoverContext)
+                .frame(height: editor.height)
+                .onChange(of: editor.plain) { highlighted = 0 }
                 .onChange(of: query) { _, now in if now != nil { loadFiles() } }
 
             HStack(spacing: 14) {
@@ -811,7 +791,7 @@ struct Composer: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Color(nsColor: .textBackgroundColor))
                             .frame(width: 28, height: 28)
-                            .background(draft.isEmpty ? ContextRing.restingFill : Color.primary, in: .circle)
+                            .background(editor.isEmpty ? ContextRing.restingFill : Color.primary, in: .circle)
                     }
                     // Not `.disabled`: that dims the whole button a second time,
                     // and the + beside it would no longer match. `send()`
@@ -846,13 +826,20 @@ struct Composer: View {
             }
             return true
         }
-        .onAppear { focused = true }
+        .onAppear { editor.focus() }
         // Hand the caret back when a run ends.
-        .onChange(of: isWorking) { _, working in if !working { focused = true } }
-        // Picked entries belong to the design and project they were picked in.
-        .onChange(of: model.selection) { chosen = []; focused = true }
+        .onChange(of: isWorking) { _, working in if !working { editor.focus() } }
+        // A part or file belongs to the design and project it was picked in, so
+        // in another design the pill goes back to being its name.
+        .onChange(of: model.selection) { editor.flattenPills(); editor.focus() }
+        // A photo pill points at the attached photo: gone when it is.
+        .onChange(of: model.currentAttachment) { _, now in
+            editor.removePhotoPills(except: now.map { URL(fileURLWithPath: $0).lastPathComponent })
+        }
         // Searching takes the keyboard; closing the search gives it back.
-        .onChange(of: model.searchActive) { _, active in focused = !active }
+        .onChange(of: model.searchActive) { _, active in
+            if active { editor.blur() } else { editor.focus() }
+        }
     }
 
     /// This design is running and not waiting on the user.
@@ -862,16 +849,40 @@ struct Composer: View {
     }
 
     private func send() {
-        // Return while a run is going keeps the draft; the button is Stop then.
-        guard !draft.isEmpty, !isWorking else { return }
-        // What was picked, plus anything typed out in full as `@name`.
-        var mentions = chosen
-        for typed in MentionText.referenced(in: draft, among: candidates) where !mentions.contains(typed) {
-            mentions.append(typed)
+        // Return while a run is going keeps the sentence; the button is Stop then.
+        guard !editor.isEmpty, !isWorking else { return }
+        let sentence = editor.serialized()
+        model.send(sentence.text, mentions: sentence.mentions)
+        editor.clear()
+    }
+
+    /// A key the editor would act on itself. While the `@` list is open the
+    /// arrows, Return, Tab and Escape belong to it; otherwise Return sends and
+    /// the rest are the text's own. True when the key was used here.
+    private func command(_ key: PromptCommand) -> Bool {
+        switch key {
+        case .up: return moveHighlight(-1)
+        case .down: return moveHighlight(1)
+        case .tab: return chooseHighlighted()
+        case .escape: return closeList()
+        case .enter:
+            // Never a new line: Shift-Return is that. While a run is going the
+            // sentence is kept, and `send` says so by doing nothing.
+            if !chooseHighlighted() { send() }
+            return true
         }
-        model.send(draft, mentions: mentions)
-        draft = ""
-        chosen = []
+    }
+
+    /// What a preview needs to find what a name refers to, here.
+    private func hoverContext() -> MentionContext {
+        MentionContext(project: model.composerProject?.url, mesh: model.latestMesh, photo: model.currentAttachment)
+    }
+
+    /// An image file dropped on the sentence: it becomes the reference photo,
+    /// and a pill marks where in the sentence it was put.
+    private func dropped(_ url: URL, at offset: Int) {
+        if model.currentAttachment != url.path { model.setAttachment(url.path) }
+        editor.insertPhoto(named: url.lastPathComponent, at: offset)
     }
 
     // MARK: @ mentions
@@ -879,16 +890,10 @@ struct Composer: View {
     /// What `@` can refer to here: the design's parts, then its project's files.
     private var candidates: [Mention] { model.mentionableParts + files }
 
-    /// The caret's offset in the draft, when nothing is selected.
-    private var caret: Int? {
-        guard let selection, case .selection(let range) = selection.indices,
-              range.isEmpty else { return nil }
-        return MentionText.caretOffset(range.lowerBound, in: draft)
-    }
-
     /// The `@` being typed, unless Escape closed it.
     private var query: MentionText.Query? {
-        guard let caret, let found = MentionText.activeQuery(in: draft, caret: caret),
+        guard let caret = editor.caret,
+              let found = MentionText.activeQuery(in: editor.plain, caret: caret),
               found.start != dismissedAt else { return nil }
         return found
     }
@@ -914,32 +919,29 @@ struct Composer: View {
         }
     }
 
-    private func moveHighlight(_ step: Int) -> KeyPress.Result {
-        guard !matches.isEmpty else { return .ignored }
+    private func moveHighlight(_ step: Int) -> Bool {
+        guard !matches.isEmpty else { return false }
         highlighted = (highlighted + step + matches.count) % matches.count
-        return .handled
+        return true
     }
 
-    private func chooseHighlighted() -> KeyPress.Result {
-        guard matches.indices.contains(highlighted) else { return .ignored }
+    private func chooseHighlighted() -> Bool {
+        guard matches.indices.contains(highlighted) else { return false }
         choose(matches[highlighted])
-        return .handled
+        return true
     }
 
-    private func closeList() -> KeyPress.Result {
-        guard let query else { return .ignored }
+    private func closeList() -> Bool {
+        guard let query else { return false }
         dismissedAt = query.start
-        return .handled
+        return true
     }
 
+    /// Put the pick into the sentence, where the `@` was.
     private func choose(_ mention: Mention) {
-        guard let query, let caret else { return }
-        if !chosen.contains(mention) { chosen.append(mention) }
-        let result = MentionText.remove(query, from: draft, caret: caret)
-        draft = result.text
-        let at = draft.index(draft.startIndex, offsetBy: result.caret)
-        selection = TextSelection(insertionPoint: at)
-        focused = true
+        guard let query else { return }
+        editor.insert(mention, label: mention.label(among: candidates), replacing: query)
+        editor.focus()
     }
 }
 
@@ -973,7 +975,7 @@ struct MentionList: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .contentShape(.rect)
-                    .background(row == highlighted ? Color.accentColor.opacity(0.18) : .clear,
+                    .background(row == highlighted ? Color.mention.opacity(0.18) : .clear,
                                 in: .rect(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
@@ -1045,6 +1047,16 @@ struct AttachmentChip: View {
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .background(.fill.tertiary, in: .rect(cornerRadius: 8))
+        // Drag it into the sentence to say where the photo belongs in it: the
+        // box takes an image file dropped on its text as a pill at that spot,
+        // and this chip goes, so the photo is in one place.
+        .draggable(URL(fileURLWithPath: path)) {
+            if let image = NSImage(contentsOfFile: path) {
+                Image(nsImage: image).resizable().scaledToFill().frame(width: 56, height: 56)
+                    .clipShape(.rect(cornerRadius: 8))
+            }
+        }
+        .help("Drag into your message to say where the photo goes")
     }
 }
 

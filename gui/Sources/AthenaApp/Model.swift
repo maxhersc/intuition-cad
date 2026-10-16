@@ -398,13 +398,16 @@ final class AppModel {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         composerNotice = nil
+        // The sentence as plain words, each reference as its name: for the
+        // name a design is given, and for an answer to a question.
+        let words = MentionText.plain(text, mentions: mentions)
 
         if let id = selection, let i = index(of: id) {
             if designs[i].status == .waiting && busySession == id {
                 // The bridge's `answer` is plain text, so a reference in an
                 // answer stays words; only a new message carries them.
-                designs[i].items.append(Item(kind: .user, text: text))
-                bridge.send(["cmd": "answer", "text": text])
+                designs[i].items.append(Item(kind: .user, text: words))
+                bridge.send(["cmd": "answer", "text": words])
                 touch(i)
                 return
             }
@@ -418,7 +421,7 @@ final class AppModel {
                 composerNotice = busyMessage
                 return
             }
-            var design = Design(name: Self.name(from: text))
+            var design = Design(name: Self.name(from: words))
             design.projectID = draftProject
             draftProject = nil
             design.attachment = draftAttachment
