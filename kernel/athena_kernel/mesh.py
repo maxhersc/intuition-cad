@@ -69,11 +69,74 @@ def _face_normals(vertices, triangles):
     return out
 
 
-def body_mesh(obj, deflection):
+#: The surface classes FreeCAD names, as the few kinds a person would say. A
+#: face the kernel cannot classify is "other" and still has everything below it.
+_SURFACE_KINDS = {"Plane": "plane", "Cylinder": "cylinder", "Cone": "cone",
+                  "Sphere": "sphere", "Toroid": "torus", "Torus": "torus"}
+
+
+def _round3(values):
+    # `+ 0.0` turns -0.0 into 0.0: a descriptor is read by people and compared
+    # by value, and "-0.0" is neither.
+    return [round(float(v), 3) + 0.0 for v in values]
+
+
+def face_info(face, first_triangle, triangle_count):
+    """What a person could say about one face, in millimetres: the facts the
+    pipeline needs to tell a selected face from every other one.
+
+    The face's own number is its place in the list that holds it, and means
+    something only for the mesh it came from — a change to the part renumbers
+    faces, so a selection must be cleared when the mesh is replaced.
+
+    Position is always there, because a symmetric part has faces that are
+    identical in every other way (the two holes of a bracket, the two ends of a
+    box): what separates them is where they are.
+    """
+    info = {"kind": "other", "first_triangle": first_triangle,
+            "triangle_count": triangle_count}
+    try:
+        info["kind"] = _SURFACE_KINDS.get(type(face.Surface).__name__, "other")
+        info["area_mm2"] = round(face.Area, 3)
+        c = face.CenterOfMass
+        info["centroid_mm"] = _round3((c.x, c.y, c.z))
+        b = model.bbox(face)
+        info["bbox_mm"] = _round3((b.XMin, b.YMin, b.ZMin, b.XMax, b.YMax, b.ZMax))
+        u0, u1, v0, v1 = face.ParameterRange
+        u, v = (u0 + u1) / 2.0, (v0 + v1) / 2.0
+        normal = face.normalAt(u, v)
+        # Only a flat face HAS a normal. A curved one has a different one at
+        # every point, and the one at its middle would read as a fact.
+        if info["kind"] == "plane":
+            info["normal"] = _round3((normal.x, normal.y, normal.z))
+        surface = face.Surface
+        if info["kind"] in ("cylinder", "cone", "sphere"):
+            centre = surface.Center
+            at = face.valueAt(u, v)
+            offset = at - centre
+            if info["kind"] != "sphere":
+                axis = surface.Axis
+                offset = offset - axis * offset.dot(axis)
+                info["axis"] = _round3((axis.x, axis.y, axis.z))
+            info["axis_point_mm"] = _round3((centre.x, centre.y, centre.z))
+            if info["kind"] != "cone":
+                info["radius_mm"] = round(surface.Radius, 3)
+            # A hole is a cylinder whose outward normal points at its axis.
+            info["concave"] = normal.dot(offset) < 0
+    except Exception:
+        pass
+    return info
+
+
+def body_mesh(obj, deflection, faces=None):
     """(vertices, normals, triangles, edge polylines) of one body, world mm.
 
     Tessellated FACE BY FACE: vertices are not shared across a crease, which
     is what lets each one carry a normal.
+
+    When a list is passed as *faces*, one `face_info` is appended to it per
+    face of the solid, in the order of `Shape.Faces`, with the run of
+    triangles that is that face's (a face that could not be meshed has none).
     """
     shape = model.shape_of(obj)
     vertices, normals, triangles = [], [], []
@@ -81,7 +144,11 @@ def body_mesh(obj, deflection):
         try:
             pts, tris = _triangulate(face, deflection)
         except Exception:
+            if faces is not None:
+                faces.append(face_info(face, len(triangles), 0))
             continue
+        if faces is not None:
+            faces.append(face_info(face, len(triangles), len(tris)))
         base = len(vertices)
         vertices.extend(pts)
         normals.extend(_face_normals(pts, tris))
@@ -122,7 +189,8 @@ def scene(deflection=None):
     deflection = deflection or deflection_for(shapes)
     out = []
     for obj, colour in zip(objs, colours(objs)):
-        vertices, normals, triangles, lines = body_mesh(obj, deflection)
+        faces = []
+        vertices, normals, triangles, lines = body_mesh(obj, deflection, faces)
         part = model.part_of(obj)
         out.append({
             "name": obj.Label,
@@ -133,5 +201,6 @@ def scene(deflection=None):
             "normals": [round(c, 4) for n in normals for c in n],
             "triangles": [i for t in triangles for i in t],
             "edges": [[round(c, 4) for p in line for c in p] for line in lines],
+            "faces": faces,
         })
     return {"deflection_mm": deflection, "bodies": out}

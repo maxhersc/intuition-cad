@@ -111,6 +111,17 @@ Proposed:
   descriptor: body name, surface kind (plane / cylinder / other), outward
   normal, centroid, area, and bounding box, in mm. The mesh file gains a
   per-triangle face index.
+  **Built (kernel half).** Each body in `latest_mesh.json` now has `faces`:
+  one entry per face of the solid, in `Shape.Faces` order, with `kind`
+  (plane / cylinder / cone / sphere / torus / other), `area_mm2`, `centroid_mm`,
+  `bbox_mm`, and the run of triangles that is that face's (`first_triangle`,
+  `triangle_count`, contiguous and in order, so triangle -> face is a range
+  lookup). A plane has a `normal`; a cylinder, cone or sphere has `axis`,
+  `axis_point_mm`, `radius_mm` where it has one, and `concave` (true for a
+  hole). A curved face has no normal: it has a different one at every point.
+  The id is the entry's place in its body's list and means something only for
+  the mesh it came from. Tested on the two-hole plate, whose holes agree on
+  everything but position (`tests/test_kernel_faces.py`).
 - **App:** a click hit-tests the triangle, maps it to its face, highlights the
   whole face, and adds it to a selection (shift-click for more). The selection
   is cleared when the mesh changes, because ids are only valid for the mesh
