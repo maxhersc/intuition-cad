@@ -86,6 +86,10 @@ struct Item: Identifiable, Codable, Hashable {
     var mesh: String?
     var run: Run?
     var answered = false
+    /// The `@` references in a user message that named something real, as they
+    /// were written, so the bubble can draw them apart. Optional so designs
+    /// saved before @ existed still decode.
+    var mentions: [Mention.Wire]?
 }
 
 enum DesignStatus: String, Codable {
@@ -102,6 +106,12 @@ enum DesignStatus: String, Codable {
         case .failed: "Failed"
         }
     }
+}
+
+/// A body of the design, as the latest state named it.
+struct PartRef: Codable, Hashable {
+    var name: String
+    var component: String?
 }
 
 struct Parameter: Codable, Hashable {
@@ -175,6 +185,9 @@ struct Design: Identifiable, Codable, Hashable {
     var leadTokens: Int?
     /// The folder the last run's results were copied into, inside the project.
     var exportDir: String?
+    /// The bodies the design had after its latest state, which `@` offers as
+    /// parts. Optional so designs saved before @ existed still decode.
+    var parts: [PartRef]?
 
     var isActive: Bool { [.running, .waiting, .paused].contains(status) }
 
@@ -381,13 +394,15 @@ final class AppModel {
     }
 
     /// Send what the user typed. Answers a waiting question, or starts a run.
-    func send(_ raw: String, demo: Bool = false) {
+    func send(_ raw: String, demo: Bool = false, mentions: [Mention] = []) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         composerNotice = nil
 
         if let id = selection, let i = index(of: id) {
             if designs[i].status == .waiting && busySession == id {
+                // The bridge's `answer` is plain text, so a reference in an
+                // answer stays words; only a new message carries them.
                 designs[i].items.append(Item(kind: .user, text: text))
                 bridge.send(["cmd": "answer", "text": text])
                 touch(i)
@@ -397,7 +412,7 @@ final class AppModel {
                 composerNotice = busyMessage
                 return
             }
-            start(designIndex: i, text: text, demo: demo)
+            start(designIndex: i, text: text, demo: demo, mentions: mentions)
         } else {
             guard busySession == nil else {
                 composerNotice = busyMessage
@@ -410,7 +425,7 @@ final class AppModel {
             draftAttachment = nil
             designs.insert(design, at: 0)
             selection = design.id
-            start(designIndex: 0, text: text, demo: demo)
+            start(designIndex: 0, text: text, demo: demo, mentions: mentions)
         }
     }
 
@@ -418,8 +433,10 @@ final class AppModel {
         "\(busyDesign?.name ?? "Another design") is still running. Stop it first, or wait for it to finish."
     }
 
-    private func start(designIndex i: Int, text: String, demo: Bool) {
-        designs[i].items.append(Item(kind: .user, text: text, image: designs[i].attachment))
+    private func start(designIndex i: Int, text: String, demo: Bool, mentions: [Mention] = []) {
+        var bubble = Item(kind: .user, text: text, image: designs[i].attachment)
+        if !mentions.isEmpty { bubble.mentions = mentions.map(Mention.Wire.init) }
+        designs[i].items.append(bubble)
         designs[i].status = .running
         busySession = designs[i].id
         var command: [String: Any] = [
@@ -428,6 +445,7 @@ final class AppModel {
         ]
         if let image = designs[i].attachment { command["image"] = image }
         if let project = project(of: designs[i]) { command["project"] = project.path }
+        if !mentions.isEmpty { command["mentions"] = mentions.map(\.wire) }
         bridge.send(command)
         touch(i)
     }
@@ -481,6 +499,20 @@ final class AppModel {
     func project(of design: Design) -> Project? {
         guard let id = design.projectID else { return nil }
         return projects.first { $0.id == id }
+    }
+
+    /// The project the message box points `@` at: the selected design's, or the
+    /// one the new-design screen is aimed at.
+    var composerProject: Project? {
+        if let design = selected { return project(of: design) }
+        return draftProjectValue
+    }
+
+    /// What `@` offers for the selected design: its parts, then its project's
+    /// files. Parts are listed here and files by the box, which reads the
+    /// folder off the main thread.
+    var mentionableParts: [Mention] {
+        (selected?.parts ?? []).map { Mention(kind: .part, name: $0.name, component: $0.component) }
     }
 
     /// The project the new-design screen is currently aimed at.
@@ -752,6 +784,12 @@ final class AppModel {
             mutateLiveStage(i) { stage in
                 stage.added += added
                 stage.removed += removed
+            }
+            if let bodies = e["bodies"] as? [[String: Any]] {
+                designs[i].parts = bodies.compactMap { body in
+                    guard let name = body["name"] as? String, !name.isEmpty else { return nil }
+                    return PartRef(name: name, component: body["component"] as? String)
+                }
             }
             if let params = e["parameters"] as? [[String: Any]], !params.isEmpty {
                 designs[i].parameters = params.map {

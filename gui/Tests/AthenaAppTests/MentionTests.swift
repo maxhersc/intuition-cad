@@ -1,0 +1,152 @@
+import Foundation
+import Testing
+@testable import AthenaApp
+
+/// `@` in the message box: which `@` is being typed, what it offers, what
+/// picking writes, and which words of a sent message are references.
+@MainActor
+struct MentionTests {
+    static let base = Mention(kind: .part, name: "Base Plate", component: "Bracket")
+    static let lid = Mention(kind: .part, name: "Lid")
+    static let spec = Mention(kind: .file, name: "notes/spec.md")
+    static let step = Mention(kind: .file, name: "bracket.step")
+    static let folder = Mention(kind: .folder, name: "notes")
+    static let all = [base, lid, spec, step, folder]
+
+    // MARK: Which @ is being typed
+
+    @Test func anAtAtTheCaretOpensTheList() {
+        #expect(MentionText.activeQuery(in: "@", caret: 1) == .init(start: 0, text: ""))
+        #expect(MentionText.activeQuery(in: "make @ba", caret: 8) == .init(start: 5, text: "ba"))
+        #expect(MentionText.activeQuery(in: "a @x\nb", caret: 4) == .init(start: 2, text: "x"),
+                "text after the caret is not part of the query")
+    }
+
+    @Test func anAtInsideAWordIsNotAMention() {
+        #expect(MentionText.activeQuery(in: "mail me@x.com", caret: 13) == nil,
+                "an address is not a reference")
+    }
+
+    @Test func theQueryEndsAtASpaceUnlessItWasQuoted() {
+        #expect(MentionText.activeQuery(in: "@base then", caret: 10) == nil)
+        #expect(MentionText.activeQuery(in: "@\"Base Pl", caret: 9) == .init(start: 0, text: "Base Pl"))
+        #expect(MentionText.activeQuery(in: "@\"Base\" more", caret: 12) == nil,
+                "a closed quote is a finished mention")
+        #expect(MentionText.activeQuery(in: "@a\n@b", caret: 5) == .init(start: 3, text: "b"))
+        #expect(MentionText.activeQuery(in: "@a\nb", caret: 4) == nil, "never across a line")
+    }
+
+    // MARK: Picking
+
+    @Test func pickingReplacesTheQueryAndLeavesTheCaretAfterIt() {
+        let result = MentionText.insert(Self.lid, replacing: .init(start: 5, text: "li"),
+                                        in: "make @li taller", caret: 8)
+        #expect(result.text == "make @Lid  taller")
+        #expect(result.caret == 10)
+    }
+
+    @Test func aNameWithASpaceIsQuoted() {
+        #expect(Self.base.token == "@\"Base Plate\"")
+        #expect(Self.lid.token == "@Lid")
+        #expect(Self.spec.token == "@notes/spec.md", "a file is written by its path in the project")
+    }
+
+    // MARK: Ranking
+
+    @Test func namesThatStartWithWhatWasTypedComeFirst() {
+        let rows = MentionText.rank(Self.all, query: "sp")
+        #expect(rows.first == Self.spec)
+        #expect(MentionText.rank(Self.all, query: "").first == Self.base, "parts lead an empty query")
+        #expect(MentionText.rank(Self.all, query: "zzz").isEmpty)
+        #expect(MentionText.rank(Self.all, query: "notes/sp").contains(Self.spec), "a path match counts")
+        #expect(MentionText.rank(Self.all, query: "bkt").first == Self.step, "letters in order count")
+    }
+
+    @Test func theListIsBounded() {
+        let many = (0..<50).map { Mention(kind: .file, name: "f\($0).txt") }
+        #expect(MentionText.rank(many, query: "f").count == 8)
+    }
+
+    // MARK: Which words of a sent message are references
+
+    @Test func onlyTokensThatNameSomethingAreReferences() {
+        let text = "move @\"Base Plate\" next to @Lid, see @notes/spec.md. email a@b.com and @nothing"
+        let found = MentionText.referenced(in: text, among: Self.all)
+        #expect(found == [Self.base, Self.lid, Self.spec],
+                "punctuation after a mention is forgiven; an unknown name stays words")
+    }
+
+    @Test func aPartBeatsAFileOfTheSameName() {
+        let part = Mention(kind: .part, name: "bracket.step")
+        let found = MentionText.referenced(in: "@bracket.step", among: [Self.step, part])
+        #expect(found == [part])
+    }
+
+    @Test func aMentionIsReferencedOnceHoweverOftenItIsWritten() {
+        #expect(MentionText.referenced(in: "@Lid and @Lid", among: Self.all) == [Self.lid])
+    }
+
+    @Test func theBubbleDrawsEachReferenceWithoutItsPunctuation() {
+        let text = "see @Lid, and @\"Base Plate\"."
+        let ranges = MentionText.ranges(of: [Self.lid, Self.base], in: text)
+        #expect(ranges.map { String(text[$0]) } == ["@Lid", "@\"Base Plate\""])
+    }
+
+    // MARK: The list of files
+
+    @Test func theProjectListSkipsHiddenAndGeneratedFoldersAndIsBreadthFirst() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mentions-\(UUID().uuidString)")
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("notes"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("a.step"))
+        try Data().write(to: root.appendingPathComponent(".hidden"))
+        try Data().write(to: root.appendingPathComponent("notes/spec.md"))
+        try Data().write(to: root.appendingPathComponent("node_modules/x.js"))
+        defer { try? fm.removeItem(at: root) }
+
+        let listed = ProjectFiles.list(root: root)
+        #expect(listed.map(\.name) == ["a.step", "notes", "notes/spec.md"])
+        #expect(listed.map(\.kind) == [.file, .folder, .file])
+    }
+
+    // MARK: Parts from the design's state
+
+    @Test func theLatestStateSaysWhichPartsTheDesignHas() {
+        let model = PartTests.running()
+        model.apply(["kind": "state", "session": PartTests.session.uuidString,
+                     "added": 1, "removed": 0,
+                     "bodies": [["name": "Base", "component": "Bracket"], ["name": "Lid"],
+                                ["name": ""]]])
+        #expect(model.mentionableParts.map(\.name) == ["Base", "Lid"], "a body with no name is not offered")
+        #expect(model.mentionableParts.first?.detail == "Bracket")
+        model.apply(["kind": "state", "session": PartTests.session.uuidString,
+                     "added": 0, "removed": 0, "bodies": [["name": "Lid"]]])
+        #expect(model.mentionableParts.map(\.name) == ["Lid"], "a body that is gone is not offered")
+    }
+
+    @Test func aSavedDesignFromBeforeAtStillDecodes() throws {
+        // A design as the last version saved it: the new keys are simply absent.
+        let item = Item(kind: .user, text: "hi")
+        var itemJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as? [String: Any])
+        itemJSON.removeValue(forKey: "mentions")
+        let decoded = try JSONDecoder().decode(Item.self, from: JSONSerialization.data(withJSONObject: itemJSON))
+        #expect(decoded.mentions == nil)
+
+        var design = Design(name: "Mug")
+        design.parts = [PartRef(name: "Base")]
+        var designJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(design)) as? [String: Any])
+        #expect(designJSON["parts"] != nil, "the key is written when there are parts")
+        designJSON.removeValue(forKey: "parts")
+        let old = try JSONDecoder().decode(Design.self, from: JSONSerialization.data(withJSONObject: designJSON))
+        #expect(old.parts == nil)
+    }
+
+    @Test func aSentMessageKeepsWhatItReferencedThroughASave() throws {
+        var item = Item(kind: .user, text: "move @Lid")
+        item.mentions = [Mention.Wire(Self.lid)]
+        let back = try JSONDecoder().decode(Item.self, from: JSONEncoder().encode(item))
+        #expect(back.mentions?.map(\.mention) == [Self.lid])
+    }
+}

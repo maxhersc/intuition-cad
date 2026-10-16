@@ -1,0 +1,180 @@
+"""@-mentions: what the user pointed at in the message box, handed to the lead.
+
+In the Mac app typing ``@`` opens a list of the design's parts and the files in
+its project folder; picking one writes ``@name`` into the message. The app
+sends the message unchanged plus a list of what each ``@name`` refers to, and
+this turns that list into text the lead can read:
+
+    part   -> a line naming it. The lead already sees the part's size and place
+              in the state; the line says WHICH one the user meant.
+    file   -> its contents when it is small text, otherwise its path and what
+              kind of file it is. A picture becomes the reference photo when
+              the message has none.
+    folder -> the names inside it.
+
+No model and no Fusion, like ``projects.py``.
+
+Two rules are load-bearing:
+
+  * A FILE IS READ ONLY FROM INSIDE THE PROJECT FOLDER. The list comes from
+    the app, but a JSON line is not trusted for being one: a path is resolved
+    (symlinks included) and refused unless it lands under the project root.
+    Nothing outside the folder the user picked is ever opened, and with no
+    project there are no files to mention at all.
+  * A FAILURE IS A NOTE, NEVER AN ERROR. A file that was deleted since the
+    list was built, or cannot be read, becomes one line saying so; the user's
+    message still runs.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+#: A file larger than this is never read, whatever its type.
+MAX_READ_BYTES = 200_000
+#: How much of one text file reaches the lead, and of all of them together.
+#: The lead keeps the message in its history, so these are sized to be
+#: ignorable next to its context window rather than to hold a whole file.
+MAX_FILE_CHARS = 4_000
+MAX_TOTAL_CHARS = 12_000
+#: More mentions than this in one message are dropped, with a note.
+MAX_MENTIONS = 12
+#: Names listed for a folder.
+MAX_FOLDER_ENTRIES = 40
+
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+#: Binary CAD and mesh formats: named, never read as text.
+CAD_SUFFIXES = {".step", ".stp", ".iges", ".igs", ".stl", ".obj", ".3mf",
+                ".f3d", ".f3z", ".fcstd", ".dxf", ".dwg", ".brep", ".sat"}
+
+
+@dataclass
+class Resolved:
+    """What the mentions came to."""
+
+    #: Text for the end of the user's message; empty when nothing resolved.
+    text: str = ""
+    #: A mentioned picture to use as the reference photo, if any.
+    image: Path | None = None
+    #: One line each for what could not be used, for the app to show.
+    notes: list[str] = field(default_factory=list)
+
+
+def _inside(root: Path, candidate: Path) -> Path | None:
+    """*candidate* resolved, if it is *root* or under it; otherwise None."""
+    try:
+        resolved = candidate.resolve(strict=True)
+        resolved.relative_to(root)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return resolved
+
+
+def _read_text(path: Path) -> str | None:
+    """The file's text, or None when it is too big, binary or unreadable."""
+    try:
+        if path.stat().st_size > MAX_READ_BYTES:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in data[:4096]:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _describe_file(root: Path, rel: str, path: Path, budget: int,
+                   out: Resolved) -> tuple[str, int]:
+    """The text for one file, and how much of *budget* it used."""
+    suffix = path.suffix.lower()
+    if suffix in IMAGE_SUFFIXES:
+        if out.image is None:
+            out.image = path
+            return f"- file {rel}: a picture, used as the reference photo.", 0
+        return f"- file {rel}: a picture (the reference photo is already set).", 0
+    if suffix in CAD_SUFFIXES:
+        return f"- file {rel}: a {suffix[1:].upper()} file, not readable as text. Path: {path}", 0
+    text = _read_text(path)
+    if text is None:
+        return f"- file {rel}: not readable as text (binary or large). Path: {path}", 0
+    room = min(MAX_FILE_CHARS, max(budget, 0))
+    if room <= 0:
+        return f"- file {rel}: left out, the other mentions already fill the limit. Path: {path}", 0
+    shown = text[:room]
+    cut = " (cut short)" if len(text) > room else ""
+    return f"- file {rel}{cut}:\n```\n{shown.rstrip()}\n```", len(shown)
+
+
+def _describe_folder(rel: str, path: Path) -> str:
+    try:
+        names = sorted(p.name + ("/" if p.is_dir() else "")
+                       for p in path.iterdir() if not p.name.startswith("."))
+    except OSError:
+        return f"- folder {rel}: could not be read."
+    more = len(names) - MAX_FOLDER_ENTRIES
+    listed = ", ".join(names[:MAX_FOLDER_ENTRIES]) or "(empty)"
+    return f"- folder {rel}: {listed}" + (f", and {more} more" if more > 0 else "")
+
+
+def resolve(mentions: object, project: str | Path | None) -> Resolved:
+    """Turn the app's mention list into text for the lead.
+
+    *mentions* is ``[{"kind": "part", "name": ...}, {"kind": "file", "path":
+    <relative to the project>}, {"kind": "folder", "path": ...}]``. Anything
+    else in it is skipped.
+    """
+    out = Resolved()
+    if not isinstance(mentions, list) or not mentions:
+        return out
+    root: Path | None = None
+    if project:
+        try:
+            candidate = Path(project).expanduser().resolve(strict=True)
+            root = candidate if candidate.is_dir() else None
+        except (OSError, RuntimeError):
+            root = None
+
+    items = [m for m in mentions if isinstance(m, dict)]
+    if len(items) > MAX_MENTIONS:
+        out.notes.append(f"Only the first {MAX_MENTIONS} @-references were used.")
+        items = items[:MAX_MENTIONS]
+
+    lines: list[str] = []
+    budget = MAX_TOTAL_CHARS
+    seen: set[tuple[str, str]] = set()
+    for item in items:
+        kind = str(item.get("kind") or "")
+        key = item.get("name") if kind == "part" else item.get("path")
+        key = key if isinstance(key, str) else ""
+        if not key or (kind, key) in seen:
+            continue
+        seen.add((kind, key))
+        if kind == "part":
+            lines.append(f'- part "{key}" of the design as it stands.')
+        elif kind in ("file", "folder"):
+            if root is None:
+                out.notes.append(f"@{key} was not used: this design has no project folder.")
+                continue
+            if not (root / key).exists():
+                out.notes.append(f"@{key} was not used: it is not in the project folder any more.")
+                continue
+            path = _inside(root, root / key)
+            if path is None:
+                out.notes.append(f"@{key} was not used: it is not in the project folder.")
+                continue
+            if kind == "folder":
+                lines.append(_describe_folder(key, path) if path.is_dir()
+                             else f"- folder {key}: is not a folder.")
+            elif not path.is_file():
+                out.notes.append(f"@{key} was not used: it is not a file any more.")
+            else:
+                line, used = _describe_file(root, key, path, budget, out)
+                budget -= used
+                lines.append(line)
+    if lines:
+        out.text = ("\n\n[The user referenced these with @ in their message:\n"
+                    + "\n".join(lines) + "\n]")
+    return out
