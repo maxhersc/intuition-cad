@@ -1,70 +1,80 @@
 import AppKit
 import SwiftUI
 
-// What a message points at, drawn as chips: above the box while the message is
-// being written, and above the bubble once it is sent. A picked entry is not
-// written into the text; it is a chip, tinted so it reads as an attachment
-// rather than as part of the sentence, with a small picture where there is one.
+// What a message points at when it is not in the sentence itself: an entry
+// from a message sent before references were written into the sentence, and the
+// reference photo of one that did not place it. Drawn as a name and an icon,
+// tinted, like the pills in the sentence, and previewed on hover the same way.
+
+/// What a preview needs to find the thing a mention names.
+nonisolated struct MentionContext {
+    var project: URL?
+    /// The mesh file the design's part is drawn from, when it has one.
+    var mesh: String?
+    /// The attached reference photo's file, which a photo mention names only by
+    /// its file name.
+    var photo: String?
+}
+
+/// The blue the mentions are drawn in. Fixed, not the system's accent colour:
+/// a person who has chosen another accent still gets the same blue.
+extension Color {
+    static let mention = Color(nsColor: .systemBlue)
+}
 
 struct MentionChip: View {
     let mention: Mention
     /// The name shown; see `Mention.label(among:)`.
     let label: String
-    let project: URL?
-    /// The mesh file the design's part is drawn from, when it has one.
-    let mesh: String?
-    /// Nil for a chip that is only shown, as in a sent message.
-    var remove: (() -> Void)?
-    @State private var picture: NSImage?
+    let context: MentionContext
 
     var body: some View {
-        HStack(spacing: 7) {
-            Group {
-                if let picture {
-                    Image(nsImage: picture).resizable().scaledToFill()
-                } else {
-                    Image(systemName: mention.symbol)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color.accentColor)
-                }
-            }
-            .frame(width: 24, height: 24)
-            .background(Color.accentColor.opacity(0.12))
-            .clipShape(.rect(cornerRadius: 6))
+        HStack(spacing: 6) {
+            Image(systemName: mention.symbol)
+                .font(.system(size: 12))
+                .foregroundStyle(Color.mention)
             Text(label)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: 220, alignment: .leading)
-            if let remove {
-                Button(action: remove) {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .help("Remove \(label)")
-            }
         }
-        .font(.system(size: 14.5))
-        .padding(.vertical, 4)
-        .padding(.leading, 4)
-        .padding(.trailing, remove == nil ? 10 : 6)
-        .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 9))
-        .help(mention.name)
+        .font(.system(size: 14.5, weight: .medium))
+        .padding(.vertical, 3)
+        .padding(.horizontal, 8)
+        .background(Color.mention.opacity(0.16), in: .rect(cornerRadius: 7))
+        .mentionPreviewOnHover(mention, context: context)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(mention.kind.rawValue) \(mention.name)")
-        .task(id: mention.id) { await loadPicture() }
     }
+}
 
-    /// A small picture for a picture or a part; the icon stands in for the rest.
-    private func loadPicture() async {
-        picture = nil
-        if mention.kind == .part {
-            if let mesh { picture = MentionPreviewCache.part(named: mention.name, meshPath: mesh) }
-            return
-        }
-        guard mention.kind == .file else { return }
-        let mention = mention, root = project
-        let loaded = await Task.detached { MentionPreviewLoader.load(mention, root: root) }.value
-        if case .image(let image) = loaded, !Task.isCancelled { picture = image }
+/// A small preview in a pop-up while the pointer rests on the name.
+private struct MentionHoverPreview: ViewModifier {
+    let mention: Mention
+    let context: MentionContext
+    @State private var open = false
+    @State private var waiting: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in
+                waiting?.cancel()
+                guard inside else { open = false; return }
+                // Not at once: a pointer passing over a name is not asking.
+                waiting = Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    if !Task.isCancelled { open = true }
+                }
+            }
+            .popover(isPresented: $open, arrowEdge: .top) {
+                MentionPreview(mention: mention, context: context).padding(10)
+            }
+    }
+}
+
+extension View {
+    func mentionPreviewOnHover(_ mention: Mention, context: MentionContext) -> some View {
+        modifier(MentionHoverPreview(mention: mention, context: context))
     }
 }
 

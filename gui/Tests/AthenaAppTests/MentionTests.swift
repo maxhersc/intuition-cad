@@ -37,31 +37,6 @@ struct MentionTests {
         #expect(MentionText.activeQuery(in: "@a\nb", caret: 4) == nil, "never across a line")
     }
 
-    @Test func aCaretFromBeforeTheTextChangedIsIgnoredNotMeasured() {
-        // The caret SwiftUI hands over can belong to the text as it was a
-        // moment ago: here, the end of a longer draft than the one on screen.
-        let before = "make @lid taller"
-        let stale = before.endIndex
-        #expect(MentionText.caretOffset(stale, in: "make @") == nil, "this used to crash the app")
-        #expect(MentionText.caretOffset(stale, in: "") == nil)
-        #expect(MentionText.caretOffset(before.index(before.startIndex, offsetBy: 6), in: "make @") == 6)
-        #expect(MentionText.caretOffset("".endIndex, in: "") == 0)
-    }
-
-    // MARK: Picking
-
-    @Test func pickingTakesTheAtOutOfTheTextAndLeavesTheCaretWhereItWas() {
-        let middle = MentionText.remove(.init(start: 5, text: "li"), from: "make @li taller", caret: 8)
-        #expect(middle.text == "make taller", "one space, not two")
-        #expect(middle.caret == 5)
-        let start = MentionText.remove(.init(start: 0, text: "li"), from: "@li taller", caret: 3)
-        #expect(start.text == "taller")
-        let end = MentionText.remove(.init(start: 5, text: ""), from: "make @", caret: 6)
-        #expect(end.text == "make ")
-        #expect(end.caret == 5)
-        #expect(MentionText.remove(.init(start: 0, text: ""), from: "@", caret: 1).text == "")
-    }
-
     // MARK: How an entry is named
 
     @Test func aFileIsShownWithoutItsTypeOrQuotes() {
@@ -96,23 +71,6 @@ struct MentionTests {
     }
 
     // MARK: Which words of a sent message are references
-
-    @Test func onlyTokensThatNameSomethingAreReferences() {
-        let text = "move @\"Base Plate\" next to @Lid, see @notes/spec.md. email a@b.com and @nothing"
-        let found = MentionText.referenced(in: text, among: Self.all)
-        #expect(found == [Self.base, Self.lid, Self.spec],
-                "punctuation after a mention is forgiven; an unknown name stays words")
-    }
-
-    @Test func aPartBeatsAFileOfTheSameName() {
-        let part = Mention(kind: .part, name: "bracket.step")
-        let found = MentionText.referenced(in: "@bracket.step", among: [Self.step, part])
-        #expect(found == [part])
-    }
-
-    @Test func aMentionIsReferencedOnceHoweverOftenItIsWritten() {
-        #expect(MentionText.referenced(in: "@Lid and @Lid", among: Self.all) == [Self.lid])
-    }
 
     // MARK: The list of files
 
@@ -170,6 +128,71 @@ struct MentionTests {
         item.mentions = [Mention.Wire(Self.lid)]
         let back = try JSONDecoder().decode(Item.self, from: JSONEncoder().encode(item))
         #expect(back.mentions?.map(\.mention) == [Self.lid])
+    }
+
+    // MARK: The sentence carries each reference in place
+
+    @Test func eachReferenceIsWrittenIntoTheSentenceAsKindAndName() {
+        #expect(Self.lid.inlineToken == "[part Lid]")
+        #expect(Self.base.inlineToken == "[part Base Plate]", "a name with a space needs no quotes: the kind leads")
+        #expect(Self.spec.inlineToken == "[file notes/spec.md]")
+        #expect(Self.folder.inlineToken == "[folder notes]")
+        #expect(Mention(kind: .photo, name: "ref.png").inlineToken == "[photo ref.png]")
+    }
+
+    /// The Python side writes the same spelling and tells the lead about it;
+    /// both are read here so one cannot change without the other failing.
+    @Test func thePythonSideSpellsTheTokensTheSameWay() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let python = try String(contentsOf: root.appendingPathComponent("mentions.py"), encoding: .utf8)
+        #expect(python.contains(#"return f"[{kind} {name}]""#), "mentions.token is `[kind name]`")
+        for kind in ["part", "file", "folder", "photo"] {
+            #expect(python.contains("\"\(kind)\""), "mentions.KINDS names \(kind)")
+            #expect(Mention.Kind(rawValue: kind) != nil, "and the app has it")
+        }
+    }
+
+    @Test func aSentMessageIsCutAtItsReferencesAndNowhereElse() {
+        let shown = [Self.lid, Self.base]
+        let text = "make [part Lid] thinner than [part Base Plate]. keep [part Nope] as typed"
+        #expect(MentionText.segments(in: text, mentions: shown) == [
+            .text("make "), .mention(Self.lid), .text(" thinner than "), .mention(Self.base),
+            .text(". keep [part Nope] as typed"),
+        ])
+        #expect(MentionText.segments(in: "plain", mentions: []) == [.text("plain")])
+        #expect(MentionText.segments(in: "", mentions: shown).isEmpty)
+        let both = [Mention(kind: .file, name: "a"), Mention(kind: .file, name: "a.step")]
+        #expect(MentionText.segments(in: "[file a.step]", mentions: both) == [.mention(both[1])],
+                "the longer token wins")
+    }
+
+    @Test func plainWordsHaveEachReferenceAsItsName() {
+        #expect(MentionText.plain("make [part Lid] fit [file notes/spec.md]", mentions: [Self.lid, Self.spec])
+                == "make Lid fit spec")
+        #expect(MentionText.plain("no references", mentions: []) == "no references")
+    }
+
+    @Test func theEditorsOffsetsAndTheQueryCodesOffsetsAgreeEvenForEmoji() {
+        let text = "a 👍 @li"
+        // UTF-16: the emoji is two units, so the caret is at 8 and Character 7.
+        #expect(text.utf16.count == 8 && text.count == 7)
+        #expect(MentionText.characterOffset(utf16: 8, in: text) == 7)
+        #expect(MentionText.utf16Range(characters: 4, 7, in: text) == NSRange(location: 5, length: 3))
+        #expect(MentionText.characterOffset(utf16: 99, in: text) == nil, "an offset from older text is refused")
+        #expect(MentionText.utf16Range(characters: 3, 99, in: text) == nil)
+    }
+
+    @Test func aPillIsNotPartOfAQuery() {
+        #expect(MentionText.activeQuery(in: "@a\u{FFFC}b", caret: 4) == nil)
+        #expect(MentionText.activeQuery(in: "\u{FFFC} @b", caret: 4) == .init(start: 2, text: "b"))
+    }
+
+    @Test func thePhotoIsNamedWithoutItsTypeLikeAFile() {
+        let photo = Mention(kind: .photo, name: "image-removebg-preview (2).png")
+        #expect(photo.label(among: [photo]) == "image-removebg-preview (2)")
+        #expect(photo.wire == ["kind": "photo", "name": "image-removebg-preview (2).png"])
+        #expect(photo.symbol == "photo")
     }
 
     // MARK: The preview beside the list
@@ -233,5 +256,35 @@ struct MentionTests {
         #expect(mug.size.width == 120)
         #expect(MentionPreviewLoader.partImage(named: "Nothing", meshPath: mesh) == nil, "a name the mesh lacks draws nothing")
         #expect(MentionPreviewLoader.partImage(named: "Mug", meshPath: "/no/such/file") == nil)
+    }
+
+    @Test func thePhotoIsPreviewedFromTheFileAttachedNotFromTheProject() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("photo-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 20, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = folder.appendingPathComponent("ref.png")
+        try #require(rep.representation(using: .png, properties: [:])).write(to: png)
+        let photo = Mention(kind: .photo, name: "ref.png")
+        guard case .image = MentionPreviewLoader.load(photo, root: nil, photo: png.path) else {
+            Issue.record("a photo is drawn from the attached file, with no project at all"); return
+        }
+        guard case .info(let gone) = MentionPreviewLoader.load(photo, root: nil, photo: folder.appendingPathComponent("no.png").path) else {
+            Issue.record("a photo that has gone is a line, not a crash"); return
+        }
+        #expect(gone.contains("not attached"))
+        guard case .info = MentionPreviewLoader.load(photo, root: nil, photo: nil) else {
+            Issue.record("no photo attached, nothing to draw"); return
+        }
+    }
+
+    @Test func aDrawingSentWithAMessageIsStillAPictureNotAChip() {
+        #expect(UserBubble.isDrawing("/x/renders/canvas-1F2E.png"))
+        #expect(UserBubble.photo(for: "/x/renders/canvas-1F2E.png") == nil, "a drawing is not a photo to name")
+        #expect(!UserBubble.isDrawing("/Users/me/Pictures/ref.png"))
+        #expect(UserBubble.photo(for: "/Users/me/Pictures/ref.png") == Mention(kind: .photo, name: "ref.png"))
+        #expect(UserBubble.photo(for: nil) == nil)
     }
 }

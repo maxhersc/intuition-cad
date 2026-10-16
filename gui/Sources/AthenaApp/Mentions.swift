@@ -4,34 +4,46 @@ import Foundation
 //
 // Typing `@` opens a list of what the message can point at: the parts of the
 // design as it stands, and the files and folders of its project. Picking one
-// writes `@name` into the text, so the message still reads as a sentence, and
-// the app sends what each `@name` refers to alongside it (`mentions.py` turns
-// that into text for the lead). Everything here is pure: strings in, strings
-// out, so it is tested without a screen.
+// puts a pill into the sentence at the cursor, so it can sit mid-sentence where
+// it gives the context ("make @Lid thinner than @Base"), and the reference
+// photo from the + button can be dragged into the sentence the same way.
+//
+// What is sent is the sentence with each pill written out in place as
+// `[kind name]`, and a list of what the pills are (`mentions.py` turns that
+// into text for the lead, led by the same `[kind name]`, so the lead can match
+// the two). Everything here is pure: strings in, strings out, so it is tested
+// without a screen.
 
 /// One thing an `@` can refer to.
-struct Mention: Identifiable, Hashable {
-    enum Kind: String { case part, file, folder }
+nonisolated struct Mention: Identifiable, Hashable {
+    enum Kind: String { case part, file, folder, photo }
 
     var kind: Kind
-    /// A part's name, or a file's or folder's path relative to the project.
+    /// A part's name, a file's or folder's path relative to the project, or a
+    /// photo's file name.
     var name: String
 
     var id: String { "\(kind.rawValue):\(name)" }
 
     /// A part's name, or a file's or folder's own name, extension and all.
     var title: String {
-        kind == .part ? name : (name as NSString).lastPathComponent
+        kind == .part || kind == .photo ? name : (name as NSString).lastPathComponent
     }
+
+    /// How it is written into the sentence that is sent: `[part Lid]`,
+    /// `[file notes/spec.md]`, `[photo ref.png]`. `mentions.py`'s `token` is the
+    /// same spelling, and a test reads both so they cannot drift apart.
+    var inlineToken: String { "[\(kind.rawValue) \(name)]" }
 
     /// What is shown for it: the name, without the file type — the icon says
     /// what kind it is — unless another entry shown with it would then read
     /// the same (`bracket.step` beside `bracket.png`).
     func label(among others: [Mention]) -> String {
-        guard kind == .file else { return title }
+        guard kind == .file || kind == .photo else { return title }
         let stem = (title as NSString).deletingPathExtension
         let clash = others.contains {
-            $0.id != id && $0.kind == .file && ($0.title as NSString).deletingPathExtension == stem
+            $0.id != id && ($0.kind == .file || $0.kind == .photo)
+                && ($0.title as NSString).deletingPathExtension == stem
         }
         return clash || stem.isEmpty ? title : stem
     }
@@ -41,6 +53,7 @@ struct Mention: Identifiable, Hashable {
     var detail: String {
         switch kind {
         case .part: component ?? ""
+        case .photo: ""
         case .file, .folder: (name as NSString).deletingLastPathComponent
         }
     }
@@ -51,6 +64,7 @@ struct Mention: Identifiable, Hashable {
     var symbol: String {
         switch kind {
         case .part: "cube"
+        case .photo: "photo"
         case .folder: "folder"
         case .file: Self.fileSymbol(name)
         }
@@ -66,7 +80,8 @@ struct Mention: Identifiable, Hashable {
 
     /// The bridge's `mentions` entry.
     var wire: [String: String] {
-        kind == .part ? ["kind": "part", "name": name] : ["kind": kind.rawValue, "path": name]
+        kind == .part || kind == .photo ? ["kind": kind.rawValue, "name": name]
+            : ["kind": kind.rawValue, "path": name]
     }
 
     nonisolated static func fileSymbol(_ path: String) -> String {
@@ -87,16 +102,6 @@ enum MentionText {
         var text: String
     }
 
-    /// How many characters of *text* come before *index*, or nil when the index
-    /// is not one of its own. The selection and the text are separate values
-    /// and SwiftUI updates one before the other, so for a moment the caret can
-    /// be an index into the text as it WAS — past the end of the text as it is.
-    /// Measuring that traps, which is how typing `@` closed the app.
-    static func caretOffset(_ index: String.Index, in text: String) -> Int? {
-        guard index >= text.startIndex, index <= text.endIndex else { return nil }
-        return text.distance(from: text.startIndex, to: index)
-    }
-
     /// The `@` the caret is at the end of, if it is one being typed. An `@` only
     /// counts at the start of the text or after whitespace — `a@b.com` is an
     /// address, not a mention — and ends at whitespace unless it was quoted.
@@ -107,7 +112,7 @@ enum MentionText {
         while i >= 0 {
             let c = chars[i]
             if c == "@" { break }
-            if c == "\n" { return nil }
+            if c == "\n" || c == "\u{FFFC}" { return nil }
             i -= 1
         }
         guard i >= 0 else { return nil }
@@ -122,18 +127,24 @@ enum MentionText {
         return Query(start: i, text: body)
     }
 
-    /// The text with the `@` being typed taken out, and where the caret goes.
-    /// Picking an entry does not write its name into the message: it becomes a
-    /// chip above the box, so the `@query` is removed rather than replaced. A
-    /// space on both sides of it would leave two, so one goes.
-    static func remove(_ query: Query, from text: String, caret: Int) -> (text: String, caret: Int) {
-        var chars = Array(text)
-        let end = min(max(caret, query.start), chars.count)
-        chars.removeSubrange(query.start..<end)
-        let at = query.start
-        let before = at > 0 ? chars[at - 1] : nil
-        if at < chars.count, chars[at] == " ", before == " " || before == nil { chars.remove(at: at) }
-        return (String(chars), at)
+    /// Where the editor's own offsets sit in a string, and back. The text view
+    /// counts UTF-16 units and the query code counts Characters, and they differ
+    /// for an emoji or an accent; both directions refuse an offset that is not
+    /// in the text rather than trap on it: the text view's offset can be from the
+    /// text as it was a moment ago, and measuring that crashed the app once.
+    static func characterOffset(utf16 location: Int, in text: String) -> Int? {
+        guard location >= 0, location <= text.utf16.count else { return nil }
+        let index = String.Index(utf16Offset: location, in: text)
+        return text.distance(from: text.startIndex, to: index)
+    }
+
+    /// The UTF-16 range of the Characters `start..<end` of *text*.
+    static func utf16Range(characters start: Int, _ end: Int, in text: String) -> NSRange? {
+        let count = text.count
+        guard start >= 0, start <= end, end <= count else { return nil }
+        let lower = text.index(text.startIndex, offsetBy: start)
+        let upper = text.index(text.startIndex, offsetBy: end)
+        return NSRange(lower..<upper, in: text)
     }
 
     /// The candidates the query matches, best first. Names that start with
@@ -170,53 +181,46 @@ enum MentionText {
         return rest.isEmpty
     }
 
-    /// Every `@token` in the text, as written, in order. A token is `@"..."` or
-    /// `@` and the run of non-space characters after it, and only counts at
-    /// the start or after whitespace.
-    static func tokens(in text: String) -> [(range: Range<String.Index>, name: String)] {
-        var found: [(Range<String.Index>, String)] = []
-        var i = text.startIndex
-        while i < text.endIndex {
-            guard text[i] == "@", i == text.startIndex || text[text.index(before: i)].isWhitespace else {
-                i = text.index(after: i)
-                continue
-            }
-            let after = text.index(after: i)
-            if after < text.endIndex, text[after] == "\"",
-               let close = text[text.index(after: after)...].firstIndex(of: "\"") {
-                let end = text.index(after: close)
-                found.append((i..<end, String(text[text.index(after: after)..<close])))
-                i = end
-                continue
-            }
-            var end = after
-            while end < text.endIndex, !text[end].isWhitespace { end = text.index(after: end) }
-            found.append((i..<end, String(text[after..<end])))
-            i = end
-        }
-        return found
+    /// A sent message, cut at its `[kind name]` references: the words, and each
+    /// reference in place, so the bubble can draw a pill where the user put one.
+    enum Segment: Equatable {
+        case text(String)
+        case mention(Mention)
     }
 
-    /// The candidates the text actually refers to. A token that names nothing
-    /// is left as plain text, and trailing punctuation is forgiven
-    /// (`see @base.`), because the sentence goes on after a mention.
-    static func referenced(in text: String, among candidates: [Mention]) -> [Mention] {
-        var byName: [String: Mention] = [:]
-        // Parts win a clash with a file of the same name.
-        for m in candidates.sorted(by: { $0.kind != .part && $1.kind == .part }) { byName[m.name] = m }
-        var out: [Mention] = []
-        for token in tokens(in: text) {
-            var name = token.name
-            while !name.isEmpty {
-                if let m = byName[name] {
-                    if !out.contains(m) { out.append(m) }
-                    break
-                }
-                guard let last = name.last, ",.;:!?)]}".contains(last) else { break }
-                name.removeLast()
+    /// Only references the message actually recorded (*mentions*) are cut out,
+    /// so a `[file x]` the user typed by hand stays words. Longer tokens are
+    /// tried first, so `[file a.step]` is never read as `[file a]`.
+    static func segments(in text: String, mentions: [Mention]) -> [Segment] {
+        let known = mentions.sorted { $0.inlineToken.count > $1.inlineToken.count }
+        guard !known.isEmpty else { return text.isEmpty ? [] : [.text(text)] }
+        var out: [Segment] = []
+        var words = ""
+        var i = text.startIndex
+        while i < text.endIndex {
+            if text[i] == "[", let hit = known.first(where: { text[i...].hasPrefix($0.inlineToken) }) {
+                if !words.isEmpty { out.append(.text(words)); words = "" }
+                out.append(.mention(hit))
+                i = text.index(i, offsetBy: hit.inlineToken.count)
+            } else {
+                words.append(text[i])
+                i = text.index(after: i)
             }
         }
+        if !words.isEmpty { out.append(.text(words)) }
         return out
+    }
+
+    /// The message as plain words, each reference as its name: for the name a
+    /// new design is given, and for an answer to a question, which carries no
+    /// attachments.
+    static func plain(_ text: String, mentions: [Mention]) -> String {
+        segments(in: text, mentions: mentions).map {
+            switch $0 {
+            case .text(let words): words
+            case .mention(let mention): mention.label(among: mentions)
+            }
+        }.joined()
     }
 }
 
