@@ -1,9 +1,12 @@
 """@-mentions: what the user pointed at in the message box, handed to the lead.
 
 In the Mac app typing ``@`` opens a list of the design's parts and the files in
-its project folder; picking one adds it as a chip above the message box. The app
-sends the message plus a list of what was picked, and this turns that list
-into text the lead can read:
+its project folder; picking one puts it INTO the sentence, where the cursor is,
+as a pill — and the reference photo from the + button can be dragged into the
+sentence the same way. The app sends the message with each pill written out in
+place as ``[kind name]`` (``make [part Lid] thinner than [part Base Plate]``),
+plus a list of what the pills are, and this turns that list into text the lead
+can read, each entry led by the same ``[kind name]`` so the two can be matched:
 
     part   -> a line naming it. The lead already sees the part's size and place
               in the state; the line says WHICH one the user meant.
@@ -11,6 +14,7 @@ into text the lead can read:
               kind of file it is. A picture becomes the reference photo when
               the message has none.
     folder -> the names inside it.
+    photo  -> a line saying it is the reference photo attached to the message.
 
 No model and no Fusion, like ``projects.py``.
 
@@ -30,6 +34,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+#: The kinds of thing a message can point at. Each is written into the
+#: sentence as ``[kind name]``; ``token`` is that one spelling, and the app's
+#: ``Mention.inlineToken`` must agree with it (``test_mentions`` pins the
+#: spellings the app sends against what the lead is told).
+KINDS = ("part", "file", "folder", "photo")
+
 #: A file larger than this is never read, whatever its type.
 MAX_READ_BYTES = 200_000
 #: How much of one text file reaches the lead, and of all of them together.
@@ -46,6 +56,21 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 #: Binary CAD and mesh formats: named, never read as text.
 CAD_SUFFIXES = {".step", ".stp", ".iges", ".igs", ".stl", ".obj", ".3mf",
                 ".f3d", ".f3z", ".fcstd", ".dxf", ".dwg", ".brep", ".sat"}
+
+
+def token(kind: str, name: str) -> str:
+    """How a reference is written into the user's sentence."""
+    return f"[{kind} {name}]"
+
+
+#: Said once, at the head of what is attached, because the lead keeps the
+#: message in its history and this travels with it. Other agents never see the
+#: block, so the lead is told to carry the meaning across itself.
+HEADER = ("The user attached these to their message. Each [kind name] in the "
+          "message above is where the user pointed at that thing as they wrote, "
+          "so read it as the thing named, in place. The other agents do not see "
+          "this note: when you pass the request on, say in words what each "
+          "reference is.")
 
 
 @dataclass
@@ -90,22 +115,23 @@ def _describe_file(root: Path, rel: str, path: Path, budget: int,
                    out: Resolved) -> tuple[str, int]:
     """The text for one file, and how much of *budget* it used."""
     suffix = path.suffix.lower()
+    tok = token("file", rel)
     if suffix in IMAGE_SUFFIXES:
         if out.image is None:
             out.image = path
-            return f"- file {rel}: a picture, used as the reference photo.", 0
-        return f"- file {rel}: a picture (the reference photo is already set).", 0
+            return f"- {tok}: a picture, used as the reference photo.", 0
+        return f"- {tok}: a picture (the reference photo is already set).", 0
     if suffix in CAD_SUFFIXES:
-        return f"- file {rel}: a {suffix[1:].upper()} file, not readable as text. Path: {path}", 0
+        return f"- {tok}: a {suffix[1:].upper()} file, not readable as text. Path: {path}", 0
     text = _read_text(path)
     if text is None:
-        return f"- file {rel}: not readable as text (binary or large). Path: {path}", 0
+        return f"- {tok}: not readable as text (binary or large). Path: {path}", 0
     room = min(MAX_FILE_CHARS, max(budget, 0))
     if room <= 0:
-        return f"- file {rel}: left out, the other mentions already fill the limit. Path: {path}", 0
+        return f"- {tok}: left out, the other mentions already fill the limit. Path: {path}", 0
     shown = text[:room]
     cut = " (cut short)" if len(text) > room else ""
-    return f"- file {rel}{cut}:\n```\n{shown.rstrip()}\n```", len(shown)
+    return f"- {tok}{cut}:\n```\n{shown.rstrip()}\n```", len(shown)
 
 
 def _describe_folder(rel: str, path: Path) -> str:
@@ -113,18 +139,19 @@ def _describe_folder(rel: str, path: Path) -> str:
         names = sorted(p.name + ("/" if p.is_dir() else "")
                        for p in path.iterdir() if not p.name.startswith("."))
     except OSError:
-        return f"- folder {rel}: could not be read."
+        return f"- {token('folder', rel)}: could not be read."
     more = len(names) - MAX_FOLDER_ENTRIES
     listed = ", ".join(names[:MAX_FOLDER_ENTRIES]) or "(empty)"
-    return f"- folder {rel}: {listed}" + (f", and {more} more" if more > 0 else "")
+    return f"- {token('folder', rel)}: {listed}" + (f", and {more} more" if more > 0 else "")
 
 
 def resolve(mentions: object, project: str | Path | None) -> Resolved:
     """Turn the app's mention list into text for the lead.
 
     *mentions* is ``[{"kind": "part", "name": ...}, {"kind": "file", "path":
-    <relative to the project>}, {"kind": "folder", "path": ...}]``. Anything
-    else in it is skipped.
+    <relative to the project>}, {"kind": "folder", "path": ...}, {"kind":
+    "photo", "name": <the photo's file name>}]``. Anything else in it is
+    skipped.
     """
     out = Resolved()
     if not isinstance(mentions, list) or not mentions:
@@ -147,13 +174,16 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
     seen: set[tuple[str, str]] = set()
     for item in items:
         kind = str(item.get("kind") or "")
-        key = item.get("name") if kind == "part" else item.get("path")
+        key = item.get("name") if kind in ("part", "photo") else item.get("path")
         key = key if isinstance(key, str) else ""
         if not key or (kind, key) in seen:
             continue
         seen.add((kind, key))
         if kind == "part":
-            lines.append(f'- part "{key}" of the design as it stands.')
+            lines.append(f"- {token('part', key)}: a part of the design as it stands.")
+        elif kind == "photo":
+            lines.append(f"- {token('photo', key)}: the reference photo attached to "
+                         "this message; you are shown the picture.")
         elif kind in ("file", "folder"):
             if root is None:
                 out.notes.append(f"@{key} was not used: this design has no project folder.")
@@ -175,6 +205,5 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
                 budget -= used
                 lines.append(line)
     if lines:
-        out.text = ("\n\n[The user attached these to their message:\n"
-                    + "\n".join(lines) + "\n]")
+        out.text = f"\n\n[{HEADER}\n" + "\n".join(lines) + "\n]"
     return out

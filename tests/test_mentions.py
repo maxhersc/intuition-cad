@@ -55,10 +55,11 @@ with tempfile.TemporaryDirectory() as tmp:
     got = mentions.resolve([{"kind": "part", "name": "Base"},
                             {"kind": "file", "path": "notes.txt"},
                             {"kind": "file", "path": "sub/spec.md"}], project)
-    check("a part is named", '- part "Base"' in got.text, got.text)
+    check("a part is named, led by the token the sentence carries",
+          "- [part Base]:" in got.text, got.text)
     check("a small text file is inlined", "make it 3 mm thick" in got.text)
-    check("a file in a subfolder is inlined, named by its relative path",
-          "file sub/spec.md" in got.text and "hole at 10 mm" in got.text)
+    check("a file in a subfolder is inlined, led by its relative path as a token",
+          "[file sub/spec.md]" in got.text and "hole at 10 mm" in got.text)
     check("the block is introduced as what the user attached",
           got.text.lstrip().startswith("[The user attached these to their message"))
     check("nothing to report", got.notes == [], got.notes)
@@ -89,7 +90,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("with no project folder a file is a note, not a read",
           "make it 3" not in got.text and got.notes and "no project folder" in got.notes[0], got.notes)
     got = mentions.resolve([{"kind": "part", "name": "Base"}], None)
-    check("a part needs no project", '- part "Base"' in got.text and not got.notes)
+    check("a part needs no project", "- [part Base]:" in got.text and not got.notes)
 
     # ──────────────────────────────────────────────────────────────────────
     section("a failure is a note; the rest still resolves")
@@ -100,9 +101,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the others still resolve", "make it 3 mm thick" in got.text)
     check("malformed entries are skipped",
           mentions.resolve([5, {"kind": "wat"}, {"kind": "part"}, {"kind": "part", "name": "A"}],
-                           project).text.count("- part") == 1)
+                           project).text.count("- [part A]") == 1)
     got = mentions.resolve([{"kind": "part", "name": "A"}] * 3, project)
-    check("a repeat is listed once", got.text.count('- part "A"') == 1)
+    check("a repeat is listed once", got.text.count("- [part A]") == 1)
 
     # ──────────────────────────────────────────────────────────────────────
     section("size is bounded")
@@ -126,7 +127,32 @@ with tempfile.TemporaryDirectory() as tmp:
     many = [{"kind": "part", "name": f"P{n}"} for n in range(mentions.MAX_MENTIONS + 5)]
     got = mentions.resolve(many, project)
     check("more than the limit are dropped, with a note",
-          got.text.count("- part") == mentions.MAX_MENTIONS and got.notes)
+          got.text.count("- [part") == mentions.MAX_MENTIONS and got.notes)
+
+    # ──────────────────────────────────────────────────────────────────────
+    section("references sit in the sentence, so the lead is told how to read them")
+
+    check("each kind has ONE spelling in the sentence",
+          [mentions.token(k, "x y") for k in mentions.KINDS]
+          == ["[part x y]", "[file x y]", "[folder x y]", "[photo x y]"])
+    got = mentions.resolve([{"kind": "photo", "name": "ref.png"}], None)
+    check("the photo is described as the reference photo, no project needed",
+          "- [photo ref.png]:" in got.text and "reference photo" in got.text and not got.notes, got.text)
+    got = mentions.resolve([{"kind": "part", "name": "Lid"}], None)
+    check("the block says the tokens are where the user pointed, in place",
+          "[kind name]" in got.text and "in place" in got.text, got.text)
+    check("and tells the lead the other agents do not see it",
+          "other agents do not see" in got.text)
+    # Every entry is led by the token the sentence carries, so the two can be
+    # matched: that is what the whole inline design rests on.
+    many = mentions.resolve([{"kind": "part", "name": "Base Plate"},
+                             {"kind": "file", "path": "notes.txt"},
+                             {"kind": "folder", "path": "sub"},
+                             {"kind": "photo", "name": "ref.png"}], project)
+    for kind, name in (("part", "Base Plate"), ("file", "notes.txt"),
+                       ("folder", "sub"), ("photo", "ref.png")):
+        check(f"a {kind} entry is led by {mentions.token(kind, name)}",
+              f"- {mentions.token(kind, name)}" in many.text, many.text)
 
     # ──────────────────────────────────────────────────────────────────────
     section("the bridge hands the lead the resolved text")
@@ -159,12 +185,12 @@ with tempfile.TemporaryDirectory() as tmp:
     real = pipeline.handle_input
     pipeline.handle_input = fake_handle
     try:
-        bridge._run("s1", "make @notes.txt real", None, [], False, str(project),
+        bridge._run("s1", "make [file notes.txt] real", None, [], False, str(project),
                     [{"kind": "file", "path": "notes.txt"}, {"kind": "file", "path": "ref.png"},
                      {"kind": "file", "path": "../secret.txt"}])
     finally:
         pipeline.handle_input = real
-    check("the lead reads the user's words first", seen.get("text", "").startswith("make @notes.txt real"),
+    check("the lead reads the user's words first", seen.get("text", "").startswith("make [file notes.txt] real"),
           seen.get("text"))
     check("and the file's contents after", "make it 3 mm thick" in seen.get("text", ""))
     check("a mentioned picture reaches the lead as the reference photo", seen.get("image") is not None)
@@ -172,4 +198,4 @@ with tempfile.TemporaryDirectory() as tmp:
           any(k == "notice" and "secret.txt" in kw.get("text", "") for k, kw in sent), sent)
     check("the run still finished", any(k == "finished" for k, _ in sent))
 
-raise SystemExit(report(min_checks=30))
+raise SystemExit(report(min_checks=38))
