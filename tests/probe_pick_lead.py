@@ -28,7 +28,11 @@ from pathlib import Path
 
 os.environ["AI_CAD_BACKEND"] = "kernel"
 os.environ.setdefault("AI_CAD_LOG_DIR", tempfile.mkdtemp(prefix="pick-probe-"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# PROBE_ROOT points the probe at another checkout (the commit before this work),
+# so one script measures both arms.
+ROOT = Path(os.environ.get("PROBE_ROOT") or Path(__file__).resolve().parent.parent)
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
 
 import kernel_client  # noqa: E402
 import llm  # noqa: E402
