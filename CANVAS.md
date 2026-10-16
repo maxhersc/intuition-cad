@@ -187,7 +187,21 @@ long, 40 mm wide, 3 mm sheet" — holes and leg height left to the sketch.
 - The run's first note called the sketch "the attached reference photo"; it now
   names what it is.
 
-Still unverified: a run that reaches a built part from a sketch.
+**Second run, same sketch, hole positions and leg height now in the message.**
+It finished in 29 minutes (a build, one self-corrected rewind, accepted). The
+part is one L-bracket: an 80 x 40 x 3 base, a 3 x 40 x 40 leg joined at one
+end, two 8 mm holes on the centre line at +-25 mm (15 mm in from each end),
+13.71 cm3, which matches the arithmetic for those solids to within the
+0.5 mm fillets. Read against the sketch and the message, the form and the
+holes are right. What it does NOT show: the sketch carrying content, because
+this time the words carried the holes and the leg. Also seen: the material came
+back as PETG for "3 mm sheet" (the word is ambiguous, and unrelated to the
+canvas), and both reviews ran "from state only" because the free-tier vision
+call failed, so the pipeline never compared the build to the sketch itself;
+that comparison above is mine.
+
+Still unverified: the sketch alone producing a correct part, and a run from a
+marked-up render.
 
 ## Commits, in the order I would do them
 
