@@ -77,6 +77,9 @@ class DesignSession:
     research_requests: list = field(default_factory=list)
     reference_image: str | None = None
     photo_is_researched: bool = False
+    #: What `reference_image` is: "photo", "sketch" or "annotation"
+    #: (`pipeline.IMAGE_KINDS`). Old session files have none, hence the default.
+    image_kind: str = "photo"
     #: The last `BuildOutcome`, as a dict. A rebuild reads it the way a second
     #: attempt inside one run already does.
     build_outcome: dict | None = None
@@ -189,7 +192,7 @@ _FIELD_KINDS: dict[str, tuple] = {
     "materials_plan": (dict, type(None)), "research": (dict, type(None)),
     "build_outcome": (dict, type(None)), "snapshot": (dict, type(None)),
     "gated": (str, type(None)), "research_requests": (list,),
-    "design_notes": (list,), "notes": (list,), "photo_is_researched": (bool,),
+    "design_notes": (list,), "notes": (list,), "photo_is_researched": (bool,), "image_kind": (str,),
     "recipe": (list,), "previous": (dict, type(None)),
     "sync": (str,), "sync_detail": (str,), "document": (str,),
     "last_run": (str,), "stage": (str,), "ended": (str,), "updated": (str,),

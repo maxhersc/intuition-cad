@@ -545,6 +545,11 @@ class BuildOutcome:
     skipped: list[tuple[int, str]] = field(default_factory=list)
 
 
+#: What a user-supplied reference image can be. `photo` is what `/image` always
+#: attached; the other two come from the Mac app's canvas (CANVAS.md).
+IMAGE_KINDS = ("photo", "sketch", "annotation")
+
+
 @dataclass
 class PipelineContext:
     brief: str
@@ -593,6 +598,12 @@ class PipelineContext:
     #: because the two are different claims: the user's photo says "this is
     #: what I want", a fetched one says "this is what that object looks like".
     photo_is_researched: bool = False
+    #: What `reference_image` IS, when the user supplied it: a `photo` of the
+    #: object, a `sketch` they drew, or an `annotation` — the part's own render
+    #: with marks drawn on it. Three different claims, and the prompts have to
+    #: make the right one (see `_photo_origin`). Read only for a user-supplied
+    #: image; a fetched one is `photo_is_researched`.
+    image_kind: str = "photo"
     # Design-gate findings that survived the replan budget — carried to the
     # builder so an unresolved defect is never silently dropped.
     design_notes: list[str] = field(default_factory=list)
@@ -682,6 +693,15 @@ class PipelineContext:
         if self.reference_image and Path(self.reference_image).exists():
             return Path(self.reference_image)
         return None
+
+    def wanted_photo(self) -> Path | None:
+        """The reference as the reviewers' WANTED cell, which is "what the user
+        asked for" and nothing else. An annotation is the part as it ALREADY
+        stands with marks on it, so putting it there would tell a reviewer to
+        compare the built part with its own old render."""
+        if self.image_kind == "annotation" and not self.photo_is_researched:
+            return None
+        return self.ref_photo()
 
     def has_reference_evidence(self) -> bool:
         """Has anything in this run actually LOOKED at the object being copied?
@@ -1942,7 +1962,47 @@ def _photo_origin(ctx: PipelineContext) -> str:
                 "picture OF the linked object, not one the user chose. Treat "
                 "it as strong evidence of what that object looks like, and not "
                 "as a preference the user has stated.")
+    if ctx.image_kind == "sketch":
+        return ("The user drew the sketch shown to you as an image: a rough "
+                "drawing of the part they want.")
+    if ctx.image_kind == "annotation":
+        return ("The image shown to you is a render of the part AS IT NOW "
+                "STANDS, with marks the user drew over it.")
     return "The user attached the photo shown to you as an image."
+
+
+#: What a user-drawn image is to be used for, in place of what a photo is. The
+#: four prompts that carry a REFERENCE PHOTO section each follow
+#: `_photo_origin` with a sentence that is only true of a photograph ("the part
+#: must read as THAT object", "what it is made of is evidence"), and after a
+#: sketch or an annotation that sentence is a wrong instruction.
+_SKETCH_USE = ("Read its shape, layout and proportions as the user's INTENT, "
+               "not as measurements: a hand drawing is not to scale, and a "
+               "number written on it is a label to check against the brief, "
+               "which wins on every dimension and on the material.")
+_ANNOTATION_USE = ("It is NOT a part to build and NOT the form to match — do "
+                   "not rebuild what it shows. The marks say WHERE the change "
+                   "goes (what they circle, point at or label); the user's "
+                   "words say what the change is.")
+
+
+def _photo_use(ctx: PipelineContext, photo_text: str) -> str:
+    """The sentence after `_photo_origin`: *photo_text* for a photo — and for a
+    fetched one, which is evidence about an object and so a photograph's use —
+    and the sketch's or the annotation's own otherwise."""
+    if ctx.photo_is_researched:
+        return photo_text
+    return {"sketch": _SKETCH_USE,
+            "annotation": _ANNOTATION_USE}.get(ctx.image_kind, photo_text)
+
+
+def _reference_heading(ctx: PipelineContext) -> str:
+    """The prompt section's title, so it never calls a drawing a photo."""
+    if ctx.photo_is_researched:
+        return _hr("REFERENCE PHOTO")
+    return _hr({"sketch": "REFERENCE SKETCH",
+                "annotation": "MARKED-UP RENDER"}.get(ctx.image_kind,
+                                                      "REFERENCE PHOTO"))
 
 
 def _research_block(ctx: PipelineContext, audience: str = "maker") -> str:
@@ -3441,12 +3501,13 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
         ref_note = ""
         if has_ref:
             ref_note = (
-                _hr("REFERENCE PHOTO")
+                _reference_heading(ctx)
                 + "\n" + _photo_origin(ctx) + " "
+                + _photo_use(ctx,
                   "Treat it as the primary visual description of the part: infer its "
                   "shape, proportions, and features from the photo, and use the text "
                   "brief to resolve exact dimensions, units, and anything the photo "
-                  "cannot convey."
+                  "cannot convey.")
             )
         return (
             _instructions("requirementsAgent")
@@ -3656,7 +3717,7 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
             + _hr("REQUIREMENTS SPEC") + "\n" + json.dumps(ctx.requirements, indent=2)
             + _brief_block(ctx)
             + _research_block(ctx)
-            + (_hr("REFERENCE PHOTO") + "\n" + _photo_origin(ctx) + " The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
+            + (_reference_heading(ctx) + "\n" + _photo_origin(ctx) + " " + _photo_use(ctx, "The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec.") if ctx.ref_photo() else "")
             + (_hr("YOUR PREVIOUS PLAN") + "\n" + json.dumps(ctx.plan, indent=2)
                if feedback and ctx.plan else "")
             # The user's change carries the plan it applies to itself.
@@ -3976,7 +4037,7 @@ def _design_gate_rounds(ctx: PipelineContext, log) -> dict:
                 + _gate_history_block(_prev_plan, _prev_issues,
                                       _prev_measured, _measured)
                 + ("" if _prev_plan else _gate_earlier_block(earlier_requests))
-                + (_hr("REFERENCE PHOTO") + "\n" + _photo_origin(ctx) + " The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec." if ctx.ref_photo() else "")
+                + (_reference_heading(ctx) + "\n" + _photo_origin(ctx) + " " + _photo_use(ctx, "The part must read as THAT object: match its proportions, stance and defining features, not just the numbers in the spec.") if ctx.ref_photo() else "")
                 + _qa_block(qa)
                 + _hr("YOUR TASK")
                 + "\nJudge whether this plan will produce a well-designed part, "
@@ -7245,7 +7306,7 @@ def stage_analysis(ctx: PipelineContext, phase: str, log,
     """
     _stage_banner(f"Reviewing {phase}", "analysisAgent")
     ctx.refresh_state()
-    render = review_image(ctx.ref_photo())
+    render = review_image(ctx.wanted_photo())
     if render is None:
         emit("note", detail=True, text="no render available — judging from state only")
 
@@ -7528,7 +7589,7 @@ def _approved_plan_block(ctx: PipelineContext, phase: str) -> str:
 
 def stage_critique(ctx: PipelineContext, phase: str, issues: list[str], log) -> list[str]:
     _stage_banner(f"Critiquing {phase}", "critiqueAgent")
-    render = review_image(ctx.ref_photo())
+    render = review_image(ctx.wanted_photo())
 
     def build(qa):
         return (
@@ -7892,11 +7953,12 @@ def _materials_planning_prompt(ctx: PipelineContext, qa, instruction: str = "",
         + _research_block(ctx)
         + _design_intent_block(ctx)
         + _hr("CURRENT GEOMETRY STATE") + "\n" + ctx.state_text
-        + (_hr("REFERENCE PHOTO")
-           + "\n" + _photo_origin(ctx) + " What "
+        + (_reference_heading(ctx)
+           + "\n" + _photo_origin(ctx) + " "
+           + _photo_use(ctx, "What "
              "the pictured object is MADE OF is direct evidence of the "
              "material they want — read it from the photo rather than "
-             "inferring from the text alone, and say so in your rationale."
+             "inferring from the text alone, and say so in your rationale.")
            if ctx.ref_photo() else "")
         + _change_block("materials plan", ctx.materials_plan, instruction,
                         user_words)
@@ -8313,6 +8375,7 @@ def _context_from_session(sess: "design_session.DesignSession",
         reference_image=photo,
         photo_is_researched=(sess.photo_is_researched
                              if reference_image is None else False),
+        image_kind=sess.image_kind,
         design_notes=list(sess.design_notes or []),
         gated=sess.gated,
         notes=sess.note_texts(),
@@ -8343,6 +8406,7 @@ def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
     sess.reference_image = (str(ctx.reference_image)
                             if ctx.reference_image else None)
     sess.photo_is_researched = ctx.photo_is_researched
+    sess.image_kind = ctx.image_kind
     sess.build_outcome = (dataclasses.asdict(ctx.build_outcome)
                           if ctx.build_outcome is not None else None)
     sess.gated = ctx.gated
@@ -9068,9 +9132,12 @@ def run_pipeline(brief: str, reference_image: Path | None = None,
     """
     ctx = None
     if session is not None:
+        # Read BEFORE `start_new_design`, which builds a fresh session and
+        # would hand every run the default kind.
+        kind = session.image_kind
         session.start_new_design(brief)
         ctx = PipelineContext(brief=brief, reference_image=reference_image,
-                              notes=session.pending_notes())
+                              image_kind=kind, notes=session.pending_notes())
     with _metered_run(brief, reference_image, session=session, ctx=ctx) as run:
         ctx, log = run.ctx, run.log
         try:
@@ -10531,8 +10598,14 @@ def _lead_design_block(sess: "design_session.DesignSession",
         if len(notes) > LEAD_NOTES_SHOWN:
             lines.append(f"  (+{len(notes) - LEAD_NOTES_SHOWN} earlier)")
     if reference_image is not None or sess.reference_image:
-        lines.append("The user has attached a reference photo; every run will "
-                     "use it.")
+        lines.append({
+            "sketch": "The user has attached a sketch they drew; every run "
+                      "will use it as their intent, not as measurements.",
+            "annotation": "The user has marked up the part's render; the marks "
+                          "say WHERE the change goes. It is not a new part, so "
+                          "it is no reason to start over.",
+        }.get(sess.image_kind, "The user has attached a reference photo; "
+                               "every run will use it."))
     # No truncation of the whole: the clips above are what keep this inside
     # `LEAD_DESIGN_BLOCK_CHARS`, and `test_lead` fills every field to its
     # worst case and fails above it. A backstop here would make that test
@@ -10911,7 +10984,8 @@ def lead_turn(user_input: str, history: list[dict],
 
 def handle_input(user_input: str, history: list[dict],
                  reference_image: Path | None = None,
-                 session: str | None = None) -> str | None:
+                 session: str | None = None,
+                 image_kind: str = "photo") -> str | None:
     """One user turn: the fast path, then the lead. Returns a reply, or None.
 
     Emits rather than prints: the shell in `tui.py` owns every character that
@@ -10926,6 +11000,10 @@ def handle_input(user_input: str, history: list[dict],
     WANTED cell of the reviewers' contact sheet, `_photo_origin`, the planner's
     and the design gate's copy of the picture — was reachable only from Python.
 
+    *image_kind* says what *reference_image* is: `photo` (the default, and what
+    `/image` always was), a `sketch` the user drew, or an `annotation` — the
+    part's render with marks on it. See `IMAGE_KINDS` and `_photo_origin`.
+
     *session* is the front end's id for this conversation. The Mac app sends
     each design's UUID, which it saves, so a design survives a restart; a
     caller that sends none gets one session per process, which is a clean
@@ -10938,6 +11016,10 @@ def handle_input(user_input: str, history: list[dict],
     happens when the lead itself fails.
     """
     sess = get_session(session)
+    if reference_image is not None:
+        # Only a NEW image sets the kind: the stored one stays attached across
+        # runs, and a turn that sends none must not turn a sketch into a photo.
+        sess.image_kind = image_kind if image_kind in IMAGE_KINDS else "photo"
     edited = try_parametric_edit(user_input, sess.requirements, session=sess)
     if edited is not None:
         history.append({"user": user_input, "assistant": f"[edit] {edited}"})
