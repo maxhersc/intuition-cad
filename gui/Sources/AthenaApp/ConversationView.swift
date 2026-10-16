@@ -715,6 +715,13 @@ struct Composer: View {
                 }
                 .font(.system(size: 14.5))
             }
+            // In the box's own layout, above the text, rather than floating:
+            // the box sits at the bottom of the window, so the window makes
+            // room for the list by growing the box upward, and it can never
+            // run off the edge. A floating list did.
+            if !matches.isEmpty {
+                MentionList(matches: matches, highlighted: highlighted) { choose($0) }
+            }
             if let photo = model.currentAttachment {
                 AttachmentChip(path: photo) { model.setAttachment(nil) }
             }
@@ -801,14 +808,6 @@ struct Composer: View {
         .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.separator, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
-        .overlay(alignment: .topLeading) {
-            if !matches.isEmpty {
-                MentionList(matches: matches, highlighted: highlighted) { choose($0) }
-                    // Sits on the card's top edge, growing upward, so the box
-                    // does not move when it opens.
-                    .alignmentGuide(.top) { $0[.bottom] + 8 }
-            }
-        }
         .fileImporter(isPresented: $choosingPhoto, allowedContentTypes: [.image]) { result in
             if case .success(let url) = result { model.setAttachment(url.path) }
         }
@@ -910,8 +909,8 @@ struct Composer: View {
     }
 }
 
-/// The list that opens above the box on `@`: one row per part or file, the
-/// highlighted one filled. Clicking a row picks it, as Return does.
+/// The list that opens at the top of the box on `@`: one row per part or file,
+/// the highlighted one filled. Clicking a row picks it, as Return does.
 struct MentionList: View {
     let matches: [Mention]
     let highlighted: Int
@@ -945,11 +944,10 @@ struct MentionList: View {
                 .accessibilityLabel("\(mention.kind.rawValue) \(mention.name)")
             }
         }
-        .padding(6)
-        .frame(width: 360)
-        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
+        .padding(.horizontal, -6)
+        .padding(.bottom, 2)
+        .overlay(alignment: .bottom) { Divider().padding(.horizontal, -6).offset(y: 6) }
+        .padding(.bottom, 6)
     }
 }
 
