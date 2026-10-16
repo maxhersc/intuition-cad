@@ -107,7 +107,7 @@ def sample(n: int, pick_right: bool, work: Path) -> dict:
                                             pipeline.run_pipeline)
 
     def decide(agent, prompt, image=None, status=None):
-        out = real_decide(agent, prompt, image=image, status=status)
+        out = real_decide(agent, prompt, image, status)
         if agent == "leadAgent":
             log.append({"tool": out.get("tool"), "instruction": out.get("instruction"),
                         "changes": out.get("changes"), "message": out.get("message"),
