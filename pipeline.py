@@ -1976,10 +1976,14 @@ def _photo_origin(ctx: PipelineContext) -> str:
 #: `_photo_origin` with a sentence that is only true of a photograph ("the part
 #: must read as THAT object", "what it is made of is evidence"), and after a
 #: sketch or an annotation that sentence is a wrong instruction.
-_SKETCH_USE = ("Read its shape, layout and proportions as the user's INTENT, "
-               "not as measurements: a hand drawing is not to scale, and a "
-               "number written on it is a label to check against the brief, "
-               "which wins on every dimension and on the material.")
+_SKETCH_USE = ("Treat it as the primary visual description of the part: take "
+               "its outline, EVERY feature drawn on it (count the holes, slots "
+               "and openings, and say where each is) and what each view shows "
+               "from the drawing — a feature that is drawn is a feature the "
+               "part has, so none may be left out. Read all of it as the user's "
+               "INTENT, not as measurements: a hand drawing is not to scale, "
+               "and a number written on it is a label to check against the "
+               "brief, which wins on every dimension and on the material.")
 _ANNOTATION_USE = ("It is NOT a part to build and NOT the form to match — do "
                    "not rebuild what it shows. The marks say WHERE the change "
                    "goes (what they circle, point at or label); the user's "
@@ -1994,6 +1998,14 @@ def _photo_use(ctx: PipelineContext, photo_text: str) -> str:
         return photo_text
     return {"sketch": _SKETCH_USE,
             "annotation": _ANNOTATION_USE}.get(ctx.image_kind, photo_text)
+
+
+def _using_reference_note(ctx: PipelineContext) -> str:
+    """The transcript's one line saying the run has the user's image — and which
+    kind it is, because the first live run from a sketch said "photo"."""
+    return {"sketch": "Using the attached sketch.",
+            "annotation": "Using the marked-up render."
+            }.get(ctx.image_kind, "Using the attached reference photo.")
 
 
 def _reference_heading(ctx: PipelineContext) -> str:
@@ -9060,7 +9072,7 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
     # run, so the `finally` that disarms it has to cover this much.
     try:
         if reference_image is not None and Path(reference_image).exists():
-            emit("note", text="Using the attached reference photo.")
+            emit("note", text=_using_reference_note(ctx))
         # BEFORE any document is created or any agent is called: a run against
         # a stale bridge is not the run that was asked for, and every minute
         # spent finding that out one failed script at a time is a minute the

@@ -76,6 +76,17 @@ check("the section is titled for what it holds",
       and "REFERENCE PHOTO" in pipeline._reference_heading(
           ctx("sketch", researched=True)))
 
+section("the transcript says which kind it has")
+check("a photo's note is the one it always was",
+      pipeline._using_reference_note(ctx()) == "Using the attached reference photo.")
+check("a sketch is called a sketch, not a photo",
+      "sketch" in pipeline._using_reference_note(sketch)
+      and "photo" not in pipeline._using_reference_note(sketch))
+check("an annotation is called what it is",
+      "marked-up render" in pipeline._using_reference_note(note))
+check("the run emits it from the helper, not a literal",
+      'text="Using the attached reference photo."' not in SRC)
+
 section("every prompt that carries the image goes through those helpers")
 # The four sites were found by reading; this pins them, so a fifth added later
 # with a hardcoded heading is caught the day it is written.

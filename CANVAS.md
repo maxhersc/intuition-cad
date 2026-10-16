@@ -162,6 +162,33 @@ parallel and answered when sent singly.
 - A cancelled canvas must change nothing (the file-dialog rule in the notes):
   closing without saving never drops an existing attachment.
 
+## First live run (2026-10-15), and what it changed
+
+Driven through the real `gui_bridge.py` on the kernel backend, with the
+two-view bracket sketch sent as `image_kind: "sketch"` and the message "80 mm
+long, 40 mm wide, 3 mm sheet" — holes and leg height left to the sketch.
+
+- **It did not finish.** The second geometryAgent call timed out on the free
+  gateway after 15 minutes (the first took about 4.5), so there is no part to
+  judge. That is the gateway, not the canvas.
+- **The plumbing held:** the kind reached the session, the lead rewrote the
+  brief as "based on the user's sketch", and the spec took the L-profile.
+- **The first wording lost the holes.** The spec's `features` was empty and the
+  planner invented one M3 hole in the wrong leg. Cause: the sketch wording had
+  replaced the photo's "primary visual description… infer its features" with
+  something weaker. It now says to take the outline and every drawn feature
+  (counting holes, slots and openings) and that none may be left out, while
+  still reading the drawing as intent rather than measurement.
+- **After that, 2 of 3 requirements samples carried both holes**, but with
+  positions wrong (y = 0 instead of centred) and a guessed diameter, and one
+  sample asked questions past the round limit. So a sketch gets the *features*
+  across; it does not yet get their *places* across. Say positions in words, or
+  expect a question.
+- The run's first note called the sketch "the attached reference photo"; it now
+  names what it is.
+
+Still unverified: a run that reaches a built part from a sketch.
+
 ## Commits, in the order I would do them
 
 1. Python: `image_kind` through `gui_bridge` → `handle_input` →
