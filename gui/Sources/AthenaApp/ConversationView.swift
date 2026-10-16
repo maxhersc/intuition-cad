@@ -1021,6 +1021,45 @@ extension Notification.Name {
     static let attachPhoto = Notification.Name("AthenaAttachPhoto")
 }
 
+/// Turns face picking on the part card on and off.
+struct SelectFacesButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { model.pickingFaces.toggle() } label: {
+            Label(model.pickingFaces ? "Done selecting" : "Select faces",
+                  systemImage: "cursorarrow.click.2")
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 14))
+        .foregroundStyle(model.pickingFaces ? Color(nsColor: PartMesh.accent) : .secondary)
+        .help("Click faces of the part to show what a change is about. Shift-click adds more.")
+    }
+}
+
+/// The faces picked, each in words, and a way to let go of them.
+struct PickedFaces: View {
+    @Environment(AppModel.self) private var model
+    let faces: [SelectedFace]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(faces) { picked in
+                Label(picked.face.label, systemImage: "square.dashed.inset.filled")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(Color(nsColor: PartMesh.accent))
+            }
+            Button("Clear selection") { model.clearFaceSelection() }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 14))
+        .padding(.leading, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Selected faces: " + faces.map(\.face.label).joined(separator: "; "))
+    }
+}
+
 /// "Mark up" under the part's latest picture: draw on it to show where a
 /// change goes. Opens the canvas editor on that picture.
 struct MarkUpButton: View {

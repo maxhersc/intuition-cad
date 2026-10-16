@@ -264,6 +264,10 @@ final class AppModel {
     var draftAttachment: String?
     /// The drawings made in the new-design composer, before a design exists.
     var draftCanvases: [CanvasDocument] = []
+    /// The faces picked on the part on screen, and whether clicks pick them.
+    /// Not saved, and dropped when the mesh they were picked on is replaced.
+    var faceSelection: FaceSelection?
+    var pickingFaces = false
     /// The canvas editor, while it is open. Worked on as a copy and written
     /// back only by Done, so closing it any other way changes nothing.
     var canvasEditing: CanvasEditing?
@@ -448,6 +452,7 @@ final class AppModel {
         if reference != nil, !hasVision {
             designs[i].items.append(Item(kind: .notice, text: Self.noVisionNotice))
         }
+        pickingFaces = false
         designs[i].status = .running
         busySession = designs[i].id
         var command: [String: Any] = [
@@ -1000,6 +1005,9 @@ final class AppModel {
         } catch {
             return
         }
+        // A new mesh renumbers the faces: what was picked on the old one is
+        // not a statement about this one.
+        faceSelection = nil
         var existing: UUID?
         mutateRun(i) { existing = $0.renderItem }
         if let existing, let r = designs[i].items.firstIndex(where: { $0.id == existing }) {

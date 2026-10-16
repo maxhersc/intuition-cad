@@ -24,8 +24,47 @@ struct PartBody: Equatable {
     var edges: [[Float]]
     /// 0...1 red, green, blue.
     var colour: [CGFloat]
+    /// The solid's faces, in the kernel's order, each with the run of
+    /// triangles that is its own. Empty from a kernel that does not say, and
+    /// then nothing here can be picked.
+    var faces: [PartFace] = []
 
     var triangleCount: Int { triangles.count / 3 }
+
+    /// Which face triangle *triangle* belongs to, or nil.
+    func face(ofTriangle triangle: Int) -> Int? {
+        faces.firstIndex { triangle >= $0.firstTriangle && triangle < $0.firstTriangle + $0.triangleCount }
+    }
+}
+
+/// One face of a body, as the kernel describes it: enough to tell it from
+/// every other face, and to say it in words. Millimetres, kernel axes (Z up).
+struct PartFace: Equatable, Hashable {
+    /// plane, cylinder, cone, sphere, torus or other.
+    var kind: String
+    var areaMM2: Double = 0
+    /// x, y, z. Position is what tells two otherwise identical faces apart.
+    var centroid: [Double] = []
+    /// xmin, ymin, zmin, xmax, ymax, zmax.
+    var box: [Double] = []
+    /// A flat face's outward normal; nil for a curved one, which has no single one.
+    var normal: [Double]?
+    var axis: [Double]?
+    var radiusMM: Double?
+    /// A round face that is a hole, not a boss.
+    var concave: Bool?
+    var firstTriangle = 0
+    /// Zero when the kernel could not mesh the face: it exists, and cannot be pointed at.
+    var triangleCount = 0
+}
+
+/// A face the user picked: which body, which of its faces, and the description
+/// taken at the moment of picking (the mesh may be replaced after).
+struct SelectedFace: Identifiable, Hashable {
+    var body: String
+    var index: Int
+    var face: PartFace
+    var id: String { "\(body)#\(index)" }
 }
 
 enum PartMesh {
@@ -57,9 +96,52 @@ enum PartMesh {
             .map { $0.map(\.floatValue) }
             .filter { $0.count >= 6 && $0.count % 3 == 0 }
         let listed = (raw["colour"] as? [NSNumber] ?? []).map { CGFloat($0.doubleValue) / 255 }
-        return PartBody(name: raw["name"] as? String ?? "", vertices: vertices, normals: normals,
-                        triangles: triangles, edges: edges,
-                        colour: listed.count == 3 ? listed : plain)
+        var body = PartBody(name: raw["name"] as? String ?? "", vertices: vertices, normals: normals,
+                            triangles: triangles, edges: edges,
+                            colour: listed.count == 3 ? listed : plain)
+        body.faces = (raw["faces"] as? [[String: Any]] ?? []).map { face($0, triangles: body.triangleCount) }
+        return body
+    }
+
+    /// One face descriptor. A run of triangles that does not lie inside the
+    /// body's is zeroed rather than trusted, and the face stays in the list:
+    /// its place IS its number.
+    static func face(_ raw: [String: Any], triangles: Int) -> PartFace {
+        func numbers(_ value: Any?) -> [Double]? {
+            (value as? [NSNumber])?.map(\.doubleValue)
+        }
+        var face = PartFace(kind: raw["kind"] as? String ?? "other")
+        face.areaMM2 = (raw["area_mm2"] as? NSNumber)?.doubleValue ?? 0
+        face.centroid = numbers(raw["centroid_mm"]) ?? []
+        face.box = numbers(raw["bbox_mm"]) ?? []
+        face.normal = numbers(raw["normal"])
+        face.axis = numbers(raw["axis"])
+        face.radiusMM = (raw["radius_mm"] as? NSNumber)?.doubleValue
+        face.concave = raw["concave"] as? Bool
+        let first = (raw["first_triangle"] as? NSNumber)?.intValue ?? 0
+        let count = (raw["triangle_count"] as? NSNumber)?.intValue ?? 0
+        if first >= 0, count > 0, first + count <= triangles {
+            face.firstTriangle = first
+            face.triangleCount = count
+        }
+        return face
+    }
+
+    /// The meshes already read, most recent last, so a card can ask whether a
+    /// mesh has faces without reading the file again every time it is drawn.
+    private static var recent: [(path: String, bodies: [PartBody]?)] = []
+
+    static func cached(path: String) -> [PartBody]? {
+        if let hit = recent.first(where: { $0.path == path }) { return hit.bodies }
+        let bodies = load(path: path)
+        recent.append((path, bodies))
+        if recent.count > 4 { recent.removeFirst() }
+        return bodies
+    }
+
+    /// Whether this mesh says what its faces are, so they can be picked.
+    static func hasFaces(path: String) -> Bool {
+        cached(path: path)?.contains { body in body.faces.contains { $0.triangleCount > 0 } } ?? false
     }
 
     private static func floats(_ value: Any?) -> [Float] {
@@ -222,15 +304,51 @@ enum PartMesh {
 }
 
 /// An `SCNView` that turns the part when dragged and leaves the scroll wheel
-/// to the conversation it sits in.
+/// to the conversation it sits in. While `picking`, a click that did not move
+/// is reported (`onClick`) as well as handled: dragging still turns the part.
 final class PartSceneView: SCNView {
+    var onClick: ((CGPoint, Bool) -> Void)?
+    var picking = false {
+        didSet {
+            if picking != oldValue { window?.invalidateCursorRects(for: self) }
+        }
+    }
+    private var pressedAt: CGPoint?
+
     override func scrollWheel(with event: NSEvent) {
         nextResponder?.scrollWheel(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressedAt = convert(event.locationInWindow, from: nil)
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        guard picking, let start = pressedAt else { return }
+        pressedAt = nil
+        let end = convert(event.locationInWindow, from: nil)
+        // A turn of the part is a drag, not a pick.
+        if hypot(end.x - start.x, end.y - start.y) <= 4 {
+            onClick?(end, event.modifierFlags.contains(.shift))
+        }
+    }
+
+    override func resetCursorRects() {
+        if picking { addCursorRect(bounds, cursor: .crosshair) }
     }
 }
 
 struct PartView: NSViewRepresentable {
     let path: String
+    /// Clicks pick faces while true.
+    var picking = false
+    /// The faces to draw picked.
+    var selected: [SelectedFace] = []
+    /// A face was clicked; the Bool is whether shift was held. Nil for a
+    /// click that hit no face.
+    var onPick: ((SelectedFace?, Bool) -> Void)?
 
     func makeNSView(context: Context) -> PartSceneView {
         let view = PartSceneView()
@@ -238,18 +356,31 @@ struct PartView: NSViewRepresentable {
         view.antialiasingMode = .multisampling4X
         view.backgroundColor = PartMesh.paper
         view.defaultCameraController.interactionMode = .orbitTurntable
+        context.coordinator.attach(view)
         context.coordinator.show(path, in: view)
+        context.coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
         return view
     }
 
     func updateNSView(_ view: PartSceneView, context: Context) {
         context.coordinator.show(path, in: view)
+        context.coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator {
         private var shown: String?
+        private var bodies: [PartBody] = []
+        private var drawn: [SelectedFace] = []
+        private var onPick: ((SelectedFace?, Bool) -> Void)?
+
+        func attach(_ view: PartSceneView) {
+            view.onClick = { [weak self, weak view] point, additive in
+                guard let self, let view else { return }
+                self.onPick?(self.face(at: point, in: view), additive)
+            }
+        }
 
         /// Load the file once per path. A new mesh arrives under a new
         /// path, so the same path is the same part and the user's view of
@@ -257,29 +388,66 @@ struct PartView: NSViewRepresentable {
         func show(_ path: String, in view: SCNView) {
             guard shown != path else { return }
             shown = path
-            guard let bodies = PartMesh.load(path: path) else {
+            drawn = []
+            guard let loaded = PartMesh.cached(path: path) else {
+                bodies = []
                 view.scene = nil
                 return
             }
+            bodies = loaded
             let scene = PartMesh.scene(bodies)
             view.scene = scene
             view.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: false)
+        }
+
+        func update(_ view: PartSceneView, picking: Bool, selected: [SelectedFace],
+                    onPick: ((SelectedFace?, Bool) -> Void)?) {
+            view.picking = picking
+            self.onPick = onPick
+            guard selected != drawn, let part = view.scene?.rootNode.childNode(withName: "part", recursively: false)
+            else { return }
+            drawn = selected
+            PartMesh.showSelection(selected, of: bodies, on: part)
+        }
+
+        /// The face under *point*, by what the view hits nearest the viewer:
+        /// the body's own surface, never its inked edges or a highlight.
+        private func face(at point: CGPoint, in view: SCNView) -> SelectedFace? {
+            let hits = view.hitTest(point, options: [
+                .searchMode: SCNHitTestSearchMode.all.rawValue,
+                .ignoreHiddenNodes: true,
+            ])
+            for hit in hits where hit.geometryIndex == 0 {
+                if let found = PartMesh.pick(in: bodies, nodeName: hit.node.name, triangle: hit.faceIndex) {
+                    return found
+                }
+            }
+            return nil
         }
     }
 }
 
 /// The part in the conversation: drag to turn it.
 struct PartCard: View {
+    @Environment(AppModel.self) private var model
     let mesh: String
     let image: String?
     var markUpAllowed = false
     /// Bumped to put the view back where it started.
     @State private var reset = 0
 
+    /// Only the part as it now stands has faces to pick, and only when the
+    /// kernel said what they are.
+    private var canPick: Bool { markUpAllowed && PartMesh.hasFaces(path: mesh) }
+    private var picking: Bool { canPick && model.pickingFaces }
+    private var picked: [SelectedFace] { model.selectedFaces(inMesh: mesh) }
+
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
-                PartView(path: mesh)
+                PartView(path: mesh, picking: picking, selected: picked) { face, additive in
+                    model.pickFace(face, inMesh: mesh, additive: additive)
+                }
                     .id(reset)
                     .frame(width: 420, height: 300)
                     .clipShape(.rect(cornerRadius: 12))
@@ -297,7 +465,14 @@ struct PartCard: View {
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
-                if markUpAllowed, let image { MarkUpButton(image: image).padding(.leading, 4) }
+                if markUpAllowed {
+                    HStack(spacing: 16) {
+                        if let image { MarkUpButton(image: image) }
+                        if canPick { SelectFacesButton() }
+                    }
+                    .padding(.leading, 4)
+                }
+                if !picked.isEmpty { PickedFaces(faces: picked) }
             }
             Spacer(minLength: 80)
         }

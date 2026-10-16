@@ -126,6 +126,15 @@ Proposed:
   whole face, and adds it to a selection (shift-click for more). The selection
   is cleared when the mesh changes, because ids are only valid for the mesh
   they came from.
+  **Built (app half).** The part card has a *Select faces* toggle (shown only
+  on the latest part, and only when the mesh lists faces). While it is on, a
+  click that does not move hit-tests the mesh, and the face under it is drawn
+  in an orange overlay lifted off the body; shift-click adds or removes; a click
+  on nothing clears. Dragging still turns the part. A card lists each picked
+  face in words ("Hole Ø8 mm at (25, 0, 1.5)"). The selection belongs to the
+  mesh file it was made on and is dropped when a new mesh arrives, so a number
+  never means a different face than the one clicked. Checked on the real kernel
+  bracket: of two identical holes exactly one lights.
 - **Bridge:** `input` gains `"selection": [descriptor, ...]`, the descriptors
   themselves, not ids, so nothing in Python has to look a face up.
 - **Pipeline:** the lead's design block gets a `FACES THE USER SELECTED`
