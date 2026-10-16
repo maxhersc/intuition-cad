@@ -59,8 +59,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a small text file is inlined", "make it 3 mm thick" in got.text)
     check("a file in a subfolder is inlined, named by its relative path",
           "file sub/spec.md" in got.text and "hole at 10 mm" in got.text)
-    check("the block is introduced as the user's own references",
-          got.text.lstrip().startswith("[The user referenced these with @"))
+    check("the block is introduced as what the user attached",
+          got.text.lstrip().startswith("[The user attached these to their message"))
     check("nothing to report", got.notes == [], got.notes)
     check("no mentions, no text", mentions.resolve([], project).text == ""
           and mentions.resolve(None, project).text == ""

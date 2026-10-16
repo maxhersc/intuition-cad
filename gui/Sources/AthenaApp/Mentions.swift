@@ -19,9 +19,21 @@ struct Mention: Identifiable, Hashable {
 
     var id: String { "\(kind.rawValue):\(name)" }
 
-    /// What the list shows large: a part's name, or a file's own name.
+    /// A part's name, or a file's or folder's own name, extension and all.
     var title: String {
         kind == .part ? name : (name as NSString).lastPathComponent
+    }
+
+    /// What is shown for it: the name, without the file type — the icon says
+    /// what kind it is — unless another entry shown with it would then read
+    /// the same (`bracket.step` beside `bracket.png`).
+    func label(among others: [Mention]) -> String {
+        guard kind == .file else { return title }
+        let stem = (title as NSString).deletingPathExtension
+        let clash = others.contains {
+            $0.id != id && $0.kind == .file && ($0.title as NSString).deletingPathExtension == stem
+        }
+        return clash || stem.isEmpty ? title : stem
     }
 
     /// What the list shows small: the folder a file is in, or the part's
@@ -35,12 +47,6 @@ struct Mention: Identifiable, Hashable {
 
     /// The component a part is filed in, when it is in one.
     var component: String?
-
-    /// What is written into the message. A name with a space is quoted, so
-    /// where the mention ends is never a guess.
-    var token: String {
-        name.contains(where: \.isWhitespace) ? "@\"\(name)\"" : "@\(name)"
-    }
 
     var symbol: String {
         switch kind {
@@ -116,15 +122,18 @@ enum MentionText {
         return Query(start: i, text: body)
     }
 
-    /// The text with the query replaced by the mention and a space after it,
-    /// and where the caret goes.
-    static func insert(_ mention: Mention, replacing query: Query, in text: String,
-                       caret: Int) -> (text: String, caret: Int) {
+    /// The text with the `@` being typed taken out, and where the caret goes.
+    /// Picking an entry does not write its name into the message: it becomes a
+    /// chip above the box, so the `@query` is removed rather than replaced. A
+    /// space on both sides of it would leave two, so one goes.
+    static func remove(_ query: Query, from text: String, caret: Int) -> (text: String, caret: Int) {
         var chars = Array(text)
         let end = min(max(caret, query.start), chars.count)
-        let inserted = Array(mention.token + " ")
-        chars.replaceSubrange(query.start..<end, with: inserted)
-        return (String(chars), query.start + inserted.count)
+        chars.removeSubrange(query.start..<end)
+        let at = query.start
+        let before = at > 0 ? chars[at - 1] : nil
+        if at < chars.count, chars[at] == " ", before == " " || before == nil { chars.remove(at: at) }
+        return (String(chars), at)
     }
 
     /// The candidates the query matches, best first. Names that start with
@@ -205,24 +214,6 @@ enum MentionText {
                 }
                 guard let last = name.last, ",.;:!?)]}".contains(last) else { break }
                 name.removeLast()
-            }
-        }
-        return out
-    }
-
-    /// The part of the text from `@name` that is a reference: its range, for
-    /// drawing it in the accent colour in a sent message.
-    static func ranges(of mentions: [Mention], in text: String) -> [Range<String.Index>] {
-        let wanted = Set(mentions.map(\.name))
-        var out: [Range<String.Index>] = []
-        for token in tokens(in: text) {
-            var name = token.name
-            var range = token.range
-            while !name.isEmpty {
-                if wanted.contains(name) { out.append(range); break }
-                guard let last = name.last, ",.;:!?)]}".contains(last) else { break }
-                name.removeLast()
-                range = range.lowerBound..<text.index(before: range.upperBound)
             }
         }
         return out

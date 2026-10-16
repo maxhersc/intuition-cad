@@ -50,17 +50,33 @@ struct MentionTests {
 
     // MARK: Picking
 
-    @Test func pickingReplacesTheQueryAndLeavesTheCaretAfterIt() {
-        let result = MentionText.insert(Self.lid, replacing: .init(start: 5, text: "li"),
-                                        in: "make @li taller", caret: 8)
-        #expect(result.text == "make @Lid  taller")
-        #expect(result.caret == 10)
+    @Test func pickingTakesTheAtOutOfTheTextAndLeavesTheCaretWhereItWas() {
+        let middle = MentionText.remove(.init(start: 5, text: "li"), from: "make @li taller", caret: 8)
+        #expect(middle.text == "make taller", "one space, not two")
+        #expect(middle.caret == 5)
+        let start = MentionText.remove(.init(start: 0, text: "li"), from: "@li taller", caret: 3)
+        #expect(start.text == "taller")
+        let end = MentionText.remove(.init(start: 5, text: ""), from: "make @", caret: 6)
+        #expect(end.text == "make ")
+        #expect(end.caret == 5)
+        #expect(MentionText.remove(.init(start: 0, text: ""), from: "@", caret: 1).text == "")
     }
 
-    @Test func aNameWithASpaceIsQuoted() {
-        #expect(Self.base.token == "@\"Base Plate\"")
-        #expect(Self.lid.token == "@Lid")
-        #expect(Self.spec.token == "@notes/spec.md", "a file is written by its path in the project")
+    // MARK: How an entry is named
+
+    @Test func aFileIsShownWithoutItsTypeOrQuotes() {
+        #expect(Self.step.label(among: Self.all) == "bracket", "the icon says it is a CAD file")
+        #expect(Self.spec.label(among: Self.all) == "spec")
+        #expect(Self.base.label(among: Self.all) == "Base Plate", "a part keeps its name, with no quotes")
+        #expect(Self.folder.label(among: Self.all) == "notes")
+    }
+
+    @Test func theTypeComesBackWhenTwoFilesWouldReadTheSame() {
+        let picture = Mention(kind: .file, name: "bracket.png")
+        let both = [Self.step, picture]
+        #expect(Self.step.label(among: both) == "bracket.step")
+        #expect(picture.label(among: both) == "bracket.png")
+        #expect(picture.label(among: [picture]) == "bracket")
     }
 
     // MARK: Ranking
@@ -96,12 +112,6 @@ struct MentionTests {
 
     @Test func aMentionIsReferencedOnceHoweverOftenItIsWritten() {
         #expect(MentionText.referenced(in: "@Lid and @Lid", among: Self.all) == [Self.lid])
-    }
-
-    @Test func theBubbleDrawsEachReferenceWithoutItsPunctuation() {
-        let text = "see @Lid, and @\"Base Plate\"."
-        let ranges = MentionText.ranges(of: [Self.lid, Self.base], in: text)
-        #expect(ranges.map { String(text[$0]) } == ["@Lid", "@\"Base Plate\""])
     }
 
     // MARK: The list of files

@@ -1,9 +1,9 @@
 """@-mentions: what the user pointed at in the message box, handed to the lead.
 
 In the Mac app typing ``@`` opens a list of the design's parts and the files in
-its project folder; picking one writes ``@name`` into the message. The app
-sends the message unchanged plus a list of what each ``@name`` refers to, and
-this turns that list into text the lead can read:
+its project folder; picking one adds it as a chip above the message box. The app
+sends the message plus a list of what was picked, and this turns that list
+into text the lead can read:
 
     part   -> a line naming it. The lead already sees the part's size and place
               in the state; the line says WHICH one the user meant.
@@ -175,6 +175,6 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
                 budget -= used
                 lines.append(line)
     if lines:
-        out.text = ("\n\n[The user referenced these with @ in their message:\n"
+        out.text = ("\n\n[The user attached these to their message:\n"
                     + "\n".join(lines) + "\n]")
     return out

@@ -131,7 +131,8 @@ struct ItemView: View {
     var body: some View {
         switch item.kind {
         case .user:
-            UserBubble(text: item.text, image: item.image, mentions: item.mentions ?? [])
+            UserBubble(text: item.text, image: item.image, mentions: item.mentions ?? [],
+                       project: model.project(of: design)?.url, mesh: model.latestMesh)
         case .text:
             // Athena's replies are set like what the user types in the
             // message box (17 pt); everything else in the conversation keeps
@@ -172,17 +173,9 @@ struct UserBubble: View {
     let text: String
     let image: String?
     var mentions: [Mention.Wire] = []
-
-    /// The text with each `@` reference drawn in the accent colour.
-    private var styled: AttributedString {
-        var out = AttributedString(text)
-        for range in MentionText.ranges(of: mentions.map(\.mention), in: text) {
-            guard let lower = AttributedString.Index(range.lowerBound, within: out),
-                  let upper = AttributedString.Index(range.upperBound, within: out) else { continue }
-            out[lower..<upper].foregroundColor = .accentColor
-        }
-        return out
-    }
+    /// What the chips need to draw their pictures.
+    var project: URL?
+    var mesh: String?
 
     var body: some View {
         HStack {
@@ -195,8 +188,17 @@ struct UserBubble: View {
                         .frame(width: 120, height: 90)
                         .clipShape(.rect(cornerRadius: 12))
                 }
+                if !mentions.isEmpty {
+                    let shown = mentions.map(\.mention)
+                    ChipFlow(alignment: .trailing) {
+                        ForEach(shown) { mention in
+                            MentionChip(mention: mention, label: mention.label(among: shown),
+                                        project: project, mesh: mesh)
+                        }
+                    }
+                }
                 // The size it was typed at in the message box.
-                Text(styled)
+                Text(text)
                     .font(.system(size: 17))
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
@@ -697,6 +699,9 @@ struct Composer: View {
     @State private var highlighted = 0
     /// The `@` that Escape closed, so it stays closed while it is being typed.
     @State private var dismissedAt: Int?
+    /// What has been picked from the list: shown as chips above the text and
+    /// sent with the message, never written into it.
+    @State private var chosen: [Mention] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -714,6 +719,16 @@ struct Composer: View {
                     .help("Dismiss")
                 }
                 .font(.system(size: 14.5))
+            }
+            if !chosen.isEmpty {
+                ChipFlow {
+                    ForEach(chosen) { mention in
+                        MentionChip(mention: mention, label: mention.label(among: chosen),
+                                    project: model.composerProject?.url, mesh: model.latestMesh) {
+                            chosen.removeAll { $0.id == mention.id }
+                        }
+                    }
+                }
             }
             // In the box's own layout, above the text, rather than floating:
             // the box sits at the bottom of the window, so the window makes
@@ -831,7 +846,8 @@ struct Composer: View {
         .onAppear { focused = true }
         // Hand the caret back when a run ends.
         .onChange(of: isWorking) { _, working in if !working { focused = true } }
-        .onChange(of: model.selection) { focused = true }
+        // Picked entries belong to the design and project they were picked in.
+        .onChange(of: model.selection) { chosen = []; focused = true }
         // Searching takes the keyboard; closing the search gives it back.
         .onChange(of: model.searchActive) { _, active in focused = !active }
     }
@@ -845,8 +861,14 @@ struct Composer: View {
     private func send() {
         // Return while a run is going keeps the draft; the button is Stop then.
         guard !draft.isEmpty, !isWorking else { return }
-        model.send(draft, mentions: MentionText.referenced(in: draft, among: candidates))
+        // What was picked, plus anything typed out in full as `@name`.
+        var mentions = chosen
+        for typed in MentionText.referenced(in: draft, among: candidates) where !mentions.contains(typed) {
+            mentions.append(typed)
+        }
+        model.send(draft, mentions: mentions)
         draft = ""
+        chosen = []
     }
 
     // MARK: @ mentions
@@ -909,7 +931,8 @@ struct Composer: View {
 
     private func choose(_ mention: Mention) {
         guard let query, let caret else { return }
-        let result = MentionText.insert(mention, replacing: query, in: draft, caret: caret)
+        if !chosen.contains(mention) { chosen.append(mention) }
+        let result = MentionText.remove(query, from: draft, caret: caret)
         draft = result.text
         let at = draft.index(draft.startIndex, offsetBy: result.caret)
         selection = TextSelection(insertionPoint: at)
@@ -934,7 +957,7 @@ struct MentionList: View {
                         Image(systemName: mention.symbol)
                             .frame(width: 18)
                             .foregroundStyle(.secondary)
-                        Text(mention.title).lineLimit(1)
+                        Text(mention.label(among: matches)).lineLimit(1)
                         if !mention.detail.isEmpty {
                             Text(mention.detail)
                                 .foregroundStyle(.tertiary)
