@@ -851,7 +851,7 @@ struct Composer: View {
     private var caret: Int? {
         guard let selection, case .selection(let range) = selection.indices,
               range.isEmpty else { return nil }
-        return draft.distance(from: draft.startIndex, to: range.lowerBound)
+        return MentionText.caretOffset(range.lowerBound, in: draft)
     }
 
     /// The `@` being typed, unless Escape closed it.

@@ -81,6 +81,16 @@ enum MentionText {
         var text: String
     }
 
+    /// How many characters of *text* come before *index*, or nil when the index
+    /// is not one of its own. The selection and the text are separate values
+    /// and SwiftUI updates one before the other, so for a moment the caret can
+    /// be an index into the text as it WAS — past the end of the text as it is.
+    /// Measuring that traps, which is how typing `@` closed the app.
+    static func caretOffset(_ index: String.Index, in text: String) -> Int? {
+        guard index >= text.startIndex, index <= text.endIndex else { return nil }
+        return text.distance(from: text.startIndex, to: index)
+    }
+
     /// The `@` the caret is at the end of, if it is one being typed. An `@` only
     /// counts at the start of the text or after whitespace — `a@b.com` is an
     /// address, not a mention — and ends at whitespace unless it was quoted.

@@ -36,6 +36,17 @@ struct MentionTests {
         #expect(MentionText.activeQuery(in: "@a\nb", caret: 4) == nil, "never across a line")
     }
 
+    @Test func aCaretFromBeforeTheTextChangedIsIgnoredNotMeasured() {
+        // The caret SwiftUI hands over can belong to the text as it was a
+        // moment ago: here, the end of a longer draft than the one on screen.
+        let before = "make @lid taller"
+        let stale = before.endIndex
+        #expect(MentionText.caretOffset(stale, in: "make @") == nil, "this used to crash the app")
+        #expect(MentionText.caretOffset(stale, in: "") == nil)
+        #expect(MentionText.caretOffset(before.index(before.startIndex, offsetBy: 6), in: "make @") == 6)
+        #expect(MentionText.caretOffset("".endIndex, in: "") == 0)
+    }
+
     // MARK: Picking
 
     @Test func pickingReplacesTheQueryAndLeavesTheCaretAfterIt() {
