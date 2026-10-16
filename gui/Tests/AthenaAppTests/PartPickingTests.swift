@@ -253,3 +253,98 @@ struct PartPickingTests {
         #expect(!model.pickingFaces)
     }
 }
+
+/// What goes to the pipeline with a message that had faces picked.
+@MainActor
+struct FaceSelectionSendTests {
+    static let hole = SelectedFace(
+        body: "L_Bracket", index: 8,
+        face: PartFace(kind: "cylinder", areaMM2: 75.398, centroid: [25, 0, 1.5],
+                       box: [21, -4, 0, 29, 4, 3], normal: nil, axis: [0, 0, 1],
+                       radiusMM: 4, concave: true, firstTriangle: 252, triangleCount: 116))
+
+    @Test func aFaceGoesAsTheDescriptorThePipelineReads() throws {
+        let wire = Self.hole.wire
+        #expect(wire["body"] as? String == "L_Bracket" && wire["index"] as? Int == 8)
+        #expect(wire["kind"] as? String == "cylinder" && wire["concave"] as? Bool == true)
+        #expect(wire["radius_mm"] as? Double == 4 && wire["area_mm2"] as? Double == 75.398)
+        #expect(wire["centroid_mm"] as? [Double] == [25, 0, 1.5], "position, which tells twins apart")
+        #expect(wire["bbox_mm"] as? [Double] == [21, -4, 0, 29, 4, 3])
+        #expect(wire["axis"] as? [Double] == [0, 0, 1])
+        #expect(wire["normal"] == nil, "a curved face has none, and none is sent")
+        #expect(wire["first_triangle"] == nil, "mesh bookkeeping stays in the app")
+        // The same JSON the bridge reads off its stdin.
+        _ = try JSONSerialization.data(withJSONObject: wire)
+    }
+
+    @Test func theCommandCarriesTheSelectionOnlyWhenThereIsOne() {
+        let model = AppModel(live: false)
+        let id = UUID()
+        let plain = model.inputCommand(text: "hi", history: [], demo: false, session: id,
+                                       reference: nil, picked: [])
+        #expect(plain["selection"] == nil && plain["image"] == nil && plain["cmd"] as? String == "input")
+        let with = model.inputCommand(text: "bigger", history: [], demo: false, session: id,
+                                      reference: ReferenceImage(path: "/x.png", kind: "annotation"),
+                                      picked: [Self.hole])
+        let sent = with["selection"] as? [[String: Any]]
+        #expect(sent?.count == 1 && sent?.first?["index"] as? Int == 8)
+        #expect(with["image_kind"] as? String == "annotation", "alongside a drawing, not instead of one")
+        #expect(try! JSONSerialization.data(withJSONObject: with).count > 0)
+    }
+
+    @Test func onlyAPickOnTheLatestMeshIsSent() throws {
+        let model = PartTests.running()
+        let fixture = try PartTests.fixture()
+        model.apply(["kind": "mesh", "session": PartTests.session.uuidString, "path": fixture,
+                     "bodies": 2, "version": 1])
+        let mesh = try #require(model.designs.first?.items.last?.mesh)
+        model.pickFace(Self.hole, inMesh: mesh, additive: false)
+        #expect(model.pickedFaces(forDesignAt: 0) == [Self.hole])
+        model.pickFace(Self.hole, inMesh: "/some/older.mesh.json", additive: false)
+        #expect(model.pickedFaces(forDesignAt: 0).isEmpty,
+                "a pick on a mesh that is not the part on screen is not sent")
+    }
+
+    @Test func theUserSeesWhatWasSentUnderTheirMessage() throws {
+        let model = PartTests.running()
+        let fixture = try PartTests.fixture()
+        model.apply(["kind": "mesh", "session": PartTests.session.uuidString, "path": fixture,
+                     "bodies": 2, "version": 1])
+        let mesh = try #require(model.designs.first?.items.last?.mesh)
+        model.designs[0].status = .idle
+        model.busySession = nil
+        model.pickFace(Self.hole, inMesh: mesh, additive: false)
+        model.send("make this one 10 mm", demo: true)
+        let user = try #require(model.designs[0].items.last { $0.kind == .user })
+        #expect(user.text == "make this one 10 mm", "the words are exactly as typed")
+        #expect(user.faces == ["Hole Ø8 mm at (25, 0, 1.5)"])
+        model.designs[0].status = .idle
+        model.busySession = nil
+        model.pickFace(nil, inMesh: mesh, additive: false)
+        model.send("thanks", demo: true)
+        #expect(model.designs[0].items.last { $0.kind == .user }?.faces == nil)
+    }
+
+    @Test func anOlderSavedMessageStillOpens() throws {
+        let old = #"{"id":"44444444-4444-4444-4444-444444444444","kind":"user","text":"hi","answered":false}"#
+        let item = try JSONDecoder().decode(Item.self, from: Data(old.utf8))
+        #expect(item.faces == nil)
+    }
+}
+
+/// A mesh that arrives must become the part on screen, however fast they come.
+@MainActor
+struct MeshArrivalTests {
+    @Test func meshesArrivingInTheSameMillisecondAreAllKept() throws {
+        let model = PartTests.running()
+        let fixture = try PartTests.fixture()
+        var seen: Set<String> = []
+        for version in 1...30 {
+            model.apply(["kind": "mesh", "session": PartTests.session.uuidString, "path": fixture,
+                         "bodies": 2, "version": version])
+            let mesh = try #require(model.designs.first?.items.last?.mesh)
+            #expect(seen.insert(mesh).inserted, "version \(version) got a name an earlier one had")
+            #expect(FileManager.default.fileExists(atPath: mesh))
+        }
+    }
+}

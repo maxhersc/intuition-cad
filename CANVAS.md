@@ -135,6 +135,38 @@ Proposed:
   mesh file it was made on and is dropped when a new mesh arrives, so a number
   never means a different face than the one clicked. Checked on the real kernel
   bracket: of two identical holes exactly one lights.
+  **Built (pipeline half).** The app sends the picked faces with the message
+  as `"selection"`: the descriptors themselves, in the kernel's field names,
+  only for a pick made on the latest mesh. `handle_input` rebuilds them with
+  `faces.normalize` (a whitelist, at most 12, never raises) onto the session,
+  replacing whatever the previous turn picked. The lead's prompt gains a
+  `FACES THE USER SELECTED` section on a turn that has one (and nothing, not
+  even a heading, on one that has not), one clipped line per face, eight at
+  most, with its own budget so the design block's is untouched. The lead is told
+  the faces say WHICH feature, the words say what to do, and to ask one question
+  when the faces fit no action. The user's own bubble shows what was sent.
+  **What was measured, and it is not good news (2026-10-16).** The finished
+  bracket's session, one of its two identical holes picked, the message "make
+  this hole 10 mm", the real lead model, three prompt variants, 12 calls each
+  (four scenarios x three samples), with the runs stubbed:
+  no paragraph about selections / the first wording / a firmer one chose
+  `rewind` 0 / 0 / 0 times, `start_design` (a NEW design, wrong) 2 / 5 / 6 times,
+  and asked a question 0 / 1 / 2 times. The lead saw the faces block every time;
+  it did not carry which hole was meant into its instruction ("the hole
+  diameter", for both). So the prompt paragraph was removed: it did not help
+  and may have hurt. Then the stage that makes the change was probed directly
+  (requirements, 3 samples with the faces in the user's words and 3 without):
+  identical both ways, one `hole` feature at 10 mm covering both positions.
+  **So today a pick reaches the lead and the stages, and is shown to the user,
+  but is not shown to make a change affect only the picked feature.** The cause
+  is in the system, not the wording: the bracket's two holes are ONE action
+  with ONE diameter (`hole` with a second centre), so "this one" has nothing to
+  attach to. What would work is deterministic and not yet built: match a picked
+  face to the recipe action that made it by geometry (the action's own
+  position and size against the face's), show the lead that action as "made the
+  face you picked", and let `rewind` split an action that made several. The
+  faces already travel in the user's words (`pipeline._words_with_faces`) so
+  every stage can read them.
 - **Bridge:** `input` gains `"selection": [descriptor, ...]`, the descriptors
   themselves, not ids, so nothing in Python has to look a face up.
 - **Pipeline:** the lead's design block gets a `FACES THE USER SELECTED`

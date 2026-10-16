@@ -90,6 +90,7 @@ import budget as run_budget
 import backend
 import convergence
 import design_checks
+import faces as face_picks
 import fusion_actions
 import ledger
 import lessons
@@ -10626,6 +10627,62 @@ def _lead_design_block(sess: "design_session.DesignSession",
     return "\n".join(lines)
 
 
+#: Faces the lead is shown. Each is one line of at most `LEAD_FACE_LINE_CHARS`,
+#: so the block is bounded without being cut off at its end.
+LEAD_FACES_SHOWN = 8
+LEAD_FACE_LINE_CHARS = 260
+LEAD_FACES_BLOCK_CHARS = 2600
+
+
+def _lead_faces_block(sess: "design_session.DesignSession") -> str:
+    """What the user pointed at, for the lead, or "" when they pointed at nothing.
+
+    Not part of `_lead_design_block`, whose budget every lead call pays: this is
+    there only on a turn that has a selection. The faces are evidence of WHICH
+    feature is meant — match them to the recipe's actions by position and size —
+    and the user's words say what to do about them. Nothing here changes the
+    part, and nothing starts a run.
+    """
+    body = _face_lines(sess)
+    if not body:
+        return ""
+    return "\n".join([_hr("FACES THE USER SELECTED"),
+                      "The user clicked these faces on the part as it stands now. Body, then what "
+                      "the face is, where, and how big, in millimetres (Z is up, the front is -Y). "
+                      "Their message says what to do with them: the faces say WHICH feature they "
+                      "mean. Where two faces are alike, the position tells them apart."] + body)
+
+
+def _face_lines(sess: "design_session.DesignSession") -> list[str]:
+    """One clipped line per selected face, `LEAD_FACES_SHOWN` at most, then a count
+    of the rest. Empty when nothing is selected."""
+    chosen = list(getattr(sess, "selected_faces", None) or [])
+    lines = [_clip(f"{n}. body '{face.get('body', '?')}': {face_picks.describe(face)}",
+                   LEAD_FACE_LINE_CHARS)
+             for n, face in enumerate(chosen[:LEAD_FACES_SHOWN], start=1)]
+    if len(chosen) > LEAD_FACES_SHOWN:
+        lines.append(f"(+{len(chosen) - LEAD_FACES_SHOWN} more)")
+    return lines
+
+
+def _words_with_faces(user_input: str, sess: "design_session.DesignSession") -> str:
+    """The user's own words, with the faces they had selected written after them.
+
+    The lead is shown the faces, and measured over 36 calls it did not carry
+    WHICH one was meant into its instruction ("make this hole 10 mm" with one of
+    two identical holes picked became "the hole diameter", for both). The
+    instruction is the lead's paraphrase; the user's words travel to every stage
+    beside it (`_change_block`), so the faces go there, where the stage that
+    makes the change reads them whatever the lead wrote.
+    """
+    lines = _face_lines(sess)
+    if not lines:
+        return user_input
+    return (user_input + "\n\nWhen they wrote that, they had these faces of the part "
+            "selected (measured from the part as it stands, not figures they typed; the "
+            "position tells alike faces apart):\n" + "\n".join(lines))
+
+
 def _lead_prompt(user_input: str, history: list[dict],
                  sess: "design_session.DesignSession",
                  reference_image: Path | None,
@@ -10648,6 +10705,7 @@ def _lead_prompt(user_input: str, history: list[dict],
                "Use a cheap tool if you need one, then chat or start one run."))
     return (_instructions("leadAgent")
             + _lead_design_block(sess, reference_image)
+            + _lead_faces_block(sess)
             + hist_text
             + _hr("USER MESSAGE") + "\n" + user_input
             + done
@@ -10955,7 +11013,7 @@ def lead_turn(user_input: str, history: list[dict],
                 build = decision.get("build", True)
                 summary = run_from(
                     sess, stage, decision.get("instruction", ""),
-                    user_words=user_input,
+                    user_words=_words_with_faces(user_input, sess),
                     stop="design gate" if tool == "replan" and build is False else None,
                     reference_image=reference_image,
                     discard_changes=bool(decision.get("discard_changes") is True),
@@ -10997,7 +11055,8 @@ def lead_turn(user_input: str, history: list[dict],
 def handle_input(user_input: str, history: list[dict],
                  reference_image: Path | None = None,
                  session: str | None = None,
-                 image_kind: str = "photo") -> str | None:
+                 image_kind: str = "photo",
+                 selection: list | None = None) -> str | None:
     """One user turn: the fast path, then the lead. Returns a reply, or None.
 
     Emits rather than prints: the shell in `tui.py` owns every character that
@@ -11016,6 +11075,11 @@ def handle_input(user_input: str, history: list[dict],
     `/image` always was), a `sketch` the user drew, or an `annotation` — the
     part's render with marks on it. See `IMAGE_KINDS` and `_photo_origin`.
 
+    *selection* is the faces the user picked on the part with this message
+    (`faces.normalize` rebuilds it; see CANVAS.md). It is THIS turn's: a turn
+    that sends none clears what the last one picked, because a click made for
+    one message says nothing about the next.
+
     *session* is the front end's id for this conversation. The Mac app sends
     each design's UUID, which it saves, so a design survives a restart; a
     caller that sends none gets one session per process, which is a clean
@@ -11028,6 +11092,7 @@ def handle_input(user_input: str, history: list[dict],
     happens when the lead itself fails.
     """
     sess = get_session(session)
+    sess.selected_faces = face_picks.normalize(selection)
     if reference_image is not None:
         # Only a NEW image sets the kind: the stored one stays attached across
         # runs, and a turn that sends none must not turn a sketch into a photo.

@@ -86,6 +86,9 @@ struct Item: Identifiable, Codable, Hashable {
     var mesh: String?
     var run: Run?
     var answered = false
+    /// What the user had picked on the part when they sent this message, in
+    /// words. Optional so designs saved before faces could be picked still decode.
+    var faces: [String]?
 }
 
 enum DesignStatus: String, Codable {
@@ -448,21 +451,17 @@ final class AppModel {
         // What goes with this message: the drawings as one picture, else the
         // photo. Decided here, once, so the bubble shows exactly what is sent.
         let reference = reference(forDesignAt: i)
-        designs[i].items.append(Item(kind: .user, text: text, image: reference?.path))
+        let picked = pickedFaces(forDesignAt: i)
+        designs[i].items.append(Item(kind: .user, text: text, image: reference?.path,
+                                     faces: picked.isEmpty ? nil : picked.map(\.face.label)))
         if reference != nil, !hasVision {
             designs[i].items.append(Item(kind: .notice, text: Self.noVisionNotice))
         }
         pickingFaces = false
         designs[i].status = .running
         busySession = designs[i].id
-        var command: [String: Any] = [
-            "cmd": "input", "session": designs[i].id.uuidString, "text": text,
-            "history": designs[i].history, "demo": demo,
-        ]
-        if let reference {
-            command["image"] = reference.path
-            command["image_kind"] = reference.kind
-        }
+        var command = inputCommand(text: text, history: designs[i].history, demo: demo,
+                                   session: designs[i].id, reference: reference, picked: picked)
         if let project = project(of: designs[i]) { command["project"] = project.path }
         bridge.send(command)
         touch(i)
@@ -964,6 +963,11 @@ final class AppModel {
         stage.live = ""
     }
 
+    /// Six characters that make a copied file's name its own. The millisecond
+    /// stamp alone is not: two pictures in the same millisecond named one file,
+    /// the second copy failed, and the part on screen stayed the old one.
+    private static func unique() -> String { String(UUID().uuidString.prefix(6)) }
+
     /// Copy Fusion's render into Athena's own folder: the pipeline overwrites
     /// `latest_render.png` on every build, and the conversation should keep
     /// showing what each run actually made.
@@ -972,7 +976,7 @@ final class AppModel {
         let runCount = designs[i].items.filter { $0.kind == .run }.count
         let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
         let dest = rendersFolder
-            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp).png")
+            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp)-\(Self.unique()).png")
         do {
             try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
         } catch {
@@ -999,7 +1003,7 @@ final class AppModel {
         let runCount = designs[i].items.filter { $0.kind == .run }.count
         let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
         let dest = rendersFolder
-            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp).mesh.json")
+            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp)-\(Self.unique()).mesh.json")
         do {
             try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
         } catch {

@@ -137,7 +137,7 @@ struct ItemView: View {
     var body: some View {
         switch item.kind {
         case .user:
-            UserBubble(text: item.text, image: item.image)
+            UserBubble(text: item.text, image: item.image, faces: item.faces ?? [])
         case .text:
             // Athena's replies are set like what the user types in the
             // message box (17 pt); everything else in the conversation keeps
@@ -177,6 +177,8 @@ struct ItemView: View {
 struct UserBubble: View {
     let text: String
     let image: String?
+    /// What was picked on the part, in words, when this was sent.
+    var faces: [String] = []
 
     var body: some View {
         HStack {
@@ -188,6 +190,12 @@ struct UserBubble: View {
                         .scaledToFill()
                         .frame(width: 120, height: 90)
                         .clipShape(.rect(cornerRadius: 12))
+                }
+                ForEach(faces, id: \.self) { label in
+                    Label(label, systemImage: "square.dashed.inset.filled")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Color(nsColor: PartMesh.accent))
+                        .accessibilityLabel("Selected face: " + label)
                 }
                 // The size it was typed at in the message box.
                 Text(text)

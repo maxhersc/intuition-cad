@@ -77,6 +77,10 @@ class DesignSession:
     research_requests: list = field(default_factory=list)
     reference_image: str | None = None
     photo_is_researched: bool = False
+    #: The faces the user picked on the part with their message, as
+    #: `faces.normalize` leaves them. Replaced on every turn, so a pick never
+    #: outlives the message it was made with.
+    selected_faces: list = field(default_factory=list)
     #: What `reference_image` is: "photo", "sketch" or "annotation"
     #: (`pipeline.IMAGE_KINDS`). Old session files have none, hence the default.
     image_kind: str = "photo"
@@ -192,7 +196,7 @@ _FIELD_KINDS: dict[str, tuple] = {
     "materials_plan": (dict, type(None)), "research": (dict, type(None)),
     "build_outcome": (dict, type(None)), "snapshot": (dict, type(None)),
     "gated": (str, type(None)), "research_requests": (list,),
-    "design_notes": (list,), "notes": (list,), "photo_is_researched": (bool,), "image_kind": (str,),
+    "design_notes": (list,), "notes": (list,), "photo_is_researched": (bool,), "image_kind": (str,), "selected_faces": (list,),
     "recipe": (list,), "previous": (dict, type(None)),
     "sync": (str,), "sync_detail": (str,), "document": (str,),
     "last_run": (str,), "stage": (str,), "ended": (str,), "updated": (str,),
