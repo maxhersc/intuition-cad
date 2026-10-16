@@ -167,6 +167,31 @@ Proposed:
   face you picked", and let `rewind` split an action that made several. The
   faces already travel in the user's words (`pipeline._words_with_faces`) so
   every stage can read them.
+  **Built: the deterministic route (2026-10-16).** `face_origin.py` predicts the
+  faces each recipe action makes from its own position and size slots (`hole`
+  including every `more_centers_mm` centre, `extrude_rectangle` as a block, as a
+  `cut`'s walls and its rounded corners, `cut_pocket` floor and walls,
+  `fillet_edges`, `chamfer_edges`) and claims a picked face only on an exact
+  match of kind, direction, position and size; a face no action claims, or two
+  could have made, is never called "made by" either. The lead's FACES block and
+  the `recipe` tool now end each line with "action 2 [hole] made this face (the
+  Ø8 hole at (25, 0)); that one action made 2 like it ... unless it is split",
+  and `rewind` gained `{"change": "split", "entry", "centre", "set"}`, which
+  makes one centre of a multi-centre hole a hole of its own (REWIND.md section
+  9). Real-kernel test: all 21 faces of a four-action part are each claimed by
+  exactly one action, and picking one bore, splitting it to Ø10 and replaying
+  leaves the other at Ø8. **Re-measured on the same question** with the real lead
+  (`tests/probe_pick_lead.py`: the finished L-bracket, one of two Ø8 holes
+  picked, "make this hole 10 mm", 8 samples each, rewinds run for real and the
+  part read back from the kernel). Before (commit 4665976): the part ended with
+  only the picked hole at Ø10 in **1 of 8** (after six rewind attempts, 204 s);
+  **both** holes Ø10 in **6 of 8**; a stubbed `replan` that changed nothing in
+  1. After: only the picked hole Ø10 in **8 of 8**, every one by a `split`, 25-59 s,
+  one of them via `amend` first. The after arm bundles three things (the origin
+  lines, the split in the protocol, the split itself) and they were not ablated
+  separately, so this does not say which one the lead needed; the before arm
+  had no split to write at all. One bracket, one message, the picked hole
+  alternating sides, 8 samples: enough to show the difference, not a rate.
 - **Bridge:** `input` gains `"selection": [descriptor, ...]`, the descriptors
   themselves, not ids, so nothing in Python has to look a face up.
 - **Pipeline:** the lead's design block gets a `FACES THE USER SELECTED`

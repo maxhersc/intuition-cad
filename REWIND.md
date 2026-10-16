@@ -308,3 +308,28 @@ is the lead's reading of an ambiguous sentence and not checked against what the
 user meant. The driver (a scratchpad script, not in the repo) restored the
 saved session by replaying its recipe, then called `handle_input` with the
 kernel backend and the real model.
+
+## 9. Splitting an action that made several things (2026-10-16)
+
+`{"change": "split", "entry": 2, "centre": 2, "set": {"dia_mm": 10}}` takes one
+centre out of a `hole` that cuts several (`more_centers_mm`) and makes it a hole
+of its own, with the slots in `set` changed. Why it exists: a bracket's two
+holes are ONE action with ONE diameter, so a user who picks one and says "make
+this hole 10 mm" gave the lead nothing to attach "this one" to (CANVAS.md, what
+was measured). `number` on the hole changes both; `remove` and `add` to get one
+needs the lead to copy every other slot by hand.
+
+What the harness does, no model: the centre named is removed from the entry's
+list (the next centre becomes the entry's own first one if the first left), a
+new `hole` entry follows it with every other slot copied and `set` applied, both
+keep the original plan step (the recipe already holds several entries per step),
+and the new entry carries no recorded timeline. Several centres of one entry may
+be split in one change list; splitting every centre leaves no hole behind and the
+first split-out takes the entry's place. Refused with a reason: an action that is
+not a `hole`, an entry with one centre, a centre it does not have, a `set` that
+changes nothing or names a slot the hole lacks or `more_centers_mm` itself, a
+second split of one centre, and a split of an entry that another change also
+numbers or removes (its change goes in `set`). The plan line is not reworded
+unless `step` is given; the result says so, as it does for a number.
+
+`face_origin.py` is what tells the lead WHICH centre: see CANVAS.md.
