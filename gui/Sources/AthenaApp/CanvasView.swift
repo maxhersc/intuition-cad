@@ -174,6 +174,7 @@ struct CanvasSurface: View {
 /// copy of the drawings and hands them back only from Done.
 struct CanvasEditorView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
     @State private var documents: [CanvasDocument]
     @State private var active: CanvasDocument.ID
     @State private var tool: CanvasTool = .pen
@@ -298,10 +299,21 @@ struct CanvasEditorView: View {
 
     private var footer: some View {
         HStack {
-            Text(hint)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if model.hasVision {
+                Text(hint)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                // Said here, where the drawing is made, not only after it has
+                // been sent and ignored.
+                Label("The models running now can't look at pictures, so this drawing "
+                      + "will not be read. Switch to the cloud models to use it.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Spacer()
             Button("Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)

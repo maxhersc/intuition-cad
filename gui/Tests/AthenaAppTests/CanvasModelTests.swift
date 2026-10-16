@@ -202,3 +202,46 @@ struct CanvasModelTests {
         #expect(!isDark(200, 360), "and not mirrored to the bottom")
     }
 }
+
+/// What the canvas says when the models cannot see it.
+@MainActor
+struct CanvasVisionTests {
+    @Test func theLocalProviderHasNoVisionAndTheCloudHas() {
+        let model = AppModel(live: false)
+        #expect(model.hasVision, "nothing warns before the pipeline has answered")
+        model.apply(["kind": "provider", "ok": true,
+                     "provider": ["short": "local", "vision_model": NSNull()]])
+        #expect(!model.hasVision)
+        model.apply(["kind": "provider", "ok": true,
+                     "provider": ["short": "cloud", "vision_model": "nvidia/some-vision-model"]])
+        #expect(model.hasVision)
+        model.apply(["kind": "provider", "ok": true, "provider": ["short": "cloud"]])
+        #expect(model.hasVision, "an answer that does not mention vision changes nothing")
+    }
+
+    @Test func aMessageWithADrawingSaysItWillNotBeReadWhenNothingCanReadIt() {
+        let (model, i) = CanvasModelTests.modelWithDesign()
+        model.designs[i].canvases = [CanvasModelTests.drawn()]
+        model.apply(["kind": "provider", "ok": true,
+                     "provider": ["short": "local", "vision_model": NSNull()]])
+        model.send("make it like this", demo: true)
+        let notices = model.designs[i].items.filter { $0.kind == .notice }.map(\.text)
+        #expect(notices == [AppModel.noVisionNotice])
+        let kinds = model.designs[i].items.map(\.kind)
+        #expect(kinds.firstIndex(of: .user)! < kinds.firstIndex(of: .notice)!,
+                "under the message it is about")
+    }
+
+    @Test func nothingIsSaidWhenThereIsNothingToRead() {
+        let (model, i) = CanvasModelTests.modelWithDesign()
+        model.apply(["kind": "provider", "ok": true,
+                     "provider": ["short": "local", "vision_model": NSNull()]])
+        model.send("a plain bracket", demo: true)
+        #expect(!model.designs[i].items.contains { $0.kind == .notice })
+
+        let (cloud, j) = CanvasModelTests.modelWithDesign()
+        cloud.designs[j].canvases = [CanvasModelTests.drawn()]
+        cloud.send("like this", demo: true)
+        #expect(!cloud.designs[j].items.contains { $0.kind == .notice }, "the cloud models can see it")
+    }
+}

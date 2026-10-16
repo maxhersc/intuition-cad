@@ -284,6 +284,10 @@ final class AppModel {
     }
     /// Which cloud models the pipeline is using, for Settings to show.
     var providerShort = ""
+    /// Whether the models in use can look at a picture. The local provider's
+    /// cannot, and then a photo or a drawing is not used at all. True until the
+    /// pipeline says otherwise, so nothing warns before it has answered.
+    var hasVision = true
     var root = ""
     var installOutput: String?
     /// Help > Welcome to Athena replays the onboarding.
@@ -426,6 +430,12 @@ final class AppModel {
         }
     }
 
+    /// Said in the conversation, at the message it is about, because the run's
+    /// own notes do not mention the picture that was never looked at.
+    static let noVisionNotice = "The models running now can't look at pictures, so the image "
+        + "sent with that message will not be used. Switch the pipeline to the cloud models "
+        + "to have it read."
+
     private var busyMessage: String {
         "\(busyDesign?.name ?? "Another design") is still running. Stop it first, or wait for it to finish."
     }
@@ -435,6 +445,9 @@ final class AppModel {
         // photo. Decided here, once, so the bubble shows exactly what is sent.
         let reference = reference(forDesignAt: i)
         designs[i].items.append(Item(kind: .user, text: text, image: reference?.path))
+        if reference != nil, !hasVision {
+            designs[i].items.append(Item(kind: .notice, text: Self.noVisionNotice))
+        }
         designs[i].status = .running
         busySession = designs[i].id
         var command: [String: Any] = [
@@ -713,6 +726,10 @@ final class AppModel {
     private func providerInfo(_ p: [String: Any]?) {
         guard let p else { return }
         providerShort = p["short"] as? String ?? providerShort
+        // `vision_model` is null (not absent) when the provider has none.
+        if p.keys.contains("vision_model") {
+            hasVision = !((p["vision_model"] as? String) ?? "").isEmpty
+        }
     }
 
     private func runState(_ e: [String: Any]) {

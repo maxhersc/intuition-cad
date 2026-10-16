@@ -133,6 +133,25 @@ them apart; the test is a symmetric part, not a one-off bracket.
 
 ## Risks, said plainly
 
+**Measured 2026-10-15** (first answer to the vision risk below, and only that):
+`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` was shown six pictures made by
+the app's own canvas code, with the pipeline's own wording for each kind:
+four sketches (a two-view bracket sheet, a mug, a box with a lid and a USB-C
+opening, a disc with a hole and a slot) and two marked-up renders of a real
+tray. One sample each, one scorer (me, against what I drew). It named the part
+in all six; counted the holes and the slot; read every written word and number
+verbatim, including "dia 80, 95 tall", "85 x 54 x 30", "USB-C" and the TOP /
+SIDE captions; said nothing was written on the disc that had no text; and for
+both marked renders read the red text and said where the marks pointed
+("corner notch on the raised edge", "centre of the tray's flat bottom"). It
+was coarse on place ("corner" for what I drew on the end wall) and called the
+L-bracket's side view a plate's thickness. **Not covered:** hand-drawn strokes
+(these are ruled and clean; a trackpad scribble is harder), more than one run,
+and whether the planner builds the right part from what the model says. Two of
+the six first got a 503 from the free gateway (16/16 workers busy) when sent in
+parallel and answered when sent singly.
+
+
 - **The vision model has never been benchmarked on a real render** (CLAUDE.md,
   "The vision model was never benchmarked"), and hand sketches are harder
   again. Before building the UI, run a handful of real sketches through
@@ -152,8 +171,10 @@ them apart; the test is a symmetric part, not a one-off bracket.
 2. Swift: canvas data model + PNG export + composite sheet, with unit tests.
 3. Swift: the canvas view and its entry points (composer button next to
    attach; "Mark up" on a part card for annotate mode). Verified in the app.
-4. Persistence of the stroke document with the design.
-5. Offline notice when the provider has no vision.
+4. ~~Persistence of the stroke document~~ — came with commit 3, since `Design`
+   is `Codable` and holds the strokes (`canvases`, optional so older saves open).
+5. Notice when the provider has no vision: on the canvas, and under the message
+   whose picture was never looked at.
 6. Face selection: kernel emits face ids and descriptors (with a test on a
    symmetric part), then the app picks and highlights, then `selection` through
    the bridge into the lead's design block. Its own commits after the canvas.
