@@ -25,9 +25,13 @@ Commands (app -> bridge), one object per line:
      "image_kind": "photo"|"sketch"|"annotation" (default "photo"),
      "selection": [face descriptor, ...] (the faces picked on the part),
      "history": [...], "demo": bool,
-     "project": path|null}                -> a run (or a chat reply); with a
+     "project": path|null,
+     "mentions": [...]}                   -> a run (or a chat reply); with a
                                              project, its results are also
-                                             copied into that folder
+                                             copied into that folder.
+                                             `mentions` is what the user
+                                             pointed at with @; see
+                                             `mentions.py`
     {"cmd": "answer", "text": str}        -> unblocks a clarifying question
     {"cmd": "stop"} / {"cmd": "pause"} / {"cmd": "resume"}
     {"cmd": "provider", "which": "cloud"|"local"}
@@ -86,6 +90,7 @@ import kernel_client  # noqa: E402
 import ledger  # noqa: E402
 import llm  # noqa: E402
 import pipeline  # noqa: E402
+import mentions as mentions_mod  # noqa: E402
 import projects  # noqa: E402
 import providers  # noqa: E402
 import tui  # noqa: E402 — for its stage names and the scripted demo
@@ -297,7 +302,8 @@ class Bridge:
 
     def _run(self, session: str, text: str, image: str | None,
              history: list, demo: bool, project: str | None = None,
-             image_kind: str = "photo", selection: list | None = None) -> None:
+             mentions: list | None = None, image_kind: str = "photo",
+             selection: list | None = None) -> None:
         llm.reset_cancel()
         llm.reset_tokens()
         self._timeline = None
@@ -309,6 +315,13 @@ class Bridge:
                 self.send("notice", session=session, text=result.message)
         try:
             reference = None
+            referenced = mentions_mod.resolve(mentions, project)
+            for note in referenced.notes:
+                self.send("notice", session=session, text=note)
+            if referenced.text and not demo:
+                text = text + referenced.text
+            if referenced.image is not None and not image:
+                image = str(referenced.image)
             if image:
                 attached = filepicker.attach(image, llm.REFERENCE_PATH)
                 if attached.error:
@@ -442,7 +455,7 @@ class Bridge:
         self.worker = threading.Thread(
             target=self._run, daemon=True,
             args=(session, str(cmd.get("text", "")), cmd.get("image"),
-                  history, bool(cmd.get("demo")), project,
+                  history, bool(cmd.get("demo")), project, cmd.get("mentions"),
                   str(cmd.get("image_kind") or "photo"),
                   cmd.get("selection") if isinstance(cmd.get("selection"), list) else None))
         self.worker.start()

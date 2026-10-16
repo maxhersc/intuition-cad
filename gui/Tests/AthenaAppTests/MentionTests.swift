@@ -1,0 +1,237 @@
+import AppKit
+import Foundation
+import Testing
+@testable import AthenaApp
+
+/// `@` in the message box: which `@` is being typed, what it offers, what
+/// picking writes, and which words of a sent message are references.
+@MainActor
+struct MentionTests {
+    static let base = Mention(kind: .part, name: "Base Plate", component: "Bracket")
+    static let lid = Mention(kind: .part, name: "Lid")
+    static let spec = Mention(kind: .file, name: "notes/spec.md")
+    static let step = Mention(kind: .file, name: "bracket.step")
+    static let folder = Mention(kind: .folder, name: "notes")
+    static let all = [base, lid, spec, step, folder]
+
+    // MARK: Which @ is being typed
+
+    @Test func anAtAtTheCaretOpensTheList() {
+        #expect(MentionText.activeQuery(in: "@", caret: 1) == .init(start: 0, text: ""))
+        #expect(MentionText.activeQuery(in: "make @ba", caret: 8) == .init(start: 5, text: "ba"))
+        #expect(MentionText.activeQuery(in: "a @x\nb", caret: 4) == .init(start: 2, text: "x"),
+                "text after the caret is not part of the query")
+    }
+
+    @Test func anAtInsideAWordIsNotAMention() {
+        #expect(MentionText.activeQuery(in: "mail me@x.com", caret: 13) == nil,
+                "an address is not a reference")
+    }
+
+    @Test func theQueryEndsAtASpaceUnlessItWasQuoted() {
+        #expect(MentionText.activeQuery(in: "@base then", caret: 10) == nil)
+        #expect(MentionText.activeQuery(in: "@\"Base Pl", caret: 9) == .init(start: 0, text: "Base Pl"))
+        #expect(MentionText.activeQuery(in: "@\"Base\" more", caret: 12) == nil,
+                "a closed quote is a finished mention")
+        #expect(MentionText.activeQuery(in: "@a\n@b", caret: 5) == .init(start: 3, text: "b"))
+        #expect(MentionText.activeQuery(in: "@a\nb", caret: 4) == nil, "never across a line")
+    }
+
+    @Test func aCaretFromBeforeTheTextChangedIsIgnoredNotMeasured() {
+        // The caret SwiftUI hands over can belong to the text as it was a
+        // moment ago: here, the end of a longer draft than the one on screen.
+        let before = "make @lid taller"
+        let stale = before.endIndex
+        #expect(MentionText.caretOffset(stale, in: "make @") == nil, "this used to crash the app")
+        #expect(MentionText.caretOffset(stale, in: "") == nil)
+        #expect(MentionText.caretOffset(before.index(before.startIndex, offsetBy: 6), in: "make @") == 6)
+        #expect(MentionText.caretOffset("".endIndex, in: "") == 0)
+    }
+
+    // MARK: Picking
+
+    @Test func pickingTakesTheAtOutOfTheTextAndLeavesTheCaretWhereItWas() {
+        let middle = MentionText.remove(.init(start: 5, text: "li"), from: "make @li taller", caret: 8)
+        #expect(middle.text == "make taller", "one space, not two")
+        #expect(middle.caret == 5)
+        let start = MentionText.remove(.init(start: 0, text: "li"), from: "@li taller", caret: 3)
+        #expect(start.text == "taller")
+        let end = MentionText.remove(.init(start: 5, text: ""), from: "make @", caret: 6)
+        #expect(end.text == "make ")
+        #expect(end.caret == 5)
+        #expect(MentionText.remove(.init(start: 0, text: ""), from: "@", caret: 1).text == "")
+    }
+
+    // MARK: How an entry is named
+
+    @Test func aFileIsShownWithoutItsTypeOrQuotes() {
+        #expect(Self.step.label(among: Self.all) == "bracket", "the icon says it is a CAD file")
+        #expect(Self.spec.label(among: Self.all) == "spec")
+        #expect(Self.base.label(among: Self.all) == "Base Plate", "a part keeps its name, with no quotes")
+        #expect(Self.folder.label(among: Self.all) == "notes")
+    }
+
+    @Test func theTypeComesBackWhenTwoFilesWouldReadTheSame() {
+        let picture = Mention(kind: .file, name: "bracket.png")
+        let both = [Self.step, picture]
+        #expect(Self.step.label(among: both) == "bracket.step")
+        #expect(picture.label(among: both) == "bracket.png")
+        #expect(picture.label(among: [picture]) == "bracket")
+    }
+
+    // MARK: Ranking
+
+    @Test func namesThatStartWithWhatWasTypedComeFirst() {
+        let rows = MentionText.rank(Self.all, query: "sp")
+        #expect(rows.first == Self.spec)
+        #expect(MentionText.rank(Self.all, query: "").first == Self.base, "parts lead an empty query")
+        #expect(MentionText.rank(Self.all, query: "zzz").isEmpty)
+        #expect(MentionText.rank(Self.all, query: "notes/sp").contains(Self.spec), "a path match counts")
+        #expect(MentionText.rank(Self.all, query: "bkt").first == Self.step, "letters in order count")
+    }
+
+    @Test func theListIsBounded() {
+        let many = (0..<50).map { Mention(kind: .file, name: "f\($0).txt") }
+        #expect(MentionText.rank(many, query: "f").count == 8)
+    }
+
+    // MARK: Which words of a sent message are references
+
+    @Test func onlyTokensThatNameSomethingAreReferences() {
+        let text = "move @\"Base Plate\" next to @Lid, see @notes/spec.md. email a@b.com and @nothing"
+        let found = MentionText.referenced(in: text, among: Self.all)
+        #expect(found == [Self.base, Self.lid, Self.spec],
+                "punctuation after a mention is forgiven; an unknown name stays words")
+    }
+
+    @Test func aPartBeatsAFileOfTheSameName() {
+        let part = Mention(kind: .part, name: "bracket.step")
+        let found = MentionText.referenced(in: "@bracket.step", among: [Self.step, part])
+        #expect(found == [part])
+    }
+
+    @Test func aMentionIsReferencedOnceHoweverOftenItIsWritten() {
+        #expect(MentionText.referenced(in: "@Lid and @Lid", among: Self.all) == [Self.lid])
+    }
+
+    // MARK: The list of files
+
+    @Test func theProjectListSkipsHiddenAndGeneratedFoldersAndIsBreadthFirst() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mentions-\(UUID().uuidString)")
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("notes"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("a.step"))
+        try Data().write(to: root.appendingPathComponent(".hidden"))
+        try Data().write(to: root.appendingPathComponent("notes/spec.md"))
+        try Data().write(to: root.appendingPathComponent("node_modules/x.js"))
+        defer { try? fm.removeItem(at: root) }
+
+        let listed = ProjectFiles.list(root: root)
+        #expect(listed.map(\.name) == ["a.step", "notes", "notes/spec.md"])
+        #expect(listed.map(\.kind) == [.file, .folder, .file])
+    }
+
+    // MARK: Parts from the design's state
+
+    @Test func theLatestStateSaysWhichPartsTheDesignHas() {
+        let model = PartTests.running()
+        model.apply(["kind": "state", "session": PartTests.session.uuidString,
+                     "added": 1, "removed": 0,
+                     "bodies": [["name": "Base", "component": "Bracket"], ["name": "Lid"],
+                                ["name": ""]]])
+        #expect(model.mentionableParts.map(\.name) == ["Base", "Lid"], "a body with no name is not offered")
+        #expect(model.mentionableParts.first?.detail == "Bracket")
+        model.apply(["kind": "state", "session": PartTests.session.uuidString,
+                     "added": 0, "removed": 0, "bodies": [["name": "Lid"]]])
+        #expect(model.mentionableParts.map(\.name) == ["Lid"], "a body that is gone is not offered")
+    }
+
+    @Test func aSavedDesignFromBeforeAtStillDecodes() throws {
+        // A design as the last version saved it: the new keys are simply absent.
+        let item = Item(kind: .user, text: "hi")
+        var itemJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as? [String: Any])
+        itemJSON.removeValue(forKey: "mentions")
+        let decoded = try JSONDecoder().decode(Item.self, from: JSONSerialization.data(withJSONObject: itemJSON))
+        #expect(decoded.mentions == nil)
+
+        var design = Design(name: "Mug")
+        design.parts = [PartRef(name: "Base")]
+        var designJSON = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(design)) as? [String: Any])
+        #expect(designJSON["parts"] != nil, "the key is written when there are parts")
+        designJSON.removeValue(forKey: "parts")
+        let old = try JSONDecoder().decode(Design.self, from: JSONSerialization.data(withJSONObject: designJSON))
+        #expect(old.parts == nil)
+    }
+
+    @Test func aSentMessageKeepsWhatItReferencedThroughASave() throws {
+        var item = Item(kind: .user, text: "move @Lid")
+        item.mentions = [Mention.Wire(Self.lid)]
+        let back = try JSONDecoder().decode(Item.self, from: JSONEncoder().encode(item))
+        #expect(back.mentions?.map(\.mention) == [Self.lid])
+    }
+
+    // MARK: The preview beside the list
+
+    static func scratch() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("preview-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        return root
+    }
+
+    @Test func eachKindOfFileGetsItsOwnPreview() throws {
+        let root = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data((0..<30).map { "line \($0)" }.joined(separator: "\n").utf8).write(to: root.appendingPathComponent("notes.txt"))
+        try Data("ISO-10303-21;".utf8).write(to: root.appendingPathComponent("bracket.step"))
+        try Data([0, 1, 2, 3, 0, 5]).write(to: root.appendingPathComponent("blob.bin"))
+        try Data("x".utf8).write(to: root.appendingPathComponent("sub/inner.md"))
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 400, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try #require(rep.representation(using: .png, properties: [:])).write(to: root.appendingPathComponent("ref.png"))
+
+        func load(_ kind: Mention.Kind, _ name: String) -> MentionPreviewContent {
+            MentionPreviewLoader.load(Mention(kind: kind, name: name), root: root)
+        }
+        guard case .text(let text) = load(.file, "notes.txt") else { Issue.record("text"); return }
+        #expect(text.hasPrefix("line 0\nline 1") && !text.contains("line 20"), "only the start of the file")
+        guard case .image(let image) = load(.file, "ref.png") else { Issue.record("image"); return }
+        #expect(max(image.size.width, image.size.height) <= CGFloat(MentionPreviewLoader.thumbnailSide),
+                "a picture is shrunk before it is drawn")
+        #expect(image.size.width == 2 * image.size.height, "and keeps its shape")
+        guard case .listing(let names) = load(.folder, "sub") else { Issue.record("folder"); return }
+        #expect(names == ["inner.md"])
+        guard case .info(let step) = load(.file, "bracket.step") else { Issue.record("step"); return }
+        #expect(step.contains("STEP") && !step.contains("ISO-10303"), "a CAD file is described, not read")
+        guard case .info(let binary) = load(.file, "blob.bin") else { Issue.record("binary"); return }
+        #expect(binary.contains("Not readable as text"))
+    }
+
+    @Test func aPreviewNeverLeavesTheProjectFolder() throws {
+        let root = try Self.scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = root.deletingLastPathComponent().appendingPathComponent("outside-\(UUID().uuidString).txt")
+        try Data("TOP SECRET".utf8).write(to: outside)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link.txt"), withDestinationURL: outside)
+        for name in ["../" + outside.lastPathComponent, "link.txt", "gone.txt"] {
+            guard case .info(let text) = MentionPreviewLoader.load(Mention(kind: .file, name: name), root: root) else {
+                Issue.record("\(name) was previewed"); continue
+            }
+            #expect(!text.contains("SECRET"))
+        }
+        guard case .info = MentionPreviewLoader.load(Mention(kind: .file, name: "a.txt"), root: nil) else {
+            Issue.record("no project, no files"); return
+        }
+    }
+
+    @Test func aPartIsDrawnAloneFromTheMesh() throws {
+        let mesh = try PartTests.fixture()
+        let mug = try #require(MentionPreviewLoader.partImage(named: "Mug", meshPath: mesh, side: 120))
+        #expect(mug.size.width == 120)
+        #expect(MentionPreviewLoader.partImage(named: "Nothing", meshPath: mesh) == nil, "a name the mesh lacks draws nothing")
+        #expect(MentionPreviewLoader.partImage(named: "Mug", meshPath: "/no/such/file") == nil)
+    }
+}

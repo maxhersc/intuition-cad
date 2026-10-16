@@ -89,6 +89,10 @@ struct Item: Identifiable, Codable, Hashable {
     /// What the user had picked on the part when they sent this message, in
     /// words. Optional so designs saved before faces could be picked still decode.
     var faces: [String]?
+    /// The `@` references in a user message that named something real, as they
+    /// were written, so the bubble can draw them apart. Optional so designs
+    /// saved before @ existed still decode.
+    var mentions: [Mention.Wire]?
 }
 
 enum DesignStatus: String, Codable {
@@ -105,6 +109,12 @@ enum DesignStatus: String, Codable {
         case .failed: "Failed"
         }
     }
+}
+
+/// A body of the design, as the latest state named it.
+struct PartRef: Codable, Hashable {
+    var name: String
+    var component: String?
 }
 
 struct Parameter: Codable, Hashable {
@@ -183,6 +193,9 @@ struct Design: Identifiable, Codable, Hashable {
     var leadTokens: Int?
     /// The folder the last run's results were copied into, inside the project.
     var exportDir: String?
+    /// The bodies the design had after its latest state, which `@` offers as
+    /// parts. Optional so designs saved before @ existed still decode.
+    var parts: [PartRef]?
 
     var isActive: Bool { [.running, .waiting, .paused].contains(status) }
 
@@ -402,13 +415,15 @@ final class AppModel {
     }
 
     /// Send what the user typed. Answers a waiting question, or starts a run.
-    func send(_ raw: String, demo: Bool = false) {
+    func send(_ raw: String, demo: Bool = false, mentions: [Mention] = []) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         composerNotice = nil
 
         if let id = selection, let i = index(of: id) {
             if designs[i].status == .waiting && busySession == id {
+                // The bridge's `answer` is plain text, so a reference in an
+                // answer stays words; only a new message carries them.
                 designs[i].items.append(Item(kind: .user, text: text))
                 bridge.send(["cmd": "answer", "text": text])
                 touch(i)
@@ -418,7 +433,7 @@ final class AppModel {
                 composerNotice = busyMessage
                 return
             }
-            start(designIndex: i, text: text, demo: demo)
+            start(designIndex: i, text: text, demo: demo, mentions: mentions)
         } else {
             guard busySession == nil else {
                 composerNotice = busyMessage
@@ -433,7 +448,7 @@ final class AppModel {
             draftCanvases = []
             designs.insert(design, at: 0)
             selection = design.id
-            start(designIndex: 0, text: text, demo: demo)
+            start(designIndex: 0, text: text, demo: demo, mentions: mentions)
         }
     }
 
@@ -447,13 +462,15 @@ final class AppModel {
         "\(busyDesign?.name ?? "Another design") is still running. Stop it first, or wait for it to finish."
     }
 
-    private func start(designIndex i: Int, text: String, demo: Bool) {
+    private func start(designIndex i: Int, text: String, demo: Bool, mentions: [Mention] = []) {
         // What goes with this message: the drawings as one picture, else the
         // photo. Decided here, once, so the bubble shows exactly what is sent.
         let reference = reference(forDesignAt: i)
         let picked = pickedFaces(forDesignAt: i)
-        designs[i].items.append(Item(kind: .user, text: text, image: reference?.path,
-                                     faces: picked.isEmpty ? nil : picked.map(\.face.label)))
+        var bubble = Item(kind: .user, text: text, image: reference?.path,
+                          faces: picked.isEmpty ? nil : picked.map(\.face.label))
+        if !mentions.isEmpty { bubble.mentions = mentions.map(Mention.Wire.init) }
+        designs[i].items.append(bubble)
         if reference != nil, !hasVision {
             designs[i].items.append(Item(kind: .notice, text: Self.noVisionNotice))
         }
@@ -463,6 +480,7 @@ final class AppModel {
         var command = inputCommand(text: text, history: designs[i].history, demo: demo,
                                    session: designs[i].id, reference: reference, picked: picked)
         if let project = project(of: designs[i]) { command["project"] = project.path }
+        if !mentions.isEmpty { command["mentions"] = mentions.map(\.wire) }
         bridge.send(command)
         touch(i)
     }
@@ -522,6 +540,28 @@ final class AppModel {
     func project(of design: Design) -> Project? {
         guard let id = design.projectID else { return nil }
         return projects.first { $0.id == id }
+    }
+
+    /// The project the message box points `@` at: the selected design's, or the
+    /// one the new-design screen is aimed at.
+    var composerProject: Project? {
+        if let design = selected { return project(of: design) }
+        return draftProjectValue
+    }
+
+    /// What `@` offers for the selected design: its parts, then its project's
+    /// files. Parts are listed here and files by the box, which reads the
+    /// folder off the main thread.
+    var mentionableParts: [Mention] {
+        (selected?.parts ?? []).map { Mention(kind: .part, name: $0.name, component: $0.component) }
+    }
+
+    /// The mesh file the selected design's part is drawn from, if the CAD makes
+    /// one and the file is still there. What a part's preview is drawn from.
+    var latestMesh: String? {
+        guard let path = selected?.items.last(where: { $0.mesh != nil })?.mesh,
+              FileManager.default.fileExists(atPath: path) else { return nil }
+        return path
     }
 
     /// The project the new-design screen is currently aimed at.
@@ -797,6 +837,12 @@ final class AppModel {
             mutateLiveStage(i) { stage in
                 stage.added += added
                 stage.removed += removed
+            }
+            if let bodies = e["bodies"] as? [[String: Any]] {
+                designs[i].parts = bodies.compactMap { body in
+                    guard let name = body["name"] as? String, !name.isEmpty else { return nil }
+                    return PartRef(name: name, component: body["component"] as? String)
+                }
             }
             if let params = e["parameters"] as? [[String: Any]], !params.isEmpty {
                 designs[i].parameters = params.map {
@@ -1176,6 +1222,59 @@ final class AppModel {
     static func history(_ value: Any?) -> [[String: String]] {
         (value as? [[String: Any]] ?? []).map { turn in
             turn.reduce(into: [String: String]()) { $0[$1.key] = "\($1.value)" }
+        }
+    }
+}
+
+// MARK: - New project folders
+
+/// Adding a project makes a folder of its own inside the one the user picked,
+/// so a project made in Downloads is a new folder in Downloads rather than
+/// Downloads itself, and every run's results land in a place that is the
+/// project's alone. Projects added before this keep the folder they were given.
+enum ProjectFolder {
+    enum Failure: Error, Equatable {
+        /// The name is empty, a dot, or has a character a folder name cannot.
+        case badName
+        /// The folder could not be made; the system's reason.
+        case cannotCreate(String)
+
+        var message: String {
+            switch self {
+            case .badName: "Choose a name without slashes or colons."
+            case .cannotCreate(let reason): "The folder could not be made: \(reason)"
+            }
+        }
+    }
+
+    /// The name offered when a folder is picked.
+    static func defaultName(for parent: URL) -> String {
+        "\(parent.lastPathComponent) Designs"
+    }
+
+    /// The name as it will be used, or nil when it cannot be a folder's name.
+    static func clean(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..",
+              !trimmed.contains("/"), !trimmed.contains(":") else { return nil }
+        return trimmed
+    }
+
+    /// Make *name* inside *parent*. A folder of that name that is already there
+    /// is used as it is, with nothing in it touched: the user typed the name.
+    static func create(named name: String, in parent: URL) -> Result<URL, Failure> {
+        guard let name = clean(name) else { return .failure(.badName) }
+        let folder = parent.appendingPathComponent(name, isDirectory: true)
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) {
+            return isDirectory.boolValue ? .success(folder)
+                : .failure(.cannotCreate("a file named \(name) is already there."))
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            return .success(folder)
+        } catch {
+            return .failure(.cannotCreate((error as NSError).localizedFailureReason ?? error.localizedDescription))
         }
     }
 }

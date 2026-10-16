@@ -137,7 +137,9 @@ struct ItemView: View {
     var body: some View {
         switch item.kind {
         case .user:
-            UserBubble(text: item.text, image: item.image, faces: item.faces ?? [])
+            UserBubble(text: item.text, image: item.image, faces: item.faces ?? [],
+                       mentions: item.mentions ?? [],
+                       project: model.project(of: design)?.url, mesh: model.latestMesh)
         case .text:
             // Athena's replies are set like what the user types in the
             // message box (17 pt); everything else in the conversation keeps
@@ -179,6 +181,10 @@ struct UserBubble: View {
     let image: String?
     /// What was picked on the part, in words, when this was sent.
     var faces: [String] = []
+    var mentions: [Mention.Wire] = []
+    /// What the chips need to draw their pictures.
+    var project: URL?
+    var mesh: String?
 
     var body: some View {
         HStack {
@@ -196,6 +202,15 @@ struct UserBubble: View {
                         .font(.system(size: 13.5))
                         .foregroundStyle(Color(nsColor: PartMesh.accent))
                         .accessibilityLabel("Selected face: " + label)
+                }
+                if !mentions.isEmpty {
+                    let shown = mentions.map(\.mention)
+                    ChipFlow(alignment: .trailing) {
+                        ForEach(shown) { mention in
+                            MentionChip(mention: mention, label: mention.label(among: shown),
+                                        project: project, mesh: mesh)
+                        }
+                    }
                 }
                 // The size it was typed at in the message box.
                 Text(text)
@@ -692,6 +707,18 @@ struct Composer: View {
     @State private var draft = ""
     @State private var choosingPhoto = false
     @FocusState private var focused: Bool
+    /// Where the caret is, which is what says whether an `@` is being typed.
+    @State private var selection: TextSelection?
+    /// The project's files, read when an `@` is first typed there.
+    @State private var files: [Mention] = []
+    @State private var filesFor: String?
+    /// The row of the `@` list the arrow keys are on.
+    @State private var highlighted = 0
+    /// The `@` that Escape closed, so it stays closed while it is being typed.
+    @State private var dismissedAt: Int?
+    /// What has been picked from the list: shown as chips above the text and
+    /// sent with the message, never written into it.
+    @State private var chosen: [Mention] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -710,8 +737,21 @@ struct Composer: View {
                 }
                 .font(.system(size: 14.5))
             }
-            if let photo = model.currentAttachment {
-                AttachmentChip(path: photo) { model.setAttachment(nil) }
+            // One row for everything attached: the reference photo from the +
+            // button and what was picked with @, side by side, wrapping onto a
+            // second line only when they do not fit. They used to be two rows.
+            if model.currentAttachment != nil || !chosen.isEmpty {
+                ChipFlow {
+                    if let photo = model.currentAttachment {
+                        AttachmentChip(path: photo) { model.setAttachment(nil) }
+                    }
+                    ForEach(chosen) { mention in
+                        MentionChip(mention: mention, label: mention.label(among: chosen),
+                                    project: model.composerProject?.url, mesh: model.latestMesh) {
+                            chosen.removeAll { $0.id == mention.id }
+                        }
+                    }
+                }
             }
             if !model.currentCanvases.isEmpty {
                 HStack(spacing: 6) {
@@ -722,7 +762,22 @@ struct Composer: View {
                     }
                 }
             }
-            TextField(placeholder, text: $draft, axis: .vertical)
+            // In the box's own layout, above the text, rather than floating:
+            // the box sits at the bottom of the window, so the window makes
+            // room for the list by growing the box upward, and it can never
+            // run off the edge. A floating list did.
+            if !matches.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    MentionList(matches: matches, highlighted: highlighted,
+                                hover: { highlighted = $0 }, choose: { choose($0) })
+                    if matches.indices.contains(highlighted) {
+                        MentionPreview(mention: matches[highlighted], project: model.composerProject?.url,
+                                       mesh: model.latestMesh)
+                            .padding(.top, 6)
+                    }
+                }
+            }
+            TextField(placeholder, text: $draft, selection: $selection, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 17))
                 .lineLimit(minLines...10)
@@ -733,6 +788,15 @@ struct Composer: View {
                 // Typing stays open while Athena works, so the next message
                 // can be written ahead; it is sent once the run is over.
                 .onSubmit(send)
+                // While the `@` list is open the keys belong to it. Each
+                // returns `.ignored` otherwise, so the box types as before.
+                .onKeyPress(.upArrow) { moveHighlight(-1) }
+                .onKeyPress(.downArrow) { moveHighlight(1) }
+                .onKeyPress(.return) { chooseHighlighted() }
+                .onKeyPress(.tab) { chooseHighlighted() }
+                .onKeyPress(.escape) { closeList() }
+                .onChange(of: draft) { highlighted = 0 }
+                .onChange(of: query) { _, now in if now != nil { loadFiles() } }
 
             HStack(spacing: 14) {
                 Menu {
@@ -815,7 +879,8 @@ struct Composer: View {
         .onAppear { focused = true }
         // Hand the caret back when a run ends.
         .onChange(of: isWorking) { _, working in if !working { focused = true } }
-        .onChange(of: model.selection) { focused = true }
+        // Picked entries belong to the design and project they were picked in.
+        .onChange(of: model.selection) { chosen = []; focused = true }
         // Searching takes the keyboard; closing the search gives it back.
         .onChange(of: model.searchActive) { _, active in focused = !active }
     }
@@ -829,8 +894,126 @@ struct Composer: View {
     private func send() {
         // Return while a run is going keeps the draft; the button is Stop then.
         guard !draft.isEmpty, !isWorking else { return }
-        model.send(draft)
+        // What was picked, plus anything typed out in full as `@name`.
+        var mentions = chosen
+        for typed in MentionText.referenced(in: draft, among: candidates) where !mentions.contains(typed) {
+            mentions.append(typed)
+        }
+        model.send(draft, mentions: mentions)
         draft = ""
+        chosen = []
+    }
+
+    // MARK: @ mentions
+
+    /// What `@` can refer to here: the design's parts, then its project's files.
+    private var candidates: [Mention] { model.mentionableParts + files }
+
+    /// The caret's offset in the draft, when nothing is selected.
+    private var caret: Int? {
+        guard let selection, case .selection(let range) = selection.indices,
+              range.isEmpty else { return nil }
+        return MentionText.caretOffset(range.lowerBound, in: draft)
+    }
+
+    /// The `@` being typed, unless Escape closed it.
+    private var query: MentionText.Query? {
+        guard let caret, let found = MentionText.activeQuery(in: draft, caret: caret),
+              found.start != dismissedAt else { return nil }
+        return found
+    }
+
+    private var matches: [Mention] {
+        guard let query else { return [] }
+        return MentionText.rank(candidates, query: query.text)
+    }
+
+    private func loadFiles() {
+        guard let project = model.composerProject, project.exists else {
+            files = []
+            filesFor = nil
+            return
+        }
+        // Read again each time an `@` opens: the folder is the user's, and
+        // files come and go. Cheap, and off the main thread.
+        let url = project.url
+        filesFor = project.path
+        Task {
+            let listed = await Task.detached { ProjectFiles.list(root: url) }.value
+            if filesFor == project.path { files = listed }
+        }
+    }
+
+    private func moveHighlight(_ step: Int) -> KeyPress.Result {
+        guard !matches.isEmpty else { return .ignored }
+        highlighted = (highlighted + step + matches.count) % matches.count
+        return .handled
+    }
+
+    private func chooseHighlighted() -> KeyPress.Result {
+        guard matches.indices.contains(highlighted) else { return .ignored }
+        choose(matches[highlighted])
+        return .handled
+    }
+
+    private func closeList() -> KeyPress.Result {
+        guard let query else { return .ignored }
+        dismissedAt = query.start
+        return .handled
+    }
+
+    private func choose(_ mention: Mention) {
+        guard let query, let caret else { return }
+        if !chosen.contains(mention) { chosen.append(mention) }
+        let result = MentionText.remove(query, from: draft, caret: caret)
+        draft = result.text
+        let at = draft.index(draft.startIndex, offsetBy: result.caret)
+        selection = TextSelection(insertionPoint: at)
+        focused = true
+    }
+}
+
+/// The list that opens at the top of the box on `@`: one row per part or file,
+/// the highlighted one filled. Clicking a row picks it, as Return does.
+struct MentionList: View {
+    let matches: [Mention]
+    let highlighted: Int
+    /// The pointer is over this row; it takes the highlight, as the arrow keys do.
+    let hover: (Int) -> Void
+    let choose: (Mention) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(matches.enumerated()), id: \.element.id) { row, mention in
+                Button { choose(mention) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: mention.symbol)
+                            .frame(width: 18)
+                            .foregroundStyle(.secondary)
+                        Text(mention.label(among: matches)).lineLimit(1)
+                        if !mention.detail.isEmpty {
+                            Text(mention.detail)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.head)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .font(.system(size: 14.5))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .contentShape(.rect)
+                    .background(row == highlighted ? Color.accentColor.opacity(0.18) : .clear,
+                                in: .rect(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in if inside { hover(row) } }
+                .accessibilityLabel("\(mention.kind.rawValue) \(mention.name)")
+            }
+        }
+        .padding(.horizontal, -6)
+        .padding(.bottom, 2)
+        .padding(.bottom, 6)
     }
 }
 

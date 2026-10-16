@@ -47,27 +47,7 @@ struct ContentView: View {
         NavigationSplitView(columnVisibility: columns) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
-                // Our own toggle, drawn without the glass circle the system
-                // one sits in (see SidebarToggle), pushed to the sidebar's right
-                // edge so it sits in line with the folder button under it. A
-                // view laid over the title bar would not do: the toolbar takes
-                // the clicks.
                 .toolbar(removing: .sidebarToggle)
-                .toolbar {
-                    // Only while the sidebar is open: hidden, this item would be
-                    // pushed into the "more toolbar items" overflow instead.
-                    if !model.sidebarHidden {
-                        ToolbarSpacer(.flexible)
-                        ToolbarItem {
-                            // 15.5 pt in from the toolbar's edge puts its centre
-                            // over the folder button below, whose left edge is
-                            // the ages'.
-                            SidebarToggle()
-                                .padding(.trailing, 15.5)
-                        }
-                        .sharedBackgroundVisibility(.hidden)
-                    }
-                }
         } detail: {
             Group {
                 if let design = model.selected {
@@ -80,17 +60,24 @@ struct ContentView: View {
             .background(Color(nsColor: .textBackgroundColor))
             .toolbar(removing: .title)
             .toolbar {
-                // With the sidebar hidden its own toggle goes with it, so the
-                // title bar carries one, between the traffic lights and the
-                // design's name, until the sidebar is shown again.
-                if model.sidebarHidden {
-                    ToolbarItem(placement: .navigation) {
-                        SidebarToggle()
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                }
                 DesignToolbar()
             }
+        }
+        // THE ONE TOGGLE, on the split view itself rather than in either column.
+        // It used to be two: one in the sidebar's toolbar while the sidebar was
+        // open and one in the detail's once it was hidden, so closing the
+        // sidebar removed the first and added the second, and the button
+        // jumped between them. One item at the window's leading end (`.navigation`,
+        // right after the window buttons) is never removed, so it stays put.
+        // The system's own toggle is removed: it sits at the sidebar's edge and
+        // moves with it. A view laid over the title bar would not do: the
+        // toolbar takes the clicks.
+        .toolbar(removing: .sidebarToggle)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                SidebarToggle()
+            }
+            .sharedBackgroundVisibility(.hidden)
         }
     }
 }

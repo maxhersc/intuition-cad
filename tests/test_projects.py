@@ -169,6 +169,6 @@ b._export_to_project("sess-3")   # no project: must say nothing at all
     check("the run folders are collected by the log-dir hook",
           "self._run_dirs.append(run_dir)" in src)
     check("start() hands the command's project to the worker",
-          "history, bool(cmd.get(\"demo\")), project," in src)
+          "history, bool(cmd.get(\"demo\")), project, cmd.get(\"mentions\")," in src)
 
 raise SystemExit(report(min_checks=27))
