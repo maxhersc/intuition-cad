@@ -9,7 +9,7 @@ from there with no model (`pipeline._run_rewind`). This module is the first
 half: the changes, checked and applied, to the recipe AND to the plan, so the
 two cannot disagree afterwards.
 
-Three kinds of change, every entry named by the number it has in
+Four kinds of change, every entry named by the number it has in
 `numbered()`, which is what the agent is shown:
 
     {"change": "number", "entry": 2, "slot": "dia_mm", "to": 4}
@@ -17,6 +17,14 @@ Three kinds of change, every entry named by the number it has in
     {"change": "add", "after": 2, "action": "counterbore", "slots": {...},
      "step": "[counterbore] ..."}
     {"change": "remove", "entry": 3}
+    {"change": "split", "entry": 2, "centre": 2, "set": {"dia_mm": 10}}
+
+A split takes ONE CENTRE out of a `hole` that cuts several at once and makes it
+a hole of its own, with the slots in `set` changed. A bracket's two holes are one
+action with one diameter, so without it "make this hole 10 mm" has nothing to
+attach to: changing the number changes both, and removing and adding to get one
+needs the lead to copy every other slot by hand. Nothing else moves; the hole
+that is left behind keeps the other centres exactly as they were.
 
 Every entry no change names comes out exactly as it went in, which is a
 property of the code below and not a request to a model. The plan follows
@@ -35,6 +43,7 @@ import re
 from dataclasses import dataclass, field
 
 import design_checks
+import face_origin
 import fusion_actions
 import plan_diff
 
@@ -43,7 +52,11 @@ import plan_diff
 #: same reason.
 MAX_REWIND_CHANGES = 6
 
-KINDS = ("number", "add", "remove")
+KINDS = ("number", "add", "remove", "split")
+
+#: The actions a split can take a member out of, and the slot that lists the
+#: rest. Only `hole` states several things at once.
+SPLITTABLE = {"hole": "more_centers_mm"}
 
 _NUMERIC_SLOTS = ("mm", "coord", "deg", "num")
 _LIST_SLOTS = ("namelist", "numlist", "toothlist")
@@ -204,7 +217,9 @@ def validate(changes, recipe: list[dict] | None,
         return (f"{len(changes)} changes is a new design, not a change (the most "
                 f"is {MAX_REWIND_CHANGES}): replan instead")
     top = len(recipe)
+    params = face_origin.parameter_table(plan)
     out: list[dict] = []
+    split_at: set[tuple[int, int]] = set()
     numbered_slots: set[tuple[int, str]] = set()
     removed: set[int] = set()
     for k, change in enumerate(changes, start=1):
@@ -239,6 +254,52 @@ def validate(changes, recipe: list[dict] | None,
                         f"Its slots are: {', '.join(s.name for s in action.slots)}")
             out.append({"change": kind, "after": n, "action": action.id,
                         "slots": dict(slots),
+                        "step": plan_diff._text(change.get("step"))})
+            continue
+        if kind == "split":
+            n = _entry_number(change.get("entry"), top, "entry")
+            if isinstance(n, str):
+                return f"change {k} splits an entry that does not exist: {n}"
+            entry = recipe[n - 1]
+            action = fusion_actions.get(str(entry.get("action") or ""))
+            if entry.get("action") not in SPLITTABLE or action is None:
+                return (f"change {k}: entry {n} is [{entry.get('action')}], which cuts "
+                        f"one thing; only {', '.join(sorted(SPLITTABLE))} can be split. "
+                        f"Change its number instead")
+            centres = face_origin._centres(entry.get("args") or {}, params)
+            if centres is None:
+                return (f"change {k}: the centres of entry {n} cannot be read "
+                        f"(a position that is not a number or a plan parameter)")
+            if len(centres) < 2:
+                return (f"change {k}: entry {n} has one centre, so there is nothing to "
+                        f"split off; change its number instead")
+            centre = change.get("centre")
+            if isinstance(centre, bool) or not isinstance(centre, (int, float)) \
+                    or centre != int(centre) or not 1 <= int(centre) <= len(centres):
+                return (f"change {k}: `centre` must be a whole number from 1 to "
+                        f"{len(centres)} (entry {n} has {len(centres)} centres, "
+                        f"counted in the order it lists them)")
+            centre = int(centre)
+            if (n, centre) in split_at:
+                return f"change {k} splits centre {centre} of entry {n} a second time"
+            split_at.add((n, centre))
+            setting = change.get("set")
+            if not isinstance(setting, dict) or not setting:
+                return (f"change {k} splits centre {centre} off entry {n} but `set` "
+                        f"changes nothing: say what the new hole differs by, e.g. "
+                        f"{{\"dia_mm\": 10}}")
+            for name, value in setting.items():
+                slot = action.slot(str(name))
+                if slot is None:
+                    return (f"change {k}: `{action.id}` has no slot {name!r}. Its slots "
+                            f"are: {', '.join(s.name for s in action.slots)}")
+                if name == SPLITTABLE[action.id]:
+                    return (f"change {k}: {name} is what the split itself manages; set "
+                            f"center_x_mm and center_y_mm to move the new hole")
+                if value is None or isinstance(value, (bool, dict, list, tuple)):
+                    return f"change {k} sets {name} to {value!r}, which is not a value"
+            out.append({"change": kind, "entry": n, "centre": centre,
+                        "set": dict(setting),
                         "step": plan_diff._text(change.get("step"))})
             continue
         # number
@@ -285,6 +346,11 @@ def validate(changes, recipe: list[dict] | None,
     both = sorted(numbered_entries & removed)
     if both:
         return f"entry {both[0]} is both changed and removed; remove it, or change it"
+    split_entries = {c["entry"] for c in out if c["change"] == "split"}
+    clash = sorted(split_entries & (numbered_entries | removed))
+    if clash:
+        return (f"entry {clash[0]} is split and also changed or removed; put its "
+                f"change in the split's `set`, or leave the split out")
     for c in out:
         if c["change"] == "add" and c["after"] in removed:
             return (f"a change adds after entry {c['after']}, which another change "
@@ -366,6 +432,67 @@ def apply(recipe: list[dict] | None, plan: dict | None, changes) -> Rewound | st
                          f"its number changed on entry {i + 1}")
         changed_old.add(i)
 
+    # SPLITS. A member of an entry that cuts several things at once becomes an
+    # entry of its own, carrying every other slot as it was. The entry that
+    # stays keeps the remaining centres, in their order; if none remain, the
+    # first split-out takes its place.
+    params = face_origin.parameter_table(plan)
+    split_new: dict[int, list[dict]] = {}
+    for c in checked:
+        if c["change"] == "split":
+            split_new.setdefault(c["entry"] - 1, []).append(c)
+    for i, items in sorted(split_new.items()):
+        entry = old[i]
+        action = fusion_actions.get(entry["action"])
+        args = dict(entry.get("args") or {})
+        centres = face_origin._centres(args, params)
+        taken = {c["centre"] - 1: c for c in items}
+        keep = [ctr for j, ctr in enumerate(centres) if j not in taken]
+
+        def pair(ctr):
+            return {"center_x_mm": ctr[0], "center_y_mm": ctr[1]}
+
+        group: list[dict] = []
+        if keep:
+            rest = {k: v for k, v in args.items() if k != SPLITTABLE[entry["action"]]}
+            if 0 in taken:      # the first centre left: the next one is now first
+                rest.update(pair(keep[0]))
+            if len(keep) > 1:
+                rest[SPLITTABLE[entry["action"]]] = ",".join(
+                    f"{v:g}" for ctr in keep[1:] for v in ctr)
+            entry["args"] = fusion_actions.normalise_args(action, rest)
+            group.append(entry)
+        for n, j in enumerate(sorted(taken)):
+            made = {k: v for k, v in args.items() if k != SPLITTABLE[entry["action"]]}
+            made.update(pair(centres[j]))
+            made.update(taken[j]["set"])
+            if not keep and n == 0:
+                new = entry
+            else:
+                new = {k: v for k, v in entry.items()
+                       if k not in ("args", "timeline_before", "seq", "params_before")}
+            new["args"] = fusion_actions.normalise_args(action, made)
+            group.append(new)
+            c = taken[j]
+            shown = ", ".join(f"{key} {_shown(args.get(key)) if args.get(key) is not None else 'unset'}"
+                              f" -> {_shown(value)}" for key, value in c["set"].items())
+            lines.append(f"entry {i + 1} [{entry['action']}]: centre {c['centre']} "
+                         f"({_shown(centres[j][0])}, {_shown(centres[j][1])}) is now a "
+                         f"{entry['action']} of its own; {shown}")
+        split_new[i] = group
+        step = entry["plan_step"]
+        texts = [c["step"] for c in items if c.get("step")]
+        if texts:
+            if step in replaced:
+                return (f"two changes give step {step} a new line; say what step "
+                        f"{step} should read as in one")
+            replaced.add(step)
+            plan_edits.append({"op": "replace", "step": step, "with": texts[-1]})
+        else:
+            notes.append(f"plan step {step} still reads as it did; entry {i + 1} was "
+                         f"split into {len(group)} entries")
+        changed_old.add(i)
+
     # REMOVES
     for i in sorted(removed):
         entry = old[i]
@@ -438,11 +565,13 @@ def apply(recipe: list[dict] | None, plan: dict | None, changes) -> Rewound | st
             if mapped is None:
                 return (f"entry {i + 1} belongs to plan step {entry['plan_step']}, "
                         f"which the changes remove")
-            entry["plan_step"] = mapped
-            if i in changed_old:
-                changed_new.append(len(result))
-            origin.append(i + 1)
-            result.append(entry)
+            # A split entry is several, all of them the lead's entry `i + 1`.
+            for member in split_new.get(i, [entry]):
+                member["plan_step"] = mapped
+                if i in changed_old:
+                    changed_new.append(len(result))
+                origin.append(i + 1)
+                result.append(member)
         put_adds(i + 1)
 
     first = min(list(changed_old | removed) + list(adds_at) or [len(old)])

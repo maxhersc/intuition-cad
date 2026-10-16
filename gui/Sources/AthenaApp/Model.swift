@@ -86,6 +86,9 @@ struct Item: Identifiable, Codable, Hashable {
     var mesh: String?
     var run: Run?
     var answered = false
+    /// What the user had picked on the part when they sent this message, in
+    /// words. Optional so designs saved before faces could be picked still decode.
+    var faces: [String]?
     /// The `@` references in a user message that named something real, as they
     /// were written, so the bubble can draw them apart. Optional so designs
     /// saved before @ existed still decode.
@@ -166,6 +169,11 @@ struct Design: Identifiable, Codable, Hashable {
     /// after every turn and sent with the next one.
     var history: [[String: String]] = []
     var attachment: String?
+    /// The drawings made for this design (a sketch, or marks on its render).
+    /// Optional so designs saved before the canvas still decode. They are
+    /// saved as strokes, not pixels: the picture sent to the pipeline is drawn
+    /// again from them on every send (`reference(forDesignAt:)`).
+    var canvases: [CanvasDocument]?
     var parameters: [Parameter] = []
     var tokens = 0
     var imported = false
@@ -270,6 +278,15 @@ final class AppModel {
     var busySession: Design.ID?
     /// The photo attached in the new-design composer, before a design exists.
     var draftAttachment: String?
+    /// The drawings made in the new-design composer, before a design exists.
+    var draftCanvases: [CanvasDocument] = []
+    /// The faces picked on the part on screen, and whether clicks pick them.
+    /// Not saved, and dropped when the mesh they were picked on is replaced.
+    var faceSelection: FaceSelection?
+    var pickingFaces = false
+    /// The canvas editor, while it is open. Worked on as a copy and written
+    /// back only by Done, so closing it any other way changes nothing.
+    var canvasEditing: CanvasEditing?
     var composerNotice: String?
 
     // Bridge status, from its `ready` event.
@@ -287,6 +304,10 @@ final class AppModel {
     }
     /// Which cloud models the pipeline is using, for Settings to show.
     var providerShort = ""
+    /// Whether the models in use can look at a picture. The local provider's
+    /// cannot, and then a photo or a drawing is not used at all. True until the
+    /// pipeline says otherwise, so nothing warns before it has answered.
+    var hasVision = true
     var root = ""
     var installOutput: String?
     /// Help > Welcome to Athena replays the onboarding.
@@ -376,7 +397,7 @@ final class AppModel {
         return designs.first { $0.id == selection }
     }
 
-    private func index(of id: Design.ID) -> Int? {
+    func index(of id: Design.ID) -> Int? {
         designs.firstIndex { $0.id == id }
     }
 
@@ -426,27 +447,41 @@ final class AppModel {
             draftProject = nil
             design.attachment = draftAttachment
             draftAttachment = nil
+            design.canvases = draftCanvases.isEmpty ? nil : draftCanvases
+            draftCanvases = []
             designs.insert(design, at: 0)
             selection = design.id
             start(designIndex: 0, text: text, demo: demo, mentions: mentions)
         }
     }
 
+    /// Said in the conversation, at the message it is about, because the run's
+    /// own notes do not mention the picture that was never looked at.
+    static let noVisionNotice = "The models running now can't look at pictures, so the image "
+        + "sent with that message will not be used. Switch the pipeline to the cloud models "
+        + "to have it read."
+
     private var busyMessage: String {
         "\(busyDesign?.name ?? "Another design") is still running. Stop it first, or wait for it to finish."
     }
 
     private func start(designIndex i: Int, text: String, demo: Bool, mentions: [Mention] = []) {
-        var bubble = Item(kind: .user, text: text, image: designs[i].attachment)
+        // What goes with this message: the drawings as one picture, else the
+        // photo. Decided here, once, so the bubble shows exactly what is sent.
+        let reference = reference(forDesignAt: i)
+        let picked = pickedFaces(forDesignAt: i)
+        var bubble = Item(kind: .user, text: text, image: reference?.path,
+                          faces: picked.isEmpty ? nil : picked.map(\.face.label))
         if !mentions.isEmpty { bubble.mentions = mentions.map(Mention.Wire.init) }
         designs[i].items.append(bubble)
+        if reference != nil, !hasVision {
+            designs[i].items.append(Item(kind: .notice, text: Self.noVisionNotice))
+        }
+        pickingFaces = false
         designs[i].status = .running
         busySession = designs[i].id
-        var command: [String: Any] = [
-            "cmd": "input", "session": designs[i].id.uuidString, "text": text,
-            "history": designs[i].history, "demo": demo,
-        ]
-        if let image = designs[i].attachment { command["image"] = image }
+        var command = inputCommand(text: text, history: designs[i].history, demo: demo,
+                                   session: designs[i].id, reference: reference, picked: picked)
         if let project = project(of: designs[i]) { command["project"] = project.path }
         if !mentions.isEmpty { command["mentions"] = mentions.map(\.wire) }
         bridge.send(command)
@@ -469,6 +504,12 @@ final class AppModel {
     }
 
     func setAttachment(_ path: String?) {
+        // One reference at a time: it is one slot in the pipeline, and quietly
+        // choosing between a photo and a drawing would drop one of them.
+        if path != nil, !currentCanvases.isEmpty {
+            composerNotice = "Remove the drawing first — a design takes one reference at a time."
+            return
+        }
         if let id = selection, let i = index(of: id) {
             designs[i].attachment = path
             scheduleSave()
@@ -732,6 +773,10 @@ final class AppModel {
     private func providerInfo(_ p: [String: Any]?) {
         guard let p else { return }
         providerShort = p["short"] as? String ?? providerShort
+        // `vision_model` is null (not absent) when the provider has none.
+        if p.keys.contains("vision_model") {
+            hasVision = !((p["vision_model"] as? String) ?? "").isEmpty
+        }
     }
 
     private func runState(_ e: [String: Any]) {
@@ -967,6 +1012,11 @@ final class AppModel {
         stage.live = ""
     }
 
+    /// Six characters that make a copied file's name its own. The millisecond
+    /// stamp alone is not: two pictures in the same millisecond named one file,
+    /// the second copy failed, and the part on screen stayed the old one.
+    private static func unique() -> String { String(UUID().uuidString.prefix(6)) }
+
     /// Copy Fusion's render into Athena's own folder: the pipeline overwrites
     /// `latest_render.png` on every build, and the conversation should keep
     /// showing what each run actually made.
@@ -975,7 +1025,7 @@ final class AppModel {
         let runCount = designs[i].items.filter { $0.kind == .run }.count
         let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
         let dest = rendersFolder
-            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp).png")
+            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp)-\(Self.unique()).png")
         do {
             try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
         } catch {
@@ -1002,12 +1052,15 @@ final class AppModel {
         let runCount = designs[i].items.filter { $0.kind == .run }.count
         let stamp = Int(Date.now.timeIntervalSince1970 * 1000)
         let dest = rendersFolder
-            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp).mesh.json")
+            .appendingPathComponent("\(designID.uuidString)-\(runCount)-\(stamp)-\(Self.unique()).mesh.json")
         do {
             try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: dest)
         } catch {
             return
         }
+        // A new mesh renumbers the faces: what was picked on the old one is
+        // not a statement about this one.
+        faceSelection = nil
         var existing: UUID?
         mutateRun(i) { existing = $0.renderItem }
         if let existing, let r = designs[i].items.firstIndex(where: { $0.id == existing }) {

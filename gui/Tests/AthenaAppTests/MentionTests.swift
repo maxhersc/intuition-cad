@@ -279,4 +279,12 @@ struct MentionTests {
             Issue.record("no photo attached, nothing to draw"); return
         }
     }
+
+    @Test func aDrawingSentWithAMessageIsStillAPictureNotAChip() {
+        #expect(UserBubble.isDrawing("/x/renders/canvas-1F2E.png"))
+        #expect(UserBubble.photo(for: "/x/renders/canvas-1F2E.png") == nil, "a drawing is not a photo to name")
+        #expect(!UserBubble.isDrawing("/Users/me/Pictures/ref.png"))
+        #expect(UserBubble.photo(for: "/Users/me/Pictures/ref.png") == Mention(kind: .photo, name: "ref.png"))
+        #expect(UserBubble.photo(for: nil) == nil)
+    }
 }

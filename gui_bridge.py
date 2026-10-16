@@ -22,6 +22,8 @@ Commands (app -> bridge), one object per line:
 
     {"cmd": "hello"}                      -> ready, ledger
     {"cmd": "input", "session": id, "text": str, "image": path|null,
+     "image_kind": "photo"|"sketch"|"annotation" (default "photo"),
+     "selection": [face descriptor, ...] (the faces picked on the part),
      "history": [...], "demo": bool,
      "project": path|null,
      "mentions": [...]}                   -> a run (or a chat reply); with a
@@ -300,7 +302,8 @@ class Bridge:
 
     def _run(self, session: str, text: str, image: str | None,
              history: list, demo: bool, project: str | None = None,
-             mentions: list | None = None) -> None:
+             mentions: list | None = None, image_kind: str = "photo",
+             selection: list | None = None) -> None:
         llm.reset_cancel()
         llm.reset_tokens()
         self._timeline = None
@@ -330,8 +333,13 @@ class Bridge:
                 tui.run_demo(text, self.sink, pipeline)
                 reply = None
             else:
+                # Only a drawing says what it is; a photo is the default, and
+                # a caller that predates the canvas is called exactly as before.
+                kind = {"image_kind": image_kind} if reference and image_kind != "photo" else {}
+                if selection:
+                    kind["selection"] = selection
                 reply = pipeline.handle_input(text, history, reference_image=reference,
-                                             session=session)
+                                             session=session, **kind)
             if reply:
                 self.send("chat", session=session, text=reply)
             self.send("finished", session=session, history=history,
@@ -447,7 +455,9 @@ class Bridge:
         self.worker = threading.Thread(
             target=self._run, daemon=True,
             args=(session, str(cmd.get("text", "")), cmd.get("image"),
-                  history, bool(cmd.get("demo")), project, cmd.get("mentions")))
+                  history, bool(cmd.get("demo")), project, cmd.get("mentions"),
+                  str(cmd.get("image_kind") or "photo"),
+                  cmd.get("selection") if isinstance(cmd.get("selection"), list) else None))
         self.worker.start()
 
     def switch_provider(self, which: str) -> None:

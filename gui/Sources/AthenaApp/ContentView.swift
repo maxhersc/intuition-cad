@@ -32,7 +32,14 @@ struct ContentView: View {
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .transition(.opacity)
         } else {
-            main.transition(.opacity)
+            main
+                .transition(.opacity)
+                // The canvas. A sheet, so the conversation behind it is not
+                // touched until Done; any other way out leaves it as it was.
+                .sheet(item: Binding(get: { model.canvasEditing },
+                                     set: { model.canvasEditing = $0 })) { editing in
+                    CanvasEditorView(editing: editing) { model.finishCanvasEditing($0) }
+                }
         }
     }
 

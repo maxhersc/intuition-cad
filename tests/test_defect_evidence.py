@@ -440,7 +440,7 @@ check("the critic is handed it too",
 check("both source it from review_image(), so they get the contact sheet",
       PIPELINE_SRC.count("render = review_image(") >= 2)
 check("...with the user's reference photo composited in for comparison",
-      PIPELINE_SRC.count("review_image(ctx.ref_photo())") >= 2)
+      PIPELINE_SRC.count("review_image(ctx.wanted_photo())") >= 2)
 check("the reviewer is told when it is judging from state alone",
       "no render available" in PIPELINE_SRC)
 
