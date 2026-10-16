@@ -980,7 +980,6 @@ struct MentionList: View {
         }
         .padding(.horizontal, -6)
         .padding(.bottom, 2)
-        .overlay(alignment: .bottom) { Divider().padding(.horizontal, -6).offset(y: 6) }
         .padding(.bottom, 6)
     }
 }
