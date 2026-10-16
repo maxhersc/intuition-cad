@@ -230,6 +230,17 @@ enum ProjectFiles {
         "node_modules", "__pycache__", ".git", "venv", ".venv", "build", "dist",
         "DerivedData", "self_correction_logs", "Pods",
     ]
+    /// A folder an earlier version exported a run into, straight inside the
+    /// project: the run id then the request. Athena's own working papers, not
+    /// the person's files, so never offered. Exports now go into the hidden
+    /// `.athena` folder, which the hidden-file rule already leaves out. The
+    /// same pattern as `projects.py`'s `_RUN_FOLDER`; a test reads both.
+    nonisolated static let runFolderPattern = #"^\d{8}_\d{6}( .*)?(\(\d+\))?$"#
+
+    nonisolated static func isRunFolder(_ name: String) -> Bool {
+        name.range(of: runFolderPattern, options: .regularExpression) != nil
+    }
+
     nonisolated static let maxDepth = 4
     nonisolated static let maxEntries = 1500
 
@@ -251,7 +262,7 @@ enum ProjectFiles {
                     let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
                     let path = dir.path.isEmpty ? name : "\(dir.path)/\(name)"
                     if isDirectory {
-                        if skipped.contains(name) { continue }
+                        if skipped.contains(name) || isRunFolder(name) { continue }
                         out.append(Mention(kind: .folder, name: path))
                         next.append((url, path))
                     } else {

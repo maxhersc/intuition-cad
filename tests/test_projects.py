@@ -66,7 +66,10 @@ with tempfile.TemporaryDirectory() as tmp:
     project.mkdir()
     run = make_run(runs)
     target = projects.export_run(run, project)
-    check("it lands inside the project folder", target.parent == project)
+    check("it lands in Athena's own hidden folder inside the project",
+          target.parent == project / ".athena" and target.parent.name.startswith("."))
+    check("and the project folder itself gets nothing else",
+          [p.name for p in project.iterdir()] == [".athena"], [p.name for p in project.iterdir()])
     check("named by run id and request", target.name == "20261001_184200 Design an L-bracket",
           target.name)
     check("the request is there", (target / "request.txt").read_text().strip() == "Design an L-bracket")
@@ -83,6 +86,12 @@ with tempfile.TemporaryDirectory() as tmp:
     again = projects.export_run(run, project)
     check("a second export never overwrites the first",
           again != target and target.is_dir() and again.name.endswith("(2)"), again.name)
+
+    section("old run folders are recognised, a person's own folders are not")
+    for name in ("20261001_184200 Design an L-bracket", "20261001_184200", "20261001_184200 box (2)"):
+        check(f"{name!r} is a run folder", projects.is_run_folder(name))
+    for name in ("Brackets", "2026 plans", "20261001 notes", "notes_20261001_184200", ".athena", "20261001_18420"):
+        check(f"{name!r} is not", not projects.is_run_folder(name))
 
     section("a run that got part of the way still exports")
     partial = runs / "20261001_190000"
@@ -154,7 +163,7 @@ b._export_to_project("sess-3")   # no project: must say nothing at all
           len(exported) == 1 and exported[0]["session"] == "sess-1", events)
     check("naming the folder it saved to",
           bool(exported) and Path(exported[0]["dir"]).is_dir()
-          and Path(exported[0]["dir"]).parent == project)
+          and Path(exported[0]["dir"]).parent == project / ".athena")
     check("a vanished project folder is ONE notice for its session",
           len(notices) == 1 and notices[0]["session"] == "sess-2"
           and "no longer exists" in notices[0]["text"], notices)
@@ -171,4 +180,4 @@ b._export_to_project("sess-3")   # no project: must say nothing at all
     check("start() hands the command's project to the worker",
           "history, bool(cmd.get(\"demo\")), project, cmd.get(\"mentions\")," in src)
 
-raise SystemExit(report(min_checks=27))
+raise SystemExit(report(min_checks=37))
