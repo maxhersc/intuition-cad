@@ -41,22 +41,20 @@ struct ContentView: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
                 // Our own toggle, drawn without the glass circle the system
-                // one sits in (see SidebarToggle), pushed to the sidebar's right
-                // edge so it sits in line with the folder button under it. A
-                // view laid over the title bar would not do: the toolbar takes
-                // the clicks.
+                // one sits in (see SidebarToggle). The system's moves: at the
+                // sidebar's right edge while it is open, beside the window
+                // buttons once it is hidden. So both states carry the same
+                // item at the same placement — `.navigation`, the leading end
+                // of the toolbar, right after the window buttons — and the
+                // toggle never leaves that spot. A view laid over the title
+                // bar would not do: the toolbar takes the clicks.
                 .toolbar(removing: .sidebarToggle)
                 .toolbar {
-                    // Only while the sidebar is open: hidden, this item would be
-                    // pushed into the "more toolbar items" overflow instead.
+                    // Only while the sidebar is open: hidden, the detail's
+                    // toolbar carries it (below), in the same place.
                     if !model.sidebarHidden {
-                        ToolbarSpacer(.flexible)
-                        ToolbarItem {
-                            // 15.5 pt in from the toolbar's edge puts its centre
-                            // over the folder button below, whose left edge is
-                            // the ages'.
+                        ToolbarItem(placement: .navigation) {
                             SidebarToggle()
-                                .padding(.trailing, 15.5)
                         }
                         .sharedBackgroundVisibility(.hidden)
                     }
