@@ -185,16 +185,45 @@ struct SidebarView: View {
             }
     }
 
+    /// Pick where the project goes, name it, and make its folder there.
     private func addProject() {
         let panel = NSOpenPanel()
         panel.title = "Add Project"
-        panel.message = "Choose a folder. Designs started in it save their results there."
-        panel.prompt = "Add Project"
+        panel.message = "Choose where to make the project's folder."
+        panel.prompt = "Choose"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { model.addProject(url) }
+        guard panel.runModal() == .OK, let parent = panel.url else { return }
+
+        var name = ProjectFolder.defaultName(for: parent)
+        var problem: String?
+        while let chosen = askProjectName(in: parent, suggested: name, problem: problem) {
+            switch ProjectFolder.create(named: chosen, in: parent) {
+            case .success(let folder):
+                model.addProject(folder)
+                return
+            case .failure(let failure):
+                name = chosen
+                problem = failure.message
+            }
+        }
+    }
+
+    /// The name field. Nil when the user cancels.
+    private func askProjectName(in parent: URL, suggested: String, problem: String?) -> String? {
+        let alert = NSAlert()
+        alert.messageText = "Name the project"
+        alert.informativeText = (problem.map { $0 + "\n\n" } ?? "")
+            + "A folder with this name is made in \(parent.lastPathComponent), and the project's designs are saved in it."
+        let field = NSTextField(string: suggested)
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Create Project")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
 
     private func endSearch() {
@@ -249,8 +278,13 @@ private struct ProjectRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: project.exists ? "folder" : "exclamationmark.triangle")
-                .foregroundStyle(.secondary)
+            if project.exists {
+                FolderGlyph(open: project.expanded)
+                    .foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
             Text(project.name).lineLimit(1)
             Spacer(minLength: 4)
             Menu {
@@ -424,5 +458,60 @@ struct DesignRow: View {
         default:
             EmptyView()
         }
+    }
+}
+
+/// A project's folder: shut while its designs are folded away, open while they
+/// are listed beneath it. SF Symbols has no open folder, so both are drawn
+/// here, in one stroke weight, so the two read as the same folder.
+struct FolderGlyph: View {
+    let open: Bool
+
+    var body: some View {
+        FolderShape(open: open)
+            .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+            .frame(width: 17, height: 14)
+            .accessibilityHidden(true)
+    }
+}
+
+nonisolated struct FolderShape: Shape {
+    let open: Bool
+
+    func path(in rect: CGRect) -> Path {
+        // Drawn on a 17 x 14 grid and scaled to the frame.
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x / 17 * rect.width, y: rect.minY + y / 14 * rect.height)
+        }
+        var path = Path()
+        // The body and its tab. Shut, it is a whole folder; open, it is the
+        // back panel only, and the front swings down over it below.
+        path.move(to: point(1.6, open ? 12.6 : 11))
+        path.addLine(to: point(1.6, 3.4))
+        path.addQuadCurve(to: point(3.4, 1.6), control: point(1.6, 1.6))
+        path.addLine(to: point(6.3, 1.6))
+        path.addLine(to: point(8, 3.4))
+        path.addLine(to: point(13.4, 3.4))
+        if open {
+            path.addQuadCurve(to: point(15.2, 5.2), control: point(15.2, 3.4))
+            path.addLine(to: point(15.2, 6.4))
+            // The front: a slanted panel from the left edge to the lower right.
+            path.move(to: point(1.6, 12.6))
+            path.addLine(to: point(13.6, 12.6))
+            path.addQuadCurve(to: point(14.9, 11.6), control: point(14.5, 12.6))
+            path.addLine(to: point(16, 7.9))
+            path.addQuadCurve(to: point(14.8, 6.4), control: point(16.3, 6.4))
+            path.addLine(to: point(4.7, 6.4))
+            path.addQuadCurve(to: point(3.4, 7.4), control: point(3.7, 6.4))
+            path.addLine(to: point(1.6, 12.6))
+        } else {
+            path.addQuadCurve(to: point(15.4, 5.2), control: point(15.4, 3.4))
+            path.addLine(to: point(15.4, 10.8))
+            path.addQuadCurve(to: point(13.6, 12.6), control: point(15.4, 12.6))
+            path.addLine(to: point(3.4, 12.6))
+            path.addQuadCurve(to: point(1.6, 10.8), control: point(1.6, 12.6))
+            path.closeSubpath()
+        }
+        return path
     }
 }

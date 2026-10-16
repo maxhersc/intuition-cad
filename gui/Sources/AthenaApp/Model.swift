@@ -1173,6 +1173,59 @@ final class AppModel {
     }
 }
 
+// MARK: - New project folders
+
+/// Adding a project makes a folder of its own inside the one the user picked,
+/// so a project made in Downloads is a new folder in Downloads rather than
+/// Downloads itself, and every run's results land in a place that is the
+/// project's alone. Projects added before this keep the folder they were given.
+enum ProjectFolder {
+    enum Failure: Error, Equatable {
+        /// The name is empty, a dot, or has a character a folder name cannot.
+        case badName
+        /// The folder could not be made; the system's reason.
+        case cannotCreate(String)
+
+        var message: String {
+            switch self {
+            case .badName: "Choose a name without slashes or colons."
+            case .cannotCreate(let reason): "The folder could not be made: \(reason)"
+            }
+        }
+    }
+
+    /// The name offered when a folder is picked.
+    static func defaultName(for parent: URL) -> String {
+        "\(parent.lastPathComponent) Designs"
+    }
+
+    /// The name as it will be used, or nil when it cannot be a folder's name.
+    static func clean(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..",
+              !trimmed.contains("/"), !trimmed.contains(":") else { return nil }
+        return trimmed
+    }
+
+    /// Make *name* inside *parent*. A folder of that name that is already there
+    /// is used as it is, with nothing in it touched: the user typed the name.
+    static func create(named name: String, in parent: URL) -> Result<URL, Failure> {
+        guard let name = clean(name) else { return .failure(.badName) }
+        let folder = parent.appendingPathComponent(name, isDirectory: true)
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory) {
+            return isDirectory.boolValue ? .success(folder)
+                : .failure(.cannotCreate("a file named \(name) is already there."))
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            return .success(folder)
+        } catch {
+            return .failure(.cannotCreate((error as NSError).localizedFailureReason ?? error.localizedDescription))
+        }
+    }
+}
+
 // MARK: - Persistence
 
 enum Store {
