@@ -257,4 +257,26 @@ struct MentionTests {
         #expect(MentionPreviewLoader.partImage(named: "Nothing", meshPath: mesh) == nil, "a name the mesh lacks draws nothing")
         #expect(MentionPreviewLoader.partImage(named: "Mug", meshPath: "/no/such/file") == nil)
     }
+
+    @Test func thePhotoIsPreviewedFromTheFileAttachedNotFromTheProject() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("photo-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 20, bitsPerSample: 8,
+                                                samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = folder.appendingPathComponent("ref.png")
+        try #require(rep.representation(using: .png, properties: [:])).write(to: png)
+        let photo = Mention(kind: .photo, name: "ref.png")
+        guard case .image = MentionPreviewLoader.load(photo, root: nil, photo: png.path) else {
+            Issue.record("a photo is drawn from the attached file, with no project at all"); return
+        }
+        guard case .info(let gone) = MentionPreviewLoader.load(photo, root: nil, photo: folder.appendingPathComponent("no.png").path) else {
+            Issue.record("a photo that has gone is a line, not a crash"); return
+        }
+        #expect(gone.contains("not attached"))
+        guard case .info = MentionPreviewLoader.load(photo, root: nil, photo: nil) else {
+            Issue.record("no photo attached, nothing to draw"); return
+        }
+    }
 }

@@ -171,57 +171,45 @@ struct ItemView: View {
 
 struct UserBubble: View {
     let text: String
+    /// The reference photo attached to the message, if any.
     let image: String?
     var mentions: [Mention.Wire] = []
-    /// What the chips need to draw their pictures.
+    /// What the previews need to find what the names refer to.
     var project: URL?
     var mesh: String?
 
-    /// The sentence with a pill where each reference sits in it. A message sent
-    /// before references were written into the sentence has none in its text,
-    /// and its references are drawn as chips above it instead (`unplaced`).
-    private var sentence: Text {
-        let shown = mentions.map(\.mention)
-        return MentionText.segments(in: text, mentions: shown).reduce(Text("")) { line, segment in
-            switch segment {
-            case .text(let words):
-                return line + Text(words)
-            case .mention(let mention):
-                let pill = MentionPill.image(for: mention, label: mention.label(among: shown))
-                // Inline pictures sit on the baseline; the capsule's middle
-                // belongs at the middle of the lower-case letters.
-                return line + Text(Image(nsImage: pill)).baselineOffset(-6)
-            }
-        }
+    private var shown: [Mention] { mentions.map(\.mention) }
+
+    private var context: MentionContext {
+        MentionContext(project: project, mesh: mesh, photo: image)
     }
 
-    private var unplaced: [Mention] {
-        mentions.map(\.mention).filter { !text.contains($0.inlineToken) }
+    /// What is shown as a name above the text because the text does not carry
+    /// it: references from a message sent before they were written into the
+    /// sentence, and the photo when it was not put into the sentence. Always a
+    /// name and an icon, never the picture; the picture is the hover preview.
+    private var apart: [Mention] {
+        var out = shown.filter { !text.contains($0.inlineToken) }
+        if let image {
+            let photo = Mention(kind: .photo, name: URL(fileURLWithPath: image).lastPathComponent)
+            if !text.contains(photo.inlineToken) { out.append(photo) }
+        }
+        return out
     }
 
     var body: some View {
         HStack {
             Spacer(minLength: 120)
             VStack(alignment: .trailing, spacing: 6) {
-                if let image, let nsImage = NSImage(contentsOfFile: image) {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 120, height: 90)
-                        .clipShape(.rect(cornerRadius: 12))
-                }
-                if !unplaced.isEmpty {
+                if !apart.isEmpty {
                     ChipFlow(alignment: .trailing) {
-                        ForEach(unplaced) { mention in
-                            MentionChip(mention: mention, label: mention.label(among: unplaced),
-                                        project: project, mesh: mesh)
+                        ForEach(apart) { mention in
+                            MentionChip(mention: mention, label: mention.label(among: apart), context: context)
                         }
                     }
                 }
                 // The size it was typed at in the message box.
-                sentence
-                    .font(.system(size: 17))
-                    .textSelection(.enabled)
+                SentSentence(text: text, mentions: shown, context: context)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(.fill.tertiary, in: .rect(cornerRadius: 18))
@@ -739,7 +727,7 @@ struct Composer: View {
             // The reference photo from the + button. Drag it into the sentence
             // to say where in it the photo belongs; it stays here as well,
             // since it is still attached to the message.
-            if let photo = model.currentAttachment {
+            if let photo = model.currentAttachment, !editor.hasPhotoPill {
                 AttachmentChip(path: photo) { model.setAttachment(nil) }
             }
             // In the box's own layout, above the text, rather than floating:
@@ -751,8 +739,7 @@ struct Composer: View {
                     MentionList(matches: matches, highlighted: highlighted,
                                 hover: { highlighted = $0 }, choose: { choose($0) })
                     if matches.indices.contains(highlighted) {
-                        MentionPreview(mention: matches[highlighted], project: model.composerProject?.url,
-                                       mesh: model.latestMesh)
+                        MentionPreview(mention: matches[highlighted], context: hoverContext())
                             .padding(.top, 6)
                     }
                 }
@@ -760,7 +747,7 @@ struct Composer: View {
             // Typing stays open while Athena works, so the next message can be
             // written ahead; it is sent once the run is over.
             PromptEditor(controller: editor, placeholder: placeholder, minLines: minLines,
-                         onCommand: command, onDropImage: dropped)
+                         onCommand: command, onDropImage: dropped, hoverContext: hoverContext)
                 .frame(height: editor.height)
                 .onChange(of: editor.plain) { highlighted = 0 }
                 .onChange(of: query) { _, now in if now != nil { loadFiles() } }
@@ -886,6 +873,11 @@ struct Composer: View {
         }
     }
 
+    /// What a preview needs to find what a name refers to, here.
+    private func hoverContext() -> MentionContext {
+        MentionContext(project: model.composerProject?.url, mesh: model.latestMesh, photo: model.currentAttachment)
+    }
+
     /// An image file dropped on the sentence: it becomes the reference photo,
     /// and a pill marks where in the sentence it was put.
     private func dropped(_ url: URL, at offset: Int) {
@@ -983,7 +975,7 @@ struct MentionList: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .contentShape(.rect)
-                    .background(row == highlighted ? Color.accentColor.opacity(0.18) : .clear,
+                    .background(row == highlighted ? Color.mention.opacity(0.18) : .clear,
                                 in: .rect(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
@@ -1056,7 +1048,8 @@ struct AttachmentChip: View {
         .padding(.horizontal, 6)
         .background(.fill.tertiary, in: .rect(cornerRadius: 8))
         // Drag it into the sentence to say where the photo belongs in it: the
-        // box takes an image file dropped on its text as a pill at that spot.
+        // box takes an image file dropped on its text as a pill at that spot,
+        // and this chip goes, so the photo is in one place.
         .draggable(URL(fileURLWithPath: path)) {
             if let image = NSImage(contentsOfFile: path) {
                 Image(nsImage: image).resizable().scaledToFill().frame(width: 56, height: 56)

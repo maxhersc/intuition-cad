@@ -34,8 +34,17 @@ enum MentionPreviewLoader {
     /// The preview of a file or folder in *root*. Never throws and never
     /// leaves the project: a path that resolves outside it is shown as gone,
     /// for the reason `mentions.py` gives.
-    nonisolated static func load(_ mention: Mention, root: URL?) -> MentionPreviewContent {
+    nonisolated static func load(_ mention: Mention, root: URL?, photo: String? = nil) -> MentionPreviewContent {
         guard mention.kind != .part else { return .info("") }
+        // The reference photo is named by its file name only; the path is the
+        // attached photo's, wherever on the disk the user took it from.
+        if mention.kind == .photo {
+            guard let photo, FileManager.default.fileExists(atPath: photo) else {
+                return .info("This photo is not attached any more.")
+            }
+            if let image = thumbnail(URL(fileURLWithPath: photo)) { return .image(image) }
+            return .info("A picture that could not be read.")
+        }
         guard let root else { return .info("This design has no project folder.") }
         let base = root.resolvingSymlinksInPath()
         let url = base.appendingPathComponent(mention.name).resolvingSymlinksInPath()
@@ -110,9 +119,7 @@ enum MentionPreviewLoader {
 /// moves between a picture and a line of text.
 struct MentionPreview: View {
     let mention: Mention
-    let project: URL?
-    /// The mesh file the design's part is drawn from, when it has one.
-    let mesh: String?
+    let context: MentionContext
     @State private var content: MentionPreviewContent?
 
     static let size = CGSize(width: 220, height: 190)
@@ -165,7 +172,7 @@ struct MentionPreview: View {
     private func load() async {
         content = nil
         if mention.kind == .part {
-            guard let mesh else {
+            guard let mesh = context.mesh else {
                 content = .info(mention.component.map { "Part of \($0)" } ?? "A part of this design")
                 return
             }
@@ -174,8 +181,8 @@ struct MentionPreview: View {
                 .map(MentionPreviewContent.image) ?? .info("A part of this design")
             return
         }
-        let mention = mention, root = project
-        let loaded = await Task.detached { MentionPreviewLoader.load(mention, root: root) }.value
+        let mention = mention, root = context.project, photo = context.photo
+        let loaded = await Task.detached { MentionPreviewLoader.load(mention, root: root, photo: photo) }.value
         if !Task.isCancelled { content = loaded }
     }
 }

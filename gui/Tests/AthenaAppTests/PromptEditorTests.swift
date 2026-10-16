@@ -203,4 +203,75 @@ struct PromptEditorTests {
         #expect(controller.plain.isEmpty && controller.isEmpty && controller.serialized().text.isEmpty)
         #expect(view.typingAttributes[.attachment] == nil, "what is typed next is not a pill")
     }
+
+    // MARK: One photo, one place
+
+    @Test func theChipAboveTheBoxIsOnlyForAPhotoThatIsNotInTheSentence() {
+        let (controller, view) = Self.editor()
+        #expect(!controller.hasPhotoPill)
+        controller.insertPhoto(named: "ref.png", at: 0)
+        #expect(controller.hasPhotoPill, "dragged in: the sentence holds it, so the chip goes")
+        view.deleteBackward(nil)
+        view.deleteBackward(nil)
+        controller.refresh()
+        #expect(!controller.hasPhotoPill, "the pill taken out: the chip is back, so the photo can still be removed")
+        controller.insertPhoto(named: "ref.png", at: 0)
+        controller.removePhotoPills(except: nil)
+        #expect(!controller.hasPhotoPill)
+    }
+
+    // MARK: The colour
+
+    @Test func aPillIsBlueWhateverTheSystemAccentColourIs() throws {
+        let picture = MentionPill.image(for: Self.lid, label: "Lid")
+        let tiff = try #require(picture.tiffRepresentation)
+        let rep = try #require(NSBitmapImageRep(data: tiff))
+        // Left of the icon: the capsule's own fill, with nothing drawn over it.
+        let x = Int(Double(rep.pixelsWide) * 0.02) + 2, y = rep.pixelsHigh / 2
+        let colour = try #require(rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+        #expect(colour.alphaComponent > 0.05, "the capsule is filled there")
+        #expect(colour.blueComponent > colour.redComponent + 0.1,
+                "blue, not the orange of a system accent: r=\(colour.redComponent) b=\(colour.blueComponent)")
+    }
+
+    // MARK: Hovering a pill
+
+    @Test func thePointerFindsThePillUnderItAndNothingElse() throws {
+        let (_, view) = Self.editor(width: 400)
+        view.insertText("make ", replacementRange: view.selectedRange())
+        view.insertPill(Self.lid, label: "Lid", replacing: view.selectedRange())
+        view.insertText("thinner", replacementRange: view.selectedRange())
+        let layout = try #require(view.layoutManager)
+        let container = try #require(view.textContainer)
+        layout.ensureLayout(for: container)
+        let glyph = layout.glyphIndexForCharacter(at: 5)       // the pill
+        let box = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        let origin = view.textContainerOrigin
+        let onPill = NSPoint(x: box.midX + origin.x, y: box.midY + origin.y)
+        #expect(view.pill(at: onPill)?.mention == Self.lid)
+        #expect(view.pill(at: NSPoint(x: 2, y: onPill.y)) == nil, "over the word 'make'")
+        #expect(view.pill(at: NSPoint(x: 390, y: onPill.y)) == nil, "past the end of the line")
+        #expect(view.pill(at: NSPoint(x: onPill.x, y: 300)) == nil, "below the text")
+    }
+
+    @Test func aSentMessageIsDrawnWithTheSameHoverablePills() throws {
+        let view = SentSentenceTestHarness.view("make [part Lid] thinner", [Self.lid])
+        let storage = try #require(view.textStorage)
+        #expect(PromptSentence.pills(in: storage).map(\.pill.mention) == [Self.lid])
+        #expect(view.string.contains("[part") == false, "the token is replaced by the pill, not shown")
+        #expect(view.isEditable == false && view.isSelectable)
+    }
+}
+
+/// `SentSentence` makes its view in `makeNSView`; this fills one the way
+/// SwiftUI would.
+@MainActor
+enum SentSentenceTestHarness {
+    static func view(_ text: String, _ mentions: [Mention]) -> PromptTextView {
+        let view = PromptTextView.make()
+        view.isEditable = false
+        view.isSelectable = true
+        view.textStorage?.setAttributedString(SentSentence.attributed(text, mentions: mentions))
+        return view
+    }
 }

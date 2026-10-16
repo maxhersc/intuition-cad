@@ -21,7 +21,9 @@ nonisolated enum MentionPill {
     static let maxLabel: CGFloat = 240
 
     /// A pill as a picture. Drawn when it is shown rather than once, so it
-    /// follows the light or dark appearance of whatever it lands in.
+    /// follows the light or dark appearance of whatever it lands in. Always
+    /// blue — `systemBlue`, not the system's accent colour, which is whatever
+    /// the person chose in System Settings.
     static func image(for mention: Mention, label: String, fontSize: CGFloat = 15) -> NSImage {
         let font = NSFont.systemFont(ofSize: fontSize, weight: .medium)
         let style = NSMutableParagraphStyle()
@@ -34,12 +36,12 @@ nonisolated enum MentionPill {
             .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
         return NSImage(size: size, flipped: false) { rect in
             let capsule = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
-            NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
+            NSColor.systemBlue.withAlphaComponent(0.16).setFill()
             capsule.fill()
             if let symbol {
                 let tinted = NSImage(size: symbol.size, flipped: false) { box in
                     symbol.draw(in: box)
-                    NSColor.controlAccentColor.set()
+                    NSColor.systemBlue.set()
                     box.fill(using: .sourceIn)
                     return true
                 }
@@ -109,6 +111,46 @@ enum PromptSentence {
     }
 }
 
+// MARK: - Previewing a pill on hover
+
+/// The small pop-up that previews a pill while the pointer rests on it.
+@MainActor
+final class MentionHover {
+    private var popover: NSPopover?
+    private var showing: String?
+    private var waiting: Task<Void, Never>?
+
+    /// The pill under the pointer, or nil when it is over nothing. A pill that
+    /// is already shown (or about to be) is left alone, so a pointer moving
+    /// within it does not start the wait again.
+    func update(_ target: (mention: Mention, rect: NSRect)?, in view: NSView, context: MentionContext) {
+        guard let target else { hide(); return }
+        if showing == target.mention.id { return }
+        hide()
+        showing = target.mention.id
+        waiting = Task {
+            // Not at once: a pointer passing over a pill is not asking.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let popover = NSPopover()
+            popover.behavior = .applicationDefined      // closed by `hide`, not by a click elsewhere
+            popover.animates = true
+            popover.contentViewController = NSHostingController(
+                rootView: MentionPreview(mention: target.mention, context: context).padding(10))
+            popover.show(relativeTo: target.rect, of: view, preferredEdge: .maxY)
+            self.popover = popover
+        }
+    }
+
+    func hide() {
+        waiting?.cancel()
+        waiting = nil
+        popover?.close()
+        popover = nil
+        showing = nil
+    }
+}
+
 // MARK: - The text view
 
 /// What the box does with a key the text view would otherwise act on itself.
@@ -120,6 +162,9 @@ final class PromptTextView: NSTextView {
     /// An image file dropped on the box, and where in the text it landed (a
     /// UTF-16 offset).
     var onDropImage: ((URL, Int) -> Void)?
+    /// What a preview needs to find what a pill names; asked when one is shown.
+    var hoverContext: () -> MentionContext = { MentionContext() }
+    private let hover = MentionHover()
 
     static func make() -> PromptTextView {
         let view = PromptTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 24))
@@ -155,11 +200,58 @@ final class PromptTextView: NSTextView {
     /// and a first responder to become, which `onAppear` does not guarantee.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil else { return }
+        guard window != nil else { hover.hide(); return }
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window else { return }
             window.makeFirstResponder(self)
         }
+    }
+
+    // MARK: Hovering a pill
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
+    }
+
+    /// The pill at *point* (in this view's coordinates) and its rectangle.
+    func pill(at point: NSPoint) -> (mention: Mention, rect: NSRect)? {
+        guard let layout = layoutManager, let container = textContainer, let storage = textStorage,
+              storage.length > 0 else { return nil }
+        let origin = textContainerOrigin
+        let local = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        var fraction: CGFloat = 0
+        let glyph = layout.glyphIndex(for: local, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        let box = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        guard box.contains(local) else { return nil }
+        let character = layout.characterIndexForGlyph(at: glyph)
+        guard character < storage.length,
+              let pill = storage.attribute(.attachment, at: character, effectiveRange: nil) as? MentionAttachment
+        else { return nil }
+        return (pill.mention, box.offsetBy(dx: origin.x, dy: origin.y))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        hover.update(pill(at: convert(event.locationInWindow, from: nil)), in: self, context: hoverContext())
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        hover.hide()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        hover.hide()
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        hover.hide()
+        super.keyDown(with: event)
     }
 
     /// Plain text only: a paste from a web page must not bring its fonts and
@@ -258,6 +350,9 @@ final class PromptController {
     /// The caret, in Characters of `plain`; nil while something is selected.
     private(set) var caret: Int?
     private(set) var height: CGFloat = 26
+    /// Whether the photo is in the sentence as a pill. The chip above the box
+    /// is for a photo that is not, so one photo is never in two places.
+    private(set) var hasPhotoPill = false
     var isEmpty: Bool { plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     @ObservationIgnored weak var textView: PromptTextView?
@@ -274,6 +369,8 @@ final class PromptController {
         let now = selection.length == 0
             ? MentionText.characterOffset(utf16: selection.location, in: view.string) : nil
         if now != caret { caret = now }
+        let photo = view.textStorage.map { PromptSentence.pills(in: $0).contains { $0.pill.mention.kind == .photo } } ?? false
+        if photo != hasPhotoPill { hasPhotoPill = photo }
         if width > 0 {
             let fit = view.fittingHeight(width: width, minLines: minLines, maxLines: maxLines)
             if abs(fit - height) > 0.5 { height = fit }
@@ -348,6 +445,7 @@ struct PromptEditor: NSViewRepresentable {
     /// A key the list of @ matches may want. True when it was used.
     var onCommand: (PromptCommand) -> Bool
     var onDropImage: (URL, Int) -> Void
+    var hoverContext: () -> MentionContext = { MentionContext() }
 
     func makeNSView(context: Context) -> PromptScrollView {
         let scroll = PromptScrollView()
@@ -376,6 +474,7 @@ struct PromptEditor: NSViewRepresentable {
         guard let text = scroll.documentView as? PromptTextView else { return }
         text.placeholder = placeholder
         text.onDropImage = onDropImage
+        text.hoverContext = hoverContext
         if controller.minLines != minLines {
             controller.minLines = minLines
             DispatchQueue.main.async { controller.refresh() }
