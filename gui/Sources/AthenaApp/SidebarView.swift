@@ -185,16 +185,45 @@ struct SidebarView: View {
             }
     }
 
+    /// Pick where the project goes, name it, and make its folder there.
     private func addProject() {
         let panel = NSOpenPanel()
         panel.title = "Add Project"
-        panel.message = "Choose a folder. Designs started in it save their results there."
-        panel.prompt = "Add Project"
+        panel.message = "Choose where to make the project's folder."
+        panel.prompt = "Choose"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { model.addProject(url) }
+        guard panel.runModal() == .OK, let parent = panel.url else { return }
+
+        var name = ProjectFolder.defaultName(for: parent)
+        var problem: String?
+        while let chosen = askProjectName(in: parent, suggested: name, problem: problem) {
+            switch ProjectFolder.create(named: chosen, in: parent) {
+            case .success(let folder):
+                model.addProject(folder)
+                return
+            case .failure(let failure):
+                name = chosen
+                problem = failure.message
+            }
+        }
+    }
+
+    /// The name field. Nil when the user cancels.
+    private func askProjectName(in parent: URL, suggested: String, problem: String?) -> String? {
+        let alert = NSAlert()
+        alert.messageText = "Name the project"
+        alert.informativeText = (problem.map { $0 + "\n\n" } ?? "")
+            + "A folder with this name is made in \(parent.lastPathComponent), and the project's designs are saved in it."
+        let field = NSTextField(string: suggested)
+        field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Create Project")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
 
     private func endSearch() {
