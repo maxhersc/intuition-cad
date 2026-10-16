@@ -1,0 +1,173 @@
+# Canvas — design note
+
+Status: **proposal, no code written.** Open questions at the end.
+
+## What it is
+
+A drawing surface in the Mac app where the user shows what they want instead
+of (or as well as) describing it. Two uses, one tool:
+
+- **Sketch** — a blank canvas: outlines, views (top / side / front), rough
+  proportions, a few typed labels. It is the visual brief.
+- **Annotate** — the same canvas with the part's latest render underneath.
+  Marks (circle a face, arrow where a hole goes) locate a change.
+
+The user can keep several canvases per design (e.g. a top and a side view).
+
+## What already exists, and is reused
+
+- `run_pipeline(..., reference_image=)` and `handle_input(..., reference_image=)`
+  take **one** image. The Swift side holds it as `Design.attachment`
+  (`Model.swift`) and sends it as `"image": path` on the `input` command
+  (`gui_bridge.py`, `_run`).
+- `filepicker.attach` already does the hard part for any file: sniff magic
+  bytes, re-encode through Pillow, downscale to `IMAGE_MAX_EDGE`.
+- Consumers of that one image: `requirementsAgent` ("treat it as the primary
+  visual description"), `ctx.ref_photo()` for the planner and the design gate,
+  the `WANTED` cell of the reviewers' contact sheet, and the lead agent via
+  `_lead_design_block`. The photo stays attached across runs.
+- `call_vision_model` takes one `image_path`, and degrades to text-only when
+  the provider has no vision model (`/local` — `qwen2.5-coder:7b`).
+
+So a canvas that exports **one PNG into the existing slot** needs no pipeline
+change to work at all. Everything below is about making that honest.
+
+## Design
+
+### 1. The canvas is Swift only
+
+A SwiftUI `Canvas` with our own stroke model (pen, line, rectangle, ellipse,
+arrow, text label, eraser, undo/redo, clear). No new dependency; the data
+model is plain `Codable`, so it unit-tests in `gui/Tests` without a window.
+(PencilKit is the alternative; I have not verified it on macOS and would not
+pick it without checking.)
+
+Export is a PNG via `ImageRenderer`: white background, black strokes in sketch
+mode; in annotate mode the render underneath plus marks in one high-contrast
+colour. The document (strokes as JSON) is saved with the design, so a canvas
+reopens editable. `Design.attachment` stays a flat PNG path; the strokes file
+sits beside it.
+
+### 2. Several canvases → one composite image (recommended), not N images
+
+Your answer was "flattened image only" and "let the user add several". The two
+fit together if the **app composes them into one labelled sheet** (a grid with
+TOP / SIDE / FRONT captions, each cell at the same scale) before it reaches
+Python. That is the same idea as the reviewers' contact sheet, and it means:
+
+- no change to `PipelineContext.reference_image`, `Session.reference_image`
+  (a `str` in the session schema), `call_vision_model`, `_photo_origin`, or the
+  research stage that fills the same slot;
+- one vision call per stage, as today.
+
+The cost: each view is smaller on the sheet. If measurement shows the vision
+model cannot read a four-view sheet, true multi-image (`reference_images`
+list through session, context and the vision call) is the follow-up, and it is
+a real change across five mechanisms, so it earns its own note.
+
+### 3. The pipeline has to be told what kind of image it has
+
+This is the one pipeline change worth making now. Today every image is
+described as "a photo the user attached", and `requirementsAgent` is told to
+infer shape and proportions from it. That is right for a sketch and **wrong
+for an annotated render**: the annotated render is the part as it already
+stands, and the marks say where to change it. Read as "the part to make", it
+would send the planner to rebuild the existing part.
+
+So the `input` command gains `"image_kind": "photo" | "sketch" | "annotation"`,
+and `_photo_origin` (and the lead's design block) says which. A sketch is also
+told that **its dimensions are not trustworthy**: hand-drawn proportions are
+intent, numbers come from text. Annotation goes to the lead agent, which
+already routes changes to `rewind` / `amend`; the kind tells it the marks are
+locations, not a new target.
+
+### 4. Numbers
+
+A drawing carries shape, not size. Two mitigations, neither a new mechanism:
+a text-label tool so the user can write "40" beside an edge (the vision model
+may or may not read it — unmeasured), and a hint under the canvas telling the
+user to put the dimensions that matter in the message too. The spec and the
+design gate already work from the text brief.
+
+### 5. Face selection (added after the first review)
+
+The user also wants to **click faces on the model** to show what to change.
+That is a different kind of input from a drawing: it is *exact*, where a mark
+on a render is a guess the vision model has to read. So it is sent as data, not
+pixels, and it complements annotate mode rather than replacing it (a selected
+face is drawn highlighted on the annotate canvas, and the user can still draw
+an arrow or write "make this 5 mm deeper").
+
+What exists: the app's 3D view (`PartView`) is fed `latest_mesh.json`, and the
+kernel tessellates **face by face** (`kernel/athena_kernel/mesh.py`,
+`body_mesh`), so the triangles already group by face. What does not exist: any
+face identity in the mesh, in the state, or in the pipeline. Edits are written
+as plan/recipe steps, never as "face 7", so a selection has to reach the lead
+agent as **a description it can act on**.
+
+Proposed:
+
+- **Kernel:** `body_mesh` also emits, per face, an id local to this mesh and a
+  descriptor: body name, surface kind (plane / cylinder / other), outward
+  normal, centroid, area, and bounding box, in mm. The mesh file gains a
+  per-triangle face index.
+- **App:** a click hit-tests the triangle, maps it to its face, highlights the
+  whole face, and adds it to a selection (shift-click for more). The selection
+  is cleared when the mesh changes, because ids are only valid for the mesh
+  they came from.
+- **Bridge:** `input` gains `"selection": [descriptor, ...]`, the descriptors
+  themselves, not ids, so nothing in Python has to look a face up.
+- **Pipeline:** the lead's design block gets a `FACES THE USER SELECTED`
+  section that says each face in words and numbers ("the flat top of 'Case':
+  normal +Z, z = 40.0, 85 × 54 mm, centred at 0, 0"), and says that the
+  user's message says what to do with them. The lead already chooses
+  `rewind` / `amend`; the selection is evidence for choosing the step and its
+  numbers, not a new entry point.
+- **Scope:** kernel backend only at first. Fusion's mesh comes from the add-in,
+  which is a separate install to change; the selection controls are hidden when
+  the mesh carries no face data.
+
+The risk is a face whose description is ambiguous (two identical flat faces
+on a symmetric part). The descriptor carries position, so the lead can tell
+them apart; the test is a symmetric part, not a one-off bracket.
+
+## Risks, said plainly
+
+- **The vision model has never been benchmarked on a real render** (CLAUDE.md,
+  "The vision model was never benchmarked"), and hand sketches are harder
+  again. Before building the UI, run a handful of real sketches through
+  `model_bench.py --vision`; if the model cannot tell a bracket from a box,
+  the canvas ships a feature that looks like it works.
+- **`/local` has no vision model.** The canvas would silently do nothing. The
+  app must say so on the canvas, not only in a transcript note.
+- A cancelled canvas must change nothing (the file-dialog rule in the notes):
+  closing without saving never drops an existing attachment.
+
+## Commits, in the order I would do them
+
+1. Python: `image_kind` through `gui_bridge` → `handle_input` →
+   `_photo_origin` / `_lead_design_block`, defaulting to `photo` so nothing
+   existing changes. Tests: a sketch and an annotation each get the wording
+   that is true of them; the default is unchanged.
+2. Swift: canvas data model + PNG export + composite sheet, with unit tests.
+3. Swift: the canvas view and its entry points (composer button next to
+   attach; "Mark up" on a part card for annotate mode). Verified in the app.
+4. Persistence of the stroke document with the design.
+5. Offline notice when the provider has no vision.
+6. Face selection: kernel emits face ids and descriptors (with a test on a
+   symmetric part), then the app picks and highlights, then `selection` through
+   the bridge into the lead's design block. Its own commits after the canvas.
+
+Verification I can do: Swift tests, the Python suite, `--demo` with an
+attached canvas. Verification I cannot do from here without you: a **live run
+from a real sketch** (kernel backend, per the test-live-before-commit rule) and
+the vision bench on real drawings.
+
+## Open questions
+
+1. Is annotate mode worth including in the first cut, or sketch first and
+   annotate as a second PR? It is where the `image_kind` risk lives, but it is
+   also the part that makes edits much easier to describe.
+2. Input is trackpad or mouse on the Mac. Is that acceptable, or is
+   iPad/Pencil sketching (which would be a different app) the real goal?
+3. Composite sheet (recommended) or true multi-image from the start?
