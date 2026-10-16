@@ -720,8 +720,14 @@ struct Composer: View {
                 }
                 .font(.system(size: 14.5))
             }
-            if !chosen.isEmpty {
+            // One row for everything attached: the reference photo from the +
+            // button and what was picked with @, side by side, wrapping onto a
+            // second line only when they do not fit. They used to be two rows.
+            if model.currentAttachment != nil || !chosen.isEmpty {
                 ChipFlow {
+                    if let photo = model.currentAttachment {
+                        AttachmentChip(path: photo) { model.setAttachment(nil) }
+                    }
                     ForEach(chosen) { mention in
                         MentionChip(mention: mention, label: mention.label(among: chosen),
                                     project: model.composerProject?.url, mesh: model.latestMesh) {
@@ -744,9 +750,6 @@ struct Composer: View {
                             .padding(.top, 6)
                     }
                 }
-            }
-            if let photo = model.currentAttachment {
-                AttachmentChip(path: photo) { model.setAttachment(nil) }
             }
             TextField(placeholder, text: $draft, selection: $selection, axis: .vertical)
                 .textFieldStyle(.plain)
