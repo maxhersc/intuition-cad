@@ -215,7 +215,11 @@ Sections in this file:
 - `projects.py` — what a **project folder** gets. A project in the Mac app is a
   real folder the user picked; after a run the bridge copies the request, the
   summary, the spec-and-plan and the last render into
-  `<project>/<run id> <request>/`. The per-run logs deliberately STAY in
+  `<project>/.athena/<run id> <request>/` — a HIDDEN folder, because a project
+  folder is the person's own files (it is what `@` offers in the message box)
+  and these are the app's working papers; runs exported before this sit directly
+  in the project as `<run id> <request>/`, which `projects.is_run_folder` and the
+  `@` list recognise and leave out. The per-run logs deliberately STAY in
   `self_correction_logs/`: `lessons.py` and `ledger.py` read that one tree
   across every run, and relocating logs per project would silently starve
   both. A copy that fails is a `notice`, never an exception, since the run has

@@ -133,6 +133,33 @@ struct MentionTests {
         #expect(listed.map(\.kind) == [.file, .folder, .file])
     }
 
+    @Test func theAppsOwnWorkingPapersAreNeverOffered() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("hidden-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        // Where exports go now, and where an earlier version put them.
+        for dir in [".athena/20261001_184200 Box", "20261001_184200 Design an L-bracket",
+                    "20261001_190000 box (2)", "Brackets"] {
+            try fm.createDirectory(at: root.appendingPathComponent(dir), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: root.appendingPathComponent(dir).appendingPathComponent("request.txt"))
+        }
+        try Data("x".utf8).write(to: root.appendingPathComponent("mine.step"))
+        let listed = ProjectFiles.list(root: root).map(\.name)
+        #expect(listed == ["Brackets", "mine.step", "Brackets/request.txt"], "\(listed)")
+        #expect(ProjectFiles.isRunFolder("20261001_184200"))
+        #expect(!ProjectFiles.isRunFolder("2026 plans") && !ProjectFiles.isRunFolder("notes_20261001_184200"))
+    }
+
+    /// `projects.py` decides where exports go and what an old one looks like;
+    /// the list must leave out exactly what that file says.
+    @Test func theRunFolderPatternIsTheOneProjectsPyUses() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let python = try String(contentsOf: root.appendingPathComponent("projects.py"), encoding: .utf8)
+        #expect(python.contains("re.compile(r\"\(ProjectFiles.runFolderPattern)\")"))
+        #expect(python.contains(#"HIDDEN = ".athena""#))
+    }
+
     // MARK: Parts from the design's state
 
     @Test func theLatestStateSaysWhichPartsTheDesignHas() {

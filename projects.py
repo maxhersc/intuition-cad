@@ -5,13 +5,21 @@ per-run logs stay in ``self_correction_logs/`` — ``lessons.py`` mines that tre
 across every run and ``ledger.py`` groups it into the rows that compare model
 configurations, and splitting it per project would silently starve both. What
 the user came for is the *result*, so after a run this copies the parts of it
-a person wants into their folder:
+a person wants into a folder of Athena's own inside theirs:
 
-    <project>/<run id> <what was asked>/
+    <project>/.athena/<run id> <what was asked>/
         request.txt      the brief, in the user's words
         summary.txt      how the run ended, per stage, with what it cost
         context.json     the spec and plan the design was built from
         render.png       the last picture Fusion produced for it
+
+The ``.athena`` folder is hidden on purpose. What a person keeps in a project
+folder is THEIR files — it is what the message box offers when they type ``@`` —
+and a run's request, summary, spec and render are the app's own working papers,
+which they would otherwise have to pick out of their own list among every run
+they have ever made. Runs exported before this went straight into the project
+folder, named ``<run id> <request>``; ``is_run_folder`` recognises those so the
+list can leave them out too.
 
 No model and no Fusion, like ``ledger.py``. Pure functions over files.
 
@@ -24,6 +32,21 @@ from __future__ import annotations
 import re
 import shutil
 from pathlib import Path
+
+#: The folder Athena keeps its exports in, inside the project. A leading dot
+#: hides it from Finder and from the message box's `@` list.
+HIDDEN = ".athena"
+
+#: A folder an earlier version exported straight into the project: the run id
+#: (`YYYYMMDD_HHMMSS`) then the request. A person's own folder is not named
+#: like that, so these can be recognised and left out of what they are offered.
+_RUN_FOLDER = re.compile(r"^\d{8}_\d{6}( .*)?(\(\d+\))?$")
+
+
+def is_run_folder(name: str) -> bool:
+    """Whether *name* is a run folder from before exports moved into ``.athena``."""
+    return bool(_RUN_FOLDER.match(name))
+
 
 #: Copied as-is when present. A run cancelled early has fewer of these, and
 #: that is an ordinary outcome rather than an error.
@@ -89,13 +112,14 @@ def export_run(run_dir: str | Path, project: str | Path) -> Path:
         request = request_file.read_text(encoding="utf-8", errors="replace")
     name = f"{run.name} {slug(request)}".strip()
 
-    target = folder / name
+    exports = folder / HIDDEN
+    target = exports / name
     suffix = 2
     while target.exists():
-        target = folder / f"{name} ({suffix})"
+        target = exports / f"{name} ({suffix})"
         suffix += 1
     try:
-        target.mkdir()
+        target.mkdir(parents=True)
         for artifact in ARTIFACTS:
             source = run / artifact
             if source.is_file():
