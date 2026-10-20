@@ -125,25 +125,6 @@ exactly what it always was. Re-run it after updating Fusion — the table record
 the build it was read from, and `fusion_selftest.py` reports when that no
 longer matches.
 
-### 2. Start the CLI
-
-```bash
-python llm.py
-```
-
-```
-Athena  (type /design <request> to generate Fusion geometry, or /exit to quit)
-> /design Create a 100 mm diameter cylinder that is 50 mm tall with 2 mm fillets
-```
-
-The LLM will:
-- Create user parameters (`diameter = 100 mm`, `height = 50 mm`)
-- Generate a sketch + circle on the XY plane
-- Extrude it upward
-- Add 2 mm fillets to all edges
-- Verify the geometry
-- Call `done` with a summary
-
 ---
 
 ## The Mac app
@@ -252,11 +233,6 @@ Neither absence stops a run.
 
 ### Commands
 
-| | |
-|---|---|
-| `/image` | attach a reference photo — opens the desktop's file picker |
-| `/cloud` | run the models on NVIDIA — the default |
-| `/local` | run them on `qwen2.5-coder:7b` through Ollama |
 | `/awake` | keep the machine awake until the run ends (macOS) |
 | `/pause` | hold the current run — `/pause` again to resume |
 | `/stop` | stop the current run (or press ctrl-c) |
@@ -283,37 +259,7 @@ request needs, which nothing could compare against before. The picker needs a
 desktop session and the downscaling needs `pillow`; without either the command
 still takes a path and the run is otherwise unchanged.
 
-**`/cloud` and `/local` switch where the models run**, and they are two words
-for two configurations rather than a `/model <name>` — because a model name is
-not what changes. Moving to Ollama moves the base URL, the API key (there is
-none), the retry budget, the `/no_think` system turn and whether there is a
-vision model at all, and this project's own notes are emphatic that those move
-together or land on a combination nothing has measured.
-
-It is the same `openai` client against Ollama's OpenAI-compatible `/v1`, so no
-call path in the pipeline changes and there is no second provider integration
-to keep working. Before the first `/local`:
-
-```bash
-ollama pull qwen2.5-coder:7b
-```
-
-`/local <model>` uses a different one for the session; `OLLAMA_MODEL` in `.env`
-changes the default. The host is **probed before anything switches** and the
-switch is refused if it is not there, with the one line that fixes it — a model
-host that is absent does not cost you a dialog, it costs the run, forty calls
-in, wearing the same error text as a gateway outage. Neither command will
-switch while a run is working: the models are read per call, so a mid-run
-switch would move a stage between hosts and the run's ledger row would name a
-model half of it never used.
-
-**There is no vision model locally**, and the switch says so. `qwen2.5-coder:7b`
-cannot see, so the review agents judge the part from its measured state alone
-and never look at the render — D3, D7 and D8 in the defect rubric are the
-vision-only ones. That is a real reduction in what review catches. It is not an
-outage, and it costs nothing: a provider known to have no vision model is never
-called for one, which is the difference between this and the 1513-second
-failure that the vision benchmark below is about.
+---
 
 What it is measured to do, on an M-series Mac (6.4 GB resident, 100% GPU):
 
