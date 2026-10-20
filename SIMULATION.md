@@ -32,9 +32,10 @@ Read from the code on this branch:
   bounding box, volume, face count, holes, base footprint, plus the recipe's
   own slots (diameters, wall thickness, counts). A tube, a plate and a box are
   recognizable from the recipe without reading the mesh.
-- **Solvers cannot ship.** `CAD_BACKEND.md` records that the FreeCAD bundle
-  contains `ccx` and `gmsh`, which are GPL, and that they must not ship. The
-  FEM route is therefore not a quiet default. It needs a decision (section 8).
+- **The FreeCAD solvers cannot ship.** `CAD_BACKEND.md` records that the
+  FreeCAD bundle contains `ccx` and `gmsh`, which are GPL, and that they must
+  not ship. FreeCAD's own FEM route is therefore not a quiet default. Open
+  libraries with other licences exist, and section 8 lists them.
 
 ## 3. The principle
 
@@ -139,12 +140,52 @@ temperatures.
   whose knock-on items are scored. Scored by the separate scorer, which must
   not reuse `simulate`'s own code, or the tool grades itself.
 
-## 8. Decisions needed
+## 8. Open-source options
 
-1. **FEA and the GPL solvers.** Run them as separate programs the user
-   installs, write a solver of Athena's own, or leave FEA out until a lawyer
-   has read `CAD_BACKEND.md` section 2b. Nothing in sections 3 to 7 needs it;
-   only the `fea` and `cfd` rows do.
+Licences as declared on each package's PyPI page on 2026-10-20. That is
+metadata, not a legal review, and **dependencies of these packages have not
+been checked.** One is suspected (the mesher `sectionproperties` depends on
+may carry its own restrictive licence) and unverified.
+
+| Package | Declared licence | Use here |
+|---|---|---|
+| `fluids`, `ht` | MIT | convection, vent flow and pipe-flow correlations |
+| `thermo`, `CoolProp` | MIT | properties of air and water |
+| `sectionproperties` | MIT | second moment and torsion of arbitrary sections |
+| `PyNiteFEA` | MIT | beam, frame and plate analysis |
+| `scikit-fem`, `sfepy` | BSD | linear 3D finite elements in Python |
+| `meshio`, `pyvista` | MIT | mesh conversion and results |
+| `ngsolve`, `netgen-mesher` | LGPL-2.1 | mesher and solver; whether a closed-source app may bundle it depends on how it is linked |
+| `gmsh`, `anastruct`, `pygalmesh`, `pygmsh` | GPL | avoid, or run as a separate program |
+| CalculiX, OpenFOAM | GPL | avoid, or run as a separate program the user installs |
+
+What follows from it:
+
+- **Closed-form tier.** Beam, buckling and hoop-stress formulas are a few
+  lines each: write them and test them against textbook cases. Use `fluids`,
+  `ht` and `sectionproperties` where the formulas are long (convection
+  coefficients, vent flow, unusual sections), since a mistake is likelier
+  there.
+- **FEA.** `scikit-fem` or `sfepy` solve linear 3D problems with no GPL code.
+  The gap is meshing a CAD shape into tetrahedra: `gmsh` is the usual tool
+  and is GPL, `netgen` is LGPL, and what FreeCAD's own meshing would give is
+  not checked.
+- **CFD.** No permissively licensed CFD library was found. `fluids` and `ht`
+  give engineering estimates (is this vent large enough for 4 W) without a
+  flow simulation. Real CFD stays out of scope unless OpenFOAM is run as a
+  separate program the user installs.
+- **Dependencies.** `test_contracts` requires every `requirements.txt` line
+  to be classified as required or optional. Heavy numeric packages are
+  optional, like Pillow, and the code degrades cleanly without them.
+- **Validation is still ours.** A library's output is tested against textbook
+  cases and the separate scorer, or the tool grades itself.
+
+## 9. Decisions needed
+
+1. **FEA route.** Use `scikit-fem` or `sfepy` for the solver, then decide the
+   mesher: separate-process `gmsh`, bundled `netgen` (LGPL, needs a legal
+   reading as `CAD_BACKEND.md` section 2b does), or FreeCAD's own. Nothing in
+   sections 3 to 7 needs this; only the `fea` and `cfd` rows do.
 2. **Whose numbers.** Who checks the material table against datasheets? An
    unchecked table is worse than none.
 3. **Which families first.** The recipe tells a tube, a bracket and a case
@@ -154,7 +195,7 @@ temperatures.
 4. **Tier.** I propose the closed-form tools in `medium` (they cost
    milliseconds), and FEA or CFD in `high` only if they are ever built.
 
-## 9. What would show this is wrong
+## 10. What would show this is wrong
 
 - Change briefs score the same with and without `simulate`: the model already
   keeps the knock-on items right, and the tool adds nothing.
@@ -163,7 +204,7 @@ temperatures.
 - Material values or load assumptions drive more wrong answers than the
   formulas fix: section 4 is the risk, not the arithmetic.
 
-## 10. Order and size
+## 11. Order and size
 
 | Step | Depends on | Size |
 |---|---|---|
@@ -172,12 +213,12 @@ temperatures.
 | 3 Finding kind in `design_checks`, silent without a load | 2 | small |
 | 4 Physical items and change briefs in the benchmark | `FRONTIER.md` phase 0 | medium |
 | 5 Tool wiring in the Phase 2 toolset | `FRONTIER.md` phase 2 | small |
-| 6 FEA, then CFD | decision 1, results of 4 | large, undecided |
+| 6 FEA on `scikit-fem` or `sfepy`, then CFD estimates | decision 1, results of 4 | large, undecided |
 
 Each code step: its own commit, suite green, guards broken on purpose, a
 live run on the kernel before commit, and a "not verified" list.
 
-## 11. Not verified
+## 12. Not verified
 
 - Every formula and number above is textbook arithmetic, computed here, not
   tested in the repo.
@@ -185,3 +226,7 @@ live run on the kernel before commit, and a "not verified" list.
 - Whether FreeCAD's FEM or the CfdOF add-on runs in the headless kernel:
   not tried.
 - Whether `MEMBER_STRENGTH`'s 3 mm applies to a tube wall: not checked.
+- Licences in section 8: read from PyPI metadata only. Not checked: the
+  packages' dependencies, Palabos and FluidX3D (nothing found), and whether
+  any of these install and run on Python 3.14 here.
+- Whether `scikit-fem` reproduces the 0.20 mm cantilever: not tried.
