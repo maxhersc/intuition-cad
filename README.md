@@ -1,8 +1,9 @@
 # Athena
 
-Natural-language CAD with an agentic Fusion 360 loop powered by NVIDIA-hosted LLMs.
+Natural-language agentic CAD
+powered by NVIDIA-hosted LLMs
+Runs in Fusion 360 loop and/or freeCAD fork
 
-*Real parametric solids in Fusion's own kernel — not a mesh that looks like the part.*
 
 Describe what you want, and an LLM generates real Autodesk Fusion API Python scripts, executes them inside Fusion, reads back the resulting geometry, and iterates until the design is correct.
 
@@ -41,8 +42,7 @@ pipeline.py — run_pipeline(brief)
       └── materialsPlanningAgent → one fixed script applies the material
 ```
 
-`geometryAgent` writes Fusion API Python either by hand
-(`run_script`) or by naming a catalog action (`run_action` / `run_actions`).
+`geometryAgent` writes Fusion API Python by naming a catalog action (`run_action` / `run_actions`).
 The catalog is `fusion_actions.py`: typed slots plus a template per
 operation, so the agent fills in numbers instead of writing raw API calls —
 units, face-picking and `ObjectCollection` construction live in the template,
@@ -50,33 +50,9 @@ once. Every script is checked before it reaches Fusion (`check_script`) and
 every action verifies its own outcome afterward, so a step can't report
 success without proving what it actually built.
 
-The single-agent loop (`python llm.py`, then `/design <request>`) is the same
-bridge with one LLM iterating three tools — `run_script`, `get_state`,
-`done` — capped at 100 calls, with results saved to
-`self_correction_logs/{timestamp}/` the same way the pipeline's are.
-
-The LLM has access to the full Autodesk Fusion 360 API through Python scripts, with pre-injected mm-unit wrappers so it stays in millimeters throughout.
-
 ---
 
-## How It Works
-
-1. Run `python llm.py` and enter a prompt prefixed with `/design`.
-2. The LLM first creates a step-by-step plan (text output).
-3. `llm.py` queries Fusion for the current design state (bodies, sketches, parameters, timeline).
-4. The LLM calls one of three tools iteratively:
-   - **run_script**: LLM writes Fusion API Python code; the add-in executes it, captures stdout/stderr, exports updated state, and saves a render.
-   - **get_state**: Refresh the current design state without executing code.
-   - **done**: LLM declares the design complete with a summary.
-5. Each iteration shows you the LLM's thought, the script (if run), and the result.
-6. Repeats for up to 100 tool calls per design session (configurable).
-7. All steps logged to `self_correction_logs/{timestamp}/` for inspection.
-
-Prompts without `/design` are treated as normal chat.
-
----
-
-## Running without Fusion (preview)
+## Running without Fusion
 
 Athena is moving off Fusion 360 onto its own CAD kernel: a headless
 FreeCAD 1.1 that Athena starts and stops itself, with no window and nothing
