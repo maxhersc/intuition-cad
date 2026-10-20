@@ -137,16 +137,6 @@ INSTRUCTIONS = _BASE.replace(
     "rationale what is actually printed.")
 assert "PLA Plastic" not in INSTRUCTIONS
 
-#: The materials Athena's own kernel knows (`kernel/athena_kernel/ops.py`,
-#: MATERIALS). `tests/test_kernel_pipeline.py` holds every name here to one
-#: the kernel accepts, so the planner cannot be told to pick a material the
-#: next agent is then refused.
-KERNEL_MATERIALS = (
-    "PLA", "PETG", "ABS", "ASA", "nylon", "TPU", "resin", "polycarbonate",
-    "polypropylene", "acrylic", "aluminium", "steel", "stainless steel",
-    "brass", "copper", "bronze", "titanium", "oak", "walnut", "plywood",
-    "glass", "ceramic", "stoneware", "porcelain", "silicone", "rubber")
-
 # The same agent on Athena's own CAD kernel: only the list it picks from and
 # the closing line differ.
 KERNEL_INSTRUCTIONS = _BASE.replace(
