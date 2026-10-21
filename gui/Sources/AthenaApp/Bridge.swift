@@ -36,7 +36,7 @@ final class BridgeProcess {
         process.currentDirectoryURL = URL(fileURLWithPath: root)
         var env = ProcessInfo.processInfo.environment
         // An app launched from the Finder gets a bare PATH; the pipeline
-        // shells out to caffeinate, osascript and ollama.
+        // shells out to caffeinate and osascript.
         let extra = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         env["PATH"] = (extra + [env["PATH"] ?? ""]).joined(separator: ":")
         env["PYTHONUNBUFFERED"] = "1"

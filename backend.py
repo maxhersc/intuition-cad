@@ -13,7 +13,7 @@ CAD_BACKEND.md.
 
 `choose()` is that switch, and BOTH front ends go through it: the Mac app's
 picker (by way of `gui_bridge.py`) and the terminal's `/cad`. The refusals
-live here once, for the reason `tui.run_provider` exists: a rule written out
+live here once, for the reason `tui.run_cad` exists: a rule written out
 per front end is a rule the two will come to disagree about.
 
 No model and no CAD, like `design_checks.py`.

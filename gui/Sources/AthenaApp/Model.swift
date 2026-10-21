@@ -302,11 +302,11 @@ final class AppModel {
             UserDefaults.standard.set(rememberedCAD, forKey: "cadBackend")
         }
     }
-    /// Which cloud models the pipeline is using, for Settings to show.
+    /// Which models the pipeline is using, for Settings to show.
     var providerShort = ""
-    /// Whether the models in use can look at a picture. The local provider's
-    /// cannot, and then a photo or a drawing is not used at all. True until the
-    /// pipeline says otherwise, so nothing warns before it has answered.
+    /// Whether the models in use can look at a picture. When they cannot, a
+    /// photo or a drawing is not used at all. True until the pipeline says
+    /// otherwise, so nothing warns before it has answered.
     var hasVision = true
     var root = ""
     var installOutput: String?
@@ -458,8 +458,7 @@ final class AppModel {
     /// Said in the conversation, at the message it is about, because the run's
     /// own notes do not mention the picture that was never looked at.
     static let noVisionNotice = "The models running now can't look at pictures, so the image "
-        + "sent with that message will not be used. Switch the pipeline to the cloud models "
-        + "to have it read."
+        + "sent with that message will not be used."
 
     private var busyMessage: String {
         "\(busyDesign?.name ?? "Another design") is still running. Stop it first, or wait for it to finish."

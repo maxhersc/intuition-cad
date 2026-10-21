@@ -308,7 +308,7 @@ struct CanvasEditorView: View {
                 // Said here, where the drawing is made, not only after it has
                 // been sent and ignored.
                 Label("The models running now can't look at pictures, so this drawing "
-                      + "will not be read. Switch to the cloud models to use it.",
+                      + "will not be read.",
                       systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)

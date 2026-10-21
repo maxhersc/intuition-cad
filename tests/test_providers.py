@@ -37,7 +37,6 @@ from _harness import check, report, section
 import llm
 import pipeline
 import providers
-import tui
 
 CLOUD = llm.CLOUD
 
@@ -313,120 +312,13 @@ check("  ...and never invents a vision model",
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-section("both front ends carry the command, and neither switches mid-run")
+section("the banner says which models are serving")
 # ═══════════════════════════════════════════════════════════════════════════
 
-def flat(renderable) -> str:
-    return renderable.plain if hasattr(renderable, "plain") else str(renderable)
-
-
-check("/cloud and /local are both offered", {"/cloud", "/local"} <= set(tui.COMMANDS))
-check("  ...and the local blurb names the model",
-      providers.OLLAMA_MODEL in tui.COMMANDS["/local"], tui.COMMANDS["/local"])
-
-# Refusing mid-run is not politeness: the models are read per call, so a switch
-# under a live run moves it between hosts mid-stage — and `ledger.row` stamps
-# ONE configuration at the end, so the row would name a model half the run
-# never used. That is worse than no row.
-said = flat(tui.run_provider("/local", "", running=True))
-check("a switch is refused while a run is working", "/stop" in said, said)
-check("  ...and nothing moved", llm.ACTIVE.name == "cloud", llm.ACTIVE.name)
-
-_saved_module = sys.modules.get("openai")
-try:
-    sys.modules["openai"] = with_fake_openai(["qwen2.5-coder:7b"])
-    said = flat(tui.run_provider("/local", "", running=False))
-    check("/local switches when the host has the model",
-          llm.ACTIVE.name == "local", llm.ACTIVE.name)
-    check("  ...and says so", "switched to" in said and "Ollama" in said, said)
-    check("  ...and warns that review loses the render",
-          "no vision model" in said and "never the render" in said, said)
-    said = flat(tui.run_provider("/local", "", running=False))
-    check("switching to the same provider twice says so instead",
-          "already on" in said, said)
-
-    said = flat(tui.run_provider("/cloud", "", running=False))
-    check("/cloud switches back", llm.ACTIVE.name == "cloud", llm.ACTIVE.name)
-    check("  ...and does not warn about vision, because it has one",
-          "no vision model" not in said, said)
-    said = flat(tui.run_provider("/cloud", "nvidia/something", running=False))
-    check("/cloud rejects an argument rather than half-honouring it",
-          "takes no argument" in said, said)
-
-    sys.modules["openai"] = with_fake_openai(["something-else"])
-    said = flat(tui.run_provider("/local", "", running=False))
-    check("an unreachable local host does NOT switch", llm.ACTIVE.name == "cloud",
-          llm.ACTIVE.name)
-    check("  ...and the line says what is still in force",
-          "still on" in said and CLOUD.model in said, said)
-finally:
-    if _saved_module is None:
-        sys.modules.pop("openai", None)
-    else:
-        sys.modules["openai"] = _saved_module
-    restore()
-
-# The trap CLAUDE.md records for `_settle` and `format_history`: a command
-# wired into one dispatcher and not the other works in the terminal and is
-# silently unknown in the full-screen shell. Both are driven — this one here,
-# the Shell's own in test_tui_shell against the real running app.
-CAPTURED: list[str] = []
-_saved_print = tui.console.print
-try:
-    tui.console.print = lambda *a, **k: CAPTURED.append(flat(a[0]) if a else "")
-    tui.run_command("/local nonexistent-model", tui.Renderer())
-    check("the line-based front end dispatches /local rather than rejecting it",
-          not any("unknown command" in c for c in CAPTURED), str(CAPTURED))
-    check("  ...and it reached the probe", any("not switched" in c
-                                               for c in CAPTURED), str(CAPTURED))
-finally:
-    tui.console.print = _saved_print
-    restore()
-
-# ═══════════════════════════════════════════════════════════════════════════
-section("the switch line fits the terminal, and says each fact once")
-# ═══════════════════════════════════════════════════════════════════════════
-# Asserted on the LINE COUNT, not on the widest line, and CLAUDE.md records why
-# the obvious version does not work: rich WRAPS rather than overflowing, so
-# "no line exceeds the width" passes on a line that has silently become two.
-# A wrapped note here does not merely look untidy — every other note in this UI
-# lands in one column, and a wrapped one destroys that alignment.
-
-def drawn(renderable, width=80):
-    from rich.console import Console
-    buf = __import__("io").StringIO()
-    Console(file=buf, width=width, force_terminal=False,
-            no_color=True).print(renderable)
-    return [ln for ln in buf.getvalue().splitlines() if ln.strip()]
-
-
-_saved_module = sys.modules.get("openai")
-try:
-    sys.modules["openai"] = with_fake_openai(["qwen2.5-coder:7b"])
-    local_line = drawn(tui.run_provider("/local", "", running=False))
-    cloud_line = drawn(tui.run_provider("/cloud", "", running=False))
-finally:
-    if _saved_module is None:
-        sys.modules.pop("openai", None)
-    else:
-        sys.modules["openai"] = _saved_module
-    restore()
-
-check("the cloud switch is two lines at 80 cells, not a wrapped one",
-      len(cloud_line) == 2, str(cloud_line))
-check("  ...because the whole summary does not fit on one",
-      len(CLOUD.summary()) > 80, str(len(CLOUD.summary())))
-check("the local switch is two lines too", len(local_line) == 2, str(local_line))
-check("  ...and states the missing vision model exactly once",
-      sum("vision" in ln for ln in local_line) == 1, str(local_line))
-check("  ...at length rather than as the bare note",
-      "never the render" in local_line[-1], str(local_line))
-
-check("the banner says which host is serving", providers.OLLAMA_MODEL
-      in llm.use_provider(providers.local()).short())
-restore()
+check("the banner says which host is serving",
+      CLOUD.model in CLOUD.short() and CLOUD.host in CLOUD.short(), CLOUD.short())
 check("  ...and short() is short enough for a narrow terminal",
       len(CLOUD.short()) < len(CLOUD.summary()),
       f"{len(CLOUD.short())} vs {len(CLOUD.summary())}")
 
-raise SystemExit(report(min_checks=55))
+raise SystemExit(report(min_checks=40))
