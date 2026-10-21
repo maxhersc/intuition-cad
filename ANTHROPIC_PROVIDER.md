@@ -12,10 +12,10 @@ setting will map the leading agents to Haiku, Sonnet or Opus.
 
 - The provider is baked into `llm.py` (`NVIDIA_BASE_URL`, four `NVIDIA_*`
   model names, `NO_THINK`, the free-tier retry and timeout constants) and
-  into `providers.py` (`/cloud` and `/local`).
+  into `providers.py`.
 - Several tests pin NVIDIA-specific behaviour: `test_model_contract`
   (`NVIDIA_NO_THINK` default and reasoning-model contract) and
-  `test_providers` (the cloud/local pair).
+  `test_providers`.
 - `model_bench.py` and `fusion_selftest.py` both measure NVIDIA candidates.
 - `ledger.py` rows carry no provider field, so runs on the two providers
   would sit in one table and read as one series.
@@ -43,8 +43,8 @@ for the call shape.
 | `AI_CAD_MODEL_TIMEOUT`, `AI_CAD_MODEL_RETRIES` | kept, same meaning |
 
 The four `NVIDIA_*` model variables and `NVIDIA_NO_THINK` are removed.
-`/cloud` and `/local` are removed; `providers.py` shrinks to nothing or is
-deleted.
+`/cloud` and `/local` were already removed (2026-10-21); `providers.py` shrinks
+to nothing or is deleted.
 
 ### 3. Effort to model mapping (phase 2, not built now)
 
@@ -79,8 +79,8 @@ is not mixed into Haiku numbers.
 3. **Switch the default** to Haiku 5.5 and set `AI_CAD_EFFORT` plumbing (no
    mapping yet).
 4. **Ledger provider/model columns.**
-5. **Deletions last**, after listing every reference: NVIDIA config, `/cloud`
-   and `/local`, `model_bench.py`, the `openai` dependency.
+5. **Deletions last**, after listing every reference: NVIDIA config,
+   `model_bench.py`, the `openai` dependency.
 
 Each commit runs `python tests/run_tests.py` before the next one.
 

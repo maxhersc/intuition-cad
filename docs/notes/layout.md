@@ -58,11 +58,11 @@ Sections in this file:
   no Fusion, like `lessons.py` — and its sibling in the same sense, since that
   one counts recurring *errors* while this one records *outcomes*. See
   **Nothing could be compared across runs** below.
-- `providers.py` — where the models come from, and how to say so: the two
-  configurations `/cloud` and `/local` switch between, and the probe that
-  decides whether the local one is actually there. No model and no Fusion, like
-  `design_checks.py`; the probe is the one thing that touches the network. See
-  **The models can run on this machine** below.
+- `providers.py` — where the models come from, and how to say so: one
+  `Provider` object holding the base URL, key rule, retry budget, `/no_think`
+  turn and vision model together. No model and no Fusion, like
+  `design_checks.py`. See **A provider is not a model name** in
+  `runtime-and-ui.md`.
 - `filepicker.py` — the OS file dialog behind `/image`, and the validation of
   whatever it returns. No model and no Fusion, like `design_checks.py`. See
   **The reference photo had no way in** below.

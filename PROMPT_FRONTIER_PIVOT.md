@@ -150,7 +150,7 @@ set only. Touch the held-out set once, for a decision.
 ## Phase 3 — remove what lost
 
 Only after the benchmark: agents and paths the results show to be dead
-weight, the NVIDIA provider, `/cloud` and `/local`, the JSON repair path.
+weight, the NVIDIA provider, the JSON repair path.
 List every reference first; this is its own last commit.
 
 ## What I want back at the end of each phase

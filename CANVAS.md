@@ -27,7 +27,7 @@ The user can keep several canvases per design (e.g. a top and a side view).
   the `WANTED` cell of the reviewers' contact sheet, and the lead agent via
   `_lead_design_block`. The photo stays attached across runs.
 - `call_vision_model` takes one `image_path`, and degrades to text-only when
-  the provider has no vision model (`/local` — `qwen2.5-coder:7b`).
+  the provider has no vision model.
 
 So a canvas that exports **one PNG into the existing slot** needs no pipeline
 change to work at all. Everything below is about making that honest.
@@ -234,8 +234,8 @@ parallel and answered when sent singly.
   again. Before building the UI, run a handful of real sketches through
   `model_bench.py --vision`; if the model cannot tell a bracket from a box,
   the canvas ships a feature that looks like it works.
-- **`/local` has no vision model.** The canvas would silently do nothing. The
-  app must say so on the canvas, not only in a transcript note.
+- **A provider with no vision model.** The canvas would silently do nothing.
+  The app must say so on the canvas, not only in a transcript note.
 - A cancelled canvas must change nothing (the file-dialog rule in the notes):
   closing without saving never drops an existing attachment.
 

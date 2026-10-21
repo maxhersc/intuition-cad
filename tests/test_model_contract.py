@@ -249,7 +249,7 @@ check("the env var is documented where a user would set it",
       "NVIDIA_NO_THINK" in (ROOT / ".env.example").read_text())
 
 section("the standing instructions are a cacheable system prefix")
-# An OpenAI-compatible endpoint (and Ollama's KV cache) reuses a PREFIX of the
+# An OpenAI-compatible endpoint (prefix cache) reuses a PREFIX of the
 # message list. Sent as one user string, an agent's 30-100 KB of instructions
 # sat in front of the state and was a different message every call; split off
 # into its own system message it is byte-identical from one call of an agent
