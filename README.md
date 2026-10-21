@@ -188,7 +188,6 @@ agent is printed into the transcript and answered in that same box.
 | Command | What it does |
 |---|---|
 | `/image` | Attach a reference photo. With no argument it opens the OS file dialog; `/image <path>` skips it (use this over SSH). `/image clear` detaches. |
-| `/cloud` / `/local` | Run the models on NVIDIA (the default), or on `qwen2.5-coder:7b` through Ollama on this machine. |
 | `/cad` | Show, or switch with `/cad athena` or `/cad fusion`. |
 | `/awake` | Keep the machine awake until the run ends (macOS `caffeinate`). |
 | `/pause` | Hold the current run at its next checkpoint. `/pause` again resumes. |
@@ -405,8 +404,6 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `NVIDIA_NO_THINK` | `1` | Send a `/no_think` system turn with every call. For reasoning models that otherwise answer in `reasoning_content` with an empty `content`. The default model ignores it. |
 | `NVIDIA_CONTEXT_TOKENS` | `128000` | The context window the Mac app's context ring measures the lead agent against. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | OpenAI-compatible endpoint |
-| `OLLAMA_MODEL` | `qwen2.5-coder:7b` | The model `/local` switches to. Nothing needs setting to use `/local`. |
-| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Ollama's OpenAI-compatible endpoint |
 | `AI_CAD_RESEARCH` | `auto` | Web research: `off` / `auto` / `always`. `auto` looks the object up only when the brief names something real: a link, a brand and model, or something the part must fit. |
 | `AI_CAD_SEARCH_URL` | DuckDuckGo lite, then its HTML endpoint, then Bing | Search endpoint, `{q}` is the url-encoded query. Keyless by default. Set it and only that endpoint is tried. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |

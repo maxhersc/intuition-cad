@@ -205,7 +205,7 @@ the user turn, so they can be cached.** Every stage builds one prompt string
 that opens with `_instructions(agent)` (the builder: its catalog-spliced
 sheet), and that prefix was the bulk of every call — sent as part of one user
 message, it differed from the next call's by everything after it, so no
-OpenAI-compatible prefix cache or Ollama KV cache could reuse it.
+OpenAI-compatible prefix cache could reuse it.
 `get_agent_decision` now wraps the call in `llm.static_prefix(...)`, and
 `chat_messages` splits a prompt that opens with that prefix into `[NO_THINK
 turn] + [system: instructions] + [user: the rest]` — every byte before the user

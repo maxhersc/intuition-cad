@@ -34,7 +34,6 @@ Commands (app -> bridge), one object per line:
                                              `mentions.py`
     {"cmd": "answer", "text": str}        -> unblocks a clarifying question
     {"cmd": "stop"} / {"cmd": "pause"} / {"cmd": "resume"}
-    {"cmd": "provider", "which": "cloud"|"local"}
     {"cmd": "set", "keep_awake": bool}
     {"cmd": "install_addin"}              -> points Fusion's add-in here
     {"cmd": "backend", "which": "kernel"|"fusion"}
@@ -92,7 +91,6 @@ import llm  # noqa: E402
 import pipeline  # noqa: E402
 import mentions as mentions_mod  # noqa: E402
 import projects  # noqa: E402
-import providers  # noqa: E402
 import tui  # noqa: E402 — for its stage names and the scripted demo
 
 #: How much of a run's `summary.txt` travels with a ledger row. The app shows
@@ -222,7 +220,7 @@ class Bridge:
     def key_ok(self) -> bool:
         keys = llm.ACTIVE.key_env
         if not keys:
-            return True         # a local provider needs no key
+            return True         # a host that needs no key
         return any(os.environ.get(k, "").strip() not in PLACEHOLDER_KEYS for k in keys)
 
     def fusion_info(self) -> dict:
@@ -425,8 +423,6 @@ class Bridge:
                 self.send("run_state",
                           state="waiting" if self.awaiting else "running",
                           session=self.session)
-        elif name == "provider":
-            self.switch_provider(str(cmd.get("which", "")))
         elif name == "set":
             if "keep_awake" in cmd:
                 self.keep_awake = bool(cmd["keep_awake"])
@@ -459,31 +455,6 @@ class Bridge:
                   str(cmd.get("image_kind") or "photo"),
                   cmd.get("selection") if isinstance(cmd.get("selection"), list) else None))
         self.worker.start()
-
-    def switch_provider(self, which: str) -> None:
-        # Refused mid-run for the reason tui.run_provider gives: the ledger
-        # stamps ONE configuration at the end, and a run that changed hosts
-        # half way would be recorded as having used only the last one.
-        if self.worker is not None:
-            self.send("provider", ok=False, provider=self.provider_info(),
-                      message="Stop the run before switching models.")
-            return
-        if which == "cloud":
-            llm.use_provider(llm.CLOUD)
-            self.send("provider", ok=True, provider=self.provider_info(), message="")
-        elif which == "local":
-            wanted = providers.local()
-            found = providers.probe(wanted)
-            if not found.ok:
-                self.send("provider", ok=False, provider=self.provider_info(),
-                          message=found.detail)
-                return
-            llm.use_provider(wanted)
-            self.send("provider", ok=True, provider=self.provider_info(), message="")
-        else:
-            self.send("notice", text=f"Unknown provider {which!r}.")
-            return
-        self.ready()
 
     def switch_backend(self, which: str) -> None:
         """Choose the CAD the next run builds in.

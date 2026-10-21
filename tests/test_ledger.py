@@ -169,23 +169,28 @@ finally:
 section("the provider is part of a configuration's identity")
 # ═══════════════════════════════════════════════════════════════════════════
 # Two hosts can serve the same model NAME. Grouping on the names alone is
-# correct only for as long as no local model happens to be called what a hosted
-# one is, which is a property of somebody else's catalogue rather than of this
-# code — so the host is keyed, not inferred from the names.
+# correct only for as long as no two hosts happen to serve a model of one name,
+# which is a property of somebody else's catalogue rather than of this code —
+# so the host is keyed, not inferred from the names. Only one host ships; the
+# synthetic second one below stands in for the next.
 
 import llm            # noqa: E402 — local to this section
-import providers      # noqa: E402
+import dataclasses    # noqa: E402
+
+_OTHER = dataclasses.replace(llm.CLOUD, name="other", host="Other", model="other-model",
+                             code_model="other-model", review_model="other-model",
+                             vision_model=None)
 
 _saved = llm.ACTIVE
 try:
     cloud_config = ledger.config_now()
-    llm.use_provider(providers.local())
+    llm.use_provider(_OTHER)
     local_config = ledger.config_now()
 finally:
     llm.use_provider(_saved)
 
 check("config_now names the provider in force",
-      cloud_config["provider"] == "cloud" and local_config["provider"] == "local",
+      cloud_config["provider"] == "cloud" and local_config["provider"] == "other",
       f"{cloud_config['provider']} / {local_config['provider']}")
 check("  ...and it is stamped at RECORD time, not read back from today's",
       ledger.row("r", config=cloud_config).config["provider"] == "cloud")
@@ -193,34 +198,34 @@ check("a provider with no vision model records that, not the word None",
       local_config["vision_model"] == ledger.NO_VISION,
       local_config["vision_model"])
 
-_same_name = dict(cloud_config, provider="local")
+_same_name = dict(cloud_config, provider="other")
 check("the same model on two hosts is two configurations",
       ledger.config_key(cloud_config) != ledger.config_key(_same_name))
 check("  ...and describe() says which host",
-      "@local" in ledger.describe(_same_name)
+      "@other" in ledger.describe(_same_name)
       and "@" not in ledger.describe(cloud_config),
       f"{ledger.describe(_same_name)} | {ledger.describe(cloud_config)}")
 
 # The recovery, and the reason it is not the read-time inference this module
-# forbids. Rows recorded before /local existed have no provider field, and
+# forbids. Rows recorded before the provider field existed have no provider field, and
 # there was exactly one host they could have used — so filling it from a frozen
 # constant recovers a certainty. What is forbidden is filling a field from
 # `llm.MODEL`, which tracks TODAY'S setting and would relabel history with it.
 _historic = {k: v for k, v in cloud_config.items() if k != "provider"}
-check("a row from before /local groups with today's cloud runs",
+check("a row from before the provider field groups with today's cloud runs",
       ledger.config_key(_historic) == ledger.config_key(cloud_config))
 check("  ...which is what keeps the model comparison from being halved",
       len(ledger.compare([ledger.row("a", config=_historic),
                           ledger.row("b", config=cloud_config)])) == 1)
 check("  ...but a row that RECORDED a provider is never relabelled",
-      ledger.config_key(dict(_historic, provider="local"))
+      ledger.config_key(dict(_historic, provider="other"))
       != ledger.config_key(cloud_config))
 check("  ...and an empty config is still empty, not a cloud run",
       ledger.normalised({}) == {})
 # The mutation that makes the recovery wrong: sourcing it from the live
 # provider instead of the constant. Under it a historic row would take
 # whatever is switched on now, so the two would stop matching mid-session.
-llm.use_provider(providers.local())
+llm.use_provider(_OTHER)
 try:
     check("  ...and the recovered value does not follow the live switch",
           ledger.normalised(_historic)["provider"] == "cloud",
@@ -234,7 +239,7 @@ finally:
 _groups = ledger.compare([ledger.row("a", config=cloud_config),
                           ledger.row("b", config=local_config)])
 _labels = " | ".join(ledger.labels(_groups))
-check("the table labels the two hosts apart", "provider=local" in _labels
+check("the table labels the two hosts apart", "provider=other" in _labels
       and "provider=cloud" in _labels, _labels)
 _one_host = ledger.labels(ledger.compare([ledger.row("a", config=cloud_config)]))
 check("  ...and says nothing about the host when only one was used",

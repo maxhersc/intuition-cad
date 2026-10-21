@@ -185,7 +185,7 @@ Only after Phase 3, as its own commits, after listing every reference:
   `critiqueAgent`, `analysisAgent` as separate stages; the JSON repair path;
   retry escalation tuned to weak models; `_rebuild_warranted` (and #327's
   question with it). Their measured checks survive inside `check`.
-- NVIDIA provider, `/cloud` and `/local`, `model_bench.py`'s NVIDIA candidate
+- NVIDIA provider, `model_bench.py`'s NVIDIA candidate
   list.
 - Prompts: cut the tutorial sections the benchmark shows a frontier model
   does not need. Measure prompt length against pass rate; do not cut blind.

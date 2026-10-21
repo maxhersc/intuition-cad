@@ -151,8 +151,6 @@ check("the default is two waits, 30 s then 90 s",
       providers.GATEWAY_RETRY_WAITS == (30.0, 90.0))
 check("the cloud provider carries the env-resolved waits",
       llm.CLOUD.gateway_retry_waits == providers.gateway_retry_waits())
-check("the local provider carries none — a local failure is real",
-      providers.local().gateway_retry_waits == ())
 check("'30,90' parses", providers.gateway_retry_waits("30,90") == (30.0, 90.0))
 check("'5' is one retry", providers.gateway_retry_waits("5") == (5.0,))
 for off in ("0", "off", "none", "0,0"):
@@ -251,21 +249,6 @@ try:
     check("  ...with one notice per retry, no more",
           len(notes) == 2 and "retry 1 of 2" in notes[0]
           and "retry 2 of 2" in notes[1], notes)
-finally:
-    restore()
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-section("the local provider does not retry at the harness level")
-# ═══════════════════════════════════════════════════════════════════════════
-
-try:
-    client = install([openai.APIConnectionError(request=REQ), ok_response()],
-                     provider=providers.local())
-    text, exc = call()
-    check("a refused localhost socket fails at once — the daemon is down",
-          isinstance(exc, llm.PipelineError) and client.attempts == 1
-          and not slept and not notes, (client.attempts, slept, notes))
 finally:
     restore()
 
