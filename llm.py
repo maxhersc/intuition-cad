@@ -232,8 +232,8 @@ NO_THINK                 = os.environ.get("NVIDIA_NO_THINK", "1").strip().lower(
 # ─── Which provider is serving the models ─────────────────────────────────────
 # The four names above and NO_THINK are one configuration, not five settings,
 # and `providers.py` is where that is enforced. CLOUD snapshots what this
-# process started with — the defaults above as resolved through `.env`, so
-# `/cloud` restores the user's own configuration and not the shipped one.
+# process started with — the defaults above as resolved through `.env`, so it
+# carries the user's own configuration and not the shipped one.
 #
 # These stay plain module globals, rebound by `use_provider`, because every
 # reader in the codebase already reaches them as `llm.MODEL` (ledger.config_now,
@@ -276,9 +276,10 @@ def use_provider(provider: providers.Provider) -> providers.Provider:
     """Switch every model role, the system turn and the client. Returns it.
 
     One function and one object, because a half-applied switch is the failure
-    `providers.py` is built to prevent: a local model left with NO_THINK on gets
-    a stray `/no_think` system turn on every call of the run, and a rebound
-    MODEL with a stale `_client` sends the new model's name to the old host.
+    `providers.py` is built to prevent: a model left with the wrong NO_THINK
+    gets a stray `/no_think` system turn on every call of the run, and a
+    rebound MODEL with a stale `_client` sends the new model's name to the old
+    host.
     Dropping `_client` is what makes the base URL, the key and the retry budget
     move with the names.
     """
@@ -4330,14 +4331,13 @@ def _get_client() -> OpenAI:
     """A lazily built OpenAI-compatible client for whichever provider is ACTIVE.
 
     Every field it needs — base URL, key, retry budget, timeout — comes off the
-    provider rather than from module constants, which is what lets `/local`
-    change the host without a second code path: the SDK is the same, and Ollama
-    serves an OpenAI-compatible `/v1`. See `providers.py` for why the retry
-    budget in particular has to travel with the host and not be shared.
+    provider rather than from module constants, which is what lets a second
+    host be a new `Provider` and not a second code path: the SDK is the same
+    against any OpenAI-compatible `/v1`. See `providers.py` for why the retry
+    budget in particular has to travel with the host.
 
-    The key rule is the provider's too. Demanding NVIDIA_API_KEY unconditionally
-    would make a switch to a keyless local host fail on a credential the local
-    host has no use for.
+    The key rule is the provider's too: the variables it reads, and the hint
+    it prints when none is set.
     """
     global _client
     if _client is None:
@@ -4683,8 +4683,8 @@ def chat_messages(content, system: str | None = None) -> list[dict]:
     halves of a run behave differently for no visible reason.
 
     *system* is the agent's STANDING instructions, sent as a system message
-    ahead of the user turn so an OpenAI-compatible endpoint (or Ollama's KV
-    cache) can reuse the identical prefix across that agent's calls. When it is
+    ahead of the user turn so an OpenAI-compatible endpoint's prefix
+    cache can reuse the identical prefix across that agent's calls. When it is
     not given, the `static_prefix` in force is split off *content* if *content*
     opens with it. The order is fixed: the NO_THINK turn, then the
     instructions, then the user message — every byte before the user turn is

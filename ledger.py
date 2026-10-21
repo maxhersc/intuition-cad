@@ -266,7 +266,7 @@ def config_now() -> dict[str, str]:
 
 
 #: What a row with no `provider` field was. Recorded rows only gained one when
-#: `/local` did, and until then this process could reach exactly one host, so
+#: a second provider became possible, and until then this process could reach exactly one host, so
 #: this RECOVERS a value that was certain rather than guessing one.
 #:
 #: That is the narrow exception to "never fill a blank at read time", and the
@@ -293,7 +293,7 @@ NO_VISION = "(none)"
 
 
 def normalised(config: dict | None) -> dict:
-    """*config* with the pre-`/local` provider recovered. See `PRE_PROVIDER`."""
+    """*config* with the pre-provider-field host recovered. See `PRE_PROVIDER`."""
     out = dict(config or {})
     if out and "provider" not in out:
         out["provider"] = PRE_PROVIDER
@@ -311,8 +311,8 @@ def config_key(config: dict | None) -> tuple:
 
     The provider is part of that identity and has to be, because two hosts can
     serve the same model NAME — grouping on the names alone would be correct
-    only for as long as no local model happened to be called what a hosted one
-    is, which is a property of a catalogue rather than of this code.
+    only for as long as no two hosts happened to serve a model of one name,
+    which is a property of a catalogue rather than of this code.
     """
     return tuple(sorted((str(k), str(v))
                         for k, v in normalised(config).items()))

@@ -133,7 +133,7 @@ RENDER_PATH  = llm.RENDER_PATH
 
 # The model names are deliberately NOT copied here. They used to be — four
 # module constants read once at import — and that is a drift bug the moment a
-# provider can change under a running process: `/local` rebinds `llm.MODEL` and
+# provider can change under a running process: `llm.use_provider` rebinds `llm.MODEL` and
 # a copy taken at import keeps routing every agent to the cloud model it no
 # longer has a client for. It is the same failure `model_for` below already
 # exists to prevent, one level up, so the routing reads through `llm` at CALL

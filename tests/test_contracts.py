@@ -648,7 +648,7 @@ check("  no agent is both a builder and a reviewer",
 #
 # Patched on `llm`, not on `pipeline`, because that is where they now live:
 # `pipeline` used to COPY the four names at import time, which is a routing bug
-# the moment a provider can change under a running process — `/local` rebinds
+# the moment a provider can change under a running process — `use_provider` rebinds
 # `llm.MODEL` and an import-time copy keeps sending every agent to a cloud
 # model there is no longer a client for. The copies are gone and the check
 # below is what would notice them coming back.
@@ -762,7 +762,7 @@ check("call_vision_model does drop text_model when an image is present",
       "model=llm.VISION_MODEL" in PIPELINE_SRC_REF)
 # A provider with no vision model must not be CALLED, which is a different
 # thing from one that fails: run 20260813_233134 spent 1646.8 s and 1553.3 s
-# discovering the second, and `/local` knows the first up front.
+# discovering the second, and a provider with none knows the first up front.
 check("  ...and skips the call entirely when the provider has none",
       "if has_image and not llm.VISION_MODEL:" in PIPELINE_SRC_REF)
 
