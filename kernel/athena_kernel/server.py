@@ -51,6 +51,23 @@ def script_globals():
     }
 
 
+def bare_globals():
+    """What a script gets with `bare: true`: FreeCAD, and the document's bodies.
+
+    Condition K of the benchmark (`FRONTIER.md` §4.3, `BENCHMARK.md` §7) is a
+    model with a CAD kernel and nothing of Athena's. `ops`, `assembly` and
+    `helpers` are the action catalog's kernel half, so a bare script cannot
+    see them; what is left is FreeCAD's own API and the four calls that put a
+    shape in the design, change it, read it back and take it out, without
+    which `state` and `render` would have nothing to show.
+    """
+    return {
+        "App": App, "Part": Part, "math": math,
+        "add_body": model.add_body, "set_body": model.set_shape,
+        "body": model.shape_of, "remove_body": model.remove_body,
+    }
+
+
 #: Kernel calls that change geometry, and the feature a hand-written script
 #: using one is logged as. The checks read these names: a fillet has to read
 #: as a fillet whether an operation made it or a script did.
@@ -129,7 +146,8 @@ def handle_execute_script(request):
     try:
         code = compile(script, SCRIPT_NAME, "exec")
         with contextlib.redirect_stdout(out):
-            exec(code, script_globals())
+            exec(code, bare_globals() if request.get("bare") else
+                 script_globals())
         # A script that changed the design without going through an
         # operation still has to show up in the log, or the harness reads it
         # as one that built nothing. Parameters alone are not a build step:
