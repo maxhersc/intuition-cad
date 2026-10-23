@@ -48,6 +48,10 @@ first version can find it:
   `CAD_BACKEND.md` §11). B and B2 run on the kernel, a bare-kernel
   condition K isolates Athena's tools from the CAD system (§4.3), and
   nothing new gets a Fusion template. Q5 and Q9 are settled by it.
+- **A model picker** (§6.11): Auto by default, choosing a model per level;
+  a short list of models, each shown with its measured results; a new
+  model joins only after it passes the suite; a retired one falls back to
+  Auto; the list is served, so it changes without an app update.
 
 ## 1. The claim this pivot has to earn
 
@@ -192,6 +196,7 @@ re-measured on each new model.
 | §6.8 outcome data | Grows | Nobody else has it |
 | §6.9 parts library | Grows | Exact real-world geometry no model holds; corrected by outcomes |
 | §6.10 the editor | Grows | Where the person works; every level improves with the model, and every edit is data |
+| §6.11 model picker | Grows | Turns each new model into a better Athena on the day it passes the suite |
 | §7 Decide | Instrument | |
 | §8 Remove what lost | Removes stopgaps | |
 
@@ -321,7 +326,8 @@ claim checkable, and what lets a new model be adopted on the day it ships.
   added to, at each decision, so it never becomes something the harness was
   tuned on.
 - It runs on every significant harness change and every new model, and the
-  table is compared with the last one.
+  table is compared with the last one. For a new model, that run is also
+  its entry test for the model picker (§6.11).
 - A change that lowers the pass rate on the search set does not merge without
   a stated reason.
 
@@ -375,7 +381,8 @@ pipeline**:
 - Prompt caching on the stable system prompt and tool definitions.
 - One model table: the agent, research extraction, and vision. The effort
   level (`low` / `medium` / `high`) picks the agent's model per run. For the
-  benchmark the model is fixed per run.
+  benchmark the model is fixed per run. The table is what the model picker
+  (§6.11) chooses from and what its served list fills in.
 - NVIDIA stays until the benchmark decides; it is deleted last (§8).
 
 Then re-run the §4.1 briefs as condition B with only these tools. That
@@ -983,6 +990,110 @@ AI bolted on. Athena's bet is the reverse, and its risk is that they close
 the AI gap faster than Athena closes the editor gap. Which edits users leave
 Athena to make is the number that shows it (§11).
 
+### 6.11 The model picker
+
+*Kind: grows (§3.1). It is how a better model becomes a better Athena on
+the day it ships.*
+
+Cursor lets a user choose the model and adds new ones as they are released.
+Athena does the same, with one rule Cursor needs less: **a model is on the
+list only once it has passed the suite** (§4.6). The list is a statement of
+what Athena has measured, not of what exists.
+
+**What exists today.** `providers.py` holds the model configuration as one
+object, so a second host is a new `Provider`, not a branch in the call path
+(`docs/notes/runtime-and-ui.md`, **A provider is not a model name**). There
+is one provider, NVIDIA, and the app has no model setting
+(`SettingsView.swift`). §5's model table is where the picker plugs in.
+
+**Auto is the default.** Most users should never choose. Auto picks a model
+per level of the editor (§6.10), because the levels want different things:
+
+| Level | What Auto wants | Starting choice |
+|---|---|---|
+| 1 Suggest | Speed and cost; most suggestions need no model at all | the fastest model on the list, when one is needed |
+| 2 Inline edit | Speed; at most one call | the fastest model that passes the edit briefs (§4.7) |
+| 3 Change | Judgement on several features | the model with the best pass rate at a cost per passing part users accept |
+| 4 Agent | The best result | the model with the best pass rate; the lead in B2 (§6.6) |
+
+The starting choices come from the suite. Once there are users, the edit
+stream (§6.8) tunes them: accept rate per model, per level, per kind of
+request. Auto then routes to what users actually accept, not to what a
+benchmark guessed.
+
+**The list is short and measured.** Two to four models besides Auto, each
+shown with what was measured on the latest suite run:
+
+- pass rate on the acceptance items, for designs and for edit briefs;
+- typical cost per design and per edit;
+- typical time to a result, per level;
+- **Recommended** on one of them.
+
+Choosing by hand matters mostly at level 4. The picker applies to the
+conversation it is chosen in, and Auto stays the default for new ones.
+
+**A new model joins only after the suite.**
+
+1. A model is released. It is added to the model table in a branch, with
+   its provider.
+2. The search set runs on it (§4.6): designs and edit briefs, at every
+   level it might serve.
+3. It joins the list if it clears the bar: no worse than the
+   Recommended model on pass rate at its level, or as good at a clearly
+   lower cost or time. Otherwise it is recorded in the ledger and left off,
+   with the reason.
+4. Auto's choices are recomputed from the new table.
+
+The goal is the same day for a strong model: the suite is the only thing
+between a release and the list, and it is automated (§4.6).
+
+**Retired models are handled, not discovered.** This project has met both
+failures: NVIDIA retiring a model outright (HTTP 410 with an end-of-life
+date) and a documented model the account could not call (404). So:
+
+- A model whose provider announces an end-of-life date is marked on the
+  list with that date, and Auto stops choosing it.
+- A model that returns 410, or 404 for the account, is taken off the list
+  at once. A conversation that had chosen it falls back to Auto, with a
+  one-line notice saying which model replaced it and why. A run in progress
+  finishes on the fallback instead of failing.
+- A model that keeps failing for transient reasons (429, 5xx) is not
+  removed; the provider's retry budget (`providers.py`) is for that. It is
+  shown as degraded, and Auto routes around it.
+
+**The list is served, not built into the app.** A small signed file Athena
+publishes holds the list: each model's provider, id, the levels it may
+serve, its measured results, Auto's choices, and any end-of-life date. The
+app fetches it at launch and keeps the last good copy. So a model is added,
+or retired, without an app release.
+
+- **Offline or unreachable**: the last good copy is used, and the copy
+  shipped in the app if there is none.
+- **A model the app cannot use** (a provider this version does not know):
+  left out of that app's list, never shown as broken.
+- **Signed**, so a tampered list is refused and the last good copy kept.
+
+**What it costs.** Every model on the list is another column in every suite
+run, which is the strongest reason to keep the list short. And a weak model
+on the list makes Athena look weak; the measured results and the
+Recommended mark are the defence, and so is leaving models off.
+
+**What it needs decided:** who pays (§9). If users bring their own API keys,
+the list can include anything their key reaches, filtered by the suite. If
+Athena includes model use in a subscription, the list is also a price list,
+and expensive models may be limited by plan.
+
+**How it is tested:**
+
+- The served list: a valid list is used; a tampered, malformed or unknown
+  one is refused and the last good copy kept; a model from an unknown
+  provider is left out. Each refusal broken on purpose to see its test fail.
+- Retirement: a 410 or account 404 mid-conversation falls back to Auto with
+  the notice, and a run in progress finishes on the fallback.
+- Auto: for each level, the model chosen is the one the table says.
+- Live: the next real model release goes through steps 1 to 4 end to end,
+  and the time from release to list is recorded.
+
 ## 7. Phase 3 — decide from the table
 
 *Kind: instrument (§3.1).*
@@ -1054,13 +1165,16 @@ Only after Phase 3, as its own commits, after listing every reference:
 11. **The editor's first release (§6.10).** How much direct manipulation
    must ship before users would choose Athena over Fusion for a part:
    steps 1–3 of §6.10's order, or the sketcher too?
-12. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
+12. **Who pays for models (§6.11).** Users bring their own API keys, or
+   Athena includes model use in a subscription, as Cursor does? It decides
+   whether the expensive models can be on the list for everyone.
+13. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
    product from the first public version? It decides whether the record
    format and the ledger columns are built now or later.
-13. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
+14. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
-14. **Free tier.** Is a free NVIDIA path still a product requirement, or can
+15. **Free tier.** Is a free NVIDIA path still a product requirement, or can
    it go after Phase 3?
 
 ## 10. Order and size
@@ -1076,7 +1190,7 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large |
 | 2d Core API and selectors; surface-following features; old ids re-implemented as a library (§6.7) | 0c, Q8 | large, several PRs |
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
-| 2e Outcome record format, the edit stream and ledger columns (§6.8) | Q12 | small |
+| 2e Outcome record format, the edit stream and ledger columns (§6.8) | Q13 | small |
 | 2f Parts library: entry format, `part` / `place`, the existing boards and connectors moved in, interface-driven openings (§6.9) | 2d, Q10 | large, several PRs |
 | 2g Editor: diff, accept, reject and revert on today's edits (§6.10 step 1) | — | medium |
 | 2h Editor: inline edits from picked faces; parameter and dimension editing; move, rotate, place (§6.10 steps 2–3) | 2g, 2d, 2f | large |
@@ -1084,6 +1198,7 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 0e Edit briefs and latency budgets in the suite (§4.7) | 0d | small, needs you |
 | 0f Bare-kernel MCP for condition K: `script`, `state`, `render` only (§4.3) | — | small |
 | F Fusion removal, its own order (`CAD_BACKEND.md` §11) | the fillet measurement there | medium |
+| 2j Model picker: the served list, Auto per level, retirement fallback, the app's picker (§6.11) | 1, 0e, Q12 | medium |
 | 3 Search-set pass, decision | 0d, 2, 2c, 2d, 2f | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |
@@ -1120,7 +1235,9 @@ mutation-checked, and a "not verified" list at the end.
   make is the next thing to build.
 - The accept rate on proposed edits does not rise over months of use:
   the edit stream is not being turned into improvement (§6.8).
-
+- Users who pick a model by hand do better than Auto on the same kind of
+  request: Auto's routing is wrong, and the picker is covering for it
+  (§6.11).
 - K trails A by a wide margin on the same briefs: the kernel, not the
   agent, is the limit. Fix the kernel (fillets first) before deleting
   Fusion, not after.
