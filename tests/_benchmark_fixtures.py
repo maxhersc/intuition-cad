@@ -135,7 +135,8 @@ def plate(second_through=4.5):
              and abs(e.Vertexes[0].Point.y - 45) < 1e-6]
     p = p.makeFillet(3.0, inner)
     boss = cyl(4, 8, (50, 45, 5)).cut(cyl(1, 8, (50, 45, 6)))  # hollow boss
-    return p.fuse(boss).removeSplitter()
+    pin = cyl(3, 5, (20, 45, 5))                           # a solid pin
+    return p.fuse(boss).fuse(pin).removeSplitter()
 
 
 save("plate_holes", plate())

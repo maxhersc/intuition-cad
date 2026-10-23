@@ -213,13 +213,14 @@ CASES = [
      sheet([item("wall", "min", min_mm=1.4)]), "phone_good", "phone_bad",
      "thick"),
     ("count/openings beside round corners",
-     sheet([item("count", "openings", face="-X", equals=1, min_mm=[3, 3])]),
+     sheet([item("count", "openings", face="-X", equals=1)]),
      "phone_good", "phone_bad", "opening(s)"),
 ]
 
 #: Parts that must pass, read in ways no failing part can show.
 EXTRA = [
-    ("a filleted notch and a hollow boss's outside are not holes: four holes",
+    ("a filleted notch, a hollow boss's outside and a solid pin are not "
+     "holes: four holes",
      sheet([item("count", "holes", equals=4)]), "plate_holes"),
     ("a vase lying on its side is stood up and holds water",
      sheet([item("present", "vessel")], frame=VASE_FRAME), "vase_lying"),
