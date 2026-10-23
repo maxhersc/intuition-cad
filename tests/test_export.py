@@ -1,6 +1,6 @@
 """Export: the part as a STEP, STL or 3MF file (MAX-61).
 
-Two layers, each driven here:
+Three layers, each driven here:
 
 * `llm.export_part`, the bridge function, routed by `backend.is_kernel()`.
   On Fusion it refuses and sends nothing, since Fusion is frozen and gets no
@@ -11,6 +11,8 @@ Two layers, each driven here:
   holding ANOTHER design's part. One bridge serves every design in the app's
   sidebar, so writing whatever the kernel holds under this design's name
   would be a wrong file with the right name.
+* The terminal's `/export` (`tui.run_export`, both shells) and the bridge's
+  `export` command, which the Mac app's File > Export sends.
 
 Everything above the last section fakes the kernel at `kernel_client.shared`,
 as `test_backend` does, so it runs on a machine with neither CAD. The last
@@ -18,6 +20,7 @@ section is a real round trip: a body built in the real kernel, exported to all
 three formats through `exports.export`, and each file read back. It SKIPs when
 no kernel is installed.
 """
+import inspect
 import os
 import shutil
 import struct
@@ -29,7 +32,9 @@ from _harness import check, report, section
 import exports
 import kernel_client
 import llm
+import pipeline
 import session as design_session
+import tui
 
 SAVED = os.environ.pop("AI_CAD_BACKEND", None)
 WORK = Path(tempfile.mkdtemp(prefix="athena-export-test-"))
@@ -275,6 +280,116 @@ with on_kernel():
           not result.ok and result.message.endswith("there is nothing to export"),
           result)
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("The terminal's /export")
+
+
+def said(text):
+    return text.plain.strip()
+
+
+check("/export is offered in the terminal", "/export" in tui.COMMANDS
+      and "/export stl" in tui.COMMANDS["/export"], tui.COMMANDS.get("/export"))
+
+fake = with_fake(FakeKernel())
+check("on Fusion it says why nothing was written",
+      said(tui.run_export(" stl", False, mug_session()))
+      == "not exported — " + llm.EXPORT_NEEDS_KERNEL)
+
+with on_kernel():
+    cwd = os.getcwd()
+    term = folder("terminal")
+    os.chdir(term)
+    try:
+        line = said(tui.run_export(" stl", False, mug_session()))
+        check("on the kernel it writes the design's file where the user is",
+              (term / "Coffee mug.stl").is_file()
+              and line == f"Exported Coffee mug.stl to {term.resolve()}.", line)
+        line = said(tui.run_export("", False, mug_session()))
+        check("a bare /export writes STEP", (term / "Coffee mug.step").is_file(),
+              line)
+        check("mid-run it is refused", said(tui.run_export("", True, mug_session()))
+              .startswith("not exported — Wait for the run"))
+
+        class _Idle:
+            running = False
+
+        pipeline._sessions[pipeline._PROCESS_SESSION] = mug_session(
+            pipeline._PROCESS_SESSION)
+        (term / "Coffee mug.3mf").unlink(missing_ok=True)
+        keep_going = tui.run_command("/export 3mf", _Idle(), pipeline=pipeline)
+        check("the line-based shell runs it, with the conversation's design",
+              keep_going is True and (term / "Coffee mug.3mf").is_file(),
+              sorted(p.name for p in term.iterdir()))
+    finally:
+        os.chdir(cwd)
+        pipeline._sessions.pop(pipeline._PROCESS_SESSION, None)
+
+shell_src = inspect.getsource(tui.Shell._command)
+check("and the full-screen shell runs it too, with its own pipeline's session",
+      '"/export"' in shell_src and "run_export(" in shell_src
+      and "self.pipeline.get_session()" in shell_src)
+check("the line-based shell is handed the pipeline",
+      "run_command(text, renderer, attachment, keeper, pipeline)"
+      in inspect.getsource(tui._plain_main))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("The Mac app's export command")
+
+import gui_bridge  # noqa: E402 — claims stdout; every check above has printed
+
+events = []
+bridge = gui_bridge.Bridge()
+bridge.send = lambda kind, **data: events.append({"kind": kind, **data})
+app_dir = folder("app project")
+pipeline._sessions["APP-1"] = mug_session("APP-1")
+
+fake = with_fake(FakeKernel())
+bridge.handle({"cmd": "export", "session": "APP-1", "format": "step",
+               "name": "Mug", "project": str(app_dir)})
+ev = events[-1] if events else {}
+check("on Fusion the app is answered with a refusal",
+      ev.get("kind") == "exported" and ev.get("ok") is False
+      and ev.get("message") == llm.EXPORT_NEEDS_KERNEL and ev.get("path") is None,
+      ev)
+check("stamped with the design it is about", ev.get("session") == "APP-1")
+
+with on_kernel():
+    bridge.handle({"cmd": "export", "session": "APP-1", "format": "3mf",
+                   "name": "Mug", "project": str(app_dir)})
+    ev = events[-1]
+    check("on the kernel the part is written beside the design in its project",
+          ev.get("ok") is True and ev.get("path") == str((app_dir / "Mug.3mf").resolve())
+          and (app_dir / "Mug.3mf").is_file(), ev)
+    check("and the event names the format and the size",
+          ev.get("format") == "3mf" and ev.get("bytes") > 0, ev)
+
+    panel = folder("app save panel")
+    bridge.handle({"cmd": "export", "session": "APP-1", "format": "stl",
+                   "name": "Mug", "project": None,
+                   "path": str(panel / "Mine.stl")})
+    check("a path from the save panel is written there",
+          events[-1].get("ok") is True and (panel / "Mine.stl").is_file(),
+          events[-1])
+
+    fake = with_fake(FakeKernel(state=OTHER_STATE))
+    bridge.handle({"cmd": "export", "session": "APP-1", "format": "step",
+                   "name": "Mug", "project": str(app_dir)})
+    check("the session the app names is the one checked against the kernel",
+          events[-1].get("ok") is False
+          and "another design's part" in events[-1].get("message", ""),
+          events[-1])
+
+    bridge.worker = object()
+    with_fake(FakeKernel())
+    bridge.handle({"cmd": "export", "session": "APP-1", "format": "step",
+                   "name": "Mug", "project": str(app_dir)})
+    check("mid-run the app is refused", events[-1].get("ok") is False
+          and "half built" in events[-1].get("message", ""), events[-1])
+    bridge.worker = None
+pipeline._sessions.pop("APP-1", None)
+check("the command is documented in the bridge's protocol list",
+      '{"cmd": "export"' in gui_bridge.__doc__ and "`exported`" in gui_bridge.__doc__)
 
 kernel_client.shared = REAL_SHARED
 
@@ -284,7 +399,7 @@ section("A real round trip: built in the kernel, exported, read back")
 if kernel_client.find_kernel() is None:
     print("SKIP  no CAD kernel installed: the round trip is not driven")
     shutil.rmtree(WORK, ignore_errors=True)
-    raise SystemExit(report(min_checks=52))
+    raise SystemExit(report(min_checks=68))
 
 import _kernel_harness as H  # noqa: E402 — starts a kernel of its own
 
@@ -339,4 +454,4 @@ finally:
     if SAVED is not None:
         os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=60))
+raise SystemExit(report(min_checks=76))

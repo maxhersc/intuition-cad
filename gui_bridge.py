@@ -41,10 +41,17 @@ Commands (app -> bridge), one object per line:
                                              next run builds in. A refusal
                                              is a notice as well.
     {"cmd": "refresh"}                    -> ready, ledger again
+    {"cmd": "export", "session": id, "format": "step"|"stl"|"3mf",
+     "name": str, "project": path|null, "path": path|null}
+                                          -> exported: the part as a file,
+                                             named after the design in its
+                                             project folder, or at the path
+                                             a save panel chose. A refusal
+                                             is `exported` with ok false.
 
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
-`run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `notice`. A `stage` event gains a
+`run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `exported`, `notice`. A `stage` event gains a
 `display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
 `state` event is reduced to what a screen shows plus the `+N −M` feature delta,
 and a `render` event gains the image paths.
@@ -82,6 +89,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import backend  # noqa: E402 — must follow _claim_stdout
+import exports  # noqa: E402
 import filepicker  # noqa: E402
 import install_action_runner_addin as installer  # noqa: E402
 import keepawake  # noqa: E402
@@ -430,6 +438,8 @@ class Bridge:
             self.install_addin()
         elif name == "backend":
             self.switch_backend(str(cmd.get("which", "")))
+        elif name == "export":
+            self.export(cmd)
         else:
             self.send("notice", text=f"Unknown command {name!r}.")
 
@@ -474,6 +484,27 @@ class Bridge:
         # Answered with the status either way: the app redraws its picker
         # from `cad.backend`, so a refusal has to put the picker back.
         self.ready()
+
+    def export(self, cmd: dict) -> None:
+        """Write the session's part to a file, and say where it went.
+
+        `exports.export` decides, and the terminal's `/export` asks the same
+        function. Answered on this thread, not a worker's: an export takes a
+        second, and nothing the app could send meanwhile matters to it.
+        """
+        session = str(cmd.get("session") or "")
+
+        def text(key: str) -> str | None:
+            value = cmd.get(key)
+            return value if isinstance(value, str) and value else None
+
+        result = exports.export(
+            cmd.get("format"), sess=pipeline.get_session(session) if session else None,
+            folder=text("project"), path=text("path"), name=text("name"),
+            running=self.worker is not None)
+        self.send("exported", session=session, ok=result.ok,
+                  message=result.message, path=result.path,
+                  format=result.format, bytes=result.bytes)
 
     def install_addin(self) -> None:
         import subprocess

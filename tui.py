@@ -46,6 +46,7 @@ from rich.live import Live
 from rich.text import Text
 
 import backend
+import exports
 import filepicker
 import keepawake
 import llm
@@ -1363,6 +1364,7 @@ def run_demo(text: str, sink, pipeline) -> None:
 COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
     "/cad":   "build in Athena's own CAD or in Fusion — /cad athena, /cad fusion",
+    "/export": "save the part as a file — /export step, /export stl, /export 3mf",
     "/awake": "keep the machine awake until the run ends",
     "/pause": "hold the current run — /pause again to resume",
     "/stop":  "stop the current run",
@@ -1589,6 +1591,26 @@ def run_cad(arg: str, running: bool) -> Text:
     return line
 
 
+# `/export` writes the part beside where the user is: there is no project
+# folder in the terminal, so that is the working directory. What a file is
+# called and when one is refused is `exports.export`, which the Mac app's
+# File > Export asks as well.
+
+def run_export(arg: str, running: bool, sess=None) -> Text:
+    """Apply `/export [step|stl|3mf]`, and return the lines that report it.
+
+    *sess* is the design the terminal's conversation is about
+    (`pipeline.get_session()`): its name names the file, and its snapshot is
+    what says the kernel still holds its part.
+    """
+    words = arg.split()
+    result = exports.export(words[0] if words else "", sess=sess,
+                            running=running)
+    if not result.ok:
+        return _line("not exported — " + result.message)
+    return _line(result.message, NORM)
+
+
 def _slash_completer():
     """Completions for `/`-prefixed input, and nothing otherwise.
 
@@ -1621,8 +1643,13 @@ def _slash_completer():
 
 def run_command(name: str, renderer: Renderer,
                 attachment: Attachment | None = None,
-                keeper: keepawake.Keeper | None = None) -> bool:
-    """Handle a slash command. Returns False when the user wants to quit."""
+                keeper: keepawake.Keeper | None = None,
+                pipeline=None) -> bool:
+    """Handle a slash command. Returns False when the user wants to quit.
+
+    *pipeline* is the running pipeline module, passed in for the reason
+    `main` gives; `/export` reads the conversation's design from it.
+    """
     text = name
     name = text.split()[0].lower()
     if name in {"/exit", "/quit"}:
@@ -1645,6 +1672,9 @@ def run_command(name: str, renderer: Renderer,
             console.print(pick_and_attach(attachment))
     elif name == "/cad":
         console.print(run_cad(text[len(text.split()[0]):], renderer.running))
+    elif name == "/export":
+        console.print(run_export(text[len(text.split()[0]):], renderer.running,
+                                 pipeline.get_session() if pipeline else None))
     elif name == "/awake":
         keeper = keeper if keeper is not None else keepawake.Keeper()
         console.print(run_awake(text[len(text.split()[0]):], keeper))
@@ -1952,6 +1982,9 @@ class Shell:
             self._image(text)
         elif name == "/cad":
             self.say(run_cad(text[len(text.split()[0]):], self.renderer.running))
+        elif name == "/export":
+            self.say(run_export(text[len(text.split()[0]):], self.renderer.running,
+                                self.pipeline.get_session()))
         elif name == "/awake":
             self.say(run_awake(text[len(text.split()[0]):], self.awake))
         elif name == "/pause":
@@ -2146,7 +2179,7 @@ def _plain_main(pipeline, args) -> None:
             if not text:
                 continue
             if text.startswith("/"):
-                if not run_command(text, renderer, attachment, keeper):
+                if not run_command(text, renderer, attachment, keeper, pipeline):
                     break
                 continue
             renderer.reset()
