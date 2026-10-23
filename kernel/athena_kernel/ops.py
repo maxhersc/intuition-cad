@@ -2160,8 +2160,8 @@ def groove(body_name, center_z_mm, width_mm, depth_mm, operation="cut",
         if cut:
             offending = []
             for r, z, at in prof:
-                if at is None:              # past the body's end: no wall
-                    continue
+                # Past the body's end the ray meets no material, so the wall
+                # there reads infinite and a ring hanging off a rim passes.
                 wall = mer.material_along(r, at, -1.0, 0.0)
                 if depth_mm >= wall - 1e-6:
                     offending.append((z, depth_mm, wall, r - wall < 1e-3))

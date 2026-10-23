@@ -121,10 +121,15 @@ class _Meridian:
             if len(xs) % 2 == 0:
                 break
         if len(xs) % 2:
-            # Still odd at a vertex height: the crossing missing is the
-            # axis, the one edge a section through a solid can share with
-            # the plane's own boundary.
-            xs = [0.0] + xs
+            # An odd count at a vertex height is resolved by reading a hair
+            # either side, above. One that survives that cannot be paired
+            # into material and air, and a guess at the missing crossing
+            # would misstate the wall a cut is measured against.
+            raise KernelError(
+                f"the body's section at {self.deg:.0f} deg could not be "
+                f"read at z={z:.2f} mm: the ray there crosses its outline an "
+                f"odd number of times, so which side is material cannot be "
+                f"told. Move the band's ends by a fraction of a millimetre")
         return list(zip(xs[0::2], xs[1::2]))
 
     def outer(self, z):
@@ -343,8 +348,7 @@ def ring_profile(shape, lo, hi):
     out = []
     for r, z, at in table[0]:
         if r is None:
-            # `at` None: nothing was read here, so nothing is measured here.
-            r, at = min(readable, key=lambda p: abs(p[1] - z))[0], None
+            r = min(readable, key=lambda p: abs(p[1] - z))[0]
         out.append((r, z, at))
     return out, mers[0]
 

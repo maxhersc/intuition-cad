@@ -1708,6 +1708,11 @@ check("ribs over a chamfer turn its corners rather than curving round "
       and abs(body(reply["state"], "Step")["bounding_box_mm"]["max"][0]
               - 32.0) < 0.01,
       reply.get("error") or body(reply["state"], "Step"))
+check("...and stand their full 2 mm right up to a corner: just under the "
+      "chamfer the edge is still at r 32, where a plain bisector would have "
+      "pulled it in",
+      inside("Step", [(31.97, 0, 40.5), (31.97, 90, 40.5)])
+      == ["True", "True"])
 
 # ── a body that is not round: each rib on the side at its own azimuth ──
 fresh()
@@ -1735,6 +1740,38 @@ check("...and there the stated pair is still held to its own rules",
       "only mean anything together" in refused(
           "ops.groove(body_name='Cyl', center_z_mm=30, width_mm=6, "
           "depth_mm=2, surface_dia_bottom_mm=60)"))
+check("...and a ring cut deeper than the stated radius is refused before "
+      "it crosses the axis",
+      "would cross the axis" in refused(
+          "ops.groove(body_name='Cyl', center_z_mm=30, width_mm=6, "
+          "depth_mm=31, surface_dia_mm=60)"))
+
+# ── a ring hanging off a rim ──
+fresh()
+state = ok("add_body('Cyl', Part.makeCylinder(30, 100))")["state"]
+reply = ok("ops.groove(body_name='Cyl', center_z_mm=100, width_mm=6, "
+           "depth_mm=2)")
+check("a ring centred on the rim cuts the half that is on the body: "
+      "pi (30^2 - 28^2) 3",
+      reply["status"] == "success"
+      and abs(282743.3388 - volume(reply, "Cyl") - math.pi * 116 * 3) < 0.5,
+      reply.get("error") or volume(reply, "Cyl"))
+
+# ── a section the reader cannot pair ──
+fresh()
+ok("add_body('Cyl', Part.makeCylinder(30, 100))")
+why = refused("from athena_kernel import surface as _s\n"
+              "_init = _s._Meridian.__init__\n"
+              "def _no_axis(self, shape, deg):\n"
+              "    _init(self, shape, deg)\n"
+              "    self.segs = [g for g in self.segs\n"
+              "                 if abs(g[0][0]) > 1e-9 or abs(g[1][0]) > 1e-9]\n"
+              "_s._Meridian.__init__ = _no_axis\n"
+              "try:\n    " + flute() + "\n"
+              "finally:\n    _s._Meridian.__init__ = _init")
+check("a section whose crossings cannot be paired into material and air is "
+      "refused, not guessed at",
+      "could not be read" in why and "odd number of times" in why, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A face on a slant")
