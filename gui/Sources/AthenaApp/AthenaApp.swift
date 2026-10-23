@@ -87,6 +87,13 @@ struct DesignCommands: Commands {
                 }
             }
             .disabled(model.selected?.runDir == nil)
+            Divider()
+            Menu("Export") {
+                ForEach(ExportFormat.allCases) { format in
+                    Button(format.title) { model.exportPart(as: format) }
+                }
+            }
+            .disabled(!model.canExport)
         }
         CommandMenu("Design") {
             Button(model.busyDesign?.status == .paused ? "Resume" : "Pause") { model.togglePause() }
