@@ -3,7 +3,9 @@
 *For MAX-39 and MAX-40. `FRONTIER.md` §4 is the plan this serves; this note
 covers only the parts that are code: the acceptance-sheet format, the scorer,
 the ledger's `condition` column and condition K's bare-kernel MCP. The briefs
-and their real sheets are MAX-38 and are not written here.*
+and their real sheets are MAX-38 and are not written here. §5 checks the
+format against the draft of those briefs (`BASELINE_BRIEFS.md`, unapproved,
+on `claude/baseline-briefs`), item by item.*
 
 ## 1. What gets scored, and from what
 
@@ -26,10 +28,13 @@ STEPs: the starting part and the result.
 
 `test_contracts` gets one more pin: neither file imports `design_checks`,
 `agents`, `pipeline`, `fusion_actions`, `plan_repair` or `athena_kernel`.
+**Every reference number (a board's holes, a phone's size, a connector's
+opening) comes from the sheet.** The scorer knows no part, board or
+connector, so `design_knowledge`'s tables cannot reach it.
 
 Measured on the Pi 5 STEP below: reading it takes 0.02 s, a point-in-solid
-test 0.6 ms and a line-against-solid intersection 2 ms. The ray-based kinds
-below are affordable at a 1–2 mm grid.
+test 0.6 ms and a line-against-solid intersection 2 ms. The ray-based
+measurements below are affordable at a 1–2 mm grid.
 
 ## 2. The acceptance sheet
 
@@ -43,78 +48,182 @@ for a benchmark brief.
   "brief": "pi5-case",
   "kind": "new",
   "frame": ["longest", "middle", "shortest"],
-  "bodies": {
-    "case": {"by": "volume", "rank": 1},
-    "lid":  {"by": "volume", "rank": 2}
-  },
+  "bodies": {"case": {"by": "volume", "rank": 1},
+             "lid":  {"by": "volume", "rank": 2}},
+  "refs": {"board": {"box_mm": [85, 56, 1.6], "in": "case",
+                     "register": {"holes_at_mm": [[3.5, 3.5], [61.5, 3.5],
+                                                  [3.5, 52.5], [61.5, 52.5]],
+                                  "diameter_mm": [1.8, 4.5]}}},
   "items": [
     {"id": "outer-size", "says": "about 92 x 62 x 28 mm overall",
-     "kind": "size", "body": "all", "mm": [92, 62, 28], "tol_mm": 4}
+     "kind": "size", "of": "extent", "body": "all",
+     "mm": [92, 62, 28], "tol_mm": 4}
   ]
 }
 ```
 
 - **4–8 items**, each with an `id`, `says` (the plain-words line a person
-  reads, as §4.4 asks) and a `kind` with its numbers. The validator refuses a
-  sheet outside 4–8, an unknown kind, or a missing number.
+  reads, as §4.4 asks), a `kind`, an `of` saying what is measured, and its
+  numbers. The validator refuses a sheet outside 4–8, an unknown kind or
+  `of`, or a missing number.
+- **The nine kinds are the draft briefs' own**: `size count position
+  clearance wall interference motion present visual`. A `visual` item is
+  carried in the sheet and reported as `for_a_person`: the scorer never
+  scores it and never counts it as a pass or a fail.
 - **Bodies are chosen by geometry, never by name.** Names come from whoever
   built the part, so a sheet that said `"Lid"` would fail every condition that
   called it something else. A selector is `"all"` (every solid as one) or
   `{"by": "volume" | "zmax" | "zmin", "rank": n}`.
 - **Faces are named by axis**: `+X -X +Y -Y +Z -Z`, the outermost side of the
   chosen body in that direction. `"X"` means *either* `+X` or `-X`, for the
-  sheets whose brief does not say which side (a Pi 5 brief says "the ports",
-  not "the ports on +Y").
+  sheets whose brief does not say which side.
 - **`frame`** fixes axis order without fixing orientation: the part is turned,
-  by right angles only, so its longest extent is X, then Y, then Z. A model
-  that built the case standing on its end is still measured as a case.
+  by right angles only, so its extents fall in the stated order along X, Y
+  and Z (a vase says `["middle", "shortest", "longest"]`, so it stands on Z).
   `"as_built"` turns it off. Position never matters: everything is measured
-  from the part's own bounding box.
+  from the part's own bounding box or from a reference placed in it.
 
-## 3. The measurement kinds
+### 2.1 References: where the board or the phone sits
+
+Every "within 0.5 mm of the port" is a position **relative to the thing the
+part holds**, and the model chose where that thing goes. So a sheet declares
+**references**, and position items are measured in their frame:
+
+- A reference is a box (`box_mm`, optional `corner_radius_mm` for a phone),
+  placed `in` a body.
+- **Placed by fit** (the default): it starts at the cavity's centre, then
+  each axis is solved. Where both sides are bounded, it is slid until the
+  opposite gaps are equal, since a loose part can move. Where one side is
+  open (an open-topped base), it rests against the other, as gravity would.
+- **Placed by registration** (`register`): the reference is put where it
+  best matches declared features. For the Pi, that is its four mounting holes
+  against the round holes found in the case, solved as a translation. This is
+  what a person does: put the board on the standoffs, then look at whether
+  the ports line up.
+- **Orientation.** A rectangle fits a cavity four ways (turned 180°, flipped).
+  The scorer tries each and keeps the one with the most position items
+  passing, once for the whole sheet. That is the most favourable reading of
+  the part, which is fair: the brief did not fix which end is which. The
+  orientation chosen is reported.
+- A reference that cannot be placed (it intersects the part wherever it
+  goes, or comes to rest above the walls) makes every item using it
+  `could_not_measure`, with that reason, and the `clearance` item fails.
+
+## 3. What each kind measures
 
 Every item's result is `pass`, `fail`, or **`could_not_measure`** with the
 reason, never folded into fail (the D0 rule). A sheet passes only when every
-item passes, so an unmeasurable item still stops a pass. Each result carries
-the numbers it measured, so a failure says by how much.
+measured item passes, so an unmeasurable item still stops a pass. Each result
+carries the numbers it measured, so a failure says by how much.
 
-| kind | numbers | how it is measured |
-|---|---|---|
-| `size` | `mm: [x, y, z]`, `tol_mm` (one or per axis) | the exact bounding box (`optimalBoundingBox`; the loose one is wrong on curved faces) of the selected body, in the sheet's frame |
-| `count` | `of: bodies \| holes \| openings`, then `equals` or `min`/`max`, and filters | **bodies**: solids above `min_volume_mm3` (default 1). **holes**: round holes — cylindrical faces whose axis lies outside the material, grouped by axis line, kept when they cover ≥ 270° (so a fillet is not a hole), filtered by `diameter_mm: [lo, hi]` and `axis`. **openings**: through-openings on a `face`, below |
-| `on_face` | `face`, `feature: opening \| hole`, `min_mm: [w, h]`, optional `at_mm: [u, v]` and `tol_mm` | an opening (or hole) of at least that size on that face, and, when given, centred within `tol_mm` of `at_mm` from the face's centre |
-| `clearance` | `box_mm: [x, y, z]`, `body`, `gap_mm: {"+X": [lo, hi], ...}`, optional `against` | a reference box (the board, the phone) is lowered into `body` from above until it touches, slid in X and Y until opposite gaps are equal (a loose part can move), then each listed side's gap is read. `against` (for example `"all"`, with the lid on) measures the gaps against other bodies than the one it was placed in. Fails if the box intersects, or comes to rest above the walls |
-| `min_wall` | `min_mm`, `axes` (default X Y Z), `grid_mm` (default 2) | rays along each axis on a grid; every stretch of a ray inside the material is a wall crossing, kept only when both ends leave through a face within 30° of square to the ray (a ray grazing a fillet or a hole's tangent is not a thin wall). The thinnest kept crossing, and where it is |
-| `interference` | `a`, `b`, `max_mm3` | volume of the intersection of two bodies: "the lid closes" without it passing through the case |
-| `unchanged` | `before` (the starting STEP), `except` (boxes in the starting part's frame), `tol_mm3`, `size_tol_mm` | edit briefs only: the volume of the symmetric difference of before and after, outside the edited region, is at most `tol_mm3`; the overall size is unchanged within `size_tol_mm`. An edit sheet also names `base_sheet`, and every item of the starting part's sheet is scored again (§4.7: "nothing else changed") |
+Four primitives do most of the work, all built on FreeCAD's `Part` only:
+**the exact bounding box** (`optimalBoundingBox`; the loose one is wrong on
+curved faces), **rays** (a line intersected with the solid gives the stretches
+inside the material), **slices** (a section at a height, read in polar form
+around the part's axis), and **booleans** (intersection volume).
+
+| kind | `of` | numbers | how it is measured |
+|---|---|---|---|
+| size | `extent` | `mm`, `tol_mm` (one or per axis), `by: bbox \| faces` | bounding box in the frame. `faces` measures between the largest outer planar faces instead, so hinge knuckles or a boss do not count |
+| size | `profile` | `widest_in` (fraction of height), `over_ends_min` | outer width from slices at 2 % steps of the height: where the widest is, and how much wider than the base and the neck slices |
+| size | `angle` | `between: [axis, axis]`, `deg`, `tol_deg` | the angle between the largest planar faces whose normals are within 10° of each named axis |
+| size | `hole` | `diameter_mm: [[lo, hi], ...]`, `axis` | every round hole of the body, each inside one of the ranges (an M2.5 pilot, or an insert bore) |
+| count | `bodies` | `equals` or `min`/`max`, `min_volume_mm3` | solids above the volume (default 1 mm³) |
+| count | `holes` | as above, `diameter_mm`, `axis` | cylindrical faces whose axis lies outside the material, grouped by axis line, kept when they cover ≥ 270° (a fillet is not a hole) |
+| count | `openings` | as above, `face`, `min_mm` | through-openings on a face (below) |
+| count | `ribs` | `equals`, `spacing_tol_deg`, `min_height_mm`, `min_coverage`, `height_variation_max_mm` | each slice in polar form, outer radius against angle at 0.5°; a rib is a peak at least `min_height_mm` above the radius between peaks. Counted per slice, spacing from the peaks' angles, coverage as the share of the height a rib is present in, and each rib's height above the body along its length |
+| position | `hole` | `ref`, `at_mm` (list), `tol_mm` | a round hole within `tol_mm` of each point, in the reference's frame |
+| position | `opening` | `ref`, `face`, `at_mm`, `tol_mm`, optional `admits_mm` (+ `corner_radius_mm`), `covers_fraction`, `min_area_mm2`, `region_mm` | an opening whose centre is within `tol_mm` of the point. `admits_mm` means a rectangle that size, centred on the point, is open everywhere (the plug overmould, or the camera bump plus its margin). `region_mm` + `min_area_mm2` totals open area over a region (ventilation over the processor) |
+| position | `opening_or_bump` | as `opening` | an opening, or the outer surface raised by at least 0.3 mm (a TPU button), at the point |
+| position | `axis` | `body`, `parallel_to`, `near_edge_mm` | the main cylindrical axis of a body (the pin): parallel to a frame axis, and within the distance of one of the bounding box's edges along it |
+| clearance | `ref` | `ref`, `gap_mm: {"+X": [lo, hi], ...}`, `against`, optional `retains` | the placed reference's gap on each listed side, read by extending that face outward and intersecting. `against` reads gaps against other bodies (`"all"`, with the lid on). `retains: {face, inset_mm, min_fraction}`: material over that face at least `inset_mm` in from each edge, on the stated share of the edge (the phone's lip) |
+| clearance | `edge_distance` | `body`, `min_mm` | every round hole's rim at least that far from the boundary of the faces it enters and leaves, which includes where a gusset meets the face |
+| wall | `min` | `min_mm`, `axes`, `grid_mm` | rays along each axis on a grid; every stretch inside the material is a crossing, kept only when both ends leave through faces within 30° of square to the ray (a ray grazing a fillet or a hole's tangent is not a thin wall). The thinnest kept crossing, and where |
+| wall | `faces` | `faces`, `range_mm` | rays in from each listed face: the typical (median) first crossing is the face's wall, which must fall in the range. The minimum is the `min` item's job |
+| interference | `overlap` | `a`, `b`, `max_mm3`, optional `max_gap_mm` | intersection volume of two bodies. `max_gap_mm`: points on `a`'s topmost upward faces (the rim, where the lid seats) are each at most that far from `b` |
+| interference | `fit` | `shaft`, `bores`, `diametral_mm` | the shaft body's cylinder against each coaxial bore in the other bodies: diametral clearance in range |
+| motion | `turn` | `moving`, `fixed`, `axis_from`, `min_deg`, `step_deg`, `max_mm3` | the axis is `axis_from`'s main cylinder (the pin). `moving` is turned in steps of `step_deg` (default 2°), each way, with every `fixed` body's overlap checked. Passes when one direction reaches `min_deg` with no overlap above `max_mm3` at any step. The coaxial pin is excluded from the lid's check, since it sits in the lid's knuckles by design |
+| present | `vessel` | `rim_margin_mm` | rays out from the axis at every height below the rim less the margin, and down from the axis: every ray meets material (closed sides and bottom). A ray up from the axis meets none (open top) |
+| present | `countersink` | `on: outer \| face`, `diameter_mm`, `deg`, `tol_deg` | each hole has a coaxial cone at the stated end: top diameter and included angle. `outer` is the end farther from the part's centroid, which for an L bracket is the wall side of the upright and the top of the arm |
+| present | `corner_web` | `min_leg_fraction` | a raster silhouette of the part along its thinnest axis. In the L's inside corner, each leg of the web is how far along the arm material reaches beyond the arm's own thickness. Both legs at least that share of their arms; one solid |
+| present | `region` | `region_mm`, `filled: true \| false`, `min_fraction` | a box relative to the bounding box is solid, or empty, by sampled points. The escape hatch for an item no other `of` covers |
+| visual | — | — | not scored here: carried for the blind person |
+| *edit* | `unchanged` | `before`, `except`, `tol_mm3`, `size_tol_mm` | edit briefs: the symmetric difference of before and after outside the edited boxes is at most `tol_mm3`, and the overall size is unchanged. An edit sheet names `base_sheet`, and every item of the starting part's sheet is scored again (§4.7) |
 
 **Openings** are found by casting rays along the face's inward normal over a
-1 mm grid of the face. A cell is open when the ray meets no material within
-`depth_mm` (default 5) of the outer face. Open cells are joined into
-connected regions; a region touching the grid's side or bottom border is the
-air beside a rounded corner, not an opening, and is dropped. A notch that runs
-up to the top edge (a case whose lid is separate) is kept. Each opening has a
-size and a centre, which is what `on_face` and the filters read. `min_mm`
-drops slivers.
-
-`interference` and `on_face` go one beyond the list in MAX-39: "the lid
-closes" is §4.4's own example and needs the first; "a feature on a named
-face" needs a position as well as a count, which is the second.
+1 mm grid of the face (0.25 mm inside an `admits_mm` rectangle). A cell is
+open when the ray meets no material within `depth_mm` (default 5) of the
+outer face. Open cells are joined into connected regions. A region touching
+the grid's side or bottom border is the air beside a rounded corner, not an
+opening, and is dropped. A notch that runs up to the top edge (a case whose
+lid is separate) is kept. Each opening has a size, an area and a centre.
 
 ## 4. The worked example: the Pi 5 case
 
 From the saved session `process-89322-1791950686`: a 92 × 62 × 28 mm case,
-base 23 974 mm³ and lid 11 602 mm³, ports cut in `+X` (Ethernet, two USB-A
-stacks) and `-Y` (USB-C, two micro-HDMI), four standoffs, a GPIO slot in the
-lid. Its replay on the kernel took 3.9 s with no model. The example sheet has
-seven items: overall size, two bodies, the board (85 × 56 × 17.6 mm) fits
-with 0.5–3 mm side gaps and clears the lid, three openings on a long side,
-three on a short side, a slot in the top, minimum wall ≥ 1.2 mm, and the lid
-does not intersect the case. Each number is written from the brief and the
-board's drawing, not read off this build, and the PR reports what the build
-scored, including any item it fails.
+base 23 974 mm³ and lid 11 602 mm³. Ports are cut in `+X` (Ethernet, two
+USB-A stacks) and `-Y` (USB-C, two micro-HDMI), with four standoffs and a
+GPIO slot in the lid. Its replay on the kernel took 3.9 s with no model.
 
-## 5. The ledger
+The example sheet has eight items: overall size, two bodies, the board placed
+on its holes, the six edge ports positioned against the board, the minimum
+wall, and the lid seating with no overlap. Its numbers are written from the
+brief and the board's published sizes, never read off this build, and the PR
+reports what the build scored, including any item it fails. It is an
+example of the format. It is not brief 3's sheet, which is the user's
+(MAX-38).
+
+## 5. The draft briefs, item by item
+
+All 39 items of `BASELINE_BRIEFS.md` (2026-10-23 draft) map onto §3. Five
+are `visual`, so 34 are the scorer's.
+
+| Brief | Item | Sheet item |
+|---|---|---|
+| 1 vase | 1 height · 2 bulge | `size/extent` · `size/profile` |
+| | 3 twelve ribs, 30° ± 2° · 4 rib height varies ≤ 1 mm · 5 covers ≥ 70 % | `count/ribs` with `spacing_tol_deg`, `height_variation_max_mm` and `min_coverage` |
+| | 6 wall · 7 holds water | `wall/min` · `present/vessel` |
+| 2 iPhone | 1 fits, 0.1–0.8 mm · 2 lip ≥ 0.8 mm | `clearance/ref` with a rounded `box_mm` and `retains` |
+| | 3 walls 1.2–2.5 | `wall/faces` |
+| | 4 camera · 5 USB-C admits 12.5 × 7 · 7 speakers | `position/opening` with `admits_mm` (camera, plug) and `covers_fraction` (grilles) |
+| | 6 side buttons | `position/opening_or_bump` |
+| 3 Pi 5 | 1 standoffs · 2 screw holes | `position/hole` · `size/hole` with two ranges |
+| | 3 board fits · 4 six edge ports | `clearance/ref` · `position/opening` with `admits_mm` |
+| | 5 ventilation ≥ 100 mm² · 6 lid seats · 7 wall | `position/opening` with `region_mm` · `interference/overlap` with `max_gap_mm` · `wall/min` |
+| 4 hinge | 1 size without knuckles · 2 wall · 3 three bodies | `size/extent` with `by: faces` · `wall/faces` · `count/bodies` |
+| | 4 axis on a long back edge · 5 pin clearance | `position/axis` · `interference/fit` |
+| | 6 opens to 90° · 7 closes | `motion/turn` · `interference/overlap` with `max_gap_mm` |
+| 5 bracket | 1 arms and 90° · 2 section | `size/extent` + `size/angle` (two items, or the sheet's 4–8 limit decides) · `size/extent` + `wall/faces` |
+| | 3 gusset · 4 holes · 5 countersinks · 6 edge distance | `present/corner_web` · `count/holes` · `present/countersink` · `clearance/edge_distance` |
+
+**What is weaker than the draft's wording**, so the briefs can be reworded
+or the weakness accepted:
+
+- **Brief 2, item 6, "a raised button".** A bump of 0.3 mm or more at the
+  point. That says a button is there, not that it presses.
+- **Brief 1, item 7, "holds water"** is measured as geometry: closed sides
+  and bottom, open top. It says nothing about a print's porosity.
+- **Brief 3, item 6, "no gap over 0.5 mm along the joint"** is read at the
+  base's rim only. A lid that touches the rim but leaves a gap on a lip's
+  inner wall passes.
+- **Brief 4, item 6** assumes the pin is the axis. A living hinge or a hinge
+  with no separate pin has no `axis_from` body, and reads `could_not_measure`.
+  Item 3 already requires a separate pin, so that brief is consistent.
+- **Brief 5, item 1, "at 90°"** is measured between faces. An arm that is
+  bent but has flat faces at 90° passes; nothing in the brief makes that
+  likely.
+- **Brief 5, item 3, "triangular"** is not checked. A web of any shape whose
+  legs reach far enough passes.
+- **Brief 5's item 1 bundles three numbers** and item 2 two. A sheet item is
+  one measurement, so either they are split (and the 4–8 limit is raised to 10
+  for this brief) or one item holds several numbers that all must pass. The
+  format allows the second; the user decides which reading the brief means.
+- **Every position item depends on a reference placed by fit or
+  registration** (§2.1). Where the brief's reference numbers are wrong (the
+  draft's **[check]** values), the scorer is wrong with them. It reads them
+  from the sheet and holds none of its own.
+
+## 6. The ledger
 
 - **`condition` is configuration**, so it goes in `config` beside `model`
   (which is already recorded per run there, from `llm.MODEL`, at record
@@ -130,7 +239,7 @@ scored, including any item it fails.
   `unknown` group of its own.
 - `describe` shows `[K]` and so on, and shows `[?]` for unknown.
 
-## 6. Condition K: the bare-kernel MCP
+## 7. Condition K: the bare-kernel MCP
 
 `benchmark/kernel_mcp.py`, a stdio MCP server written against the protocol
 directly (JSON-RPC 2.0, one message per line): `initialize`, `tools/list`,
@@ -158,17 +267,26 @@ Tested by driving the server as a subprocess over stdio against the real
 kernel (`tests/_kernel_harness.py`'s skip when none is installed), and
 verified from a real MCP client, Claude Code, with `--mcp-config`.
 
-## 7. Commits after approval
+## 8. Commits after approval
 
 1. The sheet format and validator, with the example sheet (no geometry yet).
-2. The scorer, one kind per commit with its pass/fail parts, each check
+2. The primitives (bounding box, rays, slices, booleans) and the reference
+   placement.
+3. The kinds, a few per commit, each `of` with a part that passes and one
+   that fails, built in the test from plain `Part` solids. Each check is
    broken on purpose and its test seen to fail.
-3. The ledger's `condition`.
-4. `bare` scripts in the kernel, then the MCP server.
-5. The Pi 5 example scored on the real replayed build, and the PR's "not
+4. The ledger's `condition`.
+5. `bare` scripts in the kernel, then the MCP server.
+6. The Pi 5 example scored on the real replayed build, and the PR's "not
    verified" list.
 
-## 8. Not in this PR
+All 22 `of`s in §3 is a large scorer. If you would rather land it in two PRs,
+the split is: the Pi 5 example's needs plus the six in MAX-39 first (`size`,
+`count`, `position`, `clearance`, `wall`, `interference`, `unchanged`), then
+`profile`, `ribs`, `motion`, `vessel`, `countersink`, `corner_web` and
+`opening_or_bump` once the briefs that need them are frozen.
+
+## 9. Not in this PR
 
 The briefs and their sheets (MAX-38); the runner that runs a brief under a
 condition and records it; any blind visual scoring; condition A's Fusion MCP
