@@ -24,6 +24,10 @@ find it:
 - **Condition B2** (§6.6): an Opus lead that delegates bounded tasks to
   Haiku workers running in parallel. It has to match B's pass rate at a
   lower cost and in less time, or it does not ship.
+- **A general core API** (§6.7) replaces the 43 catalog actions as the
+  agent's vocabulary: CAD operations in any orientation, selectors, features
+  that follow the body's own surface, and part kinds (enclosures, hinges,
+  gears) as a library built on the core.
 
 ## 1. The claim this pivot has to earn
 
@@ -231,8 +235,8 @@ waits.
 
 | Tool | Backed by | What it gives a frontier model |
 |---|---|---|
-| `action(id, slots)` | the 42 catalog actions, typed from their slots | Guarded operations, and the fast path: a silent failure becomes a refusal |
-| `script(code)` | kernel or Fusion, transactional, preflighted | **Escape hatch.** The vase's ribs failed for lack of one. Postconditions below |
+| `action(id, slots)` | the 43 catalog actions today; the core API and its library after §6.7 | Guarded operations, and the fast path: a silent failure becomes a refusal |
+| `script(code)` | kernel or Fusion, transactional, preflighted | **Escape hatch.** The vase's ribs failed for lack of one. After §6.7, scripts call the core API, so the guards come with it. Postconditions below |
 | `state()` | the existing state dict | Measured facts, not a render |
 | `measure(a, b)` / `wall_thickness(region)` / `clearance(a, b)` / `interference()` / `section(plane)` / `mass()` | new, on the kernel's geometry | Numbers for the questions models misjudge from pictures |
 | `check(scope)` | `check_geometry`, `check_plan`, spec findings, the acceptance list | Measurement on demand, as findings with numbers |
@@ -375,6 +379,151 @@ time minus the time the workers actually took). **Lead tokens spent fixing
 worker output** is the number that decides it: if it eats the saving, B2
 loses to B.
 
+### 6.7 A general core API, with part kinds as a library
+
+**The problem.** The catalog's 43 actions were built for models that could
+not write geometry: each brief they failed on became an action. That was
+right for those models. For a frontier model it is an odd, narrow
+vocabulary to think in.
+
+- **About 17 are named after one kind of part.** Vessels: `revolve_profile`
+  (rim and foot diameters), `revolve_curved_profile` (bulge), `clear_void`.
+  Mugs: `sweep_handle`. Bands on a round body: `flute_band`, `groove`,
+  `radial_ribs`, `perforate_surface`. Case macros: `enclosure`,
+  `fitted_case`, `hinge`, `pin_socket`. Gears: `spur_gear`, `stack_gear`,
+  `gear_train`, `assemble_gears`.
+- **The general ones are narrower than they look.** Most shapes start on a
+  horizontal plane at a `base_z`; only `face_pocket`, `rod` and `angled_cut`
+  work in another direction. Four extrudes (rectangle, polygon, ellipse,
+  outline) and five cuts (pocket, slot, hole, counterbore, face pocket) are
+  each one operation with a different profile. `loft` joins two circles and
+  nothing else.
+- **Edges are picked by a few words.** `fillet_edges` and `chamfer_edges`
+  take `where` = `all`, `top`, `bottom` or `vertical`
+  (`helpers.pick_edges`). "The edges of the opening" or "the face the user
+  picked" cannot be said.
+- **Surface features make the model describe the body.** `radial_ribs`,
+  `flute_band`, `perforate_surface` and `groove` take
+  `surface_dia_bottom_mm` / `surface_dia_top_mm`, which describe a straight
+  cone. That is why the vase's ribs could not be built: the kernel knew the
+  bulging surface, and the action asked the model for two diameters instead.
+- **Missing:** a profile with arcs and splines on any plane or face, sweep
+  along a path, loft between arbitrary profiles, mirror, move and rotate,
+  split by a plane, offset and thicken, draft, countersunk and threaded
+  holes.
+
+**1. The core operations.** One operation per CAD concept, in any
+orientation, each keeping the guards the kernel already has (a valid solid,
+volume changing in the declared direction, a refusal instead of a silent
+failure):
+
+| Operation | Covers today's |
+|---|---|
+| `profile(plane_or_face, segments)` — lines, arcs, circles, splines, rounded corners | the shape half of every extrude and revolve |
+| `extrude(profile, distance, operation)` | `extrude_rectangle`, `extrude_polygon`, `extrude_ellipse`, `extrude_outline`, `cut_pocket`, `slot_cut`, `face_pocket` |
+| `revolve(profile, axis, angle)` | `revolve_profile`, `revolve_curved_profile`, `revolve_outline` |
+| `sweep(profile, path)` | `sweep_handle`, `rod` |
+| `loft(profiles)` | `loft` |
+| `boolean(target, tool, operation)` | `combine` |
+| `shell(body, faces, wall)` | `shell_body`, `clear_void` |
+| `fillet(edges, r)` / `chamfer(edges, d)` | `fillet_edges`, `chamfer_edges` |
+| `hole(face, centres, kind)` — simple, counterbore, countersink, thread | `hole`, `counterbore` |
+| `pattern(features, linear / circular / along a path)` | `pattern_rectangular`, `pattern_circular` |
+| `mirror(features, plane)`, `transform(body, move, rotate)` | — |
+| `split(body, plane_or_face, keep)` | `angled_cut` |
+| `offset(face, distance)`, `thicken(face, wall)`, `draft(faces, angle)` | — |
+| `text(face, string, depth)` | `emboss_text` |
+| `parameters(names, values)` | `user_parameters` |
+
+Components, joints, limits and links (`make_component`, `joint`,
+`joint_limit`, `motion_link`) are already general and stay as they are.
+
+**2. Selectors instead of fixed words.** Every operation that takes faces or
+edges takes a selector, resolved by the kernel against the body as it is
+now and reported back with what it matched ("4 edges, 47.0 mm each"):
+
+- by geometry: `faces(normal="+X")`, `faces(at="max Z")`,
+  `edges(parallel="Z")`, `edges(kind="circle", dia_mm=3.2)`
+- by relation: `edges(between=(face_a, face_b))`, `edges(of=face)`,
+  `faces(made_by=step)` (the recipe step that made them; `face_origin.py`
+  already answers this for several actions)
+- by the user: `picked(n)`, the faces chosen in the Mac app (`faces.py`)
+
+A selector that matches nothing, or more than the agent said to expect, is a
+refusal, as today's `where` already is.
+
+**3. Features that follow the body.** Ribs, flutes, perforations, grooves
+and knurls are placed on the body's real surface, which the kernel reads.
+The agent states what it wants (count, width, depth, from and to heights);
+it never states the surface's diameters. A guard that refuses one says
+which part of the surface did not fit and by how much, not a generic depth
+complaint. This is item 3 of `PROMPT_FRONTIER_PIVOT.md` (the vase), done
+once for every surface feature.
+
+**4. Part kinds as a library on the core.** Enclosures, fitted cases,
+hinges, pin sockets and gears hold real knowledge: lid fits, knuckle
+clearances, involute teeth. They become library functions written in core
+operations, which the agent can call, read or ignore. They are no longer
+the vocabulary it has to think in. Each is documented with what it builds
+and what it assumes, and each records into the recipe as its own core
+operations, so a user can edit one feature inside it.
+
+**5. The shape: a Python API, not 43 tool schemas.** On the kernel an action
+is already a Python function in `kernel/athena_kernel/ops.py`. Frontier
+models write Python against a well-documented API far more reliably than
+they fill in many forms with odd fields, so the main way to build becomes
+`script(code)` calling the core API, with the guards inside the API's
+functions. Every core call records into the recipe with its arguments, so a
+script made of core calls replays and edits like today's actions. Code that
+reaches past the API (raw FreeCAD or OpenCASCADE) is recorded as a script
+step: it replays, but it has no named parameters to edit, and the log
+counts it (§6.1).
+
+The names and style are modelled on **CadQuery or build123d**: open-source
+Python CAD libraries on OpenCASCADE, the kernel FreeCAD uses, which models
+already know from training data. Whether to adopt one or only borrow its
+vocabulary is open (§9): neither its licence nor whether it runs inside
+Athena's FreeCAD process has been checked.
+
+**What must not break.** Four modules read action ids and slots directly:
+`plan_repair.py` (29 references), `design_checks.py` (33), `face_origin.py`
+(5) and `rewind_edit.py`, along with `pipeline.py` and the agents. Saved
+sessions hold recipes of today's ids. So:
+
+- Each of today's 43 actions is re-implemented as a library function over
+  the core, **with the same id and slots**, so saved recipes replay and the
+  checks keep working.
+- The checks then move one at a time from reading slots to reading measured
+  geometry (a hole is found on the part, not in the `hole` action's slots),
+  which they need anyway once a script can make a hole.
+- The old ids stop being tools the agent is shown as soon as the core and
+  library cover them. They are deleted only when nothing reads them (§8).
+- The Fusion templates do not get a core API for free. Either each core
+  operation gets a Fusion template, as each action has today, or B moves to
+  the kernel for its comparison with A and the CAD system is recorded as a
+  variable (§9).
+
+**How the switch is measured**, on the search set, as one more change in
+the benchmark:
+
+- **Before:** the §4.1 failure list tags each failure that needs an
+  operation the catalog lacks (sweep, loft between profiles, off-axis
+  features, a feature on a curved surface). That is the gap the core is
+  meant to close.
+- **B with the catalog against B with the core**, same model and briefs:
+  pass rate; tool calls and tokens per passing part; refusals per run;
+  scripts that reach past the API (falling means the core covers more);
+  prompt size.
+- **No regression on covered families.** The Pi 5 case, the mug and the box
+  must pass as often as before, and `test_kernel`, `test_kernel_gears` and
+  `test_kernel_pipeline` stay green with every old id replaying through the
+  library.
+- **Improvement on uncovered families.** The vase with ribs, the bracket
+  with a gusset, the cable clip and the knob are where the core has to earn
+  its place.
+- **Every core guard broken on purpose** and its test seen to fail, as for
+  every guard before it.
+
 ## 7. Phase 3 — decide from the table
 
 After the search-set pass:
@@ -404,6 +553,8 @@ Only after Phase 3, as its own commits, after listing every reference:
   retry escalation tuned to weak models; `_rebuild_warranted` (and #327's
   question with it). Their measured checks survive inside `check`.
 - NVIDIA provider, `model_bench.py`'s NVIDIA candidate list.
+- Old catalog ids (§6.7), once no recipe, check or prompt reads them. Saved
+  sessions are migrated first, or the ids stay as library functions.
 - Prompts: cut the tutorial sections the benchmark shows a frontier model
   does not need. Measure prompt length against pass rate; do not cut blind.
 
@@ -423,10 +574,16 @@ Only after Phase 3, as its own commits, after listing every reference:
 6. **Which third-party tool is condition D**, once B beats A?
 7. **B2's lead and workers.** Opus lead with Haiku workers as proposed, or
    also Sonnet as the lead? Each lead model is another full set of runs.
-8. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
+8. **The core API's shape (§6.7).** Adopt CadQuery or build123d inside the
+   kernel, or write Athena's own API borrowing their names? Their licences
+   and whether they run inside Athena's FreeCAD process are unchecked.
+9. **The core on Fusion.** Write a Fusion template per core operation, or
+   run B on the kernel for its comparison with A and record the CAD system
+   as a variable?
+10. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
-9. **Free tier.** Is a free NVIDIA path still a product requirement, or can
+11. **Free tier.** Is a free NVIDIA path still a product requirement, or can
    it go after Phase 3?
 
 ## 10. Order and size
@@ -440,8 +597,9 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 2 Tools the 0c failure list points at, one per PR | 0c, 1 | large |
 | 2b Knowledge tables + research fix | 0c | medium |
 | 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large |
+| 2d Core API and selectors; surface-following features; old ids re-implemented as a library (§6.7) | 0c, Q8 | large, several PRs |
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
-| 3 Search-set pass, decision | 0d, 2, 2c | runs, not code |
+| 3 Search-set pass, decision | 0d, 2, 2c, 2d | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |
 | Condition D | 3 | runs |
@@ -462,6 +620,9 @@ mutation-checked, and a "not verified" list at the end.
 - B2 loses pass rate to B, or the lead's tokens spent fixing worker output
   cancel the saving: delegation is not worth its hand-offs, and the product
   is B.
+- The core API does not raise the pass rate on uncovered families, or
+  lowers it on covered ones: the catalog's narrowness was not what limited
+  the agent.
 - B's lead over A shrinks with each model release and the durable column
   does not hold it: the harness is a stopgap, not a product.
 
