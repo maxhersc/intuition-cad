@@ -30,7 +30,10 @@ STEPs: the starting part and the result.
 `agents`, `pipeline`, `fusion_actions`, `plan_repair` or `athena_kernel`.
 **Every reference number (a board's holes, a phone's size, a connector's
 opening) comes from the sheet.** The scorer knows no part, board or
-connector, so `design_knowledge`'s tables cannot reach it.
+connector, so `design_knowledge.BOARDS` and `CONNECTORS` cannot reach it.
+That matters most for the Pi 5: the code that lays out Pi cases from those
+tables is what MAX-23 removes, and the scorer is what has to show whether the
+agent manages without it.
 
 Measured on the Pi 5 STEP below: reading it takes 0.02 s, a point-in-solid
 test 0.6 ms and a line-against-solid intersection 2 ms. The ray-based
@@ -238,6 +241,15 @@ or the weakness accepted:
   recovered, as MAX-40 asks. The cost is that pipeline history sits in an
   `unknown` group of its own.
 - `describe` shows `[K]` and so on, and shows `[?]` for unknown.
+- **`commit` is a new top-level column**: the checkout's `git rev-parse
+  --short HEAD`, with `+dirty` when the tree has uncommitted changes, and `""`
+  when git cannot be asked. The removal of the object-specific tools
+  (MAX-23, `OBJECT_TOOLS.md`) scores the same briefs on the pipeline before
+  and after each of its six steps, and this column is what tells those rows
+  apart. It is an outcome field, not configuration, for the reason the
+  adoption fields give: in `config` it would split every group by commit,
+  and no configuration would ever reach two runs. A before/after table
+  filters rows by commit instead.
 
 ## 7. Condition K: the bare-kernel MCP
 
@@ -269,22 +281,34 @@ verified from a real MCP client, Claude Code, with `--mcp-config`.
 
 ## 8. Commits after approval
 
+The first use is no longer the A/K/B comparison. The removal of the
+object-specific tools (MAX-23) scores the Pi 5, iPhone 16, hinged-box and
+vase briefs on today's pipeline before and after each step, starting with
+the Pi 5. So the order follows the Pi 5 sheet first:
+
 1. The sheet format and validator, with the example sheet (no geometry yet).
-2. The primitives (bounding box, rays, slices, booleans) and the reference
-   placement.
-3. The kinds, a few per commit, each `of` with a part that passes and one
-   that fails, built in the test from plain `Part` solids. Each check is
-   broken on purpose and its test seen to fail.
-4. The ledger's `condition`.
+2. The primitives (bounding box, rays, booleans) and reference placement,
+   by fit and by registration on holes.
+3. The Pi 5's kinds: `position/hole`, `position/opening` (with `admits_mm`
+   and `region_mm`), `count`, `clearance/ref`, `size/extent`, `size/hole`,
+   `wall/min`, `interference/overlap`. Each with a part that passes and one
+   that fails, built in the test from plain `Part` solids; each check broken
+   on purpose and its test seen to fail.
+4. The ledger: `condition` and `commit`.
 5. `bare` scripts in the kernel, then the MCP server.
-6. The Pi 5 example scored on the real replayed build, and the PR's "not
-   verified" list.
+6. The Pi 5 example scored on the real replayed build.
+7. Then the other three removal briefs' kinds: the iPhone's
+   (`clearance` with a rounded box and `retains`, `wall/faces`,
+   `opening_or_bump`), the hinged box's (`size/extent by faces`,
+   `position/axis`, `interference/fit`, `motion/turn`), and the vase's
+   (`size/profile`, `count/ribs`, `present/vessel`).
+8. Last, the bracket's (`size/angle`, `present/countersink`,
+   `present/corner_web`, `clearance/edge_distance`) and `unchanged`, since
+   no removal step uses them.
 
 All 22 `of`s in §3 is a large scorer. If you would rather land it in two PRs,
-the split is: the Pi 5 example's needs plus the six in MAX-39 first (`size`,
-`count`, `position`, `clearance`, `wall`, `interference`, `unchanged`), then
-`profile`, `ribs`, `motion`, `vessel`, `countersink`, `corner_web` and
-`opening_or_bump` once the briefs that need them are frozen.
+the split is after step 6: the Pi 5 and the instruments in this one, and steps
+7–8 in the next, which can then follow the briefs as they are frozen.
 
 ## 9. Not in this PR
 
