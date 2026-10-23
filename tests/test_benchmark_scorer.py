@@ -78,7 +78,7 @@ subprocess.run([str(FREECAD), str(ROOT / "tests" / "_benchmark_fixtures.py")],
 STEP = {p.stem: str(p) for p in FIX.glob("*.step")}
 
 section("The fixtures were built")
-check("every fixture part exists", len(STEP) >= 17, sorted(STEP))
+check("every fixture part exists", len(STEP) >= 21, sorted(STEP))
 
 PI = json.loads((ROOT / "benchmark" / "sheets" / "examples"
                  / "pi5-case.json").read_text())
@@ -199,6 +199,33 @@ CASES = [
                                    region_mm=[40, 8, 18, 50, 12, 22],
                                    filled=True)]),
      "bracket_good", "bracket_bad", "solid"),
+    # Each of these isolates one part of a measurement that the cases above
+    # cannot reach, found by breaking that part and seeing nothing fail.
+    ("position/opening, a port too small for its plug",
+     pi(PI_ITEM["edge-ports"]), "case_good", "case_small_port", "blocked"),
+    ("interference/overlap, a tilted lid", pi(PI_ITEM["lid-seats"]),
+     "case_good", "case_lid_tilted", "gap at the rim"),
+    ("present/countersink, on the wrong side",
+     sheet([item("present", "countersink", diameter_mm=[8, 9], deg=90,
+                 tol_deg=5)]),
+     "bracket_good", "bracket_inside", "no countersink on that side"),
+    ("wall/min, round corners and fillets",
+     sheet([item("wall", "min", min_mm=1.4)]), "phone_good", "phone_bad",
+     "thick"),
+    ("count/openings beside round corners",
+     sheet([item("count", "openings", face="-X", equals=1, min_mm=[3, 3])]),
+     "phone_good", "phone_bad", "opening(s)"),
+]
+
+#: Parts that must pass, read in ways no failing part can show.
+EXTRA = [
+    ("a filleted notch and a hollow boss's outside are not holes: four holes",
+     sheet([item("count", "holes", equals=4)]), "plate_holes"),
+    ("a vase lying on its side is stood up and holds water",
+     sheet([item("present", "vessel")], frame=VASE_FRAME), "vase_lying"),
+    ("...and bulges", sheet([item("size", "profile", widest_in=[0.33, 0.67],
+                                  over_ends_min=1.15)], frame=VASE_FRAME),
+     "vase_lying"),
 ]
 
 # The edit case needs its base sheet on disk beside it.
@@ -217,9 +244,11 @@ EDIT = {"schema": 1, "brief": "edit", "kind": "edit", "base_sheet": "edit-base",
 pairs = []
 for label, sh, good, bad, _ in CASES:
     pairs += [(sh, STEP[good], None), (sh, STEP[bad], None)]
+pairs += [(sh, STEP[part], None) for _, sh, part in EXTRA]
 pairs += [(EDIT, STEP["edit_after_ok"], STEP["case_good"]),
           (EDIT, STEP["edit_after_bad"], STEP["case_good"])]
 results = scorer.score_many(pairs, sheets_dir=SHEETS)
+extra_results = results[2 * len(CASES):2 * len(CASES) + len(EXTRA)]
 
 
 def first(result):
@@ -251,10 +280,9 @@ check("an edit sheet scores the starting part's items again, as base:",
 section("What the measurements read, beyond pass and fail")
 
 by_label = {label: k for k, (label, *_rest) in enumerate(CASES)}
-plate_all = scorer.score(sheet([item("count", "holes", equals=4)]),
-                         STEP["plate_holes"])
-check("a filleted notch and a hollow boss's outside are not holes: four holes",
-      first(plate_all)["result"] == "pass", first(plate_all))
+for (label, _, part), res in zip(EXTRA, extra_results):
+    check(f"{label} ({part})", first(res)["result"] == "pass",
+          f"{first(res)['why']} {json.dumps(first(res)['measured'])[:300]}")
 ports = first(results[2 * by_label["position/opening"]])["measured"]["ports"]
 check("an opening's centre is placed past the 1 mm raster, to 0.05 mm",
       all(p["off_mm"] <= 0.05 for p in ports), [p["off_mm"] for p in ports])
@@ -293,4 +321,4 @@ check("a STEP that is not a part could not be measured",
                          str(TMP / "missing.step")))["result"]
       == "could_not_measure")
 
-raise SystemExit(report(min_checks=115))
+raise SystemExit(report(min_checks=130))

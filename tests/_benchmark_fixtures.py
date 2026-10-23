@@ -61,7 +61,8 @@ PORTS_X = [("eth", 10.2, 8.35, 17.5, 15.0), ("usb1", 29.1, 9.6, 16.0, 17.5),
 
 
 def pi_case(width=62.0, x_wall=2.0, hole_r=1.05, shift_one=0.0,
-            port_shift=0.0, drop_port=None, lid_z=26.0, vents=True):
+            port_shift=0.0, drop_port=None, lid_z=26.0, vents=True,
+            small_port=None, lid_tilt=0.0):
     """A two-part case. The defaults pass every item of the example sheet."""
     inner_x1 = 92.0 - x_wall
     base = box(0, 0, 0, 92, width, 26).cut(box(2, 2, 2, inner_x1, width - 2, 27))
@@ -77,6 +78,8 @@ def pi_case(width=62.0, x_wall=2.0, hole_r=1.05, shift_one=0.0,
         if name == drop_port:
             continue
         cx = bx + x + port_shift
+        if name == small_port:          # centred, but too small for the plug
+            w, h = 8.0, 3.0
         base = base.cut(box(cx - w / 2, -1, bz + z - h / 2,
                             cx + w / 2, 3, bz + z + h / 2))
     for name, y, z, w, h in PORTS_X:
@@ -84,6 +87,8 @@ def pi_case(width=62.0, x_wall=2.0, hole_r=1.05, shift_one=0.0,
         base = base.cut(box(inner_x1 - 1, cy - w / 2, bz + z - h / 2,
                             93, cy + w / 2, bz + z + h / 2))
     lid = box(0, 0, lid_z, 92, width, lid_z + 2)
+    if lid_tilt:                    # resting on the -X rim, raised at +X
+        lid.rotate(V(0, 0, lid_z), V(0, -1, 0), lid_tilt)
     if vents:                       # five slots over board (20..50, 15..40)
         for k in range(5):
             y = by + 17 + 5 * k
@@ -103,6 +108,11 @@ bad_base, bad_lid = pi_case(width=60.4, x_wall=1.0, hole_r=1.3, shift_one=1.0,
 save("case_bad", bad_base, bad_lid, box(200, 0, 0, 220, 20, 5))
 # Passes overlap, fails the rim gap: the lid floats 1 mm up.
 save("case_lid_high", *pi_case(lid_z=27.0))
+# Fails the rim gap only along +X: the lid rests on the -X rim and rises to
+# about 1.6 mm at the far side, so a gap read at one point can miss it.
+save("case_lid_tilted", *pi_case(lid_tilt=1.0))
+# Every port centred, but the USB-C opening is 8 x 3: too small for the plug.
+save("case_small_port", *pi_case(small_port="usbc"))
 
 # ── an edit: before, a good change, a change that broke something else ─────
 good_base, good_lid = pi_case()
@@ -169,11 +179,14 @@ save("rod_y", box(0, 0, 0, 80, 60, 45),
 PHONE = (147.6, 71.6, 7.8, 8.0)
 
 
-def phone_case(gap=0.2, lip=True, port=True, button=True):
+def phone_case(gap=0.2, lip=True, port=True, button=True, wall=1.8,
+               end_wall=3.8):
+    """The -X end wall is thicker than the rest, so the cavity is off the
+    case's centre and a reference placed in it has to slide to its gaps."""
     w, d, h, r = PHONE
-    wall, floor = 1.8, 1.5
-    cx0, cy0 = wall, wall
-    cx1, cy1 = wall + w + 2 * gap, wall + d + 2 * gap
+    floor = 1.5
+    cx0, cy0 = end_wall, wall
+    cx1, cy1 = cx0 + w + 2 * gap, cy0 + d + 2 * gap
     top = floor + h + 2 * gap + 1.5
     shell = rounded(0, 0, 0, cx1 + wall, cy1 + wall, top, r + wall)
     shell = shell.cut(rounded(cx0, cy0, floor, cx1, cy1, floor + h + 2 * gap,
@@ -185,7 +198,7 @@ def phone_case(gap=0.2, lip=True, port=True, button=True):
     pz = floor + gap + 3.9                      # the port's height
     if port:
         cy = cy0 + gap + d / 2
-        shell = shell.cut(box(-1, cy - 6.5, pz - 3.5, wall + 1, cy + 6.5,
+        shell = shell.cut(box(-1, cy - 6.5, pz - 3.5, cx0 + 1, cy + 6.5,
                               pz + 3.5))
     if button:
         bx = cx0 + gap + 40
@@ -196,8 +209,10 @@ def phone_case(gap=0.2, lip=True, port=True, button=True):
 
 
 save("phone_good", phone_case())
-# Fails: 1.2 mm gaps (fit), no lip (retains), no port, no button.
-save("phone_bad", phone_case(gap=1.2, lip=False, port=False, button=False))
+# Fails: 1.2 mm gaps (fit), no lip (retains), no port, no button, and
+# 1.0 mm walls.
+save("phone_bad", phone_case(gap=1.2, lip=False, port=False, button=False,
+                             wall=1.0, end_wall=1.0))
 
 # ── a vase ──────────────────────────────────────────────────────────────────
 
@@ -232,6 +247,10 @@ def bulge(z):
 
 
 save("vase_good", vase(bulge))
+# The same vase lying on its side: the frame has to stand it up.
+lying = vase(bulge)
+lying.rotate(V(0, 0, 0), V(0, 1, 0), 90)
+save("vase_lying", lying)
 # Fails: 11 ribs, a straight cylinder (no bulge), ribs over 40 % of the
 # height growing from 1 to 4 mm, and a hole in the side.
 # Twelve even ribs, so the count passes; they cover 40 % of the height and
@@ -280,5 +299,7 @@ def bracket(web=(80, 65), sink_side=1, deg=90.0, close_hole=False, tilt=0.0):
 save("bracket_good", bracket())
 # Fails: countersinks on the inside and at 82°, a hole 2.75 mm from the end,
 # a web reaching 20 % of the arms, the upright 2° off square.
+# Countersinks of the right size and angle, on the inner faces.
+save("bracket_inside", bracket(sink_side=-1))
 save("bracket_bad", bracket(web=(30, 25), sink_side=-1, deg=82.0,
                             close_hole=True, tilt=2.0))
