@@ -136,7 +136,8 @@ around the part's axis), and **booleans** (intersection volume).
 | count | `openings` | as above, `face`, `min_mm` | through-openings on a face (below) |
 | count | `ribs` | `equals`, `spacing_tol_deg`, `min_height_mm`, `min_coverage`, `height_variation_max_mm` | each slice in polar form, outer radius against angle at 0.5°; a rib is a peak at least `min_height_mm` above the radius between peaks. Counted per slice, spacing from the peaks' angles, coverage as the share of the height a rib is present in, and each rib's height above the body along its length |
 | position | `hole` | `ref`, `at_mm` (list), `tol_mm` | a round hole within `tol_mm` of each point, in the reference's frame |
-| position | `opening` | `ref`, `face`, `at_mm`, `tol_mm`, optional `admits_mm` (+ `corner_radius_mm`), `covers_fraction`, `min_area_mm2`, `region_mm` | an opening whose centre is within `tol_mm` of the point. `admits_mm` means a rectangle that size, centred on the point, is open everywhere (the plug overmould, or the camera bump plus its margin). `region_mm` + `min_area_mm2` totals open area over a region (ventilation over the processor) |
+| position | `opening` | `ref`, `ports` (each a `name`, a `side` in the reference's frame, `at_mm`, optional `admits_mm`), `tol_mm` | for each port, an opening whose centre is within `tol_mm` of the point. `admits_mm` means a rectangle that size, centred on the point, is open through the wall (the plug overmould, or the camera bump plus its margin) |
+| position | `open_area` | `ref`, `body`, `side`, `region_mm`, `min_area_mm2` | the open area over a region given in the reference's frame (ventilation over the processor) |
 | position | `opening_or_bump` | as `opening` | an opening, or the outer surface raised by at least 0.3 mm (a TPU button), at the point |
 | position | `axis` | `body`, `parallel_to`, `near_edge_mm` | the main cylindrical axis of a body (the pin): parallel to a frame axis, and within the distance of one of the bounding box's edges along it |
 | clearance | `ref` | `ref`, `gap_mm: {"+X": [lo, hi], ...}`, `against`, optional `retains` | the placed reference's gap on each listed side, read by extending that face outward and intersecting. `against` reads gaps against other bodies (`"all"`, with the lid on). `retains: {face, inset_mm, min_fraction}`: material over that face at least `inset_mm` in from each edge, on the stated share of the edge (the phone's lip) |
@@ -151,7 +152,7 @@ around the part's axis), and **booleans** (intersection volume).
 | present | `corner_web` | `min_leg_fraction` | a raster silhouette of the part along its thinnest axis. In the L's inside corner, each leg of the web is how far along the arm material reaches beyond the arm's own thickness. Both legs at least that share of their arms; one solid |
 | present | `region` | `region_mm`, `filled: true \| false`, `min_fraction` | a box relative to the bounding box is solid, or empty, by sampled points. The escape hatch for an item no other `of` covers |
 | visual | — | — | not scored here: carried for the blind person |
-| *edit* | `unchanged` | `before`, `except`, `tol_mm3`, `size_tol_mm` | edit briefs: the symmetric difference of before and after outside the edited boxes is at most `tol_mm3`, and the overall size is unchanged. An edit sheet names `base_sheet`, and every item of the starting part's sheet is scored again (§4.7) |
+| edit | `unchanged` | `except`, `tol_mm3`, `size_tol_mm` | edit briefs: the symmetric difference of before and after outside the edited boxes is at most `tol_mm3`, and the overall size is unchanged. An edit sheet names `base_sheet`, and every item of the starting part's sheet is scored again (§4.7) |
 
 **Openings** are found by casting rays along the face's inward normal over a
 1 mm grid of the face (0.25 mm inside an `admits_mm` rectangle). A cell is
@@ -192,7 +193,7 @@ are `visual`, so 34 are the scorer's.
 | | 6 side buttons | `position/opening_or_bump` |
 | 3 Pi 5 | 1 standoffs · 2 screw holes | `position/hole` · `size/hole` with two ranges |
 | | 3 board fits · 4 six edge ports | `clearance/ref` · `position/opening` with `admits_mm` |
-| | 5 ventilation ≥ 100 mm² · 6 lid seats · 7 wall | `position/opening` with `region_mm` · `interference/overlap` with `max_gap_mm` · `wall/min` |
+| | 5 ventilation ≥ 100 mm² · 6 lid seats · 7 wall | `position/open_area` · `interference/overlap` with `max_gap_mm` · `wall/min` |
 | 4 hinge | 1 size without knuckles · 2 wall · 3 three bodies | `size/extent` with `by: faces` · `wall/faces` · `count/bodies` |
 | | 4 axis on a long back edge · 5 pin clearance | `position/axis` · `interference/fit` |
 | | 6 opens to 90° · 7 closes | `motion/turn` · `interference/overlap` with `max_gap_mm` |
@@ -290,7 +291,7 @@ the Pi 5. So the order follows the Pi 5 sheet first:
 2. The primitives (bounding box, rays, booleans) and reference placement,
    by fit and by registration on holes.
 3. The Pi 5's kinds: `position/hole`, `position/opening` (with `admits_mm`
-   and `region_mm`), `count`, `clearance/ref`, `size/extent`, `size/hole`,
+   and `position/open_area`), `count`, `clearance/ref`, `size/extent`, `size/hole`,
    `wall/min`, `interference/overlap`. Each with a part that passes and one
    that fails, built in the test from plain `Part` solids; each check broken
    on purpose and its test seen to fail.
@@ -310,7 +311,42 @@ All 22 `of`s in §3 is a large scorer. If you would rather land it in two PRs,
 the split is after step 6: the Pi 5 and the instruments in this one, and steps
 7–8 in the next, which can then follow the briefs as they are frozen.
 
-## 9. Not in this PR
+## 9. What was built, and where it differs from this note
+
+Everything in §§2–7 is built and tested, with these differences:
+
+- **Speed.** Exact line intersections cost 3.7 ms each, and the first
+  build took 50 s a part. Scans (face rasters, wall rays, silhouettes, the
+  vessel's rays) now run on a 0.01 mm mesh with `Mesh.foraminate`, 0.45 ms
+  a ray. Every reported number still comes from the B-rep: an opening's
+  edges are bisected with exact rays, the thinnest wall is re-cast exactly,
+  and a plug is tried as a boolean. The Pi 5 example scores in about 4 s.
+- **Placement under a lip.** A reference dropped into a phone case rests on
+  the lip. It is then tried centred, starting at the cavity height read under
+  its own edges. Its gaps are read from its own flat sides, not its bounding
+  box, whose corners meet a case's rounded inner corners.
+- **The frame flips X, never Z**, when it needs a mirror's worth of
+  correction to stay a rotation: flipping Z turned a vase upside down.
+- **`position/open_area`** is its own `of`, rather than `region_mm` on
+  `position/opening`. **`edit`** is a tenth kind, used only on edit sheets.
+- **The real MCP client** is the official `mcp` Python SDK (2.3.0, in a
+  throwaway venv, not a dependency). Claude Code could not be used here: its
+  nested session's sign-in had expired.
+
+**The worked example on the real build.** The saved session
+`process-89322-1791950686`, replayed on the kernel (3.9 s, no model) and
+exported to STEP, scores **7/7 measured items** against
+`sheets/examples/pi5-case.json`. The measurements agree with the recipe's own
+requirements:
+- its openings come back at their sizes (13 × 7.5, 10.5 × 7.5, 17 × 14.5 and
+  15.5 × 17.5 mm), centred within 0.25 mm of each port;
+- its pilot holes are 2.0 mm;
+- its thinnest wall is 2.0 mm;
+- the board, registered on the four holes, sits on the standoffs with 1.5 mm
+  either side in X and 1.0 mm in Y;
+- the lid seats with no overlap and no gap.
+
+## 10. Not in this PR
 
 The briefs and their sheets (MAX-38); the runner that runs a brief under a
 condition and records it; any blind visual scoring; condition A's Fusion MCP
