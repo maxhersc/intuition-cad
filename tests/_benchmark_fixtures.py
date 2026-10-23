@@ -161,8 +161,9 @@ save("hinge_good", *hinge())
 save("hinge_bad", *hinge(pin_r=1.0, stop=True))
 # Fails "the pin runs along X": it runs along Y. Also a box 45 tall, which
 # fails a size-by-faces item asking for 43.
+# A block beside it makes the rod the third body by volume, as the pin is.
 save("rod_y", box(0, 0, 0, 80, 60, 45),
-     cyl(1.5, 70, (40, -5, 50), (0, 1, 0)))
+     cyl(1.5, 70, (40, -5, 50), (0, 1, 0)), box(200, 0, 0, 210, 10, 10))
 
 # ── a phone case ────────────────────────────────────────────────────────────
 PHONE = (147.6, 71.6, 7.8, 8.0)

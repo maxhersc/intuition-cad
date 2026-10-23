@@ -175,8 +175,9 @@ def frame_permutation(extents, spec):
     """Which source axis becomes X, Y and Z, and the sign of each.
 
     *spec* is ["longest", "middle", "shortest"] in some order, or "as_built".
-    Only right-angle turns: an odd permutation flips Z so the result is a
-    rotation, never a mirror image.
+    Only right-angle turns: an odd permutation flips X so the result is a
+    rotation, never a mirror image. X and not Z, because Z is up: flipping it
+    turned a vase upside down, and its open top became an open bottom.
     """
     if spec in (None, "as_built"):
         return [0, 1, 2], [1, 1, 1]
@@ -185,7 +186,7 @@ def frame_permutation(extents, spec):
     perm = [by_word[w] for w in spec]
     inversions = sum(1 for a in range(3) for b in range(a + 1, 3)
                      if perm[a] > perm[b])
-    signs = [1, 1, -1 if inversions % 2 else 1]
+    signs = [-1 if inversions % 2 else 1, 1, 1]
     return perm, signs
 
 
@@ -602,8 +603,11 @@ def raster_openings(solids, face, grid, depth):
     """
     box = Box.of(solids)
     n, sign, u, v = face_axes(face)
-    us = [box.lo[u] + grid * (k + 0.5) for k in range(int(box.size(u) / grid))]
-    vs = [box.lo[v] + grid * (k + 0.5) for k in range(int(box.size(v) / grid))]
+    # Off the cells' exact middles, so no ray runs along a mesh edge.
+    us = [box.lo[u] + grid * (k + 0.5) + 0.0137
+          for k in range(int(box.size(u) / grid))]
+    vs = [box.lo[v] + grid * (k + 0.5) + 0.0137
+          for k in range(int(box.size(v) / grid))]
     if not us or not vs:
         raise CouldNotMeasure(f"the {face} face is smaller than one cell")
     cells = [[not _face_ray(solids, box, face, a, b, depth) for b in vs]
@@ -741,31 +745,38 @@ class Placed:
                 "turned_deg": self.theta, "flipped": self.flip}
 
 
-def side_gap(box, against, face):
-    """Distance from a box face to the material beyond it, or inf."""
+def side_gap(placed, against, face):
+    """Distance from one side of a placed reference to the material beyond.
+
+    Measured from the reference's own flat face on that side, pushed out as a
+    prism: a phone's rounded corners sit inside its bounding box, and a slab
+    cut from the box would meet the case's rounded inner corners and read a
+    gap of nothing. inf when nothing lies beyond.
+    """
     n, sign, u, v = face_axes(face)
-    far = 2000.0
-    lo, hi = list(box.lo), list(box.hi)
-    for i in (u, v):
-        lo[i] += 0.01
-        hi[i] -= 0.01
-    if sign > 0:
-        lo[n], hi[n] = box.hi[n], box.hi[n] + far
-    else:
-        lo[n], hi[n] = box.lo[n] - far, box.lo[n]
-    slab = Part.makeBox(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], vec(*lo))
+    d = axis_vec(n, sign)
+    pb = placed.box()
+    plane = pb.hi[n] if sign > 0 else pb.lo[n]
+    flats = [f for f in placed.shape.Faces
+             if type(f.Surface).__name__ == "Plane"
+             and abs(coord(f.CenterOfMass, n) - plane) < 1e-6]
+    if not flats:
+        raise CouldNotMeasure(f"the reference has no flat {face} side")
+    side = max(flats, key=lambda f: f.Area).copy()
+    side.scale(1.0 - 1e-4, side.CenterOfMass)       # off the side edges
+    prism = side.extrude(d * 2000.0)
     best = math.inf
     for s in against:
-        if not s.BoundBox.intersect(slab.BoundBox):
+        if not s.BoundBox.intersect(prism.BoundBox):
             continue
-        c = s.common(slab)
+        c = s.common(prism)
         if not c.Solids:
             if c.Faces:            # face to face: touching, a gap of 0
                 best = 0.0
             continue
         cb = c.optimalBoundingBox()
         near = (cb.XMin, cb.YMin, cb.ZMin)[n] if sign > 0 else (cb.XMax, cb.YMax, cb.ZMax)[n]
-        gap = near - box.hi[n] if sign > 0 else box.lo[n] - near
+        gap = near - plane if sign > 0 else plane - near
         best = min(best, max(0.0, gap))
     return best
 
@@ -789,6 +800,32 @@ def cavity_point(solids, box):
         a, b = max(gaps, key=lambda g: g[1] - g[0])
         return with_coord(c, 2, box.lo[2] - 1.0 + (a + b) / 2), False
     return with_coord(c, 2, box.lo[2] - 1.0 + spans[-1][1]), True
+
+
+def cavity_height(solids, box, w):
+    """The middle of the cavity's height under a footprint's edges, or None.
+
+    Read with vertical rays just inside the footprint's edges and corners:
+    a phone case's lip covers only the edges, so a ray at the centre sees an
+    open top while the edges see floor and lip. The tightest stretch of air
+    is the cavity. Starting there keeps a centred reference from beginning
+    inside the lip, where every gap reads zero and nothing can move it.
+    """
+    lows, highs = [], []
+    xs = (w.lo[0] + 1.0, (w.lo[0] + w.hi[0]) / 2, w.hi[0] - 1.0)
+    ys = (w.lo[1] + 1.0, (w.lo[1] + w.hi[1]) / 2, w.hi[1] - 1.0)
+    for x in xs:
+        for y in ys:
+            p0 = vec(x + 0.0137, y + 0.0137, box.lo[2] - 1.0)
+            spans = ray(solids, p0, vec(0, 0, 1), box.size(2) + 2.0)
+            gaps = [(spans[k][1], spans[k + 1][0]) for k in range(len(spans) - 1)]
+            if gaps:
+                a, b = max(gaps, key=lambda g: g[1] - g[0])
+                lows.append(a)
+                highs.append(b)
+    if not lows or min(highs) <= max(lows):
+        return None
+    return box.lo[2] - 1.0 + (max(lows) + min(highs)) / 2
 
 
 def rest_height(placed, solids):
@@ -859,6 +896,10 @@ def _place(ref, model, theta, flip, notes, solids, box, start, open_top):
     w = Placed(dims, theta, flip, start, 0).box()
     if open_top:
         start = vec(start.x, start.y, box.hi[2] + 1.0 + (w.hi[2] - w.lo[2]) / 2)
+    else:
+        z = cavity_height(solids, box, w)
+        if z is not None:
+            start = with_coord(start, 2, z)
     placed = Placed(dims, theta, flip, start, ref.get("corner_radius_mm", 0))
 
     def settle(p):
@@ -881,9 +922,8 @@ def _place(ref, model, theta, flip, notes, solids, box, start, open_top):
             return None
         moved = False
         for i in axes:
-            pb = placed.box()
-            g_lo = side_gap(pb, solids, "-" + AXIS_NAME[i])
-            g_hi = side_gap(pb, solids, "+" + AXIS_NAME[i])
+            g_lo = side_gap(placed, solids, "-" + AXIS_NAME[i])
+            g_hi = side_gap(placed, solids, "+" + AXIS_NAME[i])
             if math.isfinite(g_lo) and math.isfinite(g_hi):
                 shift = (g_hi - g_lo) / 2
                 if abs(shift) > 1e-3:
@@ -1222,9 +1262,8 @@ def m_clearance_ref(item, ctx):
     overlap = shared_volume([placed.shape], against)
     if overlap > TOUCH_MM3:
         bad.append(f"it intersects by {overlap:.1f} mm³")
-    pb = placed.box()
     for face, rng in (item.get("gap_mm") or {}).items():
-        gap = side_gap(pb, against, face)
+        gap = side_gap(placed, against, face)
         measured["gaps_mm"][face] = None if math.isinf(gap) else round(gap, 3)
         if math.isinf(gap):
             if rng[1] is not None:
@@ -1368,9 +1407,9 @@ def m_wall_faces(item, ctx):
     for face in [f for name in item["faces"] for f in _faces_for(name)]:
         n, sign, u, v = face_axes(face)
         firsts = []
-        a = box.lo[u] + grid * 0.5
+        a = box.lo[u] + grid * 0.5 + 0.0137
         while a < box.hi[u]:
-            b = box.lo[v] + grid * 0.5
+            b = box.lo[v] + grid * 0.5 + 0.0137
             while b < box.hi[v]:
                 spans = _face_ray(solids, box, face, a, b, depth)
                 if spans and spans[0][0] <= depth:
@@ -1607,7 +1646,7 @@ def m_present_vessel(item, ctx):
     leaks, inner = [], []
     z = floor_z + 0.5
     while z < rim:
-        a = 0.0
+        a = 0.37               # off 0°, where a revolved surface has its seam
         while a < 360.0:
             d = vec(math.cos(math.radians(a)), math.sin(math.radians(a)), 0)
             spans = fast_ray(solids, vec(c.x, c.y, z), d, reach)
@@ -1711,43 +1750,49 @@ def m_present_corner_web(item, ctx):
             row.append(bool(fast_ray(solids, vec(*p), axis_vec(thin),
                                 box.size(thin) + 2.0)))
         filled.append(row)
-    # Put the L's outer corner at (0, 0): the two fullest bitmap edges.
-    edges = {"i0": sum(filled[0]) / nb, "i1": sum(filled[-1]) / nb,
-             "j0": sum(r[0] for r in filled) / na,
-             "j1": sum(r[-1] for r in filled) / na}
-    flip_i = edges["i1"] > edges["i0"]
-    flip_j = edges["j1"] > edges["j0"]
-    if flip_i:
+    # Put the L's outer corner at (0, 0): the arms lie along the fuller ends.
+    cols = [sum(r) for r in filled]
+    rows = [sum(r[j] for r in filled) for j in range(nb)]
+    q_a, q_b = max(1, na // 4), max(1, nb // 4)
+    if sum(cols[-q_a:]) > sum(cols[:q_a]):
         filled = filled[::-1]
-    if flip_j:
+    if sum(rows[-q_b:]) > sum(rows[:q_b]):
         filled = [r[::-1] for r in filled]
-    if sum(filled[0]) / nb < 0.9 or sum(r[0] for r in filled) / na < 0.9:
+
+    def run_from(cells):
+        """Filled cells from the first filled one onward, contiguous."""
+        n, started = 0, False
+        for cell in cells:
+            if cell:
+                started = True
+                n += 1
+            elif started:
+                break
+        return n
+
+    # Each column's run up from the arm along a, each row's run out from the
+    # upright along b: the arm's own thickness, plus the web where there is
+    # one. Read per line, so an arm that is not square is still followed.
+    col_run = [run_from(filled[i]) for i in range(na)]
+    row_run = [run_from([filled[i][j] for i in range(na)]) for j in range(nb)]
+    if max(col_run[:q_a]) < 0.6 * nb or max(row_run[:q_b]) < 0.6 * na:
         raise CouldNotMeasure("the silhouette is not an L")
+    t_a = sorted(col_run[na // 2:])[len(col_run[na // 2:]) // 2]
+    t_b = sorted(row_run[nb // 2:])[len(row_run[nb // 2:]) // 2]
 
-    def thickness(line):
+    def leg(runs, full, thick):
+        start = next((k for k, r in enumerate(runs) if r < 0.8 * full), len(runs))
         n = 0
-        for cell in line:
-            if not cell:
+        for r in runs[start:]:
+            if r < thick + 2:
                 break
             n += 1
-        return n
+        return n, len(runs) - start
 
-    t_a = thickness([filled[int(na * 0.9)][j] for j in range(nb)])
-    t_b = thickness([filled[i][int(nb * 0.9)] for i in range(na)])
-
-    def leg(cells_along):
-        n = 0
-        for cell in cells_along:
-            if not cell:
-                break
-            n += 1
-        return n
-
-    probe = 1
-    leg_a = leg([filled[i][min(nb - 1, t_a + probe)] for i in range(t_b, na)])
-    leg_b = leg([filled[min(na - 1, t_b + probe)][j] for j in range(t_a, nb)])
-    frac_a = leg_a / max(1, na - t_b)
-    frac_b = leg_b / max(1, nb - t_a)
+    leg_a, arm_a = leg(col_run, nb, t_a)
+    leg_b, arm_b = leg(row_run, na, t_b)
+    frac_a = leg_a / max(1, arm_a)
+    frac_b = leg_b / max(1, arm_b)
     measured = {"legs_mm": [round(leg_a * grid, 1), round(leg_b * grid, 1)],
                 "fractions": [round(frac_a, 2), round(frac_b, 2)],
                 "solids": len(solids)}

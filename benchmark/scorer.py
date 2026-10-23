@@ -385,6 +385,9 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
         if unknown:
             problems.append(f"{where} ({key}) has unknown fields "
                             f"{sorted(unknown)}")
+        if key == "size/hole" and "at_mm" in item and "ref" not in item:
+            problems.append(f"{where}: at_mm is read in a reference's frame, "
+                            f"so it needs 'ref'")
         if key.startswith("count/") and key != "count/ribs" and not (
                 {"equals", "min", "max"} & set(item)):
             problems.append(f"{where} ({key}) needs equals, min or max")

@@ -1079,6 +1079,11 @@ LOCAL = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "tests", "benchmark"}
          | {p.stem for p in (ROOT / "tests").glob("_*.py")})
 import sys as _sys  # noqa: E402
 
+#: Modules FreeCAD's own Python provides. Only scripts that run INSIDE a
+#: `freecadcmd` import them (the benchmark's fixture builder); Athena's Python
+#: never can, so they are no requirement of Athena's.
+FREECAD_SIDE = {"FreeCAD", "Part", "Mesh"}
+
 unlisted = set()
 for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):
     for node in ast.walk(ast.parse(py.read_text())):
@@ -1087,6 +1092,7 @@ for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):
         for name in names:
             top = name.split(".")[0]
             if (top and top not in _sys.stdlib_module_names and top not in LOCAL
+                    and top not in FREECAD_SIDE
                     and DIST_ALIAS.get(top.lower(), top.lower()) not in REQS):
                 unlisted.add(f"{top} ({py.name})")
 check("every third-party import is in requirements.txt", not unlisted,
@@ -1948,5 +1954,46 @@ import agents.designReviewAgent as _dra  # noqa: E402
 check("the reviewer grows an outer size too small for its cavities, never asks",
       "the user is not asked to do sums" in _dra.INSTRUCTIONS
       and "derived from the cavities and the walls" in _dra.INSTRUCTIONS)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("the benchmark's scorer shares no code with Athena's judgement")
+# FRONTIER.md §4.4: if parts were scored by design_checks, Athena would win by
+# grading its own homework. So nothing under benchmark/ may import the checks,
+# the agents, the catalog, the plan repairs or the kernel's own code (whose
+# state export computes what the checks read), and the measuring script, which
+# runs inside FreeCAD, imports nothing of Athena's at all. The scorer may ask
+# `kernel_client` where FreeCAD is; that is all.
+_JUDGEMENT = {"design_checks", "agents", "pipeline", "fusion_actions",
+              "plan_repair", "athena_kernel", "kernel", "design_knowledge",
+              "revise", "rewind_edit", "plan_diff", "face_origin"}
+_ATHENA = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "kernel",
+                                                   "athena_kernel"})
+
+
+def _imports(path):
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            found |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            found.add(node.module.split(".")[0])
+    return found
+
+
+_bench = sorted((ROOT / "benchmark").glob("*.py"))
+check("the benchmark package has its scorer and measurer",
+      {"scorer", "measure"} <= {p.stem for p in _bench})
+for _path in _bench:
+    _used = _imports(_path)
+    check(f"benchmark/{_path.name} imports none of Athena's judgement",
+          not (_used & _JUDGEMENT), sorted(_used & _JUDGEMENT))
+check("the measuring script imports nothing of Athena's",
+      not (_imports(ROOT / "benchmark" / "measure.py") & _ATHENA),
+      sorted(_imports(ROOT / "benchmark" / "measure.py") & _ATHENA))
+check("the scorer takes only the FreeCAD binary's location from Athena",
+      _imports(ROOT / "benchmark" / "scorer.py") & _ATHENA == {"kernel_client"},
+      sorted(_imports(ROOT / "benchmark" / "scorer.py") & _ATHENA))
+check("the fixture parts are built without Athena too",
+      not (_imports(ROOT / "tests" / "_benchmark_fixtures.py") & _ATHENA))
 
 raise SystemExit(report(min_checks=462))

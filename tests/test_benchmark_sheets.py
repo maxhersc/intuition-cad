@@ -9,6 +9,7 @@ plausibly make.
 `test_benchmark_scorer` measures parts; `test_contracts` pins that the scorer
 imports nothing of Athena's judgement.
 """
+import ast
 import copy
 import json
 
@@ -95,6 +96,9 @@ check("a gap on a side that is not a face name is refused",
       any("gap_mm" in x for x in p), p)
 p = problems_after(lambda s: item(s, "edge-ports")["ports"][0].pop("side"))
 check("a port without a side is refused", any("ports" in x for x in p), p)
+p = problems_after(lambda s: item(s, "screw-holes").pop("ref"))
+check("hole positions without the reference they are read in are refused",
+      any("needs 'ref'" in x for x in p), p)
 check("a visual item needs no 'of' and no numbers",
       scorer.validate(dict(SHEET, items=[
           {"id": "v", "says": "looks right", "kind": "visual"}]),
@@ -141,4 +145,26 @@ p = problems_after(lambda s: s["items"].append(
 check("an edit item on a new-part sheet is refused",
       any("belongs on an edit sheet" in x for x in p), p)
 
-raise SystemExit(report(min_checks=32))
+# ═════════════════════════════════════════════════════════════════════════════
+section("Every kind/of the validator accepts, the measurer implements")
+
+MEASURE_SRC = (ROOT / "benchmark" / "measure.py")
+measured = set()
+if MEASURE_SRC.exists():
+    for node in ast.walk(ast.parse(MEASURE_SRC.read_text())):
+        if (isinstance(node, ast.Assign) and any(
+                getattr(t, "id", "") == "MEASURES" for t in node.targets)
+                and isinstance(node.value, ast.Dict)):
+            measured = {k.value for k in node.value.keys
+                        if isinstance(k, ast.Constant)}
+check("measure.py declares MEASURES", bool(measured))
+check("every SPEC key has a measuring function",
+      not (set(scorer.SPEC) - measured), sorted(set(scorer.SPEC) - measured))
+check("no measuring function the validator never lets through",
+      not (measured - set(scorer.SPEC)), sorted(measured - set(scorer.SPEC)))
+check("the nine kinds are the draft briefs' own, plus edit",
+      set(scorer.KINDS) == {"size", "count", "position", "clearance", "wall",
+                            "interference", "motion", "present", "visual",
+                            "edit"})
+
+raise SystemExit(report(min_checks=37))
