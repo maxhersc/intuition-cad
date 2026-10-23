@@ -1,0 +1,1889 @@
+"""The scorer's measuring half. Runs inside a one-shot `freecadcmd`.
+
+    ATHENA_MEASURE_JOB=job.json freecadcmd measure.py
+
+`scorer.py` writes the job (sheets, STEP paths) and reads the results back
+from the file the job names, because `freecadcmd` prints its banner on
+stdout. Everything here is FreeCAD's own `Part` API on `Part.read(step)`:
+nothing from `kernel/athena_kernel`, nothing from the harness. Written fresh,
+on purpose, so Athena is not graded by its own measurements (`BENCHMARK.md`).
+
+Four primitives do the work:
+
+  * the exact bounding box (`optimalBoundingBox`; the loose one is wrong on
+    curved faces, which the kernel spike measured);
+  * rays: a line intersected with a solid gives the stretches inside it;
+  * slices: a section at a height, read in polar form round the part's axis;
+  * booleans: the volume two solids share.
+
+Every measurement either returns its numbers or raises `CouldNotMeasure`
+with the reason. It never guesses a number to fill a gap.
+
+Runs on FreeCAD's bundled Python (3.11), so nothing newer than that here.
+"""
+import json
+import math
+import os
+import sys
+import traceback
+
+try:
+    import FreeCAD as App
+    import Part
+except ImportError:         # the tests import the pure helpers without FreeCAD
+    App = Part = None
+
+#: Below this a shared volume is touching, not overlap (mm³).
+TOUCH_MM3 = 0.01
+#: A wall crossing counts only when the ray leaves through faces within 30° of
+#: square to it. A ray grazing a fillet or a hole's tangent is not a wall.
+COS_SQUARE = math.cos(math.radians(30.0))
+#: A cylinder is a hole only when its faces cover this much of a turn round
+#: one axis: a fillet is a quarter turn.
+HOLE_COVER_DEG = 270.0
+#: Two axes are parallel within this.
+PARALLEL_DEG = 2.0
+#: Two hole faces lie on one axis line within this (mm).
+SAME_LINE_MM = 0.05
+
+AXIS_INDEX = {"X": 0, "Y": 1, "Z": 2}
+AXIS_NAME = "XYZ"
+
+
+class CouldNotMeasure(Exception):
+    """The measurement could not be made. Never a fail: the D0 rule."""
+
+
+# ── pure helpers (no FreeCAD) ───────────────────────────────────────────────
+
+def merge_spans(spans, gap=1e-6):
+    """Sorted, merged (start, end) intervals."""
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1] + gap:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def in_range(value, rng):
+    """*value* inside [lo, hi], either end None for no bound."""
+    lo, hi = rng
+    return (lo is None or value >= lo - 1e-9) and (hi is None or value <= hi + 1e-9)
+
+
+def components(cells, keep):
+    """4-connected regions of the True cells of a 2-D grid (list of rows by u).
+
+    *keep(region)* decides whether a region (a list of (i, j)) is returned.
+    """
+    nu = len(cells)
+    nv = len(cells[0]) if nu else 0
+    seen = [[False] * nv for _ in range(nu)]
+    out = []
+    for i in range(nu):
+        for j in range(nv):
+            if not cells[i][j] or seen[i][j]:
+                continue
+            stack, region = [(i, j)], []
+            seen[i][j] = True
+            while stack:
+                a, b = stack.pop()
+                region.append((a, b))
+                for c, d in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if 0 <= c < nu and 0 <= d < nv and cells[c][d] and not seen[c][d]:
+                        seen[c][d] = True
+                        stack.append((c, d))
+            if keep(region):
+                out.append(region)
+    return out
+
+
+def rolling(values, half, pick):
+    """*pick* (min or max) over a circular window of +-*half* entries."""
+    n = len(values)
+    return [pick(values[(k + d) % n] for d in range(-half, half + 1))
+            for k in range(n)]
+
+
+def ribs_in_profile(radii, bin_deg, window_deg, min_height):
+    """Ribs in one slice: peaks of r(theta) above the body's own radius.
+
+    The body is the profile with every peak narrower than the window removed
+    (a morphological opening: the rolling minimum, then the rolling maximum
+    of that). Returns (body radius per bin, [(angle_deg, height_mm), ...]).
+    """
+    half = max(1, int(round(window_deg / bin_deg)))
+    body = rolling(rolling(radii, half, min), half, max)
+    excess = [r - b for r, b in zip(radii, body)]
+    n = len(radii)
+    above = [e >= min_height for e in excess]
+    if all(above) or not any(above):
+        return body, []
+    start = above.index(False)      # walk the circle from a gap
+    ribs, run = [], []
+    for k in range(1, n + 1):
+        idx = (start + k) % n
+        if above[idx]:
+            run.append(idx)
+        elif run:
+            peak = max(run, key=lambda m: excess[m])
+            ribs.append((peak * bin_deg, excess[peak]))
+            run = []
+    return body, ribs
+
+
+def angle_gap(a, b):
+    """Smallest angle between two bearings, degrees."""
+    d = abs(a - b) % 360.0
+    return min(d, 360.0 - d)
+
+
+def solve_translation(ref_pts, found_pts):
+    """Translation putting *ref_pts* on *found_pts* best, and the residuals.
+
+    Every found point is tried as the match for the first reference point;
+    the rest are matched to their nearest, and the pairing with the smallest
+    total error is refined to the mean offset. 2-D.
+    """
+    best = None
+    for fx, fy in found_pts:
+        tx, ty = fx - ref_pts[0][0], fy - ref_pts[0][1]
+        pairs, total = [], 0.0
+        for rx, ry in ref_pts:
+            near = min(found_pts, key=lambda f: (f[0] - rx - tx) ** 2
+                       + (f[1] - ry - ty) ** 2)
+            pairs.append(((rx, ry), near))
+            total += math.hypot(near[0] - rx - tx, near[1] - ry - ty)
+        if best is None or total < best[0]:
+            best = (total, pairs)
+    pairs = best[1]
+    tx = sum(f[0] - r[0] for r, f in pairs) / len(pairs)
+    ty = sum(f[1] - r[1] for r, f in pairs) / len(pairs)
+    residuals = [math.hypot(f[0] - r[0] - tx, f[1] - r[1] - ty) for r, f in pairs]
+    return (tx, ty), residuals
+
+
+def frame_permutation(extents, spec):
+    """Which source axis becomes X, Y and Z, and the sign of each.
+
+    *spec* is ["longest", "middle", "shortest"] in some order, or "as_built".
+    Only right-angle turns: an odd permutation flips Z so the result is a
+    rotation, never a mirror image.
+    """
+    if spec in (None, "as_built"):
+        return [0, 1, 2], [1, 1, 1]
+    ranked = sorted(range(3), key=lambda i: (-extents[i], i))
+    by_word = {"longest": ranked[0], "middle": ranked[1], "shortest": ranked[2]}
+    perm = [by_word[w] for w in spec]
+    inversions = sum(1 for a in range(3) for b in range(a + 1, 3)
+                     if perm[a] > perm[b])
+    signs = [1, 1, -1 if inversions % 2 else 1]
+    return perm, signs
+
+
+# ── FreeCAD primitives ──────────────────────────────────────────────────────
+
+def vec(x, y, z):
+    return App.Vector(float(x), float(y), float(z))
+
+
+def axis_vec(i, sign=1.0):
+    v = [0.0, 0.0, 0.0]
+    v[i] = float(sign)
+    return vec(*v)
+
+
+def coord(v, i):
+    return (v.x, v.y, v.z)[i]
+
+
+def with_coord(v, i, value):
+    c = [v.x, v.y, v.z]
+    c[i] = value
+    return vec(*c)
+
+
+class Box:
+    """An exact bounding box as plain lists."""
+
+    def __init__(self, lo, hi):
+        self.lo, self.hi = list(lo), list(hi)
+
+    @classmethod
+    def of(cls, shapes):
+        lo, hi = [math.inf] * 3, [-math.inf] * 3
+        for s in shapes:
+            b = s.optimalBoundingBox()
+            for i, (a, z) in enumerate(((b.XMin, b.XMax), (b.YMin, b.YMax),
+                                        (b.ZMin, b.ZMax))):
+                lo[i], hi[i] = min(lo[i], a), max(hi[i], z)
+        if lo[0] == math.inf:
+            raise CouldNotMeasure("there is no solid to measure")
+        return cls(lo, hi)
+
+    def size(self, i):
+        return self.hi[i] - self.lo[i]
+
+    def centre(self):
+        return vec(*[(a + b) / 2 for a, b in zip(self.lo, self.hi)])
+
+    def diagonal(self):
+        return math.sqrt(sum(self.size(i) ** 2 for i in range(3)))
+
+
+def ray(solids, p0, d, length):
+    """Stretches (t0, t1) of p0 + t*d, 0 <= t <= length, inside the solids."""
+    p1 = p0 + d * length
+    edge = Part.LineSegment(p0, p1).toShape()
+    spans = []
+    for s in solids:
+        if not s.BoundBox.intersect(p0, d):
+            continue
+        for e in s.common(edge).Edges:
+            a = (e.Vertexes[0].Point - p0).dot(d)
+            b = (e.Vertexes[-1].Point - p0).dot(d)
+            spans.append((min(a, b), max(a, b)))
+    return merge_spans(spans)
+
+
+def inside(solids, p):
+    return any(s.isInside(p, 1e-6, True) for s in solids)
+
+
+def shared_volume(a_solids, b_solids):
+    total = 0.0
+    for a in a_solids:
+        for b in b_solids:
+            if a.isSame(b):
+                continue
+            if not a.BoundBox.intersect(b.BoundBox):
+                continue
+            total += a.common(b).Volume
+    return total
+
+
+def perpendiculars(d):
+    """Two unit vectors square to *d* and to each other."""
+    helper = vec(0, 0, 1) if abs(d.z) < 0.9 else vec(1, 0, 0)
+    e1 = d.cross(helper)
+    e1.normalize()
+    e2 = d.cross(e1)
+    e2.normalize()
+    return e1, e2
+
+
+def ray_grid(box, d, grid):
+    """Start points and a length covering *box* with rays along *d*."""
+    e1, e2 = perpendiculars(d)
+    c = box.centre()
+    corners = [vec(x, y, z) for x in (box.lo[0], box.hi[0])
+               for y in (box.lo[1], box.hi[1]) for z in (box.lo[2], box.hi[2])]
+    r1 = [(p - c).dot(e1) for p in corners]
+    r2 = [(p - c).dot(e2) for p in corners]
+    reach = box.diagonal() / 2 + 1.0
+    # An irrational offset keeps the rays off the edges a grid would hit.
+    off = 0.371 * grid
+    out = []
+    a = min(r1) + off
+    while a < max(r1):
+        b = min(r2) + off
+        while b < max(r2):
+            out.append(c + e1 * a + e2 * b - d * reach)
+            b += grid
+        a += grid
+    return out, 2 * reach
+
+
+def face_normal_square(solid, p, d):
+    """Whether the surface at *p* (on *solid*) is within 30° of square to *d*."""
+    info = solid.distToShape(Part.Vertex(p))[2][0]
+    kind, index = info[0], info[1]
+    if kind == "Face":
+        faces = [solid.Faces[index]]
+    elif kind == "Edge":
+        faces = solid.ancestorsOfType(solid.Edges[index], Part.Face)
+    else:
+        faces = solid.ancestorsOfType(solid.Vertexes[index], Part.Face)
+    for f in faces:
+        try:
+            u, v = f.Surface.parameter(p)
+            if abs(f.normalAt(u, v).dot(d)) >= COS_SQUARE:
+                return True
+        except Exception:      # noqa: BLE001 — a face that will not say is not square
+            continue
+    return False
+
+
+# ── the part ────────────────────────────────────────────────────────────────
+
+def load_solids(path):
+    try:
+        shape = Part.read(str(path))
+    except Exception as exc:   # noqa: BLE001
+        raise CouldNotMeasure(f"could not read the STEP: {exc}")
+    solids = [s for s in shape.Solids if s.Volume > 1e-6]
+    if not solids:
+        raise CouldNotMeasure("the STEP holds no solid")
+    return solids
+
+
+def frame_matrix(solids, spec):
+    box = Box.of(solids)
+    perm, signs = frame_permutation([box.size(i) for i in range(3)], spec)
+    m = App.Matrix()
+    rows = [[0.0] * 3 for _ in range(3)]
+    for t in range(3):
+        rows[t][perm[t]] = float(signs[t])
+    (m.A11, m.A12, m.A13), (m.A21, m.A22, m.A23), (m.A31, m.A32, m.A33) = rows
+    return m
+
+
+def framed(solids, matrix):
+    out = []
+    for s in solids:
+        c = s.copy()
+        c.transformShape(matrix)
+        out.append(c)
+    return out
+
+
+class Model:
+    """The solids of one part, in the sheet's frame, and its named bodies."""
+
+    def __init__(self, solids, sheet):
+        self.solids = solids
+        self.bodies = sheet.get("bodies") or {}
+        self._holes = {}
+        self._openings = {}
+
+    def select(self, name):
+        if name in (None, "all"):
+            return list(self.solids)
+        sel = self.bodies[name]
+        rank = int(sel.get("rank", 1))
+        key = {"volume": lambda s: -s.Volume,
+               "zmax": lambda s: -s.optimalBoundingBox().ZMax,
+               "zmin": lambda s: s.optimalBoundingBox().ZMin}[sel["by"]]
+        ordered = sorted(self.solids, key=key)
+        if rank > len(ordered):
+            raise CouldNotMeasure(
+                f"body {name!r} is rank {rank} by {sel['by']}, and the part "
+                f"has {len(ordered)} solid(s)")
+        return [ordered[rank - 1]]
+
+    def holes(self, name):
+        if name not in self._holes:
+            self._holes[name] = find_holes(self.select(name))
+        return self._holes[name]
+
+    def openings(self, name, face, grid, depth):
+        key = (name, face, grid, depth)
+        if key not in self._openings:
+            self._openings[key] = raster_openings(self.select(name), face,
+                                                  grid, depth)
+        return self._openings[key]
+
+
+# ── holes ───────────────────────────────────────────────────────────────────
+
+def _canonical(axis):
+    a = vec(axis.x, axis.y, axis.z)
+    a.normalize()
+    big = max(range(3), key=lambda i: abs(coord(a, i)))
+    return a * -1 if coord(a, big) < 0 else a
+
+
+def find_holes(solids):
+    """Every round hole: concave cylinders round one axis covering >= 270°.
+
+    A face is concave when material lies just outside its radius and none
+    just inside, tested at the face's own middle point: a hollow standoff's
+    outer wall is a boss, not a hole, though its axis is in air.
+    Faces on one axis line that touch along it are one hole (a counterbore
+    and its bore, or a bore split into two half-faces). Its diameter is the
+    smallest radius that covers >= 270°.
+    """
+    holes = []
+    for solid in solids:
+        faces = []
+        for f in solid.Faces:
+            surf = f.Surface
+            if type(surf).__name__ != "Cylinder":
+                continue
+            u0, u1, v0, v1 = f.ParameterRange
+            orig = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
+            orig.normalize()
+            centre, r = surf.Center, surf.Radius
+            pm = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
+            foot = centre + orig * (pm - centre).dot(orig)
+            radial = pm - foot
+            if radial.Length < 1e-9:
+                continue
+            radial.normalize()
+            eps = min(0.05, r * 0.25)
+            if not (solid.isInside(pm + radial * eps, 1e-7, True)
+                    and not solid.isInside(pm - radial * eps, 1e-7, True)):
+                continue
+            axis = _canonical(orig)
+            q = centre - axis * centre.dot(axis)        # the line, nearest origin
+            ts = [(centre + orig * v - q).dot(axis) for v in (v0, v1)]
+            faces.append({"axis": axis, "q": q, "r": r,
+                          "span": math.degrees(u1 - u0),
+                          "t0": min(ts), "t1": max(ts)})
+        lines = []
+        for f in faces:
+            for line in lines:
+                g = line[0]
+                if (abs(g["axis"].dot(f["axis"])) > math.cos(math.radians(0.5))
+                        and (g["q"] - f["q"]).Length < SAME_LINE_MM):
+                    line.append(f)
+                    break
+            else:
+                lines.append([f])
+        for line in lines:
+            line.sort(key=lambda f: f["t0"])
+            clusters = []
+            for f in line:
+                if clusters and f["t0"] <= clusters[-1][-1]["t1"] + 0.1:
+                    clusters[-1].append(f)
+                else:
+                    clusters.append([f])
+            for cl in clusters:
+                cover = {}
+                for f in cl:
+                    key = round(f["r"], 3)
+                    cover[key] = cover.get(key, 0.0) + f["span"]
+                radii = [r for r, deg in cover.items() if deg >= HOLE_COVER_DEG - 1]
+                if not radii:
+                    continue
+                axis, q = cl[0]["axis"], cl[0]["q"]
+                t0 = min(f["t0"] for f in cl)
+                t1 = max(f["t1"] for f in cl)
+                lo, hi = q + axis * t0, q + axis * t1
+                through = (not solid.isInside(q + axis * (t0 - 0.1), 1e-7, True)
+                           and not solid.isInside(q + axis * (t1 + 0.1), 1e-7, True))
+                holes.append({"solid": solid, "axis": axis,
+                              "centre": q + axis * ((t0 + t1) / 2),
+                              "ends": (lo, hi), "diameter": 2 * min(radii),
+                              "depth": t1 - t0, "through": through})
+    return holes
+
+
+def parallel_to(v, axis_name):
+    return abs(coord(v, AXIS_INDEX[axis_name])) >= math.cos(
+        math.radians(PARALLEL_DEG))
+
+
+def distance_to_line(p, point, axis):
+    d = p - point
+    return (d - axis * d.dot(axis)).Length
+
+
+def main_cylinder(solids, convex=True):
+    """The largest-area cylindrical face that is a boss (or a hole)."""
+    best = None
+    for solid in solids:
+        for f in solid.Faces:
+            surf = f.Surface
+            if type(surf).__name__ != "Cylinder":
+                continue
+            u0, u1, v0, v1 = f.ParameterRange
+            pm = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
+            axis = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
+            axis.normalize()
+            foot = surf.Center + axis * (pm - surf.Center).dot(axis)
+            radial = pm - foot
+            if radial.Length < 1e-9:
+                continue
+            radial.normalize()
+            eps = min(0.05, surf.Radius * 0.25)
+            boss = solid.isInside(pm - radial * eps, 1e-7, True)
+            if boss != convex:
+                continue
+            if best is None or f.Area > best[0]:
+                best = (f.Area, {"axis": _canonical(axis),
+                                 "point": vec(surf.Center.x, surf.Center.y,
+                                              surf.Center.z),
+                                 "radius": surf.Radius})
+    if best is None:
+        raise CouldNotMeasure("the body has no cylindrical "
+                              + ("boss" if convex else "bore"))
+    return best[1]
+
+
+# ── openings ────────────────────────────────────────────────────────────────
+
+def face_axes(face):
+    """(normal axis, outward sign, u axis, v axis) of a face name like '-Y'."""
+    n = AXIS_INDEX[face[1]]
+    sign = 1 if face[0] == "+" else -1
+    u, v = [i for i in range(3) if i != n]
+    return n, sign, u, v
+
+
+def _face_ray(solids, box, face, u_val, v_val, depth):
+    n, sign, u, v = face_axes(face)
+    outer = box.hi[n] if sign > 0 else box.lo[n]
+    p = [0.0, 0.0, 0.0]
+    p[n], p[u], p[v] = outer + sign * 1.0, u_val, v_val
+    return ray(solids, vec(*p), axis_vec(n, -sign), depth + 1.0)
+
+
+def raster_openings(solids, face, grid, depth):
+    """Through-openings on a face, from rays along its inward normal.
+
+    A cell is open when its ray meets no material within *depth* of the
+    outer face. Open cells are joined into regions. A region touching the
+    grid's side borders, or its bottom, is the air beside a rounded corner
+    or under a step, not an opening. A notch running up to the top edge of a
+    vertical face (a case whose lid is separate) is kept.
+    """
+    box = Box.of(solids)
+    n, sign, u, v = face_axes(face)
+    us = [box.lo[u] + grid * (k + 0.5) for k in range(int(box.size(u) / grid))]
+    vs = [box.lo[v] + grid * (k + 0.5) for k in range(int(box.size(v) / grid))]
+    if not us or not vs:
+        raise CouldNotMeasure(f"the {face} face is smaller than one cell")
+    cells = [[not _face_ray(solids, box, face, a, b, depth) for b in vs]
+             for a in us]
+    vertical = n != 2
+
+    def keep(region):
+        for i, j in region:
+            if i in (0, len(us) - 1) or j == 0:
+                return False
+            if j == len(vs) - 1 and not vertical:
+                return False
+        return True
+
+    out = []
+    for region in components(cells, keep):
+        u0, u1, v0, v1 = _refine(solids, box, face, region, us, vs, depth)
+        out.append({"u": [u0, u1], "v": [v0, v1],
+                    "centre": [(u0 + u1) / 2, (v0 + v1) / 2],
+                    "size": [u1 - u0, v1 - v0],
+                    "area": len(region) * grid * grid,
+                    "cells": [(us[i], vs[j]) for i, j in region]})
+    return {"face": face, "box": box, "openings": out, "grid": grid}
+
+
+def _refine(solids, box, face, region, us, vs, depth):
+    """An opening's edges to 0.02 mm, bisected along its middle row and column.
+
+    The 1 mm raster alone places an edge to half a cell, and a centre to the
+    same, which is coarser than the 0.5 mm position tolerance a port item
+    asks for. Returns (u0, u1, v0, v1).
+    """
+    n, sign, u_axis, v_axis = face_axes(face)
+    cells = set(region)
+    cols = sorted({i for i, _ in region})
+    ci = cols[len(cols) // 2]
+    rows = sorted(j for i, j in region if i == ci)
+    cj = rows[len(rows) // 2]
+
+    def edge(along_u, step):
+        line, axis = (us, u_axis) if along_u else (vs, v_axis)
+        i, j = ci, cj
+        while True:
+            ni, nj = (i + step, j) if along_u else (i, j + step)
+            if (ni, nj) not in cells:
+                break
+            i, j = ni, nj
+        k = i if along_u else j
+        if not 0 <= k + step < len(line):     # it runs off the face
+            return box.lo[axis] if step < 0 else box.hi[axis]
+        open_at, shut_at = line[k], line[k + step]
+        for _ in range(7):
+            mid = (open_at + shut_at) / 2
+            at = (mid, vs[cj]) if along_u else (us[ci], mid)
+            if _face_ray(solids, box, face, at[0], at[1], depth):
+                shut_at = mid
+            else:
+                open_at = mid
+        return (open_at + shut_at) / 2
+
+    return edge(True, -1), edge(True, 1), edge(False, -1), edge(False, 1)
+
+
+def rect_open(solids, box, face, centre, size, depth, step=0.5):
+    """Whether a rectangle on *face* is open everywhere (it admits a plug)."""
+    w, h = size
+    cu, cv = centre
+    nu = max(2, int(math.ceil(w / step)) + 1)
+    nv = max(2, int(math.ceil(h / step)) + 1)
+    for a in range(nu):
+        for b in range(nv):
+            uu = cu - w / 2 + 0.05 + (w - 0.1) * a / (nu - 1)
+            vv = cv - h / 2 + 0.05 + (h - 0.1) * b / (nv - 1)
+            if _face_ray(solids, box, face, uu, vv, depth):
+                return False, (round(uu, 2), round(vv, 2))
+    return True, None
+
+
+# ── references ──────────────────────────────────────────────────────────────
+
+class Placed:
+    """A reference box placed in the part: its pose and its solid."""
+
+    def __init__(self, dims, theta, flip, centre, radius):
+        self.dims, self.theta, self.flip = list(dims), theta, flip
+        self.centre = centre
+        b = Part.makeBox(*dims)
+        if radius:
+            vertical = [e for e in b.Edges
+                        if abs((e.Vertexes[1].Point - e.Vertexes[0].Point).z)
+                        > 1e-6]
+            b = b.makeFillet(radius, vertical)
+        b.translate(vec(-dims[0] / 2, -dims[1] / 2, -dims[2] / 2))
+        if flip:
+            b.rotate(vec(0, 0, 0), vec(1, 0, 0), 180)
+        b.rotate(vec(0, 0, 0), vec(0, 0, 1), theta)
+        b.translate(centre)
+        self.shape = b
+
+    def rotate_vec(self, p):
+        x, y, z = p
+        if self.flip:
+            y, z = -y, -z
+        c, s = math.cos(math.radians(self.theta)), math.sin(math.radians(self.theta))
+        return vec(x * c - y * s, x * s + y * c, z)
+
+    def to_part(self, p_ref):
+        """A point in the reference's own frame (from its min corner)."""
+        q = [p_ref[i] - self.dims[i] / 2 for i in range(3)]
+        return self.centre + self.rotate_vec(q)
+
+    def side_face(self, side):
+        """The part-frame face name a side of the reference faces."""
+        d = [0.0, 0.0, 0.0]
+        d[AXIS_INDEX[side[1]]] = 1.0 if side[0] == "+" else -1.0
+        w = self.rotate_vec(d)
+        i = max(range(3), key=lambda k: abs(coord(w, k)))
+        return ("+" if coord(w, i) > 0 else "-") + AXIS_NAME[i]
+
+    def box(self):
+        return Box.of([self.shape])
+
+    def describe(self):
+        return {"centre_mm": [round(self.centre.x, 2), round(self.centre.y, 2),
+                              round(self.centre.z, 2)],
+                "turned_deg": self.theta, "flipped": self.flip}
+
+
+def side_gap(box, against, face):
+    """Distance from a box face to the material beyond it, or inf."""
+    n, sign, u, v = face_axes(face)
+    far = 2000.0
+    lo, hi = list(box.lo), list(box.hi)
+    for i in (u, v):
+        lo[i] += 0.01
+        hi[i] -= 0.01
+    if sign > 0:
+        lo[n], hi[n] = box.hi[n], box.hi[n] + far
+    else:
+        lo[n], hi[n] = box.lo[n] - far, box.lo[n]
+    slab = Part.makeBox(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], vec(*lo))
+    best = math.inf
+    for s in against:
+        if not s.BoundBox.intersect(slab.BoundBox):
+            continue
+        c = s.common(slab)
+        if not c.Solids:
+            if c.Faces:            # face to face: touching, a gap of 0
+                best = 0.0
+            continue
+        cb = c.optimalBoundingBox()
+        near = (cb.XMin, cb.YMin, cb.ZMin)[n] if sign > 0 else (cb.XMax, cb.YMax, cb.ZMax)[n]
+        gap = near - box.hi[n] if sign > 0 else box.lo[n] - near
+        best = min(best, max(0.0, gap))
+    return best
+
+
+def cavity_point(solids, box):
+    """A point inside the cavity, and whether the cavity is open on top."""
+    c = box.centre()
+    for i in (0, 1):
+        p0 = with_coord(c, i, box.lo[i] - 1.0)
+        spans = ray(solids, p0, axis_vec(i), box.size(i) + 2.0)
+        gaps = [(spans[k][1], spans[k + 1][0]) for k in range(len(spans) - 1)]
+        if gaps:
+            a, b = max(gaps, key=lambda g: g[1] - g[0])
+            c = with_coord(c, i, box.lo[i] - 1.0 + (a + b) / 2)
+    p0 = with_coord(c, 2, box.lo[2] - 1.0)
+    spans = ray(solids, p0, axis_vec(2), box.size(2) + 2.0)
+    if not spans:
+        raise CouldNotMeasure("no floor under the cavity's centre")
+    gaps = [(spans[k][1], spans[k + 1][0]) for k in range(len(spans) - 1)]
+    if gaps:
+        a, b = max(gaps, key=lambda g: g[1] - g[0])
+        return with_coord(c, 2, box.lo[2] - 1.0 + (a + b) / 2), False
+    return with_coord(c, 2, box.lo[2] - 1.0 + spans[-1][1]), True
+
+
+def rest_height(placed, solids):
+    """Lower a placed box onto whatever lies under its footprint."""
+    b = placed.box()
+    # The box's own outline (rounded, if it is) extruded from under the part
+    # to its top: whatever of the part lies inside that is what it rests on.
+    prism_lo = Box.of(solids).lo[2] - 1.0
+    bottoms = [f for f in placed.shape.Faces
+               if type(f.Surface).__name__ == "Plane"
+               and abs(f.CenterOfMass.z - b.lo[2]) < 1e-6]
+    if not bottoms:
+        raise CouldNotMeasure("the reference has no flat underside")
+    base = bottoms[0].copy()
+    base.translate(vec(0, 0, prism_lo - b.lo[2]))
+    tall = base.extrude(vec(0, 0, b.hi[2] - prism_lo))
+    top = -math.inf
+    for s in solids:
+        if not s.BoundBox.intersect(tall.BoundBox):
+            continue
+        c = s.common(tall)
+        if c.Solids and c.Volume > 1e-9:
+            top = max(top, c.optimalBoundingBox().ZMax)
+    return top
+
+
+def place_ref(ref, model, theta, flip, notes):
+    """Place one reference in one orientation, or None with a reason noted.
+
+    An open-topped cavity is tried first by lowering the reference in, as
+    gravity would. When that leaves it resting on something over the cavity
+    (a phone case's lip), it is tried again centred between floor and lip.
+    """
+    solids = model.select(ref.get("in", "all"))
+    box = Box.of(solids)
+    start, open_top = cavity_point(solids, box)
+    if open_top:
+        tried = []
+        placed = _place(ref, model, theta, flip, tried, solids, box, start, True)
+        if placed is not None:
+            return placed
+        middle = with_coord(start, 2, (start.z + box.hi[2]) / 2)
+        placed = _place(ref, model, theta, flip, tried, solids, box, middle,
+                        False)
+        if placed is None:
+            notes += tried
+        return placed
+    return _place(ref, model, theta, flip, notes, solids, box, start, False)
+
+
+def _place(ref, model, theta, flip, notes, solids, box, start, open_top):
+    dims = list(ref["box_mm"])
+    if ref.get("register"):
+        reg = ref["register"]
+        lo, hi = reg["diameter_mm"]
+        holes = [h for h in model.holes(ref.get("in", "all"))
+                 if parallel_to(h["axis"], "Z") and lo <= h["diameter"] <= hi]
+        if len(holes) < 2:
+            notes.append(f"found {len(holes)} vertical hole(s) of "
+                         f"{lo}-{hi} mm to register on")
+            return None
+        probe = Placed(dims, theta, flip, vec(0, 0, 0), 0)
+        ref_pts = [probe.to_part((x, y, 0)) for x, y in reg["holes_at_mm"]]
+        (tx, ty), residuals = solve_translation(
+            [(p.x, p.y) for p in ref_pts],
+            [(h["centre"].x, h["centre"].y) for h in holes])
+        start = vec(tx, ty, start.z)
+    w = Placed(dims, theta, flip, start, 0).box()
+    if open_top:
+        start = vec(start.x, start.y, box.hi[2] + 1.0 + (w.hi[2] - w.lo[2]) / 2)
+    placed = Placed(dims, theta, flip, start, ref.get("corner_radius_mm", 0))
+
+    def settle(p):
+        if not open_top:
+            return p
+        top = rest_height(p, solids)
+        if top == -math.inf:
+            notes.append("nothing under the reference to rest on")
+            return None
+        pb = p.box()
+        c = p.centre + vec(0, 0, top - pb.lo[2])
+        return Placed(dims, theta, flip, c, ref.get("corner_radius_mm", 0))
+
+    axes = [] if ref.get("register") else [0, 1]
+    if not open_top:
+        axes.append(2)
+    placed = settle(placed)
+    for _ in range(3):
+        if placed is None:
+            return None
+        moved = False
+        for i in axes:
+            pb = placed.box()
+            g_lo = side_gap(pb, solids, "-" + AXIS_NAME[i])
+            g_hi = side_gap(pb, solids, "+" + AXIS_NAME[i])
+            if math.isfinite(g_lo) and math.isfinite(g_hi):
+                shift = (g_hi - g_lo) / 2
+                if abs(shift) > 1e-3:
+                    placed = Placed(dims, theta, flip,
+                                    placed.centre + axis_vec(i, shift),
+                                    ref.get("corner_radius_mm", 0))
+                    moved = True
+        if open_top:
+            lifted = Placed(dims, theta, flip,
+                            with_coord(placed.centre, 2, start.z),
+                            ref.get("corner_radius_mm", 0))
+            placed = settle(lifted)
+        if not moved:
+            break
+    if placed is None:
+        return None
+    pb = placed.box()
+    if open_top and pb.lo[2] >= box.hi[2] - 0.01:
+        notes.append("comes to rest on top of the walls, not inside them")
+        return None
+    overlap = shared_volume([placed.shape], solids)
+    if overlap > TOUCH_MM3:
+        notes.append(f"intersects the part by {overlap:.1f} mm³ wherever it "
+                     f"is placed")
+        return None
+    return placed
+
+
+def place_candidates(ref, model):
+    """Every orientation the reference can be placed in: [(placed, notes)]."""
+    out, notes = [], []
+    flips = [False, True] if ref.get("flip") else [False]
+    for flip in flips:
+        for theta in (0, 90, 180, 270):
+            n = []
+            p = place_ref(ref, model, theta, flip, n)
+            if p is not None:
+                out.append(p)
+            else:
+                notes += [f"turned {theta}°{' flipped' if flip else ''}: {x}"
+                          for x in n]
+    return out, notes
+
+
+# ── the measurements ────────────────────────────────────────────────────────
+
+def _result(passed, measured, why=""):
+    return {"result": "pass" if passed else "fail", "measured": measured,
+            "why": why}
+
+
+def _count_ok(item, n):
+    if "equals" in item and n != item["equals"]:
+        return False, f"{n}, not {item['equals']}"
+    if "min" in item and n < item["min"]:
+        return False, f"{n}, fewer than {item['min']}"
+    if "max" in item and n > item["max"]:
+        return False, f"{n}, more than {item['max']}"
+    return True, ""
+
+
+def _tols(item):
+    t = item["tol_mm"]
+    return list(t) if isinstance(t, list) else [t, t, t]
+
+
+def m_size_extent(item, ctx):
+    solids = ctx.model.select(item.get("body", "all"))
+    if item.get("by", "bbox") == "faces":
+        ext = []
+        for i in range(3):
+            pos, neg = None, None
+            for s in solids:
+                for f in s.Faces:
+                    if type(f.Surface).__name__ != "Plane":
+                        continue
+                    nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
+                    c = coord(nrm, i)
+                    at = coord(f.CenterOfMass, i)
+                    if c > 0.999 and (pos is None or f.Area > pos[0]):
+                        pos = (f.Area, at)
+                    if c < -0.999 and (neg is None or f.Area > neg[0]):
+                        neg = (f.Area, at)
+            if pos is None or neg is None:
+                raise CouldNotMeasure(f"no flat outer face facing ±{AXIS_NAME[i]}")
+            ext.append(pos[1] - neg[1])
+    else:
+        box = Box.of(solids)
+        ext = [box.size(i) for i in range(3)]
+    tol = _tols(item)
+    off = [e - m for e, m in zip(ext, item["mm"])]
+    bad = [f"{AXIS_NAME[i]} {ext[i]:.2f} (wanted {item['mm'][i]} ± {tol[i]})"
+           for i in range(3) if abs(off[i]) > tol[i] + 1e-9]
+    return _result(not bad, {"mm": [round(e, 3) for e in ext]},
+                   "; ".join(bad))
+
+
+def m_size_hole(item, ctx):
+    ranges = item["diameter_mm"]
+    if "at_mm" in item:
+        placed = ctx.ref(item.get("ref"))
+        ref = ctx.sheet["refs"][item["ref"]]
+        holes = ctx.model.holes(ref.get("in", "all"))
+        found, bad = [], []
+        for x, y in item["at_mm"]:
+            p = placed.to_part((x, y, 0))
+            near = [h for h in holes if parallel_to(h["axis"], "Z")]
+            near = sorted(near, key=lambda h: distance_to_line(p, h["centre"], h["axis"]))
+            if not near or distance_to_line(p, near[0]["centre"], near[0]["axis"]) > item.get("tol_mm", 1.0):
+                bad.append(f"no hole at ({x}, {y})")
+                found.append(None)
+                continue
+            d = near[0]["diameter"]
+            found.append(round(d, 3))
+            if not any(lo <= d <= hi for lo, hi in ranges):
+                bad.append(f"the hole at ({x}, {y}) is {d:.2f} mm")
+        return _result(not bad, {"diameters_mm": found}, "; ".join(bad))
+    holes = ctx.model.holes(item.get("body", "all"))
+    if "axis" in item:
+        holes = [h for h in holes if parallel_to(h["axis"], item["axis"])]
+    if not holes:
+        return _result(False, {"diameters_mm": []}, "no round holes")
+    ds = [round(h["diameter"], 3) for h in holes]
+    bad = [d for d in ds if not any(lo <= d <= hi for lo, hi in ranges)]
+    return _result(not bad, {"diameters_mm": ds},
+                   f"out of range: {bad}" if bad else "")
+
+
+def m_count_bodies(item, ctx):
+    floor = item.get("min_volume_mm3", 1.0)
+    vols = sorted((round(s.Volume, 1) for s in ctx.model.solids
+                   if s.Volume >= floor), reverse=True)
+    ok, why = _count_ok(item, len(vols))
+    return _result(ok, {"count": len(vols), "volumes_mm3": vols}, why)
+
+
+def m_count_holes(item, ctx):
+    holes = ctx.model.holes(item.get("body", "all"))
+    if "axis" in item:
+        holes = [h for h in holes if parallel_to(h["axis"], item["axis"])]
+    if "diameter_mm" in item:
+        lo, hi = item["diameter_mm"]
+        holes = [h for h in holes if lo <= h["diameter"] <= hi]
+    if item.get("through"):
+        holes = [h for h in holes if h["through"]]
+    ok, why = _count_ok(item, len(holes))
+    return _result(ok, {"count": len(holes),
+                        "diameters_mm": sorted(round(h["diameter"], 3)
+                                               for h in holes)}, why)
+
+
+def _faces_for(face):
+    return [face] if face in ("+X", "-X", "+Y", "-Y", "+Z", "-Z") else \
+        ["+" + face, "-" + face]
+
+
+def m_count_openings(item, ctx):
+    grid, depth = item.get("grid_mm", 1.0), item.get("depth_mm", 5.0)
+    min_w, min_h = item.get("min_mm", [0.0, 0.0])
+    tried = {}
+    for face in _faces_for(item["face"]):
+        found = ctx.model.openings(item.get("body", "all"), face, grid, depth)
+        ops = [o for o in found["openings"]
+               if o["size"][0] >= min_w and o["size"][1] >= min_h]
+        ok, why = _count_ok(item, len(ops))
+        tried[face] = {"count": len(ops),
+                       "sizes_mm": [[round(x, 1) for x in o["size"]] for o in ops]}
+        if ok:
+            return _result(True, {"face": face, **tried[face]})
+    return _result(False, tried, "; ".join(
+        f"{f}: {t['count']} opening(s)" for f, t in tried.items()))
+
+
+def _port_uv(placed, port, face):
+    n, sign, u, v = face_axes(face)
+    p = placed.to_part(port["at_mm"])
+    return [coord(p, u), coord(p, v)]
+
+
+def _port_size(placed, port, face):
+    """admits_mm [w, h] as (u, v) sizes on a part face."""
+    w, h = port["admits_mm"]
+    n, sign, u, v = face_axes(face)
+    if n != 2:
+        return [w, h]
+    # A horizontal face: w runs along the reference's x.
+    along = placed.rotate_vec((1.0, 0.0, 0.0))
+    return [w, h] if abs(coord(along, u)) >= abs(coord(along, v)) else [h, w]
+
+
+def _check_port(item, ctx, placed, port, body, allow_bump=False):
+    face = placed.side_face(port["side"])
+    grid, depth = item.get("grid_mm", 1.0), item.get("depth_mm", 5.0)
+    found = ctx.model.openings(body, face, grid, depth)
+    target = _port_uv(placed, port, face)
+    rec = {"name": port["name"], "face": face,
+           "port_at_mm": [round(x, 2) for x in target]}
+    why = ""
+    ok = False
+    if found["openings"]:
+        best = min(found["openings"], key=lambda o: math.hypot(
+            o["centre"][0] - target[0], o["centre"][1] - target[1]))
+        off = math.hypot(best["centre"][0] - target[0],
+                         best["centre"][1] - target[1])
+        rec.update(opening_at_mm=[round(x, 2) for x in best["centre"]],
+                   opening_mm=[round(x, 2) for x in best["size"]],
+                   off_mm=round(off, 2))
+        ok = off <= item["tol_mm"] + 1e-9
+        if not ok:
+            why = f"{port['name']}: nearest opening is {off:.2f} mm off"
+        if ok and "admits_mm" in port:
+            size = _port_size(placed, port, face)
+            fits, blocked = rect_open(ctx.model.select(body), found["box"],
+                                      face, target, size, depth)
+            rec["admits"] = fits
+            if not fits:
+                ok = False
+                why = (f"{port['name']}: a {port['admits_mm'][0]} x "
+                       f"{port['admits_mm'][1]} mm plug is blocked at {blocked}")
+    else:
+        why = f"{port['name']}: no opening on {face}"
+    if not ok and allow_bump:
+        solids = ctx.model.select(body)
+        box = found["box"]
+        at = _face_ray(solids, box, face, target[0], target[1], 50.0)
+        ring = []
+        for k in range(8):
+            a = math.radians(45 * k)
+            s = _face_ray(solids, box, face, target[0] + 4 * math.cos(a),
+                          target[1] + 4 * math.sin(a), 50.0)
+            if s:
+                ring.append(s[0][0])
+        if at and ring:
+            ring.sort()
+            raised = ring[len(ring) // 2] - at[0][0]
+            rec["raised_mm"] = round(raised, 2)
+            if raised >= item.get("bump_mm", 0.3):
+                ok, why = True, ""
+    return ok, rec, why
+
+
+def _ports(item, ctx, allow_bump):
+    placed = ctx.ref(item["ref"])
+    body = ctx.sheet["refs"][item["ref"]].get("in", "all")
+    recs, bad = [], []
+    for port in item["ports"]:
+        ok, rec, why = _check_port(item, ctx, placed, port, body, allow_bump)
+        recs.append(rec)
+        if not ok:
+            bad.append(why)
+    return _result(not bad, {"ports": recs}, "; ".join(bad))
+
+
+def m_position_opening(item, ctx):
+    return _ports(item, ctx, False)
+
+
+def m_position_opening_or_bump(item, ctx):
+    return _ports(item, ctx, True)
+
+
+def m_position_open_area(item, ctx):
+    placed = ctx.ref(item["ref"])
+    face = placed.side_face(item["side"])
+    grid, depth = item.get("grid_mm", 1.0), item.get("depth_mm", 5.0)
+    found = ctx.model.openings(item["body"], face, grid, depth)
+    n, sign, u, v = face_axes(face)
+    x0, y0, x1, y1 = item["region_mm"]
+    corners = [placed.to_part((x, y, 0)) for x in (x0, x1) for y in (y0, y1)]
+    ulo = min(coord(c, u) for c in corners)
+    uhi = max(coord(c, u) for c in corners)
+    vlo = min(coord(c, v) for c in corners)
+    vhi = max(coord(c, v) for c in corners)
+    cells = sum(1 for o in found["openings"] for a, b in o["cells"]
+                if ulo <= a <= uhi and vlo <= b <= vhi)
+    area = cells * grid * grid
+    return _result(area >= item["min_area_mm2"],
+                   {"open_area_mm2": round(area, 1), "face": face},
+                   "" if area >= item["min_area_mm2"] else
+                   f"{area:.0f} mm² open over the region, wanted "
+                   f"{item['min_area_mm2']}")
+
+
+def m_position_hole(item, ctx):
+    placed = ctx.ref(item["ref"])
+    ref = ctx.sheet["refs"][item["ref"]]
+    holes = [h for h in ctx.model.holes(ref.get("in", "all"))
+             if parallel_to(h["axis"], "Z")]
+    if "diameter_mm" in item:
+        lo, hi = item["diameter_mm"]
+        holes = [h for h in holes if lo <= h["diameter"] <= hi]
+    offs, bad = [], []
+    for x, y in item["at_mm"]:
+        p = placed.to_part((x, y, 0))
+        if not holes:
+            offs.append(None)
+            bad.append(f"no hole for ({x}, {y})")
+            continue
+        off = min(distance_to_line(p, h["centre"], h["axis"]) for h in holes)
+        offs.append(round(off, 3))
+        if off > item["tol_mm"] + 1e-9:
+            bad.append(f"({x}, {y}): nearest hole {off:.2f} mm away")
+    return _result(not bad, {"off_mm": offs}, "; ".join(bad))
+
+
+def m_position_axis(item, ctx):
+    cyl = main_cylinder(ctx.model.select(item["body"]), convex=True)
+    axis = cyl["axis"]
+    measured = {"axis": [round(axis.x, 4), round(axis.y, 4), round(axis.z, 4)]}
+    if not parallel_to(axis, item["parallel_to"]):
+        return _result(False, measured, f"the axis is not along {item['parallel_to']}")
+    if "near_edge_mm" in item:
+        box = Box.of(ctx.model.select(item.get("of_body", "all")))
+        n = AXIS_INDEX[item["parallel_to"]]
+        a, b = [i for i in range(3) if i != n]
+        pa, pb = coord(cyl["point"], a), coord(cyl["point"], b)
+        best = min(math.hypot(pa - ea, pb - eb)
+                   for ea in (box.lo[a], box.hi[a]) for eb in (box.lo[b], box.hi[b]))
+        measured["edge_mm"] = round(best, 2)
+        if best > item["near_edge_mm"]:
+            return _result(False, measured,
+                           f"the axis is {best:.1f} mm from the nearest edge")
+    return _result(True, measured)
+
+
+def m_clearance_ref(item, ctx):
+    name = item["ref"]
+    placed = ctx.ref(name, required=False)
+    if placed is None:
+        return _result(False, {}, f"{name} cannot be placed: "
+                       + "; ".join(ctx.ref_notes.get(name, [])))
+    ref = ctx.sheet["refs"][name]
+    against = ctx.model.select(item.get("against", ref.get("in", "all")))
+    measured = {"placed": placed.describe(), "gaps_mm": {}}
+    bad = []
+    overlap = shared_volume([placed.shape], against)
+    if overlap > TOUCH_MM3:
+        bad.append(f"it intersects by {overlap:.1f} mm³")
+    pb = placed.box()
+    for face, rng in (item.get("gap_mm") or {}).items():
+        gap = side_gap(pb, against, face)
+        measured["gaps_mm"][face] = None if math.isinf(gap) else round(gap, 3)
+        if math.isinf(gap):
+            if rng[1] is not None:
+                bad.append(f"{face}: open, nothing to clear")
+        elif not in_range(gap, rng):
+            bad.append(f"{face}: {gap:.2f} mm, wanted {rng}")
+    keep = item.get("retains")
+    if keep:
+        frac = _retained(placed, against, keep)
+        measured["retained"] = frac
+        short = {e: f for e, f in frac.items() if f < keep["min_fraction"]}
+        if short:
+            bad.append(f"nothing retains it over {sorted(short)}")
+    return _result(not bad, measured, "; ".join(bad))
+
+
+def _retained(placed, against, keep):
+    """Share of each edge of a face with material over it, inset."""
+    face = keep["side"]
+    n, sign, u, v = face_axes(face)
+    pb = placed.box()
+    plane = pb.hi[n] if sign > 0 else pb.lo[n]
+    inset = keep["inset_mm"]
+    out = {}
+    for edge, (axis, at) in {"u-": (v, pb.lo[u] + inset),
+                             "u+": (v, pb.hi[u] - inset),
+                             "v-": (u, pb.lo[v] + inset),
+                             "v+": (u, pb.hi[v] - inset)}.items():
+        fixed = u if edge[0] == "u" else v
+        lo, hi = pb.lo[axis], pb.hi[axis]
+        samples = [lo + (hi - lo) * (0.1 + 0.8 * k / 19) for k in range(20)]
+        hit = 0
+        for s in samples:
+            p = [0.0, 0.0, 0.0]
+            p[n], p[fixed], p[axis] = plane, at, s
+            if ray(against, vec(*p), axis_vec(n, sign), 5.0):
+                hit += 1
+        out[edge] = round(hit / len(samples), 2)
+    return out
+
+
+def m_clearance_edge_distance(item, ctx):
+    holes = ctx.model.holes(item.get("body", "all"))
+    if "diameter_mm" in item:
+        lo, hi = item["diameter_mm"]
+        holes = [h for h in holes if lo <= h["diameter"] <= hi]
+    if not holes:
+        return _result(False, {}, "no holes")
+    worst, where = math.inf, None
+    for h in holes:
+        solid, axis = h["solid"], h["axis"]
+        for f in solid.Faces:
+            if type(f.Surface).__name__ != "Plane":
+                continue
+            nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
+            if abs(nrm.dot(axis)) < 0.999:
+                continue
+            rims = [e for e in f.Edges if type(e.Curve).__name__ == "Circle"
+                    and distance_to_line(e.Curve.Center, h["centre"], axis) < 0.05]
+            if not rims:
+                continue
+            rim = max(rims, key=lambda e: e.Curve.Radius)
+            centre = Part.Vertex(rim.Curve.Center)
+            for e in f.Edges:
+                if e.isClosed() and type(e.Curve).__name__ == "Circle":
+                    continue
+                d = e.distToShape(centre)[0] - rim.Curve.Radius
+                if d < worst:
+                    worst = d
+                    where = [round(x, 2) for x in (rim.Curve.Center.x,
+                                                   rim.Curve.Center.y,
+                                                   rim.Curve.Center.z)]
+    if not math.isfinite(worst):
+        raise CouldNotMeasure("no flat face round any hole")
+    return _result(worst >= item["min_mm"] - 1e-9,
+                   {"min_mm": round(worst, 2), "at_mm": where},
+                   "" if worst >= item["min_mm"] - 1e-9 else
+                   f"a hole rim is {worst:.2f} mm from an edge")
+
+
+def _directions(axes):
+    out = [axis_vec(AXIS_INDEX[a]) for a in axes]
+    if "X" in axes and "Y" in axes:
+        r = 1 / math.sqrt(2)
+        out += [vec(r, r, 0), vec(r, -r, 0)]
+    return out
+
+
+def m_wall_min(item, ctx):
+    grid = item.get("grid_mm", 2.0)
+    segs = []
+    for solid in ctx.model.select(item.get("body", "all")):
+        box = Box.of([solid])
+        for d in _directions(item.get("axes", ["X", "Y", "Z"])):
+            starts, length = ray_grid(box, d, grid)
+            for p0 in starts:
+                for t0, t1 in ray([solid], p0, d, length):
+                    segs.append((t1 - t0, solid, p0, d, t0, t1))
+    segs.sort(key=lambda s: s[0])
+    for length, solid, p0, d, t0, t1 in segs:
+        if (face_normal_square(solid, p0 + d * t0, d)
+                and face_normal_square(solid, p0 + d * t1, d)):
+            at = p0 + d * ((t0 + t1) / 2)
+            ok = length >= item["min_mm"] - 1e-9
+            return _result(ok, {"min_mm": round(length, 3),
+                                "at_mm": [round(at.x, 2), round(at.y, 2),
+                                          round(at.z, 2)],
+                                "crossings": len(segs)},
+                           "" if ok else f"a wall {length:.2f} mm thick")
+    raise CouldNotMeasure("no ray crossed a wall square-on")
+
+
+def m_wall_faces(item, ctx):
+    """The typical wall behind each face: the median first crossing of rays in.
+
+    An axis letter here means both of its faces (the side walls), not either.
+    """
+    grid, depth = item.get("grid_mm", 2.0), item.get("depth_mm", 10.0)
+    solids = ctx.model.select(item.get("body", "all"))
+    box = Box.of(solids)
+    measured, bad = {}, []
+    for face in [f for name in item["faces"] for f in _faces_for(name)]:
+        n, sign, u, v = face_axes(face)
+        firsts = []
+        a = box.lo[u] + grid * 0.5
+        while a < box.hi[u]:
+            b = box.lo[v] + grid * 0.5
+            while b < box.hi[v]:
+                spans = _face_ray(solids, box, face, a, b, depth)
+                if spans and spans[0][0] <= depth:
+                    firsts.append(spans[0][1] - spans[0][0])
+                b += grid
+            a += grid
+        if not firsts:
+            raise CouldNotMeasure(f"no wall found behind {face}")
+        firsts.sort()
+        typical = firsts[len(firsts) // 2]
+        measured[face] = round(typical, 3)
+        if not in_range(typical, item["range_mm"]):
+            bad.append(f"{face} {typical:.2f} mm")
+    return _result(not bad, {"typical_mm": measured},
+                   f"outside {item['range_mm']}: " + ", ".join(bad) if bad else "")
+
+
+def m_interference_overlap(item, ctx):
+    a = ctx.model.select(item["a"])
+    b = ctx.model.select(item["b"])
+    vol = shared_volume(a, b)
+    measured = {"overlap_mm3": round(vol, 3)}
+    bad = []
+    if vol > item.get("max_mm3", TOUCH_MM3):
+        bad.append(f"they share {vol:.1f} mm³")
+    if "max_gap_mm" in item:
+        top = Box.of(a).hi[2]
+        pts = []
+        for s in a:
+            for f in s.Faces:
+                if type(f.Surface).__name__ != "Plane":
+                    continue
+                nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
+                fb = f.optimalBoundingBox()
+                if nrm.z > 0.99 and abs(fb.ZMax - top) < 0.05:
+                    pts += [vv.Point for vv in f.Vertexes]
+                    pts += f.tessellate(1.0)[0]
+        if not pts:
+            raise CouldNotMeasure("no flat rim on top of the first body")
+        step = max(1, len(pts) // 300)
+        worst = 0.0
+        for p in pts[::step]:
+            d = min(s.distToShape(Part.Vertex(p))[0] for s in b)
+            worst = max(worst, d)
+        measured["max_gap_mm"] = round(worst, 3)
+        if worst > item["max_gap_mm"] + 1e-9:
+            bad.append(f"a {worst:.2f} mm gap at the rim")
+    return _result(not bad, measured, "; ".join(bad))
+
+
+def m_interference_fit(item, ctx):
+    shaft = main_cylinder(ctx.model.select(item["shaft"]), convex=True)
+    fits = []
+    for name in item["bores"]:
+        for h in ctx.model.holes(name):
+            if (abs(h["axis"].dot(shaft["axis"])) > math.cos(math.radians(PARALLEL_DEG))
+                    and distance_to_line(h["centre"], shaft["point"], shaft["axis"]) < 0.5):
+                fits.append(round(h["diameter"] - 2 * shaft["radius"], 3))
+    if not fits:
+        return _result(False, {"shaft_mm": round(2 * shaft["radius"], 3)},
+                       "no bore round the shaft")
+    bad = [f for f in fits if not in_range(f, item["diametral_mm"])]
+    return _result(not bad, {"shaft_mm": round(2 * shaft["radius"], 3),
+                             "diametral_mm": fits},
+                   f"clearance out of range: {bad}" if bad else "")
+
+
+def m_motion_turn(item, ctx):
+    cyl = main_cylinder(ctx.model.select(item["axis_from"]), convex=True)
+    moving = ctx.model.select(item["moving"])
+    fixed = [s for name in item["fixed"] for s in ctx.model.select(name)]
+    step = item.get("step_deg", 2.0)
+    limit = item.get("max_mm3", TOUCH_MM3)
+    reached = {}
+    for sign in (1, -1):
+        angle = 0.0
+        while angle < item["min_deg"] - 1e-9:
+            nxt = min(item["min_deg"], angle + step)
+            turned = []
+            for s in moving:
+                c = s.copy()
+                c.rotate(cyl["point"], cyl["axis"], sign * nxt)
+                turned.append(c)
+            if shared_volume(turned, fixed) > limit:
+                break
+            angle = nxt
+        reached["+" if sign > 0 else "-"] = round(angle, 1)
+    best = max(reached.values())
+    ok = best >= item["min_deg"] - 1e-9
+    return _result(ok, {"reached_deg": reached},
+                   "" if ok else f"collides at {best + step:.0f}° at most")
+
+
+def _slices(solids, levels):
+    box = Box.of(solids)
+    cx, cy = box.centre().x, box.centre().y
+    height = box.size(2)
+    out = []
+    for k in range(levels):
+        z = box.lo[2] + height * (k + 0.5) / levels
+        radii = polar(solids, z, cx, cy)
+        out.append(((k + 0.5) / levels, z, radii))
+    return out, box
+
+
+BIN_DEG = 0.5
+
+
+def polar(solids, z, cx, cy):
+    """Outer radius per 0.5° bin of the section at height *z*."""
+    bins = int(360 / BIN_DEG)
+    radii = [None] * bins
+    for s in solids:
+        for w in s.slice(vec(0, 0, 1), z):
+            for p in w.discretize(Distance=0.2):
+                a = math.degrees(math.atan2(p.y - cy, p.x - cx)) % 360.0
+                k = int(a / BIN_DEG) % bins
+                r = math.hypot(p.x - cx, p.y - cy)
+                if radii[k] is None or r > radii[k]:
+                    radii[k] = r
+    if all(r is None for r in radii):
+        return None
+    for k in range(bins):          # fill a bin no point fell in
+        if radii[k] is None:
+            for d in range(1, bins):
+                near = radii[(k - d) % bins] or radii[(k + d) % bins]
+                if near is not None:
+                    radii[k] = near
+                    break
+    return radii
+
+
+def m_size_profile(item, ctx):
+    slices, box = _slices(ctx.model.select(item.get("body", "all")),
+                          item.get("levels", 50))
+    window = item.get("body_window_deg", 10.0)
+    dia = []
+    for frac, z, radii in slices:
+        if radii is None:
+            continue
+        body, _ = ribs_in_profile(radii, BIN_DEG, window, math.inf)
+        body.sort()
+        dia.append((frac, 2 * body[len(body) // 2]))
+    if len(dia) < 3:
+        raise CouldNotMeasure("too few sections to read a profile")
+    widest = max(dia, key=lambda d: d[1])
+    base = dia[0][1]
+    above = [d for d in dia if d[0] > widest[0]]
+    neck = min(above, key=lambda d: d[1])[1] if above else widest[1]
+    lo, hi = item["widest_in"]
+    bad = []
+    if not lo <= widest[0] <= hi:
+        bad.append(f"widest at {widest[0]:.0%} of the height")
+    need = item["over_ends_min"]
+    if widest[1] < need * base - 1e-9:
+        bad.append(f"widest {widest[1]:.1f} is only {widest[1] / base:.2f}x the base")
+    if widest[1] < need * neck - 1e-9:
+        bad.append(f"widest {widest[1]:.1f} is only {widest[1] / neck:.2f}x the neck")
+    return _result(not bad, {"widest_mm": round(widest[1], 2),
+                             "widest_at": round(widest[0], 3),
+                             "base_mm": round(base, 2), "neck_mm": round(neck, 2)},
+                   "; ".join(bad))
+
+
+def m_count_ribs(item, ctx):
+    n_want = item["equals"]
+    slices, box = _slices(ctx.model.select(item.get("body", "all")),
+                          item.get("levels", 40))
+    window = item.get("body_window_deg", 10.0)
+    min_h = item.get("min_height_mm", 0.5)
+    per_level = []
+    for frac, z, radii in slices:
+        if radii is None:
+            per_level.append((frac, []))
+            continue
+        _, ribs = ribs_in_profile(radii, BIN_DEG, window, min_h)
+        per_level.append((frac, ribs))
+    counts = [len(r) for _, r in per_level if r]
+    if not counts:
+        return _result(False, {"count": 0}, "no ribs at any height")
+    mode = max(set(counts), key=lambda c: (counts.count(c), c))
+    measured = {"count": mode,
+                "counts_by_height": [len(r) for _, r in per_level]}
+    bad = []
+    if mode != n_want:
+        bad.append(f"{mode} ribs, not {n_want}")
+    full = [(f, r) for f, r in per_level if len(r) == n_want]
+    if full and not bad:
+        mid = full[len(full) // 2][1]
+        angles = sorted(a for a, _ in mid)
+        gaps = [angle_gap(angles[k], angles[(k + 1) % n_want])
+                for k in range(n_want)]
+        measured["spacing_deg"] = [round(g, 1) for g in gaps]
+        tol = item.get("spacing_tol_deg")
+        if tol is not None and any(abs(g - 360.0 / n_want) > tol for g in gaps):
+            bad.append(f"spacing {min(gaps):.1f}-{max(gaps):.1f}°")
+        mid_frac = full[len(full) // 2][0]
+        tracks = [[(mid_frac, h)] for _, h in mid]
+        bearings = [a for a, _ in mid]
+        for f, ribs in per_level:
+            if f == mid_frac:
+                continue
+            for k, b in enumerate(bearings):
+                near = [r for r in ribs if angle_gap(r[0], b) < 180.0 / n_want]
+                if near:
+                    tracks[k].append((f, min(near, key=lambda r: angle_gap(r[0], b))[1]))
+        cover = [len(t) / len(per_level) for t in tracks]
+        vary = [max(h for _, h in t) - min(h for _, h in t) for t in tracks]
+        measured["coverage"] = [round(c, 2) for c in cover]
+        measured["height_variation_mm"] = [round(v, 2) for v in vary]
+        if "min_coverage" in item and min(cover) < item["min_coverage"]:
+            bad.append(f"a rib covers only {min(cover):.0%} of the height")
+        if ("height_variation_max_mm" in item
+                and max(vary) > item["height_variation_max_mm"]):
+            bad.append(f"a rib's height varies by {max(vary):.2f} mm")
+    elif not full and not bad:
+        bad.append("no height shows every rib")
+    return _result(not bad, measured, "; ".join(bad))
+
+
+def m_present_vessel(item, ctx):
+    solids = ctx.model.select(item.get("body", "all"))
+    box = Box.of(solids)
+    c = box.centre()
+    top = vec(c.x, c.y, box.hi[2] + 1.0)
+    down = ray(solids, top, vec(0, 0, -1), box.size(2) + 2.0)
+    if not down:
+        return _result(False, {}, "no bottom on the axis")
+    floor_z = top.z - down[0][0]
+    rim = box.hi[2] - item.get("rim_margin_mm", 3.0)
+    reach = box.diagonal()
+    step_a = item.get("angle_step_deg", 5.0)
+    step_h = item.get("height_step_mm", 4.0)
+    leaks, inner = [], []
+    z = floor_z + 0.5
+    while z < rim:
+        a = 0.0
+        while a < 360.0:
+            d = vec(math.cos(math.radians(a)), math.sin(math.radians(a)), 0)
+            spans = ray(solids, vec(c.x, c.y, z), d, reach)
+            if not spans:
+                leaks.append([round(a), round(z, 1)])
+            else:
+                inner.append(spans[0][0])
+            a += step_a
+        z += step_h
+    if not inner:
+        raise CouldNotMeasure("no side wall found round the axis")
+    r = min(inner) * 0.8
+    for k in range(5):
+        rr = r * k / 4
+        for a in range(0, 360, 30):
+            p = vec(c.x + rr * math.cos(math.radians(a)),
+                    c.y + rr * math.sin(math.radians(a)), floor_z + 0.5)
+            if not ray(solids, p, vec(0, 0, -1), box.size(2) + 2.0):
+                leaks.append(["floor", round(rr, 1), a])
+    above = ray(solids, vec(c.x, c.y, floor_z + 0.5), vec(0, 0, 1),
+                box.size(2) + 2.0)
+    bad = []
+    if above:
+        bad.append("closed on top")
+    if leaks:
+        bad.append(f"{len(leaks)} ray(s) escaped, first at {leaks[0]}")
+    return _result(not bad, {"floor_mm": round(floor_z - box.lo[2], 2),
+                             "leaks": leaks[:10]}, "; ".join(bad))
+
+
+def m_present_countersink(item, ctx):
+    solids = ctx.model.select(item.get("body", "all"))
+    holes = ctx.model.holes(item.get("body", "all"))
+    if "holes_diameter_mm" in item:
+        lo, hi = item["holes_diameter_mm"]
+        holes = [h for h in holes if lo <= h["diameter"] <= hi]
+    if not holes:
+        return _result(False, {}, "no holes to countersink")
+    total = sum(s.Volume for s in solids)
+    centroid = vec(0, 0, 0)
+    for s in solids:
+        centroid += s.CenterOfMass * (s.Volume / total)
+    on = item.get("on", "outer")
+    recs, bad = [], []
+    for h in holes:
+        lo_end, hi_end = h["ends"]
+        if on == "outer":
+            want = max((lo_end, hi_end), key=lambda e: (e - centroid).Length)
+        else:
+            i, sign = AXIS_INDEX[on[1]], (1 if on[0] == "+" else -1)
+            want = max((lo_end, hi_end), key=lambda e: sign * coord(e, i))
+        other = hi_end if want is lo_end else lo_end
+        found = None
+        for f in h["solid"].Faces:
+            surf = f.Surface
+            if type(surf).__name__ != "Cone":
+                continue
+            ax = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
+            ax.normalize()
+            if (abs(ax.dot(h["axis"])) < math.cos(math.radians(PARALLEL_DEG))
+                    or distance_to_line(surf.Apex, h["centre"], h["axis"]) > 0.05):
+                continue
+            cm = f.CenterOfMass
+            if (cm - want).Length > (cm - other).Length:
+                continue
+            circles = [e.Curve.Radius for e in f.Edges
+                       if type(e.Curve).__name__ == "Circle"]
+            if circles:
+                found = (2 * max(circles), 2 * math.degrees(abs(surf.SemiAngle)))
+        where = [round(x, 1) for x in (h["centre"].x, h["centre"].y, h["centre"].z)]
+        if found is None:
+            recs.append({"hole_at_mm": where, "countersink": None})
+            bad.append(f"the hole at {where} has no countersink on that side")
+            continue
+        dia, deg = found
+        recs.append({"hole_at_mm": where, "top_mm": round(dia, 2),
+                     "angle_deg": round(deg, 1)})
+        if not in_range(dia, item["diameter_mm"]):
+            bad.append(f"the countersink at {where} is {dia:.1f} mm across")
+        if abs(deg - item["deg"]) > item["tol_deg"]:
+            bad.append(f"the countersink at {where} is {deg:.0f}°")
+    return _result(not bad, {"holes": recs}, "; ".join(bad))
+
+
+def m_present_corner_web(item, ctx):
+    solids = ctx.model.select(item.get("body", "all"))
+    grid = item.get("grid_mm", 1.0)
+    box = Box.of(solids)
+    thin = min(range(3), key=box.size)
+    a, b = [i for i in range(3) if i != thin]
+    na, nb = int(box.size(a) / grid), int(box.size(b) / grid)
+    filled = []
+    for i in range(na):
+        row = []
+        for j in range(nb):
+            p = [0.0, 0.0, 0.0]
+            p[thin] = box.lo[thin] - 1.0
+            p[a] = box.lo[a] + grid * (i + 0.5)
+            p[b] = box.lo[b] + grid * (j + 0.5)
+            row.append(bool(ray(solids, vec(*p), axis_vec(thin),
+                                box.size(thin) + 2.0)))
+        filled.append(row)
+    # Put the L's outer corner at (0, 0): the two fullest bitmap edges.
+    edges = {"i0": sum(filled[0]) / nb, "i1": sum(filled[-1]) / nb,
+             "j0": sum(r[0] for r in filled) / na,
+             "j1": sum(r[-1] for r in filled) / na}
+    flip_i = edges["i1"] > edges["i0"]
+    flip_j = edges["j1"] > edges["j0"]
+    if flip_i:
+        filled = filled[::-1]
+    if flip_j:
+        filled = [r[::-1] for r in filled]
+    if sum(filled[0]) / nb < 0.9 or sum(r[0] for r in filled) / na < 0.9:
+        raise CouldNotMeasure("the silhouette is not an L")
+
+    def thickness(line):
+        n = 0
+        for cell in line:
+            if not cell:
+                break
+            n += 1
+        return n
+
+    t_a = thickness([filled[int(na * 0.9)][j] for j in range(nb)])
+    t_b = thickness([filled[i][int(nb * 0.9)] for i in range(na)])
+
+    def leg(cells_along):
+        n = 0
+        for cell in cells_along:
+            if not cell:
+                break
+            n += 1
+        return n
+
+    probe = 2
+    leg_a = leg([filled[i][min(nb - 1, t_a + probe)] for i in range(t_b, na)])
+    leg_b = leg([filled[min(na - 1, t_b + probe)][j] for j in range(t_a, nb)])
+    frac_a = leg_a / max(1, na - t_b)
+    frac_b = leg_b / max(1, nb - t_a)
+    measured = {"legs_mm": [round(leg_a * grid, 1), round(leg_b * grid, 1)],
+                "fractions": [round(frac_a, 2), round(frac_b, 2)],
+                "solids": len(solids)}
+    bad = []
+    if len(solids) != 1:
+        bad.append(f"{len(solids)} bodies, not one")
+    if min(frac_a, frac_b) < item["min_leg_fraction"]:
+        bad.append(f"a web leg reaches only {min(frac_a, frac_b):.0%} of its arm")
+    return _result(not bad, measured, "; ".join(bad))
+
+
+def m_present_region(item, ctx):
+    solids = ctx.model.select(item.get("body", "all"))
+    box = Box.of(solids)
+    x0, y0, z0, x1, y1, z1 = item["region_mm"]
+    lo = [box.lo[0] + x0, box.lo[1] + y0, box.lo[2] + z0]
+    hi = [box.lo[0] + x1, box.lo[1] + y1, box.lo[2] + z1]
+    g = item.get("grid_mm", 1.0)
+    total = hit = 0
+    x = lo[0] + g / 2
+    while x < hi[0]:
+        y = lo[1] + g / 2
+        while y < hi[1]:
+            z = lo[2] + g / 2
+            while z < hi[2]:
+                total += 1
+                hit += inside(solids, vec(x, y, z))
+                z += g
+            y += g
+        x += g
+    if not total:
+        raise CouldNotMeasure("the region is smaller than one sample")
+    frac = hit / total
+    need = item.get("min_fraction", 0.9)
+    ok = frac >= need if item["filled"] else frac <= 1 - need
+    return _result(ok, {"solid_fraction": round(frac, 3)},
+                   "" if ok else f"{frac:.0%} of the region is solid")
+
+
+def m_size_angle(item, ctx):
+    solids = ctx.model.select(item.get("body", "all"))
+    picks = []
+    for name in item["between"]:
+        i = AXIS_INDEX[name]
+        best = None
+        for s in solids:
+            for f in s.Faces:
+                if type(f.Surface).__name__ != "Plane":
+                    continue
+                nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
+                if abs(coord(nrm, i)) >= math.cos(math.radians(10)):
+                    if best is None or f.Area > best[0]:
+                        best = (f.Area, nrm)
+        if best is None:
+            raise CouldNotMeasure(f"no flat face facing {name}")
+        picks.append(best[1])
+    deg = math.degrees(math.acos(min(1.0, abs(picks[0].dot(picks[1])))))
+    # Faces at deg between their normals; 90 is square.
+    ok = abs(deg - item["deg"]) <= item["tol_deg"] + 1e-9
+    return _result(ok, {"deg": round(deg, 3)},
+                   "" if ok else f"{deg:.2f}°, wanted {item['deg']} ± {item['tol_deg']}")
+
+
+def m_edit_unchanged(item, ctx):
+    if ctx.before is None:
+        raise CouldNotMeasure("no starting part to compare with")
+    a, b = ctx.before, ctx.model.solids
+    box_a, box_b = Box.of(a), Box.of(b)
+    lo = [min(x, y) - 5 for x, y in zip(box_a.lo, box_b.lo)]
+    hi = [max(x, y) + 5 for x, y in zip(box_a.hi, box_b.hi)]
+    outside = Part.makeBox(*[h - l for l, h in zip(lo, hi)], vec(*lo))
+    for x0, y0, z0, x1, y1, z1 in item.get("except", []):
+        cut = Part.makeBox(x1 - x0, y1 - y0, z1 - z0,
+                           vec(box_a.lo[0] + x0, box_a.lo[1] + y0, box_a.lo[2] + z0))
+        outside = outside.cut(cut)
+
+    def fused(solids):
+        shape = solids[0]
+        for s in solids[1:]:
+            shape = shape.fuse(s)
+        return shape
+
+    fa, fb = fused(a), fused(b)
+    changed = fa.cut(fb).common(outside).Volume + fb.cut(fa).common(outside).Volume
+    sizes_a = [box_a.size(i) for i in range(3)]
+    sizes_b = [box_b.size(i) for i in range(3)]
+    drift = max(abs(x - y) for x, y in zip(sizes_a, sizes_b))
+    bad = []
+    if changed > item["tol_mm3"]:
+        bad.append(f"{changed:.1f} mm³ changed outside the edited region")
+    if drift > item["size_tol_mm"]:
+        bad.append(f"overall size moved by {drift:.2f} mm")
+    return _result(not bad, {"changed_mm3": round(changed, 2),
+                             "size_before_mm": [round(x, 2) for x in sizes_a],
+                             "size_after_mm": [round(x, 2) for x in sizes_b]},
+                   "; ".join(bad))
+
+
+#: One function per `kind/of` in `scorer.SPEC` (`test_benchmark_sheets` pins it).
+MEASURES = {
+    "size/extent": m_size_extent,
+    "size/profile": m_size_profile,
+    "size/angle": m_size_angle,
+    "size/hole": m_size_hole,
+    "count/bodies": m_count_bodies,
+    "count/holes": m_count_holes,
+    "count/openings": m_count_openings,
+    "count/ribs": m_count_ribs,
+    "position/hole": m_position_hole,
+    "position/opening": m_position_opening,
+    "position/opening_or_bump": m_position_opening_or_bump,
+    "position/open_area": m_position_open_area,
+    "position/axis": m_position_axis,
+    "clearance/ref": m_clearance_ref,
+    "clearance/edge_distance": m_clearance_edge_distance,
+    "wall/min": m_wall_min,
+    "wall/faces": m_wall_faces,
+    "interference/overlap": m_interference_overlap,
+    "interference/fit": m_interference_fit,
+    "motion/turn": m_motion_turn,
+    "present/vessel": m_present_vessel,
+    "present/countersink": m_present_countersink,
+    "present/corner_web": m_present_corner_web,
+    "present/region": m_present_region,
+    "edit/unchanged": m_edit_unchanged,
+}
+
+#: The kinds that read a placed reference, so its orientation is chosen by them.
+REF_KINDS = {"position/hole", "position/opening", "position/opening_or_bump",
+             "position/open_area", "clearance/ref", "size/hole"}
+
+
+# ── a job ───────────────────────────────────────────────────────────────────
+
+class Context:
+    def __init__(self, sheet, model, before):
+        self.sheet, self.model, self.before = sheet, model, before
+        self.placed = {}
+        self.ref_notes = {}
+
+    def ref(self, name, required=True):
+        p = self.placed.get(name)
+        if p is None and required:
+            raise CouldNotMeasure(f"the reference {name!r} could not be "
+                                  f"placed: " + "; ".join(
+                                      self.ref_notes.get(name, ["no reason"])))
+        return p
+
+
+def _run(item, ctx):
+    key = f"{item['kind']}/{item['of']}"
+    base = {"id": item["id"], "kind": item["kind"], "of": item["of"],
+            "says": item["says"]}
+    try:
+        out = MEASURES[key](item, ctx)
+    except CouldNotMeasure as exc:
+        out = {"result": "could_not_measure", "measured": {}, "why": str(exc)}
+    except Exception as exc:   # noqa: BLE001 — one item's error is not the sheet's
+        traceback.print_exc(file=sys.stderr)
+        out = {"result": "could_not_measure", "measured": {},
+               "why": f"measurement error: {type(exc).__name__}: {exc}"}
+    base.update(out)
+    return base
+
+
+def _uses(item, name):
+    return item.get("ref") == name and (
+        f"{item['kind']}/{item['of']}" in REF_KINDS)
+
+
+def run_job(job):
+    sheet = job["sheet"]
+    items = sheet["items"]
+    try:
+        solids = load_solids(job["step"])
+        before = load_solids(job["before"]) if job.get("before") else None
+        matrix = frame_matrix(before or solids, sheet.get("frame"))
+        solids = framed(solids, matrix)
+        before = framed(before, matrix) if before else None
+    except CouldNotMeasure as exc:
+        return [{"id": i["id"], "kind": i["kind"], "of": i.get("of"),
+                 "says": i["says"], "result": "could_not_measure",
+                 "measured": {}, "why": str(exc)} for i in items]
+    ctx = Context(sheet, Model(solids, sheet), before)
+    results = {}
+    for name, ref in (sheet.get("refs") or {}).items():
+        users = [i for i in items if _uses(i, name)]
+        try:
+            candidates, notes = place_candidates(ref, ctx.model)
+        except CouldNotMeasure as exc:
+            candidates, notes = [], [str(exc)]
+        ctx.ref_notes[name] = notes
+        best = None
+        for placed in candidates:
+            ctx.placed[name] = placed
+            scored = [_run(i, ctx) for i in users]
+            passes = sum(r["result"] == "pass" for r in scored)
+            if best is None or passes > best[0]:
+                best = (passes, placed, scored)
+        if best is None:
+            ctx.placed.pop(name, None)
+            for i in users:
+                results[i["id"]] = _run(i, ctx)
+        else:
+            ctx.placed[name] = best[1]
+            for r in best[2]:
+                r["measured"]["reference"] = dict(best[1].describe(), name=name)
+                results[r["id"]] = r
+    return [results.get(i["id"]) or _run(i, ctx) for i in items]
+
+
+def main():
+    job_path = os.environ.get("ATHENA_MEASURE_JOB")
+    with open(job_path, encoding="utf-8") as fh:
+        job = json.load(fh)
+    out = {"results": [], "error": None}
+    try:
+        out["results"] = [run_job(j) for j in job["jobs"]]
+    except Exception as exc:   # noqa: BLE001
+        traceback.print_exc(file=sys.stderr)
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    with open(job["out"], "w", encoding="utf-8") as fh:
+        json.dump(out, fh)
+
+
+if __name__ == "__main__" or os.environ.get("ATHENA_MEASURE_JOB"):
+    if App is not None:
+        main()
