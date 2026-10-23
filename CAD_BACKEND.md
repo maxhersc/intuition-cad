@@ -606,4 +606,134 @@ linear; it is now under 2. A cold start is about a second.
 5. The fork: repository, a headless build without the GUI and without the
    GPL programs, and bundling inside Athena.app.
 6. Make the kernel the default. Then delete the Fusion add-in, installers,
-   API surface and self-test, and rename the `fusion_*` files.
+   API surface and self-test, and rename the `fusion_*` files. Superseded by
+   section 11, which orders it.
+
+## 11. Removing Fusion — decided 2026-10-23
+
+Fusion goes as a backend. It stays only as a file format a user can take a
+part to: the kernel already exports STEP, STL and 3MF (`handle_export` in
+`kernel/athena_kernel/server.py`).
+
+### Why now
+
+The decision is the ledger's, not a preference. In the main checkout's
+`self_correction_logs/runs.jsonl`, for October 2026 (the kernel's first
+row is 2026-10-01, the first Fusion row naming its CAD is 2026-10-07; one
+October row names no CAD, a cancelled run, and is not counted):
+
+| | Runs over 5 minutes (designs) | Completed of those | Last run |
+|---|---|---|---|
+| Kernel | 15 | 7 | 2026-10-21 |
+| Fusion | 3 | 2 | 2026-10-15 |
+
+Fusion's other 48 rows are short: edits and tests. The work has moved; the
+default in `backend.py` ("the default until the kernel has passed a live
+run") has not.
+
+And every next step in `FRONTIER.md` is kernel-only or would have to be
+written twice:
+
+- the editor (§6.10): snapshots, forks, a kernel pool, the part drawn from
+  the kernel's mesh;
+- the core API (§6.7): every operation would need a Fusion template too;
+- the product (section 2b here): closed source, no Autodesk dependency,
+  nothing to install;
+- the add-in's own hazards, which cost real time: a stale installed copy, an
+  install pointed at a worktree, two bridges racing on one request file.
+
+### The order
+
+Each step is its own commit or PR, suite green per commit.
+
+1. **Look at the app on the kernel, then make it the default.** Section 10's
+   "Not verified" says nobody has yet launched the Mac app on the kernel and
+   turned a part with a mouse. Do that, with the lid open. Then:
+   - `backend.name()` returns `kernel` unless `AI_CAD_BACKEND=fusion` is set;
+   - the Mac app's default CAD, its Settings tab and its onboarding follow;
+   - `test_backend`'s section "The default is Fusion, and only the word
+     `kernel` changes it" is rewritten for the new default, and broken on
+     purpose to see it fail.
+
+   Section 10's own "Next, in order" is dated 2026-10-02. Re-check items 1
+   to 4 there before this step; any still open that a user would meet on the
+   default path comes first.
+2. **Freeze Fusion.** Nothing new gets a Fusion template: not the core API,
+   the editor, the parts library or any new action. A Fusion bug is fixed
+   only if it blocks the measurement in step 3. `CLAUDE.md` states the
+   freeze, so a session does not extend the add-in by habit.
+3. **Measure the fillet gap.** OpenCASCADE's fillet is weaker than Fusion's,
+   and on the kernel a failure is refused, not worked round (section 10,
+   "Fillets on hard geometry"). It is the one quality loss this removal is
+   known to risk, so it is measured before anything is deleted:
+   - `FRONTIER.md`'s conditions K (bare kernel) and A (bare Fusion MCP) on the
+     same briefs, scored by the same scorer: the gap between them is the CAD
+     system's (§4.3 there);
+   - every fillet and chamfer request in the benchmark's recipes, replayed on
+     both CADs: how many the kernel refuses that Fusion made, and at what
+     radius.
+
+   If the gap decides parts, fix the kernel first (a smaller radius
+   proposed with the refusal, fillet order, edge-by-edge fallback), then
+   re-measure. Fusion is not deleted while K trails A because of fillets.
+4. **Settle the single-agent loop.** `llm.py`'s `/design` loop and its prompt
+   in `instructions.py` are written against the Fusion API. Either retire
+   them, or port them to the kernel as `FRONTIER.md`'s condition B agent.
+   They must not survive the deletion by accident, half working.
+5. **Delete, as the last commit, after listing every reference** (a search
+   for `fusion`, `adsk`, `add-in` and `is_kernel` across the repo, pasted
+   into the commit message). What goes:
+   - `fusion_addin/` (the current add-in and the legacy `ai_CAD`),
+     `install_action_runner_addin.py`, `fusion_selftest.py`,
+     `fusion_api_surface.py`, `fusion_api_probe.py`, and the legacy
+     `command_variables.py` and `test_fusion_watch.py`;
+   - the Fusion half of `fusion_actions.py` (the templates and
+     `render`'s Fusion branch). What remains is the shared catalog, renamed
+     (for example `catalog.py`), with every import updated;
+   - in `llm.py`: the request and response files, `send_request_to_fusion`,
+     the Fusion state reader, `FUSION_SCRIPT_GLOBALS` and the Fusion branch of
+     `check_script`; each `backend.is_kernel()` branch (7 in `llm.py`, 8 in
+     `pipeline.py`, 3 in `fusion_actions.py`, 1 each in `gui_bridge.py` and
+     `tui.py`, as of this writing) collapses to its kernel side;
+   - `backend.py`: still reads `AI_CAD_BACKEND`, and answers `fusion` with a
+     plain refusal saying Fusion was removed and when;
+   - tests: `test_addin_helpers`, `test_selftest`, `test_unattended_fusion`,
+     the Fusion half of `test_cheatsheet` and of `test_backend`, and the
+     Fusion cases in any module that switches backends (`test_fitted_case`,
+     `test_materials`). Every assertion floor is re-set from what still runs,
+     never lowered to pass;
+   - the Mac app: the CAD picker, the Settings CAD tab and the onboarding
+     card that asks for Fusion (`ContentView.swift`, `SettingsView.swift`,
+     `OnboardingView.swift`, `Model.swift`, `ConversationView.swift`);
+   - docs: `CLAUDE.md`'s sections on the Fusion bridge and the add-in,
+     `fusion_addin/CLAUDE.md`, the README's install steps, `.gitignore`'s
+     Fusion runtime files. `docs/notes/fusion-live-runs.md` stays as
+     history, with a line at its top saying Fusion was removed.
+
+   What stays: the `AI_CAD_*` variable names (renaming them silently ignores
+   existing `.env` files, `CLAUDE.md`), and every ledger row with
+   `cad=fusion`, which is history.
+6. **Tell users.** The installed add-in keeps running in Fusion, watching a
+   request file nothing writes any more. Harmless, but it should go: Fusion's
+   Add-Ins panel lists it as **Athena Action Runner**; stop it and remove it
+   there.
+
+### What is lost, and what covers it
+
+| Lost | Covered by |
+|---|---|
+| Fusion's stronger fillets on hard geometry | Step 3: measured first, fixed on the kernel if it decides parts |
+| A mature kernel for geometry the spike did not cover | The suite and the benchmark on the kernel; K against A shows it |
+| Users who live in Fusion | STEP export today; STEP import later, as its own decision |
+| Fusion's sketches and feature tree | Nothing, by design: the kernel models directly, and the recipe is the history (section 10, "Changed from the plan") |
+
+### Not verified
+
+- The ledger counts above were read on 2026-10-23 from one checkout's
+  `runs.jsonl`. Rows from August and September name no CAD (they were
+  Fusion runs) and are not counted.
+- Section 10's "Next, in order" items 1 to 4 were not re-checked for this
+  section.
+- The reference counts in step 5 are from a search on 2026-10-23 and will
+  move; the deletion commit makes its own list.
+- Nothing in this section has been built.

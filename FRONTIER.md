@@ -44,6 +44,10 @@ first version can find it:
   whole design, each shown as a measured diff the user accepts or rejects.
   The benchmark gains edit briefs and latency budgets (§4.7), and every
   accepted or rejected edit becomes outcome data (§6.8).
+- **Fusion goes as a backend** (decided 2026-10-23; the order is
+  `CAD_BACKEND.md` §11). B and B2 run on the kernel, a bare-kernel
+  condition K isolates Athena's tools from the CAD system (§4.3), and
+  nothing new gets a Fusion template. Q5 and Q9 are settled by it.
 
 ## 1. The claim this pivot has to earn
 
@@ -242,6 +246,7 @@ If the bare MCP already passes most items on Sonnet, that is the finding
 | | Condition | What the model gets |
 |---|---|---|
 | A | Bare Fusion MCP | A general Fusion MCP: run API code, read state, screenshot. No Athena. |
+| K | Bare kernel | The same model with only `script`, `state` and `render` on Athena's kernel. No catalog, checks, parts or rewind. |
 | B | Athena tools, one agent | Phase 2's toolset, one frontier agent, no pipeline. |
 | B2 | Athena tools, lead + workers | B's toolset plus `delegate`: an Opus lead hands bounded tasks to Haiku workers running in parallel (§6.6). |
 | D | A third-party text-to-CAD tool | Added once B beats A; its own model, recorded as such. |
@@ -254,9 +259,25 @@ Condition C (today's pipeline ported to Claude) is dropped. If B fails to
 beat A, porting the pipeline becomes an experiment worth running then (§7);
 it is not worth building in advance.
 
-A runs in Fusion by necessity. B runs in Fusion too for the comparison, so
-the CAD system is not a variable. The kernel is measured separately, as B on
-the kernel against B on Fusion.
+**Which CAD each runs in** (decided 2026-10-23, when Fusion was dropped as a
+backend, `CAD_BACKEND.md` §11):
+
+- **A runs in Fusion**, because a bare Fusion MCP is what a user would
+  actually compare Athena against. It needs no Fusion code in Athena: it
+  is a third-party MCP.
+- **K, B and B2 run on the kernel.** So does every edit brief (§4.7).
+
+That makes each comparison answer one question:
+
+| Comparison | What it isolates |
+|---|---|
+| B against K | Athena's tools: same model, same CAD, tools or none |
+| K against A | The CAD system: same model, no tools, kernel or Fusion. This is where the kernel's weaker fillets show (`CAD_BACKEND.md` §11, step 3) |
+| B against A | The whole of Athena against what a user has today |
+
+K needs a small MCP over `kernel_client` with three tools and nothing else
+(§10, step 0f). It must not use the catalog or the checks, or it stops
+being bare.
 
 ### 4.4 Scoring — must not be Athena grading itself
 
@@ -284,8 +305,8 @@ condition and model, with the per-brief rows under it. Rows go into
 `ledger.py` with `condition` and `model` columns so the history stays
 comparable.
 
-Rough size: 12 briefs × 3 conditions (A, B, B2) × 3 runs = 108 runs for a
-full pass on one lead model; the search half alone is 54. The baseline
+Rough size: 12 briefs × 4 conditions (A, K, B, B2) × 3 runs = 144 runs for
+a full pass on one lead model; the search half alone is 72. The baseline
 (§4.1) is about 20.
 Spend estimate needs your model choice (§9).
 
@@ -324,8 +345,9 @@ level it was asked at. The suite measures both.
 - **Each edit brief names its level** (§6.10: suggest, inline edit,
   change, agent), and is scored against that level's **latency budget**:
   time to the first proposal on screen, and time to an accepted result.
-- **Condition A gets the same edit briefs**: the bare MCP is handed the
-  starting part in Fusion and the same sentence.
+- **Conditions A and K get the same edit briefs**: the bare MCP is handed
+  the starting part in Fusion (as STEP), the bare kernel the same recipe,
+  and both the same sentence.
 - **Recorded per edit**, beyond §4.4: the level, model calls made (zero is
   the goal for a parameter or rewind edit), and whether the edit was served
   by the fast path, a rewind, or the agent.
@@ -376,7 +398,7 @@ waits.
 | Tool | Backed by | What it gives a frontier model |
 |---|---|---|
 | `action(id, slots)` | the 43 catalog actions today; the core API and its library after §6.7 | Guarded operations, and the fast path: a silent failure becomes a refusal |
-| `script(code)` | kernel or Fusion, transactional, preflighted | **Escape hatch.** The vase's ribs failed for lack of one. After §6.7, scripts call the core API, so the guards come with it. Postconditions below |
+| `script(code)` | the kernel, transactional, preflighted | **Escape hatch.** The vase's ribs failed for lack of one. After §6.7, scripts call the core API, so the guards come with it. Postconditions below |
 | `state()` | the existing state dict | Measured facts, not a render |
 | `measure(a, b)` / `wall_thickness(region)` / `clearance(a, b)` / `interference()` / `section(plane)` / `mass()` | new, on the kernel's geometry | Numbers for the questions models misjudge from pictures |
 | `check(scope)` | `check_geometry`, `check_plan`, spec findings, the acceptance list | Measurement on demand, as findings with numbers |
@@ -511,9 +533,8 @@ acceptance list are arithmetic, for the lead and the workers alike.
   every bridge call in `llm.py` goes to the one `kernel_client.shared()`
   instance, which handles requests one at a time behind a lock. B2 needs a
   pool of `Kernel` instances, a fork from a snapshot into one of them, and
-  per-session render and autosave paths. Fusion has one document and one
-  request file, so **B2 runs on the kernel only**; its comparison with A
-  needs B on the kernel as the bridge (§4.3).
+  per-session render and autosave paths. B2 runs on the kernel, as K and B
+  do (§4.3).
 - **Worker briefs.** A worker needs a tight brief: the snapshot, the slots,
   the one thing to do, the result shape. The research and diagnosis prompts
   in `agents/` are the starting point; the pipeline stages are not.
@@ -655,10 +676,9 @@ sessions hold recipes of today's ids. So:
   which they need anyway once a script can make a hole.
 - The old ids stop being tools the agent is shown as soon as the core and
   library cover them. They are deleted only when nothing reads them (§8).
-- The Fusion templates do not get a core API for free. Either each core
-  operation gets a Fusion template, as each action has today, or B moves to
-  the kernel for its comparison with A and the CAD system is recorded as a
-  variable (§9).
+- The core API is built on the kernel only. Fusion is frozen and then
+  removed as a backend (§4.3, `CAD_BACKEND.md` §11), so no core operation
+  gets a Fusion template, and the old ids' Fusion templates go with it.
 
 **How the switch is measured**, on the search set, as one more change in
 the benchmark:
@@ -996,6 +1016,10 @@ Only after Phase 3, as its own commits, after listing every reference:
   retry escalation tuned to weak models; `_rebuild_warranted` (and #327's
   question with it). Their measured checks survive inside `check`.
 - NVIDIA provider, `model_bench.py`'s NVIDIA candidate list.
+- The Fusion backend, in the order and with the reference list in
+  `CAD_BACKEND.md` §11. It does not wait for Phase 3: it was decided on
+  the ledger (§4.3), and only its fillet measurement (step 3 there) can
+  hold it back.
 - Old catalog ids (§6.7), once no recipe, check or prompt reads them. Saved
   sessions are migrated first, or the ids stay as library functions.
 - Prompts: cut the tutorial sections the benchmark shows a frontier model
@@ -1009,20 +1033,20 @@ Only after Phase 3, as its own commits, after listing every reference:
 2. **The five baseline briefs.** Are the five in §4.1 the right ones? You
    write the acceptance sheets, or review mine.
 3. **Spend.** The baseline is about 20 runs across Haiku, Sonnet and Opus; a
-   full pass with A, B and B2 on one lead model is about 108. What spend is acceptable?
+   full pass with A, K, B and B2 on one lead model is about 144. What spend is acceptable?
 4. **Who scores the visual items blind?** You, or someone else? You built it,
    so blind to condition matters.
-5. **Fusion or kernel for the benchmark?** I propose Fusion for A and B, and
-   B on the kernel measured separately.
+5. ~~**Fusion or kernel for the benchmark?**~~ **Decided 2026-10-23:** A on
+   Fusion, K, B and B2 on the kernel (§4.3).
 6. **Which third-party tool is condition D**, once B beats A?
 7. **B2's lead and workers.** Opus lead with Haiku workers as proposed, or
    also Sonnet as the lead? Each lead model is another full set of runs.
 8. **The core API's shape (§6.7).** Adopt CadQuery or build123d inside the
    kernel, or write Athena's own API borrowing their names? Their licences
    and whether they run inside Athena's FreeCAD process are unchecked.
-9. **The core on Fusion.** Write a Fusion template per core operation, or
-   run B on the kernel for its comparison with A and record the CAD system
-   as a variable?
+9. ~~**The core on Fusion.**~~ **Decided 2026-10-23:** no. The core is
+   kernel-only and Fusion is removed as a backend (§6.7,
+   `CAD_BACKEND.md` §11).
 10. **The parts library's first categories (§6.9).** Boards and devices
    first, as the briefs suggest, or fasteners and inserts, which every
    design with screws needs? And may user-added parts be shared between
@@ -1058,6 +1082,8 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 2h Editor: inline edits from picked faces; parameter and dimension editing; move, rotate, place (§6.10 steps 2–3) | 2g, 2d, 2f | large |
 | 2i Editor: proposals on a fork; level 1 suggestions; the sketcher (§6.10 steps 4–6) | 2h, 2c, Q11 | large, several PRs |
 | 0e Edit briefs and latency budgets in the suite (§4.7) | 0d | small, needs you |
+| 0f Bare-kernel MCP for condition K: `script`, `state`, `render` only (§4.3) | — | small |
+| F Fusion removal, its own order (`CAD_BACKEND.md` §11) | the fillet measurement there | medium |
 | 3 Search-set pass, decision | 0d, 2, 2c, 2d, 2f | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |
@@ -1094,5 +1120,9 @@ mutation-checked, and a "not verified" list at the end.
   make is the next thing to build.
 - The accept rate on proposed edits does not rise over months of use:
   the edit stream is not being turned into improvement (§6.8).
+
+- K trails A by a wide margin on the same briefs: the kernel, not the
+  agent, is the limit. Fix the kernel (fillets first) before deleting
+  Fusion, not after.
 
 Any of these is worth knowing before the deletions in Phase 4.
