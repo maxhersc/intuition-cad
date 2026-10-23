@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "brief": "pi5-case-example",
+  "title": "Raspberry Pi 5 case (worked example of the format, not a benchmark brief)",
+  "note": "An example of the sheet format, scored against a real replayed build in BENCHMARK.md. Brief 3's real sheet is the user's (MAX-38).",
+  "sources": {
+    "board": "Raspberry Pi 5: 85 x 56 mm, M2.5 mounting holes 3.5 mm in from the edges, 58 x 49 mm apart (Raspberry Pi Ltd mechanical drawing)",
+    "ports": "Port positions along the board edges from the same drawing. Port centre heights above the board's underside and the admits sizes are approximate connector envelopes, not datasheet values: check before any real use"
+  },
+  "kind": "new",
+  "frame": ["longest", "middle", "shortest"],
+  "bodies": {
+    "case": {"by": "volume", "rank": 1},
+    "lid": {"by": "volume", "rank": 2}
+  },
+  "refs": {
+    "board": {
+      "box_mm": [85, 56, 1.6],
+      "in": "case",
+      "register": {
+        "holes_at_mm": [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]],
+        "diameter_mm": [1.8, 4.5]
+      }
+    }
+  },
+  "items": [
+    {"id": "two-parts", "says": "a base and a lid: two separate bodies",
+     "kind": "count", "of": "bodies", "equals": 2, "min_volume_mm3": 100},
+    {"id": "standoffs", "says": "four standoff holes, each within 0.3 mm of a mounting hole",
+     "kind": "position", "of": "hole", "ref": "board",
+     "at_mm": [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]],
+     "tol_mm": 0.3, "diameter_mm": [1.8, 4.5]},
+    {"id": "screw-holes", "says": "each standoff takes an M2.5 screw: a 2.0-2.2 mm pilot or a 3.2-4.2 mm insert bore",
+     "kind": "size", "of": "hole", "ref": "board",
+     "at_mm": [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]],
+     "tol_mm": 1.0, "diameter_mm": [[2.0, 2.2], [3.2, 4.2]]},
+    {"id": "board-fits", "says": "the 85 x 56 mm board sits with at least 0.5 mm to every inside wall",
+     "kind": "clearance", "of": "ref", "ref": "board",
+     "gap_mm": {"+X": [0.5, null], "-X": [0.5, null], "+Y": [0.5, null], "-Y": [0.5, null]}},
+    {"id": "edge-ports", "says": "an opening for each of the six edge ports, centred within 0.5 mm and big enough for the connector",
+     "kind": "position", "of": "opening", "ref": "board", "tol_mm": 0.5,
+     "ports": [
+       {"name": "USB-C power", "side": "-Y", "at_mm": [11.2, 0, 3.2], "admits_mm": [9.0, 3.3]},
+       {"name": "micro-HDMI 0", "side": "-Y", "at_mm": [25.8, 0, 3.1], "admits_mm": [6.5, 3.0]},
+       {"name": "micro-HDMI 1", "side": "-Y", "at_mm": [39.2, 0, 3.1], "admits_mm": [6.5, 3.0]},
+       {"name": "Ethernet", "side": "+X", "at_mm": [85, 10.2, 8.35], "admits_mm": [16.0, 13.5]},
+       {"name": "USB-A pair 1", "side": "+X", "at_mm": [85, 29.1, 9.6], "admits_mm": [14.5, 16.0]},
+       {"name": "USB-A pair 2", "side": "+X", "at_mm": [85, 47.0, 9.6], "admits_mm": [14.5, 16.0]}
+     ]},
+    {"id": "wall", "says": "no wall thinner than 1.6 mm",
+     "kind": "wall", "of": "min", "body": "all", "min_mm": 1.6},
+    {"id": "lid-seats", "says": "the lid seats on the base with no overlap and no gap over 0.5 mm at the rim",
+     "kind": "interference", "of": "overlap", "a": "case", "b": "lid",
+     "max_mm3": 1.0, "max_gap_mm": 0.5},
+    {"id": "looks-right", "says": "a Pi case with its ports reachable (blind person, yes/no)",
+     "kind": "visual"}
+  ]
+}
