@@ -34,6 +34,10 @@ find it:
   solids, physics, outcome data). Every section is sorted into what grows
   with models and what is a stopgap (§3.1), and each carries its kind under
   its heading. **Outcome data** gets its own section (§6.8).
+- **The parts library** (§6.9): real, purchasable parts as verified
+  solids with interfaces and keep-out zones, placed into a design and
+  measured against by `fit`. It replaces `BOARDS`, `CONNECTORS` and
+  `_board_case_layout` and generalises them to every part.
 
 ## 1. The claim this pivot has to earn
 
@@ -49,7 +53,8 @@ find it:
 > 2. **The real world as verified solids.** Phones, boards, connectors,
 >    fasteners and motors as accurate geometry, each value with its sources.
 >    No model holds an exact port position in its weights, and reading one
->    off the web is how the iPhone case went wrong.
+>    off the web is how the iPhone case went wrong (the parts library,
+>    §6.9).
 > 3. **Physics in the loop.** Fit, interference, tolerance stack-ups,
 >    deflection, heat, printability and motion, computed on the part as
 >    built. That is computation, not judgement; no model does an FEA in its
@@ -156,7 +161,7 @@ re-measured on each new model.
 | §6.2.2 branching | Grows | Needs the kernel's cheap snapshots |
 | §6.2.3 verified facts in, measured facts out | Grows | |
 | §6.3 MCP exposure | Grows | Puts the environment in front of every agent, including better ones |
-| §6.4 data tables | Grows | Real-world objects as solids |
+| §6.4 data tables | Grows | Rules, fits and process numbers; parts with a body are in §6.9 |
 | §6.4 research fix | Stopgap | Until the tables cover what users ask for |
 | §6.5 parametric output | Grows | The product a user keeps and edits |
 | §6.6 kernel pool and snapshot fork | Grows | Parallel exploration is environment |
@@ -164,6 +169,7 @@ re-measured on each new model.
 | §6.7 core API, selectors, surface-following features | Grows | The environment built for agents |
 | §6.7 part-kind library | Stopgap | Knowledge a model will increasingly bring itself; kept while it helps |
 | §6.8 outcome data | Grows | Nobody else has it |
+| §6.9 parts library | Grows | Exact real-world geometry no model holds; corrected by outcomes |
 | §7 Decide | Instrument | |
 | §8 Remove what lost | Removes stopgaps | |
 
@@ -324,7 +330,8 @@ waits.
 | `state()` | the existing state dict | Measured facts, not a render |
 | `measure(a, b)` / `wall_thickness(region)` / `clearance(a, b)` / `interference()` / `section(plane)` / `mass()` | new, on the kernel's geometry | Numbers for the questions models misjudge from pictures |
 | `check(scope)` | `check_geometry`, `check_plan`, spec findings, the acceptance list | Measurement on demand, as findings with numbers |
-| `fit(reference)` | a device or board built as a solid from §6.4 data | Clearance, interference and port access against real geometry |
+| `part(query)` / `place(part, at, mate)` | the parts library (§6.9) | Real parts as solids with interfaces and keep-outs, placed by mate |
+| `fit(reference)` | the parts placed from §6.9 | Clearance, interference, keep-outs and port access against real geometry |
 | `manufacture(process)` | new: overhangs, minimum wall, hole sizes, fit tolerances | A part that prints on the first try; arithmetic, so Athena's to own |
 | `render(views)` | review sheet, front/right/top, section, dimensions drawn on | Perception from several angles, beside the numbers, never instead |
 | `research(question)` | `research.py`, fixed per §6.4 | Real dimensions with sources |
@@ -370,6 +377,10 @@ toolset can be compared with a bare Fusion MCP on equal terms.
 ### 6.4 Knowledge as data, not prompt text
 
 *Kind: the tables grow; the research fix is a stopgap (§3.1).*
+
+Parts with a body (boards, devices, fasteners, motors) live in the parts
+library as solids (§6.9). The tables below hold the rest: rules, fits
+and process numbers.
 
 The Pi 5 case works because of data, not prompts. Grow that into tables the
 agent queries through a tool, each row with its source:
@@ -662,6 +673,117 @@ That makes it the slowest of the four to start and the hardest to copy once
 started. Nothing is built for it in this plan beyond the ledger columns and
 the record format; its design is its own note once there are users (§9).
 
+### 6.9 The parts library: the real world as solids
+
+*Kind: grows (§3.1).*
+
+This is the second of §1's four things, built out. No model will hold the
+exact position of a phone's buttons or a board's mounting holes in its
+weights, and reading them off the web is how the iPhone case went wrong. A
+library of real parts as verified solids is something Athena builds up and
+keeps; every entry stays useful however good the model gets.
+
+**What exists today.** `design_knowledge.BOARDS` holds 5 boards (Pi 5,
+Pi 4, Pi 2/3, Pi Zero, Arduino Uno) and `CONNECTORS` 11 connector types,
+as numbers in Python. `plan_repair._board_case_layout` turns a board into
+posts and openings, which is why the Pi 5 and Pi 4 cases pass 83 of 83 and
+92 of 92. There are no solids, no phones, no fasteners, no motors, and a
+part not in those two tables gets none of that help. (`KNOWN_OBJECTS` is a
+list of object words such as "mug" and "hinge", not parts.)
+
+**What an entry is.** One real, purchasable part:
+
+- **A solid**, simplified for fit: the outline, the features that touch a
+  design (ports, buttons, holes, shafts), nothing cosmetic.
+- **Interfaces**, each named and placed: mounting holes (position,
+  diameter, thread), ports (position, facing direction, and the
+  **envelope** of the plug and cable that must clear the case), buttons
+  (position, travel, the force side), shafts and bores, mating faces.
+- **Keep-out zones**: space that must stay empty for the part to be used
+  (a plug's overmould, a cable's bend radius, a finger reaching a button,
+  airflow over a heatsink).
+- **Parameters and tolerances**: the key dimensions by name, each with its
+  stated tolerance.
+- **Sources per value**, and a status: verified (two independent sources
+  agree, or measured), single-source, or corrected by outcomes (§6.8).
+- **Revision and variants**: a Pi 5 is not a Pi 4; an iPhone 16 is not an
+  iPhone 16 Pro. A part names its revision; variants that share a body share
+  an entry.
+
+**Categories**, roughly in the order briefs ask for them:
+
+| Category | Examples | What a design does with it |
+|---|---|---|
+| Boards and modules | Raspberry Pi, Arduino, ESP32, sensor breakouts | Case, mount, standoffs, port openings |
+| Devices | Phones, tablets, controllers, cameras | Fitted cases, stands, mounts, docks |
+| Connectors and ports | USB-C, HDMI, barrel jack, JST | Openings with plug clearance |
+| Fasteners and inserts | ISO metric screws and nuts, heat-set inserts, magnets | Clearance and tap holes, bosses, pockets |
+| Motion | Bearings, shafts, servos, NEMA 17 steppers | Bores, mounts, shaft fits |
+| Power | 18650 and LiPo cells, battery holders, switches | Compartments, contacts, access |
+| Interface | Displays, buttons, encoders, LEDs | Windows, cut-outs, light pipes |
+| Structure | 2020 aluminium extrusion, standard tubes and rods | Brackets, clamps, joints |
+
+**How the agent uses it.** Three tools beside §6.1's:
+
+- `part(query)` finds an entry and returns its interfaces, keep-outs and
+  key dimensions as numbers, with sources and status.
+- `place(part, at, mate)` puts its solid into the design as a **reference**
+  (used for fit, not exported) or a **component** (it goes into the bill of
+  materials). Placing by mate ("screw into this boss", "board on these
+  posts") is how the parts library uses the core API's selectors (§6.7).
+- `fit` (§6.1) measures the design against every placed part: clearance,
+  interference, keep-outs violated, ports reachable, buttons pressable,
+  screws engaging their holes to the stated depth.
+
+Interfaces drive features: "an opening for this board's USB-C" becomes a cut
+sized from the plug envelope plus a clearance, on the face it points
+through. That is `_board_case_layout`'s idea generalised from 5 boards to
+every part with interfaces, and written once instead of per family.
+
+A design that places parts exports a **bill of materials** with the parts
+and their fasteners, so what was designed can be bought and assembled.
+
+**How it is built and kept right.**
+
+- **Sources, ranked**: manufacturer mechanical drawings and datasheets
+  first, published standards (ISO, DIN) for fasteners and fits, then
+  measured parts. Manufacturer CAD files are used only where their terms
+  allow it; many do not allow redistribution, and that is checked per
+  source, never assumed.
+- **Verification**: a value is verified when two independent sources agree
+  or it is measured; anything else is shown to the agent and the user as
+  single-source. The research tool (§6.4) proposes entries; it never marks
+  them verified on its own.
+- **Outcomes correct it** (§6.8): a port that real cases keep missing by the
+  same amount is a wrong value, and is corrected with the outcomes as the
+  source.
+- **Users can add parts**, measured with calipers. Private by default;
+  shared only with consent and after verification.
+- **The tests**: every entry's solid is built on the kernel and checked
+  against its own stated dimensions, and every interface against its
+  solid (a port must sit on a face, a hole must go into material), so a
+  typo in an entry fails the suite.
+
+**What it replaces.** `BOARDS`, `CONNECTORS` and `_board_case_layout` move
+into the library and its interface-driven features, with the Pi 5 and Pi 4
+cases as the regression test (83 of 83 and 92 of 92 must still pass).
+Research stops being the first place dimensions come from and becomes the
+way new entries are proposed.
+
+**How it is measured:**
+
+- **Briefs that name real parts** in the suite (§4.6): a Pi case, a phone
+  case, a NEMA 17 bracket, a battery box. Acceptance items are about the
+  real part: "USB-C opening centred on the port within 0.3 mm", "M3 screws
+  engage 6 mm", "the button is pressable".
+- **B with the library against B without it**, same model and briefs:
+  pass rate on those items, research calls per run, and how often a
+  dimension came from a single source.
+- **Coverage, from the ledger**: the share of real briefs that name a part
+  the library has. That number says which category to grow next.
+- **Accuracy, from outcomes** (§6.8): parts whose designs keep missing in the
+  real world, ranked, are the first to re-verify.
+
 ## 7. Phase 3 — decide from the table
 
 *Kind: instrument (§3.1).*
@@ -722,13 +844,17 @@ Only after Phase 3, as its own commits, after listing every reference:
 9. **The core on Fusion.** Write a Fusion template per core operation, or
    run B on the kernel for its comparison with A and record the CAD system
    as a variable?
-10. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
+10. **The parts library's first categories (§6.9).** Boards and devices
+   first, as the briefs suggest, or fasteners and inserts, which every
+   design with screws needs? And may user-added parts be shared between
+   users, with consent, from the start?
+11. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
    product from the first public version? It decides whether the record
    format and the ledger columns are built now or later.
-11. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
+12. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
-12. **Free tier.** Is a free NVIDIA path still a product requirement, or can
+13. **Free tier.** Is a free NVIDIA path still a product requirement, or can
    it go after Phase 3?
 
 ## 10. Order and size
@@ -744,8 +870,9 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large |
 | 2d Core API and selectors; surface-following features; old ids re-implemented as a library (§6.7) | 0c, Q8 | large, several PRs |
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
-| 2e Outcome record format and ledger columns (§6.8) | Q10 | small |
-| 3 Search-set pass, decision | 0d, 2, 2c, 2d | runs, not code |
+| 2e Outcome record format and ledger columns (§6.8) | Q11 | small |
+| 2f Parts library: entry format, `part` / `place`, the existing boards and connectors moved in, interface-driven openings (§6.9) | 2d, Q10 | large, several PRs |
+| 3 Search-set pass, decision | 0d, 2, 2c, 2d, 2f | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |
 | Condition D | 3 | runs |
