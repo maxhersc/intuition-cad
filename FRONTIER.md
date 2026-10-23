@@ -21,6 +21,9 @@ find it:
 - **The output is a parametric model** (§6.5), not a timeline.
 - **The benchmark becomes a permanent eval suite** (§4.6), run on every
   significant change and every new model.
+- **Condition B2** (§6.6): an Opus lead that delegates bounded tasks to
+  Haiku workers running in parallel. It has to match B's pass rate at a
+  lower cost and in less time, or it does not ship.
 
 ## 1. The claim this pivot has to earn
 
@@ -131,7 +134,12 @@ If the bare MCP already passes most items on Sonnet, that is the finding
 |---|---|---|
 | A | Bare Fusion MCP | A general Fusion MCP: run API code, read state, screenshot. No Athena. |
 | B | Athena tools, one agent | Phase 2's toolset, one frontier agent, no pipeline. |
+| B2 | Athena tools, lead + workers | B's toolset plus `delegate`: an Opus lead hands bounded tasks to Haiku workers running in parallel (§6.6). |
 | D | A third-party text-to-CAD tool | Added once B beats A; its own model, recorded as such. |
+
+B2 is the one condition that is not "the same model in each": its point is
+the mix. It is compared with B on Opus (does delegating keep the pass rate?)
+and with A and B on Haiku (does the lead buy quality Haiku alone lacks?).
 
 Condition C (today's pipeline ported to Claude) is dropped. If B fails to
 beat A, porting the pipeline becomes an experiment worth running then (§7);
@@ -167,8 +175,9 @@ condition and model, with the per-brief rows under it. Rows go into
 `ledger.py` with `condition` and `model` columns so the history stays
 comparable.
 
-Rough size: 12 briefs × 2 conditions × 3 runs = 72 runs for a full pass on
-one model; the search half alone is 36. The baseline (§4.1) is about 20.
+Rough size: 12 briefs × 3 conditions (A, B, B2) × 3 runs = 108 runs for a
+full pass on one lead model; the search half alone is 54. The baseline
+(§4.1) is about 20.
 Spend estimate needs your model choice (§9).
 
 ### 4.6 The suite is permanent
@@ -294,6 +303,78 @@ without a rebuild (`rewind`, `REWIND.md`), exported to STEP and STL, and
 built on Athena's own kernel with no Fusion needed. That and the Mac app are
 the product; the agent is what fills them.
 
+### 6.6 Condition B2 — an Opus lead with Haiku workers
+
+The bet: most of a run's tokens go to bounded tasks a cheaper model can do,
+and several of those tasks are independent. If so, an Opus lead that hands
+them to Haiku workers running in parallel matches B on Opus for pass rate,
+at a cost nearer Haiku's and in less wall clock.
+
+This is **not** the ten-agent pipeline with better models. The pipeline runs
+fixed stages in a fixed order on every run, and the hand-offs between them
+are where the 27–56 minutes goes. In B2 the lead decides whether to delegate,
+what, and to whom. It is B's toolset plus one tool:
+
+`delegate(tasks)`: a list of briefs, each `{kind, brief, snapshot, model}`,
+run in parallel. Each worker gets its own kernel session forked from
+`snapshot`, the tools its `kind` allows, and a budget. It returns a
+structured result: findings with numbers, or a built variant's snapshot id
+and its measured state. The worker's transcript goes to the log, not to the
+lead.
+
+**Delegated to Haiku** (bounded, checkable, often independent):
+
+| Kind | What the worker does | Why it suits a worker |
+|---|---|---|
+| `research` | One fact per worker (a board's hole spacing, a port's position, a thread's bore), with sources | Facts are independent; two workers on the same fact give the cross-check §6.4 needs |
+| `variant` | Build one feature one way from a shared snapshot | The harness measures each variant; the lead picks by numbers, not by reading code (§6.2, branching) |
+| `component` | Build one part of an assembly (lid, base, pin) to a stated interface | Parts are independent until they are joined |
+| `diagnose` | Read a refused action or failed script and the state; return the cause in one line | Saves the lead reading the whole error and state |
+| `extract` | Pull dimensions out of a datasheet, drawing or photo | Already a separate model call today (§5's model table) |
+
+**Kept by the lead** (judgement, where a worker's mistake compounds):
+
+- The acceptance list, the plan, and every call on whether the part is done.
+- Choosing between variants, accepting or rejecting a worker's result.
+- Joining components, and any sequential work on one body (a shell follows
+  the solid it shells; that does not parallelise).
+- Anything a worker failed twice: it comes back to the lead, not to a third
+  worker.
+
+**Kept by no model**: checking and measuring. `check`, `measure` and the
+acceptance list are arithmetic, for the lead and the workers alike.
+
+**What has to be built first:**
+
+- **A kernel pool.** `kernel_client.Kernel` already runs one process with its
+  own settings folder and autosave, and the server has `save_document` /
+  `open_document`, so a snapshot can be forked into a second process. But
+  every bridge call in `llm.py` goes to the one `kernel_client.shared()`
+  instance, which handles requests one at a time behind a lock. B2 needs a
+  pool of `Kernel` instances, a fork from a snapshot into one of them, and
+  per-session render and autosave paths. Fusion has one document and one
+  request file, so **B2 runs on the kernel only**; its comparison with A
+  needs B on the kernel as the bridge (§4.3).
+- **Worker briefs.** A worker needs a tight brief: the snapshot, the slots,
+  the one thing to do, the result shape. The research and diagnosis prompts
+  in `agents/` are the starting point; the pipeline stages are not.
+
+**How it is measured**, on the same briefs and scorer as A and B:
+
+| Comparison | Question | B2 earns its place if |
+|---|---|---|
+| B2 vs B, both led by Opus | Does delegating cost quality? | Pass rate within noise of B's (3 runs each, per brief) |
+| B2 vs B on Opus | Is it cheaper and faster? | Lower dollars **and** lower wall clock per passing part |
+| B2 vs A and B on Haiku | Does the Opus lead buy what Haiku alone lacks? | Higher pass rate, at a cost per passing part a user pays |
+| B2 vs A on Opus | The headline claim | Higher pass rate at lower cost per passing part |
+
+Recorded per run, beyond §4.4: tokens and dollars split by lead and workers,
+tasks delegated by kind, worker results the lead rejected, tasks that came
+back to the lead, and the wall clock saved by parallelism (the sum of worker
+time minus the time the workers actually took). **Lead tokens spent fixing
+worker output** is the number that decides it: if it eats the saving, B2
+loses to B.
+
 ## 7. Phase 3 — decide from the table
 
 After the search-set pass:
@@ -301,6 +382,10 @@ After the search-set pass:
 - **B clearly beats A**: build the product on B. The lead agent becomes the
   single agent. Plan the deletion of the pipeline's stages (§8). Then add
   condition D.
+- **B2 matches B's pass rate at lower cost and time**: B2 is the product's
+  default, and B (one model, no workers) stays as the fallback when no
+  worker kind fits. If B2 loses pass rate, find which worker kind cost it
+  (turn one off at a time) before dropping B2.
 - **B ≈ A**: find which tools moved any item (remove one at a time and
   re-run). If none did, try porting the pipeline as condition C before
   concluding.
@@ -330,16 +415,18 @@ Only after Phase 3, as its own commits, after listing every reference:
 2. **The five baseline briefs.** Are the five in §4.1 the right ones? You
    write the acceptance sheets, or review mine.
 3. **Spend.** The baseline is about 20 runs across Haiku, Sonnet and Opus; a
-   full pass on one model is about 72. What spend is acceptable?
+   full pass with A, B and B2 on one lead model is about 108. What spend is acceptable?
 4. **Who scores the visual items blind?** You, or someone else? You built it,
    so blind to condition matters.
 5. **Fusion or kernel for the benchmark?** I propose Fusion for A and B, and
    B on the kernel measured separately.
 6. **Which third-party tool is condition D**, once B beats A?
-7. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
+7. **B2's lead and workers.** Opus lead with Haiku workers as proposed, or
+   also Sonnet as the lead? Each lead model is another full set of runs.
+8. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
-8. **Free tier.** Is a free NVIDIA path still a product requirement, or can
+9. **Free tier.** Is a free NVIDIA path still a product requirement, or can
    it go after Phase 3?
 
 ## 10. Order and size
@@ -352,8 +439,9 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 1 Anthropic provider + one agent with existing tools; re-run the five as B | — (parallel to 0) | medium |
 | 2 Tools the 0c failure list points at, one per PR | 0c, 1 | large |
 | 2b Knowledge tables + research fix | 0c | medium |
+| 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large |
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
-| 3 Search-set pass, decision | 0d, 2 | runs, not code |
+| 3 Search-set pass, decision | 0d, 2, 2c | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |
 | Condition D | 3 | runs |
@@ -371,6 +459,9 @@ mutation-checked, and a "not verified" list at the end.
   narrower than a general CAD agent.
 - Cost per passing part in B is several times A's: better, but not a price
   a user pays.
+- B2 loses pass rate to B, or the lead's tokens spent fixing worker output
+  cancel the saving: delegation is not worth its hand-offs, and the product
+  is B.
 - B's lead over A shrinks with each model release and the durable column
   does not hold it: the harness is a stopgap, not a product.
 
