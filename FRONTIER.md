@@ -1,8 +1,26 @@
 # Frontier pivot — design note
 
-**Status: proposal, 2026-10-14. Nothing is built.** Written to be reviewed and
-answered before any code. Supersedes `ANTHROPIC_PROVIDER.md` (its provider
-work becomes Phase 1 below).
+**Status: proposal, 2026-10-14; revised 2026-10-22. Nothing is built.**
+Written to be reviewed and answered before any code. Supersedes
+`ANTHROPIC_PROVIDER.md` (its provider work becomes Phase 1 below).
+
+What the 2026-10-22 revision changed, so a reader of the first version can
+find it:
+
+- **A baseline comes first** (§4.1): the bare Fusion MCP on five briefs, run
+  before any harness change, sets the bar and names what a frontier model
+  still gets wrong on its own. That list, not this note, decides which tools
+  get built.
+- **The pipeline is not ported** (§5). The first version ran today's
+  ten-agent pipeline on Claude as condition C. It is the layer most likely to
+  lose, so no effort goes into moving it; Phase 1 goes straight to one agent.
+- **The toolset is longer and every tool must answer a baseline failure**
+  (§6.1): measurement queries, a contract for "done", scripts with
+  postconditions, reference solids, manufacturing checks.
+- **Knowledge is data the agent looks up** (§6.4), not prompt text.
+- **The output is a parametric model** (§6.5), not a timeline.
+- **The benchmark becomes a permanent eval suite** (§4.6), run on every
+  significant change and every new model.
 
 ## 1. The claim this pivot has to earn
 
@@ -12,6 +30,11 @@ work becomes Phase 1 below).
 
 Every phase below exists to make that claim true or to find out that it is
 false. Nothing in this repo measures it today.
+
+Beating a bare MCP is the first bar, not the last. Once it is met, the same
+suite is run against at least one third-party text-to-CAD tool (§4.3,
+condition D). "Best" is not a word this project uses about itself until that
+table exists.
 
 ## 2. What is known now
 
@@ -27,10 +50,17 @@ Measured, from `self_correction_logs/` and the ledger on `main` (66 rows):
 - **iPhone 16 case, `20261013_212729`**: research read "List of Xbox 360
   accessories", "Computer mouse" and "Dell Inspiron laptops", and marked four
   button positions VERIFIED at the same 0.45 mm. The part is a shallow tray.
-- **Pi 5 case, `20261014_000458`**: plausible.
+- **Pi 5 case, `20261014_000458`**: plausible. It works because
+  `design_knowledge.BOARDS` / `CONNECTORS` hold hand-entered board data and
+  `plan_repair._board_case_layout` lays the case out itself.
+
+Decided (2026-10-22): Haiku's cost is close enough to the current NVIDIA
+setup that the weak-model premise the pipeline was built on no longer holds.
+A part of the harness that helps only a weak model is not worth keeping.
 
 Not known: how any Claude model performs here; how a bare-MCP agent performs
-on the same briefs; how often the harness helps versus gets in the way.
+on the same briefs (Haiku included); how often the harness helps versus gets
+in the way.
 
 ## 3. The principle
 
@@ -42,42 +72,76 @@ itself**, and stop supplying what it can.
 | Kernel with guarded, transactional operations | Ten agents with hand-offs between them |
 | Measured state: sizes, volumes, holes, openings | Long per-agent tutorial prompts and cheatsheets |
 | `design_checks` as arithmetic over the part | JSON-in-text tool calls, repair and mend passes |
-| Verified research with sources | Retry escalation and stall heuristics tuned to weak models |
+| Verified research with sources, and data tables | Retry escalation and stall heuristics tuned to weak models |
 | Rewind, undo, parametric edits, snapshots | A reviewer model grading a render with no measurement |
 | Budgets and cost ceilings | Catalog-only building with no escape hatch |
+| The eval suite and the ledger | |
 
 The right-hand column was correct engineering for the models it was built
 around. It is the part a frontier model is most likely to find slower than
 doing the work itself.
 
+**Durable versus judgement.** Each model release narrows what the harness
+adds to the model's judgement: planning, reviewing, reading a render. What a
+release does not make obsolete is the kernel, measurement, the guards, checked
+data, the eval suite and the app. Most of the effort goes there.
+
 ## 4. Phase 0 — the benchmark (blocks every other phase)
 
 Build this first. Without it, no later phase can show it helped.
 
-### 4.1 Briefs
+### 4.1 The baseline, before anything else (1–2 days)
 
-- **12 briefs**, written before any harness change and then frozen. Mix:
-  harness-covered families (device case, mug, box, vessel), families it
-  covers poorly (vase with ribs, gear pair, hinge assembly), and families it
-  does not know at all (a bracket with a gusset, a cable clip, a knob).
+- **5 briefs**, each with its acceptance sheet (§4.4) written before any run:
+  the vase with ribs, an iPhone case, the Pi 5 case, one family Athena knows
+  poorly (a gear pair or a hinge), and one it does not know at all (a bracket
+  with a gusset, a cable clip or a knob).
+- Run them through condition A only: the Claude app with a Fusion MCP, on
+  **Haiku, Sonnet and Opus**, one run each, and three runs on whichever model
+  the product is likely to use.
+- Record today's pipeline on the same five briefs once, as it is (NVIDIA,
+  unported), as the historical reference.
+- Score with the separate scorer (§4.4).
+
+Two outputs:
+
+1. **The bar** Athena has to beat, per model.
+2. **The failure list**: what a frontier model still gets wrong with no help.
+   Each entry is tagged with the tool in §6.1 that would answer it, or "none".
+   A §6.1 tool no entry points at is not built until one does.
+
+If the bare MCP already passes most items on Sonnet, that is the finding
+§11 warns about, and the plan shrinks to the durable column of §3.
+
+### 4.2 Briefs
+
+- Grow to **12 briefs**, then freeze. Mix: harness-covered families (device
+  case, mug, box, vessel), families it covers poorly (vase with ribs, gear
+  pair, hinge assembly), and families it does not know at all (a bracket with
+  a gusset, a cable clip, a knob). The five from §4.1 are among them.
 - Split **6 search / 6 held-out**. Changes are tuned against the search six
   only. The held-out six are run once, for a decision, so the result is not
   just a measure of what the harness was tuned on.
 - This grades **built parts**, end to end. Nothing in the repo does that
   today.
 
-### 4.2 Conditions, same model in each
+### 4.3 Conditions, same model in each
 
 | | Condition | What the model gets |
 |---|---|---|
 | A | Bare Fusion MCP | A general Fusion MCP: run API code, read state, screenshot. No Athena. |
 | B | Athena tools, one agent | Phase 2's toolset, one frontier agent, no pipeline. |
-| C | Athena pipeline | Today's multi-agent pipeline on the Phase 1 provider. |
+| D | A third-party text-to-CAD tool | Added once B beats A; its own model, recorded as such. |
 
-A runs in Fusion by necessity. B and C run in Fusion too for the comparison,
-so the CAD system is not a variable. The kernel is measured separately.
+Condition C (today's pipeline ported to Claude) is dropped. If B fails to
+beat A, porting the pipeline becomes an experiment worth running then (§7);
+it is not worth building in advance.
 
-### 4.3 Scoring — must not be Athena grading itself
+A runs in Fusion by necessity. B runs in Fusion too for the comparison, so
+the CAD system is not a variable. The kernel is measured separately, as B on
+the kernel against B on Fusion.
+
+### 4.4 Scoring — must not be Athena grading itself
 
 This is the trap: if parts are scored with `design_checks`, Athena wins by
 grading its own homework.
@@ -90,32 +154,60 @@ grading its own homework.
   written fresh, sharing no code with `design_checks.py`.
 - Visual items are scored by a person **blind to condition** from the same
   render set.
+- A run that ends with an open issue is **not** a pass, whatever its status
+  says.
 - Also recorded per run: wall clock, tokens, dollars, tool calls, and
   whether a human had to intervene.
 - **3 runs per brief per condition.** One run says almost nothing.
 
-### 4.4 Output
+### 4.5 Output
 
 One table per decision: pass rate on acceptance items, cost, time, by
-condition, with the per-brief rows under it. Rows go into `ledger.py` with
-a `condition` column so the history stays comparable.
+condition and model, with the per-brief rows under it. Rows go into
+`ledger.py` with `condition` and `model` columns so the history stays
+comparable.
 
-Rough size: 12 briefs × 3 conditions × 3 runs = 108 runs for a full pass; the
-search half alone is 54. Spend estimate needs your model choice (§9).
+Rough size: 12 briefs × 2 conditions × 3 runs = 72 runs for a full pass on
+one model; the search half alone is 36. The baseline (§4.1) is about 20.
+Spend estimate needs your model choice (§9).
 
-## 5. Phase 1 — Anthropic provider
+### 4.6 The suite is permanent
+
+The benchmark is not a one-off for this pivot. It is what makes any later
+claim checkable, and what lets a new model be adopted on the day it ships.
+
+- **Every failed real run becomes a brief** with an acceptance sheet. New
+  briefs join the **search** set only. The held-out set is replaced, not
+  added to, at each decision, so it never becomes something the harness was
+  tuned on.
+- It runs on every significant harness change and every new model, and the
+  table is compared with the last one.
+- A change that lowers the pass rate on the search set does not merge without
+  a stated reason.
+
+## 5. Phase 1 — Anthropic provider and one agent
 
 From `ANTHROPIC_PROVIDER.md`, simplified now that the target is a frontier
-agent rather than a drop-in replacement:
+agent rather than a drop-in replacement, and **without porting the
+pipeline**:
 
 - Native `anthropic` SDK. **Native tool use** replaces the JSON-in-text
   contract (`parse_agent_output`, `_repair_agent_output`, the JSON mend),
   which exists because weaker models emitted malformed JSON.
+- **One agent**, grown from the lead, with the tools that already exist:
+  `state`, catalog actions, `check`, `rewind`, `ask_user`, `done`. The harness
+  keeps budgets, a transaction per call, logging and the ledger. It stops
+  deciding the order of work.
 - Images sent as image blocks (renders, review sheet, drawings).
 - Prompt caching on the stable system prompt and tool definitions.
-- Model per effort level (`low` Haiku, `medium` Sonnet, `high` Opus) in one
-  table. For the benchmark the model is fixed per run.
+- One model table: the agent, research extraction, and vision. The effort
+  level (`low` / `medium` / `high`) picks the agent's model per run. For the
+  benchmark the model is fixed per run.
 - NVIDIA stays until the benchmark decides; it is deleted last (§8).
+
+Then re-run the §4.1 briefs as condition B with only these tools. That
+measures what the existing harness is worth to a frontier model before
+anything new is built.
 
 ## 6. Phase 2 — Athena as a toolset (condition B)
 
@@ -125,36 +217,48 @@ the cheapest version of Athena to maintain if it does.
 
 ### 6.1 Tools
 
-| Tool | Backed by | Why a frontier model benefits |
+Built in the order the §4.1 failure list sets. A tool no failure points at
+waits.
+
+| Tool | Backed by | What it gives a frontier model |
 |---|---|---|
-| `action(id, slots)` | the 42 catalog actions, typed from their slots | Guarded operations: a silent failure becomes a refusal |
-| `script(code)` | kernel or Fusion, transactional, preflighted | **Escape hatch.** The vase's ribs failed for lack of one |
+| `action(id, slots)` | the 42 catalog actions, typed from their slots | Guarded operations, and the fast path: a silent failure becomes a refusal |
+| `script(code)` | kernel or Fusion, transactional, preflighted | **Escape hatch.** The vase's ribs failed for lack of one. Postconditions below |
 | `state()` | the existing state dict | Measured facts, not a render |
-| `check(scope)` | `check_geometry`, `check_plan`, spec findings | Measurement on demand, as findings with numbers |
-| `render(views)` | review sheet, front/right/top, section | Perception from several angles |
-| `research(question)` | `research.py` with verification | Real dimensions with sources |
-| `snapshot` / `rewind(n)` / `undo` | session, rewind | Cheap exploration and recovery |
+| `measure(a, b)` / `wall_thickness(region)` / `clearance(a, b)` / `interference()` / `section(plane)` / `mass()` | new, on the kernel's geometry | Numbers for the questions models misjudge from pictures |
+| `check(scope)` | `check_geometry`, `check_plan`, spec findings, the acceptance list | Measurement on demand, as findings with numbers |
+| `fit(reference)` | a device or board built as a solid from §6.4 data | Clearance, interference and port access against real geometry |
+| `manufacture(process)` | new: overhangs, minimum wall, hole sizes, fit tolerances | A part that prints on the first try; arithmetic, so Athena's to own |
+| `render(views)` | review sheet, front/right/top, section, dimensions drawn on | Perception from several angles, beside the numbers, never instead |
+| `research(question)` | `research.py`, fixed per §6.4 | Real dimensions with sources |
+| `snapshot` / `rewind(n)` / `undo` | session, rewind | Cheap exploration and recovery; branching (§6.2) |
 | `edit(param, value)` | the parametric fast path | Changes without a rebuild |
 | `ask_user(question)` | `pipeline.ask_user` | Clarify instead of guess |
-| `done(summary)` | | Ends the run |
+| `done(summary)` | gated by the acceptance list (§6.2) | Ends the run |
 
-The harness keeps budgets, the transaction per call, logging, and the
-ledger. It stops deciding the order of work.
+**Script postconditions.** A script bypasses every per-action guard, and the
+kernel returns an unchanged solid for an impossible shell and an invalid one
+for an oversize fillet. So after every script the harness checks, and
+reports as a refusal: the solid is valid; the volume changed in the direction
+the agent declared; body and lump counts are what it declared; openings added
+or lost. The agent declares the expected change with the call. Every script
+is logged by shape, and a pattern that recurs becomes a candidate catalog
+action.
 
 ### 6.2 What makes it more than an MCP
 
-Three things a bare MCP does not do:
-
-1. **Acceptance criteria up front.** The agent turns the brief into a short
-   checkable list (the same shape as §4.3, but its own), and `check` reports
-   against it after every operation. The part is not done until the list
-   passes or the agent says which item it is giving up and why.
+1. **A contract for "done".** At the start the agent turns the brief into a
+   short checkable list (the same shape as §4.4, but its own). `check`
+   reports against it after every operation. `done` is **refused** while a
+   measured item fails, unless the agent names the item it is giving up and
+   why. A run that gives an item up ends not done, and the ledger and the UI
+   say so. This is the vase fix.
 2. **Branching.** The kernel makes snapshots cheap: try two ways to build a
    feature, measure both, keep the better. A bare agent in Fusion pays for
    every dead end in timeline mess.
-3. **Verified facts in, measured facts out.** Research results arrive with
-   sources; `state` and `check` return numbers. The model never has to read a
-   size off a picture.
+3. **Verified facts in, measured facts out.** Research results and data
+   tables arrive with sources; `state`, `measure` and `check` return numbers.
+   The model never has to read a size off a picture.
 
 ### 6.3 Exposure
 
@@ -162,18 +266,47 @@ Build it as an **MCP server** over the same code, as well as inside the
 Athena app. Then condition B can be run from any MCP client, and Athena's
 toolset can be compared with a bare Fusion MCP on equal terms.
 
+### 6.4 Knowledge as data, not prompt text
+
+The Pi 5 case works because of data, not prompts. Grow that into tables the
+agent queries through a tool, each row with its source:
+
+- **Boards and devices**: outline, mounting holes, connectors and buttons
+  with positions (today's `BOARDS` / `CONNECTORS`, extended).
+- **Fasteners and inserts**: clearance, tap and heat-set bore sizes by thread.
+- **Fits and tolerances**: by process and fit type.
+- **Process rules**: minimum wall, overhang angle, bridge length, by process.
+
+And fix research, which currently marks irrelevant pages VERIFIED:
+
+- Rank sources (manufacturer drawings and datasheets first) and drop pages
+  whose subject is not the device asked about.
+- Cross-check each value against a second source and a plausible range; a
+  value with one source is reported unverified.
+- A verified value can be written back to the tables, with its sources, so
+  the next run starts from it.
+
+### 6.5 Output: a parametric model
+
+A bare MCP leaves a Fusion timeline of whatever the model happened to do.
+Athena's output is a replayable recipe with named parameters, editable
+without a rebuild (`rewind`, `REWIND.md`), exported to STEP and STL, and
+built on Athena's own kernel with no Fusion needed. That and the Mac app are
+the product; the agent is what fills them.
+
 ## 7. Phase 3 — decide from the table
 
 After the search-set pass:
 
-- **B clearly beats A and is at least as good as C**: build the product on
-  B. The lead agent becomes the single agent. Plan the deletion of the
-  pipeline's stages (§8).
-- **C beats B**: keep the pipeline, find which stage earns its place by
-  removing one at a time and re-running, and keep only those.
+- **B clearly beats A**: build the product on B. The lead agent becomes the
+  single agent. Plan the deletion of the pipeline's stages (§8). Then add
+  condition D.
+- **B ≈ A**: find which tools moved any item (remove one at a time and
+  re-run). If none did, try porting the pipeline as condition C before
+  concluding.
 - **Neither beats A by a margin worth the cost**: the harness is not the
   product. The kernel (a closed-source CAD system with its own kinematics)
-  may still be; that is a different plan, and worth knowing early.
+  and the app may still be; that is a different plan, and worth knowing early.
 
 Then the held-out six, once, for the decision.
 
@@ -185,49 +318,60 @@ Only after Phase 3, as its own commits, after listing every reference:
   `critiqueAgent`, `analysisAgent` as separate stages; the JSON repair path;
   retry escalation tuned to weak models; `_rebuild_warranted` (and #327's
   question with it). Their measured checks survive inside `check`.
-- NVIDIA provider, `model_bench.py`'s NVIDIA candidate
-  list.
+- NVIDIA provider, `model_bench.py`'s NVIDIA candidate list.
 - Prompts: cut the tutorial sections the benchmark shows a frontier model
   does not need. Measure prompt length against pass rate; do not cut blind.
 
 ## 9. Open questions for you
 
 1. **Which Fusion MCP is condition A?** Autodesk's own, a community server,
-   or one we write to a minimal spec? The result depends on it.
-2. **Model and spend.** Benchmark on Opus 5.5 only, or Sonnet and Opus? A
-   full pass is ~108 runs; what spend is acceptable?
-3. **Who scores the visual items blind?** You, or someone else? You built it,
+   or one we write to a minimal spec? The result depends on it, and §4.1
+   cannot start without it.
+2. **The five baseline briefs.** Are the five in §4.1 the right ones? You
+   write the acceptance sheets, or review mine.
+3. **Spend.** The baseline is about 20 runs across Haiku, Sonnet and Opus; a
+   full pass on one model is about 72. What spend is acceptable?
+4. **Who scores the visual items blind?** You, or someone else? You built it,
    so blind to condition matters.
-4. **Fusion or kernel for the benchmark?** I propose Fusion for A/B/C and the
-   kernel measured separately.
-5. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
+5. **Fusion or kernel for the benchmark?** I propose Fusion for A and B, and
+   B on the kernel measured separately.
+6. **Which third-party tool is condition D**, once B beats A?
+7. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
-6. **Free tier.** Is a free NVIDIA path still a product requirement, or can
+8. **Free tier.** Is a free NVIDIA path still a product requirement, or can
    it go after Phase 3?
 
 ## 10. Order and size
 
 | Step | Depends on | Size |
 |---|---|---|
-| 0a Briefs and acceptance sheets | — | small, needs you |
-| 0b Independent scorer + runner + ledger column | 0a | medium |
-| 1 Anthropic provider | — (parallel to 0) | medium |
-| 0c Condition A harness (bare MCP agent) | Q1 | small–medium |
-| 2 Toolset + single agent (B) | 1 | large |
-| 3 Search-set pass, decision | 0, 1, 2 | runs, not code |
+| 0a Five briefs and acceptance sheets | — | small, needs you |
+| 0b Independent scorer + ledger `condition` / `model` columns | 0a | medium |
+| 0c Baseline: condition A on five briefs, three models | 0b, Q1 | runs |
+| 1 Anthropic provider + one agent with existing tools; re-run the five as B | — (parallel to 0) | medium |
+| 2 Tools the 0c failure list points at, one per PR | 0c, 1 | large |
+| 2b Knowledge tables + research fix | 0c | medium |
+| 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
+| 3 Search-set pass, decision | 0d, 2 | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |
+| Condition D | 3 | runs |
 
 Each code step: its own commits, suite green per commit, guards
 mutation-checked, and a "not verified" list at the end.
 
 ## 11. What would show this plan is wrong
 
+- The baseline already passes most items on Sonnet: the toolset has little
+  left to add, and the product is the durable column of §3.
 - A ≈ B on the search set: the toolset adds nothing a frontier model lacks.
-- B wins only on families `design_checks` covers: the value is the checks,
-  not the toolset, and the product is narrower than a general CAD agent.
+- B wins only on families `design_checks` or the data tables cover: the
+  value is the checks and the data, not the toolset, and the product is
+  narrower than a general CAD agent.
 - Cost per passing part in B is several times A's: better, but not a price
   a user pays.
+- B's lead over A shrinks with each model release and the durable column
+  does not hold it: the harness is a stopgap, not a product.
 
 Any of these is worth knowing before the deletions in Phase 4.
