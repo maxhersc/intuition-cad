@@ -23,7 +23,7 @@ import re
 
 import Part
 
-from . import helpers, model
+from . import helpers, model, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
 from .gears import (assemble_gears, gear_train, motion_link,  # noqa: F401
@@ -2132,77 +2132,120 @@ def slot_cut(body_name, center_x_mm, center_y_mm, length_mm, width_mm,
 def groove(body_name, center_z_mm, width_mm, depth_mm, operation="cut",
            surface_dia_mm=None, surface_dia_bottom_mm=None,
            surface_dia_top_mm=None):
-    """A ring turned about Z at a stated height: cut in, or raised out."""
+    """A ring turned about Z at a stated height: cut in, or raised out.
+
+    Where the body is round across the ring, the ring follows the surface
+    read off it (see "reading the surface" in `surface.py`) and the three
+    surface diameters are NOT USED. Where it is not round, a fluted or a
+    square body, there is no one surface for a turned ring to follow, and the
+    stated diameter is used exactly as it always was.
+    """
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
     bb = model.bbox(shape)
-    r_widest = max(abs(bb.XMax), abs(bb.XMin), abs(bb.YMax), abs(bb.YMin))
-    edge_lo, edge_hi = surface_dia_bottom_mm, surface_dia_top_mm
-    if (edge_lo is None) != (edge_hi is None):
-        raise KernelError(
-            "surface_dia_bottom_mm and surface_dia_top_mm state the diameter "
-            "at the ring's two edges and only mean anything together — give "
-            "both, or give surface_dia_mm alone for a surface that does not "
-            "change across the ring")
-    if edge_lo is not None and surface_dia_mm:
-        raise KernelError(
-            f"surface_dia_mm Ø{surface_dia_mm} says the surface is one "
-            f"diameter across the ring and the edge pair Ø{edge_lo}/"
-            f"Ø{edge_hi} says it is not. State one or the other")
-    if edge_lo is not None:
-        r_lo, r_hi = edge_lo / 2.0, edge_hi / 2.0
-    else:
-        r_lo = r_hi = (surface_dia_mm / 2.0) if surface_dia_mm else r_widest
-    for which, r in (("lower edge", r_lo), ("upper edge", r_hi)):
-        if r > r_widest + 0.05:
-            raise KernelError(
-                f"you gave {body_name!r} Ø{2 * r:.1f} at its {which} where "
-                f"it is never wider than Ø{2 * r_widest:.1f} — read the "
-                f"diameter off the state at the height the ring actually "
-                f"lands")
     z_lo = center_z_mm - width_mm / 2.0
     z_hi = center_z_mm + width_mm / 2.0
     if z_hi <= bb.ZMin or z_lo >= bb.ZMax:
         raise KernelError(
             f"a ring spanning z {z_lo:.1f}..{z_hi:.1f} mm lies outside "
             f"{body_name!r}, which runs z {bb.ZMin:.1f}..{bb.ZMax:.1f} mm")
-
-    def edges(r):
-        if operation == "cut":
-            return r - depth_mm, r + 1.0
-        return r - 1.0, r + depth_mm
-
-    in_lo, out_lo = edges(r_lo)
-    in_hi, out_hi = edges(r_hi)
-    if min(in_lo, in_hi) <= 0.0:
+    cut = operation == "cut"
+    stated = surface._stated(("surface_dia_mm", surface_dia_mm),
+                             ("surface_dia_bottom_mm", surface_dia_bottom_mm),
+                             ("surface_dia_top_mm", surface_dia_top_mm))
+    read = surface.ring_profile(shape, z_lo, z_hi)
+    if read is not None:
+        prof, mer = read
+        surface._measured(body_name, stated, prof)
+        if cut:
+            offending = []
+            for r, z, at in prof:
+                if at is None:              # past the body's end: no wall
+                    continue
+                wall = mer.material_along(r, at, -1.0, 0.0)
+                if depth_mm >= wall - 1e-6:
+                    offending.append((z, depth_mm, wall, r - wall < 1e-3))
+            if offending:
+                raise KernelError(
+                    surface._too_deep(body_name, "groove", 0.0, offending))
+        pts = [(r, z) for r, z, _at in prof]
+        _normals, _miters, kinks = surface._normals_and_kinks(pts)
+        sunk = surface.STANDOFF_MM
+        inner = [(r - (depth_mm if cut else sunk), z) for r, z in pts]
+        outer = [(r + (sunk if cut else depth_mm), z) for r, z in pts]
+        last = len(pts) - 1
+    else:
+        print("the body is not round across the ring, so the stated surface "
+              "diameter is used")
+        r_widest = max(abs(bb.XMax), abs(bb.XMin), abs(bb.YMax),
+                       abs(bb.YMin))
+        edge_lo, edge_hi = surface_dia_bottom_mm, surface_dia_top_mm
+        if (edge_lo is None) != (edge_hi is None):
+            raise KernelError(
+                "surface_dia_bottom_mm and surface_dia_top_mm state the "
+                "diameter at the ring's two edges and only mean anything "
+                "together — give both, or give surface_dia_mm alone for a "
+                "surface that does not change across the ring")
+        if edge_lo is not None and surface_dia_mm:
+            raise KernelError(
+                f"surface_dia_mm Ø{surface_dia_mm} says the surface is one "
+                f"diameter across the ring and the edge pair Ø{edge_lo}/"
+                f"Ø{edge_hi} says it is not. State one or the other")
+        if edge_lo is not None:
+            r_lo, r_hi = edge_lo / 2.0, edge_hi / 2.0
+        else:
+            r_lo = r_hi = ((surface_dia_mm / 2.0) if surface_dia_mm
+                           else r_widest)
+        for which, r in (("lower edge", r_lo), ("upper edge", r_hi)):
+            if r > r_widest + 0.05:
+                raise KernelError(
+                    f"you gave {body_name!r} Ø{2 * r:.1f} at its {which} "
+                    f"where it is never wider than Ø{2 * r_widest:.1f} — read "
+                    f"the diameter off the state at the height the ring "
+                    f"actually lands")
+        pts = [(r_lo, z_lo), (r_hi, z_hi)]
+        kinks = []
+        inner = [(r - (depth_mm if cut else 1.0), z) for r, z in pts]
+        outer = [(r + (1.0 if cut else depth_mm), z) for r, z in pts]
+        last = 1
+    if min(r for r, _z in inner) <= 0.0:
         raise KernelError(
             f"depth {depth_mm} mm is not less than the radius of "
-            f"{body_name!r} ({min(r_lo, r_hi):.1f} mm), so the ring would "
-            f"cross the axis it is turned about")
-    ring = helpers.face_xz([(in_lo, z_lo), (out_lo, z_lo), (out_hi, z_hi),
-                            (in_hi, z_hi)], "groove").revolve(
-        V(0, 0, 0), V(0, 0, 1), 360)
+            f"{body_name!r} ({min(r for r, _z in pts):.1f} mm), so the ring "
+            f"would cross the axis it is turned about")
+
+    def to3d(r, z):
+        return V(r, 0.0, z)
+
+    edges = (surface._chain(inner, kinks, to3d)
+             + [Part.makeLine(to3d(*inner[-1]), to3d(*outer[-1]))]
+             + surface._chain(outer[::-1], [last - k for k in reversed(kinks)],
+                              to3d)
+             + [Part.makeLine(to3d(*outer[0]), to3d(*inner[0]))])
+    ring = Part.Face(Part.Wire(edges)).revolve(V(0, 0, 0), V(0, 0, 1), 360)
     before = shape.Volume
-    result = helpers.one_solid(shape.cut(ring) if operation == "cut"
-                               else shape.fuse(ring))
+    result = helpers.one_solid(shape.cut(ring) if cut else shape.fuse(ring))
     _need_solid(result, "the ring")
     pieces = len(result.Solids)
+    radii = [r for r, _z in pts]
     print(f"{operation} ring on {body_name}: z {z_lo:.1f}..{z_hi:.1f} mm, "
-          f"depth {depth_mm} mm off r {(r_lo + r_hi) / 2.0:.1f} mm; "
+          f"depth {depth_mm} mm off r {min(radii):.1f}..{max(radii):.1f} mm; "
           f"pieces {pieces}; volume {before:.1f} -> {result.Volume:.1f} mm3")
     if pieces != 1:
         raise KernelError(
             f"the ring left {body_name!r} in {pieces} pieces. Cut deeper "
             f"than the wall it severs the body into loose rings; raised "
             f"clear of the surface it leaves a floating band. Reduce "
-            f"depth_mm below the wall thickness, or state the surface "
-            f"diameter at the ring's own height")
-    if operation == "cut" and result.Volume >= before - 1e-6:
+            f"depth_mm below the wall thickness"
+            + ("" if read is not None else
+               ", or state the surface diameter at the ring's own height"))
+    if cut and result.Volume >= before - 1e-6:
         raise KernelError(
             "the groove removed no material — at that height the ring sits "
-            "outside the surface. State the surface diameter at the ring's "
-            "own height")
-    if operation == "raise" and result.Volume <= before + 1e-6:
+            "outside the surface"
+            + ("" if read is not None else
+               ". State the surface diameter at the ring's own height"))
+    if not cut and result.Volume <= before + 1e-6:
         raise KernelError(
             "the raised band added no material — at that height it sits "
             "inside the surface, so nothing is standing proud of anything")
