@@ -1,5 +1,11 @@
 # What makes Cursor valuable, and which of it Athena can actually have
 
+> **2026-10-23:** written in the Fusion era, when a user wrote one brief and
+> waited. Items 1, 2 and 7 of Part 4 are built (`revise.py`, `rewind`/`amend`,
+> `mentions.py`), and the kernel has replaced the add-in as the owned
+> environment. The plan from here, and where it departs from Part 5, is
+> `FRONTIER.md` §6.10.
+
 Cursor is worth studying here not because Athena should look like an IDE, but
 because Cursor solved the *same* problem this repo keeps writing sections
 about: a language model that is right often enough to be useful and wrong

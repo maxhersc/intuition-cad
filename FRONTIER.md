@@ -1,11 +1,12 @@
 # Frontier pivot — design note
 
-**Status: proposal, 2026-10-14; revised 2026-10-22. Nothing is built.**
+**Status: proposal, 2026-10-14; revised 2026-10-22 and 2026-10-23.
+Nothing is built.**
 Written to be reviewed and answered before any code. Supersedes
 `ANTHROPIC_PROVIDER.md` (its provider work becomes Phase 1 below).
 
-What the 2026-10-22 revision changed, so a reader of the first version can
-find it:
+What the 2026-10-22 and 2026-10-23 revisions changed, so a reader of the
+first version can find it:
 
 - **A baseline comes first** (§4.1): the bare Fusion MCP on five briefs, run
   before any harness change, sets the bar and names what a frontier model
@@ -38,6 +39,11 @@ find it:
   solids with interfaces and keep-out zones, placed into a design and
   measured against by `fit`. It replaces `BOARDS`, `CONNECTORS` and
   `_board_case_layout` and generalises them to every part.
+- **The product is the editor** (§6.10): Cursor for CAD. The unit of work
+  is an edit to a part that exists, at four levels from a suggestion to a
+  whole design, each shown as a measured diff the user accepts or rejects.
+  The benchmark gains edit briefs and latency budgets (§4.7), and every
+  accepted or rejected edit becomes outcome data (§6.8).
 
 ## 1. The claim this pivot has to earn
 
@@ -64,6 +70,14 @@ find it:
 >    user, and it is what the best CAD agent will eventually be evaluated
 >    and trained on (§6.8).
 
+**The product is the editor: Cursor for CAD** (§6.10). The four things
+above are what Athena gives the model. What it gives the person is an
+editor where AI works at every level of an edit, from a suggested next
+feature to a whole design, and every change arrives as a measured diff to
+accept or reject. Cursor did not win by having a better model; it won by
+being the place the work happens. A CAD tool with a copilot added is the
+other way round, and that is the comparison Athena has to win.
+
 What the claim is not: a harness that makes up for what today's models do
 badly. Those parts are worth building only while they measurably help, and
 are expected to be deleted (§3).
@@ -78,6 +92,9 @@ are expected to be deleted (§3).
   grows** as models improve. The suite (§4.6) is re-run on each new model;
   a lead that shrinks release after release means Athena is supplying
   stopgaps, not leverage.
+- **The editor test.** On edit briefs (§4.7), Athena makes the asked-for
+  change, and nothing else, within each level's latency budget; in real
+  use, the share of proposed edits users accept rises over time (§6.8).
 - **The bar for "best".** The same suite against at least one third-party
   text-to-CAD tool (§4.3, condition D). "Best" is not a word this project
   uses about itself until that table exists.
@@ -148,7 +165,7 @@ re-measured on each new model.
 
 | Section | Kind | Why |
 |---|---|---|
-| §4 Benchmark, §4.6 suite | Instrument | How the claim is checked; the suite is also where outcome data lands |
+| §4 Benchmark, §4.6 suite, §4.7 edit briefs | Instrument | How the claim is checked; the suite is also where outcome data lands |
 | §5 Provider and one agent | Plumbing; removes stopgaps | Native tool use retires JSON repair; one agent retires the fixed stages |
 | §6.1 `action`, `script`, `state`, `measure`, `check` | Grows | The environment and measurement |
 | §6.1 script postconditions | Grows | An environment that never reports a failed operation as a success |
@@ -170,6 +187,7 @@ re-measured on each new model.
 | §6.7 part-kind library | Stopgap | Knowledge a model will increasingly bring itself; kept while it helps |
 | §6.8 outcome data | Grows | Nobody else has it |
 | §6.9 parts library | Grows | Exact real-world geometry no model holds; corrected by outcomes |
+| §6.10 the editor | Grows | Where the person works; every level improves with the model, and every edit is data |
 | §7 Decide | Instrument | |
 | §8 Remove what lost | Removes stopgaps | |
 
@@ -216,6 +234,8 @@ If the bare MCP already passes most items on Sonnet, that is the finding
   just a measure of what the harness was tuned on.
 - This grades **built parts**, end to end. Nothing in the repo does that
   today.
+- Half the briefs also carry 2–3 **edit briefs** (§4.7), because in an
+  editor most work is a change to a part that already exists.
 
 ### 4.3 Conditions, same model in each
 
@@ -283,6 +303,36 @@ claim checkable, and what lets a new model be adopted on the day it ships.
   table is compared with the last one.
 - A change that lowers the pass rate on the search set does not merge without
   a stated reason.
+
+### 4.7 Edit briefs and latency
+
+In an editor (§6.10) most work is a change to a part that already exists,
+and a correct change that takes ten times too long is a failure at the
+level it was asked at. The suite measures both.
+
+- **An edit brief** is a starting part (a saved recipe), a change in words,
+  with picked faces where the user would point, and an acceptance sheet in
+  two halves:
+  - **the change happened**, measured ("the wall is 3.0 mm", "two M3 holes
+    on the picked face, 20 mm apart");
+  - **nothing else changed**: every acceptance item of the starting part
+    still passes, and volume and size outside the edited region are
+    unchanged within tolerance. An edit that breaks something it was not
+    asked to touch fails, however good the asked-for change is.
+
+  `SIMULATION.md`'s change briefs are the physics version of the same idea.
+- **Each edit brief names its level** (§6.10: suggest, inline edit,
+  change, agent), and is scored against that level's **latency budget**:
+  time to the first proposal on screen, and time to an accepted result.
+- **Condition A gets the same edit briefs**: the bare MCP is handed the
+  starting part in Fusion and the same sentence.
+- **Recorded per edit**, beyond §4.4: the level, model calls made (zero is
+  the goal for a parameter or rewind edit), and whether the edit was served
+  by the fast path, a rewind, or the agent.
+
+What the benchmark cannot measure is how often real users accept what they
+are shown. That comes from use (§6.8) and is logged in the ledger, not
+scored here.
 
 ## 5. Phase 1 — Anthropic provider and one agent
 
@@ -645,9 +695,21 @@ the measured state, the acceptance list and its results, the process
 fitted or not, and by how much ("lid 0.4 mm tight", "USB-C port 1 mm low").
 A record with a measured miss is worth more than one that says "fine".
 
+**The edit stream.** In an editor (§6.10) there is a second kind of record,
+and it arrives long before anything is printed: every proposed edit and
+what the user did with it. Accepted, rejected, undone later, or accepted and
+then changed by hand, which says what they actually wanted. Each record
+holds the part before, the request (words, picked faces, level), the
+proposal and its measured diff, and the user's response. It costs the user
+nothing, because accepting and rejecting is already what they are doing.
+This is the signal Cursor's own models were trained on, and it is the
+fastest of Athena's data to accumulate: one session yields dozens of
+records, where a printed part yields one.
+
 **How it is collected.** It has to cost the user seconds, or it will not
 happen:
 
+- Edits: recorded as they happen; nothing is asked.
 - After an export, the app asks once, later, "did it fit?", with the
   part's acceptance items as the choices and a field for a number.
 - A photo of the made part next to the render, compared by the user, not
@@ -667,10 +729,13 @@ happen:
   instead of assumed. `manufacture` (§6.1) reads it.
 - **Evaluation and, later, training** of the agent itself, the part no
   other tool can match.
+- **The editor's own measure** (§6.10): accept rate per level, and which
+  kinds of edit get rejected, decide what to improve next.
 
-**What it needs before it is worth anything:** users making real parts.
-That makes it the slowest of the four to start and the hardest to copy once
-started. Nothing is built for it in this plan beyond the ledger columns and
+**What it needs before it is worth anything:** users. The edit stream starts
+with the first session; printed outcomes need users making real parts,
+which makes them the slowest of the four to start and the hardest to copy
+once started. Nothing is built for it in this plan beyond the ledger columns and
 the record format; its design is its own note once there are users (§9).
 
 ### 6.9 The parts library: the real world as solids
@@ -784,6 +849,120 @@ way new entries are proposed.
 - **Accuracy, from outcomes** (§6.8): parts whose designs keep missing in the
   real world, ranked, are the first to re-verify.
 
+### 6.10 The product is the editor: Cursor for CAD
+
+*Kind: grows (§3.1). An editor is environment for the person, as the
+kernel is for the agent; a better model makes every level of it better.*
+
+Cursor did not win by having a smarter model. It won by being the editor
+people work in, with AI at every level of an edit. Athena's product is the
+same thing for CAD: the Mac app is where the part lives, and the agent is
+something the user works with inside it, not a service they send a brief to
+and wait for.
+
+`CURSOR.md` (2026-08-06) mapped Cursor's seven decisions onto Athena in the
+Fusion era. Most of its ranking has since been built or overtaken (the
+parametric fast path is `revise.py`; carrying a design forward is
+`rewind`/`amend`, `REWIND.md` and `CHANGES.md`; `@` mentions are
+`mentions.py`; selection as context is face picking, `faces.py` and
+`face_origin.py`). This section is the plan from here, and says where it
+departs from that note.
+
+**The unit of work is the edit.** Most of what a user does is change a part
+that exists. A from-scratch design is one kind of edit (to an empty part),
+and the rarest.
+
+**Four levels**, each with its own latency budget, because each sits in a
+different loop. The budgets are targets to measure against (§4.7), not
+measurements:
+
+| Level | Cursor's | What the user does | What answers | Budget |
+|---|---|---|---|---|
+| 1 Suggest | Tab | Nothing: the app proposes the next feature (bosses for the screws just placed, the opening a placed board's USB-C needs, a fillet on the sharp edge of a printed part) | Mostly no model: the parts library's interfaces (§6.9), process rules (§6.4), the checks; a model may rank them | under 1 s to show |
+| 2 Inline edit | Select and describe | Picks faces, says "3 mm thicker" or "move this hole to the port" | The fast path or a rewind edit, which need no model; at most one call to say which step and value | a few seconds |
+| 3 Change | Composer | Asks for a change spanning several features ("add a lid with a hinge") | The agent with the toolset (§6.1), on the part as it is | under a couple of minutes |
+| 4 Agent | Agent mode | Asks for a design, or a large rework | The agent, possibly with workers (§6.6), on a snapshot, while the user keeps editing | minutes |
+
+**Every proposal is a diff, verified before it is shown.** The user may not
+read the recipe, let alone code (`CURSOR.md`, Part 2), so the diff is what
+they can judge:
+
+- **Geometry**: before and after, overlaid; material added and removed
+  shown apart.
+- **Recipe**: the steps changed, added and removed, in words, with numbers.
+- **Measured effects**: size, volume, thinnest wall, fit against every
+  placed part, which acceptance items changed state, and any check that
+  newly fails.
+- **Accept, reject or adjust**, per change where a proposal has several.
+  Everything is undoable, and the recipe is the history: a user can go back
+  to any accepted state, branch from it and compare.
+
+The proposal is built and checked on a fork of the part before the user
+sees it: `CURSOR.md`'s shadow workspace, which on the kernel is a snapshot
+in another kernel session (the pool in §6.6), not a second document. A
+proposal that fails a blocking check is fixed or withdrawn, never shown as
+if it worked.
+
+**The person edits directly too.** In Cursor you still type code; in a CAD
+editor you still drag a dimension. The user and the agent edit **the same
+recipe** through the same core API (§6.7), so an edit by hand and an edit by
+the agent are the same kind of thing: undoable, diffable, recorded. Direct
+manipulation, in the order users reach for it: change a parameter's value,
+drag a dimension on the part, move or rotate a body or placed part, place a
+part from the library, sketch a profile with constraints.
+
+**Project context the user owns.** `CURSOR.md` §3.6's project rules file
+(`ATHENA.md`: printer, nozzle, material, preferred walls, "no supports"),
+read on every request and unable to silence a blocking check; the parts
+placed in the design; project files; answers the user has given before,
+offered as defaults.
+
+**What the app has and lacks** (2026-10-23):
+
+| Has | Lacks |
+|---|---|
+| The part drawn from the kernel's own mesh (`PartView.swift`) | A diff view: before and after overlaid, with measured effects |
+| Face picking, said in words and millimetres (`PartPicking.swift`, `faces.py`), and which step made a face (`face_origin.py`) | Accept, reject and adjust on a proposal; revert to any accepted state |
+| `@` mentions of parts, project files and the photo in the message box (`PromptEditor.swift`, `mentions.py`) | Level 1 suggestions |
+| A sketch and annotation canvas over the render (`Canvas.swift`, `CANVAS.md`) | Changing a parameter or dragging a dimension on the part |
+| Parametric edits with no model (`revise.py`); rewind and amend edits to the recipe (`rewind_edit.py`, `plan_diff.py`) | Moving and rotating bodies; placing a library part by mate |
+| The conversation with the lead, the design list, the timeline | A CAD sketcher with constraints |
+| | A project rules file and remembered answers |
+| | Proposals built on a fork before they are shown |
+
+**Where this departs from `CURSOR.md`:**
+
+- *"Do not copy autocomplete; there is no typing loop."* True when a user
+  wrote one brief and waited. In an editor where people edit by hand there is
+  a loop, so level 1 is in, built first from the parts library and the
+  rules, which need no model.
+- *"No background agents: one Fusion document cannot branch."* The kernel
+  can: a level 4 request runs on a snapshot in its own kernel session and
+  comes back as a diff.
+- *"The add-in is the owned environment."* The kernel is (`CAD_BACKEND.md`).
+  The Fusion items in that note's §3.7 no longer apply to the product.
+
+**Order**, trust first, because a tool that is sometimes wrong is usable
+only when being wrong is cheap (`CURSOR.md`, decision 4):
+
+1. Diff, accept, reject and revert, on the edits that already exist
+   (fast path, rewind, amend).
+2. Inline edits from picked faces, served without a model where the fast
+   path or a rewind can.
+3. Direct parameter and dimension editing; move, rotate, place.
+4. Proposals built on a fork before they are shown.
+5. Level 1 suggestions from interfaces and rules.
+6. The constrained sketcher.
+
+**The hard part, honestly.** Cursor started from VS Code, a mature editor it
+got for free. Athena's editor is a SwiftUI app over a headless kernel, and
+enough direct-manipulation CAD that users do not leave for Fusion to finish
+a part (above all the sketcher) is the largest build in this note. The
+competition is Fusion and Onshape with copilots added: mature editors with
+AI bolted on. Athena's bet is the reverse, and its risk is that they close
+the AI gap faster than Athena closes the editor gap. Which edits users leave
+Athena to make is the number that shows it (§11).
+
 ## 7. Phase 3 — decide from the table
 
 *Kind: instrument (§3.1).*
@@ -848,13 +1027,16 @@ Only after Phase 3, as its own commits, after listing every reference:
    first, as the briefs suggest, or fasteners and inserts, which every
    design with screws needs? And may user-added parts be shared between
    users, with consent, from the start?
-11. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
+11. **The editor's first release (§6.10).** How much direct manipulation
+   must ship before users would choose Athena over Fusion for a part:
+   steps 1–3 of §6.10's order, or the sketcher too?
+12. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
    product from the first public version? It decides whether the record
    format and the ledger columns are built now or later.
-12. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
+13. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
-13. **Free tier.** Is a free NVIDIA path still a product requirement, or can
+14. **Free tier.** Is a free NVIDIA path still a product requirement, or can
    it go after Phase 3?
 
 ## 10. Order and size
@@ -870,8 +1052,12 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large |
 | 2d Core API and selectors; surface-following features; old ids re-implemented as a library (§6.7) | 0c, Q8 | large, several PRs |
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
-| 2e Outcome record format and ledger columns (§6.8) | Q11 | small |
+| 2e Outcome record format, the edit stream and ledger columns (§6.8) | Q12 | small |
 | 2f Parts library: entry format, `part` / `place`, the existing boards and connectors moved in, interface-driven openings (§6.9) | 2d, Q10 | large, several PRs |
+| 2g Editor: diff, accept, reject and revert on today's edits (§6.10 step 1) | — | medium |
+| 2h Editor: inline edits from picked faces; parameter and dimension editing; move, rotate, place (§6.10 steps 2–3) | 2g, 2d, 2f | large |
+| 2i Editor: proposals on a fork; level 1 suggestions; the sketcher (§6.10 steps 4–6) | 2h, 2c, Q11 | large, several PRs |
+| 0e Edit briefs and latency budgets in the suite (§4.7) | 0d | small, needs you |
 | 3 Search-set pass, decision | 0d, 2, 2c, 2d, 2f | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |
@@ -902,5 +1088,11 @@ mutation-checked, and a "not verified" list at the end.
 - Most of the lead comes from stopgaps even on the first pass: the left
   column of §3 is not yet built enough to matter, and the effort goes there
   before anything else.
+
+- Users keep leaving Athena to finish parts in Fusion or Onshape: the
+  editor gap is bigger than the AI lead (§6.10). Which edits they leave to
+  make is the next thing to build.
+- The accept rate on proposed edits does not rise over months of use:
+  the edit stream is not being turned into improvement (§6.8).
 
 Any of these is worth knowing before the deletions in Phase 4.
