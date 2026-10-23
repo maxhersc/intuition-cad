@@ -129,8 +129,9 @@ def plate(second_through=4.5):
 
 
 save("plate_holes", plate())
-# Fails "two 4.5 mm through holes": the second is 3.0.
-save("plate_holes_bad", plate(second_through=3.0))
+# Fails "two 4.5 mm through holes" and "every hole is 4.5, 3 or 2 mm": the
+# second through hole is 3.5.
+save("plate_holes_bad", plate(second_through=3.5))
 
 # ── a hinge: base, lid and pin ──────────────────────────────────────────────
 AXIS = (63.0, 40.0)        # y, z of the pin axis
@@ -232,6 +233,10 @@ def bulge(z):
 save("vase_good", vase(bulge))
 # Fails: 11 ribs, a straight cylinder (no bulge), ribs over 40 % of the
 # height growing from 1 to 4 mm, and a hole in the side.
+# Twelve even ribs, so the count passes; they cover 40 % of the height and
+# grow from 1 to 4 mm, which fails coverage and height variation.
+save("vase_short", vase(bulge, rib_z=(60, 140),
+                        rib_h=lambda z: 1 + 3 * (z - 60) / 80))
 save("vase_bad", vase(lambda z: 45.0, ribs=11, rib_z=(60, 140),
                       rib_h=lambda z: 1 + 3 * (z - 60) / 80, hole=True))
 
