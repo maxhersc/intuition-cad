@@ -19,10 +19,10 @@ operations, measured facts, verified research, cheap edits, and an honest
 notion of "done". Do **not** claim Athena is "best" at anything. Make it
 measurably better where you can, and say where you could not show it.
 
-The direction: the pipeline moves from a free tier of weak models to Claude
-models, tiered: Haiku for the high-volume builder, Sonnet or Opus for
-planning, review and the lead. Models stay behind one table so the effort
-level (low / medium / high) can choose them later.
+The direction (`FRONTIER.md`, revised 2026-10-22): measure a bare Fusion MCP
+first, then replace the ten-agent pipeline with **one Claude agent** over
+Athena's toolset, without porting the pipeline. The effort level
+(low / medium / high) picks that agent's model from one table.
 
 ## What is already established (verify before relying on it)
 
@@ -56,11 +56,9 @@ All from `self_correction_logs/` in the **main checkout**
   `check_geometry` finding. It may skip a rebuild a real reviewer objection
   warranted (the vase review was correct). PR #330 (open) says when a shell
   was already done and where a borrowed slot came from.
-- `FRONTIER.md`, `ANTHROPIC_PROVIDER.md` and this prompt are committed on the
-  branch `claude/frontier-notes` (not yet on `main`). Read them with
-  `git show claude/frontier-notes:FRONTIER.md` (and the same for
-  `ANTHROPIC_PROVIDER.md`), or check the branch out. `FRONTIER.md` is the
-  plan; `ANTHROPIC_PROVIDER.md` is superseded by its Phase 1.
+- `FRONTIER.md`, `ANTHROPIC_PROVIDER.md` and this prompt are on `main`.
+  `FRONTIER.md` is the plan; `ANTHROPIC_PROVIDER.md` is superseded by its
+  Phase 1.
 
 ## How to work (project rules, not suggestions)
 
@@ -119,11 +117,11 @@ disagrees. End with open questions for me. Items:
 5. **Candidates and a measured scorer**: build N variants from kernel
    snapshots and keep the best by an arithmetic score against the acceptance
    list. No model grades a render.
-6. **The Anthropic provider and tiering** from `FRONTIER.md` Phase 1: native
-   SDK, native tool use (retiring the JSON-in-text repair path), image
-   blocks, prompt caching, one model table (builder / planner / reviewer /
-   lead) that effort levels can later point at. NVIDIA stays until the
-   benchmark decides; deletion is the last commit.
+6. **The Anthropic provider and one agent** from `FRONTIER.md` Phase 1:
+   native SDK, native tool use (retiring the JSON-in-text repair path), image
+   blocks, prompt caching, one model table (agent / research extraction /
+   vision) that effort levels point at. The pipeline is not ported. NVIDIA
+   stays until the benchmark decides; deletion is the last commit.
 7. **Speed.** Name where the 27–56 minutes goes (use `summary.txt` cost
    tables), and what each change above does to it.
 
@@ -132,13 +130,15 @@ the reviewer agents once measured checks and the acceptance list exist.
 
 ## Phase 1 — benchmark (after approval)
 
-`FRONTIER.md` section 4: 12 frozen briefs, split 6 search / 6 held-out;
-acceptance sheets written **before** any run; three conditions on the same
-model (bare MCP, Athena tools with one agent, Athena pipeline); 3 runs each;
-a scorer that shares no code with `design_checks.py`; visual items scored
-blind to condition. A run that ends with open issues is **not** a pass.
-Record `condition` and model in `ledger.py`. Ask me which Fusion MCP is
-condition A and what spend is acceptable before building the runner.
+`FRONTIER.md` section 4. **The baseline first** (§4.1): five briefs with
+acceptance sheets written **before** any run, through the bare Fusion MCP on
+Haiku, Sonnet and Opus, and the failure list it produces. Then grow to 12
+frozen briefs, split 6 search / 6 held-out; conditions A (bare MCP) and B
+(Athena tools, one agent) on the same model; 3 runs each; a scorer that
+shares no code with `design_checks.py`; visual items scored blind to
+condition. A run that ends with open issues is **not** a pass. Record
+`condition` and `model` in `ledger.py`. Ask me which Fusion MCP is condition
+A and what spend is acceptable before building the runner.
 
 ## Phase 2 — the changes, in the order the design note settles
 
