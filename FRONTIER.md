@@ -28,20 +28,56 @@ find it:
   agent's vocabulary: CAD operations in any orientation, selectors, features
   that follow the body's own surface, and part kinds (enclosures, hinges,
   gears) as a library built on the core.
+- **The claim and the principle are reframed** (§1, §3): Athena gives a
+  model four things it cannot get elsewhere and that a smarter model gets
+  more out of (an environment built for agents, the real world as verified
+  solids, physics, outcome data). Every section is sorted into what grows
+  with models and what is a stopgap (§3.1), and each carries its kind under
+  its heading. **Outcome data** gets its own section (§6.8).
 
 ## 1. The claim this pivot has to earn
 
-> On a fixed, held-out set of briefs, the same frontier model produces parts
-> that meet the brief **more often, and at a cost a user will pay**, inside
-> Athena than it does with a bare Fusion MCP.
+> Athena is where an AI designs physical things. It gives a model four
+> things it cannot get anywhere else, and a **smarter model gets more out of
+> them, not less**:
+>
+> 1. **An environment built for agents.** CAD where every operation is a
+>    transaction, a snapshot is cheap enough to try ten ways in parallel,
+>    every face and edge can be named by a query, every result is measured,
+>    and nothing fails silently. Fusion and SolidWorks were built for a
+>    person clicking; their APIs came later.
+> 2. **The real world as verified solids.** Phones, boards, connectors,
+>    fasteners and motors as accurate geometry, each value with its sources.
+>    No model holds an exact port position in its weights, and reading one
+>    off the web is how the iPhone case went wrong.
+> 3. **Physics in the loop.** Fit, interference, tolerance stack-ups,
+>    deflection, heat, printability and motion, computed on the part as
+>    built. That is computation, not judgement; no model does an FEA in its
+>    head (`SIMULATION.md`).
+> 4. **Outcome data.** Which designs printed, fitted and worked, tied to the
+>    brief and the measured part. Nobody else has it, it grows with every
+>    user, and it is what the best CAD agent will eventually be evaluated
+>    and trained on (§6.8).
 
-Every phase below exists to make that claim true or to find out that it is
-false. Nothing in this repo measures it today.
+What the claim is not: a harness that makes up for what today's models do
+badly. Those parts are worth building only while they measurably help, and
+are expected to be deleted (§3).
 
-Beating a bare MCP is the first bar, not the last. Once it is met, the same
-suite is run against at least one third-party text-to-CAD tool (§4.3,
-condition D). "Best" is not a word this project uses about itself until that
-table exists.
+**How the claim is tested:**
+
+- **The sanity check.** On a fixed, held-out set of briefs, the same model
+  produces parts that meet the brief more often, at a cost a user will pay,
+  inside Athena than with a bare Fusion MCP (§4). If Athena cannot beat
+  that, nothing else here matters.
+- **The test of the thesis.** Athena's lead over the bare MCP **holds or
+  grows** as models improve. The suite (§4.6) is re-run on each new model;
+  a lead that shrinks release after release means Athena is supplying
+  stopgaps, not leverage.
+- **The bar for "best".** The same suite against at least one third-party
+  text-to-CAD tool (§4.3, condition D). "Best" is not a word this project
+  uses about itself until that table exists.
+
+Nothing in this repo measures any of these today.
 
 ## 2. What is known now
 
@@ -71,29 +107,72 @@ in the way.
 
 ## 3. The principle
 
-A harness for a frontier model should supply what the model **cannot get for
-itself**, and stop supplying what it can.
+**Build what grows with the model. Keep a stopgap only while it measurably
+helps, and plan its deletion.**
 
-| Keep and strengthen (the model cannot do this) | Retire or shrink (the model can) |
+Everything in Athena is one of two kinds:
+
+- **Grows**: its value rises as models improve, because a better model uses
+  it more. An environment, real-world data, physics, outcome data. A better
+  engineer gets more out of better CAD and better data, not less.
+- **Stopgap**: it fills in for something today's models do badly: planning,
+  judging a render, reading the web, writing valid JSON, knowing how a hinge
+  is built. Each release shrinks it, and a frontier model may already find
+  it slower than doing the work itself.
+
+Two more kinds are neither, and are kept for their own reasons:
+**instruments** (the benchmark, the ledger: how any claim here is checked)
+and **plumbing** (the provider, budgets: needed to run at all).
+
+| Grows | Stopgap |
 |---|---|
-| Kernel with guarded, transactional operations | Ten agents with hand-offs between them |
-| Measured state: sizes, volumes, holes, openings | Long per-agent tutorial prompts and cheatsheets |
-| `design_checks` as arithmetic over the part | JSON-in-text tool calls, repair and mend passes |
-| Verified research with sources, and data tables | Retry escalation and stall heuristics tuned to weak models |
-| Rewind, undo, parametric edits, snapshots | A reviewer model grading a render with no measurement |
-| Budgets and cost ceilings | Catalog-only building with no escape hatch |
-| The eval suite and the ledger | |
+| The kernel: transactional, guarded, branchable, headless, cheap to run many of | Ten agents with hand-offs between them |
+| A core API and selectors built for an agent to write against | 43 part-shaped catalog actions |
+| Measured state, `measure`, `check`: numbers on demand | A reviewer model grading a render with no measurement |
+| Physics: fit, interference, tolerances, printability, simulation | Long per-agent tutorial prompts and cheatsheets |
+| Real-world objects as verified solids, with sources | Research that reads web pages and decides what is true |
+| Snapshots, rewind, parametric edits, the recipe | JSON-in-text tool calls, repair and mend passes |
+| Outcome data: what printed, fitted and worked | Retry escalation and stall heuristics tuned to weak models |
+| Exposure to any agent (MCP) and the Mac app | Part-kind macros (enclosure, hinge, gear train) as the vocabulary |
 
 The right-hand column was correct engineering for the models it was built
-around. It is the part a frontier model is most likely to find slower than
-doing the work itself.
+around. It stays only while the benchmark shows it helping, and each item is
+re-measured on each new model.
 
-**Durable versus judgement.** Each model release narrows what the harness
-adds to the model's judgement: planning, reviewing, reading a render. What a
-release does not make obsolete is the kernel, measurement, the guards, checked
-data, the eval suite and the app. Most of the effort goes there.
+### 3.1 Every section, sorted
+
+| Section | Kind | Why |
+|---|---|---|
+| §4 Benchmark, §4.6 suite | Instrument | How the claim is checked; the suite is also where outcome data lands |
+| §5 Provider and one agent | Plumbing; removes stopgaps | Native tool use retires JSON repair; one agent retires the fixed stages |
+| §6.1 `action`, `script`, `state`, `measure`, `check` | Grows | The environment and measurement |
+| §6.1 script postconditions | Grows | An environment that never reports a failed operation as a success |
+| §6.1 `fit`, `manufacture` | Grows | Physics on real geometry |
+| §6.1 `snapshot` / `rewind` / `undo`, `edit` | Grows | Cheap exploration; better models explore more |
+| §6.1 `render` | Stopgap | Perception as a supplement to numbers; models' vision keeps improving |
+| §6.1 `research` | Stopgap, until it writes into §6.4's tables | Reading the web is a model skill; a verified table is not |
+| §6.1 `ask_user`, `done` | Plumbing | |
+| §6.2.1 the contract for "done" | Mixed | Its measurements grow; refusing `done` makes up for models declaring victory early |
+| §6.2.2 branching | Grows | Needs the kernel's cheap snapshots |
+| §6.2.3 verified facts in, measured facts out | Grows | |
+| §6.3 MCP exposure | Grows | Puts the environment in front of every agent, including better ones |
+| §6.4 data tables | Grows | Real-world objects as solids |
+| §6.4 research fix | Stopgap | Until the tables cover what users ask for |
+| §6.5 parametric output | Grows | The product a user keeps and edits |
+| §6.6 kernel pool and snapshot fork | Grows | Parallel exploration is environment |
+| §6.6 Haiku workers | Stopgap | Trades on today's price gap between models; re-measure on each release |
+| §6.7 core API, selectors, surface-following features | Grows | The environment built for agents |
+| §6.7 part-kind library | Stopgap | Knowledge a model will increasingly bring itself; kept while it helps |
+| §6.8 outcome data | Grows | Nobody else has it |
+| §7 Decide | Instrument | |
+| §8 Remove what lost | Removes stopgaps | |
+
+Effort follows the left column. A stopgap is built only when the §4.1
+failure list shows a failure it fixes and nothing in the left column would.
 
 ## 4. Phase 0 — the benchmark (blocks every other phase)
+
+*Kind: instrument (§3.1).*
 
 Build this first. Without it, no later phase can show it helped.
 
@@ -118,7 +197,7 @@ Two outputs:
    A §6.1 tool no entry points at is not built until one does.
 
 If the bare MCP already passes most items on Sonnet, that is the finding
-§11 warns about, and the plan shrinks to the durable column of §3.
+§11 warns about, and the plan shrinks to the left ("grows") column of §3.
 
 ### 4.2 Briefs
 
@@ -189,7 +268,8 @@ Spend estimate needs your model choice (§9).
 The benchmark is not a one-off for this pivot. It is what makes any later
 claim checkable, and what lets a new model be adopted on the day it ships.
 
-- **Every failed real run becomes a brief** with an acceptance sheet. New
+- **Every failed real run becomes a brief** with an acceptance sheet, and
+  so does every real part a user reports did not fit or work (§6.8). New
   briefs join the **search** set only. The held-out set is replaced, not
   added to, at each decision, so it never becomes something the harness was
   tuned on.
@@ -199,6 +279,8 @@ claim checkable, and what lets a new model be adopted on the day it ships.
   a stated reason.
 
 ## 5. Phase 1 — Anthropic provider and one agent
+
+*Kind: plumbing, and it removes stopgaps (§3.1).*
 
 From `ANTHROPIC_PROVIDER.md`, simplified now that the target is a frontier
 agent rather than a drop-in replacement, and **without porting the
@@ -230,6 +312,8 @@ the cheapest version of Athena to maintain if it does.
 
 ### 6.1 Tools
 
+*Kind: mostly grows; `render` and `research` are stopgaps (§3.1).*
+
 Built in the order the §4.1 failure list sets. A tool no failure points at
 waits.
 
@@ -260,6 +344,8 @@ action.
 
 ### 6.2 What makes it more than an MCP
 
+*Kind: grows, except that refusing `done` is a stopgap (§3.1).*
+
 1. **A contract for "done".** At the start the agent turns the brief into a
    short checkable list (the same shape as §4.4, but its own). `check`
    reports against it after every operation. `done` is **refused** while a
@@ -275,11 +361,15 @@ action.
 
 ### 6.3 Exposure
 
+*Kind: grows (§3.1).*
+
 Build it as an **MCP server** over the same code, as well as inside the
 Athena app. Then condition B can be run from any MCP client, and Athena's
 toolset can be compared with a bare Fusion MCP on equal terms.
 
 ### 6.4 Knowledge as data, not prompt text
+
+*Kind: the tables grow; the research fix is a stopgap (§3.1).*
 
 The Pi 5 case works because of data, not prompts. Grow that into tables the
 agent queries through a tool, each row with its source:
@@ -301,6 +391,8 @@ And fix research, which currently marks irrelevant pages VERIFIED:
 
 ### 6.5 Output: a parametric model
 
+*Kind: grows (§3.1).*
+
 A bare MCP leaves a Fusion timeline of whatever the model happened to do.
 Athena's output is a replayable recipe with named parameters, editable
 without a rebuild (`rewind`, `REWIND.md`), exported to STEP and STL, and
@@ -308,6 +400,8 @@ built on Athena's own kernel with no Fusion needed. That and the Mac app are
 the product; the agent is what fills them.
 
 ### 6.6 Condition B2 — an Opus lead with Haiku workers
+
+*Kind: the kernel pool grows; the Haiku workers are a stopgap (§3.1).*
 
 The bet: most of a run's tokens go to bounded tasks a cheaper model can do,
 and several of those tasks are independent. If so, an Opus lead that hands
@@ -380,6 +474,8 @@ worker output** is the number that decides it: if it eats the saving, B2
 loses to B.
 
 ### 6.7 A general core API, with part kinds as a library
+
+*Kind: the core API grows; the part-kind library is a stopgap (§3.1).*
 
 **The problem.** The catalog's 43 actions were built for models that could
 not write geometry: each brief they failed on became an action. That was
@@ -524,7 +620,51 @@ the benchmark:
 - **Every core guard broken on purpose** and its test seen to fail, as for
   every guard before it.
 
+### 6.8 Outcome data
+
+*Kind: grows (§3.1).*
+
+Everything else in this note can be copied by someone with the same models
+and enough time. Outcome data cannot: it accumulates only where parts are
+designed and then made.
+
+**What a record is.** One row per part a user makes: the brief, the recipe,
+the measured state, the acceptance list and its results, the process
+(printer, material, settings if given), and what happened: printed or not,
+fitted or not, and by how much ("lid 0.4 mm tight", "USB-C port 1 mm low").
+A record with a measured miss is worth more than one that says "fine".
+
+**How it is collected.** It has to cost the user seconds, or it will not
+happen:
+
+- After an export, the app asks once, later, "did it fit?", with the
+  part's acceptance items as the choices and a field for a number.
+- A photo of the made part next to the render, compared by the user, not
+  graded by a model.
+- Opt-in only, stated plainly, with the user able to see and delete their
+  records. A design is the user's property; Athena keeps the measurements
+  and outcome only with consent.
+
+**What it feeds**, each of which grows with use:
+
+- **The suite** (§4.6): every reported miss becomes a brief with the
+  real-world acceptance item that failed.
+- **The data tables** (§6.4): a device dimension that real parts keep
+  missing by the same amount is corrected, with the outcomes as its source.
+- **Process knowledge**: per printer and material, the clearance that
+  actually fits and the wall that actually holds, learned from outcomes
+  instead of assumed. `manufacture` (§6.1) reads it.
+- **Evaluation and, later, training** of the agent itself, the part no
+  other tool can match.
+
+**What it needs before it is worth anything:** users making real parts.
+That makes it the slowest of the four to start and the hardest to copy once
+started. Nothing is built for it in this plan beyond the ledger columns and
+the record format; its design is its own note once there are users (§9).
+
 ## 7. Phase 3 — decide from the table
+
+*Kind: instrument (§3.1).*
 
 After the search-set pass:
 
@@ -545,6 +685,8 @@ After the search-set pass:
 Then the held-out six, once, for the decision.
 
 ## 8. Phase 4 — remove what lost
+
+*Kind: removes stopgaps (§3.1).*
 
 Only after Phase 3, as its own commits, after listing every reference:
 
@@ -580,10 +722,13 @@ Only after Phase 3, as its own commits, after listing every reference:
 9. **The core on Fusion.** Write a Fusion template per core operation, or
    run B on the kernel for its comparison with A and record the CAD system
    as a variable?
-10. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
+10. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
+   product from the first public version? It decides whether the record
+   format and the ledger columns are built now or later.
+11. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
-11. **Free tier.** Is a free NVIDIA path still a product requirement, or can
+12. **Free tier.** Is a free NVIDIA path still a product requirement, or can
    it go after Phase 3?
 
 ## 10. Order and size
@@ -599,6 +744,7 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large |
 | 2d Core API and selectors; surface-following features; old ids re-implemented as a library (§6.7) | 0c, Q8 | large, several PRs |
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
+| 2e Outcome record format and ledger columns (§6.8) | Q10 | small |
 | 3 Search-set pass, decision | 0d, 2, 2c, 2d | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |
@@ -610,7 +756,7 @@ mutation-checked, and a "not verified" list at the end.
 ## 11. What would show this plan is wrong
 
 - The baseline already passes most items on Sonnet: the toolset has little
-  left to add, and the product is the durable column of §3.
+  left to add, and the product is the left ("grows") column of §3.
 - A ≈ B on the search set: the toolset adds nothing a frontier model lacks.
 - B wins only on families `design_checks` or the data tables cover: the
   value is the checks and the data, not the toolset, and the product is
@@ -623,7 +769,11 @@ mutation-checked, and a "not verified" list at the end.
 - The core API does not raise the pass rate on uncovered families, or
   lowers it on covered ones: the catalog's narrowness was not what limited
   the agent.
-- B's lead over A shrinks with each model release and the durable column
-  does not hold it: the harness is a stopgap, not a product.
+- B's lead over A shrinks with each model release: Athena is supplying
+  stopgaps, not leverage (§1). Check which column of §3 the lead came from;
+  if it was the right-hand one, the plan is wrong.
+- Most of the lead comes from stopgaps even on the first pass: the left
+  column of §3 is not yet built enough to matter, and the effort goes there
+  before anything else.
 
 Any of these is worth knowing before the deletions in Phase 4.
