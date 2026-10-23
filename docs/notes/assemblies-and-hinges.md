@@ -2573,3 +2573,6 @@ the state formatter and broke both.
 `test_pipeline_flow`, and every change fails a test when reverted. Whether the
 inspector now passes a correct hinged box needs a run on the Mac.
 
+
+
+> **2026-10-23:** the default `NVIDIA_MODEL` changed from `nvidia/nemotron-3-super-120b-a12b` to `nvidia/nemotron-3.5-super-vl-120b-a12b`; the old id began returning 404 `Not found for account` on the project's key. Figures above describe runs on the old id.
