@@ -141,6 +141,11 @@ struct DesignToolbar: ToolbarContent {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
                             }
                         }
+                        if let file = design.exportedFile {
+                            Button("Show Exported File in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
+                            }
+                        }
                         if let dir = design.runDir {
                             Button("Show Run Folder in Finder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])

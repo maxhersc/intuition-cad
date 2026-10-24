@@ -24,10 +24,11 @@ Read from the code on 2026-10-23.
 
 So:
 
-- **No design is a file.** Nothing writes a STEP, STL, 3MF or FreeCAD file
-  for a design. The kernel can export all three (`handle_export` in
-  `kernel/athena_kernel/server.py`), and the only caller is `test_kernel`.
-  There is no Export command in the app or the terminal.
+- **No design is a file.** Nothing writes a FreeCAD file for a design.
+  The kernel can export STEP, STL and 3MF (`handle_export` in
+  `kernel/athena_kernel/server.py`). *Since MAX-61 (after this was
+  written), File > Export and `/export` call it through `exports.py`; see
+  section 6.*
 - **The kernel holds one design at a time.** Switch to another design in the
   sidebar and the part in the kernel is still the last one built.
   `pipeline.sync_session` reads it as `FOREIGN` and refuses to rebuild over
@@ -159,6 +160,15 @@ not build.
 or 3MF through the kernel's `handle_export`, into the project folder beside
 the design file, named after it: `Mug.step`. The default format is a
 setting; STL and 3MF for printing, STEP for other CAD.
+
+*Built in MAX-61, ahead of the design file.* With no `.athena` file yet,
+the export goes where that file will live: the project folder, or a save
+panel in the app for a design in no project, or the working directory in
+the terminal. Until a design reopens from its file, the kernel may hold
+another design's part, so an export is refused unless the part in the
+kernel is this design's (`session.compare` against its snapshot), and the
+way to export an earlier design is to send it a message, which rebuilds it.
+The default format is STEP and not yet a setting.
 
 On demand only, to start. Whether exports should also be kept current on
 every save is a question (section 10): it is convenient, and it puts files

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 // MARK: - The conversation, as data
 
@@ -193,6 +194,9 @@ struct Design: Identifiable, Codable, Hashable {
     var leadTokens: Int?
     /// The folder the last run's results were copied into, inside the project.
     var exportDir: String?
+    /// The file File > Export last wrote for this design. Optional so designs
+    /// saved before export existed still decode.
+    var exportedFile: String?
     /// The bodies the design had after its latest state, which `@` offers as
     /// parts. Optional so designs saved before @ existed still decode.
     var parts: [PartRef]?
@@ -210,6 +214,33 @@ struct Design: Identifiable, Codable, Hashable {
     var subtitle: String {
         if status == .running, let stage = liveStage { return stage.name }
         return status.label
+    }
+}
+
+/// What File > Export writes. The pipeline's `exports.FORMATS` is the list;
+/// a format it does not know is refused there, not here.
+enum ExportFormat: String, CaseIterable, Identifiable {
+    case step
+    case stl
+    case threeMF = "3mf"
+
+    var id: String { rawValue }
+
+    /// The menu's words: the format, and what it is for.
+    var title: String {
+        switch self {
+        case .step: "STEP — for other CAD"
+        case .stl: "STL — for printing"
+        case .threeMF: "3MF — for printing"
+        }
+    }
+
+    /// Named after the design, as the pipeline names it in a project folder.
+    func fileName(for design: String) -> String {
+        let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
+        let stem = design.components(separatedBy: unsafe).joined(separator: "-")
+            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".")))
+        return (stem.isEmpty ? "Untitled" : stem) + "." + rawValue
     }
 }
 
@@ -390,6 +421,13 @@ final class AppModel {
     /// A run holds the CAD, so it cannot be switched until the run ends.
     var canChooseCAD: Bool { busySession == nil }
 
+    /// A design that was built here can be exported, between runs. On Fusion
+    /// the item stays enabled: the pipeline's refusal says what to do instead.
+    var canExport: Bool {
+        guard let design = selected else { return false }
+        return !design.imported && busySession == nil
+    }
+
     // MARK: Lookups
 
     var selected: Design? {
@@ -528,6 +566,41 @@ final class AppModel {
 
     func refreshStatus() {
         bridge.send(["cmd": "refresh"])
+    }
+
+    // MARK: Export
+
+    /// What File > Export sends: the part beside the design in its project
+    /// folder, or at *path* when a save panel chose one.
+    func exportCommand(for design: Design, as format: ExportFormat, path: String? = nil) -> [String: Any] {
+        var command: [String: Any] = ["cmd": "export", "session": design.id.uuidString,
+                                      "format": format.rawValue, "name": design.name]
+        if let path {
+            command["path"] = path
+        } else if let project = project(of: design) {
+            command["project"] = project.path
+        }
+        return command
+    }
+
+    /// Export the selected design. One in a project needs no question: the
+    /// file goes beside it. One in no project has nowhere of its own yet, so
+    /// a save panel asks.
+    func exportPart(as format: ExportFormat) {
+        guard canExport, let design = selected else { return }
+        if project(of: design) != nil {
+            bridge.send(exportCommand(for: design, as: format))
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "Export \(design.name)"
+        panel.nameFieldStringValue = format.fileName(for: design.name)
+        if let type = UTType(filenameExtension: format.rawValue) {
+            panel.allowedContentTypes = [type]
+        }
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        bridge.send(exportCommand(for: design, as: format, path: url.path))
     }
 
     func rename(_ id: Design.ID, to name: String) {
@@ -805,6 +878,16 @@ final class AppModel {
             designs[i].leadTokens = (designs[i].leadTokens ?? 0) + (e["used"] as? Int ?? 0)
         case "project_export":
             designs[i].exportDir = e["dir"] as? String
+        case "exported":
+            // Said in the conversation either way: where the file went, or
+            // why none was written.
+            if e["ok"] as? Bool == true, let path = e["path"] as? String {
+                designs[i].exportedFile = path
+            }
+            if let text = e["message"] as? String, !text.isEmpty {
+                designs[i].items.append(Item(kind: .notice, text: text))
+            }
+            scheduleSave()
         case "run_meta":
             designs[i].runDir = e["dir"] as? String
             mutateRun(i) { run in

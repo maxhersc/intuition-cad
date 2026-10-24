@@ -818,6 +818,65 @@ def run_script_in_fusion(script: str) -> dict:
     return send_request_to_fusion("execute_script", script=script, render=False)
 
 
+#: The formats `export_part` writes, by the extension it is asked for: STEP
+#: for other CAD, STL and 3MF for printing. The kernel's `handle_export`
+#: also writes OBJ; nobody has asked for it.
+EXPORT_SUFFIXES = (".step", ".stp", ".stl", ".3mf")
+
+#: Said on Fusion, where there is nothing to call: Fusion is frozen (see
+#: CAD_BACKEND.md, section 11), so it gets no export template.
+EXPORT_NEEDS_KERNEL = (
+    "Exporting needs Athena's own CAD. Switch to it (/cad athena in the "
+    "terminal, Design > Build In in the app), build the part there, then "
+    "export it.")
+
+#: A STEP of a large assembly is the slowest of the three; a mug writes in
+#: well under a second.
+EXPORT_TIMEOUT_SECONDS = 120.0
+
+
+def export_part(path: str | Path, bodies: list[str] | None = None) -> dict:
+    """Write the part as it stands to *path*, in the format its extension names.
+
+    Returns the kernel's response with `path` (absolute) and `bytes` set.
+    Raises `PipelineError` with a sentence a user can read: on Fusion, for a
+    format it does not write, for a folder that is not there, or for anything
+    the kernel refused ("there is nothing to export").
+
+    The kernel writes into a hidden folder beside *path* and the file is moved
+    into place whole, so a slicer or a Finder preview watching the folder never
+    reads half a file, and a failed export leaves an earlier one untouched. The
+    folder, not a scratch name, because a STEP file records its own file name
+    in its header.
+    """
+    if not backend.is_kernel():
+        raise PipelineError(EXPORT_NEEDS_KERNEL)
+    path = Path(path).expanduser().resolve()
+    if path.suffix.lower() not in EXPORT_SUFFIXES:
+        raise PipelineError(f"Cannot export to {path.suffix or path.name!r}: "
+                            "use .step, .stl or .3mf.")
+    if not path.parent.is_dir():
+        raise PipelineError(f"The folder {path.parent} does not exist.")
+    import tempfile
+    scratch = Path(tempfile.mkdtemp(prefix=".athena-export-", dir=path.parent))
+    written = scratch / path.name
+    fields = {"bodies": list(bodies)} if bodies else {}
+    try:
+        reply = send_request_to_fusion("export", path=str(written),
+                                       timeout=EXPORT_TIMEOUT_SECONDS, **fields)
+        if reply.get("status") != "success" or not written.is_file():
+            error = str(reply.get("error") or "the CAD kernel wrote no file")
+            # The kernel names the exception ("KernelError: ..."); the
+            # sentence after it is the part a user can act on.
+            error = error.strip().splitlines()[-1] if error.strip() else error
+            raise PipelineError("The part could not be exported: "
+                                + re.sub(r"^\w+Error: ", "", error))
+        os.replace(written, path)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return {**reply, "path": str(path), "bytes": path.stat().st_size}
+
+
 _render_tls = threading.local()
 
 
