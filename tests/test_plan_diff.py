@@ -166,19 +166,6 @@ check("removing every step is a new design",
 check("no edits at all", "at least one edit" in refused([]))
 check("no plan to amend", "no plan" in refused([{"op": "remove", "step": 1}], {}))
 
-section("the steps the harness builds itself follow their steps")
-laid = dict(copy.deepcopy(PI), harness_after_step=2, harness_actions=[
-    {"action": "face_pocket", "plan_step": 3, "args": {}},
-    {"action": "face_pocket", "plan_step": 4, "args": {}}])
-a = applied([{"op": "insert", "after": 2, "step": "[hole] a vent"},
-             {"op": "remove", "step": 4}], laid)
-check("a laid-out step moves with its step, and one whose step went goes too",
-      a.plan["harness_actions"] == [{"action": "face_pocket", "plan_step": 4, "args": {}}]
-      and a.plan["harness_after_step"] == 2, a.plan.get("harness_actions"))
-a = applied([{"op": "replace", "step": 3, "with": "[face_pocket] a wider RJ45"}], laid)
-check("  ...and a replaced step's laid-out action no longer describes it",
-      [h["plan_step"] for h in a.plan["harness_actions"]] == [4])
-
 section("a whole plan written when edits were asked for is compared, step by step")
 # A planner that answers an amendment with a full plan is held to the same
 # guarantee by comparing: what it reworded is a changed step, said as such.
@@ -206,40 +193,20 @@ check("a 'plan' that rewrote every step is refused: that is a replan",
 check("  ...and with no plan on either side, refused",
       isinstance(plan_diff.compare(PI, {}), str))
 
-section("steps the harness lays out do not count toward the cap, and still count as changed")
-# 20261014_004308: a Pi 5 case switched to screws had ONE edit and was refused as
-# "7 steps changed": the screw bosses grew the box and the six port openings on
-# its outer walls (laid out by the harness from the drawing) moved with it.
+section("every changed step counts toward the cap, whatever an old plan says about the harness")
+# A plan saved before the harness stopped laying out a board's case still
+# carries `harness_actions`. Nothing reads them: 20261014_004308's seven
+# "derived" steps were exempt from the cap only because the harness wrote them.
 OLD = {"parameters": [], "steps": [f"{n}. [face_pocket] step {n}" for n in range(1, 11)],
        "harness_actions": [{"plan_step": n, "action": "face_pocket"} for n in range(3, 10)]}
 NEW = copy.deepcopy(OLD)
 NEW["steps"] = [OLD["steps"][0], "2. [enclosure] now with screws"] + [
     f"{n}. [face_pocket] step {n} moved" for n in range(3, 10)] + [OLD["steps"][9]]
-got = plan_diff.compare(OLD, NEW)
-check("eight changed steps, seven of them the harness's, is one amendment",
-      not isinstance(got, str) and got.changed() == [2, 3, 4, 5, 6, 7, 8, 9], got)
-check("  ...every one is still a changed step: the build makes them again",
-      got.first_touched() == 2 and len(got.changed()) == 8)
-bare = {k: v for k, v in OLD.items() if k != "harness_actions"}
-bare_new = {k: v for k, v in NEW.items() if k != "harness_actions"}
-check("the same eight with nothing laid out by the harness are refused: that is a replan",
-      "replan instead" in str(plan_diff.compare(bare, bare_new)))
-mixed = copy.deepcopy(NEW)
-mixed["steps"][0] = "1. [user_parameters] reworded"
-mixed["steps"][9] = "10. [fillet_edges] a step the planner added a finish to"
-check("a planner's own edits still count: two of its own plus the harness's is fine, "
-      "seven of its own are not",
-      not isinstance(plan_diff.compare(OLD, mixed), str))
-many = copy.deepcopy(OLD)
-many["steps"] = [f"{n}. [hole] the planner rewrote {n}" for n in range(1, 11)]
-many["harness_actions"] = OLD["harness_actions"]
-check("  ...rewriting the planner's own steps (1, 2, 10) plus all else is only three of its own",
-      not isinstance(plan_diff.compare(OLD, many), str))
-only_own = {"parameters": [], "steps": [f"{n}. [hole] own {n}" for n in range(1, 11)],
-            "harness_actions": [{"plan_step": 1, "action": "hole"}]}
-rewritten = copy.deepcopy(only_own)
-rewritten["steps"] = [f"{n}. [hole] rewritten {n}" for n in range(1, 11)]
-check("a plan with ONE harness step, every step rewritten, is still a replan",
-      "replan instead" in str(plan_diff.compare(only_own, rewritten)))
+check("eight changed steps are a replan, whatever the old plan lists as laid out",
+      "replan instead" in str(plan_diff.compare(OLD, NEW)))
+a_ = applied([{"op": "insert", "after": 2, "step": "[hole] a vent"}], OLD)
+check("an edit carries a stale harness list through untouched, and nothing reads it",
+      a_.plan["harness_actions"] == OLD["harness_actions"]
+      and "harness_after_step" not in a_.plan)
 
-raise SystemExit(report(min_checks=50))
+raise SystemExit(report(min_checks=44))

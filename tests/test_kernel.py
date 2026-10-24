@@ -2490,8 +2490,6 @@ section("a fitted case: round its article, an even wall, a lip, broken edges")
 # Every logged iPhone 16 case was square blocks: the outside stayed square
 # because rounding it round a square cavity thins the wall at the corner to
 # nothing. [fitted_case] is the case drawn round the article's own outline.
-import design_checks  # noqa: E402
-
 _os_fc = os.environ.get("AI_CAD_BACKEND")
 os.environ["AI_CAD_BACKEND"] = "kernel"
 fresh()
@@ -2525,11 +2523,9 @@ check("the corner is concentric: solid mid-wall, cavity a wall in, air outside",
       _said)
 check("the lip overhangs the article: solid rim over air under it",
       "rim 1.0" in _said and "under 0.0" in _said, _said)
-_usb = design_checks.opening_pocket_args(
-    design_checks.spec_opening_place({"type": "opening", "for": "USB-C",
-                                      "face": "-X", "along_mm": 0, "z_mm": 6,
-                                      "width_mm": 12.5, "height_mm": 7}),
-    body(_fs, "Case")["bounding_box_mm"])[0]
+# A USB-C opening on the case's -X end, 6 mm above its bottom, centred along it.
+_usb = {"face": "left", "center_x_mm": -76.0, "center_y_mm": 0.0,
+        "center_z_mm": 6.0, "length_mm": 12.5, "shape": "rect", "width_mm": 7.0}
 _cut = ok(fusion_actions.render(fusion_actions.get("face_pocket"), {
     **_usb, "body_name": "Case", "depth_mm": 2, "through": "yes"}))
 check("a spec opening on its end goes through the wall into the cavity",

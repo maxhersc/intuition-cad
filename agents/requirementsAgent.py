@@ -154,9 +154,10 @@ WHAT THE SPEC MUST COVER
                 sizes and "corner_r_mm", its corner radius seen from the
                 front. The harness adds the screen opening; an earpiece or
                 front camera is inside it, not a hole of its own.
-                THE HARNESS CUTS EVERY OPENING AT EXACTLY THESE NUMBERS — no
-                later stage converts them — and checks each against the
-                case's own size first.
+                THE PLAN CUTS EVERY OPENING AT EXACTLY THESE NUMBERS — they
+                are given in the part's own frame so that no later stage has
+                to convert them — and each is checked against the case's own
+                size first.
                 HOW THE LID IS HELD is a feature too, never an assumption
                 left for later: {"type": "closure", "by": "screws",
                 "screw": "M3"} when the user asked for screws. The

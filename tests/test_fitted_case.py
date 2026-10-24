@@ -399,7 +399,8 @@ _said["steps"][1] = ("2. [fitted_case] Using article_length_mm=147.6, "
 _sf, _ = plan_repair.repair(_said, SPEC_ART)
 check("a case step that mentions the screen opening is never taken for it",
       _sf["steps"][1].startswith("2. [fitted_case]")
-      and 2 not in {a["plan_step"] for a in _sf.get("harness_actions") or []},
+      and sum("[fitted_case]" in st for st in _sf["steps"]) == 1
+      and "harness_actions" not in _sf,
       (_sf["steps"][1], _sf.get("harness_actions")))
 
 # 20261014_202310: "retainer: none — ... the lip around the screen opening

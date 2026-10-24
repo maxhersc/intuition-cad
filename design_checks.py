@@ -3444,72 +3444,6 @@ def place_on_article(spec: dict | None) -> tuple[dict, list[str]] | None:
     return dict(spec, features=out), problems
 
 
-def opening_pocket_args(place: dict, bbox: dict) -> tuple[dict | None, str]:
-    """The `face_pocket` slots that cut a spec opening into a body as built.
-
-    THE SPEC'S FRAME, TURNED INTO WORLD COORDINATES BY ARITHMETIC. A spec
-    places an opening on the part itself: a wall, an offset from that wall's
-    centre line, and a height above the part's outside bottom (or, on a top
-    or bottom face, offsets from its centre). `face_pocket` takes a face word
-    and a world point. 20261013_154755's iPhone case went through that
-    conversion three times, by model, in three frames: the spec's
-    `z_mm: 84` became a plan's `Y=volume_up_z`, a builder's
-    `Y_case = -73.8 + z_mm`, and, after a rewind, the original 84 again — off
-    a part whose walls end at 75.8. Every one of those is a sum the harness
-    can do once, against the body's own bounding box (*bbox*, the state's
-    `bounding_box_mm`), so nothing downstream has a frame to get wrong.
-
-    Returns (slots without body_name, depth or through; "") or (None, why):
-    an opening that does not fit on its face of THIS body is refused rather
-    than moved, because a part turned the other way round from the spec, or
-    a spec that is simply wrong, is not something arithmetic can settle.
-    """
-    try:
-        lo = [float(v) for v in bbox["min"]]
-        hi = [float(v) for v in bbox["max"]]
-    except (KeyError, TypeError, ValueError):
-        return None, "the body has no bounding box to place the opening on"
-    if len(lo) != 3 or len(hi) != 3:
-        return None, "the body has no bounding box to place the opening on"
-    face, along, level = place["face"], place["along"], place["level"]
-    w, h = place["w"], place["h"]
-    centre = [(a + b) / 2.0 for a, b in zip(lo, hi)]
-    size = [b - a for a, b in zip(lo, hi)]
-    axis = "XYZ".index(face[1])
-    plane = hi[axis] if face[0] == "+" else lo[axis]
-    slack = SPEC_POSITION_SLACK_MM
-    if face[1] in "XY":
-        run = 1 if face[1] == "X" else 0           # the axis the wall runs along
-        point = [0.0, 0.0, lo[2] + level]
-        point[run] = centre[run] + along
-        point[axis] = plane
-        if abs(along) + w / 2.0 > size[run] / 2.0 + slack:
-            return None, (f"the {place['name']} opening on the {face} wall is "
-                          f"{along:g} mm along it and {w:g} mm wide, but that "
-                          f"wall of the part is {size[run]:g} mm long")
-        if level - h / 2.0 < -slack or level + h / 2.0 > size[2] + slack:
-            return None, (f"the {place['name']} opening on the {face} wall is "
-                          f"{level:g} mm above the part's bottom and {h:g} mm "
-                          f"tall, but the part is {size[2]:g} mm tall")
-    else:
-        point = [centre[0] + along, centre[1] + level, plane]
-        if (abs(along) + w / 2.0 > size[0] / 2.0 + slack
-                or abs(level) + h / 2.0 > size[1] / 2.0 + slack):
-            return None, (f"the {place['name']} opening on the {face} face is "
-                          f"at {along:g}, {level:g} from its centre and "
-                          f"{w:g} x {h:g} mm, but that face of the part is "
-                          f"{size[0]:g} x {size[1]:g} mm")
-    word = {v: k for k, v in _SPEC_FACE_WORDS.items()}[face]
-    slots = {"face": word, "center_x_mm": round(point[0], 3),
-             "center_y_mm": round(point[1], 3), "center_z_mm": round(point[2], 3),
-             "length_mm": round(w, 3)}
-    if place.get("round"):
-        slots["shape"] = "round"
-    else:
-        slots.update(shape="rect", width_mm=round(h, 3))
-    return slots, ""
-
-
 #: Where a screened handheld's features are, in the case's frame (it lies on
 #: its back, face +Z, its length along X): (what, faces it may be on).
 _DEVICE_FACES = (
@@ -8639,8 +8573,8 @@ def _spec_frame_findings(plan, requirements) -> list[Finding]:
     """A plan that builds the spec's part turned onto other axes.
 
     Every opening a spec places is placed in ITS axes — X along the part's
-    length, Y across it, Z up through it — and the harness cuts each one in
-    those axes (`plan_repair._spec_opening_layout`). 20261013_185334's spec
+    length, Y across it, Z up through it — so a plan whose part is turned
+    onto other axes has to convert every one of them. 20261013_185334's spec
     was 150.64 x 74.63 x 10.81 and its plan's envelope 74.63 x 10.81 x
     150.64: the same box, stood on its end, so every wall the spec named was
     a different wall of the plan's part. Blocking, and only when the plan's

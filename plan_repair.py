@@ -95,9 +95,8 @@ def repair(plan: dict | None,
            requirements: dict | None = None) -> tuple[dict | None, list[str]]:
     """Return *plan* with its certain defects fixed, and one note per fix.
 
-    *requirements* is the spec, for the one repair that reads it: the
-    openings it places are handed to the harness (`_spec_opening_layout`).
-    Never mutates *plan*. Returns it unchanged, with no notes, when it is not
+    *requirements* is the spec, for the repairs that read it (the
+    `[fitted_case]` ones). Never mutates *plan*. Returns it unchanged, with no notes, when it is not
     a plan this module can read — a malformed plan is the gate's to report.
     """
     if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
@@ -180,9 +179,6 @@ def repair(plan: dict | None,
     if note:
         notes.append(note)
     note = _finished_by_fitted_case(fixed)
-    if note:
-        notes.append(note)
-    note = _spec_opening_layout(fixed, requirements)
     if note:
         notes.append(note)
     _box_rounding_said(fixed)       # last: other repairs append slots to the box
@@ -273,7 +269,9 @@ def _file_last(steps: list[str]) -> tuple[list[int], str, dict]:
 _PART_NAME = re.compile(
     r"\b(?:component|named)\s+(?:named\s+)?['\"`]([A-Za-z_][\w.\-]*)['\"`]")
 _UNMARKED_CUT = re.compile(r"\b(?:cut|pocket|opening|window|cut-?out|hole)\b", re.I)
-_QUOTED = re.compile(r"['\"`]([A-Za-z_][\w.\-]*)['\"`]")
+# A quoted body name starts with a capital. (This pattern was defined twice, and
+# the second definition, further down, was always the one in force.)
+_QUOTED = re.compile(r"['\"`]([A-Z][\w.\-]*)['\"`]")
 _BODY_WORD = re.compile(r"\bbody\s+['\"`]?([A-Za-z_][\w.\-]*)")
 
 
@@ -1235,62 +1233,17 @@ def _follow_walls(steps: list[str], old: dict, new: dict, wall: float,
             steps[i] = st[:tup.start(1)] + ",".join(parts) + st[tup.end(1):]
 
 
-# ─── Any part's openings, placed from the spec ───────────────────────────────
+# ─── Naming an opening in a step ─────────────────────────────────────────────
 
-#: Said on each opening the harness places: the builder need not build it.
-HARNESS_PLACED = (" (The harness places and cuts this opening from the spec "
-                  "once the part before it is built.)")
 #: Words in an opening's name that say WHAT it is, not WHICH one.
 _OPENING_FILLER = {"opening", "openings", "cutout", "cutouts", "cut", "out",
                    "window", "port", "ports", "hole", "holes", "slot", "access",
                    "for", "the", "a", "an", "of", "on", "to", "and", "with"}
-#: A step that cuts several openings at once: not one spec feature.
-_SEVERAL = re.compile(r"\b(both|each|every|all|pair\s+of|two|three|four|"
-                      r"pattern|array|row\s+of)\b", re.I)
 _STEP_FACE = re.compile(
     r"(?:\b(?:face|wall|side)\s*[=:]?\s*[\x22\x27`(]?\s*([+-]\s*[XYZ])\b)"
     r"|(?:([+-][XYZ])\s*(?:face|wall|side)\b)"
     r"|(?:\bface\s*[=:]?\s*[\x22\x27`]?(top|bottom|front|back|left|right)\b)",
     re.I)
-_QUOTED = re.compile(r"['\"`]([A-Z][\w.\-]*)['\"`]")
-_STEP_DEPTH = re.compile(r"\bdepth(?:_mm)?\s*(?:[=:]|of|is)?\s*"
-                         r"([A-Za-z_]\w*|\d+(?:\.\d+)?)", re.I)
-
-
-def _wall_for(face: str, params: dict) -> float | None:
-    """The plan's wall thickness for a face: `wall_z` / a floor or back for
-    ±Z, `wall_xy` / a side for a side wall, else the thinnest wall named."""
-    walls = {k: v for k, v in params.items() if re.search(r"wall", k, re.I) and v > 0}
-    if not walls:
-        return None
-    if face[1] == "Z":
-        hit = [v for k, v in walls.items() if re.search(r"(?:^|_)z\b|floor|back|front|top|bottom", k, re.I)]
-    else:
-        hit = [v for k, v in walls.items() if re.search(r"xy|side|_x\b|_y\b", k, re.I)]
-    return min(hit) if hit else min(walls.values())
-
-
-def _said_name(place: dict) -> str:
-    """'USB-C opening', or for a spec opening with no name, 'the -X opening'."""
-    name = str(place.get("name") or "").strip()
-    if not name or name.lower() in ("opening", "cutout", "hole", "window"):
-        return f"the {place['face']} opening"
-    return f"{name} opening"
-
-
-def _states_place(step: str, place: dict) -> bool:
-    """Whether *step* states *place*'s two numbers: by name (`along_mm=`,
-    `z_mm=`, `across_mm=`) where it names them, else anywhere in it."""
-    body = re.sub(r"^\s*\d+[.)]\s*", "", step)
-    named = {k.lower(): float(v) for k, v in re.findall(
-        r"\b(along|z|across)_mm\s*[=:]\s*([+-]?\d+(?:\.\d+)?)", body, re.I)}
-    level_key = "z" if place["face"][1] in "XY" else "across"
-    if "along" in named or level_key in named:
-        return (abs(named.get("along", math.inf) - place["along"]) < 1e-6
-                and abs(named.get(level_key, math.inf) - place["level"]) < 1e-6)
-    numbers = [float(v) for v in re.findall(r"(?<![\w.])[+-]?\d+(?:\.\d+)?", body)]
-    return (any(abs(v - place["along"]) < 1e-6 for v in numbers)
-            and any(abs(v - place["level"]) < 1e-6 for v in numbers))
 
 
 def _name_tokens(text: str, drop: set[str]) -> set[str]:
@@ -1404,10 +1357,6 @@ def _finished_by_fitted_case(plan: dict) -> str:
             f"no edge left there to finish")
 
 
-#: Actions that build a whole case, which no opening step can stand for.
-_CASE_ACTIONS = frozenset({"fitted_case", "enclosure"})
-
-
 def _lip_is_the_retainer(plan: dict) -> str:
     """Name a `[fitted_case]`'s lip as the plan's retainer when it names none.
 
@@ -1503,204 +1452,3 @@ def _mouth_of_fitted_case(plan: dict, requirements) -> str:
             f"the [fitted_case] of step {box + 1} is open at the top through "
             f"its mouth ({case['mouth'][0]:g} x {case['mouth'][1]:g} mm), "
             f"which is the {said} opening; a pocket there cuts nothing")
-
-
-def _spec_opening_layout(plan: dict, requirements) -> str:
-    """Hand every opening the spec places to the harness to cut.
-
-    THE BOARD CASES WORK BECAUSE NO MODEL CONVERTS THEIR COORDINATES. Pi 5
-    and Pi 4 cases pass 83 of 83 and 92 of 92 since `_board_case_layout`
-    took their openings out of the planner's and builder's hands. A case for
-    anything else — a phone, a remote, a board with no drawing in the table —
-    had no such path: the spec placed each opening on a wall of the part,
-    the planner restated it in prose, and the builder turned the prose into
-    a face word and a world point. 20261013_154755's iPhone 16 case did that
-    conversion three times in three frames and never once got the volume
-    buttons onto the part; the builder spent eight calls and twenty minutes
-    on it and was stopped with four of nineteen steps standing.
-
-    So each `[face_pocket]` step that names exactly one opening the spec
-    places in full (`design_checks.spec_opening_place`) is marked for the
-    harness and recorded in `harness_actions` with the spec's place, not a
-    world point: `pipeline.run_builder` turns it into one against the body as
-    it stands when the step's turn comes (`design_checks.opening_pocket_args`),
-    so how the planner positioned the part does not matter. Its size is the
-    spec's, except an opening on the access face of a part whose retainer is
-    a lip, which takes the plan's `mouth_mm` — the lip IS that difference.
-
-    Refuses rather than guesses, step by step: a step naming several
-    openings, one whose name matches no spec opening or two equally, one on
-    a face the spec does not give it, one with no depth to read, and an
-    opening that does not fit the part the plan declares are all left to the
-    builder as before. Never on a plan the board layout already laid out.
-    """
-    spec = requirements if isinstance(requirements, dict) else {}
-    feats = spec.get("features")
-    if not isinstance(feats, list):
-        return ""
-    have = plan.get("harness_actions")
-    if isinstance(have, list) and any(isinstance(a, dict) and "opening" not in a
-                                      for a in have):
-        return ""
-    places = [(i, p) for i, p in ((i, design_checks.spec_opening_place(f))
-                                  for i, f in enumerate(feats)) if p]
-    if not places:
-        return ""
-    intent = plan.get("design_intent") if isinstance(plan.get("design_intent"), dict) else {}
-    fn = intent.get("function") if isinstance(intent.get("function"), dict) else {}
-    env = design_checks._envelope(intent)
-    sx, sy, sz = design_checks._spec_extents(spec)
-    size = ([env["width"], env["depth"], env["height"]] if env
-            else [sx, sy, sz] if sx and sy and sz else None)
-    article = spec.get("article") if isinstance(spec.get("article"), dict) else {}
-    drop = _name_tokens(str(article.get("what") or ""), set())
-    access = design_checks._spec_face(fn.get("access"))
-    mouth = fn.get("mouth_mm")
-    mouth = ([float(v) for v in mouth] if isinstance(mouth, list) and len(mouth) == 2
-             and all(design_checks._number(v) for v in mouth) else None)
-    params = design_checks._plan_params(plan)
-    wall = [v for k, v in params.items() if re.search(r"wall", k, re.I)]
-    bodies = design_checks.plan_bodies(plan)
-    boxed = any(fusion_actions.step_action(st) == "enclosure" for st in plan["steps"])
-
-    taken = {item["opening"].get("spec_index") for item in have or []
-             if isinstance(item, dict) and isinstance(item.get("opening"), dict)}
-    items = [item for item in have or [] if isinstance(item, dict)]
-    laid: list[int] = []
-    owned = {item.get("plan_step") for item in items}
-    for n, st in enumerate(plan["steps"], 1):
-        # AN UNMARKED STEP THAT CUTS ON A NAMED FACE COUNTS. 20261013_203643's
-        # last plan wrote no markers at all ("Cut the USB-C opening: on the -X
-        # face ... centered at (along_mm=0.0, z_mm=4.2)"), and every opening
-        # went to the builder. It still has to match a spec opening by name
-        # or by place below, which is what keeps a cavity cut out of it.
-        act = fusion_actions.step_action(st)
-        # ...AND SO DOES A CUT MARKED WITH A BODY-MAKER. 20261013_210938 marked
-        # every opening `[extrude_rectangle]` ("Cut on face -X ... centered at
-        # (Y=15, Z=5.9)"), an action that makes a body and cannot cut a wall.
-        # Matched to a spec opening, the harness writes it as the cut it is.
-        # A CASE ACTION IS NEVER AN OPENING, whatever it says of one: the
-        # live 2026-10-14 replan's [fitted_case] step described "a retaining
-        # lip over the +Z face (screen opening)", was matched to the spec's
-        # screen, and was rewritten as a pocket — the case itself gone.
-        unmarked = ((act is None or act in design_checks._body_making_actions()
-                     - _CASE_ACTIONS)
-                    and bool(_UNMARKED_CUT.search(st)) and bool(_STEP_FACE.search(st)))
-        if (act != "face_pocket" and not unmarked) or n in owned:
-            continue
-        # A STEP THAT SAYS THE HARNESS PLACES IT, WITH NOTHING TO PLACE IT.
-        # A replan copies the previous plan's laid-out steps as text, and the
-        # plan it returns has no `harness_actions`: 20261013_183315's last
-        # plan carried five such steps, the builder cut them itself, and two
-        # had had their face rewritten on the way ("rear camera ... face -Y"
-        # for the spec's -Z). Matched again by name only — the face in that
-        # text is the copy's, not the spec's — and written again from the
-        # spec.
-        copied = "placed by the harness from the spec" in st
-        if copied:
-            # Unmarked whatever happens next: a step nothing places must not
-            # tell the builder something does.
-            st = plan["steps"][n - 1] = st.replace(HARNESS_PLACED, "")
-        elif _SEVERAL.search(st):
-            continue
-        words = _name_tokens(re.sub(r"^\s*\d+[.)]\s*\[[^\]]*\]", "", st), drop)
-        hit = None if copied else _STEP_FACE.search(st)
-        said = None
-        if hit:
-            raw = next(g for g in hit.groups() if g)
-            said = design_checks._spec_face(raw.replace(" ", ""))
-        fits = []
-        elsewhere = []
-        for i, p in places:
-            need = _name_tokens(p["name"], drop)
-            if i in taken or not need or not need <= words:
-                continue
-            if said and said != p["face"]:
-                elsewhere.append((len(need), i, p))
-                continue
-            fits.append((len(need), i, p))
-        # NAMED, ON ANOTHER FACE THAN THE SPEC'S. 20261014_202310's replan
-        # put the side button on +Y and the volume and action buttons on -Y,
-        # each the opposite of the spec, and the builder would have cut them
-        # there. The spec decides where an opening is; a step naming exactly
-        # one of its openings, by a name no other opening shares, is that
-        # opening wherever the step restates it.
-        if not fits and len(elsewhere) == 1 and sum(
-                _name_tokens(q["name"], drop) == _name_tokens(elsewhere[0][2]["name"], drop)
-                for _j, q in places) == 1:
-            fits = elsewhere
-        if not fits and said:
-            # NAMED BY WHERE IT IS, NOT WHAT IT IS. A live plan wrote "cut a
-            # rectangular opening size usb_w x usb_h, centred at (along_mm=0,
-            # z_mm=5.9)" — the spec's face and exact place, and not one word
-            # of its name (20261013_181818). The place is the stronger key:
-            # an opening on the face the step names whose two numbers the
-            # step states, and only when exactly one opening there has them.
-            fits = [(0, i, p) for i, p in places
-                    if i not in taken and p["face"] == said
-                    and _states_place(st, p)]
-            if len(fits) != 1:
-                continue
-        if not fits:
-            continue
-        best = max(k for k, _i, _p in fits)
-        top = [(i, p) for k, i, p in fits if k == best]
-        if len({p["name"].lower() for _i, p in top}) > 1:
-            continue
-        i, place = top[0]
-        place = dict(place, spec_index=i)
-        # Only the opening that IS the mouth — half its size or more. A
-        # camera hole on the same face is a hole, not the mouth
-        # (20261013_191526 put its access on the back, where the camera is).
-        if (mouth and access and place["face"] == access
-                and place["w"] * place["h"] >= 0.5 * mouth[0] * mouth[1]):
-            place.update(w=mouth[0], h=mouth[1], round=False)
-        depth_hit = _STEP_DEPTH.search(st)
-        depth = (design_checks._plan_value(depth_hit.group(1), params)
-                 if depth_hit else None)
-        # A WINDOW THROUGH ONE WALL IS THAT WALL'S THICKNESS. 20261013_212729's
-        # replan rewrote its laid-out steps with `depth_mm=11.91` — the whole
-        # case, `envelope_thk` — and three openings went through both walls.
-        # A depth thicker than every wall the plan declares is replaced by
-        # the wall on this face's axis.
-        if wall and (depth is None or depth > max(wall) + 0.01):
-            depth = _wall_for(place["face"], params) or (
-                wall[0] if len(wall) == 1 else depth)
-        if not depth or depth <= 0:
-            continue
-        # A body the step names, made by an earlier step: `plan_bodies` reads
-        # makers only, and the case a pocket cuts is usually a combine's result.
-        earlier = set(bodies) | {q for prior in plan["steps"][:n - 1]
-                                 for q in _QUOTED.findall(prior)}
-        named = [b for b in _QUOTED.findall(st) if b in earlier]
-        if not named and boxed:
-            continue
-        if size:
-            box = {"min": [-size[0] / 2.0, -size[1] / 2.0, 0.0],
-                   "max": [size[0] / 2.0, size[1] / 2.0, size[2]]}
-            if design_checks.opening_pocket_args(place, box)[0] is None:
-                continue
-        face, along, level = place["face"], place["along"], place["level"]
-        word = {v: k for k, v in design_checks._SPEC_FACE_WORDS.items()}[face]
-        where = (f"{along:g} mm along the wall from its centre line, centre "
-                 f"{level:g} mm above the part's bottom" if face[1] in "XY" else
-                 f"{along:g} mm in X and {level:g} mm in Y from the face's centre")
-        into = f", into '{named[0]}'" if named else ""
-        prefix = re.match(r"^\s*\d+[.)]\s*", st)
-        plan["steps"][n - 1] = (
-            (prefix.group(0) if prefix else "")
-            + f"[face_pocket] {_said_name(place)}, placed by the harness "
-              f"from the spec: face {face} ({word}), {where}, "
-              f"{place['w']:g} x {place['h']:g} mm, depth_mm={depth:g}, "
-              f"through=yes{into}." + HARNESS_PLACED)
-        items.append({"plan_step": n, "action": "face_pocket", "opening": place,
-                      "args": {"body_name": named[0] if named else "",
-                               "depth_mm": depth, "through": "yes"}})
-        taken.add(i)
-        laid.append(n)
-    if not laid:
-        return ""
-    plan["harness_actions"] = sorted(items, key=lambda a: a.get("plan_step") or 0)
-    return (f"the spec's openings at step{'s' if len(laid) > 1 else ''} "
-            f"{', '.join(map(str, laid))} are placed by the harness from the "
-            f"spec, against the part as built — no coordinates to convert")
