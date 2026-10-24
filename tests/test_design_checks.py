@@ -5430,9 +5430,10 @@ try:
           == [76.2, 25.4, 12.7], _ctxu.requirements.get("article"))
 finally:
     _plr.get_agent_decision = _saved_decide
-section("a case for a known board builds its box with [enclosure]")
-# 20261012_114328: a Pi 4 case built its own box and eleven openings of its
-# own, on the wrong faces, and none of the board machinery saw it.
+section("a case for a known board is not sent back for how its box is built")
+# 20261012_114328's Pi 4 case built its own box (extrude, shell, a lid) and was
+# blocked for not using [enclosure], so the harness could lay its posts and ports
+# out. The harness no longer does, so the box is the planner's to build any way.
 _pi4_plan = {"design_intent": {"archetype": "protective enclosure",
                                "function": {"holds": "a Raspberry Pi 4 board"}},
              "parameters": [],
@@ -5441,28 +5442,13 @@ _pi4_plan = {"design_intent": {"archetype": "protective enclosure",
                        "3. [revolve_profile] Standoff at (-29, -24.5), diameter 6.",
                        "4. [extrude_rectangle] Lid 90 x 61 x 2 mm -> 'Lid'."]}
 _PI4_BRIEF = "make a case for a raspberry pi 4 with every port reachable"
-_bx = design_checks._board_case_box_findings(_pi4_plan, {}, _PI4_BRIEF)
-check("a Pi 4 case planned without [enclosure] is sent back to use it",
-      len(_bx) == 1 and _bx[0].blocking and "Raspberry Pi 4" in _bx[0].text
-      and "ONE [enclosure] step" in _bx[0].text, [f.text for f in _bx])
-check("  ...and check_plan raises it",
-      any("no step builds it with [enclosure]" in f.text
-          for f in design_checks.check_plan(_pi4_plan, {}, brief=_PI4_BRIEF)))
-_with_box = dict(_pi4_plan, steps=["1. [enclosure] Build base and lid: length "
-                                   "95, width 66, height 30, wall 2, lid 2, "
-                                   "closure='screws'."])
-check("  ...silent once it does",
-      design_checks._board_case_box_findings(_with_box, {}, _PI4_BRIEF) == [])
-check("  ...silent for a mount, which is not a box",
-      design_checks._board_case_box_findings(
-          dict(_pi4_plan, design_intent={"archetype": "mounting plate",
-                                         "function": {"holds": "a Raspberry Pi 4"}}),
-          {}, "make a wall mount plate for a raspberry pi 4") == [])
-check("  ...and for a box that holds no board the table knows",
-      design_checks._board_case_box_findings(
-          dict(_pi4_plan, design_intent={"archetype": "box",
-                                         "function": {"holds": "a Jetson Nano"}}),
-          {}, "make a case for a jetson nano") == [])
+check("a Pi 4 case planned without [enclosure] is not asked to use it",
+      not any("[enclosure]" in f.text and f.blocking for f in
+              design_checks.check_plan(_pi4_plan, {}, brief=_PI4_BRIEF)),
+      [f.text[:100] for f in design_checks.check_plan(_pi4_plan, {}, brief=_PI4_BRIEF)])
+check("  ...and nothing tells a board's spec the harness lays its case out",
+      not hasattr(design_checks, "board_case_note")
+      and not hasattr(design_checks, "spec_openings_from_layout"))
 section("a case for a known board records the board as its article")
 # 20261012_120658: a Pi 4 case spec with no article and a 7 mm case height;
 # the reviewer stopped the run to ask how tall the case should be.
@@ -5560,33 +5546,6 @@ check("  ...but a PROFILE objection read off the outline stands",
 check("  ...while a real objection on the same plan stands",
       design_checks.refuted_issues(
           ["D2: the USB-C opening is 3 mm short of the plug"], _ENC) == [])
-section("a known board's case is told, in its spec, that it is [enclosure]")
-# Four of four Pi 4 case runs planned their own box first and were sent back.
-_bn = design_checks.board_case_note(_pi4_spec, _PI4_SAID)
-check("the spec of a Pi 4 case says it is ONE [enclosure] step",
-      _bn is not None and "ONE [enclosure] step" in _bn[0]["assumptions"][-1]
-      and "Raspberry Pi 4" in _bn[0]["assumptions"][-1], _bn)
-check("  ...once",
-      _bn is not None and design_checks.board_case_note(_bn[0], _PI4_SAID) is None)
-check("  ...not for a mount",
-      design_checks.board_case_note({"part": "wall mount plate"},
-                                    "make a wall mount plate for a raspberry pi 4")
-      is None)
-check("  ...nor for a board the table does not hold",
-      design_checks.board_case_note({"part": "Jetson Nano case"},
-                                    "make a case for a jetson nano") is None)
-try:
-    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
-        _plr.parse_agent_output(json.dumps(
-            {"thought": "s", "tool": "requirements", "spec": _pi4_spec}), agent)
-    _ctxn = _plr.PipelineContext(brief=_PI4_SAID)
-    _plr.stage_requirements(_ctxn)
-    check("the REAL requirements stage writes it before planning",
-          any("ONE [enclosure] step" in a
-              for a in _ctxn.requirements.get("assumptions") or []),
-          _ctxn.requirements.get("assumptions"))
-finally:
-    _plr.get_agent_decision = _saved_decide
 section("the spec's size follows the box the gate approved")
 # 20261012_135202: a Pi 4 case grown by the harness to 101 x 69 was failed by
 # the inspector for not being the spec's first guess, 93 x 64.
@@ -5701,36 +5660,6 @@ check("  ...nor one that names it in words the reader cannot use",
       design_checks._unsized_box_findings({"parameters": [], "steps": [
           "1. [enclosure] Build base and lid: length outer_length, width "
           "outer_width, height outer_height, closure screws."]}) == [])
-section("the spec's openings follow the board's laid-out openings")
-# 20261012_155437: a Pi 5 case laid out from the drawing (83/83 as built)
-# kept a spec with every opening at z 3.6 and the header on the +Y wall.
-_pi5spec = {"part": "Raspberry Pi 5 case",
-            "features": [{"type": "opening", "for": "GPIO header", "face": "+Y",
-                          "z_mm": 3.6, "width_mm": 50.8, "height_mm": 2.5},
-                         {"type": "opening", "for": "RJ45 Ethernet", "face": "+X",
-                          "z_mm": 3.6},
-                         {"type": "closure", "by": "screws"}]}
-try:
-    _plr.get_agent_decision = (lambda reply: lambda agent, prompt, image_path=None,
-                               status="": _plr.parse_agent_output(
-                                   json.dumps(reply), agent))(_plan_reply(
-        ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
-         "height_mm=22, wall=2, lid=2, closure screws."], "a Raspberry Pi 5"))
-    _ctxo = _plr.PipelineContext(brief="make a case for a raspberry pi 5")
-    _ctxo.requirements = json.loads(json.dumps(_pi5spec))
-    _plr.stage_plan(_ctxo)
-    _ops = [f for f in _ctxo.requirements["features"] if f.get("type") == "opening"]
-    check("the REAL plan stage gives the spec the openings the layout placed",
-          len(_ops) == len([a for a in _ctxo.plan["harness_actions"]
-                            if a["action"] == "face_pocket"])
-          and any(f["face"] == "+Z" and "GPIO" in f["for"] for f in _ops)
-          and not any(f.get("z_mm") == 3.6 for f in _ops), _ops)
-    check("  ...keeping the spec's other features",
-          any(f.get("type") == "closure" for f in _ctxo.requirements["features"]))
-finally:
-    _plr.get_agent_decision = _saved_decide
-check("  ...and leaves a spec alone when nothing was laid out",
-      design_checks.spec_openings_from_layout(_pi5spec, {"steps": []}) is None)
 section("the spec's article goes into a plan that leaves it out")
 _specA = {"part": "SD holder", "article": {"what": "full-size SD card",
                                            "size_mm": [32, 24, 2.1]}}

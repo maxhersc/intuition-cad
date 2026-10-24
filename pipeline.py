@@ -3610,9 +3610,6 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     if boarded:
         ctx.requirements, note = boarded
         emit("note", text="Spec corrected: " + note)
-    cased = design_checks.board_case_note(ctx.requirements, ctx.brief)
-    if cased:
-        ctx.requirements, _ = cased
     raised = design_checks.raise_device_height(ctx.requirements, ctx.brief)
     if raised:
         ctx.requirements, note = raised
@@ -3799,14 +3796,10 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     for note in repairs:
         emit("note", text=f"fixed in the plan: {note}")
     # A BOX THE HARNESS RESIZED IS THE SPEC'S SIZE FROM HERE ON. The gate's
-    # reviewer reads the spec, and rejected a Pi 4 case the layout had grown
+    # reviewer reads the spec, and rejected a Pi 4 case the repair had grown
     # to 101x69x28 for not being the spec's 93x64x24 (20261012_142145). Only
     # the repair's own change: a size the planner chose itself is the
     # reviewer's to judge against the spec.
-    opened = design_checks.spec_openings_from_layout(ctx.requirements, ctx.plan)
-    if opened:
-        ctx.requirements, note = opened
-        emit("note", text="Spec corrected: " + note)
     after = design_checks.box_size(ctx.plan)
     if after is not None and after != before:
         resized = design_checks.spec_from_box(ctx.requirements, ctx.plan, ctx.brief)

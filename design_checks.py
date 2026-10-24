@@ -2028,7 +2028,6 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _standoff_boss_findings(plan or {})
     findings += _device_fit_findings(plan or {})
     findings += _unsized_box_findings(plan or {})
-    findings += _board_case_box_findings(plan or {}, requirements, brief)
     findings += _fitted_case_findings(plan or {}, requirements, brief)
     findings += _corner_radius_findings(plan or {})
     findings += _board_hole_findings(plan or {}, requirements, brief)
@@ -6494,8 +6493,8 @@ def _enclosure_hand_screws_findings(plan: dict, brief) -> list[Finding]:
     text = "\n".join(steps)
     if not re.search(r"\bscrew|\bM\d\b", text + " " + str(brief or ""), re.I):
         return []
-    # A board's posts and their pilots hold the BOARD, not the lid: the case
-    # `plan_repair` lays out for a known board has both, closure or none.
+    # A board's posts and their pilots hold the BOARD, not the lid: a case for
+    # a known board has both, closure or none.
     later = [i for i, st in enumerate(steps[at + 1:], at + 2)
              if (_HAND_BOSS.search(st) and not re.search(r"\bboard\b", st, re.I))
              or (re.search(r"\[(?:hole|counterbore)\]", st)
@@ -7001,42 +7000,6 @@ def article_from_board(requirements: dict | None,
             note += (f"; the case height ({', '.join(f'{dims[k]:g}' for k in short)} "
                      f"mm) was shorter than the board and is left for the "
                      f"planner to derive")
-    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
-    return fixed, note
-
-
-#: What the spec says a known board's case is built with; also the marker
-#: that says it has been said.
-BOARD_CASE_ASSUMPTION = (
-    "This case is built as ONE [enclosure] step (base and lid, closure as "
-    "asked) with no posts or port openings of its own: the harness lays the "
-    "board's posts, every port and the header out from the {board}'s "
-    "published drawing")
-
-
-def board_case_note(requirements: dict | None,
-                    brief: str | None = None) -> tuple[dict, str] | None:
-    """The spec told, as an assumption, that a board's case is [enclosure].
-
-    Four of four Pi 4 case runs (20261012) planned their own box first —
-    extrude, shell, a stepped-lip lid, posts and ports of their own — and the
-    gate (`_board_case_box_findings`) sent each one back: a gate round and a
-    replan, minutes apiece. The catalog note saying so (#298) did not change
-    the first plan. The planner is told the spec is authoritative, so the
-    spec says it.
-    """
-    spec = requirements or {}
-    board = board_named(str(spec.get("part") or ""),
-                        json.dumps(spec.get("article") or ""), brief or "")
-    if board is None:
-        return None
-    if not _CASE_WORDS.search(" ".join([str(brief or ""),
-                                        str(spec.get("part") or "")])):
-        return None
-    note = BOARD_CASE_ASSUMPTION.format(board=board.name)
-    if note in (spec.get("assumptions") or []):
-        return None
-    fixed = dict(spec)
     fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
     return fixed, note
 
@@ -7624,53 +7587,9 @@ def _unsized_box_findings(plan: dict) -> list[Finding]:
             f"Step {i + 1} builds the box with [enclosure] and never says how "
             f"big it is. Write its length_mm, width_mm and height_mm in that "
             f"step, as numbers or the parameter names that hold them: without "
-            f"them nothing can check the box, fit what it holds, or lay out "
+            f"them nothing can check the box, fit what it holds, or place "
             f"its openings.", blocking=True))
     return out
-
-
-#: A part that closes round what it holds, as opposed to a mount or a plate.
-_CASE_WORDS = re.compile(r"\b(cases?|enclosures?|box|housing|shell)\b", re.I)
-
-
-def _board_case_box_findings(plan: dict | None, requirements,
-                             brief) -> list[Finding]:
-    """A case for a known board builds its box with [enclosure].
-
-    20261012_114328, a Pi 4 case: the plan built its own box (extrude, shell),
-    four revolved standoffs and eleven openings of its own — USB-C beside the
-    USB-A stack, both micro-HDMI on the far end — and none of the board
-    machinery saw it: `plan_repair._board_case_layout` and the port checks
-    read the `[enclosure]` step, and there was none. With one, the harness
-    lays the posts, every port and the header out from the board's drawing
-    (the Pi 5 case built that way passed 83 of 83 checks against it).
-    Blocking; silent for a mount or a plate, which is not a box.
-    """
-    intent = (plan or {}).get("design_intent")
-    fn = intent.get("function") if isinstance(intent, dict) else None
-    holds = str(fn.get("holds") or "") if isinstance(fn, dict) else ""
-    req = requirements if isinstance(requirements, dict) else {}
-    board = board_named(holds, req.get("part"), json.dumps(req.get("article") or ""),
-                        brief)
-    if board is None:
-        return []
-    if not _CASE_WORDS.search(" ".join([str(brief or ""), str(req.get("part") or ""),
-                                        str((intent or {}).get("archetype") or "")
-                                        if isinstance(intent, dict) else ""])):
-        return []
-    raw = (plan or {}).get("steps")
-    steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    if not steps or any("[enclosure]" in st for st in steps):
-        return []
-    return [Finding(
-        "D3",
-        f"This is a case for the {board.name}, and no step builds it with "
-        f"[enclosure]. Build the base and lid as ONE [enclosure] step (length, "
-        f"width, height, wall, lid, closure) and leave out your own standoffs "
-        f"and port openings: with [enclosure] the harness lays the board's "
-        f"posts, every port at its drawing's place and the header slot out "
-        f"from the {board.name}'s published drawing. Keep any other feature "
-        f"(vents, fillets) as its own step after it.", blocking=True)]
 
 
 def _fitted_case_findings(plan: dict | None, requirements,
@@ -8286,62 +8205,6 @@ def box_size(plan: dict | None) -> dict | None:
         return None
     return {"length": box["slots"]["length_mm"], "width": box["slots"]["width_mm"],
             "height": box["slots"]["height_mm"]}
-
-
-_FACE_SIGN = {"right": "+X", "left": "-X", "front": "-Y", "back": "+Y",
-              "top": "+Z", "bottom": "-Z"}
-
-
-def spec_openings_from_layout(requirements: dict | None,
-                              plan: dict | None) -> tuple[dict, str] | None:
-    """The spec's openings made the ones the board layout placed, and a note.
-
-    20261012_155437's Pi 5 case was laid out from the board's drawing and
-    passed 83 of 83 checks against it as built. Its spec still listed every
-    opening at z 3.6 and the 40-pin header on the +Y wall, where the drawing
-    puts the pins UP, under a slot in the lid — and the inspector reads the
-    spec. The harness owns these openings once it has laid them out, so the
-    spec is told where they are: connector, face, place along the wall,
-    height of its centre above the floor, and size.
-    """
-    spec = requirements or {}
-    acts = [a for a in ((plan or {}).get("harness_actions") or [])
-            if isinstance(a, dict) and a.get("action") == "face_pocket"]
-    feats = spec.get("features")
-    if not acts or not isinstance(feats, list):
-        return None
-    raw = (plan or {}).get("steps")
-    steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    laid = []
-    for a in acts:
-        args = a.get("args") or {}
-        face = _FACE_SIGN.get(str(args.get("face")))
-        i = a.get("plan_step")
-        text = steps[i - 1] if isinstance(i, int) and 0 < i <= len(steps) else ""
-        name = re.sub(r"^\s*\d+[.)]\s*\[face_pocket\]\s*", "", text)
-        name = re.split(r"\s+(?:opening|slot)\b", name, maxsplit=1)[0].strip() or "port"
-        if face is None:
-            continue
-        along = args.get("center_y_mm") if face in ("+X", "-X") else args.get("center_x_mm")
-        feat = {"type": "opening", "for": name, "face": face,
-                "along_mm": along, "width_mm": args.get("length_mm"),
-                "height_mm": args.get("width_mm"), "source": "board drawing"}
-        if face != "+Z":
-            # Above the box's OUTSIDE bottom, which `[enclosure]` stands at
-            # z 0 — the frame the spec states every opening in.
-            feat["z_mm"] = round(float(args.get("center_z_mm", 0)), 2)
-        laid.append(feat)
-    if not laid:
-        return None
-    fixed = dict(spec, features=[f for f in feats if not (
-        isinstance(f, dict) and str(f.get("type") or "").lower() == "opening")] + laid)
-    note = (f"the case's {len(laid)} openings made the ones the harness laid out "
-            f"from the board's drawing (the header, pins up, through the lid)"
-            if any(f["face"] == "+Z" for f in laid) else
-            f"the case's {len(laid)} openings made the ones the harness laid out "
-            f"from the board's drawing")
-    fixed["assumptions"] = list(spec.get("assumptions") or []) + [note]
-    return fixed, note
 
 
 def spec_from_box(requirements: dict | None, plan: dict | None,

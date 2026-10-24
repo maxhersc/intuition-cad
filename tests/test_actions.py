@@ -9144,10 +9144,11 @@ check("  ...and every action with a note has it",
 # composed its case from square blocks, and a reviewer that cannot see the
 # action keeps prescribing the blocks, the cavity cut and the lip piecemeal.
 # 20261012: three of three Pi 4 case plans built their own box, so the board
-# layout (which reads [enclosure]) never ran until the gate sent them back.
-check("the box action tells the planner a board's case is ALWAYS it",
-      "for a board's case" in fusion_actions.get("enclosure").planner_note
-      and "harness lays those out" in fusion_actions.get("enclosure").planner_note)
+# layout (which read [enclosure]) never ran. The layout is gone (OBJECT_TOOLS.md
+# step 1), so the note no longer makes a board's case [enclosure]'s ALWAYS.
+check("the box action no longer tells the planner a board's case is ALWAYS it",
+      "for a board's case" not in fusion_actions.get("enclosure").planner_note
+      and "lays those out" not in fusion_actions.get("enclosure").planner_note)
 check("  ...and it stays within the gate's budget", len(_RV) < 33_000,
       f"{len(_RV):,}")
 

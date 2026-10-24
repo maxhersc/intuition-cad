@@ -6245,10 +6245,7 @@ else:
         # steps of arithmetic; here it is one step whose pieces each keep the
         # outcome guard they were proved with.
         planner_note="THE BOX AND ITS LID IN ONE STEP — use it for any case, "
-                     "box or enclosure with a lid instead of composing one; "
-                     "for a board's case (a Raspberry Pi, an Arduino) ALWAYS, "
-                     "and add no posts or ports: the harness lays those out "
-                     "from the board's drawing. "
+                     "box or enclosure with a lid instead of composing one. "
                      "It builds `base_body` hollowed open at the top and "
                      "`lid_body` STANDING ON ITS RIM. height_mm is the CLOSED "
                      "box, lid included: envelope_mm is length x width x "

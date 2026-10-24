@@ -572,10 +572,9 @@ for _why, _plan in (
           not any("screw bosses" in n for n in plan_repair.repair(_plan)[1]))
 
 
-section("a known board's case is laid out from its drawing")
-# Nine live Pi 5 cases, one coordinate mistake or more in every one: posts off
-# the holes, ports in the wrong wall, beside or below their connectors,
-# through the rim, into the bosses. The table holds every number.
+section("box sizes read from the plan, and blocks measured from their corner")
+# A fixture the later box repairs share: a Pi 5 case on [enclosure], with a
+# post, a port and a vent the planner wrote itself.
 _pi_plan = {
     "design_intent": {"archetype": "A Raspberry Pi 5 case",
                       "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
@@ -591,41 +590,16 @@ _pi_plan = {
               "5. [face_pocket] Cut a vent: face=-X, centre at (-45.5, 0, 10), "
               "width 20, height 2, through=yes.",
               "6. [fillet_edges] Fillet the lid's top edges, radius 1."]}
-_lay, _lay_notes = plan_repair.repair(copy.deepcopy(_pi_plan))
-_txt = "\n".join(_lay["steps"])
-check("the box grows to clear the bosses, the openings and the tallest jack",
-      {p["name"]: p["value_mm"] for p in _lay["parameters"]}["L"] == 101
-      and {p["name"]: p["value_mm"] for p in _lay["parameters"]}["W"] >= 68
-      and {p["name"]: p["value_mm"] for p in _lay["parameters"]}["H"] >= 27,
-      _lay["parameters"])
-check("  ...the board stands on four posts under its own holes, each with a pilot",
-      all(f"start at ({x:g}, {y:g}, 1)" in _txt for x, y in
-          ((-39, -24.5), (19, -24.5), (-39, 24.5), (19, 24.5)))
-      and _txt.count("[hole] Pilot for the board's M2.5") == 4, _txt)
-check("  ...every port opens at the drawing's place, at its connector's height",
-      "face=right (+X), centre at (50.5, -17.8, 13.35)" in _txt       # RJ45 at 10.2
-      and "face=right (+X), centre at (50.5, 1.1, 14.6)" in _txt      # USB at 29.1
-      and "face=front (-Y)" in _txt and "centre at (-31.3," in _txt,  # USB-C at 11.2
-      _txt)
-check("  ...and the header has its slot through the lid",
-      "40-pin GPIO header slot through the lid" in _txt and "face=top (+Z)" in _txt)
-check("  ...replacing the planner's own post and port, keeping its vent and fillet",
-      "Standoff 1 at (4.5" not in _txt and "width 12, height 6" not in _txt
-      and "Cut a vent" in _txt and "Fillet the lid's top edges" in _txt, _txt)
-check("  ...and the vent it kept moves with the wall the box's growth moved",
-      "Cut a vent: face=-X, centre at (-50.5, 0, 10)" in _txt, _txt)
-check("  ...each laid-out step is also an exact action, for the harness to build",
-      len(_lay["harness_actions"]) == 15 and _lay["harness_after_step"] == 2
-      and _lay["harness_actions"][0] == {"plan_step": 3, "action": "rod", "args": {
-          "body_name": "Base", "axis": "z", "start_x_mm": -39.0, "start_y_mm": -24.5,
-          "start_z_mm": 1.0, "length_mm": 4.0, "dia_mm": 6.0, "operation": "join"}}
-      and all(_lay["steps"][a["plan_step"] - 1].endswith(plan_repair.HARNESS_BUILT)
-              for a in _lay["harness_actions"]), _lay.get("harness_actions", [])[:1])
-check("  ...the device is the board with its connectors on it",
-      _lay["design_intent"]["function"]["article_mm"] == [85.0, 56.0, 17.6])
+_own, _own_notes = plan_repair.repair(copy.deepcopy(_pi_plan))
+check("a board's case is not laid out by the harness: the planner's own post, "
+      "port and vent stand as it wrote them",
+      [_own["steps"][i] for i in (2, 3, 5)] == [_pi_plan["steps"][i] for i in (2, 3, 5)]
+      and len(_own["steps"]) == len(_pi_plan["steps"])
+      and "harness_actions" not in _own and "harness_after_step" not in _own
+      and not any("laid out" in n for n in _own_notes), (_own["steps"], _own_notes))
 # 20261012_142145: a replan named its parameters after the box's slots —
 # "length_mm, width_mm, height_mm, wall_mm, lid_thickness_mm" — the box read
-# as nothing, and neither the layout nor any box check ran on it.
+# as nothing, and no box check ran on it.
 _slotted, _sn = plan_repair.repair({
     "design_intent": {"archetype": "A Raspberry Pi 4 case",
                       "function": {"mode": "encloses", "holds": "a Raspberry Pi 4",
@@ -640,11 +614,11 @@ _slotted, _sn = plan_repair.repair({
               "2. [enclosure] Build base_body and lid_body: outer dimensions "
               "length_mm, width_mm, height_mm, wall_mm, lid_thickness_mm, "
               "closure screws (M3)."]})
-check("a box sized by parameters named as its slots is read, grown and laid out",
-      design_checks.box_size(_slotted) == {"length": 101.0, "width": 69.0,
-                                           "height": 28.0}
-      and len(_slotted.get("harness_actions") or []) == 16,
-      (design_checks.box_size(_slotted), len(_slotted.get("harness_actions") or []), _sn))
+check("a box sized by parameters named as its slots is read, and grown to clear its bosses",
+      design_checks.box_size(_slotted) == {"length": 101.0, "width": 64.0,
+                                           "height": 24.0}
+      and "harness_actions" not in _slotted,
+      (design_checks.box_size(_slotted), _sn))
 # 20261012_144610: the box step named no size; the plan declared
 # external_length/_width/_height and never said they were the box's.
 _unsized, _un = plan_repair.repair({
@@ -664,8 +638,8 @@ _unsized, _un = plan_repair.repair({
 check("a box step that names no size takes the plan's own outer-size parameters",
       "length_mm=external_length" in _unsized["steps"][1]
       and design_checks.box_size(_unsized) is not None
-      and len(_unsized.get("harness_actions") or []) == 16,
-      (_unsized["steps"][1][:160], len(_unsized.get("harness_actions") or []), _un))
+      and "harness_actions" not in _unsized,
+      (_unsized["steps"][1][:160], _un))
 _two = plan_repair.repair({
     "design_intent": {"archetype": "a box", "function": {"holds": "parts"}},
     "parameters": [{"name": "external_length", "value_mm": 89},
@@ -675,11 +649,6 @@ _two = plan_repair.repair({
     "steps": ["1. [enclosure] Build base and lid, closure screws."]})[0]
 check("  ...but not when two parameters could be the length",
       "length_mm=" not in _two["steps"][0], _two["steps"][0])
-# 20261012_151808: the box left its body names to the action's defaults; the
-# laid-out header slot targeted 'Lid' and the gate's reviewer called it undefined.
-check("the box step names the bodies its laid-out steps build on",
-      "base_body='Base'" in _lay["steps"][1] and "lid_body='Lid'" in _lay["steps"][1],
-      _lay["steps"][1])
 # 20261012_155437_2: an SD holder's block was built centred and its pockets
 # and notches were all measured from its corner.
 def _blk(steps, params):
@@ -780,35 +749,6 @@ _nob = plan_repair.repair({"design_intent": {"archetype": "a tray", "function": 
     "parameters": [], "steps": ["1. [extrude_rectangle] Tray 80 x 50 x 10."]})[0]
 check("  ...but not a plan with no box to close them",
       list(_nob["design_intent"]["function"]["closed_by"]) == ["-Z"])
-# 20261013_095457: the plan's Pi 5 was the spec's 85 x 56 x 18; the layout
-# wrote the table's 17.6 over it and the gate refused the plan for it.
-_tall_pi = copy.deepcopy(_pi_plan)
-_tall_pi["design_intent"]["function"]["article_mm"] = [85, 56, 18]
-_tp = plan_repair.repair(_tall_pi)[0]
-check("the layout keeps a stated board taller than its table height",
-      _tp["design_intent"]["function"]["article_mm"] == [85.0, 56.0, 18.0],
-      _tp["design_intent"]["function"]["article_mm"])
-_PI_BRIEF = "a case for a raspberry pi 5 with a screwed lid"
-_layout_checks = [
-    design_checks._board_hole_findings(_lay, None, _PI_BRIEF),
-    design_checks._port_edge_findings(_lay, None, _PI_BRIEF),
-    design_checks._port_height_findings(_lay),
-    design_checks._boss_clearance_findings(_lay),
-    design_checks._standoff_boss_findings(_lay),
-    design_checks._device_fit_findings(_lay),
-    design_checks._overlapping_opening_findings(_lay),
-    design_checks._face_position_findings(_lay),
-    design_checks._connector_findings(_lay, None, _PI_BRIEF),
-    design_checks._device_mount_findings(_lay)]
-check("  ...and every check on posts, ports, bosses and fit is silent",
-      not any(f.blocking for found in _layout_checks for f in found),
-      [f.text[:120] for found in _layout_checks for f in found])
-for _why, _swap in (("a board whose drawing gives no places",
-                     ("Raspberry Pi 5", "Raspberry Pi 3")),
-                    ("no [enclosure]", ("[enclosure]", "[extrude_rectangle]"))):
-    _other = json.loads(json.dumps(_pi_plan).replace(*_swap))
-    check(f"left to the planner: {_why}",
-          not any("laid out" in n for n in plan_repair.repair(_other)[1]))
 
 
 section("the box step's own names, screw and lid are taken as it states them")
@@ -821,13 +761,9 @@ _named["design_intent"]["function"]["access"] = "-Z (lid removal)"
 _named["design_intent"]["function"]["closed_by"] = {
     "-Z": "the base floor (step 2)", "+Z": "the lid (step 2)"}
 _nm, _nm_notes = plan_repair.repair(_named)
-_nm_txt = "\n".join(_nm["steps"])
 check("a box that names its screw and no closure is closed with screws",
       "closure=screws" in _nm["steps"][1]
       and any("set closure=screws" in n for n in _nm_notes), _nm["steps"][1])
-check("  ...and the laid-out steps build on the bodies it names",
-      "body_name='BaseBody'" in _nm_txt and "body_name='LidBody'" in _nm_txt
-      and "body_name='Base'" not in _nm_txt, _nm_txt)
 check("an [enclosure] plan's access that names the lid points up",
       _nm["design_intent"]["function"]["access"].startswith("+Z")
       and "+Z" not in _nm["design_intent"]["function"]["closed_by"],
