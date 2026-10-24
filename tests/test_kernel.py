@@ -1606,6 +1606,22 @@ check("grooves sunk 2 mm stay in the 4 mm wall and open nothing",
       and body(reply["state"], "Vase")["through_holes"] == 0,
       reply.get("error") or reply["stdout"])
 
+vase()
+reply = ok(ribs(body="Vase", n=8, lo=0, hi=200, dlo=46, dhi=38, t=1, hlo=2,
+                hhi=2))
+v = body(reply["state"], "Vase") if reply["status"] == "success" else {}
+check("ribs run from the very foot to the rim stay inside the band: they "
+      "stand on the surface's normal, which is tilted at the steep foot, "
+      "and are cut square at z=0 and z=200 so the part is no taller or "
+      "lower than it was",
+      v and abs(v["bounding_box_mm"]["min"][2]) < 0.001
+      and abs(v["bounding_box_mm"]["max"][2] - 200) < 0.001,
+      reply.get("error") or v)
+check("...and still stands on a flat foot: the base is the Ø46 disc plus "
+      "the ribs' own feet (it read 0 mm2 when the ribs dipped under it)",
+      v and v["base_footprint_mm2"] >= math.pi * 23 ** 2 - 1,
+      v and v["base_footprint_mm2"])
+
 # ── the vase: flutes ──
 before = vase()
 reply = ok(flute(body="Vase", n=8, d=4, depth=1, lo=20, hi=180,

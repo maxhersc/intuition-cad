@@ -756,6 +756,15 @@ def radial_ribs(body_name, count, from_z_mm, to_z_mm, surface_dia_bottom_mm,
                  + [Part.makeLine(to3d(*top[0]), to3d(*foot[0]))])
         try:
             rib = Part.Face(Part.Wire(edges)).extrude(V(0, thickness_mm, 0))
+            # A rib stands off along the surface's normal, which on a sloped
+            # side is not horizontal, so its ends would dip below from_z_mm
+            # and rise above to_z_mm. At the foot that puts the rib's corner
+            # under the base and the part no longer stands on its flat
+            # (measured: a vase's base footprint 1963 -> 0 mm2). The band is
+            # the band: each end is cut square at the height it was stated.
+            reach = max(r for r, _z in pts) + max(h_lo, h_hi) + 5.0
+            rib = rib.common(Part.makeBox(reach, thickness_mm + 2.0,
+                                          hi - lo, V(0, -half - 1.0, lo)))
         except Exception:
             rib = None
         if rib is None or not rib.isValid() or rib.Volume <= 1e-9:
