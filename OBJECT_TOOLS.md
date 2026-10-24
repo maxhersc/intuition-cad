@@ -1,0 +1,210 @@
+# Removing the object-specific tools — design note
+
+**Status: proposal, 2026-10-23. Nothing is built.** This is your top
+priority (Linear MAX-23). Written to be answered (section 8) before any code;
+the removal then lands as small ordered commits.
+
+## 1. The rule
+
+Athena keeps tools that are **operations**, **mechanisms** and
+**features**, and removes tools that **make or lay out one particular kind of
+object**.
+
+| Keep | Remove |
+|---|---|
+| **Operations** that make any shape: extrude, revolve, shell, fillet, hole, pocket, boolean, pattern | **Object makers**: a tool whose job is "a box with a lid", "a mug handle", "a case for this device", "a vase body" |
+| **Mechanisms** that recur in many objects: hinge, pin and socket, screw holes and counterbores, gears, joints | **Object layouts**: harness code that lays out a particular object for the agent (a Pi case's posts and port openings) |
+| **Features** that apply to any body: ribs, flutes, perforations, grooves, text | **Object knowledge used as instructions**: per-family dimension tables and checks that assume what the object is (a mug's handle reach, a vase's foot) |
+
+The test for anything not obviously on one side: **would it be used in
+designs that are not that object?** A hinge is in boxes, doors, glasses cases
+and laptops. `sweep_handle` is in mugs.
+
+## 2. What real designs use
+
+The 39 saved sessions with a recipe (main checkout,
+`self_correction_logs/sessions/`, 2026-10-23) used these actions:
+
+| Action | Entries | Designs |
+|---|---|---|
+| `user_parameters` | 43 | 39 |
+| `face_pocket` | 34 | 5 |
+| `fillet_edges` | 12 | 5 |
+| `extrude_rectangle`, `hole` | 10 each | 5, 4 |
+| `rod` | 8 | 2 |
+| `combine` | 5 | 3 |
+| `make_component` | 4 | 2 |
+| **`enclosure`** | 3 | 3 |
+| `chamfer_edges`, `shell_body` | 2 each | 2 each |
+| `counterbore`, `revolve_outline` | 1 each | 1 each |
+| **`revolve_curved_profile`** | 1 | 1 |
+
+The object makers are barely used. What they cost is everything built
+around them: the repairs, the harness layouts and the gate checks below,
+roughly 3,000 lines in total.
+
+## 3. The inventory
+
+### 3.1 Catalog actions (`fusion_actions.py`, kernel `ops.py`)
+
+| Action | Verdict | What covers it once it's gone |
+|---|---|---|
+| `enclosure` (box, lid, closure, screws, lip) | **Remove** | `extrude_rectangle` + `shell_body` + `extrude_outline` for the lid's lip + `counterbore` / `hole` for screws + `combine`. All exist today |
+| `fitted_case` (shell round a device) | **Remove** | `extrude_rectangle` with `corner_r_mm` + `shell_body` + `face_pocket` for openings; later the parts library (MAX-22) places the device as a reference solid and `fit` measures it |
+| `revolve_profile` (rim and foot diameters) | **Remove** | `revolve_outline` (radius and height stations), which exists |
+| `revolve_curved_profile` (a vessel's bulge) | **Remove** | `revolve_outline` with more stations |
+| `clear_void` (a vessel's interior) | **Remove** | `shell_body` with an open face, or a cut with `revolve_outline` |
+| `sweep_handle` (a mug handle) | **Remove, after a general sweep exists** | A general `sweep(profile, path)`, which does **not** exist yet. Removing it first leaves no way to build a handle (section 5) |
+| `hinge`, `pin_socket` | Keep | Mechanisms |
+| `hole`, `counterbore`, `slot_cut`, `face_pocket`, `cut_pocket` | Keep | Operations; screws |
+| `spur_gear`, `stack_gear`, `motion_link`, `joint`, `joint_limit`, `make_component`, `unfile_component` | Keep | Mechanisms and assembly |
+| `gear_train`, `assemble_gears` | **Ask** (section 8) | A gear train is a mechanism, but `gear_train` also builds its own frame plate: half mechanism, half object |
+| `radial_ribs`, `flute_band`, `perforate_surface`, `groove`, `emboss_text` | Keep | Features on any body. The ribs are being made to follow a curved body in another session (MAX-47) |
+| `extrude_*`, `revolve_outline`, `loft`, `rod`, `shell_body`, `fillet_edges`, `chamfer_edges`, `combine`, `delete_bodies`, patterns, `angled_cut`, `user_parameters` | Keep | Operations. `loft` only joins two circles and is generalised by the core API later (MAX-26), not removed here |
+
+### 3.2 Harness layouts and plan repairs (`plan_repair.py`, `pipeline.py`)
+
+These lay out a particular object for the agent, which is the thing you
+asked to remove. About 590 of `plan_repair.py`'s 1,992 lines.
+
+| Code | What it does | Verdict |
+|---|---|---|
+| `_board_case_layout` | Turns a known board into case posts, pilot holes and port openings as literal steps | **Remove** |
+| `_spec_opening_layout`, and the pipeline's `harness_actions`, `_harness_owns`, `_harness_twin` (`pipeline.py` around line 6700 and line 6834) | The harness cuts openings the spec places, and refuses the builder's own attempt at them | **Remove** |
+| `_fitted_case_from_article`, `_mouth_of_fitted_case`, `_lip_is_the_retainer`, `_finished_by_fitted_case` | Repairs specific to `fitted_case` | **Remove** with it |
+| `_enclosure_closes_the_rest`, `_rounded_by_enclosure`, `_box_rounding_said`, `_box_round_device`, `_closure_from_screw`, `_lid_is_on_top`, `_box_size_from_parameters`, `_cavity_from_pockets` | Repairs specific to `enclosure` | **Remove** with it |
+| `_finish_before_hinge`, `_file_last`, `_mark_parameters`, `_ascii_minus`, `_parameters_from_strings`, `_bodies_named_as_slots`, `_box_at_its_corner`, `_block_at_its_corner`, `_corner_over_wall` | General plan hygiene: order, numbering, units, where a block's corner is | Keep. The last three are about any block, not boxes; to be renamed if their names mislead |
+| `design_checks.board_case_note` and `_board_case_box_findings` | Tell the spec and the gate that a board's case must be `[enclosure]` | **Remove** |
+| The device-case research searches (`pipeline.py` around line 3049: "ports connectors layout", "case cutout dimensions button camera") | Search wording for device cases | **Ask**: it's research, not a tool, but it's written for one kind of object |
+
+### 3.3 Object knowledge in the checks (`design_checks.py`, `agents/design_knowledge.py`)
+
+About 2,200 of `design_checks.py`'s 11,417 lines are written around
+particular objects. This is **not a tool**, which is why it's listed
+separately. It is object-specific all the same, and it's what the planner
+and the gate argue with.
+
+| Code | What it assumes | Verdict |
+|---|---|---|
+| `FAMILIES` (18: coffee mug, tumbler, bowl, vase, bottle, pen cup, coaster, knob, enclosure, wall hook, drawer pull, L-bracket, washer, spur gear, hinge, lid, bin, phone stand), `resolve_family`, `KNOWN_OBJECTS`, `SIGNATURE_MOVES` | A dimension range and "signature" features per object family | **Ask** |
+| Vessel and family checks: capacity, floor, foot diameter, tip-prone, handle reach (`_handle_reach_findings`, `HandlePath`), signature and fidelity findings | That the part is a mug, vase or cup | **Ask** |
+| Enclosure checks: `_enclosure_findings`, `_enclosure_slots`, `_enclosure_hand_screws_findings`, `_enclosure_redrill_findings`, `_enclosure_head_findings`, `_enclosure_lip_promise_findings` | That the part was made by `enclosure` | **Remove** with the action |
+| Article and case checks: `_article_fit_findings`, `_release_findings`, `_notch_reach_findings`, `_mouth_findings`, `article_into_plan`, `place_on_article` | That something is held in a cavity: cases, holders, sleeves | **Ask**. This one is closer to a mechanism ("a thing fits in a cavity") than to an object |
+| `BOARDS` (5 boards), `CONNECTORS` (11 connectors) | Real data, not a tool | Keep as data. It moves into the parts library (MAX-22) later; only the harness layout that used it goes now |
+| Generic checks: minimum wall, overhang, joints and hinge order, filing order, parameter shape, dimensions pinned | Nothing about the object | Keep |
+
+### 3.4 Prompts (`agents/`)
+
+`designPlannerAgent.py`, `geometryAgent.py`, `requirementsAgent.py`,
+`leadAgent.py`, `analysisAgent.py` and `design_knowledge.py`'s prompt text
+describe the removed actions and families. Each removal deletes its prompt
+text in the same commit. `test_contracts` already fails when a prompt
+describes a tool `AGENT_TOOL_SPECS` doesn't allow. Whether it also catches a
+prompt naming a catalog action that no longer exists is to be checked in
+step 1, and a check added if not.
+
+## 4. What it costs, honestly
+
+- **The Pi 5 and Pi 4 cases** pass 83 of 83 and 92 of 92 checks today
+  *because* of `_board_case_layout`. With it gone, the agent lays out posts
+  and port openings itself, from research and `BOARDS`/`CONNECTORS` as data.
+  On today's free NVIDIA model that will very likely regress. On a frontier
+  model it may not; the baseline (MAX-38) is what tells. Until the parts
+  library and `fit` exist (MAX-22, MAX-43), nothing measures the layout.
+- **Mugs** need `sweep_handle` until a general sweep exists, hence its
+  order in section 5.
+- **Saved designs that no longer replay**: 3 saved recipes use
+  `enclosure`, 1 uses `revolve_curved_profile`. Rewind, amend and the design
+  files (`DESIGN_FILES.md`) replay recipes, so those four designs could no
+  longer be edited by recipe. Section 8 asks whether to keep the removed ids
+  as hidden replay-only functions or let those four go.
+- **Tests**: `test_fitted_case` and `test_amend_board_case` go entirely.
+  `test_design_checks` (16 references to the case code), `test_plan_repair`,
+  `test_actions`, `test_kernel`, `test_selftest`, `test_knowledge_consistency`,
+  `test_function_logic`, `test_contracts` and others lose the cases for removed
+  code. A module that's deleted takes its assertion floor with it. A module
+  that stays has its floor re-set to what still runs, with the reason in the
+  commit, and is **never lowered just to pass**.
+- **Notes that pin numbers**: `docs/notes/action-catalog.md` states the
+  catalog's size and id list, and `test_contracts` checks it. They change
+  together, in the same commit.
+
+## 5. Order of work
+
+Each step is its own commit, with the suite green and a live check on the
+kernel. Removal is the last part of each step, after every reference is
+listed in the commit message.
+
+1. **Harness layouts and their gate.** Remove `_board_case_layout`,
+   `_spec_opening_layout`, the pipeline's `harness_actions` path,
+   `board_case_note` and `_board_case_box_findings`. Live check: a Pi 5 case
+   on the kernel, recording what the agent now does on its own. This is the
+   change you named, and the one with the biggest effect.
+2. **`fitted_case`** and its four repairs and checks. Live check: the iPhone
+   16 case brief.
+3. **`enclosure`** and its eight repairs and five or six checks. Live check:
+   the hinged box brief, whose lid is now built from operations.
+4. **The vessel makers**: `revolve_profile`, `revolve_curved_profile`,
+   `clear_void`, replaced by `revolve_outline` and `shell_body`. Live check: the
+   vase brief.
+5. **A general `sweep(profile, path)`**, then remove `sweep_handle`. Live
+   check: a mug.
+6. **The family knowledge, if you decide it goes** (section 8, questions 2
+   and 3): `FAMILIES` and the vessel and family checks, and the prompt text
+   about them.
+
+Fusion is frozen (`CAD_BACKEND.md` §11), so removed actions lose their Fusion
+templates with them and nothing new gets one.
+
+## 6. Coordination with work already running
+
+- **Ribs (MAX-47)** is changing `kernel/athena_kernel/surface.py`. Nothing
+  here touches the surface features, so the two don't overlap.
+- **Benchmark infrastructure (MAX-39, MAX-40)** adds new modules and a
+  ledger column. No overlap.
+- **Export (MAX-61)** touches `llm.py`, `tui.py`, `gui_bridge.py` and the app.
+  Step 1 here touches `pipeline.py` and `plan_repair.py`. Merge whichever
+  lands second onto the first.
+- **The core API (MAX-26)** is the long-term replacement for all of
+  this. This note removes the object tools now with the operations that
+  already exist, and doesn't wait for it.
+
+## 7. How it is measured
+
+- **Before step 1**, run the Pi 5, iPhone 16, hinged box and vase briefs from
+  `BASELINE_BRIEFS.md` on the kernel with today's pipeline, and score them.
+  That's the before. Pass rate and time per brief go in the ledger.
+- **After each step**, the same brief again. A step may lower a family's
+  score; what it must not do is make the family impossible to build. A
+  family that can no longer be built at all stops the removal until the
+  operation that covers it exists.
+- The suite as always. Every check that changes is broken on purpose to
+  confirm its test still fails.
+
+## 8. Questions for you
+
+1. **Replay of old designs.** Keep the removed ids as hidden, replay-only
+   functions (never shown to the agent) so the four saved designs that use
+   them still replay? Or let those four go?
+2. **Family knowledge** (section 3.3): remove `FAMILIES`, the vessel and
+   family checks and their prompt text too, in step 6? Or keep them as checks
+   while the tools go?
+3. **Article and case fit checks**: do they count as a mechanism ("a thing
+   fits in a cavity") and stay, or as case-specific and go?
+4. **`gear_train` and `assemble_gears`**: keep as mechanisms, or keep only
+   `spur_gear` / `stack_gear` and let the agent build frames from operations?
+5. **The device-case research searches**: keep, or make them general?
+6. **Regression tolerance**: is it acceptable for the Pi cases to get worse
+   on today's NVIDIA model, if the frontier models do fine without the
+   layout? Or should step 1 wait for the baseline result on a frontier model?
+
+## 9. Not verified
+
+- The line counts are estimates from a name-based scan of definitions, not a
+  reading of every function.
+- Whether existing operations really cover `enclosure` and `fitted_case`
+  in practice. They cover them on paper. The live checks in section 5 are
+  what show it.
+- How the Pi 5 case does without `_board_case_layout`, on any model.
+- That nothing else in `pipeline.py` relies on `harness_actions` beyond the
+  lines named. Step 1's reference list is where that gets settled.
