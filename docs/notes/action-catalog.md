@@ -5389,3 +5389,6 @@ belongs to, or the nearest real slot, or says to drop it. `test_actions` pins
 the three cases. Neither change adds a capability: ribs on a curved body are
 still not expressible (`radial_ribs` takes two diameters, a straight cone),
 which is its own problem.
+
+
+> **2026-10-23:** the default `NVIDIA_MODEL` changed from `nvidia/nemotron-3-super-120b-a12b` to `nvidia/nemotron-3.5-super-vl-120b-a12b`; the old id began returning 404 `Not found for account` on the project's key. Figures above describe runs on the old id.

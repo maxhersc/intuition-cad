@@ -77,7 +77,7 @@ from pipeline import _loads_lenient  # noqa: E402
 CANDIDATES = [
     "meta/llama-3.3-70b-instruct",
     "nvidia/llama-3.3-nemotron-super-49b-v1.5",
-    "nvidia/nemotron-3-super-120b-a12b",
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
     "openai/gpt-oss-120b",
     "meta/llama-4-scout-17b-16e-instruct",
 ]

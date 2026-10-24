@@ -1481,3 +1481,6 @@ still runs. A fake design that does not move on success is not one: the
 interleave test's fake now adds a timeline feature on success, which is what
 any script that changes something does.
 
+
+
+> **2026-10-23:** the default `NVIDIA_MODEL` changed from `nvidia/nemotron-3-super-120b-a12b` to `nvidia/nemotron-3.5-super-vl-120b-a12b`; the old id began returning 404 `Not found for account` on the project's key. Figures above describe runs on the old id.

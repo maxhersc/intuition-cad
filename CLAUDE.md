@@ -70,14 +70,27 @@ Provider is NVIDIA's free, OpenAI-compatible endpoint (`build.nvidia.com`), via
 the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
 
 - `NVIDIA_API_KEY` — required, `nvapi-...`
-- `NVIDIA_MODEL` — reasoning agents (default `nvidia/nemotron-3-super-120b-a12b`,
+- `NVIDIA_MODEL` — reasoning agents (default `nvidia/nemotron-3.5-super-vl-120b-a12b`,
   a **reasoning** model; see **The loop has to close** below for what settled
   it). `NVIDIA_NO_THINK` defaults on and sends a `/no_think` turn, which **this
-  model ignores**: it reasons on every call either way (measured 2026-10-08 —
-  10,487 of a planner call's 11,875 output tokens). Read whether a run reasoned
+  model ignores**: it reasons on every call either way (measured 2026-10-08 on
+  its predecessor, 10,487 of a planner call's 11,875 output tokens; measured
+  2026-10-23 on this one, 15,287 of 17,015 with the turn and 14,355 of 16,754
+  without it). Read whether a run reasoned
   from the reasoning column of `summary.txt`'s cost table and the ledger's
   `reasoning_tokens`, never from the flag; see **The no-think turn never
-  switched reasoning off** in `docs/notes/budgets-and-measurement.md`
+  switched reasoning off** in `docs/notes/budgets-and-measurement.md`. The
+  default was `nvidia/nemotron-3-super-120b-a12b` until 2026-10-23, when it
+  began answering 404 `Function ...: Not found for account` on the project's
+  key (it had worked on 10-21). That is the not-enabled failure below, not a
+  410, so the replacement is the same-size model the account can reach:
+  `model_bench.py` passes it 3/3 on the plan checks and the other reachable
+  candidates were `nemotron-3-ultra-550b-a55b` (2/3, bigger) and
+  `nemotron-3.5-lightning-30b-a3b` (smaller). Its reasoning arrives in
+  `reasoning_content`, separate from `content`, unlike its predecessor, which
+  reasoned in prose inside `content`. `chat_template_kwargs={"enable_thinking":
+  False}` does switch it off (611 tokens, 5 s, against 16,754 tokens, 124 s on
+  the same planner call); nothing sends it yet
 - `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent),
   default: same as `NVIDIA_MODEL` (see below for why)
 - `NVIDIA_VISION_MODEL` — review agents that see the render

@@ -397,7 +397,7 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | Env var | Default | Description |
 |---|---|---|
 | `NVIDIA_API_KEY` | — (required) | Your free key from build.nvidia.com (`nvapi-...`). `NVIDIA_API_TOKEN` is accepted as an alias. |
-| `NVIDIA_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | General model for the reasoning agents. **The setting that decides whether a run finishes.** See [Choosing models](#choosing-models). |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | General model for the reasoning agents. **The setting that decides whether a run finishes.** See [Choosing models](#choosing-models). |
 | `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write CAD code (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Vision model for the review agents. Must be vision-capable. Benchmark it on your account first: `python model_bench.py --vision`. |
 | `NVIDIA_REVIEW_MODEL` | same as `NVIDIA_MODEL` | Model for the agents that **judge** work (design gate, inspector, critic). Worth setting to a different model. |

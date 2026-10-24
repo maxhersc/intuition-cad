@@ -124,6 +124,12 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # same way after any change: `python ledger.py`.
 #
 # It is a REASONING model, and it REASONS ON EVERY CALL WHATEVER NO_THINK SAYS.
+# (Everything from here to the end of this comment was measured on its
+# predecessor, `nvidia/nemotron-3-super-120b-a12b`, which began answering 404
+# "Not found for account" on 2026-10-23 and was replaced by this one; the same
+# was measured to hold for this one that day -- 15,287 of 17,015 completion
+# tokens on a planner call WITH the turn, and `enable_thinking: False` is what
+# switches it off.)
 # This comment used to say it needed the `/no_think` system turn to put its
 # answer in `content`; measured on 2026-10-08 that is false on both counts. With
 # the turn it still spent 173-309 reasoning tokens on a small call, and 10,487
@@ -135,7 +141,7 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # not. See "The no-think turn never switched reasoning off" in
 # docs/notes/budgets-and-measurement.md.
 MODEL                    = os.environ.get("NVIDIA_MODEL",
-                                          "nvidia/nemotron-3-super-120b-a12b")
+                                          "nvidia/nemotron-3.5-super-vl-120b-a12b")
 # Code-specialized model for the agents that write Fusion API Python
 # (geometryAgent). A general chat model makes far more API
 # mistakes here — but NVIDIA's hosted "flagship coder" models have proven
@@ -204,8 +210,9 @@ REVIEW_MODEL             = os.environ.get("NVIDIA_REVIEW_MODEL", MODEL)
 NO_THINK_TURN = "/no_think"
 
 #: Whether to send it. ON by default, and ON DOES NOTHING TO THE DEFAULT MODEL:
-#: `nemotron-3-super-120b-a12b` ignores the turn and reasons anyway, and
-#: answers in `content` either way (measured 2026-10-08; see MODEL above). The
+#: `nemotron-3.5-super-vl-120b-a12b` ignores the turn and reasons anyway, and
+#: answers in `content` either way (measured 2026-10-23, and 2026-10-08 on its
+#: predecessor `nemotron-3-super-120b-a12b`; see MODEL above). The
 #: default is kept because it is what every ledger row on this model ran with,
 #: and because the turn is still what some OTHER reasoning models on this
 #: endpoint need — `message_text` below names it for the model that answers
