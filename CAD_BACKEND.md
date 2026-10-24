@@ -448,7 +448,7 @@ red.
 | parameters, body makers, shell, fillet, chamfer, hole, pocket, void, combine, delete, handle | `ops.py` | `test_kernel` | checked per commit |
 | curved and stepped revolves, outlines, polygon, ellipse, loft, rod, face pocket, counterbore, slot, groove, patterns | `ops.py` | `test_kernel` | checked per commit |
 | parts, joints, limits, pin and socket, hinge | `assembly.py` | `test_kernel` | checked per commit |
-| flutes, perforations, ribs, angled cut, text | `surface.py` | `test_kernel` | 51 of 51 caught; after the MAX-47 rewrite (features read the body's real surface) 23 more, 19 caught first time and the 4 missed each fixed by a test or by removing the code, then caught |
+| flutes, perforations, ribs, angled cut, text | `surface.py` | `test_kernel` | 51 of 51 caught; after the MAX-47 rewrite (features read the body's real surface) and the faults its live runs found, 32 more: 27 caught first time, and the 5 that were not each got a test (or had the code removed) and were then caught |
 | gears, double gears, motion links, trains | `gears.py` | `test_kernel_gears` | 61: 59 caught, 2 change nothing observable |
 
 ### Measured
