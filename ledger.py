@@ -83,6 +83,17 @@ network, like `design_checks.py` and `lessons.py`.
   for that last reason specifically: a half-written append costs its own line,
   where a truncated array costs every row ever recorded.
 
+- **Which benchmark condition a row is, and which commit ran it.**
+  `condition` (`FRONTIER.md` §4.3: A, K, B, B2, D, or the pipeline) is
+  configuration, so it sits in `config` beside `model` and splits the grouped
+  table. A row written before it existed reads as `unknown`, never as
+  `pipeline`, although every such row was a pipeline run: MAX-40 asks for
+  that, and it is the opposite of `PRE_PROVIDER`'s recovery on purpose.
+  `commit` is an outcome field. Removing the object-specific tools (MAX-23)
+  scores the same briefs before and after each step, and this is what tells
+  those rows apart; in `config` it would split every group by commit, and no
+  configuration would ever reach two runs.
+
 `AI_CAD_LEDGER=0` turns it off.
 """
 
@@ -91,6 +102,7 @@ from __future__ import annotations
 import json
 import os
 import statistics
+import subprocess
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -99,10 +111,14 @@ import backend
 import llm
 
 __all__ = [
+    "CONDITIONS",
     "Group",
     "MIN_RUNS_PER_CONFIG",
     "Row",
+    "commit_now",
     "compare",
+    "condition_of",
+    "condition_now",
     "config_now",
     "describe",
     "enabled",
@@ -131,6 +147,13 @@ MAX_BRIEF_CHARS = 120
 #: How many rows to read, newest last. Bounded for `lessons.MAX_RUNS_READ`'s
 #: reason: the recent rows are the ones describing the current code.
 MAX_ROWS_READ = 500
+
+
+#: The benchmark's conditions (`FRONTIER.md` §4.3), and today's pipeline.
+CONDITIONS = ("A", "K", "B", "B2", "D", "pipeline")
+
+#: What a row with no condition, or one outside the set, reads as.
+UNKNOWN_CONDITION = "unknown"
 
 
 def enabled() -> bool:
@@ -211,6 +234,11 @@ class Row:
     #: was. See `FULL_RUN_ENTRIES` for why the grouped table needs it.
     entry: str = ""
     instruction: str = ""
+    #: The checkout that ran it: `git rev-parse --short HEAD`, with `+dirty`
+    #: when the tree had uncommitted changes, "" when git could not be asked
+    #: (and on every row written before this field). OUTCOME, for the reason
+    #: in the module docstring.
+    commit: str = ""
     #: The models and switches THIS run used. See the module docstring: this is
     #: filled at record time and never at read time.
     config: dict = field(default_factory=dict)
@@ -262,7 +290,43 @@ def config_now() -> dict[str, str]:
         # a different configuration: what an operation costs, and which ones
         # fail, both change underneath them.
         "cad": backend.name(),
+        "condition": condition_now(),
     }
+
+
+def condition_now() -> str:
+    """The benchmark condition this process runs as: `AI_CAD_CONDITION`.
+
+    Unset is today's pipeline, which is what this process is unless a
+    benchmark runner says otherwise. A value outside `CONDITIONS` is recorded
+    as unknown rather than refused, because the ledger never raises.
+    """
+    value = os.environ.get("AI_CAD_CONDITION", "").strip() or "pipeline"
+    return value if value in CONDITIONS else UNKNOWN_CONDITION
+
+
+def condition_of(config: dict | None) -> str:
+    """A row's condition; unknown for a row written before the column."""
+    value = (config or {}).get("condition")
+    return value if value in CONDITIONS else UNKNOWN_CONDITION
+
+
+def commit_now() -> str:
+    """The checkout's short commit, `+dirty` if it has changes, or ""."""
+    root = Path(__file__).resolve().parent
+    try:
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                              cwd=root, capture_output=True, text=True,
+                              timeout=5)
+        if head.returncode != 0:
+            return ""
+        status = subprocess.run(["git", "status", "--porcelain",
+                                 "--untracked-files=no"], cwd=root,
+                                capture_output=True, text=True, timeout=5)
+        dirty = status.returncode == 0 and bool(status.stdout.strip())
+        return head.stdout.strip() + ("+dirty" if dirty else "")
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 #: What a row with no `provider` field was. Recorded rows only gained one when
@@ -345,6 +409,13 @@ def describe(config: dict | None) -> str:
     cad = str(config.get("cad") or "")
     if cad and cad != PRE_KERNEL:
         parts.append(f"cad={cad}")
+    # The pipeline is what nearly every row is, so it goes unsaid, as Fusion
+    # does above; a benchmark condition is named, and a row from before the
+    # column says it cannot tell.
+    if config:
+        condition = condition_of(config)
+        if condition != "pipeline":
+            parts.append(f"[{'?' if condition == UNKNOWN_CONDITION else condition}]")
     return " ".join(parts)
 
 
@@ -354,7 +425,7 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         batches: int = 0, labelled: int = 0,
         seconds: float = 0.0, usage: dict | None = None,
         config: dict | None = None, entry: str = "",
-        instruction: str = "") -> Row:
+        instruction: str = "", commit: str | None = None) -> Row:
     """Build one row. Pure: reads the clock and the usage table, writes nothing.
 
     *usage* defaults to `llm.usage_by_agent()` and is summed here rather than
@@ -387,6 +458,7 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         config=config_now() if config is None else dict(config),
         entry=str(entry or ""),
         instruction=(instruction or "")[:MAX_BRIEF_CHARS],
+        commit=commit_now() if commit is None else str(commit),
     )
 
 
@@ -571,7 +643,10 @@ def labels(groups: list[Group]) -> list[str]:
         parts = [model]
         for field_name in varying:
             value = config.get(field_name)
-            if field_name == "no_think":
+            if field_name == "condition":
+                condition = condition_of(config)
+                parts.append(f"[{'?' if condition == UNKNOWN_CONDITION else condition}]")
+            elif field_name == "no_think":
                 parts.append("+no_think" if str(value) == "1" else "no_think=off")
             elif field_name in _SHORT:
                 # A ROLE also has to differ from its own row's model to be

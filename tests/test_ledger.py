@@ -26,11 +26,12 @@ it:
 import io
 import json
 import os
+import subprocess
 import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import ledger
 import revise
@@ -50,7 +51,8 @@ def _row(model="model-a", *, stage="geometry", reached=4, ended="cancelled",
     """A row built directly, so a test can control the config it carries."""
     return ledger.Row(run=run, at="2026-01-01T00:00:00", brief="a mug",
                       ended=ended, stage=stage, reached=reached,
-                      seconds=seconds, config={"model": model})
+                      seconds=seconds,
+                      config={"model": model, "condition": "pipeline"})
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -129,10 +131,11 @@ with tempfile.TemporaryDirectory() as tmp:
     check("the two do not merge into one configuration",
           len(ledger.compare(rows)) == 2)
 
-check("config_now reads the four roles, the switch, the provider and the CAD",
+check("config_now reads the four roles, the switch, the provider, the CAD "
+      "and the condition",
       set(ledger.config_now()) == {"provider", "model", "code_model",
                                    "review_model", "vision_model", "no_think",
-                                   "cad"})
+                                   "cad", "condition"})
 
 # Which CAD built the run is part of what a row is a row OF.
 import os as _os  # noqa: E402
@@ -250,12 +253,14 @@ section("describe() says only what differs — and never merges two configs")
 
 check("the ordinary configuration is just the model",
       ledger.describe({"model": "m", "code_model": "m", "review_model": "m",
-                       "vision_model": "m", "no_think": "0"}) == "m")
+                       "vision_model": "m", "no_think": "0",
+                       "condition": "pipeline"}) == "m")
 check("a differing role is named",
-      ledger.describe({"model": "m", "code_model": "coder"})
-      == "m code=coder")
+      ledger.describe({"model": "m", "code_model": "coder",
+                       "condition": "pipeline"}) == "m code=coder")
 check("no_think shows",
-      ledger.describe({"model": "m", "no_think": "1"}) == "m +no_think")
+      ledger.describe({"model": "m", "no_think": "1", "condition": "pipeline"})
+      == "m +no_think")
 check("a config that displays differently cannot be the same key",
       ledger.config_key({"model": "m"}) != ledger.config_key({"model": "n"}))
 
@@ -267,7 +272,8 @@ check("a config that displays differently cannot be the same key",
 # fields it knows, so a key computed from the display would silently merge two
 # runs that differed in whatever was added last.
 grew = [_row("m"), _row("m")]
-grew[1].config = {"model": "m", "endpoint": "some-other-gateway"}
+grew[1].config = {"model": "m", "condition": "pipeline",
+                  "endpoint": "some-other-gateway"}
 check("two configs describe identically here",
       ledger.describe(grew[0].config) == ledger.describe(grew[1].config) == "m")
 check("  ...and are still keyed apart",
@@ -756,4 +762,78 @@ check("a row written before the field existed reads as unknown, not zero",
       _old and _old[0].reasoning_tokens is None, _old)
 llm.reset_tokens()
 
-raise SystemExit(report(min_checks=118))
+# ═══════════════════════════════════════════════════════════════════════════
+section("the benchmark condition, and the commit that ran it")
+# ═══════════════════════════════════════════════════════════════════════════
+# FRONTIER.md §4.5 asks for `condition` and `model` columns so benchmark rows
+# stay comparable, and MAX-40 asks that an old row read as unknown, never as
+# any condition. The removal of the object-specific tools (MAX-23) scores the
+# same briefs before and after each step: `commit` is what tells them apart.
+
+_saved = _os.environ.pop("AI_CAD_CONDITION", None)
+try:
+    check("an unset condition is today's pipeline",
+          ledger.config_now()["condition"] == "pipeline")
+    for _c in ("A", "K", "B", "B2", "D"):
+        _os.environ["AI_CAD_CONDITION"] = _c
+        check(f"AI_CAD_CONDITION={_c} is recorded as {_c}",
+              ledger.config_now()["condition"] == _c)
+    _os.environ["AI_CAD_CONDITION"] = "C"
+    check("a condition outside the set is recorded as unknown, not refused",
+          ledger.config_now()["condition"] == "unknown")
+finally:
+    _os.environ.pop("AI_CAD_CONDITION", None)
+    if _saved is not None:
+        _os.environ["AI_CAD_CONDITION"] = _saved
+
+_old = {"model": "m", "provider": "cloud", "cad": "fusion"}
+check("a row from before the column reads as unknown",
+      ledger.condition_of(_old) == "unknown")
+check("  ...never as the pipeline, though every such row was one",
+      ledger.normalised(_old).get("condition") is None)
+check("  ...and it groups apart from today's pipeline rows",
+      ledger.config_key(_old) != ledger.config_key(dict(_old, condition="pipeline")))
+check("  ...and says so when described", ledger.describe(_old) == "m [?]",
+      ledger.describe(_old))
+check("a benchmark condition is named", ledger.describe(dict(
+    _old, condition="K")) == "m [K]")
+check("the pipeline goes unsaid, as the default", ledger.describe(dict(
+    _old, condition="pipeline")) == "m")
+_conds = [ledger.Row(run=f"r{k}", stage="finished", reached=9, seconds=60.0,
+                     config={"model": "m", "condition": c})
+          for k, c in enumerate(("A", "A", "K", "K"))]
+_groups = ledger.compare(_conds)
+check("A and K on the same model are two configurations", len(_groups) == 2)
+check("  ...labelled by condition", sorted(ledger.labels(_groups))
+      == ["m [A]", "m [K]"], ledger.labels(_groups))
+check("the model is recorded per run, beside the condition",
+      _conds[0].config["model"] == "m" and "model" in ledger.config_now())
+
+_head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                       capture_output=True, text=True).stdout.strip()
+_now = ledger.commit_now()
+check("a row records the commit that ran it",
+      bool(_head) and _now.split("+")[0] == _head, f"{_now} vs {_head}")
+check("  ...marked dirty exactly when the tree has changes",
+      _now.endswith("+dirty") == bool(subprocess.run(
+          ["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+          capture_output=True, text=True).stdout.strip()))
+check("row() fills it in", ledger.row("c1", usage={}).commit == _now)
+check("  ...or takes the one a benchmark runner passes",
+      ledger.row("c2", usage={}, commit="abc1234").commit == "abc1234")
+check("a row from before the column reads as no commit",
+      ledger.Row().commit == "")
+check("the commit is an outcome: two commits on one configuration still group",
+      len(ledger.compare([
+          ledger.Row(run="x", config={"model": "m", "condition": "pipeline"},
+                     commit="aaa", stage="finished", reached=9),
+          ledger.Row(run="y", config={"model": "m", "condition": "pipeline"},
+                     commit="bbb", stage="finished", reached=9)])) == 1)
+_dir = Path(tempfile.mkdtemp())
+ledger.record(ledger.row("rt", usage={}, commit="abc1234",
+                         config={"model": "m", "condition": "B2"}), _dir)
+_back = ledger.read(_dir)[0]
+check("both survive the round trip",
+      (_back.commit, _back.config["condition"]) == ("abc1234", "B2"))
+
+raise SystemExit(report(min_checks=155))
