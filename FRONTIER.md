@@ -51,7 +51,9 @@ first version can find it:
 - **A model picker** (§6.11): Auto by default, choosing a model per level;
   a short list of models, each shown with its measured results; a new
   model joins only after it passes the suite; a retired one falls back to
-  Auto; the list is served, so it changes without an app update.
+  Auto; the list is served, so it changes without an app update. Athena
+  pays for model use (decided 2026-10-23): users never enter an API key,
+  and every call goes through a model gateway Athena runs.
 
 ## 1. The claim this pivot has to earn
 
@@ -1078,13 +1080,44 @@ run, which is the strongest reason to keep the list short. And a weak model
 on the list makes Athena look weak; the measured results and the
 Recommended mark are the defence, and so is leaving models off.
 
-**What it needs decided:** who pays (§9). If users bring their own API keys,
-the list can include anything their key reaches, filtered by the suite. If
-Athena includes model use in a subscription, the list is also a price list,
-and expensive models may be limited by plan.
+**Who pays: Athena** (decided 2026-10-23, Q12). Users do not bring their own
+API keys. Model use is part of what they pay Athena for, as in Cursor. That
+decides five things:
+
+1. **A model gateway.** No provider key can ship inside the app: anyone can
+   pull a key out of an app bundle. Every model call goes through a service
+   Athena runs, which signs the user in, holds the provider keys, forwards
+   the call, meters tokens and dollars per user, enforces the plan's
+   limits, and serves the model list above. To the bridge it is one more
+   `Provider` with an OpenAI-compatible endpoint, so `llm.py`'s call path
+   does not change; that is what the provider object is for. Prompt
+   caching, tool definitions and image blocks pass through untouched.
+2. **Accounts and plans.** Sign-in in the app, usage per plan, and what
+   happens at the limit: Auto moves to cheaper models first, and the user
+   is told before anything stops. Expensive models may be limited by plan,
+   so the list is also a price list.
+3. **Cost per passing part is Athena's margin**, not just a column in the
+   benchmark. Auto's routing and B2's workers (§6.6) are where it is
+   controlled, and `budget.py`'s ceilings become per-plan.
+4. **Privacy.** Every brief, every project file mentioned with `@` and
+   every photo passes through Athena's servers. That needs a stated
+   policy before the first user: the gateway keeps what metering needs and
+   nothing else by default, outcome data stays opt-in (§6.8), and the
+   providers' own retention terms are ones Athena can state to users.
+5. **Development stays as it is.** The test suite and developers keep
+   using keys from `.env` through the same provider switch. The gateway
+   is the product's provider, not the only one.
+
+The gateway is a service with its own uptime, security and bills, and the
+largest new piece this section adds (§10).
 
 **How it is tested:**
 
+- The gateway: no provider key in the built app (a test searches the
+  bundle for key patterns, and is broken on purpose by planting one);
+  metered usage agrees with what the provider reports; a user at the
+  limit is moved to a cheaper model and told; an expired sign-in is a
+  notice, never a failed run.
 - The served list: a valid list is used; a tampered, malformed or unknown
   one is refused and the last good copy kept; a model from an unknown
   provider is left out. Each refusal broken on purpose to see its test fail.
@@ -1165,17 +1198,21 @@ Only after Phase 3, as its own commits, after listing every reference:
 11. **The editor's first release (§6.10).** How much direct manipulation
    must ship before users would choose Athena over Fusion for a part:
    steps 1–3 of §6.10's order, or the sketcher too?
-12. **Who pays for models (§6.11).** Users bring their own API keys, or
-   Athena includes model use in a subscription, as Cursor does? It decides
-   whether the expensive models can be on the list for everyone.
+12. ~~**Who pays for models (§6.11).**~~ **Decided 2026-10-23:** Athena.
+   Users do not bring their own API keys; calls go through Athena's model
+   gateway (§6.11).
 13. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
    product from the first public version? It decides whether the record
    format and the ledger columns are built now or later.
 14. **#327 (rebuild gate).** Merge now as a pipeline fix, or hold, since Phase
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
-15. **Free tier.** Is a free NVIDIA path still a product requirement, or can
-   it go after Phase 3?
+15. **Free tier.** The free NVIDIA path was the user's own key, which Q12
+   rules out. With Athena paying, is there a free plan, and on which
+   model? That is now a pricing decision, not a provider one.
+16. **Plans and limits (§6.11).** What a plan includes, and what happens
+   at its limit beyond moving to cheaper models: a wait, a top-up, or an
+   upgrade?
 
 ## 10. Order and size
 
@@ -1198,7 +1235,8 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 0e Edit briefs and latency budgets in the suite (§4.7) | 0d | small, needs you |
 | 0f Bare-kernel MCP for condition K: `script`, `state`, `render` only (§4.3) | — | small |
 | F Fusion removal, its own order (`CAD_BACKEND.md` §11) | the fillet measurement there | medium |
-| 2j Model picker: the served list, Auto per level, retirement fallback, the app's picker (§6.11) | 1, 0e, Q12 | medium |
+| 2k Model gateway: sign-in, provider keys held server-side, metering, plan limits, serving the list (§6.11) | 1, Q15, Q16 | large |
+| 2j Model picker: the served list, Auto per level, retirement fallback, the app's picker (§6.11) | 2k, 0e | medium |
 | 3 Search-set pass, decision | 0d, 2, 2c, 2d, 2f | runs, not code |
 | Held-out pass | 3 | runs |
 | 4 Deletions | 3 | medium |

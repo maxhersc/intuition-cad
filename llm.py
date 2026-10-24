@@ -124,6 +124,12 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # same way after any change: `python ledger.py`.
 #
 # It is a REASONING model, and it REASONS ON EVERY CALL WHATEVER NO_THINK SAYS.
+# (Everything from here to the end of this comment was measured on its
+# predecessor, `nvidia/nemotron-3-super-120b-a12b`, which began answering 404
+# "Not found for account" on 2026-10-23 and was replaced by this one; the same
+# was measured to hold for this one that day -- 15,287 of 17,015 completion
+# tokens on a planner call WITH the turn, and `enable_thinking: False` is what
+# switches it off.)
 # This comment used to say it needed the `/no_think` system turn to put its
 # answer in `content`; measured on 2026-10-08 that is false on both counts. With
 # the turn it still spent 173-309 reasoning tokens on a small call, and 10,487
@@ -135,7 +141,7 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # not. See "The no-think turn never switched reasoning off" in
 # docs/notes/budgets-and-measurement.md.
 MODEL                    = os.environ.get("NVIDIA_MODEL",
-                                          "nvidia/nemotron-3-super-120b-a12b")
+                                          "nvidia/nemotron-3.5-super-vl-120b-a12b")
 # Code-specialized model for the agents that write Fusion API Python
 # (geometryAgent). A general chat model makes far more API
 # mistakes here — but NVIDIA's hosted "flagship coder" models have proven
@@ -204,8 +210,9 @@ REVIEW_MODEL             = os.environ.get("NVIDIA_REVIEW_MODEL", MODEL)
 NO_THINK_TURN = "/no_think"
 
 #: Whether to send it. ON by default, and ON DOES NOTHING TO THE DEFAULT MODEL:
-#: `nemotron-3-super-120b-a12b` ignores the turn and reasons anyway, and
-#: answers in `content` either way (measured 2026-10-08; see MODEL above). The
+#: `nemotron-3.5-super-vl-120b-a12b` ignores the turn and reasons anyway, and
+#: answers in `content` either way (measured 2026-10-23, and 2026-10-08 on its
+#: predecessor `nemotron-3-super-120b-a12b`; see MODEL above). The
 #: default is kept because it is what every ledger row on this model ran with,
 #: and because the turn is still what some OTHER reasoning models on this
 #: endpoint need — `message_text` below names it for the model that answers
@@ -809,6 +816,65 @@ def run_script_in_fusion(script: str) -> dict:
     if rendering():
         return send_request_to_fusion("execute_script", script=script)
     return send_request_to_fusion("execute_script", script=script, render=False)
+
+
+#: The formats `export_part` writes, by the extension it is asked for: STEP
+#: for other CAD, STL and 3MF for printing. The kernel's `handle_export`
+#: also writes OBJ; nobody has asked for it.
+EXPORT_SUFFIXES = (".step", ".stp", ".stl", ".3mf")
+
+#: Said on Fusion, where there is nothing to call: Fusion is frozen (see
+#: CAD_BACKEND.md, section 11), so it gets no export template.
+EXPORT_NEEDS_KERNEL = (
+    "Exporting needs Athena's own CAD. Switch to it (/cad athena in the "
+    "terminal, Design > Build In in the app), build the part there, then "
+    "export it.")
+
+#: A STEP of a large assembly is the slowest of the three; a mug writes in
+#: well under a second.
+EXPORT_TIMEOUT_SECONDS = 120.0
+
+
+def export_part(path: str | Path, bodies: list[str] | None = None) -> dict:
+    """Write the part as it stands to *path*, in the format its extension names.
+
+    Returns the kernel's response with `path` (absolute) and `bytes` set.
+    Raises `PipelineError` with a sentence a user can read: on Fusion, for a
+    format it does not write, for a folder that is not there, or for anything
+    the kernel refused ("there is nothing to export").
+
+    The kernel writes into a hidden folder beside *path* and the file is moved
+    into place whole, so a slicer or a Finder preview watching the folder never
+    reads half a file, and a failed export leaves an earlier one untouched. The
+    folder, not a scratch name, because a STEP file records its own file name
+    in its header.
+    """
+    if not backend.is_kernel():
+        raise PipelineError(EXPORT_NEEDS_KERNEL)
+    path = Path(path).expanduser().resolve()
+    if path.suffix.lower() not in EXPORT_SUFFIXES:
+        raise PipelineError(f"Cannot export to {path.suffix or path.name!r}: "
+                            "use .step, .stl or .3mf.")
+    if not path.parent.is_dir():
+        raise PipelineError(f"The folder {path.parent} does not exist.")
+    import tempfile
+    scratch = Path(tempfile.mkdtemp(prefix=".athena-export-", dir=path.parent))
+    written = scratch / path.name
+    fields = {"bodies": list(bodies)} if bodies else {}
+    try:
+        reply = send_request_to_fusion("export", path=str(written),
+                                       timeout=EXPORT_TIMEOUT_SECONDS, **fields)
+        if reply.get("status") != "success" or not written.is_file():
+            error = str(reply.get("error") or "the CAD kernel wrote no file")
+            # The kernel names the exception ("KernelError: ..."); the
+            # sentence after it is the part a user can act on.
+            error = error.strip().splitlines()[-1] if error.strip() else error
+            raise PipelineError("The part could not be exported: "
+                                + re.sub(r"^\w+Error: ", "", error))
+        os.replace(written, path)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return {**reply, "path": str(path), "bytes": path.stat().st_size}
 
 
 _render_tls = threading.local()
