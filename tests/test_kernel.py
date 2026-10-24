@@ -2820,94 +2820,6 @@ if saved is None:
 else:
     os.environ["AI_CAD_KERNEL"] = saved
 
-section("a Raspberry Pi 5 case laid out from the board's drawing builds")
-# `plan_repair._board_case_layout` writes the posts, pilots, port openings and
-# header slot of a known board's case. Each step is an existing action; this
-# builds them all, in order, and probes the result against the board's
-# published geometry (Raspberry Pi Ltd's mechanical drawing).
-import plan_repair  # noqa: E402
-_os_saved = os.environ.get("AI_CAD_BACKEND")
-os.environ["AI_CAD_BACKEND"] = "kernel"
-_pi = {"design_intent": {"archetype": "A Raspberry Pi 5 case",
-                         "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
-                                      "access": "+Z", "article_mm": [85, 56, 1.6]}},
-       "parameters": [],
-       "steps": ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
-                 "height_mm=22, wall=2, lid=2, closure screws."]}
-_laid, _laid_notes = plan_repair.repair(_pi)
-_num = r"(-?\d+(?:\.\d+)?)"
-_box = next(st for st in _laid["steps"] if "[enclosure]" in st)
-_dims = {k: float(re.search(rf"{k}_mm={_num}", _box).group(1))
-         for k in ("length", "width", "height")}
-fresh()
-_built = [ok(fusion_actions.render(fusion_actions.get("enclosure"), {
-    "length_mm": _dims["length"], "width_mm": _dims["width"],
-    "height_mm": _dims["height"], "closure": "screws"}))]
-for _st in _laid["steps"]:
-    if "Board post" in _st:
-        x, y, z = map(float, re.search(rf"start at \({_num}, {_num}, {_num}\)", _st).groups())
-        _args = dict(body_name="Base", axis="z", start_x_mm=x, start_y_mm=y,
-                     start_z_mm=z, operation="join",
-                     length_mm=float(re.search(rf"length_mm={_num}", _st).group(1)),
-                     dia_mm=float(re.search(rf"dia_mm={_num}", _st).group(1)))
-        _built.append(ok(fusion_actions.render(fusion_actions.get("rod"), _args)))
-    elif "Pilot for the board" in _st:
-        x, y = map(float, re.search(rf"centre at \({_num}, {_num}\)", _st).groups())
-        _built.append(ok(fusion_actions.render(fusion_actions.get("hole"), dict(
-            body_name="Base", center_x_mm=x, center_y_mm=y,
-            dia_mm=float(re.search(rf"dia_mm={_num}", _st).group(1))))))
-    elif "[face_pocket]" in _st:
-        x, y, z = map(float, re.search(rf"centre at \({_num}, {_num}, {_num}\)", _st).groups())
-        _built.append(ok(fusion_actions.render(fusion_actions.get("face_pocket"), dict(
-            body_name=re.search(r"body_name='(\w+)'", _st).group(1),
-            face=re.search(r"face=(\w+)", _st).group(1), shape="rect", through="yes",
-            center_x_mm=x, center_y_mm=y, center_z_mm=z,
-            length_mm=float(re.search(rf"length_mm={_num}", _st).group(1)),
-            width_mm=float(re.search(rf"width_mm={_num}", _st).group(1)),
-            depth_mm=float(re.search(rf"depth_mm={_num}", _st).group(1))))))
-if _os_saved is None:
-    os.environ.pop("AI_CAD_BACKEND")
-else:
-    os.environ["AI_CAD_BACKEND"] = _os_saved
-check("every laid-out step builds: the box, 4 posts and pilots, 6 ports, the header",
-      len(_built) == 16 and all(r["status"] == "success" for r in _built),
-      [r.get("error") for r in _built if r["status"] != "success"])
-# Board corner at the box's centre less half the board; floor 2, posts 3.
-_bx, _by = -42.5, -28.0
-_probe = run(
-    "import Part\nfrom FreeCAD import Vector as V\n"
-    "b, l = body('Base'), body('Lid')\n"
-    "def open_(s, x, y, z):\n    return not s.isInside(V(x, y, z), 0.01, True)\n"
-    f"bx, by = {_bx}, {_by}\n"
-    "out = []\n"
-    "for hx, hy in ((3.5,3.5),(61.5,3.5),(3.5,52.5),(61.5,52.5)):\n"
-    "    out.append(not open_(b, bx+hx+2, by+hy, 4.7) and open_(b, bx+hx+2, by+hy, 5.3)"
-    " and open_(b, bx+hx, by+hy, 4.5))\n"
-    "xw, yw = b.BoundBox.XMax - 1, b.BoundBox.YMin + 1\n"
-    "for along, w, h, up in ((10.2,12.5,11.5,13.5),(29.1,13,15,16),(47,13,15,16)):\n"
-    "    zc = 6.6 + up/2\n"
-    "    out.append(all(open_(b, xw, by+along+du, zc+dz) for du in (-w/2+0.3,0,w/2-0.3)"
-    " for dz in (-h/2+0.3,0,h/2-0.3)))\n"
-    "for along, w, h, up in ((11.2,9.3,3.4,3.3),(25.8,6.9,3.2,3.5),(39.2,6.9,3.2,3.5)):\n"
-    "    zc = 6.6 + up/2\n"
-    "    out.append(all(open_(b, bx+along+du, yw, zc+dz) for du in (-w/2+0.3,0,w/2-0.3)"
-    " for dz in (-h/2+0.3,0,h/2-0.3)))\n"
-    "lz = (l.BoundBox.ZMin + l.BoundBox.ZMax)/2\n"
-    "out.append(all(open_(l, bx+32.5+du, by+52.5+dv, lz) for du in (-25,0,25) for dv in (-2,0,2)))\n"
-    "board = Part.makeBox(84.8, 55.8, 1.6, V(bx+0.1, by+0.1, 5.05))\n"
-    "out.append(board.common(b).Volume < 0.5)\n"
-    "print('LAYOUT', out)\n")
-_got = re.search(r"LAYOUT \[(.*)\]", _probe.get("stdout") or "")
-_flags = [w.strip() == "True" for w in _got.group(1).split(",")] if _got else []
-check("  ...the posts stand under the board's holes to the board, each with a pilot",
-      _flags[:4] == [True] * 4, _flags)
-check("  ...the Ethernet and both USB stacks are open where the drawing puts them",
-      _flags[4:7] == [True] * 3, _flags)
-check("  ...the USB-C and both micro-HDMI too",
-      _flags[7:10] == [True] * 3, _flags)
-check("  ...the header's pins are clear through the lid, and the board fits",
-      _flags[10:12] == [True, True], _flags)
-
 section("the seams of a round already there are not edges to fillet")
 # Every live run that asked an [enclosure] for "the outer vertical edges" was
 # refused at every radius: those edges are the seams where the box's rounded
@@ -3058,8 +2970,6 @@ section("a fitted case: round its article, an even wall, a lip, broken edges")
 # Every logged iPhone 16 case was square blocks: the outside stayed square
 # because rounding it round a square cavity thins the wall at the corner to
 # nothing. [fitted_case] is the case drawn round the article's own outline.
-import design_checks  # noqa: E402
-
 _os_fc = os.environ.get("AI_CAD_BACKEND")
 os.environ["AI_CAD_BACKEND"] = "kernel"
 fresh()
@@ -3093,11 +3003,9 @@ check("the corner is concentric: solid mid-wall, cavity a wall in, air outside",
       _said)
 check("the lip overhangs the article: solid rim over air under it",
       "rim 1.0" in _said and "under 0.0" in _said, _said)
-_usb = design_checks.opening_pocket_args(
-    design_checks.spec_opening_place({"type": "opening", "for": "USB-C",
-                                      "face": "-X", "along_mm": 0, "z_mm": 6,
-                                      "width_mm": 12.5, "height_mm": 7}),
-    body(_fs, "Case")["bounding_box_mm"])[0]
+# A USB-C opening on the case's -X end, 6 mm above its bottom, centred along it.
+_usb = {"face": "left", "center_x_mm": -76.0, "center_y_mm": 0.0,
+        "center_z_mm": 6.0, "length_mm": 12.5, "shape": "rect", "width_mm": 7.0}
 _cut = ok(fusion_actions.render(fusion_actions.get("face_pocket"), {
     **_usb, "body_name": "Case", "depth_mm": 2, "through": "yes"}))
 check("a spec opening on its end goes through the wall into the cavity",

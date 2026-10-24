@@ -3610,9 +3610,6 @@ def stage_requirements(ctx: PipelineContext, log=None, instruction: str = "",
     if boarded:
         ctx.requirements, note = boarded
         emit("note", text="Spec corrected: " + note)
-    cased = design_checks.board_case_note(ctx.requirements, ctx.brief)
-    if cased:
-        ctx.requirements, _ = cased
     raised = design_checks.raise_device_height(ctx.requirements, ctx.brief)
     if raised:
         ctx.requirements, note = raised
@@ -3799,14 +3796,10 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     for note in repairs:
         emit("note", text=f"fixed in the plan: {note}")
     # A BOX THE HARNESS RESIZED IS THE SPEC'S SIZE FROM HERE ON. The gate's
-    # reviewer reads the spec, and rejected a Pi 4 case the layout had grown
+    # reviewer reads the spec, and rejected a Pi 4 case the repair had grown
     # to 101x69x28 for not being the spec's 93x64x24 (20261012_142145). Only
     # the repair's own change: a size the planner chose itself is the
     # reviewer's to judge against the spec.
-    opened = design_checks.spec_openings_from_layout(ctx.requirements, ctx.plan)
-    if opened:
-        ctx.requirements, note = opened
-        emit("note", text="Spec corrected: " + note)
     after = design_checks.box_size(ctx.plan)
     if after is not None and after != before:
         resized = design_checks.spec_from_box(ctx.requirements, ctx.plan, ctx.brief)
@@ -4636,16 +4629,6 @@ def _design_key(state: dict | None) -> str | None:
         for p in state.get("parameters") or [] if isinstance(p, dict))
     return json.dumps([bodies, len(state.get("timeline") or []), params],
                       default=str)
-
-
-def _box_body(name: str, state: dict | None) -> str:
-    """*name*, or the one body in *state* whose name contains it."""
-    names = [str(b.get("name")) for b in ((state or {}).get("bodies") or [])
-             if isinstance(b, dict) and b.get("name")]
-    if name in names:
-        return name
-    hits = [n for n in names if name.lower() in n.lower()]
-    return hits[0] if len(hits) == 1 else name
 
 
 def _claimed_plan_steps(steps: list[dict]) -> dict[int, bool]:
@@ -6634,20 +6617,6 @@ def run_builder(
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = format_state_for_prompt(ctx.state)
         _forget_from(ctx, seq)
-        # A REWIND TAKES THE LAID-OUT STEPS WITH IT, so the harness puts them
-        # back. 20261012_124230's Pi 4 case passed 92 of 92 checks against
-        # the drawing; a critique rewound it to before plan step 11, the port
-        # openings went, nothing rebuilt them, and the builder failed five
-        # scripts in a row trying: the part it finished with passed 20.
-        nonlocal harness_pending, harness_forced
-        again = [item for item in (ctx.plan or {}).get("harness_actions") or []
-                 if isinstance(item, dict) and item.get("action")
-                 and isinstance(item.get("plan_step"), int)
-                 and item["plan_step"] >= which]
-        if again:
-            harness_pending = again
-            harness_forced = isinstance(harness_after, int) and harness_after < which
-            harness_gave_up.difference_update(i.get("plan_step") for i in again)
         removed = (current - marker) if current is not None else None
         for step in steps:
             if (step.get("tool") == "run_script"
@@ -6698,195 +6667,10 @@ def run_builder(
     # gives up on, so the failures that stalled THAT step do not stop the
     # build of the ones after it (`MAX_SKIPPED_PLAN_STEPS`).
     window, window_baseline = 0, baseline
-    # THE STEPS THE HARNESS LAID OUT, BUILT BY THE HARNESS. A known board's
-    # case is laid out from its drawing (`plan_repair._board_case_layout`):
-    # posts, pilots, port openings, all literal numbers. A builder that read
-    # the eight post and pilot steps as the box's own screw bosses skipped
-    # them all and built a case with nothing to hold the board
-    # (20261012_030029). So once the box step has built, the harness runs
-    # every one of them not yet built, through the same `_execute` and under
-    # its own `plan_step`, and the builder sees them ticked.
-    harness_pending = [item for item in (ctx.plan or {}).get("harness_actions") or []
-                       if isinstance(item, dict) and item.get("action")
-                       and (ctx.build_scope is None
-                            or item.get("plan_step") in ctx.build_scope)]
-    harness_after = (ctx.plan or {}).get("harness_after_step")
-    # Set by a rewind that left the box standing: its laid-out steps run
-    # again at once, whatever this run has or has not claimed.
-    harness_forced = False
-    # Every laid-out step, and the ones the harness tried and could not build
-    # (left to the builder from then on, never retried on its own).
-    harness_items = list(harness_pending)
-    harness_gave_up: set = set()
-
-    # THE BOX'S BODIES ARE WHAT THE BUILDER NAMED THEM. The layout targets the
-    # names the [enclosure] step gives; a Pi 4 builder read "-> base body
-    # 'BaseBody'" in that step's prose and built 'BaseBody' and 'LidBody', and
-    # all 16 laid-out steps failed on 'Base' (20261012_120658). The one body
-    # whose name holds the layout's is the one meant.
-    def _run_harness_actions(upto: int | None = None,
-                             finished: bool = False,
-                             only: int | None = None) -> None:
-        """Build the laid-out steps whose turn has come, in plan order.
-
-        *upto* runs only the spec-placed openings numbered below it — called
-        inside a batch, before each of the builder's own actions, so an
-        opening is cut where the plan put it and not after whatever the batch
-        built past it (a screen window cut after a lip ring is joined on top
-        of that face starts on the ring and stops short of the wall).
-        """
-        nonlocal harness_pending, harness_forced
-        claimed = _claimed_plan_steps(steps)
-        if not harness_pending:
-            return
-        ready, waiting = [], []
-        for item in sorted(harness_pending, key=lambda i: i.get("plan_step") or 0):
-            placed = "opening" in item
-            if only is not None:
-                (ready if item.get("plan_step") == only else waiting).append(item)
-                continue
-            if upto is not None and (not placed or not isinstance(
-                    item.get("plan_step"), int) or item["plan_step"] >= upto):
-                waiting.append(item)
-            elif harness_forced or (finished or _opening_due(item, claimed)
-                                    if placed else claimed.get(harness_after)):
-                ready.append(item)
-            else:
-                waiting.append(item)
-        harness_pending = waiting
-        if upto is None and only is None:
-            harness_forced = False
-        built = 0
-        for item in ready:
-            if claimed.get(item.get("plan_step")):
-                continue
-            action_id, args = str(item["action"]), dict(item.get("args") or {})
-            if "opening" in item:
-                args, why = _place_opening(item)
-                if args is None:
-                    harness_gave_up.add(item.get("plan_step"))
-                    message = (f"the harness could not place plan step "
-                               f"{item.get('plan_step')} from the spec: {why}. "
-                               f"Build that step yourself.")
-                    steps.append({"tool": "run_script", "status": "failure",
-                                  "thought": "the harness places a spec opening",
-                                  "error": message, "preflight": True,
-                                  "plan_step": item.get("plan_step"),
-                                  "state_text": ctx.state_text,
-                                  "state_digest": llm.state_digest(ctx.state)})
-                    emit("note", text=message)
-                    continue
-                source = "placed from the spec"
-            else:
-                if args.get("body_name"):
-                    args["body_name"] = _box_body(str(args["body_name"]), ctx.state)
-                source = "laid out from the board's drawing"
-            thought = (f"the harness builds plan step {item.get('plan_step')}, "
-                       f"{source}")
-            script = _render_action(action_id, args, thought)
-            if script is None:
-                continue
-            with llm.no_render():
-                ok = _execute(script, {"tool": "run_action", "action": action_id,
-                                       "args": args, "script": script,
-                                       "thought": thought},
-                              thought, {"action": action_id,
-                                        "plan_step": item.get("plan_step"),
-                                        "action_args": _recipe_args(action_id, args)})
-            built += bool(ok)
-            if not ok:
-                harness_gave_up.add(item.get("plan_step"))
-        if ready:
-            emit("note", text=f"the harness built {built} of {len(ready)} laid-out "
-                              f"step(s)")
-
-    def _opening_due(item: dict, claimed: dict) -> bool:
-        """Whether the plan has reached a spec-placed opening's step: the
-        builder has built the step before it, or anything after that."""
-        theirs = {i.get("plan_step") for i in harness_items}
-        n = item.get("plan_step")
-        if not isinstance(n, int):
-            return False
-        before = next((k for k in range(n - 1, 0, -1) if k not in theirs), None)
-        return before is None or any(ok and k >= before for k, ok in claimed.items())
-
-    def _place_opening(item: dict) -> tuple[dict | None, str]:
-        """The `face_pocket` slots for a spec opening, against the body as it
-        stands now — the named one, else the largest."""
-        bodies = [b for b in ((ctx.state or {}).get("bodies") or [])
-                  if isinstance(b, dict) and b.get("name")]
-        if not bodies:
-            return None, "the design has no body to cut it into"
-        names = [str(b["name"]) for b in bodies]
-        want = str((item.get("args") or {}).get("body_name") or "")
-        name = want if want in names else _box_body(want, ctx.state) if want else ""
-        if name not in names:
-            name = max(bodies, key=lambda b: float(b.get("volume_cm3") or 0))["name"]
-        body = next(b for b in bodies if b["name"] == name)
-        slots, why = design_checks.opening_pocket_args(
-            item["opening"], body.get("bounding_box_mm") or {})
-        if slots is None:
-            return None, why
-        extra = {k: v for k, v in (item.get("args") or {}).items()
-                 if k not in ("body_name",)}
-        return {**slots, **extra, "body_name": name}, ""
-
-    def _harness_owns(k) -> bool:
-        """Plan step *k* is a spec-placed opening the harness still means to
-        cut: the builder's own call for it is not run."""
-        return (isinstance(k, int) and k not in harness_gave_up
-                and any("opening" in i and i.get("plan_step") == k
-                        for i in harness_items))
-
-    def _harness_twin(action_id: str, args: dict) -> int | None:
-        """The plan step of a spec-placed opening the builder's own
-        `face_pocket` is an attempt at, by its face and size — whatever step
-        it was labelled with. 20261013_191526's builder cut the screen
-        window itself, filed under the lip's step, from a frame of its own,
-        and had it rolled back twice."""
-        if action_id != "face_pocket" or not isinstance(args, dict):
-            return None
-        face = str(args.get("face") or "").strip().lower()
-        face = fusion_actions.FACE_BY_AXIS.get(face.replace(" ", ""), face)
-        try:
-            sides = sorted(float(args[k]) for k in ("length_mm", "width_mm")
-                           if args.get(k) is not None)
-        except (TypeError, ValueError):
-            return None
-        if not sides:
-            return None
-        claimed = _claimed_plan_steps(steps)
-        for item in harness_items:
-            n = item.get("plan_step")
-            place = item.get("opening")
-            if (not isinstance(place, dict) or n in harness_gave_up
-                    or claimed.get(n)):
-                continue
-            word = fusion_actions.FACE_BY_AXIS.get(str(place.get("face")).lower())
-            want = sorted([place["w"]] if place.get("round") else
-                          [place["w"], place["h"]])
-            if (word == face and len(want) == len(sides)
-                    and all(abs(a - b) <= 0.6 for a, b in zip(want, sides))):
-                return n
-        return None
-
-    def _requeue_openings() -> None:
-        """Spec-placed openings a rolled-back batch took with it, back in the
-        queue — the ones the harness never gave up on."""
-        nonlocal harness_pending
-        claimed = _claimed_plan_steps(steps)
-        queued = {i.get("plan_step") for i in harness_pending}
-        harness_pending = harness_pending + [
-            i for i in harness_items if "opening" in i
-            and i.get("plan_step") not in queued
-            and i.get("plan_step") not in harness_gave_up
-            and not claimed.get(i.get("plan_step"))]
-
     while spent < max_steps:
         step_num = spent + 1
         spent += 1
         raise_if_cancelled()
-        _run_harness_actions()
 
         # AN AMENDMENT'S BUILD ENDS WHEN ITS STEPS ARE BUILT. The steps after
         # them are the harness's to replay, so there is nothing left for the
@@ -6996,9 +6780,6 @@ def run_builder(
             continue
 
         if tool == "done":
-            # A builder that built the box and called `done` in one turn still
-            # gets the laid-out steps, before the build is handed on.
-            _run_harness_actions(finished=True)
             summary = decision.get("summary", f"{phase} build complete.")
             log(agent_name, decision, {"status": "done", "summary": summary})
             emit("build_done", agent=agent_name, phase=phase, summary=summary)
@@ -7252,22 +7033,6 @@ def run_builder(
                 # batch was overwritten before anything read it (see
                 # `llm.no_render`). A failure renders nothing either way.
                 last = attempted == len(scripts)
-                # THE SPEC'S OPENINGS ARE CUT IN THEIR PLACE IN THE PLAN, and
-                # one the harness places is never the builder's to cut: its
-                # call for that step is not run (the harness's is).
-                own = extras[attempted - 1].get("plan_step")
-                twin = _harness_twin(action_id, batch[attempted - 1][1])
-                if twin is not None and twin != own:
-                    own = twin
-                    _run_harness_actions(only=twin)
-                if harness_pending and isinstance(own, int):
-                    _run_harness_actions(upto=own + 1 if _harness_owns(own) else own)
-                if _harness_owns(own) and _claimed_plan_steps(steps).get(own):
-                    emit("note", detail=True,
-                         text=f"plan step {own} is placed by the harness from the "
-                              f"spec — the builder's own {action_id} for it was "
-                              f"not run")
-                    continue
                 with (contextlib.nullcontext() if last else llm.no_render()):
                     ok = _execute(script, {**decision, "action": action_id,
                                            "script": script}, where + thought,
@@ -7280,7 +7045,6 @@ def run_builder(
                     break
             if not ok and attempted > 1:
                 _undo_batch(*before_batch)
-                _requeue_openings()
             # The turn already spent one. Every FURTHER script this turn sent
             # comes out of the same phase budget, so batching buys model calls
             # and never a bigger cap.
@@ -7310,18 +7074,6 @@ def run_builder(
             outside = _outside_scope(ctx, [extra])
             if outside:
                 _refuse_outside(outside, decision, thought)
-                continue
-            own = extra.get("plan_step")
-            twin = _harness_twin(action_id, args)
-            if twin is not None and twin != own:
-                own = twin
-                _run_harness_actions(only=twin)
-            if harness_pending and isinstance(own, int):
-                _run_harness_actions(upto=own + 1 if _harness_owns(own) else own)
-            if _harness_owns(own) and _claimed_plan_steps(steps).get(own):
-                emit("note", detail=True,
-                     text=f"plan step {own} is placed by the harness from the "
-                          f"spec — the builder's own {action_id} for it was not run")
                 continue
             _execute(script, decision, thought,
                      {"action": action_id, "batch_index": 1, "batch_size": 1,
@@ -9379,28 +9131,14 @@ def stage_amend_plan(ctx: PipelineContext, base: dict, instruction: str,
     # No spec here: an amendment changes the steps it names, and laying out
     # the base plan's own openings anew would move steps it did not name.
     repaired, repairs = plan_repair.repair(amended.plan)
-    # A repair can report itself on a plan it leaves as it was (the board
-    # layout restates a box it already laid out), so only a CHANGED plan is
-    # compared again and said.
+    # A repair can report itself on a plan it leaves as it was, so only a
+    # CHANGED plan is compared again and said.
     if repairs and repaired != amended.plan:
         for note in repairs:
             emit("note", text=f"fixed in the plan: {note}")
         again = plan_diff.compare(base, repaired)
         if isinstance(again, str):
             return again
-        # AN EDIT THE REPAIR PUT BACK IS NO CHANGE. A known board's case has its
-        # posts, openings and header slot laid out from the drawing on every
-        # plan, so an edit to one of those steps is rewritten as it was and the
-        # amendment would go on to "change" a part it never touches, and say so
-        # (`widen the GPIO slot` -> changed step 17, nothing built).
-        if (not again.changed() and not again.removed() and not again.parameters
-                and (amended.changed() or amended.removed() or amended.parameters)):
-            put_back = sorted(set(amended.changed()) | set(amended.removed()))
-            return (f"the harness lays out step{'s' if len(put_back) > 1 else ''} "
-                    f"{', '.join(map(str, put_back))} from the board's drawing and "
-                    f"put {'them' if len(put_back) > 1 else 'it'} back as "
-                    f"{'they were' if len(put_back) > 1 else 'it was'}, so this "
-                    f"change would do nothing")
         again.lines = amended.lines + [f"plan repair: {n}" for n in repairs]
         if not again.parameters:
             again.parameters = amended.parameters

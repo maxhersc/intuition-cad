@@ -208,3 +208,31 @@ templates with them and nothing new gets one.
 - How the Pi 5 case does without `_board_case_layout`, on any model.
 - That nothing else in `pipeline.py` relies on `harness_actions` beyond the
   lines named. Step 1's reference list is where that gets settled.
+
+## 10. Step 1 done (2026-10-24)
+
+Removed: `plan_repair._board_case_layout` and `_spec_opening_layout`, the
+pipeline's `harness_actions` path, `design_checks.board_case_note`,
+`_board_case_box_findings`, `spec_openings_from_layout` and
+`opening_pocket_args`, and the prompt text that promised the harness did
+these. Kept as data: `BOARDS`, `CONNECTORS`, `board_named`. `test_contracts`
+now also fails when a prompt names a `[marker]` that is not a catalog action
+(it did not before).
+
+Live check, "make a case for a pi5", kernel backend, `nvidia/nemotron-3.5-super-vl-120b-a12b`,
+scored with `benchmark/sheets/examples/pi5-case.json` (7 measured items):
+
+| | before (3e80f46) | after (ef0aac9) |
+|---|---|---|
+| items passed | 7 of 7 | 2 of 7 (3 could not be measured, 2 failed) |
+| bodies built | 2 | 2 |
+| run time | 66 min working | 130 min working (one planner call took 64 min) |
+| tokens (the run that built it) | 561,742 | 215,433 |
+
+After, the board could not be placed in the case at all (it rests on the
+walls or intersects the part), one wall is 0.04 mm thick, and the lid seats.
+One run each, on a gateway that returned HTTP 500 and timeouts on four of the
+runs started, so the time and token columns say little; the pass rate is the
+finding. It is the regression section 4 predicted: the agent now lays out
+posts and ports itself and does not manage it on this model. It still builds
+a case.

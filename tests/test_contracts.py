@@ -435,6 +435,24 @@ for name, module in agents.AGENTS.items():
     ghosts = sorted(referenced - set(agents.AGENTS))
     check(f"{name}: the agents it names all exist", not ghosts, f"unknown: {ghosts}")
 
+section("no prompt names a [marker] that is not a catalog action")
+# OBJECT_TOOLS.md removes catalog actions one at a time, and each removal must
+# take its prompt text with it. A prompt that still tells the planner to write
+# `[enclosure]` after the action is gone teaches it a marker the gate then
+# refuses. The agent-name check above does not see these. Derived from the
+# catalog, so a removed action is caught the day it goes.
+import fusion_actions as _marker_catalog  # noqa: E402
+
+_marker_ids = set(_marker_catalog.ids())
+_marker_seen = 0
+for name, module in agents.AGENTS.items():
+    markers = set(re.findall(r"\[([a-z][a-z_]*)\]", module.INSTRUCTIONS))
+    _marker_seen += len(markers)
+    check(f"{name}: every [marker] it names is a catalog action",
+          markers <= _marker_ids, f"not in the catalog: {sorted(markers - _marker_ids)}")
+check("  ...and the prompts do name some, so the scan is not reading nothing",
+      _marker_seen >= 10, _marker_seen)
+
 # The planner's batching figure is PINNED against the constant it states.
 # A number written into a prompt goes stale silently — this file already
 # records a builder told the catalog "covers six operations" after it had
@@ -516,11 +534,24 @@ FALSE_CLAIMS = {
     "There is nothing else this system can build":
         "run_script builds whatever the catalog lacks; the catalog is what is "
         "built RELIABLY, not the limit of what is buildable",
+    # OBJECT_TOOLS.md step 1 removed the harness's layout of a known board's
+    # case and its cutting of the spec's openings. These were the prompts' words
+    # for them; a prompt that says them again promises the planner something
+    # that no longer happens, and it would leave the openings out.
+    "THE HARNESS CUTS EVERY OPENING":
+        "the planner and builder cut the spec's openings; the harness does not",
+    "the harness cuts each such":
+        "same - no step is cut by the harness at the spec's place any more",
+    "the harness lays those out":
+        "the harness no longer lays out a board's posts and ports",
 }
 for name, module in agents.AGENTS.items():
     for claim, why in FALSE_CLAIMS.items():
         check(f"{name}: does not claim {claim!r}",
               claim not in module.INSTRUCTIONS, why)
+for claim, why in FALSE_CLAIMS.items():
+    check(f"the catalog the planner is shown does not claim {claim!r}",
+          claim not in _marker_catalog.planner_view(), why)
 
 section("the lead's prompt matches what the harness calls it for")
 # The orchestrator this replaced once claimed it relayed pauses, handled
