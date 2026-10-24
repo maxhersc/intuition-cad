@@ -1773,6 +1773,77 @@ check("a ring centred on the rim cuts the half that is on the body: "
       and abs(282743.3388 - volume(reply, "Cyl") - math.pi * 116 * 3) < 0.5,
       reply.get("error") or volume(reply, "Cyl"))
 
+# ── the run's own vase: a shell whose inner wall has a sliver at the belly ──
+# Run 20261023_200458 built this body with revolve_outline and shell_body,
+# and flute_band refused it three times: the shelled solid's inner wall has
+# a 0.14 mm stretch around z=100 that a section cannot trace, so one crossing
+# is missing there. The reader bridges it from the heights either side.
+fresh()
+ok("ops.revolve_outline(body_name='Run', stations_mm="
+   "'20,0,2;27,20,4;40,100,4;27,180,2;20,200')")
+ok("ops.shell_body(body_name='Run', wall_mm=2, open_face='top')")
+why = refused(flute(body="Run", n=8, d=4, depth=2, lo=20, hi=180,
+                    more=", operation='raise'"))
+check("a raised Ø4 flute standing 2 mm proud sinks 2 mm into a 2 mm wall, "
+      "right up to the cavity: refused, saying so, not left to make an "
+      "invalid solid",
+      "flutes' feet" in why and "the wall is 2.0 mm thick" in why
+      and "right up to the far side" in why and "closer to depth_mm" in why,
+      why)
+reply = ok(flute(body="Run", n=8, d=4, depth=3, lo=20, hi=180,
+                 more=", operation='raise'"))
+r = body(reply["state"], "Run") if reply["status"] == "success" else {}
+check("raised 3 mm proud (1 mm of foot) across the belly of the run's "
+      "shelled vase it builds, bridging the sliver in its inner wall",
+      r and r["disjoint_lumps"] == 1 and r["through_holes"] == 0
+      and 42.99 < r["bounding_box_mm"]["max"][0] < 43.2,
+      reply.get("error") or r)
+fresh()
+ok("ops.revolve_outline(body_name='Run', stations_mm="
+   "'20,0,2;27,20,4;40,100,4;27,180,2;20,200')")
+ok("ops.shell_body(body_name='Run', wall_mm=2, open_face='top')")
+why = refused(ribs(body="Run", n=8, lo=20, hi=180, dlo=54, dhi=54, t=3,
+                   hlo=3, hhi=3, more=", operation='cut'"))
+check("grooves 3 mm deep down the same belly are refused against its 2 mm "
+      "wall at the readings either side of the sliver",
+      "the wall is 2.0 mm thick" in why and "1.0 mm too deep" in why, why)
+fresh()
+ok("add_body('Thin', Part.makeCylinder(30, 60).cut(Part.makeCylinder(29.5, "
+   "60, V(0, 0, 2))))")
+why = refused(ribs(body="Thin", n=6, lo=10, hi=40, dlo=60, dhi=60, t=2,
+                   hlo=3, hhi=3))
+check("a rib whose 1 mm foot would go through a 0.5 mm wall is refused",
+      "ribs' feet" in why and "the wall is 0.5 mm thick" in why, why)
+
+# ── a foot exactly as deep as the wall ──
+fresh()
+ok("add_body('Pipe', Part.makeCylinder(30, 60).cut(Part.makeCylinder(28, 60, "
+   "V(0, 0, 2))))")
+why = refused(flute(body="Pipe", n=8, d=4, depth=2, lo=10, hi=50,
+                    more=", operation='raise'"))
+check("a raised flute whose foot goes exactly as deep as a 2.0 mm wall is "
+      "refused, not only one that goes deeper",
+      "right up to the far side" in why and "the wall is 2.0 mm thick" in why,
+      why)
+
+# ── a bridge only across a gap, never across a change in the outline ──
+fresh()
+ok("add_body('Cyl', Part.makeCylinder(30, 100))")
+why = refused("from athena_kernel import surface as _s\n"
+              "_real = _s._Meridian._crossings\n"
+              "def _fake(self, at):\n"
+              "    if abs(at - 50.0) < 1e-3:\n"
+              "        return [10.0, 20.0, 30.0]\n"
+              "    return [10.0, 20.0] if at < 50.0 else [10.0, 20.0, 30.0, 40.0]\n"
+              "_s._Meridian._crossings = _fake\n"
+              "try:\n"
+              "    _s._Meridian(body('Cyl'), 0.0).spans(50.0)\n"
+              "finally:\n"
+              "    _s._Meridian._crossings = _real")
+check("a gap is not bridged when the heights either side disagree about how "
+      "many stretches of material there are",
+      "could not be read" in why, why)
+
 # ── a section the reader cannot pair ──
 fresh()
 ok("add_body('Cyl', Part.makeCylinder(30, 100))")

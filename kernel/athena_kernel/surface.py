@@ -78,6 +78,10 @@ KINK_DEG = 15.0
 #: to count as round there. A shelled revolve measured round to 0.002 mm.
 RING_AZIMUTHS = 12
 ROUND_TOL_MM = 0.05
+#: A ray leaving a point on the surface can meet the surface it left, at a
+#: vertex or where the section is tangent, within this distance. No wall is
+#: that thin.
+_SELF_HIT_MM = 0.01
 #: How closely a section's curved edges are followed when read.
 _DEFLECTION_MM = 0.002
 #: Most sections a lofted flute is drawn through, per smooth run.
@@ -111,26 +115,36 @@ class _Meridian:
         self.z_min = min(zs) if zs else None
         self.z_max = max(zs) if zs else None
 
+    def _crossings(self, at):
+        return sorted(r1 + (at - z1) * (r2 - r1) / (z2 - z1)
+                      for (r1, z1), (r2, z2) in self.segs
+                      if z1 <= at < z2 or z2 <= at < z1)
+
     def spans(self, z):
         """The stretches of material along the ray at height *z*, as
         (r_in, r_out) from the axis outward; [] where there is none."""
         for at in (z, z + 1e-4, z - 1e-4):
-            xs = sorted(r1 + (at - z1) * (r2 - r1) / (z2 - z1)
-                        for (r1, z1), (r2, z2) in self.segs
-                        if z1 <= at < z2 or z2 <= at < z1)
+            xs = self._crossings(at)
             if len(xs) % 2 == 0:
-                break
-        if len(xs) % 2:
-            # An odd count at a vertex height is resolved by reading a hair
-            # either side, above. One that survives that cannot be paired
-            # into material and air, and a guess at the missing crossing
-            # would misstate the wall a cut is measured against.
-            raise KernelError(
-                f"the body's section at {self.deg:.0f} deg could not be "
-                f"read at z={z:.2f} mm: the ray there crosses its outline an "
-                f"odd number of times, so which side is material cannot be "
-                f"told. Move the band's ends by a fraction of a millimetre")
-        return list(zip(xs[0::2], xs[1::2]))
+                return list(zip(xs[0::2], xs[1::2]))
+        # Still odd. Measured on a shelled bulging vase (run 20261023_200458,
+        # stations 20,0,2;27,20,4;40,100,4;27,180,2;20,200): the shell's
+        # inner wall has a 0.14 mm sliver at the belly that a section cannot
+        # trace, so for that stretch of z one crossing is missing. Bridge it:
+        # read above and below the gap and, when both pair up the same way,
+        # take the middle. A guess at the missing crossing is not made.
+        for reach in (0.25, 0.5, 1.0):
+            below, above = (self._crossings(z - reach),
+                            self._crossings(z + reach))
+            if len(below) == len(above) and len(below) % 2 == 0:
+                xs = [(a + b) / 2.0 for a, b in zip(below, above)]
+                return list(zip(xs[0::2], xs[1::2]))
+        raise KernelError(
+            f"the body's section at {self.deg:.0f} deg could not be read at "
+            f"z={z:.2f} mm: the ray there crosses its outline an odd number "
+            f"of times, here and a quarter, half and whole millimetre either "
+            f"side, so which side is material cannot be told. Move the "
+            f"band's ends")
 
     def outer(self, z):
         """The radius of the outer surface at height *z*, or None."""
@@ -149,8 +163,8 @@ class _Meridian:
             qr, qz = r1 - r, z1 - z
             t = (qr * ez - qz * er) / den
             s = (qr * dz - qz * dr) / den
-            if t > 1e-4 and -1e-9 <= s <= 1.0 + 1e-9 and (best is None
-                                                         or t < best):
+            if t > _SELF_HIT_MM and -1e-9 <= s <= 1.0 + 1e-9 and (
+                    best is None or t < best):
                 best = t
         return best if best is not None else math.inf
 
@@ -290,11 +304,13 @@ def _too_deep(body_name, what, deg, offending):
                else f"z={zs[0]:.1f} mm")
     behind = (f"there is {wall:.1f} mm of material before the axis"
               if at_axis else f"the wall is {wall:.1f} mm thick")
+    excess = reach - wall
+    over = (f"{excess:.1f} mm too deep" if excess > 0.05 else
+            "right up to the far side, which leaves nothing")
     return (f"the {what} would break through {body_name!r} read at "
             f"{deg:.0f} deg, over {stretch}: at z={z:.1f} mm {behind} and the "
-            f"{what} cut {reach:.1f} mm into it, {reach - wall:.1f} mm too "
-            f"deep. Cut less than {wall:.1f} mm deep there, or move the band "
-            f"off the thin stretch")
+            f"{what} go {reach:.1f} mm into it, {over}. Go in less than "
+            f"{wall:.1f} mm there, or move the band off the thin stretch")
 
 
 def _measured(body_name, stated, readings):
@@ -437,16 +453,25 @@ def flute_band(body_name, count, flute_dia_mm, depth_mm, from_z_mm, to_z_mm,
                                   surface_dia_bottom_mm),
                                  ("surface_dia_top_mm", surface_dia_top_mm)),
               profiles[0])
-    if cut:
-        for mer, prof in zip(mers, profiles):
-            offending = []
-            for r, z, at in prof:
-                wall = mer.material_along(r, at, -1.0, 0.0)
-                if depth_mm >= wall - 1e-6:
-                    offending.append((z, depth_mm, wall, r - wall < 1e-3))
-            if offending:
-                raise KernelError(
-                    _too_deep(body_name, "flutes", mer.deg, offending))
+    # How far into the surface a flute reaches: a cut goes depth_mm in, and a
+    # raised one stands depth_mm proud with the rest of its circle sunk into
+    # the body. Either must stop short of the cavity: a raised flute whose
+    # foot lands tangent to the inner wall makes an invalid solid.
+    reach_in = depth_mm if cut else flute_dia_mm - depth_mm
+    what = "flutes" if cut else "flutes' feet"
+    for mer, prof in zip(mers, profiles):
+        offending = []
+        for r, z, at in prof:
+            wall = mer.material_along(r, at, -1.0, 0.0)
+            if reach_in >= wall - 1e-6:
+                offending.append((z, reach_in, wall, r - wall < 1e-3))
+        if offending:
+            raise KernelError(
+                _too_deep(body_name, what, mer.deg, offending)
+                + ("" if cut else
+                   f". A raised flute Ø{flute_dia_mm} mm standing "
+                   f"{depth_mm} mm proud sinks {reach_in:g} mm into the body; "
+                   f"make flute_dia_mm closer to depth_mm"))
 
     def axis_r(r):
         return (r - depth_mm + fr) if cut else (r + depth_mm - fr)
@@ -734,16 +759,18 @@ def radial_ribs(body_name, count, from_z_mm, to_z_mm, surface_dia_bottom_mm,
     for mer, prof in zip(mers, profiles):
         pts = [(r, z) for r, z, _at in prof]
         normals, miters, kinks = _normals_and_kinks(pts)
-        if cut:
-            offending = []
-            for (r, z, at), (nr, nz) in zip(prof, normals):
-                reach = height(z)
-                wall = mer.material_along(r, at, -nr, -nz)
-                if reach > 0 and reach >= wall - 1e-6:
-                    offending.append((z, reach, wall, r - wall * nr < 1e-3))
-            if offending:
-                raise KernelError(
-                    _too_deep(body_name, what, mer.deg, offending))
+        # A groove goes height(z) in; a raised rib has its foot STANDOFF_MM
+        # in. Either must stop short of the cavity.
+        offending = []
+        for (r, z, at), (nr, nz) in zip(prof, normals):
+            reach = height(z) if cut else STANDOFF_MM
+            wall = mer.material_along(r, at, -nr, -nz)
+            if reach > 0 and reach >= wall - 1e-6:
+                offending.append((z, reach, wall, r - wall * nr < 1e-3))
+        if offending:
+            raise KernelError(
+                _too_deep(body_name, what if cut else "ribs' feet", mer.deg,
+                          offending))
         foot = [(r - face * STANDOFF_MM * mr, z - face * STANDOFF_MM * mz)
                 for (r, z), (mr, mz) in zip(pts, miters)]
         top = [(r + face * height(z) * mr, z + face * height(z) * mz)
