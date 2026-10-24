@@ -8,6 +8,33 @@ No dimension in this note comes from memory. Where a part is named, its
 values are to be **read from the source listed and recorded with that
 source**; nothing below is a value.
 
+## 0. Why a library, and what goes in it
+
+Evidence of the failure: the iPhone case went wrong on dimensions read off the
+web; a live Pi 5 case guessed its standoffs on four runs; an RJ45 opening was
+cut at the wrong size. Each needed an exact value the model does not hold and
+research cannot reliably read, and a wrong value is a part that does not fit.
+
+**The test for an entry: a bought component that sits inside the design and
+that the agent would not design itself.** Motors, batteries and holders,
+boards (Raspberry Pi, Arduino), bearings, switches, display modules,
+connector modules. A part is admitted only with a body and interfaces that
+`place` can mate; a list of facts is not an entry (the agent can research
+facts, via `research.py`).
+
+Out of scope:
+- Things the agent designs (brackets, cases, gears).
+- Phones and other devices (decided: left out of the first version).
+- Fasteners: bought, but their geometry follows a standard formula, so they are
+  a later *generated* part category, not a first-batch entry.
+
+Counter-case, kept honest: better research might fix some of this more cheaply,
+and only the Pi cases have been fixed so far (by `BOARDS`, now being removed).
+The library earns its place only for parts that are common and exact-or-it-fails.
+An evidence pass over the benchmark briefs and run logs (which failures traced
+to a part's dimensions) should confirm the first batch before any entry is
+written.
+
 ## 1. What exists
 
 `agents/design_knowledge.py`: `BOARDS` (5 `Board`s: footprint, hole centres,
@@ -154,35 +181,27 @@ and `test_design_checks` fail.
 
 ## 7. First categories and first ~10 parts
 
-Order: **fasteners and connectors first**, boards second (open question Q1) —
-fasteners are defined by standards (no vendor licence problem, every design with
-screws needs them), and connectors are already half-present.
+Scope per section 0: bought components placed inside a design. Fasteners and
+phones are not in the first batch. Values are **read from the source when the
+entry is written**, never from memory; licence checked per source first.
 
-| # | Part | Category | Source to read values from | Licence note (to confirm before commit) |
+| # | Part | Category | Source to read values from | Licence note (to confirm) |
 |---|---|---|---|---|
-| 1 | ISO 4762 socket head cap screw, M2–M8 | fastener | ISO 4762 (dimensions) | Standard text is copyrighted; the dimensions as facts may be recorded with citation, the text not reproduced. Cross-check ASME/DIN equivalents for a second source |
-| 2 | ISO 4032 hex nut M2–M8 | fastener | ISO 4032 | as above |
-| 3 | ISO 7089/7380 washers, ISO 7380 button head | fastener | ISO 7089, ISO 7380 | as above |
-| 4 | Clearance and tap hole sizes (ISO 273, ISO 261 pitch) | fastener | ISO 273, ISO 724 | as above |
-| 5 | Heat-set insert, one family (e.g. M3) | fastener | one manufacturer's published drawing | datasheets usually free to read, redistribution unclear — **ask Q4** |
-| 6 | USB-C receptacle + plug envelope | connector | USB-IF USB Type-C spec (mechanical) | free download, but the spec's licence limits reuse; record measured dimensions with citation only |
-| 7 | USB-A, micro-USB, HDMI types A/D | connector | USB-IF; HDMI Licensing spec | HDMI spec is not freely available — use a manufacturer connector drawing, or measure |
-| 8 | Raspberry Pi 5 | board | Raspberry Pi mechanical drawing (datasheets.raspberrypi.com) | licence of the drawing unstated here; **to check**; second source: measure a board |
-| 9 | Raspberry Pi 4 B | board | same | same |
-| 10 | Arduino Uno R3 | board | Arduino's published datasheet/CAD page | Arduino hardware docs are published under Creative Commons; **check exact CC variant and its attribution/share-alike terms** |
-| 11 | NEMA 17 stepper (mounting face, shaft) | motion | NEMA ICS 16 / a manufacturer drawing | NEMA standard is paywalled; use manufacturer drawing |
-| 12 | 608 bearing | motion | ISO 15 (bearing boundary dimensions) | standard, facts only |
-| 13 | 18650 cell | power | IEC 61960 / cell datasheet | datasheet; confirm |
+| 1 | Raspberry Pi 5 | board | Raspberry Pi mechanical drawing (datasheets.raspberrypi.com) | terms unchecked; second source: measure a board |
+| 2 | Raspberry Pi 4 B | board | same | same |
+| 3 | Arduino Uno R3 | board | Arduino's published documentation | Arduino hardware docs are Creative Commons; confirm the variant and attribution terms |
+| 4 | NEMA 17 stepper | motion | one named manufacturer's drawing (NEMA standard is paywalled) | datasheet; redistribution unclear |
+| 5 | Hobby servo, SG90 class | motion | a manufacturer datasheet, plus measuring one | clones differ; pick one named model |
+| 6 | 608 bearing | motion | ISO 15 boundary dimensions | standard; facts cited, text not copied |
+| 7 | 18650 cell + single-cell holder | power | cell datasheet (IEC 61960 for size limits), a named holder's drawing | confirm |
+| 8 | USB-C breakout module | board/connector | a named module's drawing; USB-IF Type-C spec for the receptacle | spec licence limits reuse: record cited measurements only |
+| 9 | Small OLED display module | interface | a named module's datasheet | confirm |
+| 10 | Tactile switch / toggle switch | interface | a named part's datasheet | confirm |
 
-(11–13 stretch; ~10 are 1–10.) Phones are deliberately **not** first: they are
-the case that went wrong, their drawings are manufacturers' design guidelines
-with restrictive terms, and measured entries need calipers — the user's call
-(Q3).
-
-Rule for every row: the value is **read from the document in front of us**
-(or measured) when the entry is written; the source id, page and retrieval
-date go in `sources`; if the licence forbids keeping the number in the repo,
-the entry is not committed.
+Rule for every row: source id, page and retrieval date go in `sources`; if a
+licence forbids keeping the number in the repo, the entry is not committed and
+waits for a measurement. Entries are named models, not generic classes (a
+"servo" is not an entry; one specific servo is).
 
 ## 8. Tests (summary)
 
@@ -200,20 +219,20 @@ the entry is not committed.
 
 ## 9. Open questions (need answers before step 2)
 
-1. **First categories**: fasteners + connectors first (recommended), or boards
-   and devices as FRONTIER open question 10 suggests?
-2. **Entry format**: JSON files in `parts/` (recommended, user-editable) or
-   Python like `BOARDS`?
-3. **Phones/devices**: out of the first batch (recommended) until a measuring
-   workflow exists?
-4. **Licences**: may we record numbers read from manufacturer drawings whose
-   terms say nothing about redistribution, if cited? My default is no — such
-   values are held only after being re-measured, or the entry waits.
-5. **User parts**: private by default as the plan says; any sharing is out of
-   scope for the first version?
-6. **Verification bar**: is "two independent source kinds" enough for
-   `verified`, or must a purchased part be measured at least once?
-7. **Kernel dependency**: library data loads without the kernel (recommended);
-   solids are built on demand and cached. OK?
-8. **`Board`/`Connector` dataclasses**: keep as views (recommended) or retire at
-   the end of migration?
+Decided: devices/phones out; first batch is bought components, not fasteners;
+a part must be placeable (body + interfaces), not a fact list.
+
+1. **Entry format**: JSON files in `parts/` (recommended, user-editable), with
+   computed geometry as named generators; or Python like `BOARDS`?
+2. **Licences**: record numbers from drawings whose terms say nothing about
+   redistribution? Default: only if cited and re-measured, else the entry waits.
+3. **Evidence pass**: do it before writing entries (recommended)?
+4. **User parts**: private by default; sharing out of scope for version one?
+5. **Verification bar**: two independent source kinds, or at least one
+   physical measurement of a purchased part?
+6. **Kernel dependency**: data loads without the kernel; solids built on demand
+   and cached. OK?
+7. **`Board`/`Connector`**: keep as views over the library, or retire after
+   migration?
+8. **On-demand research**: may the lead research a missing part and propose an
+   entry (never auto-verified)?
