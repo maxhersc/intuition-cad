@@ -537,6 +537,19 @@ linear; it is now under 2. A cold start is about a second.
   Fusion way. That costs nothing but a replan on a plan that would have run.
 - **The kernel has its own settings folder** (`FREECAD_USER_HOME`), so it
   neither reads nor writes a FreeCAD the user has installed.
+- **Several designs open at once (MAX-62, 2026-10-24).** The kernel held one
+  document, so after a switch in the Mac app's sidebar the part in it was the
+  last one built and `sync_session` read that as `FOREIGN`. A request now
+  names its design (`design`, the front end's session id). The kernel keeps
+  the four most recently used open, one FreeCAD document each with its own
+  undo history, saves the least recently used into `~/Library/Application
+  Support/Athena/open-designs/<pid>/` and closes it when a fifth is named,
+  and reopens it, history included, the next time it is named. A request that
+  names none acts on the active document, as before. `llm.use_design` is how
+  the pipeline names it (`handle_input`, `sync_session`, every metered run);
+  the bridge, the mesh and an export name it too. Crash recovery follows: the
+  kernel autosaves each design to its own file and the client reopens up to
+  four after a restart. Tests: `test_kernel_designs`.
 - **Text** is drawn in the DejaVu Sans that FreeCAD ships. The fork should
   carry its own font file; `kernel/fonts/` is looked in first.
 

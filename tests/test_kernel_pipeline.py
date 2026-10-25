@@ -360,6 +360,7 @@ BOX_PLAN = {"design_intent": {"archetype": "Open box"},
                       "2. [extrude_rectangle] 'Box' box_length x box_width x "
                       "box_height",
                       "3. [shell_body] 'Box' wall 2, open top"]}
+llm.use_design("replay")        # the design the session below is about
 outcome, ctx = drive("geometryAgent", "geometry", BOX_PLAN, [
     {"tool": "run_actions", "actions": [
         {"action": "user_parameters",
@@ -626,6 +627,7 @@ import dataclasses  # noqa: E402
 import ledger  # noqa: E402
 import session as design_session  # noqa: E402
 
+llm.use_design("kernel-amend")      # the design the session below is about
 _o, _c = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
     {"tool": "run_actions", "actions": [
         {"action": e["action"], "plan_step": e["plan_step"], "args": e["args"]}

@@ -549,6 +549,25 @@ class DesignStatusPrinter:
 # Fusion IPC helpers
 # ═══════════════════════════════════════════════════════════════════════════
 
+#: The design (the front end's session id) the next kernel request is for.
+#: The kernel holds several designs open and a request that names none acts on
+#: whichever was used last, which is how switching designs in the Mac app's
+#: sidebar used to leave the kernel on the wrong part. Set by whoever begins a
+#: turn for a session (`use_design`); a request can still name another with
+#: `design=`. Fusion has one document per design already and ignores it.
+_active_design: str | None = None
+
+
+def use_design(design: str | None) -> None:
+    """Direct kernel requests at *design* from here on. None undirects them."""
+    global _active_design
+    _active_design = str(design) if design else None
+
+
+def active_design() -> str | None:
+    return _active_design
+
+
 def send_request_to_fusion(request_type: str, script: str | None = None,
                            *, timeout: float | None = None, **extra) -> dict:
     """
@@ -566,6 +585,7 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
     """
     if backend.is_kernel():
         return _kernel_request(request_type, script, timeout=timeout, **extra)
+    extra.pop("design", None)
 
     request_id = str(uuid.uuid4())
     request: dict = {"request_id": request_id, "type": request_type, **extra}
@@ -597,6 +617,9 @@ def _kernel_request(request_type: str, script: str | None = None,
     fields = dict(extra)
     if script is not None:
         fields["script"] = script
+    design = fields.pop("design", None) or _active_design
+    if design:
+        fields["design"] = design
     if request_type == "execute_script":
         # `render=False` is `no_render`'s request; the kernel's own word for
         # "no render" is an empty set of paths.
@@ -835,7 +858,8 @@ EXPORT_NEEDS_KERNEL = (
 EXPORT_TIMEOUT_SECONDS = 120.0
 
 
-def export_part(path: str | Path, bodies: list[str] | None = None) -> dict:
+def export_part(path: str | Path, bodies: list[str] | None = None,
+                design: str | None = None) -> dict:
     """Write the part as it stands to *path*, in the format its extension names.
 
     Returns the kernel's response with `path` (absolute) and `bytes` set.
@@ -861,6 +885,8 @@ def export_part(path: str | Path, bodies: list[str] | None = None) -> dict:
     scratch = Path(tempfile.mkdtemp(prefix=".athena-export-", dir=path.parent))
     written = scratch / path.name
     fields = {"bodies": list(bodies)} if bodies else {}
+    if design:
+        fields["design"] = design
     try:
         reply = send_request_to_fusion("export", path=str(written),
                                        timeout=EXPORT_TIMEOUT_SECONDS, **fields)

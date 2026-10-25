@@ -116,13 +116,16 @@ def _state():
 
 
 def _autosave():
-    path = os.environ.get("ATHENA_KERNEL_AUTOSAVE")
+    """Save the active design where a restarted kernel will find it. Returns
+    that file, or None when nothing was saved."""
+    path = model.autosave_path(model.active_design())
     if not path:
-        return
+        return None
     try:
         model.doc().saveCopy(path)
     except Exception:
-        pass
+        return None
+    return path
 
 
 def _render(request):
@@ -169,9 +172,9 @@ def handle_execute_script(request):
                 "state": _state(), "render_updated": False,
                 "rollback": {"aborted": True}}
     model.remember(document)
-    _autosave()
     return {"status": "success", "stdout": out.getvalue(), "error": None,
-            "state": _state(), "render_updated": _render(request)}
+            "state": _state(), "render_updated": _render(request),
+            "autosave": _autosave()}
 
 
 def handle_get_state(request):
@@ -197,26 +200,36 @@ def handle_revert(request):
                           "design that early (it was restarted since)"),
                 "render_updated": False,
                 "rollback": {"undone": 0, "complete": False}}
-    _autosave()
     return {"status": "success", "stdout": "", "error": None,
             "state": _state(), "render_updated": False,
-            "rollback": {"undone": dropped, "complete": True}}
+            "rollback": {"undone": dropped, "complete": True},
+            "autosave": _autosave()}
 
 
 def handle_new_document(request):
-    model.new_document(str(request.get("label") or "Athena"))
+    label = str(request.get("label") or "Athena")
+    design = request.get("design")
+    if design:
+        model.new_design(str(design), label)
+    else:
+        model.new_document(label)
     return {"status": "success", "stdout": "NEW DOCUMENT", "error": None,
-            "state": _state(), "render_updated": False}
+            "state": _state(), "render_updated": False,
+            "autosave": _autosave()}
 
 
 def handle_open_document(request):
     path = str(request.get("path") or "")
-    opened = App.openDocument(path)
-    opened.UndoMode = 1
-    App.setActiveDocument(opened.Name)
-    if opened.getObject(model.META) is None:
-        raise model.KernelError(f"{path} is not an Athena design")
-    model.history(opened)
+    design = request.get("design")
+    if design:
+        model.open_design(str(design), path)
+    else:
+        opened = App.openDocument(path)
+        opened.UndoMode = 1
+        App.setActiveDocument(opened.Name)
+        if opened.getObject(model.META) is None:
+            raise model.KernelError(f"{path} is not an Athena design")
+        model.history(opened)
     return {"status": "success", "stdout": "", "error": None,
             "state": _state(), "render_updated": False}
 
@@ -226,6 +239,23 @@ def handle_save_document(request):
     model.doc().saveCopy(path)
     return {"status": "success", "stdout": path, "error": None,
             "state": {}, "render_updated": False}
+
+
+def handle_close_document(request):
+    """Close a design for good. Answers `closed: false` for one not held."""
+    design = str(request.get("design") or "")
+    if not design:
+        raise model.KernelError("close_document needs a design")
+    closed = model.close_design(design)
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "closed": closed}
+
+
+def handle_designs(request):
+    """Which designs are open, which are saved aside, and which is active."""
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, **model.designs(),
+            "active": model.active_design()}
 
 
 def handle_export(request):
@@ -363,12 +393,39 @@ HANDLERS = {
     "new_document": handle_new_document,
     "open_document": handle_open_document,
     "save_document": handle_save_document,
+    "close_document": handle_close_document,
+    "designs": handle_designs,
     "export": handle_export,
     "mesh": handle_mesh,
     "render": handle_render,
     "describe": handle_describe,
     "lookup": handle_lookup,
 }
+
+
+#: The requests that act on a design's document. One that names a design
+#: (`design`: the front end's session id) finds it activated first, so the
+#: part it reads or changes is that design's and nobody else's.
+ON_A_DESIGN = frozenset({
+    "execute_script", "get_state", "revert", "save_document", "export",
+    "mesh", "render"})
+
+
+def _dispatch(kind, request):
+    handler = HANDLERS.get(kind)
+    if handler is None:
+        return {"status": "failure", "stdout": "", "state": {},
+                "error": f"unknown request type {kind!r}",
+                "render_updated": False}
+    design = request.get("design")
+    try:
+        if design and kind in ON_A_DESIGN:
+            model.activate(str(design))
+        return handler(request)
+    except BaseException as exc:
+        return {"status": "failure", "stdout": "",
+                "error": f"{type(exc).__name__}: {exc}",
+                "state": _state(), "render_updated": False}
 
 
 def _send(payload):
@@ -407,19 +464,8 @@ def main():
         kind = request.get("type")
         if kind == "quit":
             break
-        handler = HANDLERS.get(kind)
         started = time.time()
-        if handler is None:
-            reply = {"status": "failure", "stdout": "", "state": {},
-                     "error": f"unknown request type {kind!r}",
-                     "render_updated": False}
-        else:
-            try:
-                reply = handler(request)
-            except BaseException as exc:
-                reply = {"status": "failure", "stdout": "",
-                         "error": f"{type(exc).__name__}: {exc}",
-                         "state": _state(), "render_updated": False}
+        reply = _dispatch(kind, request)
         reply["request_id"] = request.get("request_id")
         reply["seconds"] = round(time.time() - started, 3)
         reply["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S")

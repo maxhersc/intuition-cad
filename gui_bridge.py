@@ -176,7 +176,8 @@ class Bridge:
         try:
             scratch = MESH_PATH.with_suffix(".writing.json")
             reply = llm.send_request_to_fusion("mesh", path=str(scratch),
-                                               timeout=60)
+                                               timeout=60,
+                                               design=self.session)
             info = reply.get("mesh") or {}
             if reply.get("status") != "success" or not scratch.exists():
                 return
