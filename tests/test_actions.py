@@ -117,13 +117,6 @@ SAMPLE = {
                   "closure": "screws", "wall_mm": 2.4, "lid_mm": 2.5,
                   "corner_r_mm": 5, "center_x_mm": 10, "center_y_mm": -4,
                   "screw": "M2.5", "base_body": "Case", "lid_body": "Cover"},
-    # Off the default on every slot: a sharp-cornered article would leave
-    # the cavity square, so give it a radius the concentric arithmetic uses.
-    "fitted_case": {"article_length_mm": 170, "article_width_mm": 48,
-                    "article_thickness_mm": 21, "article_corner_r_mm": 6,
-                    "wall_mm": 2.4, "clearance_mm": 0.3, "lip_mm": 2,
-                    "edge_r_mm": 1.5, "center_x_mm": 5, "center_y_mm": -3,
-                    "body_name": "Sleeve"},
     "hinge": {"base_body": "Box", "lid_body": "Lid", "edge": "max_x",
               "pin_dia_mm": 4, "knuckles": 3, "span_mm": 40,
               "clearance_mm": 0.3, "gap_mm": 0.5, "wall_mm": 2.4,

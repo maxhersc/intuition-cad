@@ -93,7 +93,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds forty-three: `user_parameters`, `revolve_profile`,
+  holds forty-two: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -102,7 +102,7 @@ be true and so "succeeded" having done nothing.
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
   `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`,
-  `gear_train`, `stack_gear`, `assemble_gears`, `enclosure`, `fitted_case`.
+  `gear_train`, `stack_gear`, `assemble_gears`, `enclosure`.
   **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the

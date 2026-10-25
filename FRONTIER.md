@@ -577,7 +577,7 @@ vocabulary to think in.
   (rim and foot diameters), `revolve_curved_profile` (bulge), `clear_void`.
   Mugs: `sweep_handle`. Bands on a round body: `flute_band`, `groove`,
   `radial_ribs`, `perforate_surface`. Case macros: `enclosure`,
-  `fitted_case`, `hinge`, `pin_socket`. Gears: `spur_gear`, `stack_gear`,
+  `hinge`, `pin_socket`. Gears: `spur_gear`, `stack_gear`,
   `gear_train`, `assemble_gears`.
 - **The general ones are narrower than they look.** Most shapes start on a
   horizontal plane at a `base_z`; only `face_pocket`, `rod` and `angled_cut`
@@ -647,7 +647,7 @@ which part of the surface did not fit and by how much, not a generic depth
 complaint. This is item 3 of `PROMPT_FRONTIER_PIVOT.md` (the vase), done
 once for every surface feature.
 
-**4. Part kinds as a library on the core.** Enclosures, fitted cases,
+**4. Part kinds as a library on the core.** Enclosures,
 hinges, pin sockets and gears hold real knowledge: lid fits, knuckle
 clearances, involute teeth. They become library functions written in core
 operations, which the agent can call, read or ignore. They are no longer
