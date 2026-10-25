@@ -2963,10 +2963,24 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
                       *targets.unfamiliar,
                       ctx.brief])
 
+    #: The NAMED things this pass is about, so a page that is about something
+    #: else is set aside rather than read (`research.screen`), and the pages
+    #: named on purpose — the user's links, the maker's drawing — that are not.
+    names = research.topic_names(
+        targets, ctx.research.subject if ctx.research is not None else "")
+    protected = set(targets.urls) | set(research.maker_drawings(targets.device))
+
+    def _screen(source: research.Source) -> None:
+        """Set aside a page that is not about the subject, and say so once."""
+        why = research.screen(source, names, protected)
+        if why:
+            emit("note", detail=True, text="page set aside — " + why)
+
     def _fetch(url: str) -> None:
         if any(s.url == url or s.final_url == url for s in sources):
             return              # already read; re-reading buys nothing
         source = research.fetch(url, focus=focus)
+        _screen(source)
         sources.append(source)
         emit("source", url=url, title=source.title, ok=source.ok,
              error=source.error, chars=len(source.text))
@@ -2983,6 +2997,15 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
                           f"({offline[:160]}) — not tried again for this pass")
         emit("note", text=f"Research skipped: the web is unreachable ({offline[:120]}).")
         return result
+
+    def _checked(facts: list) -> list:
+        """The quote check's facts, graded again for who stands behind them:
+        a maker's drawing, or two independent pages, or neither
+        (`research.cross_check`). Run where an answer is FINAL, on every fact
+        together, so a fact held back can still be confirmed by a later one."""
+        trusted = tuple(targets.urls) + tuple(
+            s.final_url for s in sources if s.url in targets.urls)
+        return research.cross_check(facts, sources, names, trusted)
 
     def _search(query: str) -> None:
         """Search, then READ the results — the harness, not the researcher.
@@ -3014,6 +3037,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             fetched = list(pool.map(
                 lambda url: research.fetch(url, focus=focus), urls))
         for source in fetched:
+            _screen(source)
             sources.append(source)
             emit("source", url=source.url, title=source.title, ok=source.ok,
                  error=source.error, chars=len(source.text))
@@ -3104,7 +3128,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             # stage's catch-all and the run went on with no research at all.
             if held is None:
                 raise
-            result.facts, result.coverage = held
+            result.facts, result.coverage = _checked(held[0]), held[1]
             emit("note", detail=True,
                  text="the researcher's next answer could not be read — the "
                       "held findings stand")
@@ -3224,7 +3248,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
                      text="findings held — classes of device feature "
                           "unaccounted for: " + ", ".join(k for k, _ in gaps))
                 continue
-            result.facts = facts_out
+            result.facts = _checked(facts_out)
             result.coverage = coverage
             break
         if tool == "skip":
@@ -3235,7 +3259,7 @@ def _run_research(ctx: PipelineContext, targets: research.Targets,
             # spec was written from "no verified facts". The held answer
             # stands, its missing classes recorded as unstated.
             if held is not None:
-                result.facts, result.coverage = held
+                result.facts, result.coverage = _checked(held[0]), held[1]
                 emit("note", detail=True,
                      text="the researcher skipped after its findings were "
                           "held — the held findings stand")
@@ -3448,8 +3472,9 @@ def _request_outcome(result: research.Research) -> str:
     if result.skipped:
         return f"nothing found — the researcher stopped: {result.skipped}"
     if result.unverified():
-        return ("nothing VERIFIED — every answer came back recalled or "
-                "unsupported, which is a guess and not research")
+        return ("nothing VERIFIED — every answer came back recalled, "
+                "unsupported, from a single source, conflicting or "
+                "implausible, which is a guess and not research")
     return "nothing found"
 
 
@@ -8016,11 +8041,15 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         if ctx.research.skipped:
             lines.append(f"  skipped: {ctx.research.skipped}")
         for source in ctx.research.sources:
-            state = f"{len(source.text)} chars" if source.ok else f"FAILED: {source.error}"
+            state = (f"{len(source.text)} chars" if source.ok
+                     else f"DROPPED: {source.dropped}" if source.dropped
+                     else f"FAILED: {source.error}")
             lines.append(f"  read {source.final_url or source.url}  ({state})")
         for fact in ctx.research.facts:
             lines.append(f"  [{fact.status}] {fact.field} = {fact.value}"
-                         + (f"  ({fact.note})" if fact.note else ""))
+                         + (f"  ({fact.note})" if fact.note else "")
+                         + (f"  <- {fact.tier}: {fact.best_source}"
+                            if fact.tier and fact.verified() else ""))
 
     if ctx.attempts:
         lines.append("")

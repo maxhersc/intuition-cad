@@ -42,6 +42,17 @@ from agents import design_knowledge
 #: The module's own search, before any case below replaces it.
 _REAL_SEARCH = research.search
 
+# THE SECTIONS BELOW TEST THE LOOP'S PLUMBING — turns, budgets, refusals,
+# merging, what reaches which prompt — with one-page fixtures that name no
+# subject and cite one site. Under MAX-32 such a page is set aside as off
+# topic, or its fact is UNVERIFIED for want of a second source, and neither is
+# what those sections are about. The two checks are switched off for them and
+# switched back on in the MAX-32 section at the end, which tests relevance,
+# ranking and cross-checking directly and through the real stage.
+_REAL_SCREEN, _REAL_CROSS_CHECK = research.screen, research.cross_check
+research.screen = lambda *_a, **_k: ""
+research.cross_check = lambda facts, *_a, **_k: facts
+
 # ═══════════════════════════════════════════════════════════════════════════
 section("the trigger stays silent on briefs with nothing to look up")
 # ═══════════════════════════════════════════════════════════════════════════
@@ -3091,5 +3102,350 @@ check("held findings stand when the researcher's next answer cannot be read",
       _garbled is not None and len(_garbled.verified()) == 1,
       _garbled and _garbled.facts)
 
+# ═══════════════════════════════════════════════════════════════════════════
+section("MAX-32: ranked sources, cross-checks, no false VERIFIED")
+# ═══════════════════════════════════════════════════════════════════════════
+# 20261013_212729 read "List of Xbox 360 accessories", "Computer mouse" and
+# "Dell Inspiron laptops" for an iPhone 16 and marked four button positions
+# VERIFIED at the same 0.45 mm. The 0.45s were quoted off one drawing's labels;
+# nothing asked whether anyone else said so, whether the pages were about the
+# phone, or whether one figure under four features was a measurement.
+research.screen, research.cross_check = _REAL_SCREEN, _REAL_CROSS_CHECK
+PHONE = ["iPhone 16"]
+APPLE = "https://developer.apple.com/download/files/accessories/dimensional-drawings/iphone-16.pdf"
+SHOP = "https://www.phone-case-guide.example/iphone-16-case-sizes"
+WIKI = "https://en.wikipedia.org/wiki/IPhone_16"
+GSMA = "https://www.gsmarena.com/apple_iphone_16-13317.php"
 
-raise SystemExit(report(min_checks=322))
+
+def _src(url, title, text, pdf=False):
+    return research.Source(url=url, final_url=url, title=title, text=text, pdf=pdf)
+
+
+def _facts(source, rows, graded_against=None):
+    """Quote-checked facts: `rows` are (field, value_mm, quote)."""
+    raw = [{"field": f, "value": f"{v:g} mm", "value_mm": v, "source": source.url,
+            "quote": q} for f, v, q in rows]
+    return research.verify(raw, graded_against or [source])
+
+
+_XBOX = _src("https://en.wikipedia.org/wiki/List_of_Xbox_360_accessories",
+             "List of Xbox 360 accessories - Wikipedia",
+             "The Xbox 360 had many accessories: controllers, headsets and "
+             "a Kinect sensor. The wireless controller is 150 mm wide.")
+_MOUSE = _src("https://en.wikipedia.org/wiki/Computer_mouse",
+              "Computer mouse - Wikipedia",
+              "A computer mouse is a pointing device. A typical mouse has "
+              "two buttons and a scroll wheel.")
+_DELL = _src("https://en.wikipedia.org/wiki/Dell_Inspiron_laptops",
+             "Dell Inspiron laptops - Wikipedia",
+             "Dell Inspiron is a line of laptops sold since 1997.")
+_PHONE_PAGE = _src(SHOP, "iPhone 16 case sizes",
+                   "iPhone 16 button positions. SIDE BUTTON 0.45. ACTION BUTTON "
+                   "0.45. (+) VOLUME BUTTON 0.45. (-) VOLUME BUTTON 0.45.")
+
+import copy as _copy
+#: Untouched copies, for the replay below: `screen` empties a page it drops.
+_FRESH = {_p.url: _copy.deepcopy(_p) for _p in (_XBOX, _MOUSE, _DELL)}
+
+# --- relevance --------------------------------------------------------------
+for _page in (_XBOX, _MOUSE, _DELL):
+    _why = research.screen(_page, PHONE)
+    check(f"an off-topic page is dropped: {_page.title[:28]}",
+          bool(_why) and not _page.ok and _page.dropped == _why
+          and not _page.text, _why)
+    check(f"  ...the reason names the page and the subject: {_page.title[:28]}",
+          "iPhone 16" in _why and _page.title[:12] in _why, _why)
+check("the page about the phone is kept and marked as naming the device",
+      research.screen(_PHONE_PAGE, PHONE) == "" and _PHONE_PAGE.ok
+      and _PHONE_PAGE.relevance == "device", _PHONE_PAGE.relevance)
+_se = _src("https://en.wikipedia.org/wiki/IPhone_SE_(3rd_generation)",
+           "iPhone SE (3rd generation) - Wikipedia", "The iPhone SE is 138.4 mm tall.")
+research.screen(_se, PHONE)
+check("a page about the product line, not this model, is kept as 'family'",
+      _se.ok and _se.relevance == "family", _se.relevance)
+_pdf = _src(APPLE, "PDF: iphone-16.pdf", "PRODUCT WIDTH 71.63 SIDE BUTTON 0.45", True)
+research.screen(_pdf, PHONE)
+check("a drawing whose file name is the device is the device",
+      _pdf.ok and _pdf.relevance == "device", _pdf.relevance)
+_unjudged = _src("https://example.com/x", "Tape", "Tape rolls are 25 mm.")
+check("with no named subject nothing is dropped (a class of object is not judged)",
+      research.screen(_unjudged, []) == "" and _unjudged.ok)
+_linked = _src("https://example.com/mine", "My page", "A thing.")
+check("a page the user linked is never dropped",
+      research.screen(_linked, PHONE, protected=("https://example.com/mine",)) == ""
+      and _linked.ok)
+check("topic_names takes a product, never a class of object",
+      research.topic_names(research.Targets(subjects=["iPhone 16"],
+                                            unfamiliar=["tape dispenser"],
+                                            article="each card"))
+      == ["iPhone 16"])
+
+# --- source ranking ---------------------------------------------------------
+check("the maker's drawing on the maker's host ranks first",
+      research.source_rank(APPLE, pdf=True, names=["Apple iPhone 16"])[0] == 0)
+check("the maker's ordinary page ranks second, and is not a drawing",
+      research.source_rank("https://www.apple.com/iphone/",
+                           names=["Apple iPhone 16"])[0] == 1)
+check("Wikipedia is a reference, ahead of an unknown page",
+      research.source_rank(WIKI, names=PHONE)[0] == 2
+      < research.source_rank(SHOP, names=PHONE)[0] == 3)
+check("a marketplace ranks last",
+      research.source_rank("https://www.amazon.com/dp/B0", names=PHONE)[0] == 4)
+check("a page the user linked ranks as a primary source",
+      research.source_rank(SHOP, names=PHONE, trusted=(SHOP,))[0] == 0)
+check("two pages of one site are one site, not two sources",
+      research._site("https://en.wikipedia.org/a") == research._site("https://de.wikipedia.org/b")
+      and research._site("https://www.bbc.co.uk/x") == "bbc.co.uk")
+
+# --- the 20261013 pattern: irrelevant pages, one figure under four features ----
+_run_pages = [_pdf, _se, _PHONE_PAGE]
+_rows = [("side_button_position", 0.45, "SIDE BUTTON 0.45"),
+         ("action_button_position", 0.45, "ACTION BUTTON 0.45"),
+         ("volume_up_button_position", 0.45, "(+) VOLUME BUTTON 0.45"),
+         ("volume_down_button_position", 0.45, "(-) VOLUME BUTTON 0.45")]
+_repeat = research.cross_check(_facts(_PHONE_PAGE, _rows, _run_pages),
+                               _run_pages, names=["Apple iPhone 16"])
+check("pattern 20261013: four buttons at one 0.45 mm from one ordinary page: "
+      "nothing VERIFIED",
+      not any(f.verified() for f in _repeat), [f.status for f in _repeat])
+check("  ...the repeat is called out as suspect, naming the count",
+      all("suspect" in f.note and "4 different features" in f.note for f in _repeat),
+      _repeat[0].note)
+_maker_pdf = _src(APPLE, "PDF: iphone-16.pdf",
+                  "SIDE BUTTON 0.45 ACTION BUTTON 0.45 (+) VOLUME BUTTON 0.45 "
+                  "(-) VOLUME BUTTON 0.45", True)
+_repeat_maker = research.cross_check(
+    _facts(_maker_pdf, _rows, [_maker_pdf]), [_maker_pdf], names=["Apple iPhone 16"])
+check("  ...even off the maker's own drawing, which would otherwise stand alone",
+      not any(f.verified() for f in _repeat_maker),
+      [(f.status, f.note[:40]) for f in _repeat_maker])
+check("two features at one value are a coincidence, not a pattern",
+      sum(f.verified() for f in research.cross_check(
+          _facts(_maker_pdf, _rows[:2], [_maker_pdf]), [_maker_pdf],
+          names=["Apple iPhone 16"])) == 2)
+_holes = [("mounting_hole_1_position", 3.5, "hole 3.5 mm from the edge"),
+          ("mounting_hole_2_position", 3.5, "hole 3.5 mm from the edge"),
+          ("mounting_hole_3_position", 3.5, "hole 3.5 mm from the edge"),
+          ("mounting_hole_4_position", 3.5, "hole 3.5 mm from the edge")]
+_board = _src("https://datasheets.raspberrypi.com/rpi5/drawing.pdf", "PDF: drawing.pdf",
+              "hole 3.5 mm from the edge", True)
+check("four mounting holes at one inset are one feature, not a repeat",
+      all(f.verified() for f in research.cross_check(
+          _facts(_board, _holes, [_board]), [_board], names=["Raspberry Pi 5"])))
+
+# --- one source, two sources, disagreement -------------------------------------
+_a = _src(SHOP, "iPhone 16 sizes", "iPhone 16 width 71.6 mm.")
+_b = _src(GSMA, "Apple iPhone 16 - gsmarena", "Apple iPhone 16 Width: 71.6 mm.")
+for _x in (_a, _b):
+    research.screen(_x, PHONE)
+_one = research.cross_check(_facts(_a, [("device_width", 71.6, "width 71.6 mm")], [_a]),
+                            [_a], names=PHONE)[0]
+check("ONE ordinary source: UNVERIFIED, not VERIFIED",
+      _one.status == research.UNVERIFIED and not _one.verified(), _one.status)
+check("  ...and the note says it is one source, in words",
+      "only one source" in _one.note, _one.note)
+_two = research.cross_check(
+    _facts(_a, [("device_width", 71.6, "width 71.6 mm")], [_a, _b])
+    + _facts(_b, [("device_width", 71.63, "Width: 71.6 mm")], [_a, _b]),
+    [_a, _b], names=PHONE)
+check("TWO independent sources that agree: both VERIFIED",
+      [f.status for f in _two] == [research.VERIFIED, research.VERIFIED],
+      [(f.status, f.note) for f in _two])
+check("  ...each records who else stated it, and its best source",
+      _two[0].agreed_by == [GSMA] and _two[0].best_source in (SHOP, GSMA)
+      and _two[0].tier, (_two[0].agreed_by, _two[0].tier))
+_scan = research.cross_check(_facts(_a, [("device_width", 71.6, "width 71.6 mm")], [_a, _b]),
+                             [_a, _b], names=PHONE)[0]
+check("a second page that states the same number is found by the harness itself",
+      _scan.verified() and _scan.agreed_by == [GSMA], (_scan.status, _scan.agreed_by))
+_en = _src(WIKI, "iPhone 16", "iPhone 16 width 71.6 mm")
+_de = _src("https://de.wikipedia.org/wiki/IPhone_16", "iPhone 16", "iPhone 16 width 71.6 mm")
+_same_site = research.cross_check(
+    _facts(_en, [("device_width", 71.6, "width 71.6 mm")], [_en, _de]),
+    [_en, _de], names=PHONE)[0]
+check("two pages of the same site are one source: UNVERIFIED",
+      _same_site.status == research.UNVERIFIED, _same_site.status)
+_both = research.cross_check(
+    _facts(_en, [("device_width", 71.6, "width 71.6 mm")], [_en, _de])
+    + _facts(_de, [("device_width", 71.6, "width 71.6 mm")], [_en, _de]),
+    [_en, _de], names=PHONE)
+check("two FACTS from two pages of one site are still one source: UNVERIFIED",
+      [f.status for f in _both] == [research.UNVERIFIED] * 2,
+      [f.status for f in _both])
+_se2 = _src("https://www.gsmarena.com/apple_iphone_se_2022.php", "iPhone SE", "iPhone SE width 71.6 mm")
+research.screen(_se2, PHONE)
+_fam2 = research.cross_check(_facts(_a, [("device_width", 71.6, "width 71.6 mm")], [_a, _se2]),
+                             [_a, _se2], names=PHONE)[0]
+check("a page about another model of the line does not corroborate",
+      _fam2.status == research.UNVERIFIED and _se2.relevance == "family",
+      (_fam2.status, _se2.relevance))
+_c = _src(GSMA, "Apple iPhone 16 - gsmarena", "Apple iPhone 16 Width: 78.1 mm.")
+research.screen(_c, PHONE)
+_conflict = research.cross_check(
+    _facts(_a, [("device_width", 71.6, "width 71.6 mm")], [_a, _c])
+    + _facts(_c, [("device_width", 78.1, "Width: 78.1 mm")], [_a, _c]),
+    [_a, _c], names=PHONE)
+check("independent sources that disagree: both CONFLICTING",
+      [f.status for f in _conflict] == [research.CONFLICTING] * 2,
+      [f.status for f in _conflict])
+check("  ...with both numbers in the note",
+      all("71.6" in f.note and "78.1" in f.note for f in _conflict),
+      _conflict[0].note)
+_width_pdf = _src(APPLE, "PDF: iphone-16.pdf", "PRODUCT WIDTH 71.63", True)
+_maker_wins = research.cross_check(
+    _facts(_width_pdf, [("device_width", 71.63, "PRODUCT WIDTH 71.63")]),
+    [_width_pdf], names=["Apple iPhone 16"])[0]
+check("ONE maker drawing is enough: VERIFIED, tier says so",
+      _maker_wins.verified() and "manufacturer" in _maker_wins.tier,
+      (_maker_wins.status, _maker_wins.tier))
+_linked_fact = research.cross_check(
+    _facts(_a, [("device_width", 71.6, "width 71.6 mm")], [_a]), [_a], names=PHONE,
+    trusted=(SHOP,))[0]
+check("one page the user linked is enough",
+      _linked_fact.verified() and _linked_fact.tier == research.USER_LINK)
+
+# --- plausibility ---------------------------------------------------------------
+_apple = _src(APPLE, "PDF: iphone-16.pdf",
+              "PRODUCT LENGTH 147.64 PRODUCT WIDTH 71.63 USB-C PORT CENTER POSITION 300 "
+              "BUTTON WIDTH 400 THICKNESS 0 OVERALL HEIGHT 9000", True)
+_out = research.cross_check(_facts(_apple, [
+    ("product_length", 147.64, "PRODUCT LENGTH 147.64"),
+    ("product_width", 71.63, "PRODUCT WIDTH 71.63"),
+    ("usb_c_port_center_position", 300.0, "USB-C PORT CENTER POSITION 300"),
+    ("button_width", 400.0, "BUTTON WIDTH 400"),
+    ("camera_overall_height", 9000.0, "OVERALL HEIGHT 9000")], [_apple]),
+    [_apple], names=["Apple iPhone 16"])
+check("the phone's own sizes still verify off its drawing",
+      _out[0].verified() and _out[1].verified(), [f.status for f in _out[:2]])
+check("a position outside the phone's own outline is REJECTED",
+      _out[2].status == research.REJECTED and "outline" in _out[2].note,
+      (_out[2].status, _out[2].note))
+check("a feature larger than the whole object is REJECTED",
+      _out[3].status == research.REJECTED, (_out[3].status, _out[3].note))
+check("a size beyond any sane range is REJECTED",
+      _out[4].status == research.REJECTED and "sane range" in _out[4].note,
+      (_out[4].status, _out[4].note))
+check("a rejected number is not among the verified",
+      not [f for f in _out if f.verified() and f.value_mm in (300.0, 400.0, 9000.0)])
+
+# --- what the agents are shown --------------------------------------------------
+_shown = research.render(research.Research(
+    subject="iPhone 16", facts=[_two[0], _one],
+    sources=[_a, _b, _XBOX, _MOUSE]))
+check("a VERIFIED line says who stated it",
+      "verified:" in _shown and "state the same number" in _shown, _shown)
+check("an UNVERIFIED line says it is one source, under the guess heading",
+      "UNVERIFIED — treat as a guess" in _shown and "[UNVERIFIED]" in _shown
+      and "only one source" in _shown, _shown)
+check("dropped pages are listed with the reason",
+      "set aside as not about the subject" in _shown
+      and "Xbox 360" in _shown and "do not name" in _shown, _shown)
+check("the rank text defines what VERIFIED means now",
+      "two independent sites agree" in _shown, _shown)
+_shown2 = research.render(research.Research(subject="iPhone 16", facts=_conflict + _out[2:3]))
+check("CONFLICTING gets its own heading and both numbers",
+      "CONFLICTING — independent sources give different numbers" in _shown2
+      and "71.6" in _shown2 and "78.1" in _shown2, _shown2)
+check("a REJECTED number is shown as rejected, under the guess heading",
+      "[REJECTED]" in _shown2 and "implausible" in _shown2, _shown2)
+check("a conflict is not offered as research",
+      "VERIFIED —" not in _shown2.split("CONFLICTING")[0], _shown2)
+
+
+# --- through the real stage: the 20261013 run, replayed with the fetch mocked ---
+_PAGES = {
+    APPLE: _src(APPLE, "PDF: iphone-16.pdf",
+                "iPhone 16 PRODUCT LENGTH 147.64 PRODUCT WIDTH 71.63 SIDE BUTTON 0.45 "
+                "ACTION BUTTON 0.45 (+) VOLUME BUTTON 0.45 (-) VOLUME BUTTON 0.45", True),
+    **_FRESH,
+}
+_COVERED = {"ports": "none", "controls": "none", "optics": "none",
+            "audio": "none", "face": "none"}
+_PHONE_FACTS = [
+    {"field": "product_length", "value": "147.64 mm", "value_mm": 147.64,
+     "source": APPLE, "quote": "PRODUCT LENGTH 147.64"},
+    *[{"field": f, "value": "0.45 mm", "value_mm": 0.45, "source": APPLE,
+       "quote": q} for f, _v, q in _rows]]
+
+
+def _replay(brief, pages, facts, hits):
+    """Run the real research stage with only the network and the model scripted."""
+    saved = (pipeline.get_agent_decision, research.search, research.fetch)
+    pipeline.get_agent_decision = lambda *_a, **_k: {
+        "thought": "t", "tool": "findings", "subject": "Apple iPhone 16",
+        "summary": "s", "facts": facts, "coverage": _COVERED}
+    research.search = lambda q: list(hits)
+    research.fetch = lambda url, **_k: pages.get(url) or research.Source(
+        url=url, error="HTTP 404")
+    try:
+        return pipeline.stage_research(pipeline.PipelineContext(brief=brief))
+    finally:
+        pipeline.get_agent_decision, research.search, research.fetch = saved
+
+
+_hits = [(p_.title, p_.url) for p_ in (_XBOX, _MOUSE, _DELL)]
+_ran = _replay("Make a phone case for an iPhone 16",
+               _copy.deepcopy(_PAGES), _PHONE_FACTS, _hits)
+_buttons = [f for f in _ran.facts if f.field.endswith("button_position")]
+check("replay of 20261013: the stage ran and graded the four button facts",
+      _ran is not None and len(_buttons) == 4, _ran and [f.field for f in _ran.facts])
+check("  ...none of the four 0.45 mm positions is VERIFIED",
+      not any(f.verified() for f in _buttons), [f.status for f in _buttons])
+check("  ...but the phone's length, from the maker's own drawing, still is",
+      any(f.field == "product_length" and f.verified() for f in _ran.facts),
+      [(f.field, f.status, f.note) for f in _ran.facts])
+check("  ...and the Xbox, mouse and Dell pages are reported dropped, with why",
+      sorted(s_.title[:12] for s_ in _ran.dropped())
+      == ["Computer mou", "Dell Inspiro", "List of Xbox"]
+      and all("iPhone 16" in s_.dropped for s_ in _ran.dropped()),
+      [(s_.title, s_.dropped) for s_ in _ran.dropped()])
+check("  ...none of them is among the pages read",
+      not any(s_.title.startswith(("List of Xbox", "Computer mouse", "Dell"))
+              for s_ in _ran.read()))
+check("  ...and what the agents are shown says all of it",
+      "set aside as not about the subject" in research.render(_ran)
+      and "suspect" in research.render(_ran), research.render(_ran)[-900:])
+
+_JETSON_A = _src("https://www.nvidia.example/jetson-nano", "Jetson Nano Developer Kit",
+                 "Jetson Nano Developer Kit. Board width: 100 mm. Board length: 80 mm.")
+_JETSON_B = _src("https://www.board-guide.example/jetson-nano", "NVIDIA Jetson Nano review",
+                 "The Jetson Nano measures 80 mm long and 100 mm wide.")
+_JETSON_FACT = [{"field": "board_width", "value": "100 mm", "value_mm": 100.0,
+                 "source": _JETSON_A.url, "quote": "Board width: 100 mm"}]
+_two_src = _replay("Make a case for a Jetson Nano",
+                   {_JETSON_A.url: _copy.deepcopy(_JETSON_A),
+                    _JETSON_B.url: _copy.deepcopy(_JETSON_B)}, _JETSON_FACT,
+                   [("a", _JETSON_A.url), ("b", _JETSON_B.url)])
+check("through the stage: a second independent page that says it makes it VERIFIED",
+      len(_two_src.verified()) == 1
+      and _two_src.verified()[0].agreed_by == [_JETSON_B.url],
+      [(f.status, f.note) for f in _two_src.facts])
+_one_src = _replay("Make a case for a Jetson Nano",
+                   {_JETSON_A.url: _copy.deepcopy(_JETSON_A)}, _JETSON_FACT,
+                   [("a", _JETSON_A.url)])
+check("through the stage: one page alone is UNVERIFIED",
+      not _one_src.verified() and _one_src.facts[0].status == research.UNVERIFIED,
+      [(f.status, f.note) for f in _one_src.facts])
+check("  ...and the outcome the asking stage reads says nothing was verified",
+      pipeline._request_outcome(_one_src).startswith("nothing VERIFIED"),
+      pipeline._request_outcome(_one_src))
+_clash_b = _src("https://www.board-guide.example/jetson-nano", "NVIDIA Jetson Nano review",
+                "The Jetson Nano measures 80 mm long and 90 mm wide.")
+_clash = _replay("Make a case for a Jetson Nano",
+                 {_JETSON_A.url: _copy.deepcopy(_JETSON_A), _clash_b.url: _clash_b},
+                 _JETSON_FACT + [{"field": "board_width", "value": "90 mm",
+                                  "value_mm": 90.0, "source": _clash_b.url,
+                                  "quote": "90 mm wide"}],
+                 [("a", _JETSON_A.url), ("b", _clash_b.url)])
+check("through the stage: two pages that disagree are CONFLICTING, both numbers kept",
+      [f.status for f in _clash.facts] == [research.CONFLICTING] * 2
+      and all("100" in f.note and "90" in f.note for f in _clash.facts),
+      [(f.status, f.note) for f in _clash.facts])
+_linked_run = _replay("Make a case for the board on https://www.nvidia.example/jetson-nano",
+                      {_JETSON_A.url: _copy.deepcopy(_JETSON_A)}, _JETSON_FACT, [])
+check("a page the user linked verifies alone",
+      len(_linked_run.verified()) == 1, [(f.status, f.note) for f in _linked_run.facts])
+
+
+raise SystemExit(report(min_checks=380))
