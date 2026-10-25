@@ -8148,6 +8148,17 @@ def get_session(session_id: str | None = None) -> "design_session.DesignSession"
     return found
 
 
+def _direct_kernel_at(sess: "design_session.DesignSession | None") -> None:
+    """Point the kernel at *sess*'s design before anything is asked of it.
+
+    The kernel holds several designs open, so which part a request reads or
+    changes is a fact about the request. Called wherever a turn for a session
+    begins; a caller with no session leaves the kernel on what it was using.
+    """
+    if sess is not None:
+        llm.use_design(sess.id)
+
+
 def _context_from_session(sess: "design_session.DesignSession",
                           brief: str | None = None,
                           reference_image: Path | None = None) -> PipelineContext:
@@ -8283,6 +8294,7 @@ def sync_session(sess: "design_session.DesignSession") -> "design_session.Verdic
         rebuild that would throw it away has to be refused until the user says
         so. Only a run resets them, in `_absorb`.
     """
+    _direct_kernel_at(sess)
     if not sess.has_design():
         return design_session.Verdict(design_session.MATCH, "")
     state = _quick_state()
@@ -8388,6 +8400,7 @@ def try_parametric_edit(request: str,
     if not revise.looks_like_edit(request):
         return None
 
+    _direct_kernel_at(session)
     try:
         ensure_fusion_ready()
         state = get_fusion_state().get("state", {})
@@ -8819,6 +8832,7 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
     meter is disarmed in a `finally` that runs before a completed run's
     outcome is written — exactly as it did when all of this was inline.
     """
+    _direct_kernel_at(session)
     ensure_fusion_ready()
     run_dir = llm.create_run_log_dir(brief)
     seq = {"n": 0}
@@ -10897,6 +10911,7 @@ def handle_input(user_input: str, history: list[dict],
     happens when the lead itself fails.
     """
     sess = get_session(session)
+    _direct_kernel_at(sess)
     sess.selected_faces = face_picks.normalize(selection)
     if reference_image is not None:
         # Only a NEW image sets the kind: the stored one stays attached across

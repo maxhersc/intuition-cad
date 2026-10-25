@@ -91,6 +91,9 @@ def plate():
     pipeline.call_vision_model = model
     try:
         llm.ensure_fusion_ready()
+        # A request names its design, and `session_for` below is
+        # "kernel-rewind": the plate is built in that design.
+        llm.use_design("kernel-rewind")
         llm.send_request_to_fusion("new_document")
         ctx = pipeline.PipelineContext(brief="a lid plate")
         ctx.requirements = {"part": "lid plate"}

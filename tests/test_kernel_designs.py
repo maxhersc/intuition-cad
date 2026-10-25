@@ -10,12 +10,21 @@ when it is named again.
 
 SKIPS when no kernel is installed.
 """
+import os
 from pathlib import Path
 
 from _harness import check, report, section
 
 from _kernel_harness import K, TMP, names  # noqa: E402 — SKIPs without a kernel
 
+import kernel_client  # noqa: E402
+
+os.environ["AI_CAD_BACKEND"] = "kernel"
+kernel_client.shared = lambda: K
+
+import llm  # noqa: E402
+import pipeline  # noqa: E402
+import session as S  # noqa: E402
 
 
 def build(design, body_name, size, *, offset=0.0):
@@ -163,6 +172,59 @@ check("a document that is not an Athena design is refused",
                 path=str(Path(__file__)))["status"] == "failure")
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("sync_session: switching designs is not FOREIGN")
+
+llm.ensure_fusion_ready()
+
+
+def built_session(design, body_name, size):
+    """A session whose design was built through the real bridge functions."""
+    llm.use_design(design)
+    llm.send_request_to_fusion("new_document")
+    reply = llm.run_script_in_fusion(
+        f"ops.extrude_rectangle(body_name={body_name!r}, length_mm={size}, "
+        f"width_mm={size}, height_mm={size})")
+    sess = S.DesignSession(id=design, brief=f"a cube called {body_name}")
+    sess.snapshot = S.snapshot(reply["state"])
+    return sess
+
+
+mug = built_session("sync-mug", "MugBody", 30)
+box = built_session("sync-box", "BoxBody", 40)
+check("the kernel is now holding the box, the last thing built",
+      names(K.request("get_state")["state"]) == ["BoxBody"])
+
+verdict = pipeline.sync_session(mug)
+check("back on the mug after building the box: MATCH, not FOREIGN",
+      verdict.kind == S.MATCH, verdict)
+check("  and the session is on its design",
+      mug.sync == S.MATCH and mug.snapshot["bodies"] == ["MugBody"], mug.sync)
+check("  the kernel is now on the mug",
+      held()["active"] == "sync-mug", held())
+verdict = pipeline.sync_session(box)
+check("and the box is MATCH after that",
+      verdict.kind == S.MATCH and held()["active"] == "sync-box", verdict)
+
+# The failure this replaces, kept as the control: ask without naming the
+# design and the kernel answers with whatever it used last.
+real = pipeline._direct_kernel_at
+pipeline._direct_kernel_at = lambda sess: None
+llm.use_design(None)
+try:
+    unnamed = pipeline.sync_session(mug)
+finally:
+    pipeline._direct_kernel_at = real
+check("control: with no design named it is the old FOREIGN",
+      unnamed.kind == S.FOREIGN, unnamed)
+
+ghost = S.DesignSession(id="sync-mug", brief="x")
+ghost.snapshot = {"bodies": ["Ghost"], "volumes": {}, "parameters": {},
+                  "timeline": 1}
+verdict = pipeline.sync_session(ghost)
+check("a document that holds none of the session's parts is still FOREIGN",
+      verdict.kind == S.FOREIGN, verdict)
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("The kernel dying takes none of the open designs with it")
 
 build("alpha", "BeforeCrash", 3, offset=200.0)
@@ -179,4 +241,4 @@ check("and so is another design that was open",
       names(state_of("alpha")) == ["Cube10", "BeforeCrash"],
       names(state_of("alpha")))
 
-raise SystemExit(report(min_checks=29))
+raise SystemExit(report(min_checks=38))

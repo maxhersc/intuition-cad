@@ -158,6 +158,8 @@ def export(fmt: object, *, sess: "design_session.DesignSession | None",
         except projects.ProjectError as exc:
             return Exported(False, str(exc), format=which)
         target = base / filename(name or design_name(sess), which)
+    if sess is not None:
+        llm.use_design(sess.id)
     try:
         reply = llm.get_fusion_state(timeout=30)
         refusal = holds_design(sess, reply.get("state"))

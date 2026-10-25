@@ -143,6 +143,11 @@ gear trains, which are slow per operation (section 9).
 
 ### Several designs open at once
 
+*Built in MAX-62 (2026-10-24), ahead of the file: see `CAD_BACKEND.md` §10.
+The kernel names documents by design id, keeps four open, saves and closes
+the least recently used into the support folder, and reopens it with its
+undo history. The `.athena` file and the replay on open are still to build.*
+
 The kernel is one FreeCAD process, and FreeCAD holds several documents.
 Keep the **most recently used designs open** (four, to start), one document
 each, every one with its own undo history, and make the selected one active.
