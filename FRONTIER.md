@@ -454,6 +454,15 @@ action.
    tables arrive with sources; `state`, `measure` and `check` return numbers.
    The model never has to read a size off a picture.
 
+**Built (MAX-44):** the contract above for the one agent, as `acceptance.py`
+and the `accept` tool. Nine kinds (`bodies`, `size`, `volume`, `faces`,
+`through_holes`, `clearance`, `interference`, `wall`, `stated`); the harness
+adds one item the agent cannot leave out, "no blocking finding from `check`".
+`done` is refused with the failing items and their numbers; `give_up` names an
+item and a reason and the run ends `not done`. Not built: the item kinds that
+need a feature count the state does not export (eight ribs is measured today
+as a face count, not as eight ribs), and the pipeline has no list.
+
 ### 6.3 Exposure
 
 *Kind: grows (§3.1).*
