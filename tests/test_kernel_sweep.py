@@ -140,6 +140,14 @@ check("a bar that only touches the surface along a line joins nothing: "
 
 fresh()
 ok('add_body("Blk", Part.makeBox(40, 40, 10))')
+why = refused(swp("Blk", [(5, 5, 12), (30, 5, 12)], profile="rect",
+                  profile_width_mm=4, profile_height_mm=4,
+                  path_style="polyline", operation="join"))
+check("a bar lying ON a face shares a face and no volume: refused, not joined",
+      "surface only" in why, why)
+
+fresh()
+ok('add_body("Blk", Part.makeBox(40, 40, 10))')
 r = ok(swp("Blk", [(20, 20, -5), (20, 20, 15)], profile_dia_mm=8,
            path_style="polyline", operation="cut"))
 check("a Ø8 bar through a 10 mm block cuts pi x 16 x 10 = 503 mm3",
@@ -219,4 +227,4 @@ finally:
     os.environ["AI_CAD_BACKEND"] = "kernel"
 
 check("nothing in this module ran slowly", not SLOW, SLOW)
-raise SystemExit(report(min_checks=35))
+raise SystemExit(report(min_checks=37))

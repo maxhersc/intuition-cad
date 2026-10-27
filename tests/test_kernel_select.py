@@ -452,6 +452,25 @@ line = next(l for l in reply["stdout"].splitlines() if l.startswith(("REFUSED", 
 check("a shape changed behind the kernel's back is not answered from a stale "
       "record", line.startswith("REFUSED") and "no record" in line, line)
 
+# ...also when the faces are as many as the record holds (7), so only their
+# geometry says the record is stale
+fresh()
+ok(PLATE)
+reply = run("""
+obj = model.get_body("B")
+other = Part.makeBox(30, 30, 30).cut(Part.makeCylinder(4, 40, V(15, 15, -5)))
+assert len(other.Faces) == 7
+obj.Shape = other                          # not through model.set_shape
+try:
+    pick.select(model.shape_of(obj), "faces(made_by=1)", obj)
+    print("NO REFUSAL")
+except KernelError as exc:
+    print("REFUSED " + str(exc))
+""")
+line = next(l for l in reply["stdout"].splitlines() if l.startswith(("REFUSED", "NO REF")))
+check("a replaced shape with the same number of faces is not answered from "
+      "the old record", line.startswith("REFUSED") and "no record" in line, line)
+
 # too many faces to track: made_by says so instead of guessing
 fresh()
 reply = run('''

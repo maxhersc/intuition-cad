@@ -5,6 +5,7 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 > **Removed 2026-10-23 (OBJECT_TOOLS.md, step 1).** The sections below that describe `plan_repair._board_case_layout` (a known board's posts, pilots, port openings and header slot laid out by the harness), `plan_repair._spec_opening_layout` and `design_checks.opening_pocket_args` (the spec's openings cut by the harness), the pipeline's `harness_actions` path (`_run_harness_actions`, `_harness_owns`, `_harness_twin`), `design_checks.board_case_note`, `_board_case_box_findings` and `spec_openings_from_layout` describe code that no longer exists. They are left as written, as the history of why those were built; the planner and builder now write and cut those steps themselves.
 
 Sections in this file:
+- Selectors and the general sweep (MAX-26, written 2026-10-27)
 - The action catalog — the builder stops writing code
 - The builder spent one model call per Fusion operation, and that is what ends these runs
 - Four actions reported success without reading anything back
@@ -5398,3 +5399,48 @@ which is its own problem.
 
 
 > **2026-10-23:** the default `NVIDIA_MODEL` changed from `nvidia/nemotron-3-super-120b-a12b` to `nvidia/nemotron-3.5-super-vl-120b-a12b`; the old id began returning 404 `Not found for account` on the project's key. Figures above describe runs on the old id.
+
+## Selectors and the general sweep (MAX-26, written 2026-10-27)
+
+First slice of FRONTIER.md 6.7. Nothing here knows what a part is.
+
+**Selectors** (`kernel/athena_kernel/pick.py`). A face or an edge is named by
+what it is, in one line the kernel reads with `ast` and never evaluates:
+`faces(normal="+z")`, `edges(of=faces(at="max z"), kind="line", count=4)`,
+`faces(kind="cylinder", concave=True, dia=6)`,
+`edges(between=(faces(...), faces(...)))`. Filters are ANDed in the order
+written; `-`, `|`, `&` combine selections of one kind. The number left after
+each filter is kept, so a refusal says which filter emptied the pick; an empty
+pick, or one that is not the `count=` asked for, is always a refusal. A body
+is picked by `bodies(name=, volume=, within=, ...)`, usable from a script as
+`pick.bodies(...)`. Four operations take one, through kernel-only slots
+(`Slot.kernel_only`; Fusion refuses and never lists them): `fillet_edges` and
+`chamfer_edges` `edges=`, `shell_body` `open_faces=` (with `open_face`
+`kernel_optional`: required on Fusion, omitted on the kernel when the selector
+says it), `face_pocket` `on_face=` (one flat face square to an axis). A
+selector replaces `where`; edges that already meet tangentially are left alone
+("already round"); a selector pass cannot be replayed by `_corners_first`, so
+that falls back to a refusal instead of re-picking it as a word.
+
+**`made_by`.** Direct modelling keeps no feature tree, so `model.track_faces`
+records, per face, the step that made or last reshaped it (the position in the
+operation log of the entry the running operation writes). A face that an
+operation does not touch keeps its step; the top of a plate with a pocket
+belongs to the pocket. The record lives in the body's own frame (it survives a
+part being moved, a revert and a rolled-back script) and is dropped above
+`MAX_TRACKED_FACES` faces or when it no longer describes the shape, in which
+case `made_by` refuses and says to select by geometry. Step numbers assume an
+operation changes the shape and then logs once.
+
+**`sweep`** (`ops.sweep`, kernel-only action). A circle, rectangle or outline
+profile at the path's first point, square to it, carried along a spline,
+polyline or three-point arc as a new body, a join or a cut. Width runs to the
+right of travel, height along the path's up (world Z, or X for a path that
+starts along Z). Measured on FreeCAD 1.1.4, `makePipeShell` returns a wrong
+solid without raising on two settings: a polyline with the default corner mode
+weighs half, a spline with Frenet framing 2.5% less. The operation uses the
+settings that came out exact and checks the volume against profile area x path
+length anyway (widened by the profile's offset from the path times the path's
+turning). Also refused: a section that does not fit the bend, corners with no
+room, a join that shares no volume with the body (it touches along a surface,
+or misses), a cut that removes nothing.

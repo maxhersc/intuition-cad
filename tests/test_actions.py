@@ -28,6 +28,10 @@ import types
 
 import design_checks
 import fusion_actions
+
+#: What Fusion lists. A kernel-only action (`Action.kernel_only`) has no Fusion
+#: template, planner view or sample; `test_backend` and `test_kernel_*` cover it.
+FUSION_ACTIONS = tuple(a for a in fusion_actions.ACTIONS if not a.kernel_only)
 import llm
 
 # One valid argument set per action. Kept complete on purpose: the loop below
@@ -263,7 +267,7 @@ check("every action has a sample to render",
       f"missing: {sorted(set(fusion_actions.ids()) - set(SAMPLE))}; "
       f"stale: {sorted(set(SAMPLE) - set(fusion_actions.ids()))}")
 
-for action in fusion_actions.ACTIONS:
+for action in FUSION_ACTIONS:
     code = _safe_render(action.id)
     if not code:
         continue
@@ -892,7 +896,7 @@ check("the builder view states mm for a coord slot too",
 # Stated that way rather than by widening the kind set, which would let a
 # `num`-typed length through on the strength of a sibling's exemption.
 _UNITED = {"mm", "coord"}
-for action in fusion_actions.ACTIONS:
+for action in FUSION_ACTIONS:
     for slot in action.slots:
         if slot.name.endswith("_mm"):
             check(f"{action.id}.{slot.name} tells the builder it is in mm",
@@ -1033,7 +1037,7 @@ section("planner and builder views")
 planner = fusion_actions.planner_view()
 builder = fusion_actions.builder_view()
 
-for action in fusion_actions.ACTIONS:
+for action in FUSION_ACTIONS:
     check(f"{action.id} is offered to the planner", f"[{action.id}]" in planner)
     check(f"{action.id} is offered to the builder", f"[{action.id}]" in builder)
 
@@ -1058,7 +1062,7 @@ for _line in planner.splitlines():
         _blocks[_cur] = ""
     elif _line.startswith("      ") and _blocks:
         _blocks[_cur] += _line
-_stands = {a.id for a in fusion_actions.ACTIONS if "body" in a.tags
+_stands = {a.id for a in FUSION_ACTIONS if "body" in a.tags
            and any(s.name == "base_z_mm" for s in a.slots)}
 check("the start-height line is under every body-maker that takes one",
       {"extrude_rectangle", "revolve_profile"} <= _stands
@@ -1135,7 +1139,7 @@ check("the planner view carries NO slots — it decides form, not API",
       "as a cause of runs failing to finish")
 check("the builder view DOES carry slots", "rim_dia_mm" in builder)
 check("the builder view states units for every mm slot",
-      builder.count(" mm") >= sum(1 for a in fusion_actions.ACTIONS
+      builder.count(" mm") >= sum(1 for a in FUSION_ACTIONS
                                   for s in a.slots if s.kind == "mm"))
 
 # ── the builder is shown an index, and slots only for what its plan uses ────
@@ -1151,7 +1155,7 @@ full_view = fusion_actions.builder_view(None)
 focused = fusion_actions.builder_view({"shell_body"})
 
 check("with no focus every action is rendered in full",
-      all(s.name in full_view for a in fusion_actions.ACTIONS
+      all(s.name in full_view for a in FUSION_ACTIONS
           for s in a.slots if not s.kernel_only))
 check("focused, the chosen action keeps its slots",
       all(s.name in focused
@@ -6768,7 +6772,7 @@ check("  ...and reaches the script as a STRING LITERAL, never as code",
 # terminates the string early. The next action with a label will meet it, and
 # the check that catches it has to exist before that action does.
 _HOSTILE = """it's a "35 ml" mark"""
-for _action in fusion_actions.ACTIONS:
+for _action in FUSION_ACTIONS:
     for _slot in _action.slots:
         if _slot.kind != "text":
             continue
@@ -9061,11 +9065,11 @@ _RV = fusion_actions.reviewer_view()
 # held to the same rule for the same reason: an action the reader cannot see
 # is one it either invents around or refuses to credit.
 check("every action is in it",
-      all(f"[{a.id}]" in _RV for a in fusion_actions.ACTIONS),
-      str([a.id for a in fusion_actions.ACTIONS if f"[{a.id}]" not in _RV]))
+      all(f"[{a.id}]" in _RV for a in FUSION_ACTIONS),
+      str([a.id for a in FUSION_ACTIONS if f"[{a.id}]" not in _RV]))
 check("  ...each with a scope tag",
       all(f"[{a.id}] ({fusion_actions.action_scope(a)})" in _RV
-          for a in fusion_actions.ACTIONS))
+          for a in FUSION_ACTIONS))
 # THE THREE SCOPES THE RECORD SHOWS A REVIEWER GETTING WRONG. All three of
 # 20260911_152344's verdicts turned on one of them.
 for _id, _want in (("joint", "part"), ("joint_limit", "joint"),
@@ -9108,7 +9112,7 @@ check("[cut_pocket] carries its top-face-only limit",
 check("[hinge] carries the order that stalled the first live hinge",
       "BREAK BOTH PARTS' EDGES FIRST" in _RV)
 check("  ...and every action with a note has it",
-      all((a.planner_note or "") in _RV for a in fusion_actions.ACTIONS))
+      all((a.planner_note or "") in _RV for a in FUSION_ACTIONS))
 # THE BOUND, the convention the builder sheet sets at 55,000. This view is
 # sent ONCE or twice a run, against that sheet's up-to-MAX_PHASE_BUILDER_STEPS
 # times, so the notes are affordable here in a way slot detail is not. Raised

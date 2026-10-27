@@ -2987,7 +2987,7 @@ if root.bRepBodies.count > bodies_before:
             Slot("body_name", "name",
                  "the new body, or the body to join to or cut from"),
             Slot("path_points_mm", "points3",
-                 "the path, from its start: x,y,z; x,y,z; ..."),
+                 "the path in mm, from its start: x,y,z; x,y,z; ..."),
             Slot("profile", "enum", "the section carried along the path",
                  choices=("circle", "rect", "outline"), required=False,
                  default="circle"),
