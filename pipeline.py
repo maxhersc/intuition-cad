@@ -773,6 +773,17 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
     # user picks off their own disk is usually a JPEG. `image_data_url` returns
     # None for a file that is not an image at all, which degrades to the
     # text-only review below rather than sending the model a broken URL.
+    if has_image and llm.ACTIVE.kind == "anthropic":
+        # The render goes as an image block through the native SDK; a failure
+        # degrades to the text review exactly as the other provider's does.
+        try:
+            return llm.call_anthropic_text(prompt, model=llm.VISION_MODEL,
+                                           image_path=image_path)
+        except PipelineCancelled:
+            raise
+        except Exception:  # noqa: BLE001 — degrade to text-only, don't abort
+            emit("note", text="Vision model unavailable — reviewing from state only")
+            has_image = False
     data_url = llm.image_data_url(image_path) if has_image else None
     if data_url:
         try:
