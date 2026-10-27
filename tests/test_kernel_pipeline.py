@@ -111,8 +111,13 @@ check("the ported actions are exactly the operations the kernel has",
 operations = [a for a in fusion_actions.available()
               if a.id in fusion_actions.KERNEL_PORTED]
 for action in operations:
-    slots = {s.name: s.required for s in action.slots}
-    params = {p["name"]: p["required"]
+    # a slot Fusion requires but the kernel does not (`kernel_optional`) may be
+    # None, and the operation refuses a call that leaves out both ways of
+    # saying it; whether Python needs the argument positionally is not the
+    # contract, so those are compared as optional on both sides
+    skip = {s.name for s in action.slots if s.kernel_optional}
+    slots = {s.name: s.required and s.name not in skip for s in action.slots}
+    params = {p["name"]: p["required"] and p["name"] not in skip
               for p in described["signatures"][action.id]}
     check(f"`{action.id}`: the action's slots are the operation's arguments",
           slots == params, (slots, params))
