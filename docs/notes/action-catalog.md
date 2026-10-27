@@ -5,6 +5,7 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 > **Removed 2026-10-23 (OBJECT_TOOLS.md, step 1).** The sections below that describe `plan_repair._board_case_layout` (a known board's posts, pilots, port openings and header slot laid out by the harness), `plan_repair._spec_opening_layout` and `design_checks.opening_pocket_args` (the spec's openings cut by the harness), the pipeline's `harness_actions` path (`_run_harness_actions`, `_harness_owns`, `_harness_twin`), `design_checks.board_case_note`, `_board_case_box_findings` and `spec_openings_from_layout` describe code that no longer exists. They are left as written, as the history of why those were built; the planner and builder now write and cut those steps themselves.
 
 Sections in this file:
+- The core operations (MAX-26, second slice, written 2026-10-27)
 - Selectors and the general sweep (MAX-26, written 2026-10-27)
 - The action catalog — the builder stops writing code
 - The builder spent one model call per Fusion operation, and that is what ends these runs
@@ -94,9 +95,9 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds forty-two: `user_parameters`, `revolve_profile`,
+  holds forty-one: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
-  `shell_body`, `sweep_handle`, `fillet_edges`, `chamfer_edges`, `hole`,
+  `shell_body`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
   `counterbore`, `combine`, `pattern_rectangular`, `loft`,
   `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
@@ -145,7 +146,7 @@ be true and so "succeeded" having done nothing.
   the signature could ask every plan to commit to a considered detail while the
   detail it uses as its own worked example was unbuildable through an action.
   It cuts flutes in or raises ribs out between two heights, and it takes
-  `surface_dia_mm` for the reason `groove`, `sweep_handle` and `clear_void` all
+  `surface_dia_mm` for the reason `groove`, the old sweep_handle and `clear_void` all
   do: a tapered body has a different diameter at every height, and reading the
   bounding box gives the widest.
   **It places its own flutes rather than asking Fusion to pattern them**, and
@@ -214,7 +215,7 @@ express a position at all before it.
 negative extrude**, and that is the whole reliability argument for having them
 in a template. A pocket is measured down from the top face while an extrude on
 a standard plane runs up, so the direction is the ambiguity — the same class
-that put `sweep_handle`'s path below the origin and its section on the wrong
+that put the old sweep_handle's path below the origin and its section on the wrong
 plane. Offsetting the sketch to `top − depth` and cutting upward through the
 top means the extrude only ever runs one way. `hole` reads its own through
 distance off the body's bounding box instead of the cheatsheet's fixed 200 mm,
@@ -494,8 +495,8 @@ went stale is the point:
 | | when `_trim_recipes` landed | actions-only, 2026-10-07 |
 |---|---|---|
 | the cheatsheet | 42,405 | **10,911** |
-| the whole builder prompt, prose plan | 42,405 | **48,973** (was 103,176 on 2026-10-02) |
-| fully marked | 27,879 (**34%** off) | 48,973 (was 82,856 on 2026-10-02; every slot of every action is shown) |
+| the whole builder prompt, prose plan | 42,405 | **46,046** (was 48,973 until the old sweep_handle left the catalog on 2026-10-27; 103,176 on 2026-10-02) |
+| fully marked | 27,879 (**34%** off) | 46,046 (was 48,973 before the old sweep_handle was removed, 82,856 on 2026-10-02; every slot of every action is shown) |
 | the share no rule could cut | about a third | no longer applies — nothing is trimmed |
 
 The actions-only column was 9,885 / 43,568 / 43,568 until 2026-10-09, when
@@ -657,7 +658,7 @@ file records for the settled-row chip at `_settle` and `format_history` at
 Eight mutations of these mechanisms were run; three initially passed and each
 was a real gap in the test, not in the code.
 
-**Two defects in `sweep_handle` were fixed on the way past, because a reachable
+**Two defects in the old sweep_handle were fixed on the way past, because a reachable
 broken template is a defect whichever way that decision goes.** It sketched its
 path with POSITIVE sketch-Y on xZ, where the cheatsheet states in capitals —
 and every logged vessel confirms — that sketch-Y runs downward, so the handle
@@ -865,7 +866,7 @@ a raise: on a Ø70-rim / Ø62-foot tumbler the box reads r=35 while the surface
 at z=12 is at r=31.4, so the raised band landed 2.6 mm clear of the material
 and left a floating ring (**bodies 1 → 2**, caught by its own guard). It now
 takes `surface_dia_mm` — the diameter at the ring's own height — exactly as
-`sweep_handle` and `clear_void` do. That is the same concept found in a third
+the old sweep_handle and `clear_void` do. That is the same concept found in a third
 place by running it, and it is the reason to believe the concept generalises
 rather than the handle being a special case.
 
@@ -912,7 +913,7 @@ per-end pair that still misses its own taper — and all seven are real.
 ### A join can be real and still read as a gap
 
 The second cause is that the action BUILT it, and everything passed. The
-builder ignored the plan's bad coordinates and called `sweep_handle` with
+builder ignored the plan's bad coordinates and called the old sweep_handle with
 `attach_dia_mm: 90` — correct — and got one body, genus 1, a real shared
 volume. The render still shows the handle meeting the mug along a crease
 rather than growing out of it.
@@ -978,7 +979,7 @@ loop's span and its depth are one decision.
 
 Three things changed, and the order matters:
 
-- **`sweep_handle` REFUSES** an arc that cannot bury 0.4 x wall of centreline,
+- **the old sweep_handle REFUSES** an arc that cannot bury 0.4 x wall of centreline,
   instead of reporting it. It names the span that squares the caps up, the
   shorter reach that shortens that span, and `attach_mode='overlap_trim'`.
 - **`attach_mode='overlap_trim'` makes strategy B something the ACTION can
@@ -2390,7 +2391,7 @@ Seven things are load-bearing, and all **50 mutations** of them fail
   axes.** `sk.modelToSketchSpace(...)` is `face_pocket`'s move and it is right
   whatever axes Fusion chose — which matters most on `xZ`, where sketch-Y runs
   DOWNWARD in the model and the obvious spelling builds the feature under the
-  body. `revolve_profile` and `sweep_handle` each shipped with exactly that
+  body. `revolve_profile` and the old sweep_handle each shipped with exactly that
   defect.
 - **THE FEET OF A RAISED RIB ARE BURIED.** `ATTACHMENT`'s rule, applied one
   action further on: two solids that merely touch along a face are two solids,
@@ -2434,7 +2435,7 @@ bound, so they passed on the guard's arithmetic rather than on the guard; each
 now has a case either side of the exact threshold.
 
 **SUPERSEDED — the composition has now run, and it held.** This paragraph
-predicted that `perforate_surface` composing `sweep_handle`'s path idiom
+predicted that `perforate_surface` composing the old sweep_handle's path idiom
 (`createPath` + `setByDistanceOnPath` + `modelToSketchSpace`) with
 `pattern_circular`'s, on top of a multi-tool `combine`, was the untested part —
 each piece had executed live on its own and no two of them had executed
@@ -2634,7 +2635,7 @@ actions that exist:
 | SUBTRACT THE NEGATIVE | model the void as a solid and cut it — `extrude_outline`/`revolve_outline` + `combine`, or `clear_void` |
 | BUILD THE COMPLEMENT | nothing cuts on a slant, so an inclined face is a WEDGE you subtract |
 | DECOMPOSE AND UNION | two overlapping primitives joined beat one clever profile |
-| MAKE THE HARD FEATURE SEPARATELY | `sweep_handle`'s move, and it is not special to handles |
+| MAKE THE HARD FEATURE SEPARATELY | the old sweep_handle's move, and it is not special to handles |
 | MAKE ONE AND REPEAT IT | `pattern_circular` / `pattern_rectangular` / `flute_band` |
 | KEEP FACES FINDABLE | radii into the profile, features before the shell, edges last, parts filed last of all |
 
@@ -2729,7 +2730,7 @@ by reasoning:
   missed rather than misreported. **The first fixture for this was vacuous
   too**: it quoted a word the previous step also used in prose, so it passed
   whatever the capitalisation rule did.
-- **`sweep_handle` is the one hand-written entry in `_body_making_actions`.**
+- **the old sweep_handle is the one hand-written entry in `_body_making_actions`.**
   It is tagged `handle` rather than `body` — for what it is FOR, not for what
   it makes — and without it every swept handle's own name is reported as a
   body the plan never made.
@@ -2878,7 +2879,7 @@ fail `tests/test_contracts.py`.
 
 ## The handle went INTO the mug, because the action knew the bar and not the wall
 
-`sweep_handle` buried the two ends of the handle's arc by
+the old sweep_handle buried the two ends of the handle's arc by
 `embed = section_dia_mm / 2`. That is a fact about the BAR and none whatever
 about the wall it has to fit inside — and on a mug it is always the larger:
 half a Ø12 bar is 6 mm and a mug wall is 3–4. **So every handle this action
@@ -4148,7 +4149,7 @@ executed against real Fusion.
 **Its placement guard now covers x and y, and that is not symmetry with z.** A
 CENTRED rectangle is symmetric about both axes, so a sketch plane whose axes
 were swapped or reversed drew the IDENTICAL loop and nothing could tell —
-`sweep_handle` and `revolve_profile` each shipped exactly that defect on a
+the old sweep_handle and `revolve_profile` each shipped exactly that defect on a
 plane that had "worked" for a symmetric case. The moment a centre is off-origin
 the mistake has somewhere to show. A rounded corner is tangent to both sides
 and so moves no extent, which makes the check an identity rather than a
@@ -5399,6 +5400,53 @@ which is its own problem.
 
 
 > **2026-10-23:** the default `NVIDIA_MODEL` changed from `nvidia/nemotron-3-super-120b-a12b` to `nvidia/nemotron-3.5-super-vl-120b-a12b`; the old id began returning 404 `Not found for account` on the project's key. Figures above describe runs on the old id.
+
+## The core operations (MAX-26, second slice, written 2026-10-27)
+
+Thirteen kernel-only actions in `kernel/athena_kernel/core.py` (and
+`pattern_along` in `ops.py`, which needs the pattern bookkeeping there). None
+knows what is being made. They take the same three words for WHERE: a `plane`
+(`xy`, `xz`, `yz`), an `offset_mm` along its normal, or `on_face`, a selector
+that picks ONE planar face (of `face_body`, default the body being changed).
+Profile coordinates are `(u, v)` in that frame: `xy` is x,y (normal +z), `yz`
+is y,z (normal +x), `xz` is x,z (normal -y, seen from the front); on a face `u`
+is the world x axis projected onto it (world y when the face is square to x),
+`v` is normal x u, and the origin is the point of the face's plane nearest the
+world origin, so a position on a face reads as its world coordinate.
+
+| action | what it is | its guards |
+|---|---|---|
+| `extrude_profile` | a circle, rect, slot, ellipse, outline (arcs by bulge, rounded corners) or closed spline on any plane or face, pushed along the normal: new, join or cut; `through` for a cut all the way; `direction` normal, reverse or symmetric (a cut on a face defaults INTO the body) | a new body weighs area x distance; a join is more volume and one piece; a cut removes something and leaves one piece; the profile encloses area |
+| `revolve_section` | the same profile turned about a line in its plane (`axis_mm` = `u1,v1,u2,v2`), up to 360 degrees | the profile does not cross the axis; volume = area x the path of its centroid (Pappus) |
+| `loft_sections` | circles or rectangles at distances along the normal, each with its own size and centre; smooth or `ruled` | the volume lies between the thinnest and widest section carried the whole way; the length along the normal is the sections' span |
+| `drill` | simple, counterbore, countersink or tapped holes in a planar face, blind or through, several at once | every centre on the face and clear of its edge; no two holes touching; a blind hole has material in all its path; a through hole adds one hole through the body per centre (genus); a tapped hole is drilled at the tap size and logged with its thread, the helix is not modelled |
+| `mirror` | a body reflected in a plane or face: copy, join to itself, or flip | same volume, centre where the reflection puts it; a copy does not overlap the original; a join touches (one piece) and adds something |
+| `transform` | rotate about x, y or z through a point, then move; or do that to a copy | same volume; centre where the arithmetic puts it; a copy does not overlap |
+| `split` | a body cut by a plane or a face's plane; keep above, below or both | both sides weigh something and add up to the body; each kept side is one piece |
+| `pattern_along` | copies at equal spacing along a line, arc or spline, optionally turned to follow it | the body count moves by count - 1; neighbouring copies do not overlap |
+| `offset_body` | the whole body grown or shrunk evenly | the volume moves the way the sign says; every side of the box moves by the distance; a shrink leaves something |
+| `thicken` | a constant-thickness layer on picked faces: joined, or a new body | the layer weighs area x thickness (1% on flat faces, wider on curved) |
+| `draft` | flat side faces tilted about their line on a neutral plane so the part releases along a pull direction | only removes material (neutral plane at or below the faces); the wedge removed is tan(angle) x area x distance to the neutral plane; the face count does not change; a face leaning the angle exists afterwards |
+| `text_on_face` | engrave or raise a label on any planar face | the letters move their area x depth; one piece; the count of holes through the body is unchanged |
+
+`sweep_path` (the path builder under `sweep`) moved from `ops.py` to `core.py`
+so `pattern_along` could use it. `merge()` in `core.py` is the one place the
+new / join / cut outcome is checked.
+
+**What is NOT built, and why.** `boolean` is `combine`, which already takes
+two bodies by name (no slot takes a `bodies(...)` selector yet). `draft` does
+not draft a round wall (make it a cone with `revolve_section`), has no neutral
+plane above the faces (it would add material), and does not move a face
+pushed/pulled by an amount (`offset` of ONE face). `mirror` and `pattern` act
+on whole bodies, not on the features inside one, because direct modelling
+keeps no feature tree. `pattern_circular` is still about an axis through the
+origin. `drill` has no threads (tap size only), no hole in a curved face, and
+no centre given in the face's own corner coordinates.
+
+**One kernel fact worth keeping.** `Face.makeOffsetShape(d, tol, False, False,
+0, 0, True)` (the last argument is `fill`) returns the solid between a face
+and its offset; without `fill` it returns a sheet that weighs 0, which
+`thicken` caught as a 0 mm3 layer.
 
 ## Selectors and the general sweep (MAX-26, written 2026-10-27)
 

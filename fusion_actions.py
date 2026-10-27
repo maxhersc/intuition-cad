@@ -649,7 +649,10 @@ def render(action: Action, args: dict) -> str:
 #: `tests/test_kernel.py` holds it equal to what the running kernel reports.
 KERNEL_PORTED = frozenset({
     "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
-    "sweep", "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
+    "sweep", "extrude_profile", "revolve_section", "loft_sections", "drill",
+    "mirror", "transform", "split", "pattern_along", "offset_body", "thicken",
+    "draft", "text_on_face",
+    "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
     "clear_void", "combine", "delete_bodies",
     "revolve_curved_profile", "revolve_outline", "extrude_outline",
     "extrude_polygon", "extrude_ellipse", "loft", "rod", "face_pocket",
@@ -3012,355 +3015,482 @@ if root.bRepBodies.count > bodies_before:
         template="",
     ),
     Action(
-        id="sweep_handle",
-        purpose="Sweep a round section along an arc to make a handle, joined "
-                "to the body.",
-        planner_note="State the clear span and the depth of the opening "
-                     "SEPARATELY — conflating them is why a correct handle "
-                     "gets reported as too small. And state the body's "
-                     "diameter at BOTH attachment heights: a tapered or "
-                     "flared body has a different one at each, and one number "
-                     "for both is why a handle misses at one end and comes "
-                     "through the wall at the other.",
-        expect="still ONE body (the join worked), that body in ONE connected "
-               "piece, genus 1 — a loop you can get fingers through — and "
-               "NOTHING added inside the cavity",
-        tags=("handle",),
+        id="extrude_profile",
+        purpose="Draw a profile on ANY plane or planar face and push it "
+                "along the normal: a new body, a join or a cut. A circle, "
+                "rectangle, slot, ellipse, outline with arcs and rounded "
+                "corners, or a closed spline. Bosses, pockets, through "
+                "cuts, plates standing in any orientation.",
+        planner_note="Say WHERE: a plane (xy, xz or yz) with an offset along "
+                     "its normal, or a face of a body picked with a "
+                     "selector (on_face). The profile's coordinates are "
+                     "(u, v) in that plane: xy is x,y (normal +z), yz is "
+                     "y,z (normal +x), xz is x,z (normal -y); on a face u "
+                     "is the world x axis (y when the face is square to x) "
+                     "and the origin is the world origin projected onto "
+                     "the face, so a position on a face reads as its world "
+                     "coordinate. On a face a join goes OUT of the body and "
+                     "a cut goes IN unless you say direction. Give a "
+                     "distance_mm, or through=yes for a cut through "
+                     "everything.",
+        expect="an ExtrudeFeature (new), JoinFeature or CutFeature; a new "
+               "body's volume is the profile's area times the distance; a "
+               "join is more volume and still ONE piece; a cut is less",
+        tags=("extrude", "body", "profile"),
+        kernel_only=True,
         slots=(
-            Slot("body_name", "name", "the body to join the handle to"),
-            Slot("attach_dia_mm", "mm",
-                 "OUTER diameter of the body at the TOP attachment height"),
-            Slot("wall_mm", "mm",
-                 "wall thickness there — the handle's ends are buried in this "
-                 "and must not break through into the cavity. For a SOLID "
-                 "body pass its radius"),
-            Slot("top_z_mm", "mm", "height of the upper attachment"),
-            Slot("bottom_z_mm", "mm", "height of the lower attachment"),
-            Slot("clear_depth_mm", "mm",
-                 "the finger GAP between the body and the inside of the "
-                 "handle (HUMAN_FACTORS: >= 25 for fingers, >= 35 for a whole "
-                 "hand). NOT the bulge to the bar's centreline"),
-            Slot("section_dia_mm", "mm", "thickness of the handle bar"),
-            # Optional so every existing straight-sided call is unchanged, and
-            # so a body that really is a cylinder does not have to say the
-            # same number twice. Defaulting it to the TOP diameter is the
-            # honest default — it is the shape the old single-slot action
-            # assumed, made explicit instead of assumed.
-            Slot("attach_dia_bottom_mm", "mm",
-                 "OUTER diameter at the BOTTOM attachment height. State it "
-                 "whenever the body tapers, waists or flares — omit it only "
-                 "for a genuinely straight side, where it equals the top one",
+            Slot("body_name", "name",
+                 "the new body, or the body to join to or cut from"),
+            Slot("shape", "enum", "the profile",
+                 choices=("rect", "circle", "slot", "ellipse", "outline",
+                          "spline"), required=False, default="rect"),
+            Slot("plane", "enum", "the plane it is drawn on, unless on_face "
+                 "is given", choices=("xy", "xz", "yz"), required=False,
+                 default="xy"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector",
+                 "draw on this planar face instead, e.g. "
+                 "faces(normal=\"+z\", at=\"max z\")", required=False,
+                 default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
                  required=False, default=None),
-            # Strategy B from design_knowledge.ATTACHMENT, as something the
-            # action can actually DO. Without it the only answers to an arc
-            # too closed to land were "build a crease" or "refuse", and the
-            # first is what shipped three times running.
-            Slot("attach_mode", "enum",
-                 "how the ends meet the wall. `land` sinks them into it, and "
-                 "is REFUSED when the arc's own shape leaves no room for a "
-                 "real overlap. `overlap_trim` drives them straight THROUGH "
-                 "the wall on purpose, which always joins whatever the arc "
-                 "looks like — and then you MUST call `clear_void` next to "
-                 "take back what reached into the interior",
-                 choices=("land", "overlap_trim"), required=False,
-                 default="land"),
+            Slot("center_u_mm", "coord", "centre of a circle, rect, slot or "
+                 "ellipse, along u", required=False, default=0.0),
+            Slot("center_v_mm", "coord", "...and along v", required=False,
+                 default=0.0),
+            Slot("dia_mm", "mm", "circle: diameter", required=False,
+                 default=None),
+            Slot("length_mm", "mm", "rect, slot: size along u; ellipse: the "
+                 "diameter along u", required=False, default=None),
+            Slot("width_mm", "mm", "rect, slot: size along v; ellipse: the "
+                 "diameter along v", required=False, default=None),
+            Slot("corner_r_mm", "num", "rect or outline: round every corner",
+                 required=False, default=0.0),
+            Slot("outline_mm", "points",
+                 "outline or spline: u,v; u,v; ... in mm, closed for you; a "
+                 "third number on an outline point is the bulge of the edge "
+                 "leaving it", required=False, default=None),
+            Slot("distance_mm", "mm", "how far along the normal",
+                 required=False, default=None),
+            Slot("through", "enum", "yes: a cut all the way through",
+                 choices=("no", "yes"), required=False, default="no"),
+            Slot("direction", "enum", "normal, reverse, or symmetric about "
+                 "the plane", choices=("normal", "reverse", "symmetric"),
+                 required=False, default=None),
+            Slot("operation", "enum", "new body, join to one, or cut from "
+                 "one", choices=("new", "join", "cut"), required=False,
+                 default="new"),
         ),
-        template='''\
-import math
-body = None
-for b in root.bRepBodies:
-    if b.name == {body_name}:
-        body = b
-        break
-if body is None:
-    raise ValueError(f"no body named {body_name}")
-span = {top_z_mm} - {bottom_z_mm}
-if span <= 0:
-    raise ValueError(
-        f"top_z_mm {top_z_mm} must be above bottom_z_mm {bottom_z_mm}")
-# THE BODY HAS A DIFFERENT RADIUS AT EACH ATTACHMENT HEIGHT, and for two
-# months this action had ONE. That is the whole of the reported failure: on
-# a Ø85-rim / Ø72-foot mug the wall stands at r=37.4 at z=20 and r=41.5 at
-# z=81, so a single stated radius buries one end 4 mm too deep — through a
-# 3.5 mm wall and into the cup — while the other floats 4 mm out in the air
-# and fuses nothing. Every logged mug tapers, because the design gate blocks
-# a straight-sided revolve, so this fired on all of them.
-r_top = {attach_dia_mm} / 2.0
-# Bound to a name before the test: `74.74 is not None` is a SyntaxWarning in
-# the script Fusion actually runs, and a warning in that console reads like a
-# defect. A diameter is positive by the slot's own kind, so falsiness is None.
-_dia_bot = {attach_dia_bottom_mm}
-r_bot = (_dia_bot / 2.0) if _dia_bot else r_top
-_r = {section_dia_mm} / 2.0
-# READ BACK WHAT IS ACTUALLY THERE. A stated diameter wider than the body has
-# ever been is not a taper the arithmetic can absorb — it is a number from the
-# wrong part of the plan, and it puts BOTH ends in mid-air. An observed run
-# stated r=48.5 on a body whose surface is at 42.5.
-bb0 = body.boundingBox
-r_actual = max(abs(bb0.maxPoint.x), abs(bb0.minPoint.x),
-               abs(bb0.maxPoint.y), abs(bb0.minPoint.y)) * 10.0
-if max(r_top, r_bot) > r_actual + 0.05:
-    raise ValueError(
-        f"you gave the body Ø{{2 * max(r_top, r_bot):.1f}} where {body_name} "
-        f"is never wider than Ø{{2 * r_actual:.1f}}, so the handle's ends "
-        f"would start outside it and the join would fuse nothing. Read the "
-        f"diameter off the state, at each attachment height")
-# THE SLOT IS THE OPENING, NOT THE BULGE. The path is a CENTRELINE, so the gap
-# a finger goes through is the bulge MINUS half the section. Asking for the
-# bulge made the builder do that sum, and an observed run got it wrong in the
-# expensive direction: for a plan asking a 35 mm opening it derived
-# "(arc radius - mug radius) + handle radius = 12" and built a 12 mm bulge on a
-# 12 mm bar — a 6 mm opening, which no finger fits. The sum lives here now, and
-# it is measured off the wall at MID-height, which is where the gap is tightest.
-r_mid = (r_top + r_bot) / 2.0
-z_mid = ({top_z_mm} + {bottom_z_mm}) / 2.0
-x_mid = r_mid + {clear_depth_mm} + _r
-# THE ENDS MUST BE BURIED IN THE WALL, AND MUST STAY INSIDE IT. Parked on the
-# surface, the tube ends on a cap plane through the surface and meets the body
-# along a single tangent line: Fusion joins nothing, the step reports success,
-# and the handle hangs off the mug — an observed run's own edge-count script
-# printed "Handle edges: 0". So the ends are sunk in. But the depth was
-# `section_dia_mm / 2`, which is a fact about the BAR and none about the wall
-# it has to fit inside, and on a mug it is always the larger: half a Ø12 bar is
-# 6 mm and a mug wall is 3-4. Every handle this action built before that fix
-# ended up INSIDE the cavity. The depth is set by the WALL.
-# AND IT IS MEASURED PERPENDICULAR TO THE WALL, not along X. A tapered wall
-# leans, so moving straight in by `embed` buries LESS than `embed`; the sum is
-# dx = embed / cos(alpha), where alpha is the wall's own lean. On a straight
-# side the slope is 0, cos is 1, and this is exactly what it always was.
-slope = (r_top - r_bot) / span              # dr/dz along the wall
-_sec = math.sqrt(1.0 + slope * slope)       # 1 / cos(alpha)
-# THE END CAP IS A DISC, NOT A POINT, so the deepest bite is not the embed
-# either. The cap sits perpendicular to the path's TANGENT, and unless that
-# tangent is square to the wall the disc is tilted and its lower edge digs
-# deeper. That tilt is not something to refuse: a two-finger handle is a MAJOR
-# arc by construction (HUMAN_FACTORS wants >= 25 mm of depth over >= 45 mm of
-# span), so its caps are ALWAYS tilted. The version of this action that fixed
-# the embed at wall/2 and then added the tilt on top computed 3.48 mm into a
-# 3.5 mm wall for an ordinary Ø85 mug with a Ø11 bar, and raised on a correct
-# handle. So the tilt is measured and the embed is SOLVED against it instead.
-def _circle(p0, p1, p2):
-    (x0, z0), (x1, z1), (x2, z2) = p0, p1, p2
-    det = 2.0 * (x0 * (z1 - z2) + x1 * (z2 - z0) + x2 * (z0 - z1))
-    if abs(det) < 1e-9:
-        raise ValueError(
-            "the three arc points are collinear, so there is no arc to sweep "
-            "— increase clear_depth_mm")
-    s0, s1, s2 = x0 * x0 + z0 * z0, x1 * x1 + z1 * z1, x2 * x2 + z2 * z2
-    cx = (s0 * (z1 - z2) + s1 * (z2 - z0) + s2 * (z0 - z1)) / det
-    cz = (s0 * (x2 - x1) + s1 * (x0 - x2) + s2 * (x1 - x0)) / det
-    return cx, cz, math.hypot(x0 - cx, z0 - cz)
-
-# The wall's OUTWARD normal: away from the axis, leaning with the taper, and
-# perpendicular to the wall direction (slope, 1) by construction.
-n_x, n_z = 1.0 / _sec, -slope / _sec
-
-def _tilts(embed_bot, embed_top):
-    """How far past the centreline each END CAP digs, at these embeds."""
-    pb = (r_bot - embed_bot * _sec, {bottom_z_mm})
-    pt = (r_top - embed_top * _sec, {top_z_mm})
-    ccx, ccz, radius = _circle(pb, (x_mid, z_mid), pt)
-    out = []
-    for px, pz in (pb, pt):
-        t_x, t_z = -(pz - ccz) / radius, (px - ccx) / radius
-        dot = abs(n_x * t_x + n_z * t_z)       # 1 when the cap meets it square
-        out.append(_r * math.sqrt(max(0.0, 1.0 - dot * dot)))
-    return out, (pb, pt), (ccx, ccz, radius)
-
-# How much of the wall the deepest point of the handle may take. A quarter of
-# it is left, which is what keeps the cavity's own surface unbroken; the floor
-# under it is what keeps the OVERLAP real, since an attachment that merely
-# grazes fuses nothing at all.
-_allow = 0.75 * {wall_mm}
-_floor = max(0.3, 0.15 * {wall_mm})
-_start = min(_r, {wall_mm} / 2.0)
-# One pass to read the tilt, then solve, then a second pass to VERIFY rather
-# than to iterate: the arc's shape barely moves under a millimetre of end
-# shift. The numbers checked below are the final ones, never the provisional.
-_tilt, _, _ = _tilts(_start, _start)
-embed_bot = min(_start, max(_floor, _allow - _tilt[0]))
-embed_top = min(_start, max(_floor, _allow - _tilt[1]))
-_tilt, (P_bot, P_top), (cx, cz, _R) = _tilts(embed_bot, embed_top)
-x_bot, x_top = P_bot[0], P_top[0]
-P_mid = (x_mid, z_mid)
-# THE OVERLAP THE KNOWLEDGE ASKS FOR, which is not the same as "does not break
-# through". design_knowledge.ATTACHMENT states the rule as 0.4-0.6 of the wall,
-# and the solver above can be forced well under it: when the arc is far from a
-# semicircle its end caps lean hard, the tilt eats the whole allowance, and the
-# embed lands on `_floor`. That builds a JOIN — one body, real shared volume —
-# but a shallow one, and it is what "the handle doesn't fully meet the body"
-# looks like. Measured on Fusion 2704.1.53, a Ø90 mug with a Ø12 bar:
-#     span 50, depth 35 -> 236 deg arc, embed 0.60, contact 110 mm3 per end
-#     span 76, depth 35 -> 194 deg arc, embed 2.00, contact 216 mm3 per end
-# Half the contact, for a handle that met every other check. Reported, never
-# refused: a closed arc is what HUMAN_FACTORS' own minimum (>= 45 span over
-# >= 25 depth) produces, so raising here would be the guard that no correct mug
-# can satisfy — the exact failure the tilt rule replaced. The way out is named
-# instead, and the second one always works because it has no tilt term at all.
-# THE OVERLAP THE KNOWLEDGE ASKS FOR, which is not the same as "does not break
-# through". design_knowledge.ATTACHMENT states the rule as 0.4-0.6 of the wall,
-# and the solver above can be forced well under it: on an arc far from a
-# semicircle the end caps lean hard, the lean comes out of the same wall the
-# overlap needs, and the embed lands on `_floor`. That builds a JOIN — one
-# body, real shared volume, every downstream check clear — but a shallow one,
-# and it is exactly what "the handle doesn't fully meet the body" looks like.
-# Measured on Fusion 2704.1.53, a Ø90 mug with a Ø12 bar, contact per end:
-#     span 50, depth 35 -> 236 deg arc, embed 0.60, 110 mm3
-#     span 76, depth 35 -> 194 deg arc, embed 2.00, 216 mm3
-#
-# THIS USED TO PRINT A WARNING AND BUILD ANYWAY, and 20260825_231559 is why it
-# no longer does: the action printed the shortfall AND the fix, in those
-# words, twice, and the builder went straight on to the next step. A diagnosis
-# nothing is obliged to act on is a diagnosis that gets ignored. It refuses
-# now — and `overlap_trim` below is how to comply without giving up the
-# opening, so refusing never leaves a build with nowhere to go.
-_mode = {attach_mode}
-_want = 0.4 * {wall_mm}
-if _mode == "overlap_trim":
-    # Straight THROUGH the wall on purpose. The ends cannot miss, the cap's
-    # lean stops mattering because the cap finishes inside the material and is
-    # cut away, and `clear_void` restores the interior afterwards. This is the
-    # general answer, and the only one that does not care about the arc.
-    embed_bot = embed_top = {wall_mm}
-    _tilt, (P_bot, P_top), (cx, cz, _R) = _tilts(embed_bot, embed_top)
-    x_bot, x_top = P_bot[0], P_top[0]
-    print(f"OVERLAP-AND-TRIM: both ends driven {wall_mm} mm through the wall, "
-          f"so the join cannot miss whatever the arc looks like. THE INTERIOR "
-          f"IS BREACHED BY DESIGN — call `clear_void` on {body_name} next, or "
-          f"the part keeps two lumps inside it that no measurement of the "
-          f"outside can see.")
-else:
-    for _label, _embed, _extra in (("lower", embed_bot, _tilt[0]),
-                                   ("upper", embed_top, _tilt[1])):
-        _pen = _embed + _extra
-        print(f"{{_label}} end: centreline buried {{_embed:.2f}} mm, cap edge "
-              f"{{_pen:.2f}} mm into a {wall_mm} mm wall")
-        # The span that would make this arc a semicircle: there the cap meets
-        # the wall square, the lean vanishes and the whole embed is available.
-        # Sagitta == half-chord, and the sagitta is the clear depth plus half
-        # a section plus the embed.
-        _square = 2.0 * ({clear_depth_mm} + _r + _want)
-        if _embed < _want:
-            raise ValueError(
-                f"the handle's {{_label}} end can only bury {{_embed:.2f}} mm "
-                f"of centreline, where {{_want:.2f}} mm (0.4 x wall, which is "
-                f"what design_knowledge.ATTACHMENT asks of any attachment) "
-                f"makes a joint. Its end cap leans {{_extra:.2f}} mm past the "
-                f"centreline and that comes out of the same {wall_mm} mm of "
-                f"wall, so the handle would meet the body along a CREASE "
-                f"rather than growing out of it — a join, but half the contact "
-                f"of a real one. THE ARC'S SHAPE decides this, not where the "
-                f"ends are put, so moving them does not help. Three ways out, "
-                f"and the last always works: widen the span to about "
-                f"{{_square:.0f}} mm (top_z_mm - bottom_z_mm), which squares "
-                f"the caps up and makes the opening BIGGER, not smaller; or "
-                f"reduce clear_depth_mm, which shortens the span a semicircle "
-                f"needs; or pass attach_mode='overlap_trim' to drive the ends "
-                f"through the wall on purpose and call `clear_void` after it")
-        # THERE IS NO BREACH CHECK HERE ANY MORE, and its absence is a
-        # result rather than an oversight. `land` gives the cap at most
-        # `_allow` (0.75 x wall) and refuses anything that leaves the
-        # centreline under 0.4 x wall, and those two together make the cap
-        # edge arithmetically incapable of reaching the wall: driven over
-        # every (wall, section, lean) combination, the worst cap edge that
-        # is NOT refused above is exactly 0.75 of the wall. The guard that
-        # used to sit here could no longer fire, and a branch no test can
-        # fail on is worse than no branch. `test_actions` pins the invariant
-        # instead, so if `_allow` or `_want` ever move, the check comes back
-        # with evidence rather than by assumption.
-
-# ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a handle spanning world
-# z=20..81 is sketched at y=-20..-81. Positive values here build it BELOW the
-# origin, under the body it is meant to join.
-path_sk = root.sketches.add(root.xZConstructionPlane)
-arc = path_sk.sketchCurves.sketchArcs.addByThreePoints(
-    p3d(x_bot, -{bottom_z_mm}), p3d(x_mid, -z_mid), p3d(x_top, -{top_z_mm}))
-path = root.features.createPath(arc, False)
-# THE SECTION MUST SIT ON THE PATH AND ACROSS IT. A circle sketched on a
-# standard plane is not on the path, and Fusion sweeps it anyway — that is the
-# floating hook. Build a plane perpendicular to the path's start instead.
-pin = root.constructionPlanes.createInput()
-pin.setByDistanceOnPath(path, adsk.core.ValueInput.createByReal(0))
-sec_sk = root.sketches.add(root.constructionPlanes.add(pin))
-sec_sk.sketchCurves.sketchCircles.addByCenterRadius(
-    sec_sk.modelToSketchSpace(arc.startSketchPoint.worldGeometry),
-    mm({section_dia_mm} / 2.0))
-inp = root.features.sweepFeatures.createInput(
-    sec_sk.profiles.item(0), path,
-    adsk.fusion.FeatureOperations.JoinFeatureOperation)
-before_vol = body.physicalProperties.volume * 1000
-before_bodies = root.bRepBodies.count
-root.features.sweepFeatures.add(inp)
-# A Join leaves NOTHING to combine. A count of 1 means it worked and the next
-# step is the next step — five steps were once lost combining a body with
-# itself after reading this the other way round.
-after_bodies = root.bRepBodies.count
-print(f"bodies now {{after_bodies}} (1 means the join worked)")
-if after_bodies != before_bodies:
-    raise ValueError(
-        f"the sweep left {{after_bodies}} bodies where there were "
-        f"{{before_bodies}}: the handle did not fuse with {body_name}")
-# THE BODY COUNT ABOVE IS WHAT CATCHES A JOIN THAT FUSED NOTHING, and this
-# was written believing otherwise. Measured on Fusion 2704.1.53: a sweep whose
-# ends stop short of the wall leaves a SECOND BODY (the count above fires) and
-# the mug's own volume does not move at all. A single body in several lumps
-# has never been seen here. The check stays because the claim is certain and
-# costs nothing — a body in two lumps IS in two pieces — not because it is
-# what guards this action.
-joined = root.bRepBodies.itemByName({body_name})
-try:
-    _lumps = joined.lumps.count
-except Exception:
-    _lumps = None
-print(f"connected pieces: {{_lumps}} (1 means the handle is really attached)")
-if isinstance(_lumps, int) and _lumps > 1:
-    raise ValueError(
-        f"{body_name} is now ONE body in {{_lumps}} DISCONNECTED pieces — the "
-        f"handle sits beside the mug without touching it. Its ends are not "
-        f"inside the wall at the heights they land: check the diameter you "
-        f"gave for each attachment against the state")
-# THE COUNT ALONE CANNOT SEE A GRAZE either. A tube that merely touches the
-# wall still leaves one body and (in some kernels) one lump, and still adds
-# volume. What separates them is HOW MUCH it added: a handle embedded in the
-# wall shares volume with the body, so the union gains strictly LESS than the
-# tube's own volume, while one that only touches gains all of it.
-_a0 = math.atan2(P_bot[1] - cz, P_bot[0] - cx)
-_a1 = math.atan2(P_top[1] - cz, P_top[0] - cx)
-_am = math.atan2(P_mid[1] - cz, P_mid[0] - cx)
-_ccw = (_a1 - _a0) % (2.0 * math.pi)
-_theta = _ccw if ((_am - _a0) % (2.0 * math.pi)) <= _ccw \
-    else 2.0 * math.pi - _ccw
-_tube = math.pi * _r * _r * _R * _theta
-after_vol = body.physicalProperties.volume * 1000
-gained = after_vol - before_vol
-print(f"handle added {{gained:.1f}} mm3 against a free-standing tube of "
-      f"{{_tube:.1f}} mm3 (less means it is embedded in the wall)")
-if gained >= 0.99 * _tube:
-    raise ValueError(
-        f"the handle added {{gained:.1f}} mm3, essentially the whole "
-        f"{{_tube:.1f}} mm3 of the tube, so it shares no volume with "
-        f"{body_name} — it is touching the wall, not joined to it")
-# THIS NUMBER CANNOT SEE THE OTHER FAILURE, and saying so is the point. The
-# volume a breached end adds inside the cavity is a sliver of a Ø12 bar a few mm
-# long — a few hundred mm3 against a 120,000 mm3 mug — so run 20260821_010418
-# read 86.5% of its tube with the ends 5 mm inside the drinking cavity and this
-# check passed it. Deeper intrusion shares MORE volume, so the bound above moves
-# the wrong way for it and no bound here separates the two. That is why the
-# cavity is defended by the arithmetic ABOVE, before anything is built, and why
-# nothing was added here to pretend otherwise. If the interior matters and the
-# arithmetic is not worth deriving, use `clear_void` after this step: it re-cuts
-# the space that has to stay clear and removes anything reaching into it.
-print(f"opening {{{clear_depth_mm}:.1f}} deep x {{span - {section_dia_mm}:.1f}} "
-      f"tall; ends at r={{x_bot:.2f}} (z={bottom_z_mm}) and r={{x_top:.2f}} "
-      f"(z={top_z_mm}), against a wall at r={{r_bot:.2f}} and r={{r_top:.2f}}")
-# The path is a CENTRELINE and the section is swept ROUND it, so the solid tops
-# out half a section above the arc's upper end. Three logged mugs came out
-# taller than their own body this way.
-top_expected = {top_z_mm} + _r
-bb = root.bRepBodies.itemByName({body_name}).boundingBox
-print(f"handle tops out at {{bb.maxPoint.z * 10:.1f}} mm "
-      f"(the arc's upper end plus half the section is {{top_expected:.1f}})")
-''',
+        template="",
+    ),
+    Action(
+        id="revolve_section",
+        purpose="Draw a profile on any plane or planar face and turn it "
+                "about a line in that plane: a new body, a join or a cut. "
+                "Any axis, any angle, not only about the z axis.",
+        planner_note="Give the profile as for extrude_profile, and the axis "
+                     "as u1,v1,u2,v2 (two points) in the same plane. The whole "
+                     "profile must lie on one side of the axis. angle_deg "
+                     "under 360 makes a partial turn (a quarter ring, a "
+                     "wedge). To turn a half-profile about the z axis draw "
+                     "it on xz and take the axis 0,0,0,1.",
+        expect="a RevolveFeature; a new body's volume is the profile's area "
+               "times the path its centroid travels",
+        tags=("revolve", "body", "profile"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join to or cut from"),
+            Slot("axis_mm", "numlist",
+                 "the axis as two points in the plane: u1,v1,u2,v2"),
+            Slot("shape", "enum", "the profile",
+                 choices=("outline", "rect", "circle", "slot", "ellipse",
+                          "spline"), required=False, default="outline"),
+            Slot("plane", "enum", "the plane it is drawn on, unless on_face "
+                 "is given", choices=("xy", "xz", "yz"), required=False,
+                 default="xz"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector", "draw on this planar face instead",
+                 required=False, default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("center_u_mm", "coord", "centre of a circle, rect, slot or "
+                 "ellipse, along u", required=False, default=0.0),
+            Slot("center_v_mm", "coord", "...and along v", required=False,
+                 default=0.0),
+            Slot("dia_mm", "mm", "circle: diameter", required=False,
+                 default=None),
+            Slot("length_mm", "mm", "rect, slot, ellipse: size along u",
+                 required=False, default=None),
+            Slot("width_mm", "mm", "rect, slot, ellipse: size along v",
+                 required=False, default=None),
+            Slot("corner_r_mm", "num", "rect or outline: round every corner",
+                 required=False, default=0.0),
+            Slot("outline_mm", "points",
+                 "outline or spline: u,v; u,v; ... in mm; a third number is "
+                 "the bulge of the edge leaving the point", required=False,
+                 default=None),
+            Slot("angle_deg", "deg", "how far to turn, up to 360",
+                 required=False, default=360.0),
+            Slot("operation", "enum", "new body, join to one, or cut from "
+                 "one", choices=("new", "join", "cut"), required=False,
+                 default="new"),
+        ),
+        template="",
+    ),
+    Action(
+        id="loft_sections",
+        purpose="A solid through circles or rectangles at distances along "
+                "the normal of any plane or planar face, each with its own "
+                "size and centre: a taper, a transition from round to "
+                "square, a bottle's neck. A new body, a join or a cut.",
+        planner_note="List the sections as parallel lists, one value for "
+                     "each: distances_mm along the normal (increasing, e.g. "
+                     "0,40,90), sizes_mm (diameters for circles, lengths "
+                     "along u for rects), widths_mm (rects only), and "
+                     "optionally centers_u_mm / centers_v_mm to shift a "
+                     "section sideways. All sections are the same shape. "
+                     "ruled=yes joins them with straight lines instead of "
+                     "a smooth blend.",
+        expect="a LoftFeature; its volume lies between the smallest and the "
+               "largest section carried the whole way",
+        tags=("loft", "body", "profile"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join to or cut from"),
+            Slot("distances_mm", "numlist",
+                 "where each section is, along the normal, increasing"),
+            Slot("sizes_mm", "numlist",
+                 "circle: diameters; rect: lengths along u"),
+            Slot("section", "enum", "the shape of every section",
+                 choices=("circle", "rect"), required=False,
+                 default="circle"),
+            Slot("widths_mm", "numlist", "rect: sizes along v",
+                 required=False, default=None),
+            Slot("centers_u_mm", "numlist", "each section's centre along u",
+                 required=False, default=None),
+            Slot("centers_v_mm", "numlist", "each section's centre along v",
+                 required=False, default=None),
+            Slot("ruled", "enum", "straight blends between sections",
+                 choices=("no", "yes"), required=False, default="no"),
+            Slot("plane", "enum", "the plane of the first section's "
+                 "distance 0", choices=("xy", "xz", "yz"), required=False,
+                 default="xy"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector", "use this planar face as the plane "
+                 "instead", required=False, default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("operation", "enum", "new body, join to one, or cut from "
+                 "one", choices=("new", "join", "cut"), required=False,
+                 default="new"),
+        ),
+        template="",
+    ),
+    Action(
+        id="drill",
+        purpose="Holes in a planar face, in any orientation: simple, "
+                "counterbore, countersink or tapped (M2..M12 at the tap "
+                "drill), blind or through, several at once.",
+        planner_note="Pick the face with a selector (on_face, e.g. "
+                     "faces(normal=\"+z\", at=\"max z\")) and give the "
+                     "centres as two lists, centers_u_mm and centers_v_mm, "
+                     "one value for each hole. Positions on a face are "
+                     "world coordinates: u is x and v is y on a top face; "
+                     "u is y and v is z on a face square to x. Holes go "
+                     "INTO the body. Leave depth_mm out for a through "
+                     "hole. A counterbore needs cbore_dia_mm and "
+                     "cbore_depth_mm; a countersink csk_dia_mm (and "
+                     "csk_angle_deg, 90 by default); a tapped hole names "
+                     "its thread (M3) instead of a diameter and is drilled "
+                     "at the tap size (the helix is not modelled).",
+        expect="a HoleFeature; the body loses the holes' volume; a through "
+               "hole adds one hole through it (genus), a blind one adds "
+               "none",
+        tags=("hole", "cut", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to drill"),
+            Slot("on_face", "selector",
+                 "the planar face the holes start on, e.g. "
+                 "faces(normal=\"+z\", at=\"max z\")"),
+            Slot("centers_u_mm", "numlist", "each hole's position along u "
+                 "on that face"),
+            Slot("centers_v_mm", "numlist", "...and along v (the same "
+                 "number of values)"),
+            Slot("dia_mm", "mm", "diameter (not for a tapped hole)",
+                 required=False, default=None),
+            Slot("depth_mm", "mm", "how deep; leave out for a through hole",
+                 required=False, default=None),
+            Slot("kind", "enum", "the kind of hole",
+                 choices=("simple", "counterbore", "countersink", "tapped"),
+                 required=False, default="simple"),
+            Slot("cbore_dia_mm", "mm", "counterbore: its diameter",
+                 required=False, default=None),
+            Slot("cbore_depth_mm", "mm", "counterbore: its depth",
+                 required=False, default=None),
+            Slot("csk_dia_mm", "mm", "countersink: its diameter at the face",
+                 required=False, default=None),
+            Slot("csk_angle_deg", "deg", "countersink: the cone's included "
+                 "angle", required=False, default=90.0),
+            Slot("thread", "enum", "tapped: the thread",
+                 choices=("M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10",
+                          "M12"), required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="mirror",
+        purpose="Reflect a body in a plane or a planar face: a mirrored "
+                "copy, the body joined to its own reflection, or the body "
+                "flipped in place.",
+        planner_note="Name the plane (xy, xz, yz with an offset) or a face "
+                     "(on_face, optionally of another body via face_body). "
+                     "operation copy needs result_name; join fuses the body "
+                     "with its reflection and needs them to touch (model "
+                     "half and mirror it in the face they share); replace "
+                     "moves the body to its reflection.",
+        expect="a MirrorFeature; the copy weighs what the original does",
+        tags=("mirror", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to reflect"),
+            Slot("plane", "enum", "the mirror plane, unless on_face is given",
+                 choices=("xy", "xz", "yz"), required=False, default="yz"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector", "mirror in this planar face instead",
+                 required=False, default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("operation", "enum", "copy, join or replace",
+                 choices=("copy", "join", "replace"), required=False,
+                 default="copy"),
+            Slot("result_name", "name", "the copy's name (operation copy)",
+                 required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="transform",
+        purpose="Move and turn a body (or a copy of it): rotate about the x, "
+                "y or z axis through any point, then translate.",
+        planner_note="The rotation is done FIRST, about the axis (x, y or "
+                     "z) through the point about_x/y/z_mm, then the body is "
+                     "moved by dx/dy/dz. A positive angle turns right-handed "
+                     "about the axis. copy_as leaves the original where it "
+                     "is and puts the moved copy under a new name; a copy "
+                     "that overlaps the original is refused.",
+        expect="a MoveFeature; the body weighs what it did, and sits where "
+               "the turn and move put it",
+        tags=("transform", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to move"),
+            Slot("dx_mm", "coord", "move along x", required=False,
+                 default=0.0),
+            Slot("dy_mm", "coord", "move along y", required=False,
+                 default=0.0),
+            Slot("dz_mm", "coord", "move along z", required=False,
+                 default=0.0),
+            Slot("rotate_deg", "deg", "turn, right-handed about the axis",
+                 required=False, default=0.0),
+            Slot("axis", "enum", "the axis it turns about",
+                 choices=("x", "y", "z"), required=False, default="z"),
+            Slot("about_x_mm", "coord", "a point the axis passes through: x",
+                 required=False, default=0.0),
+            Slot("about_y_mm", "coord", "...y", required=False, default=0.0),
+            Slot("about_z_mm", "coord", "...z", required=False, default=0.0),
+            Slot("copy_as", "name", "make the moved copy under this name "
+                 "and keep the original", required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="split",
+        purpose="Cut a body in two by a plane or the plane of a planar "
+                "face; keep one side, or both as two bodies.",
+        planner_note="The plane is a named plane with an offset, or a face "
+                     "(on_face, optionally of another body via face_body). "
+                     "keep=above keeps the side the plane's normal points "
+                     "to (xy +z, yz +x, xz -y; a face's outward normal); "
+                     "below the other; both makes two bodies: body_name "
+                     "keeps the side below and other_name takes the side "
+                     "above. A side that would be several pieces is "
+                     "refused.",
+        expect="a SplitFeature; the two sides' volumes add up to the "
+               "original's",
+        tags=("split", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to cut"),
+            Slot("plane", "enum", "the plane, unless on_face is given",
+                 choices=("xy", "xz", "yz"), required=False, default="xy"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector", "cut at this planar face's plane "
+                 "instead", required=False, default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("keep", "enum", "which side to keep",
+                 choices=("above", "below", "both"), required=False,
+                 default="both"),
+            Slot("other_name", "name", "keep=both: the name of the side "
+                 "above the plane", required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="pattern_along",
+        purpose="Copies of a body at equal spacing along a path (a line, an "
+                "arc or a spline), optionally turned to follow it.",
+        planner_note="The body is the first copy, and it should sit at the "
+                     "path's first point. count includes it; the copies are "
+                     "named Body_2, Body_3, ... Give the path as points "
+                     "and say whether it is a polyline, a spline or an arc "
+                     "(three points). Two points make a straight row in "
+                     "any direction. align=yes turns each copy to follow "
+                     "the path's direction. Copies that overlap are "
+                     "refused.",
+        expect="count - 1 new bodies; the spacing is the path's length "
+               "divided by count - 1",
+        tags=("pattern", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to repeat"),
+            Slot("path_points_mm", "points3",
+                 "the path, from its start: x,y,z; x,y,z; ..."),
+            Slot("count", "num", "how many bodies there are AFTERWARDS, "
+                 "including the original"),
+            Slot("path_style", "enum", "how the path runs through its points",
+                 choices=("polyline", "spline", "arc"), required=False,
+                 default="polyline"),
+            Slot("align", "enum", "turn each copy to follow the path",
+                 choices=("no", "yes"), required=False, default="no"),
+        ),
+        template="",
+    ),
+    Action(
+        id="offset_body",
+        purpose="Grow or shrink a whole body evenly on every face: a clearance "
+                "round a part, a wall inside one, a mould's cavity.",
+        planner_note="A positive distance grows the body by that much on "
+                     "every side (rounding its convex edges); a negative "
+                     "one shrinks it. A shrink cannot take a rounded "
+                     "corner tighter than its radius, and it cannot be more "
+                     "than half the thinnest direction. To make a hollow "
+                     "part, copy the body, offset the copy inward and cut "
+                     "it out with combine.",
+        expect="an OffsetFeature; the bounding box moved by the distance on "
+               "all six sides",
+        tags=("offset", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to grow or shrink"),
+            Slot("distance_mm", "coord", "positive grows, negative shrinks"),
+        ),
+        template="",
+    ),
+    Action(
+        id="thicken",
+        purpose="A layer of constant thickness on picked faces of a body: "
+                "joined to it, or as a new body (a skin, a pad, a gasket).",
+        planner_note="Pick the faces with a selector, e.g. "
+                     "faces(normal=\"+z\", at=\"max z\"). direction out "
+                     "builds the layer on the outside of those faces and "
+                     "joins it; direction in builds it inside (give it as a "
+                     "NEW body, a skin cut from the body's face). For a "
+                     "new layer give it a name of its own as body_name and "
+                     "the body the faces belong to as face_body.",
+        expect="a ThickenFeature; the body gains area x thickness",
+        tags=("thicken", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the body to join to, or the name of the new layer"),
+            Slot("faces", "selector", "the faces to thicken"),
+            Slot("thickness_mm", "mm", "the layer's thickness"),
+            Slot("face_body", "name",
+                 "the body the faces belong to (default body_name)",
+                 required=False, default=None),
+            Slot("direction", "enum", "out of the faces or into the body",
+                 choices=("out", "in"), required=False, default="out"),
+            Slot("operation", "enum", "join to the body, or make a new body",
+                 choices=("join", "new"), required=False, default="join"),
+        ),
+        template="",
+    ),
+    Action(
+        id="draft",
+        purpose="Tilt flat side faces by a draft angle so the part releases "
+                "from a mould (or a printer's bed) opening along a pull "
+                "direction.",
+        planner_note="Pick the side faces with a selector, give the angle "
+                     "and the direction the mould opens (pull, e.g. +z). "
+                     "Each face turns about its line on the neutral plane "
+                     "(by default the foot of the picked faces, which makes "
+                     "the draft only remove material) so the part narrows "
+                     "toward the pull. Flat faces only; a round wall is a "
+                     "cone, made with revolve_section.",
+        expect="a DraftFeature; the picked faces lean by the angle and "
+               "nothing else moved",
+        tags=("draft", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to draft"),
+            Slot("faces", "selector", "the flat side faces to tilt"),
+            Slot("angle_deg", "deg", "the draft angle, up to 45"),
+            Slot("pull", "enum", "the direction the mould opens",
+                 choices=("+x", "-x", "+y", "-y", "+z", "-z"),
+                 required=False, default="+z"),
+            Slot("neutral_mm", "coord", "where the neutral plane is, along "
+                 "the pull axis (default: the foot of the faces)",
+                 required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="text_on_face",
+        purpose="A label on any planar face, in any orientation: cut in, or "
+                "standing proud.",
+        planner_note="Pick the face with a selector. The text runs along u "
+                     "and up v of that face (on a top face u is x and v is "
+                     "y; on a face square to x u is y and v is z), centred "
+                     "on centre_u/v in the face's world coordinates, then "
+                     "turned by rotate_deg. engrave cuts into the part "
+                     "(keep depth under the thickness); raise stands the "
+                     "letters out of the face. A centre off the face is "
+                     "refused.",
+        expect="a CutFeature (engrave) or JoinFeature (raise); the body "
+               "changes by the letters' area x depth",
+        tags=("text", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to mark"),
+            Slot("text", "text", "the label"),
+            Slot("on_face", "selector", "the planar face it goes on"),
+            Slot("cap_height_mm", "mm", "height of a capital letter"),
+            Slot("depth_mm", "mm", "how deep it is cut, or how far it stands"),
+            Slot("center_u_mm", "coord", "centre of the text along u",
+                 required=False, default=0.0),
+            Slot("center_v_mm", "coord", "...and along v", required=False,
+                 default=0.0),
+            Slot("mode", "enum", "cut in or stand proud",
+                 choices=("engrave", "raise"), required=False,
+                 default="engrave"),
+            Slot("rotate_deg", "deg", "turn the text on the face",
+                 required=False, default=0.0),
+        ),
+        template="",
     ),
     Action(
         id="fillet_edges",

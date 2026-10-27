@@ -26,6 +26,10 @@ import Part
 from . import helpers, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
+from .core import (draft, drill, extrude_profile, loft_sections,  # noqa: F401
+                   mirror, offset_body, revolve_section, split, text_on_face,
+                   thicken, transform)
+from .core import sweep_path as _sweep_path
 from .gears import (assemble_gears, gear_train, motion_link,  # noqa: F401
                     spur_gear, stack_gear)
 from .helpers import V
@@ -44,25 +48,8 @@ def _split(value):
     return [p.strip() for p in str(value).split(",") if p.strip()]
 
 
-def _points(value, who):
-    """An outline given as a list of tuples, or as `x,y; x,y,bulge; ...`."""
-    if isinstance(value, str):
-        value = [[n.strip() for n in group.split(",")]
-                 for group in value.split(";") if group.strip()]
-    try:
-        return [tuple(float(n) for n in point) for point in value]
-    except (TypeError, ValueError):
-        raise KernelError(
-            f"{who}: give the points as `x,y; x,y; ...` in mm, or as a list "
-            f"of (x, y) pairs") from None
-
-
-def _need_solid(shape, what):
-    if shape is None or shape.isNull() or not shape.isValid():
-        raise KernelError(f"{what} produced an invalid solid")
-    if len(shape.Solids) < 1:
-        raise KernelError(f"{what} produced no solid")
-    return shape
+_points = helpers.points
+_need_solid = helpers.need_solid
 
 
 def _exts(shape):
@@ -1006,155 +993,6 @@ def delete_bodies(body_names):
     print(f"deleted {len(names)}: {names}; bodies {len(have)} -> {len(now)}")
 
 
-# ── attachments ─────────────────────────────────────────────────────────────
-
-def _circle_xz(p0, p1, p2):
-    try:
-        return helpers._circle_through(p0, p1, p2)
-    except KernelError:
-        raise KernelError(
-            "the three arc points are collinear, so there is no arc to sweep "
-            "— increase clear_depth_mm") from None
-
-
-def sweep_handle(body_name, attach_dia_mm, wall_mm, top_z_mm, bottom_z_mm,
-                 clear_depth_mm, section_dia_mm, attach_dia_bottom_mm=None,
-                 attach_mode="land"):
-    """Sweep a round bar along an arc and fuse it to the body as a handle.
-
-    The arithmetic is the Fusion action's, unchanged: the ends are sunk into
-    the wall by an embed solved against the lean of the swept end cap, so the
-    cap cannot reach the cavity (see "The handle went INTO the mug" and "A
-    warning is not a mechanism" in CLAUDE.md).
-    """
-    obj = model.get_body(body_name)
-    shape = model.shape_of(obj)
-    span = top_z_mm - bottom_z_mm
-    if span <= 0:
-        raise KernelError(
-            f"top_z_mm {top_z_mm} must be above bottom_z_mm {bottom_z_mm}")
-    r_top = attach_dia_mm / 2.0
-    r_bot = (attach_dia_bottom_mm / 2.0) if attach_dia_bottom_mm else r_top
-    rs = section_dia_mm / 2.0
-    bb0 = model.bbox(shape)
-    r_actual = max(abs(bb0.XMax), abs(bb0.XMin), abs(bb0.YMax), abs(bb0.YMin))
-    if max(r_top, r_bot) > r_actual + 0.05:
-        raise KernelError(
-            f"you gave the body Ø{2 * max(r_top, r_bot):.1f} where "
-            f"{body_name!r} is never wider than Ø{2 * r_actual:.1f}, so the "
-            f"handle's ends would start outside it and the join would fuse "
-            f"nothing. Read the diameter off the state, at each attachment "
-            f"height")
-    r_mid = (r_top + r_bot) / 2.0
-    z_mid = (top_z_mm + bottom_z_mm) / 2.0
-    x_mid = r_mid + clear_depth_mm + rs
-    slope = (r_top - r_bot) / span
-    sec = math.sqrt(1.0 + slope * slope)
-    n_x, n_z = 1.0 / sec, -slope / sec
-
-    def tilts(embed_bot, embed_top):
-        pb = (r_bot - embed_bot * sec, bottom_z_mm)
-        pt = (r_top - embed_top * sec, top_z_mm)
-        ccx, ccz, radius = _circle_xz(pb, (x_mid, z_mid), pt)
-        out = []
-        for px, pz in (pb, pt):
-            t_x, t_z = -(pz - ccz) / radius, (px - ccx) / radius
-            dot = abs(n_x * t_x + n_z * t_z)
-            out.append(rs * math.sqrt(max(0.0, 1.0 - dot * dot)))
-        return out, (pb, pt), (ccx, ccz, radius)
-
-    allow = 0.75 * wall_mm
-    floor = max(0.3, 0.15 * wall_mm)
-    start = min(rs, wall_mm / 2.0)
-    tilt, _, _ = tilts(start, start)
-    embed_bot = min(start, max(floor, allow - tilt[0]))
-    embed_top = min(start, max(floor, allow - tilt[1]))
-    tilt, (p_bot, p_top), (cx, cz, big_r) = tilts(embed_bot, embed_top)
-    want = 0.4 * wall_mm
-    if attach_mode == "overlap_trim":
-        embed_bot = embed_top = float(wall_mm)
-        tilt, (p_bot, p_top), (cx, cz, big_r) = tilts(embed_bot, embed_top)
-        print(f"OVERLAP-AND-TRIM: both ends driven {wall_mm} mm through the "
-              f"wall, so the join cannot miss whatever the arc looks like. "
-              f"THE INTERIOR IS BREACHED BY DESIGN — call `clear_void` on "
-              f"{body_name} next, or the part keeps two lumps inside it that "
-              f"no measurement of the outside can see.")
-    else:
-        for label, embed, extra in (("lower", embed_bot, tilt[0]),
-                                    ("upper", embed_top, tilt[1])):
-            print(f"{label} end: centreline buried {embed:.2f} mm, cap edge "
-                  f"{embed + extra:.2f} mm into a {wall_mm} mm wall")
-            square = 2.0 * (clear_depth_mm + rs + want)
-            if embed < want:
-                raise KernelError(
-                    f"the handle's {label} end can only bury {embed:.2f} mm "
-                    f"of centreline, where {want:.2f} mm (0.4 x wall, which "
-                    f"is what design_knowledge.ATTACHMENT asks of any "
-                    f"attachment) makes a joint. Its end cap leans "
-                    f"{extra:.2f} mm past the centreline and that comes out "
-                    f"of the same {wall_mm} mm of wall, so the handle would "
-                    f"meet the body along a CREASE rather than growing out "
-                    f"of it. THE ARC'S SHAPE decides this, not where the "
-                    f"ends are put, so moving them does not help. Three ways "
-                    f"out, and the last always works: widen the span to "
-                    f"about {square:.0f} mm (top_z_mm - bottom_z_mm), which "
-                    f"squares the caps up and makes the opening BIGGER, not "
-                    f"smaller; or reduce clear_depth_mm, which shortens the "
-                    f"span a semicircle needs; or pass "
-                    f"attach_mode='overlap_trim' to drive the ends through "
-                    f"the wall on purpose and call `clear_void` after it")
-    x_bot, x_top = p_bot[0], p_top[0]
-
-    start_pt = V(x_bot, 0.0, bottom_z_mm)
-    arc = Part.Arc(start_pt, V(x_mid, 0.0, z_mid),
-                   V(x_top, 0.0, top_z_mm)).toShape()
-    tangent = arc.tangentAt(arc.FirstParameter)
-    section = Part.Wire([Part.makeCircle(rs, start_pt, tangent)])
-    try:
-        tube = Part.Wire([arc]).makePipeShell([section], True, True)
-    except Exception as exc:
-        raise KernelError(
-            f"the kernel could not sweep the handle ({str(exc)[:100]}). The "
-            f"arc is probably tighter than the bar is thick: its radius is "
-            f"{big_r:.1f} mm for a Ø{section_dia_mm:g} bar") from None
-    _need_solid(tube, "the handle sweep")
-
-    before = shape.Volume
-    result = helpers.one_solid(shape.fuse(tube))
-    pieces = len(result.Solids)
-    print(f"connected pieces: {pieces} (1 means the handle is really attached)")
-    if result.isNull() or not result.isValid() or pieces != 1:
-        raise KernelError(
-            f"the handle did not fuse with {body_name!r}: the result is "
-            f"{pieces} separate pieces. Its ends are not inside the wall at "
-            f"the heights they land: check the diameter you gave for each "
-            f"attachment against the state")
-    a0 = math.atan2(p_bot[1] - cz, p_bot[0] - cx)
-    a1 = math.atan2(p_top[1] - cz, p_top[0] - cx)
-    am = math.atan2(z_mid - cz, x_mid - cx)
-    ccw = (a1 - a0) % (2.0 * math.pi)
-    theta = ccw if ((am - a0) % (2.0 * math.pi)) <= ccw else 2.0 * math.pi - ccw
-    tube_volume = math.pi * rs * rs * big_r * theta
-    gained = result.Volume - before
-    print(f"handle added {gained:.1f} mm3 against a free-standing tube of "
-          f"{tube_volume:.1f} mm3 (less means it is embedded in the wall)")
-    if gained >= 0.99 * tube_volume:
-        raise KernelError(
-            f"the handle added {gained:.1f} mm3, essentially the whole "
-            f"{tube_volume:.1f} mm3 of the tube, so it shares no volume with "
-            f"{body_name!r} — it is touching the wall, not joined to it")
-    print(f"opening {clear_depth_mm:.1f} deep x {span - section_dia_mm:.1f} "
-          f"tall; ends at r={x_bot:.2f} (z={bottom_z_mm}) and r={x_top:.2f} "
-          f"(z={top_z_mm}), against a wall at r={r_bot:.2f} and r={r_top:.2f}")
-    print(f"handle tops out at {model.bbox(result).ZMax:.1f} mm "
-          f"(the arc's upper end plus half the section is "
-          f"{top_z_mm + rs:.1f})")
-    genus = model.genus(result)
-    print(f"holes through the part: {genus} (a handle is a loop: at least 1)")
-    model.set_shape(obj, result)
-    model.log("SweepFeature", body=body_name)
-
-
 # ── more body makers ────────────────────────────────────────────────────────
 
 def _stand_check(body_name, solid, lo, hi):
@@ -1462,23 +1300,14 @@ def extrude_ellipse(body_name, center_x_mm, center_y_mm, major_dia_mm,
 
 def loft(body_name, bottom_dia_mm, top_dia_mm, height_mm, base_z_mm=0.0):
     """A straight blend between two round sections: a frustum between two
-    heights."""
-    z0 = float(base_z_mm)
-    r_lo, r_hi = bottom_dia_mm / 2.0, top_dia_mm / 2.0
-    lower = Part.Wire([Part.makeCircle(r_lo, V(0, 0, z0))])
-    upper = Part.Wire([Part.makeCircle(r_hi, V(0, 0, z0 + height_mm))])
-    solid = _need_solid(Part.makeLoft([lower, upper], True, True), "the loft")
-    want = math.pi / 3.0 * height_mm * (r_lo * r_lo + r_lo * r_hi + r_hi * r_hi)
-    built = solid.Volume
-    print(f"{body_name} volume {built:.1f} mm3 (frustum expects {want:.1f})")
-    if abs(built - want) > 0.01 * want:
-        raise KernelError(
-            f"the loft weighs {built:.1f} mm3 where the frustum between "
-            f"{bottom_dia_mm} and {top_dia_mm} over {height_mm} mm is "
-            f"{want:.1f} — it is not the shape those numbers describe")
-    _stand_check(body_name, solid, z0, z0 + height_mm)
-    model.add_body(body_name, solid)
-    model.log("LoftFeature", body=body_name)
+    heights. Two circles on the xy plane, which is `loft_sections` and its
+    guards (the volume lies between the sections', the length is the height).
+    """
+    if height_mm <= 0:
+        raise KernelError(f"height_mm must be more than 0, got {height_mm}")
+    loft_sections(body_name, [0.0, float(height_mm)],
+                  [bottom_dia_mm, top_dia_mm], section="circle", ruled="yes",
+                  plane="xy", offset_mm=float(base_z_mm))
 
 
 def rod(body_name, axis, start_x_mm, start_y_mm, start_z_mm, length_mm,
@@ -2427,6 +2256,66 @@ def pattern_rectangular(body_name, count_x, spacing_x_mm, count_y=1,
               count=nx * ny)
 
 
+def pattern_along(body_name, path_points_mm, count, path_style="polyline",
+                  align="no"):
+    """Copies of a body at equal spacing along a path. The body is the first;
+    the path starts where it sits."""
+    count = int(count)
+    if not 2 <= count <= 200:
+        raise KernelError(f"count is how many bodies there are afterwards, "
+                          f"between 2 and 200; got {count}")
+    if align not in ("no", "yes"):
+        raise KernelError(f"align is no or yes, not {align!r}")
+    pts = [tuple(float(c) for c in p) for p in path_points_mm]
+    if len(pts) < 2:
+        raise KernelError("a path needs at least two points")
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    wire, start, tangent0, _t, _b, _s, _e = _sweep_path(pts, path_style)
+    fine = 20
+    along = wire.discretize(Number=(count - 1) * fine + 1)
+    print(f"pattern_along {body_name}: {count} bodies along a "
+          f"{path_style} path of {wire.Length:.1f} mm, "
+          f"{wire.Length / (count - 1):.2f} mm apart")
+    t0 = V(tangent0.x, tangent0.y, tangent0.z)
+    t0.normalize()
+    made = []
+    for k in range(1, count):
+        here = along[k * fine]
+        copy = shape.copy()
+        if align == "yes":
+            ahead = along[min(k * fine + 1, len(along) - 1)]
+            back = along[k * fine - 1]
+            tk = ahead - back
+            tk.normalize()
+            axis = t0.cross(tk)
+            if axis.Length > 1e-9:
+                angle = math.degrees(math.acos(max(-1.0, min(1.0, t0.dot(tk)))))
+                copy.rotate(start, axis, angle)
+        copy.translate(here - along[0])
+        made.append(copy)
+    # a row of copies that overlap each other is not a pattern
+    previous = shape
+    for k, copy in enumerate(made, 2):
+        shared = previous.common(copy).Volume
+        if shared > 1e-3 * shape.Volume:
+            raise KernelError(
+                f"copies {k - 1} and {k} overlap by {shared:.1f} mm3: the "
+                f"copies are {wire.Length / (count - 1):.2f} mm apart along "
+                f"the path and the body is bigger than that there. Use "
+                f"fewer copies, a longer path, or join them on purpose with "
+                f"combine")
+        previous = copy
+    before = len(model.bodies())
+    names = _copies(body_name, made)
+    if len(model.bodies()) - before != count - 1:
+        raise KernelError(f"asked for {count} and the body count moved by "
+                          f"{len(model.bodies()) - before}")
+    print(f"the copies are {names}")
+    model.log("PathPatternFeature", base="Pattern", body=body_name,
+              count=count, via="pattern_along")
+
+
 # ── materials ───────────────────────────────────────────────────────────────
 
 #: name -> (density g/cm3, colour). What a material IS to this kernel: what a
@@ -2488,65 +2377,6 @@ def set_material(material, body_names=None):
 #
 # A profile carried along a path: the one operation behind a handle, a cable,
 # a pipe, a rail, a spring's wire. It knows nothing about any of them.
-
-def _sweep_path(points, style):
-    """(wire, start point, start tangent, turning, min bend radius, segments).
-
-    *turning* is the total turn of the path in radians, counting a corner of
-    a polyline as 2 tan(theta/2) (what a mitred joint adds to a centroid path).
-    """
-    pts = [V(*p) for p in points]
-    for a, b in zip(pts, pts[1:]):
-        if (a - b).Length < 1e-6:
-            raise KernelError(
-                f"two consecutive path points coincide at "
-                f"({a.x:g}, {a.y:g}, {a.z:g}): a path moves between its points")
-    if style == "polyline" or (style in ("spline", "arc") and len(pts) == 2):
-        edge_list = [Part.makeLine(a, b) for a, b in zip(pts, pts[1:])]
-        wire = Part.Wire(edge_list)
-        turning, segments = 0.0, [(b - a).Length for a, b in zip(pts, pts[1:])]
-        for e1, e2 in zip(edge_list, edge_list[1:]):
-            t1, t2 = e1.tangentAt(e1.LastParameter), e2.tangentAt(e2.FirstParameter)
-            theta = math.acos(max(-1.0, min(1.0, t1.dot(t2))))
-            if theta > math.radians(179.0):
-                raise KernelError(
-                    "the path doubles back on itself at a corner; a section "
-                    "cannot turn through 180 degrees")
-            turning += 2.0 * math.tan(theta / 2.0)
-        first = edge_list[0]
-        return wire, pts[0], first.tangentAt(first.FirstParameter), turning, \
-            math.inf, segments, edge_list
-    if style == "arc":
-        if len(pts) != 3:
-            raise KernelError(
-                f"an arc path is exactly three points (start, a point on the "
-                f"arc, end); {len(pts)} were given. For more points use "
-                f"path_style spline or polyline")
-        try:
-            edge = Part.Arc(pts[0], pts[1], pts[2]).toShape()
-        except Exception:
-            raise KernelError(
-                "the three arc points lie on one straight line, so no arc "
-                "passes through them. Use a polyline, or move the middle one "
-                "off the line") from None
-        radius = edge.Curve.Radius
-        wire = Part.Wire([edge])
-        return wire, pts[0], edge.tangentAt(edge.FirstParameter), \
-            wire.Length / radius, radius, [wire.Length], [edge]
-    if style != "spline":
-        raise KernelError(f"path_style is spline, polyline or arc, not {style!r}")
-    curve = Part.BSplineCurve()
-    curve.interpolate(pts)
-    edge = curve.toShape()
-    wire = Part.Wire([edge])
-    lo, hi = edge.FirstParameter, edge.LastParameter
-    n = 200
-    kappas = [edge.curvatureAt(lo + (hi - lo) * i / n) for i in range(n + 1)]
-    turning = sum(kappas) / (n + 1) * wire.Length
-    top = max(kappas)
-    return wire, pts[0], edge.tangentAt(lo), turning, \
-        (1.0 / top if top > 1e-9 else math.inf), [wire.Length], [edge]
-
 
 def sweep(body_name, path_points_mm, profile="circle", profile_dia_mm=None,
           profile_width_mm=None, profile_height_mm=None,

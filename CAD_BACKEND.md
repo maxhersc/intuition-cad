@@ -432,7 +432,7 @@ that Athena starts itself. Fusion is still the default and is untouched.
 | 0 spike | done (section 9) |
 | 1 the seam | done differently: `backend.py` is the switch and `llm.py` routes each bridge function. Nothing was extracted into a new module |
 | 2 the bridge and the state | done: `kernel_client.py`, `kernel/athena_kernel/server.py`, `model.py`, `state.py` |
-| 3 to 6 the catalog | done: all 42 actions run on the kernel (`enclosure` as the kernel operations it expands into) |
+| 3 to 6 the catalog | done: all 42 actions (41 now: `sweep_handle` was removed, MAX-26) run on the kernel (`enclosure` as the kernel operations it expands into) |
 | 7 preflight and prompts | partly: a kernel preflight, and kernel sheets for the geometry builder, the materials builder and the materials planner. The planner, the gate and the reviewers read the same text as on Fusion |
 | 8 display | mostly: the kernel tessellates and draws the four review views; the bridge sends the mesh after every change; the Mac app draws it in the conversation, has a CAD picker in Settings, and its onboarding no longer asks for Fusion when Athena's own CAD is chosen. The app has not been looked at on a screen |
 | 9 the fork | not started |
@@ -451,6 +451,7 @@ red.
 | flutes, perforations, ribs, angled cut, text | `surface.py` | `test_kernel` | 51 of 51 caught; after the MAX-47 rewrite (features read the body's real surface) and the faults its live runs found, 32 more: 27 caught first time, and the 5 that were not each got a test (or had the code removed) and were then caught |
 | gears, double gears, motion links, trains | `gears.py` | `test_kernel_gears` | 61: 59 caught, 2 change nothing observable |
 | selectors (`pick.py`, `made_by` in `model.py`), the general `sweep` (MAX-26) | `pick.py`, `ops.py` | `test_kernel_select`, `test_kernel_sweep` | 28 mutations in `ops.py`, `pick.py`, `model.py` and `fusion_actions.py`: 21 caught first time; 3 more after a test was added (a replaced shape with the same face count, a bar lying on a face) or the pattern was fixed (the join's piece count); 4 change nothing observable (the record's length, guarded by the per-face comparison; a taken name, which `add_body` refuses too; the corners-first selector guard, whose re-pick finds nothing to redo; the volume check alone, which does fire through the two pipe-setting mutations) |
+| the core operations (MAX-26, second slice): `extrude_profile`, `revolve_section`, `loft_sections`, `drill`, `mirror`, `transform`, `split`, `pattern_along`, `offset_body`, `thicken`, `draft`, `text_on_face` | `core.py`, `ops.py` | `test_kernel_core` | 130 guards broken on purpose in three groups. Profiles (47): 37 caught first time, 2 more after a test (a profile of three collinear points, an operation that is none of new, join, cut), 8 change nothing observable (the kernel's own `isClosed`, the new body's volume against area x length, `add_body`'s own name check, the centroid on the axis, the loft's volume and length checks). drill, mirror, transform, split, pattern_along (52): 40 caught after the compound-condition mutations were redone and a 65-holes test added, 12 change nothing observable (a hole's coplanar exit, the genus checks, which the common-volume check pre-empts, the volume and centre of a mirror image or a moved body, the sum of a split's halves, `add_body`'s name check). offset, thicken, draft, text (31): 20 caught, 11 change nothing observable (a valid solid, the right volume sign, a draft's face count, a font that exists). |
 | distance, clearance, interference, wall thickness, section (read-only; MAX-43) | `measure.py` | `test_kernel_measure`, `test_backend` | 38 on `measure.py` and the server: 34 caught first time, the 3 that were not (the walk downhill, the unit normal, a sheet's refusal) each got a test and were caught; 1 changes nothing observable (the wall ray's choice of the first crossing, guarded twice over). 6 more on `llm.measure`: 5 caught, the sixth (its timeout) after the constant was made different from the default |
 
 ### Measured
@@ -687,7 +688,7 @@ Each step is its own commit or PR, suite green per commit.
    **Done 2026-10-27 (MAX-57).** `Action.kernel_only` marks an action that
    exists only as a kernel operation: Fusion's `ids()`, `get()` and
    `available()` leave it out and `render` refuses it with a message saying
-   Fusion is frozen. `tests/test_fusion_freeze.py` holds the set of 42 actions
+   Fusion is frozen. `tests/test_fusion_freeze.py` holds the set of 41 actions
    that have a Fusion template and fails by name when a new id gains one
    (shown failing on a catalog entry added on purpose, with the refusal
    removed, and with the Fusion listing unfiltered). A kernel-only action must

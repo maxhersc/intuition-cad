@@ -75,7 +75,7 @@ default. On the kernel there is no CAD window, so the Mac app draws the part
 itself, and the review pictures are drawn by the kernel and written to the same
 `latest_render*.png` files.
 
-All 42 catalog actions have a kernel implementation; `enclosure`
+All 41 catalog actions have a kernel implementation; `enclosure`
 expands into kernel operations. The kernel test modules (`tests/test_kernel*.py`)
 drive a real kernel and skip when none is installed.
 

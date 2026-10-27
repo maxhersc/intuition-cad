@@ -1449,7 +1449,16 @@ check("  ...and the list itself names every action it holds",
 # with the reason, the way `expected is not bool` is exempted from the SWIG
 # identity sweep: a new one has to be added deliberately, and adding a real
 # action id here would be visible as exactly that.
-_NOT_ACTION_IDS = frozenset({"tangent_edges"})
+#
+# Two more kinds of name end in those suffixes and are not Fusion actions. The
+# KERNEL-ONLY actions (`extrude_profile`, `offset_body`) are real catalog
+# actions that the Fusion view does not list, and notes about them are right to
+# name them; and a SLOT can end in `_body` (`face_body`, which body a face
+# belongs to). Both are read from the catalog rather than written out, so a
+# new kernel-only action is covered the day it lands and a typo is not.
+_NOT_ACTION_IDS = (frozenset({"tangent_edges"})
+                   | {a.id for a in _catalog.ACTIONS if a.kernel_only}
+                   | {s.name for a in _catalog.ACTIONS for s in a.slots})
 _ghosts = sorted({m for m in re.findall(r"`([a-z][a-z_]{4,})`", _ROOT_DOC)
                   if m.endswith(("_profile", "_edges", "_body", "_handle",
                                  "_rectangle", "_pocket", "_parameters"))
@@ -1649,7 +1658,7 @@ _ctx_marked = pipeline.PipelineContext(brief="x")
 # A plan marks its own handful of actions, not the whole catalog: the saving
 # is the slot detail of the actions it does not name.
 _ctx_marked.plan = {"steps": [f"{i}. [{a}] x" for i, a in enumerate(
-    ["user_parameters", "revolve_profile", "shell_body", "sweep_handle",
+    ["user_parameters", "revolve_profile", "shell_body", "hole",
      "fillet_edges", "chamfer_edges"], 1)]}
 _prose_len = len(pipeline._builder_instructions("geometryAgent", _ctx_prose))
 _marked_len = len(pipeline._builder_instructions("geometryAgent", _ctx_marked))

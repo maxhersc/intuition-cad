@@ -18,8 +18,8 @@ So this drives the real bridge and asserts what the prompts promise:
   * the helpers the agents are told they have are actually injected;
   * EVERY action in the catalog actually builds — each template is rendered and
     executed in a scratch document and reported by name. Until this existed the
-    templates were only ever syntax-checked, which is the standard sweep_handle
-    met while carrying two real geometry defects;
+    templates were only ever syntax-checked, which is the standard the old handle
+    action met while carrying two real geometry defects;
   * poly() closes a profile, and profile_of() explains an empty one;
   * a cylinder reports a real base_footprint_mm2 and a cone reports ~0 —
     the check that distinguishes a mug from the cone this system once built;
@@ -149,9 +149,9 @@ def _indent(text, prefix):
 # one against real Fusion, which is a stronger guarantee than the cheatsheet has
 # ever had" — and until now this file did not import fusion_actions at all. So
 # thirteen templates shipped having only ever been syntax-checked, which is the
-# exact standard `sweep_handle` met while carrying two real geometry defects
-# (a path built below the origin, a section on a plane that was not across it).
-# Neither was findable without running it.
+# exact standard the old handle action met while carrying two real geometry
+# defects (a path built below the origin, a section on a plane that was not
+# across it). Neither was findable without running it.
 #
 # THREE SCRIPTS, NOT ONE, and the split is geometric rather than tidy. A
 # cut-extrude in Fusion consumes every body it passes through, and
@@ -405,31 +405,13 @@ CATALOG_GROUPS = [
                                  "spacing_y_mm": 1}),
     ]),
     # ONE. A revolve makes a body, a correct shell hollows that same body, and
-    # the handle sweeps with JoinFeatureOperation. Two means the shell removed
+    # the void is cut with CutFeatureOperation. Two means the shell removed
     # a side instead of a cap and the body came apart — the exact signature.
-    ("a vessel: revolve, shell, swept handle", 1, [
+    ("a vessel: revolve, shell, clear the void", 1, [
         ("revolve_profile", {"body_name": "MugBody", "rim_dia_mm": 85,
                              "foot_dia_mm": 72, "height_mm": 95}),
         ("shell_body", {"body_name": "MugBody", "wall_mm": 3.5,
                         "open_face": "top"}),
-        # The opening the plan states, not the bulge: 30 deep x 61 tall clears
-        # both HUMAN_FACTORS floors. `wall_mm` MATCHES THE SHELL ABOVE, which
-        # is the whole point of the slot — an earlier fixture had no wall to
-        # check against and buried the ends 5.5 mm into a 3.5 mm one, so this
-        # group built a handle inside the mug and passed on its body count.
-        #
-        # THE TWO ATTACHMENT DIAMETERS ARE THE BODY'S OWN, AT THE TWO HEIGHTS
-        # THE HANDLE LANDS. This revolve runs Ø85 at z=95 to Ø72 at z=0, so
-        # r(z) = 36 + 6.5 z / 95: Ø73.6 at z=12 and Ø83.5 at z=84. The fixture
-        # used to state ONE diameter (80) for both, which is neither — it is
-        # 3.2 mm inside the wall at the top and 3.2 mm outside it at the
-        # bottom, so the lower end fused nothing. That fixture passed, because
-        # a join that fuses nothing still leaves one BODY; what it leaves is
-        # one body in two LUMPS, which is what the count below now reads.
-        ("sweep_handle", {"body_name": "MugBody", "attach_dia_mm": 83.49,
-                          "attach_dia_bottom_mm": 73.64,
-                          "wall_mm": 3.5, "top_z_mm": 84, "bottom_z_mm": 12,
-                          "clear_depth_mm": 30, "section_dia_mm": 11}),
         # And the other half of the same idea: re-cut the space that had to
         # stay clear, so anything the handle pushed into the cup comes back
         # out. On a handle that landed correctly this removes NOTHING, which
@@ -1038,7 +1020,7 @@ CATALOG_GROUPS = [
     # the first action in the catalog to drill along a direction that is
     # neither an origin axis nor the normal of some plane a sketch could sit
     # on. It gets there by sweeping ONE cutter in the xZ meridian and
-    # patterning the rest round — a composition of `sweep_handle`'s path idiom
+    # patterning the rest round — a composition of a path sweep
     # with `pattern_circular`'s, neither of which has been run TOGETHER.
     #
     # TWO is what a cutter that missed the body leaves: the combine consumes

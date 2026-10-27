@@ -39,7 +39,7 @@ check("it names its own Python, which is not Athena's",
       str(INFO.get("python", "")).startswith("3.") and INFO.get("pid"), INFO)
 described = K.request("describe")
 check("it lists the operations it has",
-      {"revolve_profile", "shell_body", "fillet_edges", "sweep_handle",
+      {"revolve_profile", "shell_body", "fillet_edges", "sweep",
        "combine", "delete_bodies"} <= set(described.get("ops", [])),
       described.get("ops"))
 check("a fresh design is empty",
@@ -492,56 +492,40 @@ check("a named body is deleted and the other is untouched",
       names(reply["state"]) == ["Post"], names(reply["state"]))
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The handle: it meets the body, and it is a loop")
+section("A swept loop meets the body, and clear_void takes back what reached the cavity")
 
 MUG = ("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, "
        "foot_dia_mm=72.0, height_mm=95.0)\n"
        "ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
+# a Ø11 loop whose two ends are driven in through the wall, into the cavity
+LOOP = ("ops.sweep(body_name='Mug', path_points_mm=[(30, 0, 80), (75, 0, 50), "
+        "(30, 0, 20)], profile_dia_mm=11.0, path_style='arc', "
+        "operation='join')")
 fresh()
 ok(MUG)
-reply = ok("ops.sweep_handle(body_name='Mug', attach_dia_mm=83.6, "
-           "wall_mm=3.5, top_z_mm=85.0, bottom_z_mm=18.0, "
-           "clear_depth_mm=30.0, section_dia_mm=11.0, "
-           "attach_dia_bottom_mm=74.5)")
+reply = ok(LOOP)
 mug = body(reply["state"], "Mug")
-check("the handle fuses: still one body, one lump",
+check("the loop fuses: still one body, one lump",
       names(reply["state"]) == ["Mug"] and mug["disjoint_lumps"] == 1, mug)
-check("a handle is a LOOP: one hole through the part",
+check("a loop is a LOOP: one hole through the part",
       mug["through_holes"] == 1, mug)
 check("it shares volume with the wall rather than touching it",
-      "less means it is embedded" in reply["stdout"]
-      and mug["volume_cm3"] > 90.2121, reply["stdout"])
-check("the cavity is still open and the same size",
-      mug["top_opening_mm2"] == 4776.36, mug["top_opening_mm2"])
-check("it says how deep each end is buried",
-      "lower end: centreline buried" in reply["stdout"], reply["stdout"])
-
-fresh()
-ok(MUG)
-why = refused("ops.sweep_handle(body_name='Mug', attach_dia_mm=82.3, "
-              "wall_mm=3.5, top_z_mm=75.0, bottom_z_mm=25.0, "
-              "clear_depth_mm=35.0, section_dia_mm=12.0, "
-              "attach_dia_bottom_mm=75.4)")
-check("an arc too closed to bury its ends is REFUSED, with the three ways out",
-      "CREASE" in why and "overlap_trim" in why, why)
-reply = ok("ops.sweep_handle(body_name='Mug', attach_dia_mm=82.3, "
-           "wall_mm=3.5, top_z_mm=75.0, bottom_z_mm=25.0, "
-           "clear_depth_mm=35.0, section_dia_mm=12.0, "
-           "attach_dia_bottom_mm=75.4, attach_mode='overlap_trim')")
-check("overlap_trim drives the ends through and says the cavity is breached",
-      "OVERLAP-AND-TRIM" in reply["stdout"], reply["stdout"])
-breached = body(reply["state"], "Mug")["volume_cm3"]
+      "join: Mug volume" in reply["stdout"] and mug["volume_cm3"] > 90.2121,
+      reply["stdout"])
+check("the cavity is still open",
+      mug["top_opening_mm2"] > 4000, mug["top_opening_mm2"])
+breached = mug["volume_cm3"]
 # The void is stated a hair INSIDE the true cavity (Ø78.12 at the rim,
 # Ø65.46 at the floor), so it cannot shave the wall: whatever it removes is
-# handle. That matters — stated a hundredth too wide it shaved 10 mm3 of wall
+# the loop. That matters: stated a hundredth too wide it shaved 10 mm3 of wall
 # and this check passed with the ends never driven through at all.
 reply = ok("ops.clear_void(body_name='Mug', inner_dia_mm=78.0, "
            "from_z_mm=3.5, to_z_mm=96.0, inner_dia_bottom_mm=65.4)")
 removed = round((breached - body(reply["state"], "Mug")["volume_cm3"]) * 1000)
-check("clear_void takes back the handle ends that reached into the cavity",
+check("clear_void takes back the loop's ends that reached into the cavity",
       "was sticking into it" in reply["stdout"] and removed > 100,
       (removed, reply["stdout"]))
-check("and the handle is still a loop on one lump",
+check("and the loop is still a loop on one lump",
       body(reply["state"], "Mug")["through_holes"] == 1
       and body(reply["state"], "Mug")["disjoint_lumps"] == 1)
 reply = ok("ops.clear_void(body_name='Mug', inner_dia_mm=78.0, "
@@ -565,11 +549,6 @@ why = refused("ops.clear_void(body_name='Mug', inner_dia_mm=60.0, "
 check("a void started inside the floor is refused, and told where the floor is",
       "opened 1 new hole" in why and "solid up to z=3.50 on the axis" in why
       and "start it at from_z_mm=3.50" in why, why)
-check("a diameter wider than the body is refused before anything is swept",
-      "never wider than" in refused(
-          "ops.sweep_handle(body_name='Mug', attach_dia_mm=120.0, "
-          "wall_mm=3.5, top_z_mm=85.0, bottom_z_mm=18.0, "
-          "clear_depth_mm=30.0, section_dia_mm=11.0)"))
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Curved and stepped revolves weigh what their outline says")

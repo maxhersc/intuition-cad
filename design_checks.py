@@ -4198,13 +4198,8 @@ def _through_pocket_findings(plan: dict | None) -> list[Finding]:
 #: reason: an action added later is covered the day it lands, and one renamed
 #: cannot leave a stale name behind.
 #:
-#: `sweep_handle` is in by hand and is the one entry that is: it is tagged
-#: `handle` rather than `body` because of what it is FOR, and it makes a solid
-#: like any other body-maker. Getting that wrong would report every swept
-#: handle's own name as a body the plan never made.
 def _body_making_actions() -> set[str]:
-    made = {a.id for a in fusion_actions.ACTIONS if "body" in a.tags}
-    return made | {"sweep_handle"}
+    return {a.id for a in fusion_actions.ACTIONS if "body" in a.tags}
 
 
 def plan_bodies(plan: dict | None) -> list[str]:
@@ -5180,6 +5175,11 @@ def _ends_by_bulge(points):
 #: the handle against the base.
 _SECTION_PLAIN = re.compile(
     r"diameter\s+([A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?)", re.I)
+#: A rectangular section: "a 12 x 12 mm square profile", "a square section".
+_SQUARE_SECTION = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:x|×)\s*\d+(?:\.\d+)?\s*(?:mm\s+)?"
+    r"(?:square|rect\w*|profile|section|bar)\b|\b(?:square|rectangular)\s+"
+    r"(?:profile|section|bar)\b", re.I)
 #: The step that actually sweeps something.
 _SWEEP_STEP = re.compile(r"^.*\bswe(?:ep|pt)\b.*$", re.I | re.M)
 
@@ -5262,7 +5262,16 @@ def _handle_geometry(steps: str, params: dict | None = None) -> HandlePath | Non
         points = _points_in(steps, params)
     if len(points) < 2:
         return None
-    section = _SECTION.search(steps)
+    # THE SECTION BELONGS TO THE STEP THAT SWEEPS IT TOO. `sweep` carries a
+    # rectangle as readily as a circle, and a plan that sweeps a 12 x 12 square
+    # states no diameter in that step: reading "a centred Ø60 circle" from the
+    # foot-recess step instead measured the handle against the base (a live mug
+    # run, 2026-10-27, was told its handle's section was Ø60). A square section
+    # is not a diameter, so the handle checks say nothing about it.
+    sweep_text = step.group(0) if step else ""
+    if _SQUARE_SECTION.search(sweep_text):
+        return None
+    section = _SECTION.search(sweep_text) or _SECTION.search(steps)
     if section:
         section_dia = _group_mm(next(g for g in section.groups() if g))
     else:
