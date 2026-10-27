@@ -251,6 +251,11 @@ def merge(body_name, tool, operation, what, entity, expected=None, **data):
             f" z {box.ZMin:.1f}..{box.ZMax:.1f} mm")
     existing = model.find_body(body_name)
     if operation == "new":
+        if len(tool.Solids) != 1:
+            raise KernelError(
+                f"{what} is {len(tool.Solids)} separate pieces, and a body "
+                f"is one. Make it one piece, or build the pieces as bodies "
+                f"of their own")
         if existing is not None:
             raise KernelError(
                 f"a body named {body_name!r} already exists: {what} as a "
@@ -709,6 +714,17 @@ def drill(body_name, on_face, centers_u_mm, centers_v_mm, dia_mm=None,
 
 # ── mirror and move ─────────────────────────────────────────────────────────
 
+def _com(shape):
+    """The centre of mass of a shape that may be a compound of solids (the
+    result of a boolean is one even when it holds a single solid)."""
+    solids = shape.Solids or [shape]
+    total = sum(abs(x.Volume) for x in solids)
+    acc = V(0, 0, 0)
+    for x in solids:
+        acc = acc + x.CenterOfMass * abs(x.Volume)
+    return acc * (1.0 / total)
+
+
 def _reflect(frame, point):
     d = (point - frame.origin).dot(frame.n)
     return point - frame.n * (2.0 * d)
@@ -736,7 +752,7 @@ def mirror(body_name, plane="yz", offset_mm=0.0, on_face=None,
     if abs(image.Volume - want) > 1e-6 * want + 1e-6 or not image.isValid():
         raise KernelError("the mirror image does not weigh what the body "
                           "does: the kernel did not reflect it")
-    c0, c1 = shape.CenterOfMass, image.CenterOfMass
+    c0, c1 = _com(shape), _com(image)
     if (c1 - _reflect(frame, c0)).Length > 1e-3:
         raise KernelError("the mirror image is not where the reflection of "
                           "the body is")
@@ -796,7 +812,8 @@ def transform(body_name, dx_mm=0.0, dy_mm=0.0, dz_mm=0.0, rotate_deg=0.0,
     if abs(out.Volume - shape.Volume) > 1e-6 * shape.Volume:
         raise KernelError("the moved body does not weigh what it did")
     # where its centre must now be, by arithmetic
-    probe = V(shape.CenterOfMass.x, shape.CenterOfMass.y, shape.CenterOfMass.z)
+    com = _com(shape)
+    probe = V(com.x, com.y, com.z)
     probe = (probe - about)
     if abs(turn) > 1e-12:
         t = math.radians(turn)
@@ -806,9 +823,9 @@ def transform(body_name, dx_mm=0.0, dy_mm=0.0, dz_mm=0.0, rotate_deg=0.0,
                  "x": V(x, c * y - s * z, s * y + c * z),
                  "y": V(c * x + s * z, y, -s * x + c * z)}[axis]
     want = probe + about + move
-    if (out.CenterOfMass - want).Length > 1e-3:
+    if (_com(out) - want).Length > 1e-3:
         raise KernelError(f"the body's centre is at "
-                          f"{out.CenterOfMass} and the move puts it at "
+                          f"{_com(out)} and the move puts it at "
                           f"{want}")
     print(f"transform {body_name}: rotate {turn:g} deg about {axis} through "
           f"({about.x:g}, {about.y:g}, {about.z:g}), move "
@@ -878,7 +895,9 @@ def split(body_name, plane="xy", offset_mm=0.0, on_face=None,
     if abs(va + vb - total) > 1e-5 * total:
         raise KernelError(f"the two sides weigh {va + vb:.2f} mm3 and the "
                           f"body {total:.2f}: the split lost material")
-    pieces = {"above": above, "below": below}
+    # a boolean hands back a compound; a body holds the solid itself
+    pieces = {"above": above.Solids[0] if len(above.Solids) == 1 else above,
+              "below": below.Solids[0] if len(below.Solids) == 1 else below}
     wanted = ["above", "below"] if keep == "both" else [keep]
     for side in wanted:
         if len(pieces[side].Solids) != 1 or not pieces[side].isValid():

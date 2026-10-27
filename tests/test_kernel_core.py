@@ -682,6 +682,21 @@ check("a copy moved 60: two bodies, the original where it was",
       and near(box_of(r, "Plate2")["min"][0], 60, .01))
 fresh()
 plate()
+ok(op("split", "Plate", plane="yz", offset_mm=15, other_name="Right"))
+r = ok(op("transform", "Plate", dx_mm=-100, rotate_deg=90))
+check("a body that came out of split can be moved and mirrored: a boolean's "
+      "compound is a solid by then, and its centre of mass is readable",
+      near(vol(r, "Plate"), 3000, .01), vol(r, "Plate"))
+ok('add_body("Cmp", Part.makeCompound([Part.makeBox(10, 10, 10)]))')
+r = ok(op("transform", "Cmp", dx_mm=50, rotate_deg=30))
+r = ok(op("mirror", "Cmp", plane="yz", offset_mm=-5, result_name="Cmp2"))
+check("a body held as a COMPOUND of one solid (what a boolean returns) is "
+      "moved and mirrored: its centre of mass is the solid's",
+      near(vol(r, "Cmp"), 1000, .01) and near(vol(r, "Cmp2"), 1000, .01))
+r = ok(op("mirror", "Right", plane="yz", offset_mm=-50, result_name="Right2"))
+check("...mirrored too", near(vol(r, "Right2"), 5000, .01), vol(r, "Right2"))
+fresh()
+plate()
 TC = [
     ("nothing to do", op(TR, "Plate"), "moves nothing"),
     ("an unknown axis", op(TR, "Plate", rotate_deg=5, axis="w"), "axis is"),
@@ -876,6 +891,9 @@ KC = [
     ("faces that match nothing", op(TK, "Plate",
         faces='faces(normal="+z", at="min z")', thickness_mm=1),
         "matched no faces"),
+    ("a new layer on two faces that do not touch", op(TK, "Pad",
+        faces='faces(normal="+z")|faces(normal="-z")', face_body="Plate",
+        thickness_mm=1, operation="new"), "separate pieces"),
 ]
 for label, script, word in KC:
     why = refused(script)
@@ -1069,4 +1087,4 @@ finally:
     os.environ["AI_CAD_BACKEND"] = "kernel"
 
 check("nothing in this module ran slowly", not SLOW, SLOW)
-raise SystemExit(report(min_checks=238))
+raise SystemExit(report(min_checks=242))
