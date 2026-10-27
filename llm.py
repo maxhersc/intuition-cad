@@ -842,6 +842,31 @@ def run_script_in_fusion(script: str) -> dict:
     return send_request_to_fusion("execute_script", script=script, render=False)
 
 
+#: Said on Fusion, where there is nothing to call: a guarded script's
+#: postconditions are checked inside the kernel's transaction.
+SCRIPT_NEEDS_KERNEL = (
+    "A guarded script needs Athena's own CAD: its postconditions are checked "
+    "inside the kernel's transaction. Switch to it (/cad athena in the "
+    "terminal, Design > Build In in the app) and build the part there.")
+
+
+def run_script_guarded(script: str, expect: dict) -> dict:
+    """Execute *script* in the kernel with its declared postconditions
+    (`kernel/athena_kernel/guard.py`). The reply is `run_script_in_fusion`'s,
+    plus `postconditions`; a violated one comes back as a failure whose
+    transaction was aborted, so the design is as it was.
+
+    Raises `PipelineError` on Fusion, which has no such operation (frozen,
+    CAD_BACKEND.md section 11).
+    """
+    if not backend.is_kernel():
+        raise PipelineError(SCRIPT_NEEDS_KERNEL)
+    if rendering():
+        return send_request_to_fusion("execute_script", script=script, expect=expect)
+    return send_request_to_fusion("execute_script", script=script, expect=expect,
+                                  render=False)
+
+
 #: Said on Fusion, where there is nothing to call: the measurements read the
 #: kernel's own solids (CAD_BACKEND.md, section 11), so Fusion gets none.
 MEASURE_NEEDS_KERNEL = (
