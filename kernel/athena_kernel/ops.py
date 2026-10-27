@@ -23,7 +23,7 @@ import re
 
 import Part
 
-from . import helpers, model, surface
+from . import helpers, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
 from .gears import (assemble_gears, gear_train, motion_link,  # noqa: F401
@@ -232,8 +232,10 @@ def _block_into(target, body_name, block, operation, b):
 # ── hollowing ───────────────────────────────────────────────────────────────
 
 def _shell_direct(shape, face, wall, up):
-    """The kernel's own shell: remove *face* and thicken inward."""
-    return shape.makeThickness([face], -wall, 1e-3)
+    """The kernel's own shell: remove *face* (or each of a list) and thicken
+    inward."""
+    return shape.makeThickness(face if isinstance(face, list) else [face],
+                               -wall, 1e-3)
 
 
 def _shell_resolved(shape, face, wall, up):
@@ -243,7 +245,8 @@ def _shell_resolved(shape, face, wall, up):
     foot fails the plain shell ("command not done") and builds a valid one
     this way. Slower, so it is the second thing tried rather than the first.
     """
-    return shape.makeThickness([face], -wall, 1e-3, True)
+    return shape.makeThickness(face if isinstance(face, list) else [face],
+                               -wall, 1e-3, True)
 
 
 def _shell_by_offset(shape, face, wall, up):
@@ -259,26 +262,47 @@ def _shell_by_offset(shape, face, wall, up):
     return shape.cut(cutter)
 
 
-def shell_body(body_name, wall_mm, open_face):
-    """Hollow a solid, removing one flat cap so the cavity is OPEN."""
+def shell_body(body_name, wall_mm, open_face=None, open_faces=None):
+    """Hollow a solid, removing a face so the cavity is OPEN: a flat `top` or
+    `bottom` cap, or any faces a selector picks (`open_faces`)."""
+    if (open_face is None) == (open_faces is None):
+        raise KernelError(
+            "give the face to remove either as open_face (top or bottom) or "
+            "as open_faces (a selector such as faces(normal=\"+x\")), and "
+            "not both")
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
     before = shape.Volume
     ext = _exts(shape)
-    if wall_mm >= ext[2] - 0.01 or 2.0 * wall_mm >= min(ext[0], ext[1]) - 0.01:
-        raise KernelError(
-            f"a {wall_mm} mm wall leaves no cavity in {body_name!r}: it is "
-            f"{ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm, and shelling "
-            f"it open at the {open_face} needs more than one wall of height "
-            f"and more than two walls of width. Make the body thicker than "
-            f"its wall, or use a thinner wall — resending this cannot succeed")
-    up = 1.0 if open_face == "top" else -1.0
-    face = helpers.cap_face(shape, open_face)
-    if face is None:
-        raise KernelError(
-            f"{body_name!r} has no flat {open_face} face to remove — it "
-            f"cannot be opened that way. Give it a flat cap first, or open "
-            f"the other end")
+    if open_faces is not None:
+        sel = pick.resolve(shape, open_faces, "faces", obj, "open_faces")
+        face = sel.items()
+        open_face = sel.describe()
+        up = 0.0
+        if 2.0 * wall_mm >= min(ext) - 0.01:
+            raise KernelError(
+                f"a {wall_mm} mm wall leaves no cavity in {body_name!r}: its "
+                f"thinnest side is {min(ext):.1f} mm and a shell needs more "
+                f"than two walls across it. Make the body thicker than two "
+                f"walls, or use a thinner wall — resending this cannot "
+                f"succeed")
+    else:
+        if (wall_mm >= ext[2] - 0.01
+                or 2.0 * wall_mm >= min(ext[0], ext[1]) - 0.01):
+            raise KernelError(
+                f"a {wall_mm} mm wall leaves no cavity in {body_name!r}: it "
+                f"is {ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm, and "
+                f"shelling it open at the {open_face} needs more than one "
+                f"wall of height and more than two walls of width. Make the "
+                f"body thicker than its wall, or use a thinner wall — "
+                f"resending this cannot succeed")
+        up = 1.0 if open_face == "top" else -1.0
+        face = helpers.cap_face(shape, open_face)
+        if face is None:
+            raise KernelError(
+                f"{body_name!r} has no flat {open_face} face to remove — it "
+                f"cannot be opened that way. Give it a flat cap first, or "
+                f"open the other end")
 
     def checked(result, how):
         """*result* if it is the hollowed body it should be, else the reason
@@ -306,9 +330,12 @@ def shell_body(body_name, wall_mm, open_face):
         return result, how
 
     result, why = None, ""
-    for how, attempt in (("shell", _shell_direct),
-                         ("shell, crossings resolved", _shell_resolved),
-                         ("offset cut", _shell_by_offset)):
+    attempts = (("shell", _shell_direct),
+                ("shell, crossings resolved", _shell_resolved),
+                ("offset cut", _shell_by_offset))
+    if open_faces is not None:
+        attempts = attempts[:2]       # the offset cut is for a flat cap only
+    for how, attempt in attempts:
         try:
             result, why = checked(attempt(shape, face, float(wall_mm), up), how)
         except Exception as exc:
@@ -316,7 +343,8 @@ def shell_body(body_name, wall_mm, open_face):
         if result is not None:
             break
         print(f"{how} did not work: {why}")
-    if result is None and helpers.open_cavity_at_cap(shape, face, up):
+    if (result is None and open_faces is None
+            and helpers.open_cavity_at_cap(shape, face, up)):
         raise KernelError(
             f"{body_name!r} is already hollow: its {open_face} is a rim round "
             f"an open cavity, so it has been shelled once and a second shell "
@@ -401,6 +429,8 @@ def _corners_first(record, kind, size, where):
     """
     shape = record["base"]
     for kind_, size_, where_ in [(kind, size, where)] + record["passes"]:
+        if where_ not in helpers.EDGE_CHOICES:
+            return None          # a selector is read against ONE solid only
         picked, _ = helpers.pick_edges(shape, where_)
         if not picked:
             return None
@@ -458,14 +488,37 @@ def _loops_that_take(shape, kind, size, picked):
         return None
 
 
-def _finish(body_name, size, where, kind):
-    """Shared body of fillet_edges and chamfer_edges."""
+def _finish(body_name, size, where, kind, edges=None):
+    """Shared body of fillet_edges and chamfer_edges.
+
+    *edges* is a selector (pick.py) and replaces *where*: the edges are what
+    it matches NOW, and a selector that matches nothing is a refusal.
+    """
     word = "fillet" if kind == "fillet" else "chamfer"
     done = "filleted" if kind == "fillet" else "chamfered"
     label = "radius" if kind == "fillet" else "distance"
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
-    picked, desc = helpers.pick_edges(shape, where)
+    if edges is not None:
+        sel = pick.resolve(shape, edges, "edges", obj, "edges")
+        every = sel.items()
+        # An edge where two faces already meet smoothly is the seam of a round
+        # that is there: there is nothing to break, and it would fail the pass.
+        picked = [e for e in every
+                  if not helpers._smooth(e, shape.ancestorsOfType(e, Part.Face))]
+        desc = sel.describe()
+        where = edges
+        if not picked:
+            print(f"already round: the {len(every)} edge(s) {edges!r} selects "
+                  f"on {body_name!r} ({desc}) are seams where two faces "
+                  f"already meet smoothly — nothing was {done}, and there is "
+                  f"nothing to {word}. This step is done.")
+            return
+        if len(picked) < len(every):
+            desc += (f" ({len(every) - len(picked)} already round, left "
+                     f"alone)")
+    else:
+        picked, desc = helpers.pick_edges(shape, where)
     if not picked:
         # ALREADY ROUND IS NOT A FAILURE. When every edge the selection names
         # is the seam of a round already there (an `[enclosure]` box's
@@ -554,7 +607,7 @@ def _finish(body_name, size, where, kind):
                 f"Otherwise the {label} is too large for a face beside one of "
                 f"those edges — on a thin wall the two sides meet when it "
                 f"reaches half the wall.{fits} Otherwise use a smaller "
-                f"{label}, or narrow `where` (outer_vertical and bottom are "
+                f"{label}, or narrow `where` or the selector (outer_vertical and bottom are "
                 f"the safest on a shelled body). Resending it at {size} mm "
                 f"cannot succeed") from None
     ext_after = _exts(result)
@@ -568,7 +621,7 @@ def _finish(body_name, size, where, kind):
             raise KernelError(
                 f"the {word} CONSUMED the part: {body_name!r} went from "
                 f"{b:.1f} to {a:.1f} mm along {axis}. Use a {label} under "
-                f"half the thinnest wall, or narrow `where` to the outer "
+                f"half the thinnest wall, or narrow `where` or the selector to the outer "
                 f"edges — resending this cannot succeed")
     faces_after = len(result.Faces)
     print(f"{done} {len(picked)} edges at {size} mm — {desc}; "
@@ -589,14 +642,15 @@ def _finish(body_name, size, where, kind):
                   where=where)
 
 
-def fillet_edges(body_name, radius_mm, where="all"):
-    """Round edges of a body."""
-    _finish(body_name, radius_mm, where, "fillet")
+def fillet_edges(body_name, radius_mm, where="all", edges=None):
+    """Round edges of a body: `where` names a set, `edges` is a selector."""
+    _finish(body_name, radius_mm, where, "fillet", edges)
 
 
-def chamfer_edges(body_name, distance_mm, where="bottom"):
-    """Cut a 45 degree chamfer on edges of a body."""
-    _finish(body_name, distance_mm, where, "chamfer")
+def chamfer_edges(body_name, distance_mm, where="bottom", edges=None):
+    """Cut a 45 degree chamfer on edges of a body: `where` names a set,
+    `edges` is a selector."""
+    _finish(body_name, distance_mm, where, "chamfer", edges)
 
 
 # ── cuts ────────────────────────────────────────────────────────────────────
@@ -1783,7 +1837,7 @@ def _broke_through(before, after, centre, normal, face, shape, length_mm,
 
 def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
                 length_mm, depth_mm, shape="rect", width_mm=None,
-                corner_r_mm=0.0, through="no"):
+                corner_r_mm=0.0, through="no", on_face=None):
     """A pocket cut into a picked flat face: blind, or THROUGH the wall there.
 
     `through='yes'` is a window: a port cut-out, a header slot, a vent. It
@@ -1803,9 +1857,39 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
             f"it ({length_mm} mm). Drop width_mm, or state shape='rect'")
     if shape == "round" and corner_r_mm:
         raise KernelError("a round pocket has no corners to round")
+    chosen = None
+    if on_face is not None:
+        # The face is the one a selector matches, and it must be ONE flat face
+        # that looks along an axis: the pocket's two sides are drawn along the
+        # axes square to it.
+        sel = pick.resolve(solid, on_face, "faces", obj, "on_face")
+        if len(sel) != 1:
+            raise KernelError(
+                f"on_face must pick ONE face and {on_face!r} picked "
+                f"{len(sel)}: {sel.describe()}. Narrow it with at=, nearest= "
+                f"or area=")
+        chosen = sel.items()[0]
+        if not model.is_planar(chosen):
+            raise KernelError(
+                f"on_face picked a {pick._surface(chosen)} face; a pocket "
+                f"is cut into a FLAT face")
+        look = model.outward(chosen)
+        face = next((w for w, d in _FACE_DIRS.items()
+                     if sum(a * b for a, b in zip(look, d)) > 0.999), None)
+        if face is None:
+            raise KernelError(
+                f"on_face picked a face looking along "
+                f"({look[0]:.2f}, {look[1]:.2f}, {look[2]:.2f}); a pocket "
+                f"needs a face square to x, y or z (use `angled_cut` for a "
+                f"slanted one)")
+    elif face is None:
+        raise KernelError("give the face as `face` (top, bottom, front, "
+                          "back, left, right) or as `on_face` (a selector)")
     n = _FACE_DIRS[face]
     flat = [f for f in solid.Faces if model.is_planar(f)
             and sum(a * b for a, b in zip(model.outward(f), n)) > 0.9]
+    if chosen is not None:
+        flat = [chosen]
     if not flat:
         raise KernelError(
             f"{body_name!r} has no flat {face} face to cut into. A round "

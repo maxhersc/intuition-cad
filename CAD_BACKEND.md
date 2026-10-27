@@ -686,7 +686,7 @@ Each step is its own commit or PR, suite green per commit.
    **Done 2026-10-27 (MAX-57).** `Action.kernel_only` marks an action that
    exists only as a kernel operation: Fusion's `ids()`, `get()` and
    `available()` leave it out and `render` refuses it with a message saying
-   Fusion is frozen. `tests/test_fusion_freeze.py` holds the set of 43 actions
+   Fusion is frozen. `tests/test_fusion_freeze.py` holds the set of 42 actions
    that have a Fusion template and fails by name when a new id gains one
    (shown failing on a catalog entry added on purpose, with the refusal
    removed, and with the Fusion listing unfiltered). A kernel-only action must

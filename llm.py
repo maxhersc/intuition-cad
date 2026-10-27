@@ -1801,7 +1801,7 @@ FUSION_SCRIPT_GLOBALS = frozenset({
 #: `tests/test_kernel.py` holds the two equal.
 KERNEL_SCRIPT_GLOBALS = frozenset({
     "App", "Part", "math", "V", "ops", "model", "helpers", "assembly",
-    "measure", "KernelError",
+    "measure", "pick", "KernelError",
     "doc", "body", "get_body", "add_body", "set_body", "remove_body",
     "rename_body", "body_names", "bbox", "param", "genus", "log", "face_xy",
     "face_xz", "round_loop", "cap_face", "flat_faces", "pick_edges",

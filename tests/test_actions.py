@@ -1151,10 +1151,12 @@ full_view = fusion_actions.builder_view(None)
 focused = fusion_actions.builder_view({"shell_body"})
 
 check("with no focus every action is rendered in full",
-      all(s.name in full_view for a in fusion_actions.ACTIONS for s in a.slots))
+      all(s.name in full_view for a in fusion_actions.ACTIONS
+          for s in a.slots if not s.kernel_only))
 check("focused, the chosen action keeps its slots",
       all(s.name in focused
-          for s in fusion_actions.get("shell_body").slots))
+          for s in fusion_actions.get("shell_body").slots
+          if not s.kernel_only))
 check("  ...and an unfocused action loses them",
       "rim_dia_mm" not in focused,
       "revolve_profile's slots should be gone")

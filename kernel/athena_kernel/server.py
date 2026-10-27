@@ -25,7 +25,7 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
 from . import (PROTOCOL, assembly, helpers, measure, mesh, model,  # noqa: E402
-               ops, render, state)
+               ops, pick, render, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
@@ -35,7 +35,7 @@ def script_globals():
     return {
         "App": App, "Part": Part, "math": math, "V": helpers.V,
         "ops": ops, "model": model, "helpers": helpers,
-        "assembly": assembly, "measure": measure,
+        "assembly": assembly, "measure": measure, "pick": pick,
         "KernelError": model.KernelError,
         "doc": model.doc,
         "body": model.shape_of, "get_body": model.get_body,
