@@ -170,6 +170,11 @@ struct ItemView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .log:
             LogCard(text: item.text)
+        case .edit:
+            if let editID = item.editID {
+                EditCard(design: design, editID: editID,
+                         isLatest: design.items.last { $0.kind == .edit }?.id == item.id)
+            }
         }
     }
 }

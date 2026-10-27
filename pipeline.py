@@ -91,6 +91,7 @@ import budget as run_budget
 import backend
 import convergence
 import design_checks
+import edit_record
 import face_origin
 import faces as face_picks
 import fusion_actions
@@ -8275,8 +8276,10 @@ def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
         sess.recipe = list(ctx.recipe)
     if ctx.clean_start:
         sess.sync, sess.sync_detail = design_session.MATCH, ""
-        # A design built from scratch is not the change `undo` would take back.
+        # A design built from scratch is not the change `undo` would take back,
+        # nor one the editor could put the old part back from.
         sess.previous = None
+        edit_record.supersede_all(sess.edits)
 
 
 def _close_session(sess, ctx: PipelineContext, run_dir: Path, ended: str) -> None:
@@ -8736,6 +8739,7 @@ def _replay_edit(request: str, edit: "revise.Edit",
                   if _reads_parameter(entry, edit.name)), None)
     if start is None:
         return None
+    plan_before = json.loads(json.dumps(session.plan))
 
     emit("pipeline_start", brief=request)
     _stage_banner("Editing parameter", "harness")
@@ -8841,6 +8845,9 @@ def _replay_edit(request: str, edit: "revise.Edit",
                         f"to change, or ask for a rebuild.")
     _write_edit_log(run_dir, request, edit, "failed" if error else "replayed",
                     "\n".join(notes))
+    if not error:
+        _record_edit(session, "fast", request, plan_before, recipe,
+                     session.recipe, state, after_state)
     moved = design_session.compare(design_session.snapshot(state),
                                    after_state).parameters
     session.plan, _lines = design_session.fold_parameters(session.plan, moved)
@@ -9880,6 +9887,8 @@ def _run_amend(sess, instruction: str, user_words: str = "",
     with _metered_run(ctx.brief, ctx.reference_image, session=sess, ctx=ctx,
                       clean_document=False) as run:
         log = run.log
+        ctx.refresh_state()
+        before_state = ctx.state
         ctx.stage = STAGES[2]
         amended = stage_amend_plan(ctx, base_plan, instruction, user_words, log)
         if isinstance(amended, str):
@@ -9905,6 +9914,8 @@ def _run_amend(sess, instruction: str, user_words: str = "",
             run.summary = f"Could not make the change: {why}"
             return run.summary
         sess.previous = {"plan": base_plan, "recipe": base_recipe}
+        _record_edit(sess, "amend", user_words or instruction, base_plan,
+                     base_recipe, ctx.recipe, before_state, ctx.state)
         # ONE LOOK AT THE RESULT, AND IT CANNOT START A REBUILD. The part
         # before the change was accepted; a review that sent this into the
         # critique loop could rebuild a lid change into a new case, which is
@@ -9956,6 +9967,7 @@ def _run_rewind(sess, instruction: str, rewound: "rewind_edit.Rewound",
                 {"changes": rewound.lines, "first": rewound.first,
                  "changed": rewound.changed, "notes": rewound.notes})
         ctx.refresh_state()
+        before_state = ctx.state
         raise_if_cancelled()
         standing = set(design_checks.blocking_texts(design_checks.check_geometry(
             None, ctx.state, ctx.requirements)))
@@ -9967,6 +9979,8 @@ def _run_rewind(sess, instruction: str, rewound: "rewind_edit.Rewound",
             run.summary = f"{REWIND_FAILED} {why}"
             return run.summary
         sess.previous = {"plan": base_plan, "recipe": base_recipe}
+        _record_edit(sess, "rewind", user_words or instruction, base_plan,
+                     base_recipe, ctx.recipe, before_state, ctx.state)
         # WHAT THE CHANGE BROUGHT, NOT WHAT WAS ALREADY THERE. The part was
         # accepted with its standing findings; a measured objection that is new
         # is the change's own. Reported, and the part left as asked, as the
@@ -9994,9 +10008,33 @@ def _run_undo(sess) -> str:
     and the old recipe from there. One level — the change undone is forgotten.
     """
     previous = sess.previous or {}
-    old_plan, old_recipe = previous["plan"], [dict(e) for e in previous["recipe"]]
+    ok, summary = _restore_design(
+        sess, previous["plan"], previous["recipe"], entry="undo",
+        banner="Undoing the last change",
+        done="Undid the last change: the part is back as it was.",
+        failed="Could not undo the change")
+    if ok:
+        sess.previous = None
+        # The edit stream says it too: the user took this one back.
+        edit_record.mark_undone(sess.edits)
+    return summary
+
+
+def _restore_design(sess, old_plan: dict, old_recipe: list, *, entry: str,
+                    banner: str, done: str, failed: str) -> tuple[bool, str]:
+    """Put the part back to a recipe and plan it had. No model call. (ok, summary).
+
+    THE ONE WAY A PART IS PUT BACK: `undo`, rejecting an edit and reverting to
+    an earlier one are this. Rewind the document to the first recipe entry
+    that differs from the current one, with the parameters the old plan had,
+    and replay the old recipe from there; every action's outcome guard runs
+    again. Nothing is invented for the editor: a recipe is the history
+    (FRONTIER.md §6.10).
+    """
+    old_recipe = [dict(e) for e in old_recipe]
     ctx = _context_from_session(sess, sess.brief, None)
-    ctx.entry, ctx.instruction = "undo", ""
+    ctx.entry, ctx.instruction = entry, ""
+    ok = False
     material = _canonical_material(
         (sess.materials_plan or {}).get("material") or "")
 
@@ -10011,7 +10049,7 @@ def _run_undo(sess) -> str:
         same += 1
     with _metered_run(ctx.brief, None, session=sess, ctx=ctx,
                       clean_document=False) as run:
-        _stage_banner("Undoing the last change", "harness")
+        _stage_banner(banner, "harness")
         ctx.stage = STAGES[4]
         ctx.refresh_state()
         design = str((ctx.state or {}).get("design_name") or "")
@@ -10035,9 +10073,9 @@ def _run_undo(sess) -> str:
             ctx.state = response.get("state") or ctx.state
             if response.get("status") != "success":
                 ctx.stage = STAGES[7]
-                run.summary = ("Could not undo the change: the part could not be "
-                               "rewound. Nothing was changed.")
-                return run.summary
+                run.summary = (f"{failed}: the part could not be rewound. "
+                               "Nothing was changed.")
+                return False, run.summary
         error, replayed, ctx.state = _replay_entries(
             old_recipe[same:], old_plan, ctx.state, render_last=not material,
             first_number=same + 1)
@@ -10048,12 +10086,90 @@ def _run_undo(sess) -> str:
             _apply_material(material)
         ctx.refresh_state()
         ctx.stage = STAGES[7]
-        sess.previous = None
-        run.summary = ("Undid the last change: the part is back as it was."
-                       if not error else
-                       f"Undoing the change stopped at {error}; the part is "
+        ok = not error
+        run.summary = (done if not error else
+                       f"{failed}: it stopped at {error}; the part is "
                        f"left part way. Ask for a rebuild.")
-    return run.summary
+        if ok:
+            emit("state", state=ctx.state, state_text=ctx.state_text)
+            emit("render")
+    return ok, run.summary
+
+
+def _record_edit(sess, kind: str, request: str, before_plan: dict | None,
+                 before_recipe: list, after_recipe: list,
+                 before_state: dict | None, after_state: dict | None,
+                 *, demo: bool = False) -> dict:
+    """Write down the edit that was just made, and show it as a diff.
+
+    FRONTIER.md §6.10 step 1. The change is already in the part: the user is
+    shown what it did and accepts it, rejects it (`decide_edit` puts the part
+    back from *before_recipe*) or carries on, which accepts it. Nothing here
+    touches the CAD, and a failure to describe an edit must not fail the edit,
+    so a record that cannot be made is a note and nothing more.
+    """
+    try:
+        record = edit_record.new_record(
+            n=len(sess.edits) + 1, kind=kind, request=request,
+            faces=sess.selected_faces, before_recipe=before_recipe,
+            before_plan=before_plan, after_recipe=after_recipe,
+            before_state=before_state, after_state=after_state)
+    except Exception as exc:    # noqa: BLE001 — the edit has already happened
+        emit("note", text=f"Could not describe this edit as a diff: {exc}")
+        return {}
+    if demo:
+        record["demo"] = True
+    edit_record.begin(sess.edits, record)
+    _save_between_runs(sess)
+    emit("edit", edit=edit_record.public(record), edits=edit_record.history(sess.edits))
+    return record
+
+
+@dataclass
+class EditOutcome:
+    """What deciding on an edit did: whether, and a sentence to show."""
+
+    ok: bool
+    message: str
+    edit: str = ""
+    decision: str = ""
+
+
+def decide_edit(session_id: str, edit_id: str, decision: str,
+                to: str = edit_record.AFTER) -> EditOutcome:
+    """Accept, reject or revert to an edit of a design. FRONTIER.md §6.10.
+
+    Accepting records and nothing else. Rejecting and reverting put the part
+    back with `_restore_design`, which is `undo`'s replay of a recipe and calls
+    no model, and the decision is written into the edit only once the part is
+    where it asked: a replay that fails leaves the edit pending and the part
+    as the replay left it, with the reason.
+    """
+    sess = get_session(session_id)
+    planned = edit_record.plan_decision(sess.edits, edit_id, decision, to)
+    if not planned.ok:
+        return EditOutcome(False, planned.message, edit_id, decision)
+    found = next((e for e in sess.edits if e.get("id") == edit_id), {})
+    if planned.restore is not None and not found.get("demo"):
+        _direct_kernel_at(sess)
+        verdict = sync_session(sess)
+        if verdict.kind not in (design_session.MATCH, design_session.EDITED):
+            return EditOutcome(
+                False, f"the open document is not this design "
+                       f"({verdict.detail or verdict.kind}), so the part cannot "
+                       "be put back onto it", edit_id, decision)
+        ok, summary = _restore_design(
+            sess, planned.restore["plan"], planned.restore["recipe"],
+            entry=decision, banner="Putting the part back",
+            done=planned.message, failed="Could not put the part back")
+        if not ok:
+            return EditOutcome(False, summary, edit_id, decision)
+        # The change `undo` would take back is gone with this one.
+        sess.previous = None
+    edit_record.commit(sess.edits, planned)
+    _save_between_runs(sess)
+    emit("edit_history", edits=edit_record.history(sess.edits))
+    return EditOutcome(True, planned.message, edit_id, decision)
 
 
 def _guidance(instruction: str, user_words: str = "") -> list[str] | None:

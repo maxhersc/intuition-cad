@@ -47,6 +47,7 @@ from rich.text import Text
 
 import backend
 import design_store
+import edit_record
 import exports
 import filepicker
 import keepawake
@@ -764,6 +765,21 @@ class Renderer:
             return
         self._note(str(ev.get("text", "")), "·")
 
+    def _on_edit(self, ev: dict) -> None:
+        # The diff of the change just made (`edit_record`): what the recipe
+        # gained, lost and changed, and the part's size before and after. The
+        # app draws Accept / Reject under it; the terminal says it, and the
+        # edit stays in force until the user carries on or says "undo".
+        edit = ev.get("edit") or {}
+        diff = edit.get("diff") or {}
+        self._note(f"edit {edit.get('id', '')}: {diff.get('summary', '')}", "Δ")
+        for action in (diff.get("actions") or [])[:8]:
+            self._v(str(action.get("line", "")))
+
+    def _on_edit_history(self, ev: dict) -> None:
+        # The edit list after a decision. The terminal has nothing to redraw.
+        pass
+
     def _on_escalation(self, ev: dict) -> None:
         self._settle("!", BRIGHT, "needs your call")
         self._stop_live()
@@ -1081,7 +1097,11 @@ def message_box(renderer: Renderer | None = None) -> str | None:
 # Retune that threshold and this has to move with it, or the demo teaches a
 # wrong one.
 
-def run_demo(text: str, sink, pipeline) -> None:
+def run_demo(text: str, sink, pipeline, session=None) -> None:
+    """The scripted run. *session*, when given, is the design the demo belongs
+    to: its edit is written into `session.edits` as a real one is, so the app's
+    Accept and Reject on it reach `pipeline.decide_edit` (which records the
+    decision and, for a demo edit, replays nothing: there is no part)."""
     def step(delay, event):
         time.sleep(delay)
         # The real checkpoint, not a hand-rolled copy of its cancel check —
@@ -1312,6 +1332,38 @@ def run_demo(text: str, sink, pipeline) -> None:
                        "for b in root.bRepBodies: b.material = found"})
     step(0.6, {"kind": "script_result", "ok": True, "stdout": "Applied PLA Plastic to Bracket", "error": None})
     step(0.3, {"kind": "render"})
+
+    # A change to the finished part, shown as the diff it is (`edit_record`):
+    # a hole made wider and a fillet added, with the part measured before and
+    # after. This is what the app puts Accept and Reject under, and the one
+    # edit event --demo can reach without a CAD.
+    demo_args = {"names": ["length", "width", "thick"], "values_mm": [40, 20, 5]}
+    demo_hole = {"body_name": "Bracket", "center_x_mm": 15, "center_y_mm": 0,
+                 "dia_mm": 4, "more_centers_mm": [[-15, 0]]}
+    before_recipe = [
+        {"action": "user_parameters", "args": demo_args, "plan_step": 1},
+        {"action": "extrude_rectangle", "plan_step": 2,
+         "args": {"body_name": "Bracket", "length_mm": "length",
+                  "width_mm": "width", "height_mm": "thick"}},
+        {"action": "hole", "args": demo_hole, "plan_step": 3}]
+    after_recipe = [
+        before_recipe[0], before_recipe[1],
+        {"action": "hole", "args": {**demo_hole, "dia_mm": 5}, "plan_step": 3},
+        {"action": "fillet_edges", "plan_step": 4,
+         "args": {"body_name": "Bracket", "radius_mm": 2, "where": "top"}}]
+    wider = {**state2, "bodies": [{**state2["bodies"][0], "volume_cm3": 11.9,
+                                   "through_holes": 2}]}
+    record = edit_record.new_record(
+        n=len(getattr(session, "edits", None) or []) + 1, kind="rewind",
+        request="make the mounting holes 5 mm and round the top edges",
+        faces=[], before_recipe=before_recipe, before_plan=None,
+        after_recipe=after_recipe, before_state=state2, after_state=wider)
+    record["demo"] = True
+    if session is not None:
+        edit_record.begin(session.edits, record)
+    step(0.4, {"kind": "edit", "edit": edit_record.public(record),
+               "edits": edit_record.history(getattr(session, "edits", None)
+                                            or [record])})
 
     step(0.5, {"kind": "pipeline_done",
                "summary": "Built L-bracket in PLA Plastic. 1 body in the design."})
