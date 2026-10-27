@@ -88,7 +88,7 @@ check("it is read at call time, not at import", backend.name() == "fusion")
 # ═════════════════════════════════════════════════════════════════════════════
 section("The catalog: all of it on Fusion, the ported part on the kernel")
 
-ALL = [a.id for a in fusion_actions.ACTIONS]
+ALL = [a.id for a in fusion_actions.ACTIONS if not a.kernel_only]   # Fusion lists no kernel-only action
 check("on Fusion the catalog is every action", fusion_actions.ids() == ALL
       and len(ALL) == 42, len(fusion_actions.ids()))
 check("on Fusion an action renders its Fusion template",
@@ -96,8 +96,9 @@ check("on Fusion an action renders its Fusion template",
           fusion_actions.get("shell_body"),
           {"body_name": "Mug", "wall_mm": 3.5, "open_face": "top"}))
 check("every ported id is a real catalog action",
-      fusion_actions.KERNEL_PORTED <= set(ALL),
-      sorted(fusion_actions.KERNEL_PORTED - set(ALL)))
+      fusion_actions.KERNEL_PORTED <= {a.id for a in fusion_actions.ACTIONS},
+      sorted(fusion_actions.KERNEL_PORTED
+             - {a.id for a in fusion_actions.ACTIONS}))
 
 # The catalog and preflight sections below run against a FIXED small set of
 # ported actions rather than the real one. The real set grows as actions are

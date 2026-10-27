@@ -2086,7 +2086,7 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
 #: renamed cannot leave a stale name behind here.
 def _root_scoped_actions() -> set[str]:
     scoped = set()
-    for action in fusion_actions.ACTIONS:
+    for action in fusion_actions.available():
         if action.id in ("make_component", "unfile_component", "joint"):
             continue
         slot = next((s for s in action.slots
