@@ -437,6 +437,15 @@ or lost. The agent declares the expected change with the call. Every script
 is logged by shape, and a pattern that recurs becomes a candidate catalog
 action.
 
+**Built (MAX-45):** `script(code, expect)` for the one agent, as
+`guarded_script.py` and `kernel/athena_kernel/guard.py`. The postconditions are
+checked inside the kernel's transaction, so a miss really rolls back: validity of
+every touched body (always), the volume's direction and amount, the body count,
+extents, disjoint pieces and through-holes (what is not declared must not
+change). Scripts are logged by shape. A script is a replayable recipe entry.
+Not built: a script's postconditions are not read by `check` or the acceptance
+list, and a recurring shape is only listed, never turned into an action.
+
 ### 6.2 What makes it more than an MCP
 
 *Kind: grows, except that refusing `done` is a stopgap (§3.1).*
