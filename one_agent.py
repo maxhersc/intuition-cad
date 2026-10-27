@@ -39,8 +39,17 @@ the run ends with carries each item's result as the harness measured it, and a
 run that gave an item up (or built and never said `done`) ends `not done` in
 `summary.txt`, the ledger and the UI, not `completed`.
 
-NOT BUILT HERE, on purpose (FRONTIER.md 6.1 / 6.2): the guarded `script` tool
-(MAX-45) and the MCP server.
+THE GUARDED SCRIPT (FRONTIER.md 6.1, MAX-45, `guarded_script.py`). When no
+action fits, `script` runs kernel Python as one step, with the change it makes
+DECLARED (`expect`: the direction the volume moves, the body count, extents,
+pieces, openings). The kernel checks the declaration inside the script's own
+transaction (`kernel/athena_kernel/guard.py`), so a miss rolls the script back
+and the refusal carries the numbers. A script that holds is a recipe entry
+(action `script`), replayed, with its postconditions, by `rewind`, `undo` and a
+reopened design file; its shape is logged so a recurring one becomes a candidate
+catalog action.
+
+NOT BUILT HERE, on purpose (FRONTIER.md 6.1 / 6.2): the MCP server.
 """
 
 from __future__ import annotations
@@ -52,6 +61,7 @@ import anthropic_client as AC
 import backend
 import design_checks
 import fusion_actions
+import guarded_script
 import llm
 import providers
 import rewind_edit
@@ -88,6 +98,11 @@ HOW YOU WORK
 - After a feature that matters, call `check`: it measures the part against the
   acceptance list and lists the findings with numbers. A BLOCKING finding is a
   defect to fix, not to explain. Every build step also reports how many items pass.
+- When NO action fits (a feature the catalog does not have), `script` runs
+  kernel Python as one step. Declare the change it makes in `expect`, at least
+  which way the volume moves: the kernel checks it, and a script that misses is
+  rolled back with the numbers. Prefer an action when one fits; their guards
+  are tuned to their operation.
 - To change a part that already exists, use `rewind` (numbers on the recipe, then
   a replay) rather than building a second copy.
 - Ask the person (`ask_user`) only when a size you cannot choose is missing. A
@@ -191,6 +206,20 @@ def core_tools() -> list[dict]:
                      "kind": {"type": "string", "enum": list(acceptance.KINDS)}},
                  "required": ["id", "says", "kind"]}}},
              "required": ["items"]}},
+        {"name": "script",
+         "description": "Escape hatch: run kernel Python as ONE guarded step when "
+                        "no action fits. It runs in a transaction; afterwards "
+                        "the kernel checks what you declared in `expect`, and "
+                        "a miss rolls the whole script back with the numbers.\n"
+                        + guarded_script.EXPECT_HELP,
+         "input_schema": {"type": "object", "properties": {
+             "code": {"type": "string", "description": "Python, millimetres."},
+             "expect": {"type": "object",
+                        "description": "The change this script makes; see above. "
+                                       "`volume` is required."},
+             "why": {"type": "string",
+                     "description": "One short line: what this step is for."}},
+             "required": ["code", "expect"]}},
         {"name": "check",
          "description": "Measure the part as it stands and list the findings "
                         "with numbers, then the acceptance list item by item. "
@@ -436,8 +465,62 @@ class _Run:
         return (f"OK. {out}\n{llm.state_digest(ctx.state)}"
                 + self.acceptance_line()), False
 
+    def script(self, args):
+        """A free-form kernel script, guarded by what it declares (MAX-45)."""
+        pl, ctx = self.pl, self.ctx
+        code, expect = str(args.get("code") or ""), args.get("expect")
+        why = " ".join(str(args.get("why") or "").split())
+        problem = guarded_script.check_declaration(expect)
+        if problem:
+            return f"REFUSED: {problem}", True
+        if not backend.is_kernel():
+            return llm.SCRIPT_NEEDS_KERNEL, True
+        code, _ = llm.normalise_script(code)
+        problem = llm.check_script(code)
+        if problem:
+            return f"REFUSED before the CAD: {problem}", True
+        pl.emit("tool", agent="geometryAgent", tool="run_script", step=self.calls)
+        pl.emit("script", agent="geometryAgent", code=code)
+        before_len = llm.timeline_len(ctx.state)
+        before_params = pl._param_names(ctx.state)
+        response = pl.run_script_guarded(code, expect)
+        ok = response.get("status") == "success"
+        ctx.state = response.get("state") or ctx.state
+        ctx.state_text = llm.format_state_for_prompt(ctx.state)
+        pl.emit("script_result", ok=ok, stdout=response.get("stdout", ""),
+                error=response.get("error"))
+        pl.emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            pl.emit("render")
+        post = response.get("postconditions") or {}
+        self.run.log(AGENT, {"tool": "script", "why": why, "expect": expect,
+                             "shape": guarded_script.shape(code)},
+                     {**response, "script": code})
+        guarded_script.log(llm.LOG_DIR, run=self.run.run_dir.name, code=code,
+                           expect=expect, violated=post.get("violated"),
+                           outcome=("ok" if ok else "rolled_back" if post.get("violated")
+                                    else "error"))
+        text, bad = guarded_script.result_text(response)
+        if not ok:
+            self.failures += 1
+            return text, True
+        self.actions += 1
+        steps = ctx.plan["steps"]
+        steps.append(f"[{guarded_script.ACTION}] {why or 'a guarded script'}")
+        number = len(steps)
+        seq = ctx.build_seq
+        ctx.build_seq += 1
+        ctx.recipe.append({"seq": seq, "action": guarded_script.ACTION,
+                           "args": {"code": code, "expect": expect},
+                           "timeline_before": before_len,
+                           "params_before": before_params, "plan_step": number})
+        if before_len is not None:
+            ctx.rewind_points[number] = (before_len, before_params, seq)
+        return f"{text}\n{llm.state_digest(ctx.state)}" + self.acceptance_line(), False
+
     def dispatch(self, call):
         handler = {"state": self.state, "check": self.check, "accept": self.accept,
+                   "script": self.script,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
         try:
