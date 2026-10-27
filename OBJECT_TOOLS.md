@@ -290,9 +290,75 @@ fixed here.
 ## 12. A general sweep exists (2026-10-27, MAX-26)
 
 Step 5 is no longer blocked: `sweep` (kernel-only) carries a circle, rectangle
-or outline along a spline, polyline or arc path as a new body, a join or a
-cut, with the volume checked against profile area x path length. A mug handle
-is a circle swept along an arc whose ends are sunk into the wall (`join`).
-`sweep_handle` is not removed here: that is step 5, with its live check on a
-mug brief, which this change did not run.
+or outline along a spline, polyline or arc path as a new body, a join or a cut,
+with the volume checked against profile area x path length. A mug handle is a
+circle swept along an arc whose ends are sunk into the wall (`join`).
 
+## 13. Step 5 done: `sweep_handle` removed (2026-10-27, MAX-26)
+
+Removed: the `sweep_handle` catalog action and its Fusion template (Fusion's
+frozen set is 41), the kernel operation, `design_checks._body_making_actions`'s
+hand-written entry (`sweep` is tagged `body`), the prompt line that named it,
+`fusion_selftest`'s fixture, and every test that executed its template (57
+assertions of `test_actions`, whose floor is re-set from 1541 to the 1608 that
+now run; the same sections' `test_selftest` fixture checks). The tests that
+stay were re-pointed at `sweep`: `test_kernel` builds a swept loop whose ends
+breach the cavity and `clear_void` takes back what reached it;
+`test_kernel_pipeline`'s mug plan sweeps a Ø11 arc. Reference list (the files
+that named it): `fusion_actions.py`, `kernel/athena_kernel/ops.py`,
+`design_checks.py`, `agents/design_knowledge.py`, `fusion_selftest.py`,
+`tests/test_{actions,backend,contracts,design_checks,fusion_freeze,kernel,
+kernel_pipeline,selftest}.py`, `CLAUDE.md`, `README.md`, `CAD_BACKEND.md`,
+`docs/notes/action-catalog.md` (the count, the id list, two prompt-size
+figures, and 14 history mentions that no longer read as live action ids).
+`test_contracts` fails on a backticked `*_handle` that is not an action, which
+is how the last of those were found.
+
+`loft` was generalised in the same change: `ops.loft` is now two circles
+through `loft_sections`.
+
+**Saved designs.** One saved session in `self_correction_logs/sessions` mentions
+`sweep_handle` (a process test file, not a design). No hidden replay-only shim
+was kept (section 8, question 1): a recipe that names it fails on open with the
+step named, and the file is left untouched.
+
+**Live check, the mug brief**, kernel backend, `nvidia/nemotron-3.5-super-vl-120b-a12b`,
+"Design a coffee mug: 85 mm diameter, 95 mm tall, 3 mm walls, with a comfortable
+D-shaped handle.", one run each, same machine, `caffeinate -is`, lid open:
+
+| | before (7c4a4ee, `sweep_handle`) | after (`sweep`) |
+|---|---|---|
+| handle | `sweep_handle` (arc, Ø section) | `sweep` of a D-shaped outline along a spline, joined, then `clear_void` |
+| gate | rejected 4 times (replan 4 of 4), passed after one repair | rejected once, passed on round 2 |
+| build | 15 steps, 14 scripts, 3 failures | 13 steps, 12 scripts, 3 failures; step 7 (R1.5 fillet at the handle junctions) refused by the kernel and set aside |
+| geometry review | passed | 1 issue: the missing junction fillet |
+| bodies | 1 | 1 (genus 1: the handle is a loop) |
+| working time, tokens | 3,220 s, 690,243 | 2,101 s, 456,342 |
+
+One run each on a slow gateway, so the time and token rows say little; what the
+runs show is that a mug with a swept handle is built without the object tool,
+and what it cost: the fillet where a swept bar meets the wall is refused by the
+kernel ("the kernel could not fillet 14 edges ... 0.2 mm does take all 14").
+
+**A fault this exposed, fixed.** The first "after" attempt was blocked by the
+design gate for "a Ø60 bar": `design_checks._handle_geometry` searched the whole
+plan for a section diameter, and the plan's handle was a 12 x 12 square while
+its foot recess said "a centred Ø60 circle". The handle's own step is searched
+first now and a square there ends the search (`test_design_checks`, two cases,
+both broken on purpose). The same whole-plan search had been reading a
+revolve step's "Ø85 profile" as a handle section in one fixture, which hid a
+too-closed arc there. The handle checks as a whole (`HandlePath`, the opening,
+reach and bite arithmetic) are still written around the old action's prose
+and still belong to question 2 of section 8.
+
+## 14. Still not done (2026-10-27)
+
+Steps 3 (`enclosure`) and 4 (`revolve_profile`, `revolve_curved_profile`,
+`clear_void`) are not done here: they do not wait for the core operations, they
+wait for their own live checks. Step 6 and questions 1-6 of section 8 are
+unanswered. `emboss_text`, `rod`, `extrude_ellipse`, `extrude_polygon`,
+`extrude_outline` and the revolves were not re-implemented on the core:
+`extrude_ellipse` has a `rotate_deg` the profile does not, and each of the
+others carries guards and refusal texts that tests, recipes and
+`face_origin` read; moving them would change those messages for no new
+capability.
