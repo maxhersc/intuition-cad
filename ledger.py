@@ -109,6 +109,7 @@ from pathlib import Path
 
 import backend
 import llm
+import providers
 
 __all__ = [
     "CONDITIONS",
@@ -298,10 +299,13 @@ def condition_now() -> str:
     """The benchmark condition this process runs as: `AI_CAD_CONDITION`.
 
     Unset is today's pipeline, which is what this process is unless a
-    benchmark runner says otherwise. A value outside `CONDITIONS` is recorded
+    benchmark runner says otherwise, or `AI_CAD_AGENT=one` (condition B). A value outside `CONDITIONS` is recorded
     as unknown rather than refused, because the ledger never raises.
     """
-    value = os.environ.get("AI_CAD_CONDITION", "").strip() or "pipeline"
+    # The one agent is condition B (FRONTIER.md 4.3: Athena's tools, one agent),
+    # so a run that selected it is recorded as B without being told twice.
+    value = (os.environ.get("AI_CAD_CONDITION", "").strip()
+             or ("B" if providers.agent_selected() == "one" else "pipeline"))
     return value if value in CONDITIONS else UNKNOWN_CONDITION
 
 

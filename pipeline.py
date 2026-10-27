@@ -73,6 +73,7 @@ Design decisions the harness commits to (documented so they're easy to change):
 """
 
 import contextlib
+import one_agent
 import dataclasses
 import difflib
 import concurrent.futures
@@ -11004,7 +11005,15 @@ def handle_input(user_input: str, history: list[dict],
         return None
 
     try:
-        result = lead_turn(user_input, history, sess, reference_image)
+        # AI_CAD_AGENT=one: the one agent (one_agent.py, FRONTIER.md section 5)
+        # takes the turn in place of the lead and the stages. The fast path
+        # above is still tried first: a named parameter needs no model.
+        if one_agent.enabled():
+            import sys as _sys
+            result = one_agent.turn(_sys.modules[__name__], user_input, history,
+                                    sess, reference_image)
+        else:
+            result = lead_turn(user_input, history, sess, reference_image)
     except PipelineError as exc:
         history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
         raise
