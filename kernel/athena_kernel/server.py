@@ -24,8 +24,8 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import (PROTOCOL, assembly, helpers, mesh, model, ops,  # noqa: E402
-               render, state)
+from . import (PROTOCOL, assembly, helpers, measure, mesh, model,  # noqa: E402
+               ops, render, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
@@ -35,7 +35,7 @@ def script_globals():
     return {
         "App": App, "Part": Part, "math": math, "V": helpers.V,
         "ops": ops, "model": model, "helpers": helpers,
-        "assembly": assembly,
+        "assembly": assembly, "measure": measure,
         "KernelError": model.KernelError,
         "doc": model.doc,
         "body": model.shape_of, "get_body": model.get_body,
@@ -290,6 +290,14 @@ def handle_mesh(request):
             "render_updated": False, "mesh": payload}
 
 
+def handle_measure(request):
+    """Answer one measurement (`measure.py`). Reads the design, changes nothing:
+    no transaction, no log entry, no history step."""
+    answer = measure.run(request.get("query"), request.get("args"))
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "measurement": answer}
+
+
 def handle_render(request):
     written = render.render_views(request.get("render") or {})
     return {"status": "success", "stdout": "", "error": None, "state": {},
@@ -397,6 +405,7 @@ HANDLERS = {
     "designs": handle_designs,
     "export": handle_export,
     "mesh": handle_mesh,
+    "measure": handle_measure,
     "render": handle_render,
     "describe": handle_describe,
     "lookup": handle_lookup,
@@ -408,7 +417,7 @@ HANDLERS = {
 #: part it reads or changes is that design's and nobody else's.
 ON_A_DESIGN = frozenset({
     "execute_script", "get_state", "revert", "save_document", "export",
-    "mesh", "render"})
+    "mesh", "measure", "render"})
 
 
 def _dispatch(kind, request):

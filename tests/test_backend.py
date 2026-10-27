@@ -90,7 +90,7 @@ section("The catalog: all of it on Fusion, the ported part on the kernel")
 
 ALL = [a.id for a in fusion_actions.ACTIONS]
 check("on Fusion the catalog is every action", fusion_actions.ids() == ALL
-      and len(ALL) == 43, len(fusion_actions.ids()))
+      and len(ALL) == 42, len(fusion_actions.ids()))
 check("on Fusion an action renders its Fusion template",
       "root." in fusion_actions.render(
           fusion_actions.get("shell_body"),
@@ -236,7 +236,7 @@ finally:
         fusion_actions._BY_ID.pop(_gone, None)
 
 check("back on Fusion the whole catalog is there again",
-      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 43)
+      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 42)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Preflight: a kernel script is checked as a kernel script")
@@ -742,10 +742,50 @@ check("  read fresh, so it follows a switch",
 check("  and dropped where it does not fit, like the line above it",
       "builds in" not in tui._banner_renderable(24).plain)
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("Measurements: asked of the kernel, refused on Fusion (MAX-43)")
+
+fake = FakeKernel(reply={"status": "success", "stdout": "", "error": None,
+                         "state": {}, "render_updated": False,
+                         "measurement": {"min_mm": 2.0, "summary": "ok"}})
+real = with_fake(fake)
+try:
+    with on_kernel():
+        got = llm.measure("wall_thickness", body="Case", min_mm=1.5)
+    kind, wait, _, fields = fake.requests[-1]
+    check("llm.measure sends ONE `measure` request naming the query and its arguments",
+          kind == "measure" and fields["query"] == "wall_thickness"
+          and fields["args"] == {"body": "Case", "min_mm": 1.5}, fake.requests[-1])
+    check("  ...and returns the kernel's measurement, not the whole reply",
+          got == {"min_mm": 2.0, "summary": "ok"}, got)
+    check("  ...with a wait that suits a measurement, not the default",
+          wait == llm.MEASURE_TIMEOUT_SECONDS, wait)
+    fake.requests.clear()
+    try:
+        llm.measure("distance", a="A", b="B")
+        said = ""
+    except llm.PipelineError as exc:
+        said = str(exc)
+    check("on Fusion it refuses, says what to switch to, and sends nothing",
+          "needs Athena's own CAD" in said and fake.requests == [], said)
+    fake.reply = {"status": "failure", "stdout": "", "state": {},
+                  "error": "Traceback...\nKernelError: no body named 'Nope'",
+                  "render_updated": False}
+    with on_kernel():
+        try:
+            llm.measure("wall_thickness", body="Nope")
+            said = ""
+        except llm.PipelineError as exc:
+            said = str(exc)
+    check("a refusal from the kernel arrives as its last sentence, without the class name",
+          said == "no body named 'Nope'", said)
+finally:
+    kernel_client.shared = real
+
 kernel_client.find_kernel = REAL_FIND
 os.environ.pop("AI_CAD_BACKEND", None)
 
 if SAVED is not None:
     os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=121))
+raise SystemExit(report(min_checks=150))

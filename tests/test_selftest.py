@@ -1244,10 +1244,7 @@ _MAKES_A_BODY = {"revolve_profile", "revolve_curved_profile",
                  "extrude_outline", "revolve_outline", "loft",
                  # its knuckles FUSE to the two parts and its bore cuts them,
                  # so the one body it adds is the pin
-                 "hinge", "spur_gear",
-                 # a macro whose cuts and edge breaks all act on the one body
-                 # its first piece makes
-                 "fitted_case"}
+                 "hinge", "spur_gear"}
 #: A boolean consumes its tool whichever operation it performs.
 _CONSUMES_ONE = {"combine"}
 _PATTERNS = {"pattern_rectangular", "pattern_circular"}

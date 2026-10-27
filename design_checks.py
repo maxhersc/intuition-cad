@@ -1132,10 +1132,6 @@ RELEASE_MIN_PROUD_MM = 6.0
 #: MECHANISM_METHODS line 6 again: at least 12 mm wide and 4 mm deep.
 RELEASE_NOTCH_WIDTH_MM = 12.0
 RELEASE_NOTCH_DEPTH_MM = 4.0
-#: The largest lip a `[fitted_case]` can be peeled back over to let its
-#: article out. A rim this narrow flexes; a wider one is a wall the article
-#: is shut behind, and then it needs the notch like any other pocket.
-FITTED_SNAP_LIP_MM = 3.0
 
 #: Words in a step or a parameter that name a way for a finger to reach an
 #: article that does not stand proud. Matched in the BUILD (steps and
@@ -1372,13 +1368,6 @@ def _release_findings(fn: dict, plan: dict, holds: str, access: str,
                                        default=str)])
     if _COVERED_MOUTH.search(build_text):
         return []
-    # A FITTED CASE IS SNAPPED OVER ITS ARTICLE AND PEELED OFF IT. Its lip is
-    # a rim of a millimetre or two over the article's front edge, so the
-    # article comes out by flexing that rim, as every phone case does; a
-    # finger notch through the wall asked for here was what 20261013_212729's
-    # planner added to satisfy this, and it is a hole in the side for nothing.
-    if any(0 < c["lip"] <= FITTED_SNAP_LIP_MM for c in fitted_cases(plan)):
-        return []
     # A NAMED WAY IN HAS TO REACH THE ARTICLE. The battery stand above named
     # one — a 0.5 mm counterbore "for easy finger grip" — and a word test
     # passed it. A fingertip has to get RELEASE_NOTCH_DEPTH_MM below the
@@ -1599,24 +1588,9 @@ def _article_fit_findings(fn: dict, intent: dict, plan: dict, holds: str,
                             json.dumps((plan or {}).get("parameters"),
                                        default=str)])
     stated = _numbers(build_text)
-    # A [fitted_case] derives its cavity from the article it is given, so the
-    # cavity's numbers are what the step BUILDS whether or not it writes them.
-    fitted = fitted_cases(plan)
-    for case in fitted:
-        stated = list(stated) + [round(v, 2) for v in case["cavity"]]
     present = [c for c in cavity
                if c in stated or any(abs(c - v) <= 0.05 for v in stated)]
-    if fitted and len(set(present)) < len(set(cavity)):
-        built = fitted[0]["cavity"]
-        findings.append(Finding(
-            "D3",
-            f"design_intent.function.cavity_mm is {mm(cavity)} mm, but the "
-            f"[fitted_case] step builds a cavity of "
-            f"{mm([round(v, 2) for v in built])} mm (the article plus "
-            f"clearance_mm a side and over it). State the cavity it builds, "
-            f"or change the article or clearance the step is given.",
-            blocking=True))
-    elif not present:
+    if not present:
         findings.append(Finding(
             "D3",
             f"design_intent.function.cavity_mm is {mm(cavity)} mm and not one "
@@ -2028,7 +2002,6 @@ def check_plan(plan: dict | None, requirements: dict | None = None,
     findings += _standoff_boss_findings(plan or {})
     findings += _device_fit_findings(plan or {})
     findings += _unsized_box_findings(plan or {})
-    findings += _fitted_case_findings(plan or {}, requirements, brief)
     findings += _corner_radius_findings(plan or {})
     findings += _board_hole_findings(plan or {}, requirements, brief)
     findings += _port_edge_findings(plan or {}, requirements, brief)
@@ -6082,12 +6055,7 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
     boxed = any(fusion_actions.step_action(ln) == "enclosure"
                 and not re.search(r"corner_r(?:_mm)?\s*[=:]\s*0(?:\.0*)?\b", ln)
                 for ln in steps.splitlines())
-    # [FITTED_CASE] ROUNDS ITS OWN CORNERS INTO ITS OUTLINE AND BREAKS ITS
-    # TOP AND BOTTOM EDGES as part of the step, so a separate pass over the
-    # same edges is not wanted, and none is a plan with no finishing.
-    fitted = any(fusion_actions.step_action(ln) == "fitted_case"
-                 for ln in steps.splitlines())
-    if not _FINISHING.search(steps) and not trained and not boxed and not fitted:
+    if not _FINISHING.search(steps) and not trained and not boxed:
         findings.append(Finding(
             "D1",
             "No step in this plan breaks any edge. The planner's own rule is "
@@ -6095,7 +6063,7 @@ def _step_findings(steps: str, fam_name, fam) -> list[Finding]:
             "all-sharp model is the loudest signal a part was machine-"
             "generated. Add a fillet/chamfer step naming edges and radii.",
             blocking=True))
-    elif _FINISHING.search(steps) and not fitted and not (
+    elif _FINISHING.search(steps) and not (
             _FINISHING.search(lines[-1])
             or fusion_actions.step_action(lines[-1]) == "gear_train"):
         findings.append(Finding(
@@ -7526,65 +7494,6 @@ def _unsized_box_findings(plan: dict) -> list[Finding]:
     return out
 
 
-def _fitted_case_findings(plan: dict | None, requirements,
-                          brief) -> list[Finding]:
-    """A case that wraps one carried article builds it with [fitted_case].
-
-    Every logged phone case composed its case from square blocks — an outer
-    block, an inner one cut from it, two more for the lip and a join — and
-    every one came out a sharp brick: rounding the outside of a box round a
-    square cavity thins the wall at the corner to nothing, so no plan rounded
-    it, and the R0.5 finishing pass on 20261013_212729 read as sharp. With
-    [fitted_case] the case is drawn round the article's own rounded outline,
-    with the wall the same all the way round and its edges broken.
-
-    Blocking, for a spec whose one article is CARRIED in a case, sleeve or
-    cover the brief asks for, on a plan that builds it with neither
-    [fitted_case] nor [enclosure] (a box with a lid). And, as a note, a
-    [fitted_case] given a different corner radius than the spec's article.
-    """
-    req = requirements if isinstance(requirements, dict) else {}
-    art = req.get("article") if isinstance(req.get("article"), dict) else {}
-    raw = (plan or {}).get("steps")
-    steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    if not steps or not art or art.get("carried") is not True:
-        return []
-    if _number(art.get("count")) not in (None, 1.0):
-        return []
-    words = " ".join([str(brief or ""), str(req.get("part") or "")])
-    if not _CARRIED_CASE.search(words):
-        return []
-    acts = {fusion_actions.step_action(st) for st in steps}
-    what = str(art.get("what") or "article")
-    if "fitted_case" not in acts:
-        if acts & {"enclosure", "hinge"}:
-            return []
-        return [Finding(
-            "D3",
-            f"This is a case that wraps the {what}, and no step builds it with "
-            f"[fitted_case]. Build the case as ONE [fitted_case] step, first, "
-            f"given the {what}'s own length, width, thickness and corner "
-            f"radius: it draws the cavity round the article's outline, the "
-            f"outside one wall further out with concentric corners, the lip "
-            f"over the open face, and rounds the outside edges. Leave out "
-            f"your own blocks, cavity cuts, lip and finishing; keep the "
-            f"openings as [face_pocket] steps after it.", blocking=True)]
-    want = _coord(art.get("corner_r_mm"))
-    if not want:
-        return []
-    out = []
-    for case in fitted_cases(plan):
-        got = float(case["slots"].get("article_corner_r_mm") or 0.0)
-        if abs(got - want) > 0.5:
-            out.append(Finding(
-                "D3",
-                f"The [fitted_case] is given article_corner_r_mm {got:g}, and "
-                f"the {what}'s corners are R{want:g} (the spec's article): "
-                f"the cavity's corners follow that radius, so give it "
-                f"article_corner_r_mm={want:g}.", blocking=False))
-    return out
-
-
 #: EDGE_TREATMENT's floor for an outside corner: "never below R2".
 CORNER_R_FLOOR_MM = 2.0
 #: Below this shorter side a part is small enough that a smaller radius is
@@ -8077,55 +7986,6 @@ def _enclosure_box(step: str, params: dict) -> dict | None:
             dict(slots, screw_head="plain") if head else slots), slots=slots)
     except (fusion_actions.ActionError, KeyError, TypeError, ValueError):
         return None
-
-
-_FITTED_SLOT = r"\b{name}\s*[=:]\s*[\x22\x27`]?([\w.+\-*/()]+)"
-
-
-def fitted_case_of(step: str, params: dict) -> dict | None:
-    """The numbers a `[fitted_case]` step builds, through `fitted_case_layout`.
-
-    Each slot is read as `name=value` (or `name: value`), a value being a
-    number, a parameter or arithmetic over them; a parameter named exactly as
-    the slot is its value too. None when the step is not one, or does not
-    state the article's three sizes.
-    """
-    import fusion_actions
-    if fusion_actions.step_action(step) != "fitted_case":
-        return None
-    act = fusion_actions.get("fitted_case") or next(
-        a for a in fusion_actions.ACTIONS if a.id == "fitted_case")
-    slots = {sl.name: sl.default for sl in act.slots if not sl.required}
-    for sl in act.slots:
-        if sl.kind not in ("mm", "coord"):
-            continue
-        val = None
-        for found in re.finditer(_FITTED_SLOT.format(name=re.escape(sl.name)),
-                                 step, re.I):
-            val = _plan_value(found.group(1).rstrip(".,;"), params)
-            if val is not None:
-                break
-        if val is None and sl.name in params and re.search(
-                rf"(?<![\w]){re.escape(sl.name)}(?![\w])", step):
-            val = params[sl.name]
-        if val is not None:
-            slots[sl.name] = val
-    if not all(slots.get(k) for k in ("article_length_mm", "article_width_mm",
-                                      "article_thickness_mm")):
-        return None
-    try:
-        return dict(fusion_actions.fitted_case_layout(slots), slots=slots)
-    except (fusion_actions.ActionError, KeyError, TypeError, ValueError):
-        return None
-
-
-def fitted_cases(plan: dict | None) -> list[dict]:
-    """Every `[fitted_case]` a plan builds that can be read, in step order."""
-    raw = (plan or {}).get("steps")
-    steps = [str(st) for st in raw] if isinstance(raw, list) else []
-    params = _plan_params(plan or {})
-    return [c for c in (fitted_case_of(st, params) for st in steps
-                        if "[fitted_case]" in st) if c]
 
 
 def box_size(plan: dict | None) -> dict | None:

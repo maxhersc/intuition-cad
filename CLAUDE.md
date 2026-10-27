@@ -135,6 +135,14 @@ sufficient (see above).
 
 ## The Fusion bridge (critical mental model)
 
+**Fusion is frozen (MAX-57, `CAD_BACKEND.md` §11).** It is being removed as a
+backend, so nothing new gets a Fusion template: not an action, the core API,
+the editor or the parts library. A new catalog action is a kernel operation
+(`kernel/athena_kernel/ops.py`) marked `Action.kernel_only=True`; Fusion
+neither lists nor renders it. `tests/test_fusion_freeze.py` pins the 43
+actions that still have a template and fails when another gains one. A Fusion
+bug is fixed only if it blocks the fillet measurement (§11, step 3).
+
 `pipeline.py`/`llm.py` never call Fusion directly. They write
 `fusion_request.json`; a Fusion **add-in** (`fusion_addin/ai_CAD_action_runner/`)
 watches for it, runs the script on Fusion's main thread, and writes
@@ -229,12 +237,23 @@ What is different underneath, and each of these is load-bearing:
   not build. A design the kernel never held (after a restart) is a new empty
   one: it still reads as `FOREIGN` until it is opened from its `.athena`
   file, which replays its recipe (`design_store.open_file`, `DESIGN_FILES.md`).
+- **Measurements read and never write** (`kernel/athena_kernel/measure.py`,
+  MAX-43). One `measure` request answers `distance`, `clearance`,
+  `interference`, `wall_thickness` or `section` from the body's own exact
+  solid, through `llm.measure(query, **args)` or, inside a script, the
+  `measure` module. They open no transaction, log nothing and take no history
+  step, and they are about no kind of part: a target is a body, a face of one
+  or a point. `wall_thickness` is a SAMPLE (rays inward from points on every
+  face, the thinnest walked to their minimum) and says so; it reads a wall
+  thicker than it is when it cannot find it, never thinner. See **Measurements
+  are read-only and the wall is sampled** in `docs/notes/layout.md`.
 
 The tests that drive the real kernel are `test_kernel` (the bridge, the state
 and every single-body and assembly operation), `test_kernel_gears` (gears,
-double gears, links and trains) and `test_kernel_pipeline` (the real
+double gears, links and trains), `test_kernel_measure` (the five measurements
+against shapes with known answers) and `test_kernel_pipeline` (the real
 `run_builder` against the real kernel, with only the model scripted).
-`test_backend` covers the switch with a fake kernel. The first three print
+`test_backend` covers the switch with a fake kernel. The kernel ones print
 `SKIP` and pass when no kernel is installed, which is the ordinary case for a
 fresh clone. `tests/_kernel_harness.py` starts one kernel per module with its
 own settings folder.

@@ -450,6 +450,7 @@ red.
 | parts, joints, limits, pin and socket, hinge | `assembly.py` | `test_kernel` | checked per commit |
 | flutes, perforations, ribs, angled cut, text | `surface.py` | `test_kernel` | 51 of 51 caught; after the MAX-47 rewrite (features read the body's real surface) and the faults its live runs found, 32 more: 27 caught first time, and the 5 that were not each got a test (or had the code removed) and were then caught |
 | gears, double gears, motion links, trains | `gears.py` | `test_kernel_gears` | 61: 59 caught, 2 change nothing observable |
+| distance, clearance, interference, wall thickness, section (read-only; MAX-43) | `measure.py` | `test_kernel_measure`, `test_backend` | 38 on `measure.py` and the server: 34 caught first time, the 3 that were not (the walk downhill, the unit normal, a sheet's refusal) each got a test and were caught; 1 changes nothing observable (the wall ray's choice of the first crossing, guarded twice over). 6 more on `llm.measure`: 5 caught, the sixth (its timeout) after the constant was made different from the default |
 
 ### Measured
 
@@ -681,6 +682,17 @@ Each step is its own commit or PR, suite green per commit.
    the editor, the parts library or any new action. A Fusion bug is fixed
    only if it blocks the measurement in step 3. `CLAUDE.md` states the
    freeze, so a session does not extend the add-in by habit.
+
+   **Done 2026-10-27 (MAX-57).** `Action.kernel_only` marks an action that
+   exists only as a kernel operation: Fusion's `ids()`, `get()` and
+   `available()` leave it out and `render` refuses it with a message saying
+   Fusion is frozen. `tests/test_fusion_freeze.py` holds the set of 43 actions
+   that have a Fusion template and fails by name when a new id gains one
+   (shown failing on a catalog entry added on purpose, with the refusal
+   removed, and with the Fusion listing unfiltered). A kernel-only action must
+   have no template or expansion and be in `KERNEL_PORTED`. `CLAUDE.md` states
+   the freeze under **The Fusion bridge**. Not enforced: the add-in, `llm.py`
+   and the Mac app, which a test cannot tell from a fix.
 3. **Measure the fillet gap.** OpenCASCADE's fillet is weaker than Fusion's,
    and on the kernel a failure is refused, not worked round (section 10,
    "Fillets on hard geometry"). It is the one quality loss this removal is
@@ -718,8 +730,7 @@ Each step is its own commit or PR, suite green per commit.
      plain refusal saying Fusion was removed and when;
    - tests: `test_addin_helpers`, `test_selftest`, `test_unattended_fusion`,
      the Fusion half of `test_cheatsheet` and of `test_backend`, and the
-     Fusion cases in any module that switches backends (`test_fitted_case`,
-     `test_materials`). Every assertion floor is re-set from what still runs,
+     Fusion cases in any module that switches backends (`test_materials`). Every assertion floor is re-set from what still runs,
      never lowered to pass;
    - the Mac app: the CAD picker, the Settings CAD tab and the onboarding
      card that asks for Fusion (`ContentView.swift`, `SettingsView.swift`,

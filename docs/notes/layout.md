@@ -4,6 +4,7 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 
 Sections in this file:
 - Layout
+- Measurements are read-only and the wall is sampled
 
 
 ## Layout
@@ -17,8 +18,8 @@ Sections in this file:
 - `kernel/` — the code that runs INSIDE the kernel process (FreeCAD's own
   Python, not Athena's): `server.py` (the request loop), `model.py` (bodies,
   parts, history), `state.py` (the state dict), `ops.py`, `surface.py`,
-  `assembly.py` and `gears.py` (the catalog's operations), `mesh.py` and
-  `render.py` (triangles and the review pictures). See **The CAD kernel**
+  `assembly.py` and `gears.py` (the catalog's operations), `measure.py` (read-only
+  measurements), `mesh.py` and `render.py` (triangles and the review pictures). See **The CAD kernel**
   above.
 - `llm.py` — single-agent loop **+ shared infra** (IPC, state, NVIDIA client, logging,
   the multi-view review sheet)
@@ -270,3 +271,86 @@ Sections in this file:
   fixed (the GUI turns that exception into its error banner). Both halves are
   tested.
 
+
+## Measurements are read-only and the wall is sampled
+
+*MAX-43, 2026-10-27. `kernel/athena_kernel/measure.py`, tested by `test_kernel_measure`.*
+
+`FRONTIER.md` §6.1 lists the numbers a model misjudges from a picture. Five of
+them are built; `mass()` (volume times a material density Athena does not yet
+keep for every material), `fit` and `manufacture` are not. Each is a function
+of the live bodies and nothing else:
+
+| call | answers |
+|---|---|
+| `distance(a, b)` (alias `measure`) | shortest distance between two bodies, faces or points: the nearest points, the vector between them, and whether they are `apart`, `touching`, `overlapping` (with the volume) or a point is `inside` (with its depth) |
+| `clearance(a, b, required_mm)` | the gap between two bodies with a verdict (`clear`, `touching`, `interfering`) and `meets` against a rule; with only `a`, its nearest neighbour and the next few |
+| `interference(a, b)` | the volume two bodies share, where (box and centre), as a fraction of the smaller; with one body or none, every pair that overlaps, largest first. Pairs whose boxes cannot meet are not intersected |
+| `wall_thickness(body, region, min_mm)` | the thinnest wall and where, up to five distinct places with the pair of faces each runs between; `region` is a box and only walls that start in it count |
+| `section(plane, bodies, deflection_mm)` | the cut at a plane (`{"axis": "z", "at": 10}`, `"z=10"` or `{"point", "normal"}`): area, centroid, perimeter, and each closed loop as an `outer` or a `hole` with its points |
+
+A target is a body's name, `[x, y, z]`, or `{"body": name, "face": n}` where
+`n` is the face's place in the body's face list (the mesh's numbering; a
+picked face is the same number) or one of `+x -x +y -y +z -z top bottom`, which
+picks the flat face facing that way that reaches furthest.
+
+**They change nothing, and this is checked.** A request is `{"type": "measure",
+"query": ..., "args": {...}}`; the handler opens no transaction and calls no
+`model.log`, and `model.shape_of` returns copies. `test_kernel_measure` runs a
+battery of all five and compares the design's fingerprint, the timeline length
+and the history a revert walks before and after. A request may name a design
+like any other (`ON_A_DESIGN`), and a measurement of one design cannot see
+another's bodies.
+
+**They are about no kind of part.** The tests measure boxes, cylinders, a
+sphere and booleans of them; nothing in `measure.py` knows a case, a mug or a
+gear. A check that wants "the wall of a case" asks `wall_thickness` for the
+body and `region` for the part of it.
+
+**Sizes are exact.** `model.bbox` (`optimalBoundingBox`) for every box, never
+`Shape.BoundBox`; areas, volumes and distances are the B-rep's own.
+
+**`wall_thickness` is a sample, and the answer says so** (`sampled`,
+`rays_cast`, `complete`). A wall is the material between a face and whatever
+the ray along its inward normal meets next. Rays leave a grid of points on
+every face (7 x 7, fewer when the body has many faces, to stay near 2,400
+rays), each cast EXACTLY against the solid (`Shape.section` with a line, about
+0.3 ms a ray on a small part), the stretch measured is checked to be material
+(`isInside` at its middle, so a ray that grazed a face is dropped), and the
+eight thinnest faces' best points are walked downhill in the face's own (u, v)
+until no neighbour is thinner. The walk is what finds a ligament between a hole
+and an edge that no grid point pointed at: in the test, a hole whose ligament
+lies 17 degrees off every sample reads 1.2285 on the grid and 1.0 after the
+walk. Consequences worth knowing:
+
+- A wall it cannot find reads THICKER than it is, never thinner, because every
+  number is a real straight-line thickness between two real points. A
+  measurement that invented a thin wall would send a builder to fix a part
+  that is fine.
+- Faces that meet at an edge are not a wall where they meet: every sharp
+  corner has zero thickness and nobody asked about it.
+- A solid cube's wall is its smallest dimension (10 for a 10 mm cube): it has
+  no inside, so every face looks through the whole thing.
+- A sheet or wire in the design is passed over when the whole design is
+  measured (`skipped_not_solid`) and refused when named.
+- A time limit of 20 s returns what was found with `complete: false`.
+- Choosing the first crossing rather than the farthest is protected twice, by
+  the `isInside` check and by every wall having two faces to be measured from;
+  a mutation that picks the farthest crossing changes no result at the level
+  of `min_mm`, and that one mutant survives.
+
+**`section` closes the cut into faces** with `FaceMakerBullseye`, which nests
+holes and islands, so a pipe is one outer loop and one hole, a cut along its
+length is two outers, and the area is the faces' exact area. Outline points are
+discretised to `deflection_mm` (default 0.1) and capped at 400 a loop.
+
+**Not built, on purpose:** `mass()`, `fit`, `manufacture`, and a negative
+clearance (the depth of an interference; `interference` gives the volume).
+`FRONTIER.md` §6.1: a tool no failure points at waits.
+
+**Not verified:** nobody has watched a live model use these; they are exposed
+through the bridge (`llm.measure`) and to scripts (`measure.<call>`) and are not
+yet a tool in any agent's list or in the benchmark's bare MCP (condition K must
+not have them). Walls on shapes of several hundred faces (a gear) run into the
+rays budget and the time limit, and have been measured only for how long they
+take, not for accuracy.
