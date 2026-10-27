@@ -677,6 +677,25 @@ check("  ...and it defaults to none, so an older row reads as unadopted",
                  stage="finished").labelled == 0)
 
 
+# ── the acceptance list (MAX-44): how many items, how many were not met ────
+_acc = ledger.row(run_id="r-acc", brief="b", ended="not done (2 acceptance items not met)",
+                  stage="finished", items=5, items_passed=3, items_given_up=2)
+check("a row records the acceptance list's size, passes and unmet items",
+      (_acc.items, _acc.items_passed, _acc.items_given_up) == (5, 3, 2))
+check("  ...and defaults to none, so the pipeline and old rows read as 'no list'",
+      (lambda r: (r.items, r.items_passed, r.items_given_up))(
+          ledger.row(run_id="r-none", brief="b", ended="completed",
+                     stage="finished")) == (0, 0, 0))
+with tempfile.TemporaryDirectory() as _d:
+    ledger.record(_acc, log_dir=Path(_d))
+    _back = ledger.read(Path(_d))
+check("  ...and survives the file",
+      len(_back) == 1 and (_back[0].items, _back[0].items_given_up) == (5, 2)
+      and _back[0].ended.startswith("not done"))
+check("  and a not-done run is not counted as completed",
+      sum(1 for r in _back if r.ended == "completed") == 0)
+
+
 # ── where a run STARTED, which the grouped table must see through ─────────
 # The lead agent can start a run part-way. A run entered at geometry that
 # "reached geometry" did not die at geometry, so the comparison groups only
@@ -836,4 +855,4 @@ _back = ledger.read(_dir)[0]
 check("both survive the round trip",
       (_back.commit, _back.config["condition"]) == ("abc1234", "B2"))
 
-raise SystemExit(report(min_checks=155))
+raise SystemExit(report(min_checks=166))
