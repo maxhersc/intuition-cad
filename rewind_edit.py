@@ -324,6 +324,10 @@ def validate(changes, recipe: list[dict] | None,
         if isinstance(n, str):
             return f"change {k} changes an entry that does not exist: {n}"
         action = fusion_actions.get(str(recipe[n - 1].get("action") or ""))
+        if recipe[n - 1].get("action") == "script":
+            return (f"change {k}: entry {n} is a [script], which has no slots to "
+                    f"change by number. Remove it and write the new one with "
+                    f"the `script` tool, or leave it")
         if action is None:
             return (f"change {k}: entry {n} is `{recipe[n - 1].get('action')}`, which "
                     f"this catalog no longer has")

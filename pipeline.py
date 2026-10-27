@@ -120,10 +120,12 @@ from llm import (
     raise_if_cancelled,
     review_image,
     revert_design_to,
+    run_script_guarded,
     run_script_in_fusion,
     strip_json_fence,
 )
 import agents
+import guarded_script
 
 # ─── Styles (reuse llm's theme) ───────────────────────────────────────────────
 STYLE_DIM     = llm.STYLE_DIM
@@ -8654,29 +8656,39 @@ def _replay_entries(entries: list, plan: dict | None, state: dict, *,
     replayed: list[dict] = []
     for index, entry in enumerate(entries):
         number = first_number + index
+        guarded = entry.get("action") == guarded_script.ACTION
         action = fusion_actions.get(str(entry.get("action") or ""))
-        if action is None:
+        if action is None and not guarded:
             return (f"recipe step {number} names an action this catalog no "
                     f"longer has: {entry.get('action')!r}", replayed, state)
         args = dict(entry.get("args") or {})
-        if action.id == "user_parameters":
-            for name, value in (values or {}).items():
-                args = _with_value(args, name, value)
-        lookup = PipelineContext(brief="")
-        lookup.plan, lookup.state = plan, state
-        try:
-            script = fusion_actions.render(
-                action, _resolve_slot_names(action, args, lookup))
-        except fusion_actions.ActionError as exc:
-            return (f"{action.id} (recipe step {number}): {exc}", replayed, state)
+        if guarded:
+            # A script step (MAX-45): the code and what it declared, run again
+            # with the same postconditions, so a change earlier in the recipe
+            # that breaks them fails the replay instead of building another part.
+            label, script, expect = guarded_script.ACTION, str(args.get("code") or ""), \
+                args.get("expect")
+        else:
+            label = action.id
+            if action.id == "user_parameters":
+                for name, value in (values or {}).items():
+                    args = _with_value(args, name, value)
+            lookup = PipelineContext(brief="")
+            lookup.plan, lookup.state = plan, state
+            try:
+                script = fusion_actions.render(
+                    action, _resolve_slot_names(action, args, lookup))
+            except fusion_actions.ActionError as exc:
+                return (f"{action.id} (recipe step {number}): {exc}", replayed, state)
         before = llm.timeline_len(state)
         params = _param_names(state)
         last = index == len(entries) - 1 and render_last
         with (contextlib.nullcontext() if last else llm.no_render()):
-            response = run_script_in_fusion(script)
+            response = (run_script_guarded(script, expect) if guarded
+                        else run_script_in_fusion(script))
         state = response.get("state") or state
         if response.get("status") != "success":
-            return (f"{action.id} (recipe step {number}): "
+            return (f"{label} (recipe step {number}): "
                     + llm._condense_error(str(response.get("error") or "")),
                     replayed, state)
         done = {**entry, "timeline_before": before, "params_before": params}

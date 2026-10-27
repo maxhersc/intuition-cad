@@ -21,6 +21,7 @@ from _scripted_model import FakeClient, block, reply  # noqa: F401
 
 import design_checks
 import fusion_actions
+import guarded_script
 import ledger
 import llm
 import one_agent
@@ -461,6 +462,150 @@ try:
               for b in tool_results(client)), str(tool_results(client)))
 
     # ═══════════════════════════════════════════════════════════════════════
+    section("the guarded script tool (MAX-45)")
+    # ═══════════════════════════════════════════════════════════════════════
+    GUARDED = []
+    GUARD_REPLY = {"on": None}
+    real_guarded = pipeline.run_script_guarded
+
+    def fake_guarded(script, expect):
+        GUARDED.append((script, expect))
+        if GUARD_REPLY["on"] is not None:
+            return GUARD_REPLY["on"]
+        n = len(LIVE["state"].get("timeline") or []) + 1
+        LIVE["state"] = body_state(n)
+        return {"status": "success", "stdout": "", "error": None, "state": LIVE["state"],
+                "render_updated": False,
+                "postconditions": {"held": True, "measured": {"volume_mm3": {
+                    "before": 10000.0, "after": 9875.0, "delta": -125.0}}}}
+
+    pipeline.run_script_guarded = fake_guarded
+    os.environ["AI_CAD_BACKEND"] = "kernel"
+    CODE = "set_body('Box', body('Box').cut(Part.makeBox(5, 5, 5)))"
+    EXPECT = {"volume": "decrease", "bodies": 1}
+    SCRIPT = ("script", {"code": CODE, "expect": EXPECT, "why": "notch the corner"})
+    try:
+        tl_script = next(t for t in one_agent.tools() if t["name"] == "script")
+        check("`script` is a tool; code and expect are required",
+              set(tl_script["input_schema"]["required"]) == {"code", "expect"}
+              and "volume" in tl_script["description"]
+              and "rolls the whole script back" in tl_script["description"])
+        GUARDED.clear()
+        before_rows = len(guarded_script.read(llm.LOG_DIR))
+        result, client, sess = run(reply(ACC, BOX), reply(SCRIPT),
+                                   reply(("done", {"summary": "notched box"})),
+                                   sess_id="oa-script")
+        res = tool_results(client)
+        check("a script that held reaches the kernel once, with its declaration",
+              GUARDED == [(CODE, EXPECT)], str(GUARDED))
+        check("  ...and the model is told it held, with the volume",
+              res[2].get("is_error") is not True and "postcondition held" in res[2]["content"]
+              and "-125" in res[2]["content"], str(res[2]))
+        check("  ...it is a recipe entry whose action is `script`, with the code and expect",
+              [e["action"] for e in sess.recipe] == ["extrude_rectangle", "script"]
+              and sess.recipe[1]["args"] == {"code": CODE, "expect": EXPECT}
+              and sess.recipe[1]["plan_step"] == 2, str(sess.recipe[1]))
+        check("  ...and a plan step, so rewind can name it",
+              sess.plan["steps"][1] == "[script] notch the corner", str(sess.plan["steps"]))
+        rows = guarded_script.read(llm.LOG_DIR)[before_rows:]
+        check("  ...and its shape is logged with its outcome and declared direction",
+              len(rows) == 1 and rows[0]["outcome"] == "ok" and rows[0]["volume"] == "decrease"
+              and rows[0]["calls"] == guarded_script.shape(CODE)["calls"], str(rows))
+        check("  ...and the run ended completed (the list held)", sess.ended == "completed",
+              sess.ended)
+
+        # A violated postcondition: the kernel rolled it back.
+        GUARD_REPLY["on"] = {
+            "status": "failure", "stdout": "", "state": body_state(1),
+            "error": "PostconditionError: rolled back",
+            "postconditions": {"held": False, "violated": [
+                "volume: declared a decrease, the design measured +0.000 mm3 (10000.000 -> 10000.000)"]}}
+        before_rows = len(guarded_script.read(llm.LOG_DIR))
+        result, client, sess = run(
+            reply(ACC, BOX), reply(SCRIPT), reply(("done", {"summary": "box"})),
+            sess_id="oa-script-miss")
+        res = tool_results(client)
+        check("a script that missed is an error result with the numbers and 'as it was'",
+              res[2].get("is_error") is True and "ROLLED BACK" in res[2]["content"]
+              and "+0.000 mm3" in res[2]["content"] and "exactly as it was" in res[2]["content"],
+              str(res[2]))
+        check("  ...and records nothing in the recipe or the plan",
+              [e["action"] for e in sess.recipe] == ["extrude_rectangle"]
+              and len(sess.plan["steps"]) == 1)
+        rows = guarded_script.read(llm.LOG_DIR)[before_rows:]
+        check("  ...and is logged as rolled back, naming the kind of miss",
+              rows and rows[0]["outcome"] == "rolled_back" and rows[0]["violated"] == ["volume"],
+              str(rows))
+        GUARD_REPLY["on"] = {"status": "failure", "stdout": "", "state": body_state(1),
+                             "error": "Traceback...\nValueError: boom"}
+        result, client, sess = run(reply(ACC, BOX), reply(SCRIPT),
+                                   reply(("done", {"summary": "box"})), sess_id="oa-script-raise")
+        res = tool_results(client)
+        check("a script that raised is a failure with the error, not a rollback",
+              res[2].get("is_error") is True and "boom" in res[2]["content"]
+              and "ROLLED BACK" not in res[2]["content"], str(res[2]))
+        GUARD_REPLY["on"] = None
+
+        # What is refused before the CAD is asked.
+        GUARDED.clear()
+        for what, args, word in (
+            ("no declaration", {"code": CODE}, "expect"),
+            ("a declaration with no volume", {"code": CODE, "expect": {"bodies": 1}}, "expect.volume"),
+            ("an empty script", {"code": " ", "expect": EXPECT}, "empty"),
+            ("a script that swallows a failed operation",
+             {"code": "try:\n    set_body('Box', body('Box').cut(Part.makeBox(1,1,1)))\n"
+                      "except Exception:\n    pass", "expect": EXPECT}, "except"),
+        ):
+            result, client, sess = run(reply(ACC, BOX), reply(("script", args)),
+                                       reply(("done", {"summary": "box"})), sess_id="oa-script-bad")
+            res = tool_results(client)
+            check(f"{what}: refused, with a reason naming it",
+                  res[2].get("is_error") is True and word in res[2]["content"], str(res[2]))
+        check("  ...and none of them reached the kernel", GUARDED == [])
+        os.environ["AI_CAD_BACKEND"] = "fusion"
+        result, client, sess = run(reply(ACC, BOX), reply(SCRIPT),
+                                   reply(("done", {"summary": "box"})), sess_id="oa-script-fusion")
+        res = tool_results(client)
+        check("on Fusion (frozen) the tool says it needs Athena's own CAD",
+              res[2].get("is_error") is True and "Athena's own CAD" in res[2]["content"]
+              and GUARDED == [], str(res[2]))
+        os.environ["AI_CAD_BACKEND"] = "kernel"
+
+        # Replay: rewind, undo and a reopened file run the script again, guarded.
+        pipeline.run_script_in_fusion = fake_script
+        entry = {"seq": 1, "action": "script", "plan_step": 1,
+                 "args": {"code": CODE, "expect": EXPECT}}
+        GUARDED.clear()
+        error, replayed, state = pipeline._replay_entries([entry], None, body_state(1))
+        check("replaying a script step sends the same code with the same declaration",
+              error == "" and GUARDED == [(CODE, EXPECT)] and replayed[0]["action"] == "script",
+              f"{error!r} {GUARDED}")
+        GUARD_REPLY["on"] = {
+            "status": "failure", "stdout": "", "state": body_state(1),
+            "error": "PostconditionError: rolled back\n- bbox: 'Box' z extent is 40.000 mm, declared 20 to 20"}
+        error, replayed, state = pipeline._replay_entries([entry], None, body_state(1))
+        check("a replay whose postconditions no longer hold FAILS, naming the script and the number",
+              error.startswith("script (recipe step 1)") and "40.000 mm" in error
+              and replayed == [], error)
+        GUARD_REPLY["on"] = None
+        import rewind_edit
+        recipe = [{"seq": 0, "action": "extrude_rectangle", "plan_step": 1,
+                   "args": {"body_name": "Box", "length_mm": 20, "width_mm": 20,
+                            "height_mm": 25}}, entry | {"plan_step": 2}]
+        plan = {"parameters": [], "steps": ["[extrude_rectangle] box", "[script] notch"]}
+        refusal = rewind_edit.apply(recipe, plan, [{"change": "number", "entry": 2,
+                                                    "slot": "code", "to": 1}])
+        check("a number change aimed at a script is refused, saying to remove it and rewrite",
+              isinstance(refusal, str) and "[script]" in refusal and "no slots" in refusal,
+              str(refusal))
+        shown = rewind_edit.numbered(recipe)
+        check("the recipe the agent is shown lists the script as a numbered step",
+              "2. [script] code=" in shown, shown)
+    finally:
+        pipeline.run_script_guarded = real_guarded
+        os.environ.pop("AI_CAD_BACKEND", None)
+
+    # ═══════════════════════════════════════════════════════════════════════
     section("ask_user, the call ceiling and the key")
     # ═══════════════════════════════════════════════════════════════════════
     result, client, sess = run(reply(("ask_user", {"question": "how wide?"})),
@@ -505,4 +650,4 @@ finally:
     llm._client = None
     os.environ.pop("AI_CAD_AGENT", None)
 
-raise SystemExit(report(min_checks=61))
+raise SystemExit(report(min_checks=82))

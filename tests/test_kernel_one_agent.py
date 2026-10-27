@@ -26,6 +26,7 @@ os.environ["AI_CAD_BACKEND"] = "kernel"
 os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
 os.environ["AI_CAD_AGENT"] = "one"
 
+import guarded_script  # noqa: E402
 import ledger  # noqa: E402
 import llm  # noqa: E402
 import one_agent  # noqa: E402
@@ -151,10 +152,74 @@ try:
     check("giving the finish up is allowed, and the run is NOT DONE for it",
           sess.ended == "not done (1 acceptance item not met)"
           and "GIVEN UP check" in result.text, f"{sess.ended}: {result.text}")
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("the guarded script: kept when it holds, rolled back when it misses (MAX-45)")
+    # ═══════════════════════════════════════════════════════════════════════
+    def plate_volume():
+        state = KERNEL.request("get_state")["state"]
+        return round(next(b for b in state["bodies"] if b["name"] == "Plate")
+                     ["volume_cm3"] * 1000, 1)
+
+    def results_of(client):
+        return [b for m in client.requests[-1]["messages"]
+                if m["role"] == "user" and isinstance(m["content"], list)
+                for b in m["content"] if b.get("type") == "tool_result"]
+
+    END = reply(text="That is the part.", stop="end_turn")
+    NOTCH = ("script", {
+        "code": "set_body('Plate', body('Plate').cut(Part.makeBox(5, 5, 5, V(-30, -20, 3))))",
+        "expect": {"volume": "decrease", "bodies": 1,
+                   "bbox": [{"body": "Plate", "z": [8, 8]}]},
+        "why": "notch one corner"})
+    NOOP_SHELL = ("script", {
+        "code": "set_body('Plate', body('Plate'))",         # the silent failure
+        "expect": {"volume": "decrease"}, "why": "hollow the plate"})
+    before_rows = len(guarded_script.read(llm.LOG_DIR))
+    result, client, sess = run(
+        reply(box("Plate", 60, 40, 8)), reply(NOTCH), reply(NOOP_SHELL), END,
+        sess_id="k-script")
+    res = results_of(client)
+    check("a notch that held is kept: the plate lost exactly the 125 mm3 it was cut by",
+          "postcondition held" in res[1]["content"] and "-125" in res[1]["content"]
+          and plate_volume() == 60 * 40 * 8 / 1000 * 1000 - 125, res[1]["content"])
+    check("a 'shell' that returned the solid unchanged is ROLLED BACK with the numbers",
+          res[2].get("is_error") is True and "ROLLED BACK" in res[2]["content"]
+          and "declared a decrease" in res[2]["content"], str(res[2]))
+    check("  ...and the part is exactly as the notch left it",
+          plate_volume() == 19200 - 125)
+    check("  ...the recipe holds the box and the notch, not the miss",
+          [e["action"] for e in sess.recipe] == ["extrude_rectangle", "script"])
+    rows = guarded_script.read(llm.LOG_DIR)[before_rows:]
+    check("both scripts are logged by shape, one held and one rolled back",
+          [r["outcome"] for r in rows] == ["ok", "rolled_back"]
+          and rows[0]["key"] != rows[1]["key"], str(rows))
+
+    # The script is part of the recipe: a number changed earlier replays it.
+    LONGER = ("rewind", {"changes": [{"change": "number", "entry": 1,
+                                      "slot": "length_mm", "to": 70}]})
+    result, client, sess = run(reply(LONGER), END, sess_id="k-script")
+    res = results_of(client)
+    check("rewind replays the box with the new length AND the script after it",
+          res[0].get("is_error") is not True
+          and plate_volume() == 70 * 40 * 8 - 125
+          and [e["action"] for e in sess.recipe] == ["extrude_rectangle", "script"],
+          f"{res[0]['content']} {plate_volume()}")
+    TALLER = ("rewind", {"changes": [{"change": "number", "entry": 1,
+                                      "slot": "height_mm", "to": 12}]})
+    result, client, sess = run(reply(TALLER), END, sess_id="k-script")
+    res = results_of(client)
+    check("a change that breaks what the script declared fails the replay, naming the script",
+          res[0].get("is_error") is True and "DID NOT BUILD" in res[0]["content"]
+          and "script (recipe step 2)" in res[0]["content"]
+          and "z extent is 12.000 mm" in res[0]["content"], res[0]["content"])
+    check("  ...and the part is as it was, 70 mm long and 8 mm tall",
+          plate_volume() == 70 * 40 * 8 - 125)
+
 finally:
     try:
         KERNEL.stop()
     except Exception:       # noqa: BLE001
         pass
 
-raise SystemExit(report(min_checks=10))
+raise SystemExit(report(min_checks=18))

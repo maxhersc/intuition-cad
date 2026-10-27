@@ -24,8 +24,8 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import (PROTOCOL, assembly, helpers, measure, mesh, model,  # noqa: E402
-               ops, pick, render, state)
+from . import (PROTOCOL, assembly, guard, helpers, measure, mesh,  # noqa: E402
+               model, ops, pick, render, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
@@ -138,13 +138,53 @@ def _render(request):
         return False
 
 
+class PostconditionFailed(Exception):
+    """A guarded script's declared postconditions were not met. Raised INSIDE
+    the script's transaction so the ordinary failure path aborts it."""
+
+    def __init__(self, violated, measured):
+        super().__init__("; ".join(violated))
+        self.violated, self.measured = violated, measured
+
+
+def _guard_snapshot():
+    """Every body as `guard` reads it: volume, validity, pieces, through-holes,
+    exact box, and a key that changes exactly when the body does."""
+    prints = model.fingerprint()
+    snap = {}
+    for obj in model.bodies():
+        shape = model.shape_of(obj)
+        bb = model.bbox(shape)
+        snap[obj.Label] = {
+            "volume": shape.Volume,
+            "valid": bool(shape.Solids) and shape.isValid(),
+            "lumps": state.lump_count(shape),
+            "holes": model.genus(shape),
+            "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax],
+            "key": (prints.get("body:" + obj.Label), round(shape.Volume, 3)),
+        }
+    return snap
+
+
 def handle_execute_script(request):
     script = request.get("script") or ""
     document = model.doc()
     out = io.StringIO()
+    # `expect` makes it a GUARDED script (guard.py): the change it declares is
+    # checked inside the transaction, and a miss aborts it. A bad declaration
+    # is refused before anything runs.
+    expect = None
+    if request.get("expect") is not None:
+        expect, problems = guard.parse(request["expect"])
+        if problems:
+            return {"status": "failure", "stdout": "", "state": _state(),
+                    "error": "ValueError: the script was NOT run; its postconditions "
+                             "cannot be read: " + "; ".join(problems),
+                    "render_updated": False, "rollback": {"aborted": False}}
     before_log = len(model.timeline())
     before = model.fingerprint()
     before.pop("params", None)
+    snapshot = _guard_snapshot() if expect is not None else None
     document.openTransaction("script")
     try:
         code = compile(script, SCRIPT_NAME, "exec")
@@ -161,20 +201,38 @@ def handle_execute_script(request):
         if len(model.timeline()) == before_log and after != before:
             model.log(_script_kind(script), base="Script")
         document.recompute()
+        held = None
+        if expect is not None:
+            bad, measured = guard.verify(snapshot, _guard_snapshot(), expect)
+            if bad:
+                raise PostconditionFailed(bad, measured)
+            held = {"held": True, "measured": measured}
         document.commitTransaction()
-    except BaseException:
+    except BaseException as exc:
+        violated = exc if isinstance(exc, PostconditionFailed) else None
         error = _short_error()
+        if violated is not None:
+            error = ("PostconditionError: the script ran, but its declared "
+                     "postconditions were not met, so it was rolled back and the "
+                     "design is exactly as it was:\n- " + "\n- ".join(violated.violated))
         try:
             document.abortTransaction()
-        except Exception as exc:
-            error += f"\n(rollback failed: {exc})"
-        return {"status": "failure", "stdout": out.getvalue(), "error": error,
-                "state": _state(), "render_updated": False,
-                "rollback": {"aborted": True}}
+        except Exception as exc2:
+            error += f"\n(rollback failed: {exc2})"
+        reply = {"status": "failure", "stdout": out.getvalue(), "error": error,
+                 "state": _state(), "render_updated": False,
+                 "rollback": {"aborted": True}}
+        if violated is not None:
+            reply["postconditions"] = {"held": False, "violated": violated.violated,
+                                       "measured": violated.measured}
+        return reply
     model.remember(document)
-    return {"status": "success", "stdout": out.getvalue(), "error": None,
-            "state": _state(), "render_updated": _render(request),
-            "autosave": _autosave()}
+    reply = {"status": "success", "stdout": out.getvalue(), "error": None,
+             "state": _state(), "render_updated": _render(request),
+             "autosave": _autosave()}
+    if held is not None:
+        reply["postconditions"] = held
+    return reply
 
 
 def handle_get_state(request):
