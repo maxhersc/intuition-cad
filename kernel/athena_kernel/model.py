@@ -10,7 +10,12 @@ or filed. A second body under a taken name is refused here rather than quietly
 renamed: Fusion's silent `MugBody (1)` is how one logged run shelled the
 previous run's body.
 """
+import hashlib
 import json
+import os
+import re
+import tempfile
+from collections import OrderedDict
 
 import FreeCAD as App
 import Part
@@ -23,6 +28,48 @@ class KernelError(ValueError):
 
 
 # ── documents ───────────────────────────────────────────────────────────────
+#
+# The kernel is one FreeCAD process and FreeCAD holds several documents, so a
+# design is one document and a request names the design it is for (the front
+# end's session id). The MOST RECENTLY USED `MAX_OPEN` stay open, each with its
+# own history; the least recently used is saved into the store folder and
+# closed when another is needed, and reopens, geometry intact, the next time it
+# is named. A request that names no design acts on whatever is active, as it
+# always did.
+
+#: How many designs stay open. The client sets it (ATHENA_KERNEL_MAX_OPEN) so
+#: the figure it plans crash recovery around is the one the kernel keeps.
+MAX_OPEN = max(1, int(os.environ.get("ATHENA_KERNEL_MAX_OPEN") or 4))
+
+_OPEN = OrderedDict()    # design id -> document name, least recently used first
+_SAVED = OrderedDict()   # design id -> {"path": file, "history": snapshots}
+
+
+def safe_name(design):
+    """A file-name stem for a design id: readable, and never shared by two."""
+    design = str(design)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", design)[:48] or "design"
+    return f"{stem}-{hashlib.sha1(design.encode('utf-8')).hexdigest()[:8]}"
+
+
+def store_dir():
+    """Where a design that is closed to make room is kept."""
+    path = os.environ.get("ATHENA_KERNEL_STORE") or os.path.join(
+        tempfile.gettempdir(), f"athena-designs-{os.getpid()}")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def autosave_path(design=None):
+    """Where the design is saved after every script that succeeded, or None."""
+    base = os.environ.get("ATHENA_KERNEL_AUTOSAVE")
+    if not base:
+        return None
+    if design is None:
+        return base
+    stem, ext = os.path.splitext(base)
+    return f"{stem}-{safe_name(design)}{ext}"
+
 
 def new_document(label="Athena"):
     """A fresh, empty design, made the active one."""
@@ -37,6 +84,135 @@ def new_document(label="Athena"):
     App.setActiveDocument(doc.Name)
     _HISTORY[doc.Name] = [snapshot(doc)]
     return doc
+
+
+def _live(design):
+    """The open document registered for *design*, or None (forgetting it when
+    something outside this module closed it)."""
+    name = _OPEN.get(design)
+    if name is None:
+        return None
+    found = App.listDocuments().get(name)
+    if found is None:
+        del _OPEN[design]
+    return found
+
+
+def _close(design):
+    """Close *design*'s document and forget its history and any saved copy."""
+    found = _live(design)
+    if found is not None:
+        _OPEN.pop(design, None)
+        _HISTORY.pop(found.Name, None)
+        App.closeDocument(found.Name)
+    saved = _SAVED.pop(design, None)
+    if saved is not None:
+        try:
+            os.remove(saved["path"])
+        except OSError:
+            pass
+
+
+def _evict(design):
+    """Save *design* into the store and close its document. A design that
+    cannot be saved stays open: losing one is worse than holding a fifth."""
+    found = _live(design)
+    path = os.path.join(store_dir(), safe_name(design) + ".FCStd")
+    try:
+        found.saveCopy(path)
+    except Exception as exc:
+        raise KernelError(
+            f"could not save the least recently used design to make room "
+            f"({exc}); it was left open") from exc
+    _SAVED[design] = {"path": path, "label": found.Label,
+                      "history": _HISTORY.pop(found.Name, None)}
+    del _OPEN[design]
+    App.closeDocument(found.Name)
+
+
+def _make_room(keep):
+    while len(_OPEN) >= MAX_OPEN:
+        victim = next((d for d in _OPEN if d != keep), None)
+        if victim is None:
+            return
+        _evict(victim)
+
+
+def _register(design, document):
+    _OPEN[design] = document.Name
+    _OPEN.move_to_end(design)
+    App.setActiveDocument(document.Name)
+    return document
+
+
+def _open_file(path):
+    opened = App.openDocument(path)
+    opened.UndoMode = 1
+    if opened.getObject(META) is None:
+        App.closeDocument(opened.Name)
+        raise KernelError(f"{path} is not an Athena design")
+    return opened
+
+
+def activate(design, create=True):
+    """Make *design*'s document the active one, and the most recently used.
+
+    A design that was closed to make room is reopened from the store. A design
+    the kernel has never held gets a fresh document when *create* is true, and
+    is refused otherwise.
+    """
+    found = _live(design)
+    if found is None and design in _SAVED:
+        _make_room(design)
+        saved = _SAVED.pop(design)
+        found = _open_file(saved["path"])
+        found.Label = saved["label"]      # opening labels it by its file name
+        _HISTORY[found.Name] = saved["history"] or [snapshot(found)]
+    if found is None:
+        if not create:
+            raise KernelError(f"the kernel holds no design called {design!r}")
+        _make_room(design)
+        found = new_document()
+    return _register(design, found)
+
+
+def new_design(design, label="Athena"):
+    """A fresh, empty document for *design*, replacing whatever it held."""
+    _close(design)
+    _make_room(design)
+    return _register(design, new_document(label))
+
+
+def open_design(design, path):
+    """*path* opened as *design*'s document, replacing whatever it held."""
+    _close(design)
+    _make_room(design)
+    opened = _open_file(path)
+    history(opened)
+    return _register(design, opened)
+
+
+def close_design(design):
+    """Close *design* for good. False when the kernel held no such design."""
+    held = _live(design) is not None or design in _SAVED
+    _close(design)
+    return held
+
+
+def designs():
+    """What is open (least recently used first) and what is saved in the store."""
+    return {"open": [d for d in list(_OPEN) if _live(d) is not None],
+            "saved": list(_SAVED), "max_open": MAX_OPEN,
+            "documents": len(App.listDocuments())}
+
+
+def active_design():
+    """The design id whose document is active, or None."""
+    current = App.ActiveDocument
+    for design, name in _OPEN.items():
+        if current is not None and name == current.Name:
+            return design
+    return None
 
 
 def doc():

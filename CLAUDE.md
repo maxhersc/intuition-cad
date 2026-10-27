@@ -221,6 +221,14 @@ What is different underneath, and each of these is load-bearing:
   that succeeded; if the process dies, the next request restarts it, reopens
   that file, and answers with a failure that says the operation itself is
   what stopped it.
+- **Several designs are open at once.** A request names its design (the front
+  end's session id, `llm.use_design`); the kernel keeps the four most recently
+  used open, each a document with its own history, and saves and closes the
+  least recently used when a fifth is named. So switching designs in the app
+  is not `FOREIGN` on the kernel; `FOREIGN` is left for a document Athena did
+  not build. A design the kernel never held (after a restart) is a new empty
+  one: it still reads as `FOREIGN` until it is rebuilt (`DESIGN_FILES.md`
+  makes it reopen).
 
 The tests that drive the real kernel are `test_kernel` (the bridge, the state
 and every single-body and assembly operation), `test_kernel_gears` (gears,

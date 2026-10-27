@@ -15,6 +15,7 @@ Sections in this file:
 - A quote across a link on the page is still the page — 2026-10-12
 - A range states its unit once — 2026-10-12
 - A known board's own parts are not researched — 2026-10-12
+- A quote on a page is provenance, not verification — 2026-10-24 (MAX-32)
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -710,3 +711,100 @@ them is the verified Pi 5 run (20261012_032709). Every other brief's targets
 are unchanged. `test_research` covers the Pi 4 brief, a run of parts, and the
 Jetson silence. On the old code, the first two checks fail.
 
+
+## A quote on a page is provenance, not verification — 2026-10-24 (MAX-32)
+
+`20261013_212729` (iPhone 16 case) read "List of Xbox 360 accessories",
+"Computer mouse" and "Dell Inspiron laptops" and marked four button positions
+VERIFIED, all at 0.45 mm. Reproduced from that run's `context.json` before
+changing anything, the facts are narrower than the headline:
+
+- The three irrelevant pages were **fetched, never quoted**. A Wikipedia
+  search for "iPhone 16 case cutout dimensions button camera position mm
+  accessory design guidelines" matches the words "accessory", "button" and
+  "position", and the harness read the top results. Every VERIFIED fact cited
+  Apple's own dimensional drawing. So the pages cost turns and sat in the
+  result as "read", and the false status came from somewhere else.
+- The four 0.45s are one drawing, one label each (`SIDE BUTTON 0.45`,
+  `ACTION BUTTON 0.45`, `(+) VOLUME BUTTON 0.45`, `(-) VOLUME BUTTON 0.45`).
+  The quote was on the page, the number was in the quote, the quote named the
+  button: every check `verify` had passed. 0.45 is a label's figure (how far a
+  button stands proud, most likely), read as four positions. Nothing asked
+  whether anyone else said so, and nothing noticed one number under four
+  features.
+
+So `verify` still answers its own question, whether the quote is on a page the
+harness read, and the three failures above are answered by a second step,
+`cross_check`, run where an answer is final (`_run_research`'s `_checked`). It
+runs on every fact together, so a fact held back for its gaps can still be
+confirmed by a later one. `verify` and its 38 callers in the tests are
+unchanged; the pipeline is the one production caller of both.
+
+**Relevance (`screen`).** A page is judged as it is fetched, against the NAMED
+things the pass is about (`topic_names`: subjects, device and the earlier
+research's subject, never a class of object such as "tape dispenser", which a
+page may call "tape holders"; a pass about a class screens nothing). "device":
+the title, URL or a heading names the whole name or its tail ("Apple iPhone
+16" matches "iphone 16", never a bare number); or the body does twice.
+"family": the title or a heading names the product line ("iphone"), or the
+body does three times. Anything else is dropped: it loses its text, images and
+cited PDFs and gets an `error` of `not used — <reason>`, and `Source.dropped`
+keeps the reason apart from a page that could not be fetched. `render`
+prints "Pages set aside as not about the subject and not used"; `summary.txt`
+prints `DROPPED:`. A user's link and the maker's drawing for the named device
+are never second-guessed. A page that is only "family" (an iPhone SE page for
+an iPhone 16) is kept, but cannot corroborate anything. Dropping a good page
+costs more than reading a bad one, so the judgement is generous in what it
+keeps.
+
+**Ranking (`source_rank`).** 0 a manufacturer's drawing or datasheet (the maker
+host, plus a PDF or a drawing/datasheet/spec path) or the page the user linked;
+1 the manufacturer's own page; 2 a reference site (Wikipedia, standards bodies,
+spec databases, `.edu`, `.gov`); 3 anything else; 4 a marketplace. The maker is
+the host carrying one of the name's own words ("raspberry" in raspberrypi.com),
+or `_MAKER_OF` for names that do not carry their maker (nobody types "Apple"
+before "iPhone 16"). Each fact records `best_source`, `tier` and `agreed_by`.
+
+**Status (`cross_check`).** VERIFIED means rank 0 states it, or two
+independent sites agree. Independent means a different site (`_site`: two
+Wikipedia language editions are one source), each about this device and not
+only its line. The second source is another fact of the same measure, or a
+page the harness itself finds stating the number beside a word of the field
+(`_page_states`, "wide" counts for width). Agreement is within the larger of
+`AGREE_ABS_MM` (0.2) and `AGREE_REL` (1 %). One other source is `UNVERIFIED`;
+independent sources that disagree are `CONFLICTING`, both numbers in the note.
+`unverified()` is still "anything not VERIFIED or OBSERVED", so every existing
+consumer treats the new statuses as guesses without a change.
+
+**Plausibility.** A number outside 0.01–5000 mm is `REJECTED`; so is a position
+beyond the object's own largest overall size (from its own overall-size facts)
+and a feature larger than the whole. And the same position under three or more
+DIFFERENT features (`REPEAT_SUSPECT`; four mounting holes are one feature, so a
+repeated inset is not suspect) is demoted to `UNVERIFIED` with "suspect" in
+the note, even off the maker's drawing. That last rule is what catches 0.45 × 4,
+since the drawing alone would otherwise stand.
+
+**What the agents are shown.** Each VERIFIED line says who stated it and who
+confirmed it; `_RANK` now says what VERIFIED means; CONFLICTING has its own
+heading and says do not pick silently; REJECTED and UNVERIFIED sit under the
+guess heading with the reason ("only one source states it, … and no second
+independent page confirms it"). `_request_outcome` says what a pass produced
+without the word VERIFIED when nothing earned it.
+
+**Tests.** `tests/test_research.py`, last section. The sections above it test the
+loop's plumbing (turns, budgets, refusals, merging) with one-page fixtures
+that name no subject, so `screen` and `cross_check` are switched off for them
+and back on for the last section, which also replays the 20261013 run through
+the real stage with only the network and the model scripted.
+
+All 25 mutations of the above (a rule disabled, a threshold inverted, the
+wiring in `_run_research` removed) fail `tests/test_research.py`; one survived
+the first pass, two FACTS from one site counting as two sources, and has a
+check now.
+
+**Known gaps.** A later pass's facts do not promote an earlier pass's
+UNVERIFIED ones (`_merge_research` appends). A user's link verifies alone, as the
+user's own statement of the object; a link to a shop page is therefore trusted
+for what it says. Two pages quoting each other (Wikipedia citing a maker) count as
+two sources if they are different sites. `_MAKER_OF` is five lines, and a
+maker outside it and outside the name is rank 3.

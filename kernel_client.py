@@ -21,6 +21,7 @@ child process.
 from __future__ import annotations
 
 import atexit
+import collections
 import json
 import os
 import queue
@@ -43,6 +44,11 @@ _SEARCH = (
 _RELATIVE = ("Contents/Resources/bin/freecadcmd", "Contents/MacOS/FreeCADCmd")
 
 START_TIMEOUT_SECONDS = 60.0
+
+#: How many designs the kernel keeps open at once; it closes the least
+#: recently used when another is named. Sent to it, so this and the number of
+#: autosaves kept to recover from a crash are one figure.
+MAX_OPEN_DESIGNS = 4
 
 
 def private_home() -> Path:
@@ -105,11 +111,18 @@ class Kernel:
 
     def __init__(self, executable: Path | None = None,
                  autosave: Path | None = None, log_path: Path | None = None,
-                 home: Path | None = None):
+                 home: Path | None = None, store: Path | None = None,
+                 max_open: int = MAX_OPEN_DESIGNS):
         self.executable = executable
         self.autosave = autosave
         self.log_path = log_path
         self.home = home
+        #: Where a design closed to make room waits to be reopened.
+        self.store = store
+        self.max_open = max_open
+        #: design id -> the file the kernel last autosaved it to, least
+        #: recently used first. What a restarted kernel reopens.
+        self.recovery: collections.OrderedDict = collections.OrderedDict()
         self.proc: subprocess.Popen | None = None
         self.info: dict = {}
         self._lines: queue.Queue = queue.Queue()
@@ -137,6 +150,12 @@ class Kernel:
             env["ATHENA_KERNEL_AUTOSAVE"] = str(self.autosave)
         else:
             env.pop("ATHENA_KERNEL_AUTOSAVE", None)
+        env["ATHENA_KERNEL_MAX_OPEN"] = str(self.max_open)
+        if self.store is not None:
+            Path(self.store).mkdir(parents=True, exist_ok=True)
+            env["ATHENA_KERNEL_STORE"] = str(self.store)
+        else:
+            env.pop("ATHENA_KERNEL_STORE", None)
         self._log = (open(self.log_path, "ab") if self.log_path
                      else subprocess.DEVNULL)
         self._lines = queue.Queue()
@@ -241,16 +260,39 @@ class Kernel:
                     self._restart(restore=True)
                     return self._crashed_reply(request_id)
                 if line.get("request_id") == request_id:
+                    self._remember_design(payload.get("design"), line)
                     return line
+
+    def _remember_design(self, design, reply: dict) -> None:
+        """Note the file a design was autosaved to, and that it was just used."""
+        if not design:
+            return
+        saved = reply.get("autosave")
+        if saved:
+            self.recovery[design] = saved
+        if design in self.recovery:
+            self.recovery.move_to_end(design)
+            while len(self.recovery) > self.max_open:
+                self.recovery.popitem(last=False)
 
     def _restart(self, *, restore: bool) -> None:
         self.stop()
         self.restarts += 1
         self.start()
-        if restore and self.autosave is not None and Path(self.autosave).exists():
+        if not restore:
+            return
+        # Every design the kernel had open, the one in use last so it is the
+        # one left active; or, for a caller that never names a design, the
+        # one autosave.
+        files = [(design, path) for design, path in self.recovery.items()
+                 if Path(path).exists()]
+        if not files and self.autosave is not None and Path(self.autosave).exists():
+            files = [(None, str(self.autosave))]
+        for design, path in files:
+            fields = {"design": design} if design else {}
             self.proc.stdin.write((json.dumps(
                 {"request_id": "restore", "type": "open_document",
-                 "path": str(self.autosave)}) + "\n").encode())
+                 "path": str(path), **fields}) + "\n").encode())
             self.proc.stdin.flush()
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
@@ -292,6 +334,28 @@ class Kernel:
 _shared: Kernel | None = None
 
 
+def _design_store() -> Path:
+    """This process's folder for designs the kernel closed to make room.
+
+    One folder per process, under Athena's support folder, so two Athenas
+    never reopen each other's files; one left by a process that died without
+    cleaning up is removed here.
+    """
+    import shutil
+    root = private_home().parent / "open-designs"
+    root.mkdir(parents=True, exist_ok=True)
+    for old in root.iterdir():
+        try:
+            os.kill(int(old.name), 0)
+        except ValueError:
+            continue
+        except ProcessLookupError:
+            shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            continue                         # alive, or not ours to ask
+    return root / str(os.getpid())
+
+
 def shared() -> Kernel:
     """The process-wide kernel, started on first use and stopped at exit."""
     global _shared
@@ -299,7 +363,8 @@ def shared() -> Kernel:
         folder = Path(tempfile.gettempdir()) / f"athena-kernel-{os.getpid()}"
         folder.mkdir(parents=True, exist_ok=True)
         _shared = Kernel(autosave=folder / "design.FCStd",
-                         log_path=ROOT / "athena_kernel.log")
+                         log_path=ROOT / "athena_kernel.log",
+                         store=_design_store())
         atexit.register(stop_shared)
     return _shared
 
@@ -309,3 +374,6 @@ def stop_shared() -> None:
     kernel, _shared = _shared, None
     if kernel is not None:
         kernel.stop()
+        if kernel.store is not None:
+            import shutil
+            shutil.rmtree(kernel.store, ignore_errors=True)

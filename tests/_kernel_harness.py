@@ -17,7 +17,8 @@ if kernel_client.find_kernel() is None:
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-test-"))
 K = kernel_client.Kernel(autosave=TMP / "autosave.FCStd",
-                         log_path=TMP / "kernel.log", home=TMP / "home")
+                         log_path=TMP / "kernel.log", home=TMP / "home",
+                         store=TMP / "store")
 INFO = K.start()
 
 #: Scripts that took longer than this are listed at the end. One operation

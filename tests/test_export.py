@@ -406,9 +406,11 @@ import _kernel_harness as H  # noqa: E402 — starts a kernel of its own
 kernel_client.shared = lambda: H.K
 try:
     with on_kernel():
-        H.fresh()
+        # The part is built in the design the session below is about: an
+        # export names its design, so it is that design's part that is written.
+        H.K.request("new_document", design="real")
         built = H.ok("ops.extrude_rectangle(body_name='Plate', length_mm=40.0, "
-                     "width_mm=30.0, height_mm=5.0)")["state"]
+                     "width_mm=30.0, height_mm=5.0)", design="real")["state"]
         sess = design_session.DesignSession(id="real", brief="a plate")
         sess.snapshot = design_session.snapshot(built)
         real = folder("real")
@@ -440,12 +442,25 @@ try:
               == ["Plate.3mf", "Plate.step", "Plate.stl"],
               sorted(p.name for p in real.iterdir()))
 
-        H.fresh()
+        # Another design is built and is now the one the kernel used last.
+        H.K.request("new_document", design="other")
         H.ok("ops.extrude_rectangle(body_name='Other', length_mm=5.0, "
-             "width_mm=5.0, height_mm=5.0)")
-        result = exports.export("step", sess=sess, folder=real, name="Plate")
-        check("once the kernel holds another part, this design's export is "
-              "refused", not result.ok and "another design's part" in result.message,
+             "width_mm=5.0, height_mm=5.0)", design="other")
+        again = folder("again")
+        result = exports.export("step", sess=sess, folder=again, name="Plate")
+        check("another design built since does not stop this one's export",
+              result.ok and (again / "Plate.step").exists(), result)
+        stepped = read_back(
+            f"import Part\ns = Part.read({str(again / 'Plate.step')!r})\n"
+            "print(len(s.Solids), round(s.Volume, 1))")
+        check("  ...and it is this design's part that was written, not the "
+              "other's", stepped == "1 6000.0", stepped)
+        lost = design_session.DesignSession(id="never-held", brief="a plate")
+        lost.snapshot = design_session.snapshot(built)
+        result = exports.export("step", sess=lost, folder=real, name="Plate")
+        check("a design the kernel does not hold is refused, not exported "
+              "from another's part",
+              not result.ok and "holds no part right now" in result.message,
               result)
 finally:
     kernel_client.shared = REAL_SHARED
@@ -454,4 +469,4 @@ finally:
     if SAVED is not None:
         os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=76))
+raise SystemExit(report(min_checks=77))
