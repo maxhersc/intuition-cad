@@ -152,6 +152,12 @@ class Action:
     #: and it is available exactly when every one of them is ported — so the
     #: catalog never offers a step one of its pieces cannot perform.
     uses: tuple[str, ...] = ()
+    #: FUSION IS FROZEN (MAX-57, CAD_BACKEND.md section 11): an action added
+    #: from now on is a kernel operation and nothing else. Set this, give it
+    #: an empty `template` and no `expand`, and list it in `KERNEL_PORTED`.
+    #: Fusion neither lists nor renders it. `tests/test_fusion_freeze.py` pins
+    #: the set of actions that still have a Fusion template.
+    kernel_only: bool = False
 
     def slot(self, name: str) -> Slot | None:
         return next((s for s in self.slots if s.name == name), None)
@@ -482,6 +488,10 @@ def render(action: Action, args: dict) -> str:
     straight back as the step's failure, and the builder's next move depends on
     knowing which slot was wrong and what it wanted.
     """
+    if action.kernel_only and not backend.is_kernel():
+        raise ActionError(
+            f"`{action.id}` exists only on Athena's own CAD kernel. Fusion is "
+            f"frozen and has no template for it; build this step another way.")
     if not isinstance(args, dict):
         raise ActionError(f"`args` must be an object of slot values, got "
                           f"{type(args).__name__}.")
@@ -643,7 +653,7 @@ def available() -> tuple[Action, ...]:
     """The catalog as the active backend has it."""
     if backend.is_kernel():
         return tuple(a for a in ACTIONS if kernel_has(a))
-    return ACTIONS
+    return tuple(a for a in ACTIONS if not a.kernel_only)
 
 
 # ── the two views ────────────────────────────────────────────────────────────
@@ -1038,9 +1048,11 @@ MANUAL_MARKER = "manual"
 
 def get(action_id: str) -> Action | None:
     action = _BY_ID.get(action_id)
-    if action is not None and backend.is_kernel() and not kernel_has(action):
+    if action is None:
         return None
-    return action
+    if backend.is_kernel():
+        return action if kernel_has(action) else None
+    return None if action.kernel_only else action
 
 
 def ids() -> list[str]:
