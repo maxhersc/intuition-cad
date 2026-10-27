@@ -77,6 +77,9 @@ struct Item: Identifiable, Codable, Hashable {
         case notice
         /// A past run's summary.txt, for runs made before this app.
         case log
+        /// A change just made to the part, shown as a diff (`editID` names it
+        /// in `Design.edits`) with Accept and Reject.
+        case edit
     }
 
     var id = UUID()
@@ -94,6 +97,9 @@ struct Item: Identifiable, Codable, Hashable {
     /// were written, so the bubble can draw them apart. Optional so designs
     /// saved before @ existed still decode.
     var mentions: [Mention.Wire]?
+    /// The edit this item shows, for `.edit`. Optional so designs saved before
+    /// edits existed still decode.
+    var editID: String?
 }
 
 enum DesignStatus: String, Codable {
@@ -203,6 +209,9 @@ struct Design: Identifiable, Codable, Hashable {
     /// The bodies the design had after its latest state, which `@` offers as
     /// parts. Optional so designs saved before @ existed still decode.
     var parts: [PartRef]?
+    /// Every edit made to the part and what the user did with it, as the
+    /// bridge last sent them. Optional so designs saved before edits still decode.
+    var edits: [EditEntry]?
 
     var isActive: Bool { [.running, .waiting, .paused].contains(status) }
 
@@ -593,6 +602,19 @@ final class AppModel {
         bridge.send(["cmd": "install_addin"])
     }
 
+    // MARK: Edits
+
+    /// The user's answer to an edit: "accept", "reject", or "revert" to the
+    /// part as it was `to` an edit ("after" or "before"). The bridge replays the
+    /// recipe to put the part back; it answers with `edit_decided`.
+    func decideEdit(in design: Design, edit: String, decision: String, to: String? = nil) {
+        var command: [String: Any] = ["cmd": "edit_decision", "session": design.id.uuidString,
+                                      "edit": edit, "decision": decision]
+        if let to { command["to"] = to }
+        if let project = project(of: design) { command["project"] = project.path }
+        bridge.send(command)
+    }
+
     func refreshStatus() {
         bridge.send(["cmd": "refresh"])
     }
@@ -941,6 +963,24 @@ final class AppModel {
                 }
                 scheduleSave()
             }
+        case "edit":
+            // The change is already in the part; the card asks what to do
+            // with it. The whole history rides along, so a decision made
+            // elsewhere is never out of date here.
+            designs[i].edits = EditEntry.list(e["edits"])
+            if let one = (e["edit"] as? [String: Any]).flatMap(EditEntry.init) {
+                designs[i].items.append(Item(kind: .edit, editID: one.id))
+            }
+            scheduleSave()
+        case "edit_history":
+            designs[i].edits = EditEntry.list(e["edits"])
+            scheduleSave()
+        case "edit_decided":
+            // Said in the conversation either way: what was done, or why not.
+            if let text = e["message"] as? String, !text.isEmpty {
+                designs[i].items.append(Item(kind: .notice, text: text))
+            }
+            scheduleSave()
         case "run_meta":
             designs[i].runDir = e["dir"] as? String
             mutateRun(i) { run in

@@ -1229,7 +1229,7 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
 | 2e Outcome record format, the edit stream and ledger columns (§6.8) | Q13 | small |
 | 2f Parts library: entry format, `part` / `place`, the existing boards and connectors moved in, interface-driven openings (§6.9) | 2d, Q10 | large, several PRs |
-| 2g Editor: diff, accept, reject and revert on today's edits (§6.10 step 1) | — | medium |
+| 2g Editor: diff, accept, reject and revert on today's edits (§6.10 step 1) | — | medium. **Built 2026-10-27 (MAX-49)**: `edit_record.py`, `pipeline.decide_edit`, the bridge's `edit_decision`, `EditDiff.swift`; the Mac app part never run or looked at |
 | 2h Editor: inline edits from picked faces; parameter and dimension editing; move, rotate, place (§6.10 steps 2–3) | 2g, 2d, 2f | large |
 | 2i Editor: proposals on a fork; level 1 suggestions; the sketcher (§6.10 steps 4–6) | 2h, 2c, Q11 | large, several PRs |
 | 0e Edit briefs and latency budgets in the suite (§4.7) | 0d | small, needs you |
