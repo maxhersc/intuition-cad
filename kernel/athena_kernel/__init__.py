@@ -7,6 +7,8 @@ talks to it over a pipe, one JSON object per line:
     state.py    the design state the pipeline's checks read
     helpers.py  what a script can call without importing anything
     ops.py      the catalog's operations, each with its own outcome guards
+    measure.py  read-only measurements: distance, clearance, interference,
+                wall thickness, section
     mesh.py     triangles and edge lines for Athena's own renderer
     render.py   the review images, drawn from that mesh
     server.py   the request loop
