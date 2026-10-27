@@ -10,7 +10,7 @@ to disagree about what a file is called, where it goes or when one is refused.
     ./<Design name>.step              in the working directory, otherwise
 
 Named after the design, beside where its `<Design name>.athena` file will
-live (DESIGN_FILES.md, section 6). A second export of the same design
+live (DESIGN_FILES.md, section 5). A second export of the same design
 replaces the first: it is the same part, newer.
 
 THE KERNEL HOLDS ONE PART, AND IT MAY NOT BE THIS DESIGN'S. One bridge
