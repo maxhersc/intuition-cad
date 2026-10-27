@@ -434,7 +434,33 @@ except llm.PipelineError as exc:
 check("on Fusion there is nothing to ask: it says so and sends nothing",
       "needs Athena's own CAD" in said, said)
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("A request names its design, as every other request does")
+
+K.request("new_document", design="measure-one", label="one")
+ok("add_body('Solo', Part.makeBox(10, 10, 10))", design="measure-one")
+K.request("new_document", design="measure-two", label="two")
+ok("add_body('Twin', Part.makeBox(30, 30, 30))", design="measure-two")
+
+
+def ask_in(design, query, **args):
+    reply = K.request("measure", query=query, args=args, design=design, timeout=120)
+    if reply["status"] != "success":
+        return None, (reply["error"] or "?").strip().splitlines()[-1]
+    return reply["measurement"], ""
+
+
+one_seen, _ = ask_in("measure-one", "wall_thickness", body="Solo")
+two_seen, _ = ask_in("measure-two", "wall_thickness", body="Twin")
+check("a measurement is of the design it names: each reads its own part",
+      one_seen and two_seen and near(one_seen["min_mm"], 10.0)
+      and near(two_seen["min_mm"], 30.0), (one_seen and one_seen["min_mm"],
+                                             two_seen and two_seen["min_mm"]))
+_, e = ask_in("measure-two", "wall_thickness", body="Solo")
+check("  ...and the other design's body is not there to be measured",
+      "no body named 'Solo'" in e, e)
+
 K.stop()
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
-raise SystemExit(report(min_checks=77))
+raise SystemExit(report(min_checks=79))
