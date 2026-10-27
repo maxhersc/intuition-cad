@@ -841,6 +841,37 @@ def run_script_in_fusion(script: str) -> dict:
     return send_request_to_fusion("execute_script", script=script, render=False)
 
 
+#: Said on Fusion, where there is nothing to call: the measurements read the
+#: kernel's own solids (CAD_BACKEND.md, section 11), so Fusion gets none.
+MEASURE_NEEDS_KERNEL = (
+    "Measuring needs Athena's own CAD. Switch to it (/cad athena in the "
+    "terminal, Design > Build In in the app) and build the part there.")
+
+
+def measure(query: str, design: str | None = None, **args) -> dict:
+    """Ask the kernel one measurement of the part as it stands, and return the
+    answer (`distance`, `clearance`, `interference`, `wall_thickness`,
+    `section`; see `kernel/athena_kernel/measure.py` for each one's arguments).
+
+    Reads the design and changes nothing. Raises `PipelineError` with the
+    kernel's sentence when it refuses (an unknown body, a plane that is not
+    one), and on Fusion, which has no such operation.
+    """
+    if not backend.is_kernel():
+        raise PipelineError(MEASURE_NEEDS_KERNEL)
+    fields = {"design": design} if design else {}
+    reply = send_request_to_fusion("measure", query=query, args=args,
+                                   timeout=MEASURE_TIMEOUT_SECONDS, **fields)
+    if reply.get("status") != "success":
+        error = str(reply.get("error") or "the CAD kernel gave no answer")
+        error = error.strip().splitlines()[-1] if error.strip() else error
+        raise PipelineError(re.sub(r"^\w+Error: ", "", error))
+    return reply["measurement"]
+
+
+#: A wall measurement stops itself at 20 s; the rest is the other four.
+MEASURE_TIMEOUT_SECONDS = 90.0
+
 #: The formats `export_part` writes, by the extension it is asked for: STEP
 #: for other CAD, STL and 3MF for printing. The kernel's `handle_export`
 #: also writes OBJ; nobody has asked for it.
@@ -1770,7 +1801,7 @@ FUSION_SCRIPT_GLOBALS = frozenset({
 #: `tests/test_kernel.py` holds the two equal.
 KERNEL_SCRIPT_GLOBALS = frozenset({
     "App", "Part", "math", "V", "ops", "model", "helpers", "assembly",
-    "KernelError",
+    "measure", "KernelError",
     "doc", "body", "get_body", "add_body", "set_body", "remove_body",
     "rename_body", "body_names", "bbox", "param", "genus", "log", "face_xy",
     "face_xz", "round_loop", "cap_face", "flat_faces", "pick_edges",
