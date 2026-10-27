@@ -46,6 +46,7 @@ from rich.live import Live
 from rich.text import Text
 
 import backend
+import design_store
 import exports
 import filepicker
 import keepawake
@@ -1365,6 +1366,8 @@ COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
     "/cad":   "build in Athena's own CAD or in Fusion — /cad athena, /cad fusion",
     "/export": "save the part as a file — /export step, /export stl, /export 3mf",
+    "/save":  "save the design as a .athena file — /save, or /save <folder>",
+    "/open":  "open a .athena file and rebuild it — /open Mug.athena",
     "/awake": "keep the machine awake until the run ends",
     "/pause": "hold the current run — /pause again to resume",
     "/stop":  "stop the current run",
@@ -1611,6 +1614,54 @@ def run_export(arg: str, running: bool, sess=None) -> Text:
     return _line(result.message, NORM)
 
 
+# `/save` and `/open` are the design file (DESIGN_FILES.md). A design the
+# terminal saves goes to the folder it names, else `~/Documents/Athena`: there
+# is no project folder here. What a file holds, when a save is refused and what
+# an open says are `design_store`, which the Mac app asks as well.
+
+def run_save(arg: str, running: bool, sess=None) -> Text:
+    """Apply `/save [folder]`, and return the lines that report it."""
+    if sess is None:
+        return _line("not saved — there is no design yet")
+    folder = arg.strip() or None
+    result = design_store.save(sess, folder=folder, running=running)
+    if not result.ok:
+        return _line("not saved — " + result.message)
+    return _line(result.message, NORM)
+
+
+def save_after_turn(pipeline_module) -> Text | None:
+    """The line to show after a turn that left a part, or None.
+
+    The design is written to its `.athena` file when a turn ends
+    (DESIGN_FILES.md). Silent when nothing was written because nothing
+    changed, and silent for a design with no recipe yet.
+    """
+    try:
+        sess = pipeline_module.get_session()
+        if not backend.is_kernel() or not sess.recipe:
+            return None
+        result = design_store.save(sess)
+    except Exception as exc:        # noqa: BLE001 — a save must not end the turn
+        return _line(f"not saved — {exc}")
+    if result.wrote:
+        return _line(result.message, NORM)
+    return None if result.ok else _line("not saved — " + result.message)
+
+
+def run_open(arg: str, running: bool) -> Text:
+    """Apply `/open <file>`, and return the lines that report it."""
+    path = arg.strip()
+    if not path:
+        return _line("open which file? /open Mug.athena")
+    if running:
+        return _line("not opened — wait for the run to finish, or /stop it")
+    result = design_store.open_file(path)
+    if not result.ok:
+        return _line("not opened — " + result.message)
+    return _line(result.message, NORM)
+
+
 def _slash_completer():
     """Completions for `/`-prefixed input, and nothing otherwise.
 
@@ -1675,6 +1726,11 @@ def run_command(name: str, renderer: Renderer,
     elif name == "/export":
         console.print(run_export(text[len(text.split()[0]):], renderer.running,
                                  pipeline.get_session() if pipeline else None))
+    elif name == "/save":
+        console.print(run_save(text[len(text.split()[0]):], renderer.running,
+                               pipeline.get_session() if pipeline else None))
+    elif name == "/open":
+        console.print(run_open(text[len(text.split()[0]):], renderer.running))
     elif name == "/awake":
         keeper = keeper if keeper is not None else keepawake.Keeper()
         console.print(run_awake(text[len(text.split()[0]):], keeper))
@@ -1905,6 +1961,10 @@ class Shell:
         except Exception as exc:        # noqa: BLE001 — top-level worker guard
             self._fail(str(exc), "✗")
         finally:
+            if not self.demo:
+                saved = save_after_turn(self.pipeline)
+                if saved is not None:
+                    self.say(saved)
             # In the `finally`, not on the success path: "until the design is
             # finished OR cancelled" is one condition, and a run that died on a
             # PipelineError must not leave the machine awake as its legacy.
@@ -1985,6 +2045,11 @@ class Shell:
         elif name == "/export":
             self.say(run_export(text[len(text.split()[0]):], self.renderer.running,
                                 self.pipeline.get_session()))
+        elif name == "/save":
+            self.say(run_save(text[len(text.split()[0]):], self.renderer.running,
+                              self.pipeline.get_session()))
+        elif name == "/open":
+            self.say(run_open(text[len(text.split()[0]):], self.renderer.running))
         elif name == "/awake":
             self.say(run_awake(text[len(text.split()[0]):], self.awake))
         elif name == "/pause":
@@ -2208,6 +2273,10 @@ def _plain_main(pipeline, args) -> None:
                 renderer.fail(exc)
             finally:
                 renderer.close()
+                if not args.demo:
+                    saved = save_after_turn(pipeline)
+                    if saved is not None:
+                        console.print(saved)
                 # The run is over however it ended, which is exactly the
                 # condition `/awake` was armed against.
                 note = release_awake(keeper)

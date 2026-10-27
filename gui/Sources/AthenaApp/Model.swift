@@ -197,6 +197,9 @@ struct Design: Identifiable, Codable, Hashable {
     /// The file File > Export last wrote for this design. Optional so designs
     /// saved before export existed still decode.
     var exportedFile: String?
+    /// The design's `.athena` file (DESIGN_FILES.md), once the pipeline has
+    /// written it. Optional so designs saved before design files still decode.
+    var file: String?
     /// The bodies the design had after its latest state, which `@` offers as
     /// parts. Optional so designs saved before @ existed still decode.
     var parts: [PartRef]?
@@ -428,6 +431,31 @@ final class AppModel {
         return !design.imported && busySession == nil
     }
 
+    // MARK: Design files
+
+    /// Designs already opened (or built) since the pipeline started. The
+    /// pipeline's kernel starts empty, so each design is opened once per launch
+    /// from its file; one built in this launch is already in the kernel.
+    var openedThisLaunch: Set<Design.ID> = []
+
+    /// What opens a design: its file, replayed into the kernel. Nil for a
+    /// design that has none yet (it gets one when its next turn ends).
+    func openCommand(for design: Design) -> [String: Any]? {
+        guard let file = design.file else { return nil }
+        return ["cmd": "open_design", "session": design.id.uuidString, "file": file]
+    }
+
+    /// Called when a design is selected. Only on Athena's own CAD (a design
+    /// built in Fusion stays in its Fusion document), only between runs, and
+    /// only once per design per launch.
+    func openSelectedIfNeeded() {
+        guard cad.isKernel, busySession == nil, let design = selected, !design.imported,
+              !openedThisLaunch.contains(design.id), let command = openCommand(for: design)
+        else { return }
+        openedThisLaunch.insert(design.id)
+        bridge.send(command)
+    }
+
     // MARK: Lookups
 
     var selected: Design? {
@@ -511,6 +539,7 @@ final class AppModel {
                           faces: picked.isEmpty ? nil : picked.map(\.face.label))
         if !mentions.isEmpty { bubble.mentions = mentions.map(Mention.Wire.init) }
         designs[i].items.append(bubble)
+        openedThisLaunch.insert(designs[i].id)
         if reference != nil, !hasVision {
             designs[i].items.append(Item(kind: .notice, text: Self.noVisionNotice))
         }
@@ -888,6 +917,30 @@ final class AppModel {
                 designs[i].items.append(Item(kind: .notice, text: text))
             }
             scheduleSave()
+        case "design_saved":
+            // The file is recorded either way. Said once, when it is first
+            // written: every turn after that rewrites it without comment. A
+            // refusal arrives as a notice of its own.
+            if e["ok"] as? Bool == true, let path = e["path"] as? String {
+                let first = designs[i].file == nil
+                designs[i].file = path
+                if first, e["wrote"] as? Bool == true,
+                   let text = e["message"] as? String, !text.isEmpty {
+                    designs[i].items.append(Item(kind: .notice, text: text))
+                }
+                scheduleSave()
+            }
+        case "design_opened":
+            // A failure arrives as a notice as well, so only success is said
+            // here, and a design that was already open says nothing.
+            if e["ok"] as? Bool == true {
+                if let path = e["path"] as? String { designs[i].file = path }
+                if e["reused"] as? Bool != true,
+                   let text = e["message"] as? String, !text.isEmpty {
+                    designs[i].items.append(Item(kind: .notice, text: text))
+                }
+                scheduleSave()
+            }
         case "run_meta":
             designs[i].runDir = e["dir"] as? String
             mutateRun(i) { run in

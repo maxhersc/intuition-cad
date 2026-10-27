@@ -551,6 +551,12 @@ linear; it is now under 2. A cold start is about a second.
   the bridge, the mesh and an export name it too. Crash recovery follows: the
   kernel autosaves each design to its own file and the client reopens up to
   four after a restart. Tests: `test_kernel_designs`.
+- **A design is a file (MAX-63, 2026-10-27).** `design_file.py` and
+  `design_store.py` save a design as `<name>.athena`, one plain JSON file
+  holding its recipe, plan and spec, and open it by replaying the recipe into
+  the kernel (`DESIGN_FILES.md`). The kernel itself did not change. Tests:
+  `test_design_file` (no kernel), `test_kernel_design_file`,
+  `test_design_file_bridge`.
 - **Text** is drawn in the DejaVu Sans that FreeCAD ships. The fork should
   carry its own font file; `kernel/fonts/` is looked in first.
 

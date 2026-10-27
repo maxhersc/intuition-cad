@@ -8653,6 +8653,35 @@ def _replay_entries(entries: list, plan: dict | None, state: dict, *,
     return "", replayed, state
 
 
+def replay_recipe(sess: "design_session.DesignSession", label: str = "Athena"):
+    """Build *sess*'s recipe from nothing into a fresh document for its design.
+
+    What opening a `.athena` file does (DESIGN_FILES.md): a new kernel
+    document, every recipe entry run again through the replay the fast path
+    and amend use, so each action's guard runs once more and the history
+    rewind needs is recorded as it goes, then the material. Returns
+    `(error, entries, state)`; *error* is "" when every entry replayed, and
+    otherwise names the action that did not and why. No model is called.
+    """
+    llm.use_design(sess.id)
+    state = llm.send_request_to_fusion("new_document", label=label).get("state") or {}
+    material = _canonical_material((sess.materials_plan or {}).get("material") or "")
+    error, entries, state = _replay_entries(
+        list(sess.recipe or []), sess.plan, state, render_last=False)
+    if not error and material:
+        _apply_material(material)
+    if not error:
+        state = get_fusion_state().get("state") or state
+    return error, entries, state
+
+
+def adopt_session(sess: "design_session.DesignSession") -> None:
+    """Make *sess* the session for its id, and keep it: a design opened from a
+    file is this process's design from then on."""
+    _sessions[sess.id] = sess
+    design_session.save_current(sess, llm.LOG_DIR)
+
+
 def _replay_edit(request: str, edit: "revise.Edit",
                  session: "design_session.DesignSession",
                  requirements: dict | None, state: dict) -> str | None:
@@ -8768,7 +8797,19 @@ def _replay_edit(request: str, edit: "revise.Edit",
         emit("note", text=note)
 
     if not error or restored:
-        session.recipe = recipe[:start] + entries
+        kept = recipe[:start]
+        if not error:
+            # The recipe has to describe the part as it now is, or a design
+            # opened from its file (`design_store.open_file`) replays the OLD
+            # number: the step that sets the parameter is before the ones that
+            # were rebuilt, so it was kept as it was. Found by a live reopen
+            # of a design whose thickness had been changed 4 -> 6 mm, which
+            # came back 4 mm thick with a plan that said 6.
+            kept = [dict(e, args=_with_value(dict(e.get("args") or {}),
+                                             edit.name, new_mm))
+                    if e.get("action") == "user_parameters" else e
+                    for e in kept]
+        session.recipe = kept + entries
         # The fast edit moved the part since the last change: undoing that
         # change now would drop this edit too, so there is nothing to undo.
         session.previous = None

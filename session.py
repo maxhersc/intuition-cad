@@ -106,6 +106,9 @@ class DesignSession:
     #: `undo` puts back (CHANGES.md, section 3g). One level; None when there
     #: is nothing to undo.
     previous: dict | None = None
+    #: The design's `.athena` file (DESIGN_FILES.md), once it has one. Kept in
+    #: the app's own records and NOT in the file.
+    file: str | None = None
     #: The last verdict `compare` reached, and what it found, in words.
     sync: str = ""
     sync_detail: str = ""
@@ -198,6 +201,7 @@ _FIELD_KINDS: dict[str, tuple] = {
     "gated": (str, type(None)), "research_requests": (list,),
     "design_notes": (list,), "notes": (list,), "photo_is_researched": (bool,), "image_kind": (str,), "selected_faces": (list,),
     "recipe": (list,), "previous": (dict, type(None)),
+    "file": (str, type(None)),
     "sync": (str,), "sync_detail": (str,), "document": (str,),
     "last_run": (str,), "stage": (str,), "ended": (str,), "updated": (str,),
 }
