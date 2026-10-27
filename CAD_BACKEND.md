@@ -450,7 +450,7 @@ red.
 | parts, joints, limits, pin and socket, hinge | `assembly.py` | `test_kernel` | checked per commit |
 | flutes, perforations, ribs, angled cut, text | `surface.py` | `test_kernel` | 51 of 51 caught; after the MAX-47 rewrite (features read the body's real surface) and the faults its live runs found, 32 more: 27 caught first time, and the 5 that were not each got a test (or had the code removed) and were then caught |
 | gears, double gears, motion links, trains | `gears.py` | `test_kernel_gears` | 61: 59 caught, 2 change nothing observable |
-| distance, clearance, interference, wall thickness, section (read-only; MAX-43) | `measure.py` | `test_kernel_measure` | 36 on `measure.py` and the server: 34 caught first time, the other two each got a test and were caught; one more (the wall ray's choice of first crossing) changes nothing observable |
+| distance, clearance, interference, wall thickness, section (read-only; MAX-43) | `measure.py` | `test_kernel_measure`, `test_backend` | 38 on `measure.py` and the server: 34 caught first time, the 3 that were not (the walk downhill, the unit normal, a sheet's refusal) each got a test and were caught; 1 changes nothing observable (the wall ray's choice of the first crossing, guarded twice over). 6 more on `llm.measure`: 5 caught, the sixth (its timeout) after the constant was made different from the default |
 
 ### Measured
 
