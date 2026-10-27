@@ -649,7 +649,7 @@ def render(action: Action, args: dict) -> str:
 #: `tests/test_kernel.py` holds it equal to what the running kernel reports.
 KERNEL_PORTED = frozenset({
     "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
-    "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
+    "sweep", "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
     "clear_void", "combine", "delete_bodies",
     "revolve_curved_profile", "revolve_outline", "extrude_outline",
     "extrude_polygon", "extrude_ellipse", "loft", "rod", "face_pocket",
@@ -2965,6 +2965,51 @@ if root.bRepBodies.count > bodies_before:
         f"{{root.bRepBodies.count - bodies_before + 1}} pieces — the face it "
         f"removed was a side, not a cap")
 ''',
+    ),
+    Action(
+        id="sweep",
+        purpose="Carry a profile along a 3-D path: a new body, or joined to "
+                "or cut from one. Rails, cables, pipes, handles, wires.",
+        planner_note="Give the path as points (x,y,z) and say whether it is "
+                     "a smooth spline through them, a polyline with sharp "
+                     "corners, or an arc (exactly three points: start, one "
+                     "on the arc, end). The profile (a circle, a rectangle "
+                     "or an outline) sits at the first point, square to the "
+                     "path. To JOIN to a body, start and end the path "
+                     "INSIDE it: a path that only touches the surface "
+                     "joins nothing and is refused.",
+        expect="a SweepFeature in the timeline; the body's volume is the "
+               "profile's area times the path's length (a new body), more "
+               "than before and still ONE piece (join), or less (cut)",
+        tags=("sweep", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join to or cut from"),
+            Slot("path_points_mm", "points3",
+                 "the path, from its start: x,y,z; x,y,z; ..."),
+            Slot("profile", "enum", "the section carried along the path",
+                 choices=("circle", "rect", "outline"), required=False,
+                 default="circle"),
+            Slot("profile_dia_mm", "mm", "diameter of a circle profile",
+                 required=False, default=None),
+            Slot("profile_width_mm", "mm",
+                 "rect: size to the right of the direction of travel",
+                 required=False, default=None),
+            Slot("profile_height_mm", "mm",
+                 "rect: size along the path's up (world Z; X if the path "
+                 "starts along Z)", required=False, default=None),
+            Slot("profile_outline_mm", "points",
+                 "outline: points (right, up) or (right, up, bulge) in mm "
+                 "from the path's first point", required=False, default=None),
+            Slot("path_style", "enum", "how the path runs through its points",
+                 choices=("spline", "polyline", "arc"), required=False,
+                 default="spline"),
+            Slot("operation", "enum", "new body, join to one, or cut from one",
+                 choices=("new", "join", "cut"), required=False,
+                 default="new"),
+        ),
+        template="",
     ),
     Action(
         id="sweep_handle",
