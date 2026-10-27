@@ -467,7 +467,9 @@ def interference(a=None, b=None):
 # walked downhill in the face's own parameters, which is what finds a ligament
 # between a hole and an edge that no grid point happened to point at. Faces
 # that meet at an edge are ignored where they meet: every sharp corner is a
-# wall of zero, and not one anybody asked about.
+# wall of zero, and not one anybody asked about, so a ray that comes out
+# through a face beside the one it left is dropped (the first live check, a
+# tapered mug, read 0.14 mm at its rim for want of this).
 
 _FRACTIONS = {
     2: (0.1, 0.9), 3: (0.05, 0.5, 0.95), 5: (0.04, 0.27, 0.5, 0.73, 0.96),
@@ -496,10 +498,16 @@ def _inward(face, u, v):
     return p, n * -1.0
 
 
-def _cast(shape, p, d, length):
+def _cast(shape, p, d, length, beside=()):
     """How far from *p* the ray along *d* runs inside *shape* before it
     leaves, with the point where it leaves; None when it is not a clean
-    crossing."""
+    crossing.
+
+    *beside* are the faces that meet the one the ray left. A ray that comes
+    out through one of those has cut a CORNER, not crossed a wall: the rim of
+    a tapered mug, 0.07 mm below its top, points up and inward and leaves
+    through the rim 0.14 mm away, in a mug whose wall is 3.5. It is dropped.
+    """
     start = p + d * RAY_START_MM
     try:
         crossings = shape.section(Part.makeLine(start, p + d * length))
@@ -515,6 +523,13 @@ def _cast(shape, p, d, length):
     # The stretch it measured has to be material, or the ray grazed a face.
     if not shape.isInside(p + d * (best[0] * 0.5), 1e-7, False):
         return None
+    exit_point = Part.Vertex(best[1])
+    for face in beside:
+        try:
+            if face.distToShape(exit_point)[0] <= 1e-4:
+                return None
+        except Exception:
+            continue
     return best
 
 
@@ -553,7 +568,27 @@ def _region(region):
             max(box[0], box[3]), max(box[1], box[4]), max(box[2], box[5])]
 
 
-def _walk_down(shape, face, start, length, deadline):
+def _beside(shape):
+    """For each face (by index), the faces that share an edge with it."""
+    owners = {}
+    for index, face in enumerate(shape.Faces):
+        for edge in face.Edges:
+            bucket = owners.setdefault(edge.hashCode(), [])
+            for known, members in bucket:
+                if known.isSame(edge):
+                    members.append(index)
+                    break
+            else:
+                bucket.append((edge, [index]))
+    out = {index: set() for index in range(len(shape.Faces))}
+    for bucket in owners.values():
+        for _, members in bucket:
+            for i in members:
+                out[i].update(m for m in members if m != i)
+    return out
+
+
+def _walk_down(shape, face, start, length, deadline, beside=()):
     """Slide a sample over *face* to where the wall behind it is thinnest.
 
     A pattern search in the face's own (u, v): try the eight neighbours at a
@@ -570,7 +605,7 @@ def _walk_down(shape, face, start, length, deadline):
             ray = _inward(face, u + du * su, v + dv * sv)
             if ray is None:
                 continue
-            hit = _cast(shape, ray[0], ray[1], length)
+            hit = _cast(shape, ray[0], ray[1], length, beside)
             if hit is not None and hit[0] < best[0] - 1e-9:
                 (u, v), best, moved = (u + du * su, v + dv * sv), hit, True
                 break
@@ -603,6 +638,8 @@ def _wall_of(name, region, deadline):
     k = 7
     while k > 2 and len(faces) * (k * k + 1) > WALL_RAYS:
         k = {7: 5, 5: 3, 3: 2}[k]
+    neighbours = _beside(shape)
+    near = {i: [faces[j] for j in sorted(js)] for i, js in neighbours.items()}
     best_per_face = {}
     cast = 0
     complete = True
@@ -614,7 +651,7 @@ def _wall_of(name, region, deadline):
             ray = _inward(face, u, v)
             if ray is None or not _within(region, ray[0]):
                 continue
-            hit = _cast(shape, ray[0], ray[1], length)
+            hit = _cast(shape, ray[0], ray[1], length, near[index])
             cast += 1
             if hit is None:
                 continue
@@ -630,7 +667,7 @@ def _wall_of(name, region, deadline):
             complete = False
             break
         best_per_face[index] = _walk_down(shape, faces[index], start, length,
-                                          deadline)
+                                          deadline, near[index])
     places = {}
     for index, ((u, v), (t, q)) in best_per_face.items():
         p = faces[index].valueAt(u, v)

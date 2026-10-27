@@ -158,6 +158,20 @@ check("with no body named, every solid body is measured (the sheet is named and 
 _, e = ask("wall_thickness", body="Sheet")
 check("a body that is not a solid has no walls: refused, not read as 0", "is not a solid" in e, e)
 
+# A tapered, shelled mug. Its outer wall leans, so a ray from just below the
+# rim goes inward AND upward and leaves through the rim 0.14 mm away: a corner,
+# not a wall. The first live check read that as the mug's wall.
+fresh()
+ok("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, foot_dia_mm=72.0, height_mm=95.0)")
+ok("ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
+mug, _ = ask("wall_thickness", body="Mug")
+check("a tapered mug shelled to 3.5 mm reads 3.5, not the 0.14 mm of its rim's corner",
+      mug and near(mug["min_mm"], 3.5, 5e-3), mug and (mug["min_mm"], mug["at_mm"]))
+ring, _ = ask("section", plane="z=47.5")
+check("  ...and cut at mid height it is a ring: one outer loop and one hole",
+      ring and sorted(l["role"] for l in ring["loops"]) == ["hole", "outer"]
+      and 800 < ring["area_mm2"] < 850, ring and ring["area_mm2"])
+
 # A sphere has no flat face and a curved wall all round.
 fresh()
 solids("add_body('Ball', Part.makeSphere(10).cut(Part.makeSphere(7)))")
@@ -482,4 +496,4 @@ check("  ...and the other design's body is not there to be measured",
 K.stop()
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
-raise SystemExit(report(min_checks=79))
+raise SystemExit(report(min_checks=83))
