@@ -676,8 +676,8 @@ check("a real gate prompt carries the catalog heading",
       "THE ACTION CATALOG — WHAT THIS SYSTEM CAN BUILD" in _GATE,
       "the block is not wired into stage_design_gate")
 check("  ...and every action in it", all(
-      f"[{a.id}]" in _GATE for a in fusion_actions.ACTIONS),
-      str([a.id for a in fusion_actions.ACTIONS if f"[{a.id}]" not in _GATE]))
+      f"[{a.id}]" in _GATE for a in fusion_actions.available()),
+      str([a.id for a in fusion_actions.available() if f"[{a.id}]" not in _GATE]))
 check("  ...and what [hinge] already applies, the number three verdicts "
       "asked a correct plan to add",
       "clearance_mm=0.35" in _GATE)

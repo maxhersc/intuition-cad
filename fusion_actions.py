@@ -95,6 +95,14 @@ class Slot:
                 existed no action could express an outline at all: the
                 catalog could build a rectangle, a regular N-gon, a circle
                 and an obround slot, and nothing else.
+      ``selector``  a SELECTOR: one line that picks faces or edges of the
+                body by what they are, e.g. ``edges(parallel="z", at="max
+                z")`` (kernel/athena_kernel/pick.py). Rendered as a repr'd
+                string and read by the kernel with ``ast``, never evaluated,
+                so nothing the agent writes becomes code. Its syntax is
+                checked where it runs, against the body it selects on.
+      ``points3``   a PATH in 3-D: ``x,y,z; x,y,z; ...`` in mm, or a list of
+                (x, y, z) triples. Rendered as a list of tuples.
       ``text``  a LABEL a person reads — spaces and punctuation and all. Still
                 rendered as a repr'd string, so it is a literal and never
                 code, and still refused if it carries a newline or a control
@@ -127,6 +135,14 @@ class Slot:
     choices: tuple[str, ...] = ()
     required: bool = True
     default: object = None
+    #: A slot only Athena's own CAD kernel understands (Fusion is frozen, so a
+    #: new capability on an old action is a new slot that Fusion refuses and
+    #: never lists). Fusion's template never reads it.
+    kernel_only: bool = False
+    #: Required on Fusion, omitted on the kernel when a kernel-only slot says
+    #: the same thing another way (`open_face` or `open_faces`). The operation
+    #: itself refuses a call that gives neither.
+    kernel_optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -234,6 +250,57 @@ def _render_value(slot: Slot, value: object) -> str:
                         f"`{slot.name}` point {index} is not finite.")
             cleaned.append(numbers)
         return repr(cleaned)
+
+    if slot.kind == "selector":
+        text = str(value).strip()
+        if not text:
+            raise ActionError(
+                f"`{slot.name}` is empty ({slot.describe}) — write a "
+                f"selector such as faces(normal=\"+z\").")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            raise ActionError(
+                f"`{slot.name}` contains a newline or a control character. "
+                f"A selector is one line.")
+        if len(text) > 400:
+            raise ActionError(
+                f"`{slot.name}` is {len(text)} characters; a selector is one "
+                f"short line (400 at most).")
+        return repr(text)
+
+    if slot.kind == "points3":
+        raw = value
+        if isinstance(raw, str):
+            groups = [g.strip() for g in raw.split(";") if g.strip()]
+            raw = [[n.strip() for n in g.split(",")] for g in groups]
+        try:
+            items = [tuple(point) for point in raw]
+        except TypeError:
+            raise ActionError(
+                f"`{slot.name}` is a path ({slot.describe}): give it as "
+                f"`x,y,z; x,y,z` in mm, or as a list of (x, y, z) triples "
+                f"— got {value!r}.") from None
+        if len(items) < 2:
+            raise ActionError(
+                f"`{slot.name}` has {len(items)} point(s); a path needs at "
+                f"least 2.")
+        cleaned3: list[tuple[float, ...]] = []
+        for index, point in enumerate(items):
+            if len(point) != 3:
+                raise ActionError(
+                    f"`{slot.name}` point {index} has {len(point)} "
+                    f"number(s): every point is `x,y,z` in mm.")
+            try:
+                numbers = tuple(float(n) for n in point)
+            except (TypeError, ValueError):
+                raise ActionError(
+                    f"`{slot.name}` point {index} is {point!r}: every "
+                    f"coordinate must be a number in millimetres.") from None
+            if any(n != n or n in (float("inf"), float("-inf"))
+                   for n in numbers):
+                raise ActionError(
+                    f"`{slot.name}` point {index} is not finite.")
+            cleaned3.append(numbers)
+        return repr(cleaned3)
 
     if slot.kind == "text":
         label = str(value).strip()
@@ -508,8 +575,14 @@ def render(action: Action, args: dict) -> str:
     missing: list[str] = []
     for slot in action.slots:
         if slot.name in args and args[slot.name] is not None:
+            if slot.kernel_only and not backend.is_kernel():
+                raise ActionError(
+                    f"`{slot.name}` of `{action.id}` exists only on Athena's "
+                    f"own CAD kernel. Fusion is frozen and cannot read it; "
+                    f"state the step with the slots Fusion has.")
             values[slot.name] = _render_value(slot, args[slot.name])
-        elif slot.required:
+        elif slot.required and not (slot.kernel_optional
+                                    and backend.is_kernel()):
             missing.append(f"{slot.name} ({slot.describe})")
         else:
             values[slot.name] = repr(slot.default)
@@ -576,7 +649,7 @@ def render(action: Action, args: dict) -> str:
 #: `tests/test_kernel.py` holds it equal to what the running kernel reports.
 KERNEL_PORTED = frozenset({
     "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
-    "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
+    "sweep", "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
     "clear_void", "combine", "delete_bodies",
     "revolve_curved_profile", "revolve_outline", "extrude_outline",
     "extrude_polygon", "extrude_ellipse", "loft", "rod", "face_pocket",
@@ -725,6 +798,8 @@ def _slot_lines(action: Action) -> list[str]:
     """The fill-in-the-blanks detail for one action."""
     lines = []
     for slot in action.slots:
+        if slot.kernel_only and not backend.is_kernel():
+            continue
         unit = {"mm": " mm", "coord": " mm", "deg": " degrees", "num": "",
                 "name": "", "enum": ""}.get(slot.kind, "")
         detail = slot.describe + unit
@@ -738,8 +813,14 @@ def _slot_lines(action: Action) -> list[str]:
             detail += ' — a list, either [20, "40/15"] or "20,40/15"'
         if slot.kind == "enum":
             detail += f" — one of: {', '.join(slot.choices)}"
+        if slot.kind == "selector":
+            detail += ' — one line; see SELECTORS below'
+        if slot.kind == "points3":
+            detail += ' — a path: "x,y,z; x,y,z" or a list of (x, y, z)'
         if not slot.required:
             detail += f" (optional, default {slot.default!r})"
+        elif slot.kernel_optional and backend.is_kernel():
+            detail += " (optional here: give this or its selector slot)"
         lines.append(f"      {slot.name}: {detail}")
     if action.expect:
         lines.append(f"      AFTERWARDS: {action.expect}")
@@ -874,6 +955,33 @@ def reviewer_view() -> str:
     return "\n".join(lines)
 
 
+#: Shown to the builder, on the kernel, after any action that has a selector
+#: slot. Hand-written because the catalog cannot import the kernel; a test
+#: reads `pick.FILTERS` from the running kernel and demands every filter
+#: appears here.
+SELECTOR_GUIDE = (
+    "SELECTORS pick faces or edges by what they ARE, resolved against the "
+    "body as it is now, never by index. One line: faces(...), edges(...) or "
+    "bodies(...) with named filters, ANDed in the order written. A selector "
+    "that matches nothing is refused and says which filter emptied it; add "
+    "count=N to be refused when it matches another number.\n"
+    "    faces: normal (\"+z\", \"-x\", \"x\", \"top\", (x,y,z)), axis, at "
+    "(\"max z\", \"z=12.5\"), reaches, within (x0,y0,z0,x1,y1,z1), nearest "
+    "(x,y,z), area ((lo,hi) or a number), kind (plane, cylinder, cone, "
+    "sphere, torus, bspline), dia, concave (True: a bore), adjacent_to "
+    "(another selector), made_by (a step number or a feature name such as "
+    "\"ShellFeature\"; the operation that made or last reshaped the face)\n"
+    "    edges: parallel, perpendicular, axis, at, reaches, within, nearest, "
+    "length, kind (line, circle, ...), dia, closed, smooth (False drops the "
+    "seams of a round already there), of (faces whose edges), between "
+    "((faces A, faces B): the edges they share)\n"
+    "    bodies: name (\"Lid*\"), volume, within, nearest, at, part\n"
+    "    combine with `-` (without), `|`, `&`. Options: count, tol, tol_deg.\n"
+    "    e.g. edges(of=faces(normal=\"+z\"), kind=\"line\", count=4)   "
+    "faces(kind=\"cylinder\", concave=True, dia=6)   "
+    "edges(between=(faces(at=\"max z\"), faces(kind=\"cylinder\")))")
+
+
 def builder_view(focus: "Iterable[str] | None" = None) -> str:
     """What the BUILDER is shown: an index, plus slots for what it will use.
 
@@ -910,6 +1018,11 @@ def builder_view(focus: "Iterable[str] | None" = None) -> str:
         lines.append(f"  [{action.id}] {action.purpose}")
         if action.id in wanted:
             lines.extend(_slot_lines(action))
+    if backend.is_kernel() and any(
+            s.kind == "selector" for a in available() if a.id in wanted
+            for s in a.slots):
+        lines.append("")
+        lines.append("  " + SELECTOR_GUIDE)
     if wanted != known:
         missing = sorted(known - wanted)
         lines.append("")
@@ -2765,7 +2878,12 @@ else:
             Slot("body_name", "name", "the body to hollow"),
             Slot("wall_mm", "mm", "wall thickness"),
             Slot("open_face", "enum", "which face to remove",
-                 choices=("top", "bottom")),
+                 choices=("top", "bottom"), kernel_optional=True),
+            Slot("open_faces", "selector",
+                 "instead of open_face: the faces to remove, picked by what "
+                 "they are, e.g. faces(normal=\"+x\") for a side. Give this "
+                 "or open_face, not both",
+                 required=False, default=None, kernel_only=True),
         ),
         template='''\
 body = None
@@ -2847,6 +2965,51 @@ if root.bRepBodies.count > bodies_before:
         f"{{root.bRepBodies.count - bodies_before + 1}} pieces — the face it "
         f"removed was a side, not a cap")
 ''',
+    ),
+    Action(
+        id="sweep",
+        purpose="Carry a profile along a 3-D path: a new body, or joined to "
+                "or cut from one. Rails, cables, pipes, handles, wires.",
+        planner_note="Give the path as points (x,y,z) and say whether it is "
+                     "a smooth spline through them, a polyline with sharp "
+                     "corners, or an arc (exactly three points: start, one "
+                     "on the arc, end). The profile (a circle, a rectangle "
+                     "or an outline) sits at the first point, square to the "
+                     "path. To JOIN to a body, start and end the path "
+                     "INSIDE it: a path that only touches the surface "
+                     "joins nothing and is refused.",
+        expect="a SweepFeature in the timeline; the body's volume is the "
+               "profile's area times the path's length (a new body), more "
+               "than before and still ONE piece (join), or less (cut)",
+        tags=("sweep", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join to or cut from"),
+            Slot("path_points_mm", "points3",
+                 "the path in mm, from its start: x,y,z; x,y,z; ..."),
+            Slot("profile", "enum", "the section carried along the path",
+                 choices=("circle", "rect", "outline"), required=False,
+                 default="circle"),
+            Slot("profile_dia_mm", "mm", "diameter of a circle profile",
+                 required=False, default=None),
+            Slot("profile_width_mm", "mm",
+                 "rect: size to the right of the direction of travel",
+                 required=False, default=None),
+            Slot("profile_height_mm", "mm",
+                 "rect: size along the path's up (world Z; X if the path "
+                 "starts along Z)", required=False, default=None),
+            Slot("profile_outline_mm", "points",
+                 "outline: points (right, up) or (right, up, bulge) in mm "
+                 "from the path's first point", required=False, default=None),
+            Slot("path_style", "enum", "how the path runs through its points",
+                 choices=("spline", "polyline", "arc"), required=False,
+                 default="spline"),
+            Slot("operation", "enum", "new body, join to one, or cut from one",
+                 choices=("new", "join", "cut"), required=False,
+                 default="new"),
+        ),
+        template="",
     ),
     Action(
         id="sweep_handle",
@@ -3222,6 +3385,10 @@ print(f"handle tops out at {{bb.maxPoint.z * 10:.1f}} mm "
             Slot("where", "enum", "which edges to round",
                  choices=("all", "top", "bottom", "vertical", "outer_vertical"),
                  required=False, default="all"),
+            Slot("edges", "selector",
+                 "instead of where: the edges to round, picked by what they "
+                 "are, e.g. edges(of=faces(normal=\"+z\"), kind=\"line\")",
+                 required=False, default=None, kernel_only=True),
         ),
         template=EDGE_PICK_FN + '''\
 body = None
@@ -3313,6 +3480,10 @@ for _axis, _b, _a in zip("xyz", _ext_before, _ext_after):
             Slot("where", "enum", "which edges to chamfer",
                  choices=("all", "top", "bottom", "vertical", "outer_vertical"),
                  required=False, default="bottom"),
+            Slot("edges", "selector",
+                 "instead of where: the edges to chamfer, picked by what "
+                 "they are, e.g. edges(kind=\"circle\", dia=20, at=\"min z\")",
+                 required=False, default=None, kernel_only=True),
         ),
         template=EDGE_PICK_FN + '''\
 body = None
@@ -6972,7 +7143,8 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
             Slot("body_name", "name", "the body to cut into"),
             Slot("face", "enum",
                  "which face, by the direction it looks in",
-                 choices=("top", "bottom", "front", "back", "left", "right")),
+                 choices=("top", "bottom", "front", "back", "left", "right"),
+                 kernel_optional=True),
             Slot("center_x_mm", "coord", "centre of the pocket, world X"),
             Slot("center_y_mm", "coord", "centre of the pocket, world Y"),
             Slot("center_z_mm", "coord", "centre of the pocket, world Z"),
@@ -6995,6 +7167,11 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
                  "yes: a window through the wall behind this face, and "
                  "depth_mm is that wall's thickness. no: a blind pocket",
                  choices=("yes", "no"), required=False, default="no"),
+            Slot("on_face", "selector",
+                 "instead of face: the ONE flat face to cut into, picked by "
+                 "what it is, e.g. faces(normal=\"+x\", nearest=(30, 0, 5)). "
+                 "It must look along x, y or z",
+                 required=False, default=None, kernel_only=True),
         ),
         template='''\
 import math

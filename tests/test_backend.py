@@ -88,7 +88,7 @@ check("it is read at call time, not at import", backend.name() == "fusion")
 # ═════════════════════════════════════════════════════════════════════════════
 section("The catalog: all of it on Fusion, the ported part on the kernel")
 
-ALL = [a.id for a in fusion_actions.ACTIONS]
+ALL = [a.id for a in fusion_actions.ACTIONS if not a.kernel_only]   # Fusion lists no kernel-only action
 check("on Fusion the catalog is every action", fusion_actions.ids() == ALL
       and len(ALL) == 42, len(fusion_actions.ids()))
 check("on Fusion an action renders its Fusion template",
@@ -96,8 +96,9 @@ check("on Fusion an action renders its Fusion template",
           fusion_actions.get("shell_body"),
           {"body_name": "Mug", "wall_mm": 3.5, "open_face": "top"}))
 check("every ported id is a real catalog action",
-      fusion_actions.KERNEL_PORTED <= set(ALL),
-      sorted(fusion_actions.KERNEL_PORTED - set(ALL)))
+      fusion_actions.KERNEL_PORTED <= {a.id for a in fusion_actions.ACTIONS},
+      sorted(fusion_actions.KERNEL_PORTED
+             - {a.id for a in fusion_actions.ACTIONS}))
 
 # The catalog and preflight sections below run against a FIXED small set of
 # ported actions rather than the real one. The real set grows as actions are
@@ -122,11 +123,13 @@ with on_kernel():
     check("an action renders to ONE call of the kernel operation",
           fusion_actions.render(shell, {"body_name": "Mug", "wall_mm": 3.5,
                                         "open_face": "top"})
-          == "ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
+          == "ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top', "
+             "open_faces=None)")
     check("an optional slot left out is passed as its default",
           fusion_actions.render(fusion_actions.get("fillet_edges"),
                                 {"body_name": "Mug", "radius_mm": 1})
-          == "ops.fillet_edges(body_name='Mug', radius_mm=1.0, where='all')")
+          == "ops.fillet_edges(body_name='Mug', radius_mm=1.0, where='all', "
+             "edges=None)")
     check("a list slot renders as one string literal, array or not",
           fusion_actions.render(fusion_actions.get("user_parameters"),
                                 {"names": ["a", "b"], "values_mm": [1, 2.5]})
@@ -207,9 +210,9 @@ try:
         check("it renders as one kernel call per piece, in order",
               fusion_actions.render(_MACRO, {"body_name": "Box"})
               == "ops.shell_body(body_name='Box', wall_mm=2.0, "
-                 "open_face='top')\n"
+                 "open_face='top', open_faces=None)\n"
                  "ops.fillet_edges(body_name='Box', radius_mm=1.0, "
-                 "where='all')")
+                 "where='all', edges=None)")
         check("every call is an operation the kernel preflight knows",
               llm.check_script(fusion_actions.render(
                   _MACRO, {"body_name": "Box"})) is None)

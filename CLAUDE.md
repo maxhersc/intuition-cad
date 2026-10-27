@@ -270,7 +270,7 @@ on a signal, and check the tree after any interrupted run.
 
 One line per module. The long per-module reasoning (the TUI chip, the keepawake release, the ledger columns) is in `docs/notes/layout.md`, verbatim — read it before changing that module.
 
-- `backend.py` / `kernel_client.py` / `kernel/` — which CAD a run builds in (`fusion` or `kernel`), Athena's side of the kernel, and the code that runs inside it.
+- `backend.py` / `kernel_client.py` / `kernel/` — which CAD a run builds in (`fusion` or `kernel`), Athena's side of the kernel, and the code that runs inside it. `kernel/athena_kernel/pick.py` — selectors: faces, edges and bodies picked by geometry, adjacency and the operation that made them (`docs/notes/action-catalog.md`, last section).
 - `llm.py` — single-agent loop **and the shared infra** (Fusion IPC, state formatting, NVIDIA client, logging, Rich console, review sheet, `check_script` preflight). `pipeline.py` imports from it; never duplicate.
 - `instructions.py` — the single-agent system prompt (Fusion API cheatsheet).
 - `pipeline.py` — multi-agent harness: agents, review loops, events, pauses, `handle_input`, the lead agent, `run_from`.

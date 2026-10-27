@@ -286,3 +286,13 @@ flat top into four separate planar faces, none a ring, and
 `state.top_opening_mm2` reads the one largest top face and finds no inner
 wire. It predates this change; `fitted_case` hid it with a wider rim. Not
 fixed here.
+
+## 12. A general sweep exists (2026-10-27, MAX-26)
+
+Step 5 is no longer blocked: `sweep` (kernel-only) carries a circle, rectangle
+or outline along a spline, polyline or arc path as a new body, a join or a
+cut, with the volume checked against profile area x path length. A mug handle
+is a circle swept along an arc whose ends are sunk into the wall (`join`).
+`sweep_handle` is not removed here: that is step 5, with its live check on a
+mug brief, which this change did not run.
+

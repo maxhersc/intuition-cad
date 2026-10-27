@@ -12,6 +12,7 @@ previous run's body.
 """
 import hashlib
 import json
+import math
 import os
 import re
 import tempfile
@@ -379,6 +380,7 @@ def add_body(name, shape):
         raise KernelError(
             f"the body was labelled {got!r}, not {name!r}: that name is "
             f"already used by something else in the document")
+    track_faces(obj)
     return obj
 
 
@@ -386,7 +388,111 @@ def set_shape(obj_or_name, world_shape):
     """Replace a body's solid, given in WORLD coordinates."""
     obj = get_body(obj_or_name) if isinstance(obj_or_name, str) else obj_or_name
     obj.Shape = _to_local(obj, world_shape)
+    track_faces(obj)
     return obj
+
+
+# ── which operation made a face ─────────────────────────────────────────────
+#
+# Direct modelling keeps no feature tree, so a face has no history of its own:
+# after a boolean the kernel hands back a solid and nothing says which faces
+# are new. `made_by` in a selector (pick.py) needs that, so each body carries
+# one record per face, `[surface, area, cx, cy, cz, step]`, in its own frame.
+# On every change of shape a face that matches a record of the shape before it
+# (same surface kind, same area, same centre) keeps its step; any other face
+# is new or reshaped and gets the step of the operation running now. So a step
+# means "the last operation that made or changed this face": the top of a
+# plate that a pocket was cut into belongs to the pocket, not to the plate.
+#
+# `step` is the 1-based position in the operation log of the entry the running
+# operation writes next (`len(timeline) + 1`); every operation changes the
+# shape and then logs once, so the two agree. An operation that logs nothing is
+# credited to the next one that does.
+
+#: Above this many faces nothing is recorded (a perforated surface has
+#: thousands) and `made_by` says so rather than answering from a stale record.
+MAX_TRACKED_FACES = 1500
+
+#: Two faces are the same face when their centres are within this many mm and
+#: their areas within 1e-5 of each other, relative.
+_SAME_MM = 2e-4
+
+
+def _face_record(face):
+    c = face.CenterOfMass
+    return [type(face.Surface).__name__, face.Area, c.x, c.y, c.z]
+
+
+def _cell(x, y, z):
+    s = 5e-2
+    return (math.floor(x / s), math.floor(y / s), math.floor(z / s))
+
+
+def track_faces(obj):
+    """Record, for each face of *obj*, the step that made it. Never raises:
+    a body whose faces cannot be read is simply untracked."""
+    try:
+        shape = obj.Shape
+        faces = shape.Faces
+        if len(faces) > MAX_TRACKED_FACES:
+            stamp(obj, "faces", None)
+            return
+        step = len(meta()["timeline"]) + 1
+        old = stamp_of(obj, "faces") or []
+        grid = {}
+        for entry in old:
+            grid.setdefault(_cell(entry[2], entry[3], entry[4]), []).append(entry)
+        out = []
+        for face in faces:
+            rec = _face_record(face)
+            found = None
+            cx, cy, cz = _cell(rec[2], rec[3], rec[4])
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        for entry in grid.get((cx + dx, cy + dy, cz + dz), ()):
+                            if (entry[0] == rec[0]
+                                    and abs(entry[1] - rec[1])
+                                    <= 1e-5 * max(1.0, rec[1])
+                                    and abs(entry[2] - rec[2]) <= _SAME_MM
+                                    and abs(entry[3] - rec[3]) <= _SAME_MM
+                                    and abs(entry[4] - rec[4]) <= _SAME_MM):
+                                found = entry
+                                break
+                        if found:
+                            break
+                    if found:
+                        break
+                if found:
+                    break
+            out.append(rec + [found[5] if found else step])
+        stamp(obj, "faces", out)
+    except Exception:
+        try:
+            stamp(obj, "faces", None)
+        except Exception:
+            pass
+
+
+def face_steps(obj):
+    """The step that made each face of *obj*, by face index, or None when the
+    record is missing or no longer describes the body's shape."""
+    record = stamp_of(obj, "faces")
+    if not record:
+        return None
+    faces = obj.Shape.Faces
+    if len(record) != len(faces):
+        return None
+    steps = []
+    for face, entry in zip(faces, record):
+        rec = _face_record(face)
+        if (entry[0] != rec[0] or abs(entry[1] - rec[1]) > 1e-5 * max(1.0, rec[1])
+                or abs(entry[2] - rec[2]) > _SAME_MM
+                or abs(entry[3] - rec[3]) > _SAME_MM
+                or abs(entry[4] - rec[4]) > _SAME_MM):
+            return None
+        steps.append(entry[5])
+    return steps
 
 
 def remove_body(obj_or_name):
