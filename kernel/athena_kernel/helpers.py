@@ -465,3 +465,24 @@ def loop_min_x(loop):
         if best is None or here < best:
             best, where = here, i
     return best, where
+
+
+def points(value, who):
+    """An outline given as a list of tuples, or as `x,y; x,y,bulge; ...`."""
+    if isinstance(value, str):
+        value = [[n.strip() for n in group.split(",")]
+                 for group in value.split(";") if group.strip()]
+    try:
+        return [tuple(float(n) for n in point) for point in value]
+    except (TypeError, ValueError):
+        raise KernelError(
+            f"{who}: give the points as `x,y; x,y; ...` in mm, or as a list "
+            f"of (x, y) pairs") from None
+
+
+def need_solid(shape, what):
+    if shape is None or shape.isNull() or not shape.isValid():
+        raise KernelError(f"{what} produced an invalid solid")
+    if len(shape.Solids) < 1:
+        raise KernelError(f"{what} produced no solid")
+    return shape

@@ -26,6 +26,8 @@ import Part
 from . import helpers, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
+from .core import (extrude_profile, loft_sections,  # noqa: F401
+                   revolve_section)
 from .gears import (assemble_gears, gear_train, motion_link,  # noqa: F401
                     spur_gear, stack_gear)
 from .helpers import V
@@ -44,25 +46,8 @@ def _split(value):
     return [p.strip() for p in str(value).split(",") if p.strip()]
 
 
-def _points(value, who):
-    """An outline given as a list of tuples, or as `x,y; x,y,bulge; ...`."""
-    if isinstance(value, str):
-        value = [[n.strip() for n in group.split(",")]
-                 for group in value.split(";") if group.strip()]
-    try:
-        return [tuple(float(n) for n in point) for point in value]
-    except (TypeError, ValueError):
-        raise KernelError(
-            f"{who}: give the points as `x,y; x,y; ...` in mm, or as a list "
-            f"of (x, y) pairs") from None
-
-
-def _need_solid(shape, what):
-    if shape is None or shape.isNull() or not shape.isValid():
-        raise KernelError(f"{what} produced an invalid solid")
-    if len(shape.Solids) < 1:
-        raise KernelError(f"{what} produced no solid")
-    return shape
+_points = helpers.points
+_need_solid = helpers.need_solid
 
 
 def _exts(shape):

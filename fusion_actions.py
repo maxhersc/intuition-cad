@@ -649,7 +649,8 @@ def render(action: Action, args: dict) -> str:
 #: `tests/test_kernel.py` holds it equal to what the running kernel reports.
 KERNEL_PORTED = frozenset({
     "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
-    "sweep", "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
+    "sweep", "extrude_profile", "revolve_section", "loft_sections",
+    "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
     "clear_void", "combine", "delete_bodies",
     "revolve_curved_profile", "revolve_outline", "extrude_outline",
     "extrude_polygon", "extrude_ellipse", "loft", "rod", "face_pocket",
@@ -3007,6 +3008,186 @@ if root.bRepBodies.count > bodies_before:
                  default="spline"),
             Slot("operation", "enum", "new body, join to one, or cut from one",
                  choices=("new", "join", "cut"), required=False,
+                 default="new"),
+        ),
+        template="",
+    ),
+    Action(
+        id="extrude_profile",
+        purpose="Draw a profile on ANY plane or planar face and push it "
+                "along the normal: a new body, a join or a cut. A circle, "
+                "rectangle, slot, ellipse, outline with arcs and rounded "
+                "corners, or a closed spline. Bosses, pockets, through "
+                "cuts, plates standing in any orientation.",
+        planner_note="Say WHERE: a plane (xy, xz or yz) with an offset along "
+                     "its normal, or a face of a body picked with a "
+                     "selector (on_face). The profile's coordinates are "
+                     "(u, v) in that plane: xy is x,y (normal +z), yz is "
+                     "y,z (normal +x), xz is x,z (normal -y); on a face u "
+                     "is the world x axis (y when the face is square to x) "
+                     "and the origin is the world origin projected onto "
+                     "the face, so a position on a face reads as its world "
+                     "coordinate. On a face a join goes OUT of the body and "
+                     "a cut goes IN unless you say direction. Give a "
+                     "distance_mm, or through=yes for a cut through "
+                     "everything.",
+        expect="an ExtrudeFeature (new), JoinFeature or CutFeature; a new "
+               "body's volume is the profile's area times the distance; a "
+               "join is more volume and still ONE piece; a cut is less",
+        tags=("extrude", "body", "profile"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join to or cut from"),
+            Slot("shape", "enum", "the profile",
+                 choices=("rect", "circle", "slot", "ellipse", "outline",
+                          "spline"), required=False, default="rect"),
+            Slot("plane", "enum", "the plane it is drawn on, unless on_face "
+                 "is given", choices=("xy", "xz", "yz"), required=False,
+                 default="xy"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector",
+                 "draw on this planar face instead, e.g. "
+                 "faces(normal=\"+z\", at=\"max z\")", required=False,
+                 default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("center_u_mm", "coord", "centre of a circle, rect, slot or "
+                 "ellipse, along u", required=False, default=0.0),
+            Slot("center_v_mm", "coord", "...and along v", required=False,
+                 default=0.0),
+            Slot("dia_mm", "mm", "circle: diameter", required=False,
+                 default=None),
+            Slot("length_mm", "mm", "rect, slot: size along u; ellipse: the "
+                 "diameter along u", required=False, default=None),
+            Slot("width_mm", "mm", "rect, slot: size along v; ellipse: the "
+                 "diameter along v", required=False, default=None),
+            Slot("corner_r_mm", "num", "rect or outline: round every corner",
+                 required=False, default=0.0),
+            Slot("outline_mm", "points",
+                 "outline or spline: u,v; u,v; ... in mm, closed for you; a "
+                 "third number on an outline point is the bulge of the edge "
+                 "leaving it", required=False, default=None),
+            Slot("distance_mm", "mm", "how far along the normal",
+                 required=False, default=None),
+            Slot("through", "enum", "yes: a cut all the way through",
+                 choices=("no", "yes"), required=False, default="no"),
+            Slot("direction", "enum", "normal, reverse, or symmetric about "
+                 "the plane", choices=("normal", "reverse", "symmetric"),
+                 required=False, default=None),
+            Slot("operation", "enum", "new body, join to one, or cut from "
+                 "one", choices=("new", "join", "cut"), required=False,
+                 default="new"),
+        ),
+        template="",
+    ),
+    Action(
+        id="revolve_section",
+        purpose="Draw a profile on any plane or planar face and turn it "
+                "about a line in that plane: a new body, a join or a cut. "
+                "Any axis, any angle, not only about the z axis.",
+        planner_note="Give the profile as for extrude_profile, and the axis "
+                     "as u1,v1,u2,v2 (two points) in the same plane. The whole "
+                     "profile must lie on one side of the axis. angle_deg "
+                     "under 360 makes a partial turn (a quarter ring, a "
+                     "wedge). To turn a half-profile about the z axis draw "
+                     "it on xz and take the axis 0,0,0,1.",
+        expect="a RevolveFeature; a new body's volume is the profile's area "
+               "times the path its centroid travels",
+        tags=("revolve", "body", "profile"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join to or cut from"),
+            Slot("axis_mm", "numlist",
+                 "the axis as two points in the plane: u1,v1,u2,v2"),
+            Slot("shape", "enum", "the profile",
+                 choices=("outline", "rect", "circle", "slot", "ellipse",
+                          "spline"), required=False, default="outline"),
+            Slot("plane", "enum", "the plane it is drawn on, unless on_face "
+                 "is given", choices=("xy", "xz", "yz"), required=False,
+                 default="xz"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector", "draw on this planar face instead",
+                 required=False, default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("center_u_mm", "coord", "centre of a circle, rect, slot or "
+                 "ellipse, along u", required=False, default=0.0),
+            Slot("center_v_mm", "coord", "...and along v", required=False,
+                 default=0.0),
+            Slot("dia_mm", "mm", "circle: diameter", required=False,
+                 default=None),
+            Slot("length_mm", "mm", "rect, slot, ellipse: size along u",
+                 required=False, default=None),
+            Slot("width_mm", "mm", "rect, slot, ellipse: size along v",
+                 required=False, default=None),
+            Slot("corner_r_mm", "num", "rect or outline: round every corner",
+                 required=False, default=0.0),
+            Slot("outline_mm", "points",
+                 "outline or spline: u,v; u,v; ... in mm; a third number is "
+                 "the bulge of the edge leaving the point", required=False,
+                 default=None),
+            Slot("angle_deg", "deg", "how far to turn, up to 360",
+                 required=False, default=360.0),
+            Slot("operation", "enum", "new body, join to one, or cut from "
+                 "one", choices=("new", "join", "cut"), required=False,
+                 default="new"),
+        ),
+        template="",
+    ),
+    Action(
+        id="loft_sections",
+        purpose="A solid through circles or rectangles at distances along "
+                "the normal of any plane or planar face, each with its own "
+                "size and centre: a taper, a transition from round to "
+                "square, a bottle's neck. A new body, a join or a cut.",
+        planner_note="List the sections as parallel lists, one value for "
+                     "each: distances_mm along the normal (increasing, e.g. "
+                     "0,40,90), sizes_mm (diameters for circles, lengths "
+                     "along u for rects), widths_mm (rects only), and "
+                     "optionally centers_u_mm / centers_v_mm to shift a "
+                     "section sideways. All sections are the same shape. "
+                     "ruled=yes joins them with straight lines instead of "
+                     "a smooth blend.",
+        expect="a LoftFeature; its volume lies between the smallest and the "
+               "largest section carried the whole way",
+        tags=("loft", "body", "profile"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join to or cut from"),
+            Slot("distances_mm", "numlist",
+                 "where each section is, along the normal, increasing"),
+            Slot("sizes_mm", "numlist",
+                 "circle: diameters; rect: lengths along u"),
+            Slot("section", "enum", "the shape of every section",
+                 choices=("circle", "rect"), required=False,
+                 default="circle"),
+            Slot("widths_mm", "numlist", "rect: sizes along v",
+                 required=False, default=None),
+            Slot("centers_u_mm", "numlist", "each section's centre along u",
+                 required=False, default=None),
+            Slot("centers_v_mm", "numlist", "each section's centre along v",
+                 required=False, default=None),
+            Slot("ruled", "enum", "straight blends between sections",
+                 choices=("no", "yes"), required=False, default="no"),
+            Slot("plane", "enum", "the plane of the first section's "
+                 "distance 0", choices=("xy", "xz", "yz"), required=False,
+                 default="xy"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector", "use this planar face as the plane "
+                 "instead", required=False, default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("operation", "enum", "new body, join to one, or cut from "
+                 "one", choices=("new", "join", "cut"), required=False,
                  default="new"),
         ),
         template="",
