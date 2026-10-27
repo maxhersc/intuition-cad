@@ -409,7 +409,7 @@ waits.
 | `action(id, slots)` | the 43 catalog actions today; the core API and its library after §6.7 | Guarded operations, and the fast path: a silent failure becomes a refusal |
 | `script(code)` | the kernel, transactional, preflighted | **Escape hatch.** The vase's ribs failed for lack of one. After §6.7, scripts call the core API, so the guards come with it. Postconditions below |
 | `state()` | the existing state dict | Measured facts, not a render |
-| `measure(a, b)` / `wall_thickness(region)` / `clearance(a, b)` / `interference()` / `section(plane)` / `mass()` | new, on the kernel's geometry | Numbers for the questions models misjudge from pictures |
+| `measure(a, b)` / `wall_thickness(region)` / `clearance(a, b)` / `interference()` / `section(plane)` / `mass()` | new, on the kernel's geometry. **Built (MAX-43):** all but `mass()`, as read-only kernel requests, `llm.measure` and a `measure` module in scripts; see `docs/notes/layout.md` | Numbers for the questions models misjudge from pictures |
 | `check(scope)` | `check_geometry`, `check_plan`, spec findings, the acceptance list | Measurement on demand, as findings with numbers |
 | `part(query)` / `place(part, at, mate)` | the parts library (§6.9) | Real parts as solids with interfaces and keep-outs, placed by mate |
 | `fit(reference)` | the parts placed from §6.9 | Clearance, interference, keep-outs and port access against real geometry |

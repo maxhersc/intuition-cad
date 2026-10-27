@@ -869,8 +869,8 @@ def measure(query: str, design: str | None = None, **args) -> dict:
     return reply["measurement"]
 
 
-#: A wall measurement stops itself at 20 s; the rest is the other four.
-MEASURE_TIMEOUT_SECONDS = 90.0
+#: A wall measurement stops itself at 20 s, and the other four are quicker.
+MEASURE_TIMEOUT_SECONDS = 60.0
 
 #: The formats `export_part` writes, by the extension it is asked for: STEP
 #: for other CAD, STL and 3MF for printing. The kernel's `handle_export`
