@@ -236,3 +236,53 @@ runs started, so the time and token columns say little; the pass rate is the
 finding. It is the regression section 4 predicted: the agent now lays out
 posts and ports itself and does not manage it on this model. It still builds
 a case.
+
+## 11. Step 2 done (2026-10-27)
+
+Removed: the `fitted_case` catalog action (and its Fusion expansion), the four
+`plan_repair` repairs written for it (`_fitted_case_from_article`,
+`_mouth_of_fitted_case`, `_lip_is_the_retainer`, `_finished_by_fitted_case`),
+`design_checks._fitted_case_findings`, `fitted_case_of`, `fitted_cases` and
+`FITTED_SNAP_LIP_MM`, the fitted-case branches of the cavity, finishing and
+release checks, the planner's "ONE [fitted_case] step" paragraphs, and
+`tests/test_fitted_case.py`. The catalog is 42 actions. `ops.py` had nothing
+to remove: `fitted_case` was an `expand=` action over `extrude_rectangle` and
+`fillet_edges`. No saved session's recipe mentions it. Kept, undecided
+(section 8, question 3): `_article_fit_findings`, `_release_findings`,
+`_notch_reach_findings`, `_mouth_findings`, `article_into_plan`,
+`place_on_article`; `_release_findings` only lost its exemption for a
+`fitted_case` lip.
+
+Live check, the iPhone 16 case brief, kernel backend,
+`nvidia/nemotron-3.5-super-vl-120b-a12b`, one run each:
+
+| | before (3e97ff4) | after (9195be0) |
+|---|---|---|
+| plan | `[fitted_case]` + 6 `face_pocket` + 2 `fillet_edges` | `extrude_rectangle` (R4) + `cut_pocket` + 6 `face_pocket` + 2 `fillet_edges` |
+| bodies built | 1 (`Case`) | 1 (`CaseBlock`) |
+| outside | 150.8 x 74.8 x 11 mm, corners R10 concentric with the phone | 151.4 x 75.4 x 10 mm, corners R4 |
+| wall | 1.5 mm, 1.0 mm lip over the phone's edge | 1.5 mm, no lip (the plan said "screen lip" and built none) |
+| openings | camera 38 x 38, USB-C 12.5 x 7, two speakers 25 x 5, two button slots 50 x 5 | camera 35 x 35, USB-C 12.5 x 7, two speakers 24 x 4, two button slots 50 x 5 |
+| edges | R1.2 fillets | R0.5 top and bottom |
+| gate | rejected once, passed on round 2 | rejected once, passed on round 2 |
+| geometry review | 5 issues, accepted | "sealed top" D4 block on a part whose mouth is open (below), accepted |
+| working time, tokens | 1,394 s, 405,988 | 3,811 s, 761,314 (planning 509,458 + build 251,856) |
+
+The after case is a worse case and still a case: the phone's own rounded
+outline and the snap lip are what `fitted_case` derived and the agent does not
+derive for itself. Each of the two runs needed restarts first (before: two
+planner timeouts and a 500; after: a timeout and four 500s at the build call,
+two of them retried from the build stage by asking the lead), so the time and
+token rows say little; a raised `AI_CAD_MODEL_TIMEOUT=1200` was used on the
+last attempt of each.
+
+**A kernel measurement fault this exposed.** The after run's reviewer blocked
+the case with "no opening in its top face — the cavity is SEALED" (D4) while
+the builder's own state showed a 10,744 mm2 mouth. Reproduced in the kernel:
+block 151.4 x 75.4 x 10 R4, pocket 148.4 x 72.4 x 8.5, then
+`fillet_edges(radius_mm=0.5, where="top")` takes `top_opening_mm2` from
+10744.16 to 0.0, and R0.6 does the same. The fillet splits the 1.5 mm rim's
+flat top into four separate planar faces, none a ring, and
+`state.top_opening_mm2` reads the one largest top face and finds no inner
+wire. It predates this change; `fitted_case` hid it with a wider rim. Not
+fixed here.

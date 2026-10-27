@@ -4212,6 +4212,8 @@ are still estimated and announced as such.
 
 ## Why a phone case came out a sharp brick with its holes in the wrong places — 2026-10-14
 
+**Removed 2026-10-24 (OBJECT_TOOLS.md step 2).** `[fitted_case]`, its `plan_repair` repairs (`_fitted_case_from_article`, `_mouth_of_fitted_case`, `_lip_is_the_retainer`, `_finished_by_fitted_case`) and its gate checks (`_fitted_case_findings`, the cavity and release-exemption branches that read it) no longer exist. The text below is the record of why they were written and what the live runs found; the faults under *Openings* and the corner-radius check are not specific to it and stay.
+
 Five logged iPhone 16 cases (20261013_154755 to 20261014_174328), one of them
 finished, all with the same two faults the user saw: the edges were not
 rounded, and the openings were the wrong size and in the wrong place. Neither

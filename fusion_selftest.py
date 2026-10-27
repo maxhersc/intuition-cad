@@ -747,15 +747,6 @@ CATALOG_GROUPS = [
         ("enclosure", {"length_mm": 93.5, "width_mm": 65, "height_mm": 30,
                        "closure": "screws", "corner_r_mm": 5}),
     ]),
-    # A CASE ROUND AN ARTICLE: a rounded block, the mouth and the wider
-    # cavity under the lip cut out of it, then its bottom and top loops
-    # broken. A cut that split the body or a fillet that took the rim shows
-    # as a body count other than one.
-    ("a fitted case round a phone: concentric corners, a lip, broken edges", 1, [
-        ("fitted_case", {"article_length_mm": 147.6, "article_width_mm": 71.6,
-                         "article_thickness_mm": 7.8,
-                         "article_corner_r_mm": 10}),
-    ]),
     # PLAIN, then the [hinge] it exists for: the hinge refuses a lid that is
     # not standing on its base and flush on the hinge side, so this is the
     # proof that the enclosure leaves both parts where a hinge can find them.

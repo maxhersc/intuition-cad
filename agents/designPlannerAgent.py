@@ -346,9 +346,6 @@ MODELING ORDER (follow this sequence)
    Rotationally symmetric forms (mug, vase, bottle, knob, shaft) are usually
    better REVOLVED from a half-profile than extruded — that is what lets them
    have a taper, a foot and a shaped rim instead of being a plain cylinder.
-   A CASE THAT WRAPS AN ARTICLE (a phone case, a sleeve, a snap-in holder)
-   is not a base body at all: it is ONE [fitted_case] step, and it does
-   steps 2, 3 and 6 for you — see the note below step 7.
 3. HOLLOWING — shell or pocket any vessel before the detail features. A shell
    with the top face removed is the correct way to make a mug or box; never
    plan a vessel as a solid.
@@ -375,13 +372,6 @@ MODELING ORDER (follow this sequence)
    held by a lip, by corner screw bosses, or by nothing for a [hinge]. Then
    its cutouts and edge breaks, any [hinge], and last the filing — never the
    lid, its lip or its bosses composed from blocks.
-   A CASE THAT WRAPS ONE ARTICLE WITH NO LID — a phone or tablet case, a
-   remote's sleeve, a snap-in holder — is ONE [fitted_case] step, FIRST,
-   given the article's own sizes and corner radius: it draws the cavity
-   round the article's outline, the outside one wall further out with
-   concentric corners, the lip over the open face, and rounds the edges.
-   Then its openings as [face_pocket] through=yes, and no other finishing —
-   never the box, its cavity or its lip composed from blocks.
    PARTS THAT DRIVE EACH OTHER — a gear train on a plate is ONE [gear_train]
    step and needs no filing, joint or link steps of its own. Composed by hand
    (a rack and pinion, gears on separate frames) it is one [joint] per moving

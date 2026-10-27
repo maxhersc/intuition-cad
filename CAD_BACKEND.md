@@ -723,8 +723,7 @@ Each step is its own commit or PR, suite green per commit.
      plain refusal saying Fusion was removed and when;
    - tests: `test_addin_helpers`, `test_selftest`, `test_unattended_fusion`,
      the Fusion half of `test_cheatsheet` and of `test_backend`, and the
-     Fusion cases in any module that switches backends (`test_fitted_case`,
-     `test_materials`). Every assertion floor is re-set from what still runs,
+     Fusion cases in any module that switches backends (`test_materials`). Every assertion floor is re-set from what still runs,
      never lowered to pass;
    - the Mac app: the CAD picker, the Settings CAD tab and the onboarding
      card that asks for Fusion (`ContentView.swift`, `SettingsView.swift`,
