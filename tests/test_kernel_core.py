@@ -443,17 +443,382 @@ for label, script, word in LC:
     check(f"{label}: refused", word in why, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("drill: holes of every kind on any face")
+DR = "drill"
+
+
+def block():
+    ok(op("extrude_profile", "Blk", shape="rect", length_mm=40, width_mm=30,
+          distance_mm=10, center_u_mm=20, center_v_mm=15))
+
+
+def genus(name):
+    out = run(f'print("G", genus(body({name!r})))')["stdout"]
+    return int(out.split("G")[1].split()[0])
+
+
+fresh()
+block()
+r = ok(op(DR, "Blk", on_face=TOP, centers_u_mm=[10], centers_v_mm=[15],
+          dia_mm=6))
+check("a simple Ø6 through hole in a 10 mm block: -pi 9 x 10 = 283",
+      near(vol(r, "Blk"), 12000 - PI * 9 * 10, .3), vol(r, "Blk"))
+check("...one hole through it (genus 1)", genus("Blk") == 1)
+fresh()
+block()
+r = ok(op(DR, "Blk", on_face=TOP, centers_u_mm=[10, 30], centers_v_mm=[15, 15],
+          dia_mm=6, depth_mm=4))
+check("two blind Ø6 x 4: -2 pi 9 x 4 = 226, and still no hole through it",
+      near(vol(r, "Blk"), 12000 - 2 * PI * 9 * 4, .3) and genus("Blk") == 0,
+      vol(r, "Blk"))
+fresh()
+block()
+r = ok(op(DR, "Blk", on_face=TOP, centers_u_mm=[20], centers_v_mm=[15],
+          dia_mm=4, depth_mm=8, kind="counterbore", cbore_dia_mm=8,
+          cbore_depth_mm=3))
+check("a counterbore Ø4 x 8 with Ø8 x 3: pi 16 x 3 + pi 4 x 5 = 213",
+      near(vol(r, "Blk"), 12000 - (PI * 16 * 3 + PI * 4 * 5), .3),
+      vol(r, "Blk"))
+fresh()
+block()
+r = ok(op(DR, "Blk", on_face=TOP, centers_u_mm=[20], centers_v_mm=[15],
+          dia_mm=4, kind="countersink", csk_dia_mm=8, csk_angle_deg=90))
+# frustum from r 4 to r 2 over 2 mm, then Ø4 for the rest of 10
+frustum = PI * 2 / 3 * (16 + 8 + 4)
+check("a 90 degree countersink Ø8 over a Ø4 through hole: frustum "
+      "pi 2/3 x 28 + pi 4 x 8 = 159",
+      near(vol(r, "Blk"), 12000 - frustum - PI * 4 * 8, .3), vol(r, "Blk"))
+fresh()
+block()
+r = ok(op(DR, "Blk", on_face=TOP, centers_u_mm=[20], centers_v_mm=[15],
+          kind="tapped", thread="M3", depth_mm=6))
+check("an M3 tapped hole is drilled at its 2.5 tap size, 6 deep: pi 1.5625 x 6",
+      near(vol(r, "Blk"), 12000 - PI * 1.25 ** 2 * 6, .3), vol(r, "Blk"))
+check("...and the log records the kind, so the thread is not lost",
+      "'kind': 'tapped'" in run("print(model.timeline()[-1])")["stdout"])
+fresh()
+block()
+r = ok(op(DR, "Blk", on_face='faces(normal="+x")', centers_u_mm=[15],
+          centers_v_mm=[5], dia_mm=4, depth_mm=12))
+at = run("""
+f = [f for f in body("Blk").Faces if hasattr(f.Surface, "Radius")][0]
+c = f.CenterOfMass
+print("AT %.1f %.1f %.1f" % (c.x, c.y, c.z))
+""")["stdout"]
+check("a hole in the +x face at u = y = 15, v = z = 5, 12 deep, goes IN: "
+      "centre of its wall at x 34", "AT 34.0 15.0 5.0" in at, at)
+
+fresh()
+block()
+before = run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"]
+DC = [
+    ("a hole off the face", op(DR, "Blk", on_face=TOP, centers_u_mm=[100],
+        centers_v_mm=[15], dia_mm=4), "not on the face"),
+    ("a hole whose edge crosses the face's edge", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[2], centers_v_mm=[15], dia_mm=6), "edge of the face"),
+    ("two holes that run into each other", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[10, 14], centers_v_mm=[15, 15], dia_mm=6),
+        "run into each other"),
+    ("a blind hole deeper than the block", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, depth_mm=15),
+        "deeper than the body"),
+    ("a different number of u and v", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[10, 20], centers_v_mm=[15], dia_mm=4), "one position"),
+    ("no diameter", op(DR, "Blk", on_face=TOP, centers_u_mm=[20],
+        centers_v_mm=[15]), "needs dia_mm"),
+    ("an unknown kind", op(DR, "Blk", on_face=TOP, centers_u_mm=[20],
+        centers_v_mm=[15], dia_mm=4, kind="slotted"), "kind is"),
+    ("a tapped hole with an unknown thread", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], kind="tapped", thread="M7"),
+        "names its thread"),
+    ("a tapped hole given a diameter too", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], kind="tapped", thread="M3",
+        dia_mm=3), "not dia_mm"),
+    ("a counterbore narrower than the hole", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=6, kind="counterbore",
+        cbore_dia_mm=4, cbore_depth_mm=2), "wider than the hole"),
+    ("a counterbore with no depth", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, kind="counterbore",
+        cbore_dia_mm=8), "cbore_depth_mm"),
+    ("a countersink narrower than the hole", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=6, kind="countersink",
+        csk_dia_mm=4), "wider than the hole"),
+    ("a countersink angle of 170", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, kind="countersink",
+        csk_dia_mm=8, csk_angle_deg=170), "included angle"),
+    ("a countersink slot on a simple hole", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, csk_dia_mm=8),
+        "is for kind countersink"),
+    ("a face that matches several", op(DR, "Blk", on_face='faces(kind="plane")',
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4), "6 faces"),
+    ("a negative diameter", op(DR, "Blk", on_face=TOP, centers_u_mm=[20],
+        centers_v_mm=[15], dia_mm=-4), "more than 0"),
+    ("a thread on a simple hole", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, thread="M3"),
+        "for kind tapped"),
+    ("a countersink with no diameter", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, kind="countersink"),
+        "csk_dia_mm"),
+    ("a countersink deeper than the hole", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, kind="countersink",
+        csk_dia_mm=20, depth_mm=2), "countersink is"),
+    ("65 holes in one step", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[1] * 65, centers_v_mm=[1] * 65, dia_mm=0.1), "at most 64"),
+    ("no positions at all", op(DR, "Blk", on_face=TOP, centers_u_mm=[],
+        centers_v_mm=[], dia_mm=4), "one position"),
+    ("a counterbore as deep as the hole", op(DR, "Blk", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, depth_mm=5,
+        kind="counterbore", cbore_dia_mm=8, cbore_depth_mm=5),
+        "less than the hole"),
+    ("a negative depth", op(DR, "Blk", on_face=TOP, centers_u_mm=[20],
+        centers_v_mm=[15], dia_mm=4, depth_mm=-1), "more than 0"),
+    ("a body that is not there", op(DR, "Nope", on_face=TOP,
+        centers_u_mm=[20], centers_v_mm=[15], dia_mm=4), "Nope"),
+]
+for label, script, word in DC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+check("...and every refusal left the block as it was",
+      before == run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"])
+fresh()
+ok(op("extrude_profile", "Cup", shape="outline", outline_mm="0,0; 40,0; 40,30; 0,30", distance_mm=10))
+ok(op("shell_body", "Cup", 2, open_face="top"))
+why = refused(op(DR, "Cup", on_face='faces(normal="+z", at="max z")',
+                 centers_u_mm=[20], centers_v_mm=[15], dia_mm=4, depth_mm=5))
+check("a hole aimed at a face that is only the rim of a cavity: refused "
+      "(off the face, or into a cavity)", bool(why), why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("mirror")
+MR = "mirror"
+fresh()
+ok(op("extrude_profile", "Wing", shape="rect", length_mm=10, width_mm=6,
+      distance_mm=4, center_u_mm=20, center_v_mm=3))
+r = ok(op(MR, "Wing", plane="yz", result_name="Wing2"))
+bb = box_of(r, "Wing2")
+check("a copy mirrored in the yz plane: same 240 mm3, at x -25..-15",
+      near(vol(r, "Wing2"), 240, .01) and near(bb["min"][0], -25, .01)
+      and near(bb["max"][0], -15, .01), bb)
+check("...and the original is untouched",
+      near(box_of(r, "Wing")["min"][0], 15, .01))
+fresh()
+ok(op("extrude_profile", "Wing", shape="rect", length_mm=10, width_mm=6,
+      distance_mm=4, center_u_mm=5, center_v_mm=3))
+r = ok(op(MR, "Wing", plane="yz", operation="join"))
+check("a wing against the plane joined to its reflection: one body, one "
+      "piece, 480 mm3, x -10..10",
+      near(vol(r, "Wing"), 480, .01) and lumps(r, "Wing") == 1
+      and near(box_of(r, "Wing")["min"][0], -10, .01), vol(r, "Wing"))
+fresh()
+ok(op("extrude_profile", "Wing", shape="rect", length_mm=10, width_mm=6,
+      distance_mm=4, center_u_mm=20, center_v_mm=3))
+r = ok(op(MR, "Wing", plane="yz", offset_mm=10, operation="replace"))
+check("replace flips the body (x 15..25) in the plane x = 10: x -5..5",
+      near(box_of(r, "Wing")["min"][0], -5, .01)
+      and near(box_of(r, "Wing")["max"][0], 5, .01), box_of(r, "Wing"))
+fresh()
+ok(op("extrude_profile", "Blk", shape="rect", length_mm=20, width_mm=10,
+      distance_mm=5, center_u_mm=10, center_v_mm=5))
+r = ok(op(MR, "Blk", on_face='faces(normal="+x")', result_name="Blk2"))
+check("mirrored in one of its own faces (+x at x = 20): the copy at x 20..40",
+      near(box_of(r, "Blk2")["min"][0], 20, .01)
+      and near(box_of(r, "Blk2")["max"][0], 40, .01), box_of(r, "Blk2"))
+fresh()
+ok(op("extrude_profile", "Wing", shape="rect", length_mm=10, width_mm=6,
+      distance_mm=4, center_u_mm=5, center_v_mm=3))
+MC = [
+    ("a copy with no name", op(MR, "Wing", plane="yz"), "result_name"),
+    ("a join with a name", op(MR, "Wing", plane="yz", operation="join",
+        result_name="X"), "result_name is for a copy"),
+    ("an unknown operation", op(MR, "Wing", operation="fold"), "copy, join"),
+    ("a copy that overlaps the original", op(MR, "Wing", plane="yz",
+        offset_mm=5, result_name="X"), "overlap"),
+    ("a join that touches nothing", op(MR, "Wing", plane="yz", offset_mm=-30,
+        operation="join"), "do not touch"),
+    ("a join of a body symmetric about the plane", op(MR, "Wing",
+        plane="xz", offset_mm=-3, operation="join"), "symmetric"),
+    ("a name that is taken", op(MR, "Wing", plane="yz", offset_mm=-20,
+        result_name="Wing"), "already exists"),
+    ("a body that is not there", op(MR, "Nope", result_name="X"), "Nope"),
+]
+for label, script, word in MC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("transform")
+TR = "transform"
+fresh()
+plate()
+r = ok(op(TR, "Plate", dx_mm=10, dy_mm=-5, dz_mm=2))
+bb = box_of(r, "Plate")
+check("a move of (10, -5, 2): the plate at x 10..50, y -5..15, z 2..12, "
+      "8000 mm3", near(bb["min"][0], 10, .01) and near(bb["max"][0], 50, .01)
+      and near(bb["min"][1], -5, .01) and near(bb["max"][2], 12, .01)
+      and near(vol(r, "Plate"), 8000, .01), bb)
+fresh()
+plate()
+r = ok(op(TR, "Plate", rotate_deg=90, axis="z"))
+bb = box_of(r, "Plate")
+check("90 degrees about z through the origin: x -20..0, y 0..40",
+      near(bb["min"][0], -20, .01) and near(bb["max"][0], 0, .01)
+      and near(bb["max"][1], 40, .01), bb)
+fresh()
+plate()
+r = ok(op(TR, "Plate", rotate_deg=90, axis="x", about_y_mm=10, about_z_mm=5,
+          dx_mm=100))
+bb = box_of(r, "Plate")
+check("90 about x through (y=10, z=5), then 100 along x: y 5..25, z -5..35 "
+      "turned: x 100..140",
+      near(bb["min"][0], 100, .01) and near(bb["max"][0], 140, .01)
+      and near(bb["max"][1] - bb["min"][1], 10, .01)
+      and near(bb["max"][2] - bb["min"][2], 20, .01), bb)
+fresh()
+plate()
+r = ok(op(TR, "Plate", dx_mm=60, copy_as="Plate2"))
+check("a copy moved 60: two bodies, the original where it was",
+      len(r["state"]["bodies"]) == 2
+      and near(box_of(r, "Plate")["min"][0], 0, .01)
+      and near(box_of(r, "Plate2")["min"][0], 60, .01))
+fresh()
+plate()
+TC = [
+    ("nothing to do", op(TR, "Plate"), "moves nothing"),
+    ("an unknown axis", op(TR, "Plate", rotate_deg=5, axis="w"), "axis is"),
+    ("a copy on top of the original", op(TR, "Plate", dx_mm=5,
+        copy_as="P2"), "overlaps it"),
+    ("a copy under a taken name", op(TR, "Plate", dx_mm=100,
+        copy_as="Plate"), "already exists"),
+    ("a body that is not there", op(TR, "Nope", dx_mm=1), "Nope"),
+]
+for label, script, word in TC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("split")
+SP = "split"
+fresh()
+plate()
+r = ok(op(SP, "Plate", plane="yz", offset_mm=15, other_name="Right"))
+check("a plate split at x = 15: 15 x 20 x 10 = 3000 below, 5000 above",
+      near(vol(r, "Plate"), 3000, .01) and near(vol(r, "Right"), 5000, .01),
+      (vol(r, "Plate"), vol(r, "Right")))
+check("...each one piece", lumps(r, "Plate") == 1 and lumps(r, "Right") == 1)
+fresh()
+plate()
+r = ok(op(SP, "Plate", plane="xy", offset_mm=4, keep="above"))
+bb = box_of(r, "Plate")
+check("keep above z = 4: 6 mm of plate, 4800, z 4..10",
+      near(vol(r, "Plate"), 4800, .01) and near(bb["min"][2], 4, .01), bb)
+fresh()
+plate()
+r = ok(op(SP, "Plate", plane="xz", offset_mm=-5, keep="below"))
+check("keep below the xz plane moved -5 along its normal (-y): the plane is "
+      "y = 5; its normal points to -y, so 'below' is y >= 5: 15 x 40 x 10",
+      near(vol(r, "Plate"), 6000, .01) and near(box_of(r, "Plate")["min"][1], 5, .01),
+      (vol(r, "Plate"), box_of(r, "Plate")))
+fresh()
+plate()
+ok(op("extrude_profile", "Peg", shape="rect", length_mm=10, width_mm=10, distance_mm=30,
+      plane="xy", offset_mm=0, center_u_mm=60, center_v_mm=0))
+why = refused(op(SP, "Plate", on_face='faces(normal="+x")', face_body="Peg",
+                 keep="below"))
+check("a plane that misses the body is refused", "does not pass through" in why,
+      why)
+fresh()
+plate()
+SC = [
+    ("keep both with no other_name", op(SP, "Plate", plane="yz",
+        offset_mm=15), "other_name"),
+    ("other_name with keep above", op(SP, "Plate", plane="yz", offset_mm=15,
+        keep="above", other_name="X"), "keep=both"),
+    ("an unknown keep", op(SP, "Plate", keep="left"), "keep is"),
+    ("a name that is taken", op(SP, "Plate", plane="yz", offset_mm=15,
+        other_name="Plate"), "already exists"),
+]
+for label, script, word in SC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+fresh()
+ok(op("extrude_profile", "U", shape="outline",
+      outline_mm="0,0; 30,0; 30,20; 20,20; 20,5; 10,5; 10,20; 0,20",
+      distance_mm=4))
+why = refused(op(SP, "U", plane="xz", offset_mm=-12, keep="below"))
+check("a U cut through its two arms, keeping the side with two arms: refused",
+      "separate pieces" in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("pattern_along")
+PA = "pattern_along"
+fresh()
+ok(op("extrude_profile", "Pin", shape="circle", dia_mm=4, distance_mm=10))
+r = ok(op(PA, "Pin", path_points_mm=[(0, 0, 0), (0, 40, 0)], count=5,
+          path_style="polyline"))
+names = sorted(b["name"] for b in r["state"]["bodies"])
+ys = sorted(round(box_of(r, n)["min"][1] + 2, 1) for n in names)
+check("five pins along a 40 mm line: Pin and Pin_2..Pin_5, 10 mm apart",
+      names == ["Pin", "Pin_2", "Pin_3", "Pin_4", "Pin_5"]
+      and ys == [0, 10, 20, 30, 40], (names, ys))
+fresh()
+ok(op("extrude_profile", "Pin", shape="circle", dia_mm=4, distance_mm=10))
+r = ok(op(PA, "Pin", path_points_mm=[(0, 0, 0), (15, 0, 15), (30, 0, 0)],
+          count=3, path_style="arc"))
+xs = sorted(round(box_of(r, n)["min"][0] + 2, 1) for n in
+            (b["name"] for b in r["state"]["bodies"]))
+zs = sorted(round(box_of(r, n)["min"][2], 1) for n in
+            (b["name"] for b in r["state"]["bodies"]))
+check("three pins along a semicircle of radius 15: x 0, 15, 30 and z 0, 0, 15",
+      xs == [0, 15, 30] and zs == [0, 0, 15], (xs, zs))
+fresh()
+ok(op("extrude_profile", "Pin", shape="rect", length_mm=2, width_mm=10,
+      distance_mm=3, center_u_mm=0, center_v_mm=0))
+r = ok(op(PA, "Pin", path_points_mm=[(0, 0, 0), (0, 40, 0)], count=2,
+          path_style="polyline", align="yes"))
+check("aligned to a path that starts along +y, a pin already along y "
+      "stays the same size", near(vol(r, "Pin_2"), 60, .01))
+fresh()
+ok(op("extrude_profile", "Pin", shape="circle", dia_mm=4, distance_mm=10))
+PC = [
+    ("one copy", op(PA, "Pin", path_points_mm=[(0, 0, 0), (0, 40, 0)],
+        count=1), "count"),
+    ("copies that overlap", op(PA, "Pin", path_points_mm=[(0, 0, 0), (0, 8, 0)],
+        count=5, path_style="polyline"), "overlap"),
+    ("an unknown align", op(PA, "Pin", path_points_mm=[(0, 0, 0), (0, 40, 0)],
+        count=3, align="tilted"), "align is"),
+    ("a body that is not there", op(PA, "Nope", path_points_mm=[(0, 0, 0),
+        (0, 40, 0)], count=3), "Nope"),
+    ("a path of one point", op(PA, "Pin", path_points_mm=[(0, 0, 0)],
+        count=3), "at least two"),
+    ("too many copies", op(PA, "Pin", path_points_mm=[(0, 0, 0), (0, 4000, 0)],
+        count=500), "count"),
+]
+for label, script, word in PC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("The catalog")
-for aid, minimal in (
-        ("extrude_profile", {"body_name": "P", "shape": "circle",
-                             "dia_mm": 10, "distance_mm": 5,
-                             "on_face": 'faces(normal="+z")',
-                             "face_body": "Blk"}),
-        ("revolve_section", {"body_name": "P",
-                             "axis_mm": "0,0,0,1",
-                             "outline_mm": "5,0; 9,0; 9,9"}),
-        ("loft_sections", {"body_name": "P", "distances_mm": "0,30",
-                           "sizes_mm": "20,10"})):
+NEW = (
+    ("extrude_profile", "P", {"body_name": "P", "shape": "circle",
+                              "dia_mm": 10, "distance_mm": 5,
+                              "on_face": 'faces(normal="+z")',
+                              "face_body": "Blk"}),
+    ("revolve_section", "P", {"body_name": "P", "axis_mm": "0,0,0,1",
+                              "outline_mm": "5,0; 9,0; 9,9"}),
+    ("loft_sections", "P", {"body_name": "P", "distances_mm": "0,30",
+                            "sizes_mm": "20,10"}),
+    ("drill", "Blk", {"body_name": "Blk", "on_face": 'faces(normal="+z")',
+                      "centers_u_mm": "0,10", "centers_v_mm": "0,10",
+                      "dia_mm": 4}),
+    ("mirror", "P", {"body_name": "Blk", "plane": "yz", "offset_mm": 30,
+                     "result_name": "P"}),
+    ("transform", "P", {"body_name": "Blk", "dx_mm": 100, "copy_as": "P"}),
+    ("split", "P", {"body_name": "Blk", "plane": "yz", "other_name": "P"}),
+    ("pattern_along", "Blk_2", {"body_name": "Blk",
+                                "path_points_mm": "0,0,0; 100,0,0",
+                                "count": 2}))
+for aid, made, minimal in NEW:
     act = fusion_actions.get(aid)
     check(f"{aid} is a kernel-only action with no template",
           act is not None and act.kernel_only and not act.template
@@ -465,8 +830,10 @@ for aid, minimal in (
     ok(op("extrude_profile", "Blk", shape="rect", length_mm=40, width_mm=40,
           distance_mm=10))
     reply = ok(call)
-    check(f"the rendered {aid} runs", reply["status"] == "success"
-          and "P" in [b["name"] for b in reply["state"]["bodies"]], reply["error"])
+    check(f"the rendered {aid} runs and leaves {made!r}",
+          reply["status"] == "success"
+          and made in [b["name"] for b in reply["state"]["bodies"]],
+          reply["error"])
 try:
     fusion_actions.render(fusion_actions.get("loft_sections"),
                           {"body_name": "P", "distances_mm": "0,x",
@@ -479,10 +846,9 @@ check("a distance that is not a number is refused at the catalog",
 os.environ["AI_CAD_BACKEND"] = "fusion"
 try:
     check("Fusion lists none of them",
-          all(fusion_actions.get(a) is None for a in
-              ("extrude_profile", "revolve_section", "loft_sections")))
+          all(fusion_actions.get(a[0]) is None for a in NEW))
 finally:
     os.environ["AI_CAD_BACKEND"] = "kernel"
 
 check("nothing in this module ran slowly", not SLOW, SLOW)
-raise SystemExit(report(min_checks=95))
+raise SystemExit(report(min_checks=185))

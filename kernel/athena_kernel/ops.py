@@ -26,8 +26,9 @@ import Part
 from . import helpers, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
-from .core import (extrude_profile, loft_sections,  # noqa: F401
-                   revolve_section)
+from .core import (drill, extrude_profile, loft_sections,  # noqa: F401
+                   mirror, revolve_section, split, transform)
+from .core import sweep_path as _sweep_path
 from .gears import (assemble_gears, gear_train, motion_link,  # noqa: F401
                     spur_gear, stack_gear)
 from .helpers import V
@@ -2412,6 +2413,66 @@ def pattern_rectangular(body_name, count_x, spacing_x_mm, count_y=1,
               count=nx * ny)
 
 
+def pattern_along(body_name, path_points_mm, count, path_style="polyline",
+                  align="no"):
+    """Copies of a body at equal spacing along a path. The body is the first;
+    the path starts where it sits."""
+    count = int(count)
+    if not 2 <= count <= 200:
+        raise KernelError(f"count is how many bodies there are afterwards, "
+                          f"between 2 and 200; got {count}")
+    if align not in ("no", "yes"):
+        raise KernelError(f"align is no or yes, not {align!r}")
+    pts = [tuple(float(c) for c in p) for p in path_points_mm]
+    if len(pts) < 2:
+        raise KernelError("a path needs at least two points")
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    wire, start, tangent0, _t, _b, _s, _e = _sweep_path(pts, path_style)
+    fine = 20
+    along = wire.discretize(Number=(count - 1) * fine + 1)
+    print(f"pattern_along {body_name}: {count} bodies along a "
+          f"{path_style} path of {wire.Length:.1f} mm, "
+          f"{wire.Length / (count - 1):.2f} mm apart")
+    t0 = V(tangent0.x, tangent0.y, tangent0.z)
+    t0.normalize()
+    made = []
+    for k in range(1, count):
+        here = along[k * fine]
+        copy = shape.copy()
+        if align == "yes":
+            ahead = along[min(k * fine + 1, len(along) - 1)]
+            back = along[k * fine - 1]
+            tk = ahead - back
+            tk.normalize()
+            axis = t0.cross(tk)
+            if axis.Length > 1e-9:
+                angle = math.degrees(math.acos(max(-1.0, min(1.0, t0.dot(tk)))))
+                copy.rotate(start, axis, angle)
+        copy.translate(here - along[0])
+        made.append(copy)
+    # a row of copies that overlap each other is not a pattern
+    previous = shape
+    for k, copy in enumerate(made, 2):
+        shared = previous.common(copy).Volume
+        if shared > 1e-3 * shape.Volume:
+            raise KernelError(
+                f"copies {k - 1} and {k} overlap by {shared:.1f} mm3: the "
+                f"copies are {wire.Length / (count - 1):.2f} mm apart along "
+                f"the path and the body is bigger than that there. Use "
+                f"fewer copies, a longer path, or join them on purpose with "
+                f"combine")
+        previous = copy
+    before = len(model.bodies())
+    names = _copies(body_name, made)
+    if len(model.bodies()) - before != count - 1:
+        raise KernelError(f"asked for {count} and the body count moved by "
+                          f"{len(model.bodies()) - before}")
+    print(f"the copies are {names}")
+    model.log("PathPatternFeature", base="Pattern", body=body_name,
+              count=count, via="pattern_along")
+
+
 # ── materials ───────────────────────────────────────────────────────────────
 
 #: name -> (density g/cm3, colour). What a material IS to this kernel: what a
@@ -2473,65 +2534,6 @@ def set_material(material, body_names=None):
 #
 # A profile carried along a path: the one operation behind a handle, a cable,
 # a pipe, a rail, a spring's wire. It knows nothing about any of them.
-
-def _sweep_path(points, style):
-    """(wire, start point, start tangent, turning, min bend radius, segments).
-
-    *turning* is the total turn of the path in radians, counting a corner of
-    a polyline as 2 tan(theta/2) (what a mitred joint adds to a centroid path).
-    """
-    pts = [V(*p) for p in points]
-    for a, b in zip(pts, pts[1:]):
-        if (a - b).Length < 1e-6:
-            raise KernelError(
-                f"two consecutive path points coincide at "
-                f"({a.x:g}, {a.y:g}, {a.z:g}): a path moves between its points")
-    if style == "polyline" or (style in ("spline", "arc") and len(pts) == 2):
-        edge_list = [Part.makeLine(a, b) for a, b in zip(pts, pts[1:])]
-        wire = Part.Wire(edge_list)
-        turning, segments = 0.0, [(b - a).Length for a, b in zip(pts, pts[1:])]
-        for e1, e2 in zip(edge_list, edge_list[1:]):
-            t1, t2 = e1.tangentAt(e1.LastParameter), e2.tangentAt(e2.FirstParameter)
-            theta = math.acos(max(-1.0, min(1.0, t1.dot(t2))))
-            if theta > math.radians(179.0):
-                raise KernelError(
-                    "the path doubles back on itself at a corner; a section "
-                    "cannot turn through 180 degrees")
-            turning += 2.0 * math.tan(theta / 2.0)
-        first = edge_list[0]
-        return wire, pts[0], first.tangentAt(first.FirstParameter), turning, \
-            math.inf, segments, edge_list
-    if style == "arc":
-        if len(pts) != 3:
-            raise KernelError(
-                f"an arc path is exactly three points (start, a point on the "
-                f"arc, end); {len(pts)} were given. For more points use "
-                f"path_style spline or polyline")
-        try:
-            edge = Part.Arc(pts[0], pts[1], pts[2]).toShape()
-        except Exception:
-            raise KernelError(
-                "the three arc points lie on one straight line, so no arc "
-                "passes through them. Use a polyline, or move the middle one "
-                "off the line") from None
-        radius = edge.Curve.Radius
-        wire = Part.Wire([edge])
-        return wire, pts[0], edge.tangentAt(edge.FirstParameter), \
-            wire.Length / radius, radius, [wire.Length], [edge]
-    if style != "spline":
-        raise KernelError(f"path_style is spline, polyline or arc, not {style!r}")
-    curve = Part.BSplineCurve()
-    curve.interpolate(pts)
-    edge = curve.toShape()
-    wire = Part.Wire([edge])
-    lo, hi = edge.FirstParameter, edge.LastParameter
-    n = 200
-    kappas = [edge.curvatureAt(lo + (hi - lo) * i / n) for i in range(n + 1)]
-    turning = sum(kappas) / (n + 1) * wire.Length
-    top = max(kappas)
-    return wire, pts[0], edge.tangentAt(lo), turning, \
-        (1.0 / top if top > 1e-9 else math.inf), [wire.Length], [edge]
-
 
 def sweep(body_name, path_points_mm, profile="circle", profile_dia_mm=None,
           profile_width_mm=None, profile_height_mm=None,

@@ -649,7 +649,8 @@ def render(action: Action, args: dict) -> str:
 #: `tests/test_kernel.py` holds it equal to what the running kernel reports.
 KERNEL_PORTED = frozenset({
     "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
-    "sweep", "extrude_profile", "revolve_section", "loft_sections",
+    "sweep", "extrude_profile", "revolve_section", "loft_sections", "drill",
+    "mirror", "transform", "split", "pattern_along",
     "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
     "clear_void", "combine", "delete_bodies",
     "revolve_curved_profile", "revolve_outline", "extrude_outline",
@@ -3189,6 +3190,191 @@ if root.bRepBodies.count > bodies_before:
             Slot("operation", "enum", "new body, join to one, or cut from "
                  "one", choices=("new", "join", "cut"), required=False,
                  default="new"),
+        ),
+        template="",
+    ),
+    Action(
+        id="drill",
+        purpose="Holes in a planar face, in any orientation: simple, "
+                "counterbore, countersink or tapped (M2..M12 at the tap "
+                "drill), blind or through, several at once.",
+        planner_note="Pick the face with a selector (on_face, e.g. "
+                     "faces(normal=\"+z\", at=\"max z\")) and give the "
+                     "centres as two lists, centers_u_mm and centers_v_mm, "
+                     "one value for each hole. Positions on a face are "
+                     "world coordinates: u is x and v is y on a top face; "
+                     "u is y and v is z on a face square to x. Holes go "
+                     "INTO the body. Leave depth_mm out for a through "
+                     "hole. A counterbore needs cbore_dia_mm and "
+                     "cbore_depth_mm; a countersink csk_dia_mm (and "
+                     "csk_angle_deg, 90 by default); a tapped hole names "
+                     "its thread (M3) instead of a diameter and is drilled "
+                     "at the tap size (the helix is not modelled).",
+        expect="a HoleFeature; the body loses the holes' volume; a through "
+               "hole adds one hole through it (genus), a blind one adds "
+               "none",
+        tags=("hole", "cut", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to drill"),
+            Slot("on_face", "selector",
+                 "the planar face the holes start on, e.g. "
+                 "faces(normal=\"+z\", at=\"max z\")"),
+            Slot("centers_u_mm", "numlist", "each hole's position along u "
+                 "on that face"),
+            Slot("centers_v_mm", "numlist", "...and along v (the same "
+                 "number of values)"),
+            Slot("dia_mm", "mm", "diameter (not for a tapped hole)",
+                 required=False, default=None),
+            Slot("depth_mm", "mm", "how deep; leave out for a through hole",
+                 required=False, default=None),
+            Slot("kind", "enum", "the kind of hole",
+                 choices=("simple", "counterbore", "countersink", "tapped"),
+                 required=False, default="simple"),
+            Slot("cbore_dia_mm", "mm", "counterbore: its diameter",
+                 required=False, default=None),
+            Slot("cbore_depth_mm", "mm", "counterbore: its depth",
+                 required=False, default=None),
+            Slot("csk_dia_mm", "mm", "countersink: its diameter at the face",
+                 required=False, default=None),
+            Slot("csk_angle_deg", "deg", "countersink: the cone's included "
+                 "angle", required=False, default=90.0),
+            Slot("thread", "enum", "tapped: the thread",
+                 choices=("M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10",
+                          "M12"), required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="mirror",
+        purpose="Reflect a body in a plane or a planar face: a mirrored "
+                "copy, the body joined to its own reflection, or the body "
+                "flipped in place.",
+        planner_note="Name the plane (xy, xz, yz with an offset) or a face "
+                     "(on_face, optionally of another body via face_body). "
+                     "operation copy needs result_name; join fuses the body "
+                     "with its reflection and needs them to touch (model "
+                     "half and mirror it in the face they share); replace "
+                     "moves the body to its reflection.",
+        expect="a MirrorFeature; the copy weighs what the original does",
+        tags=("mirror", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to reflect"),
+            Slot("plane", "enum", "the mirror plane, unless on_face is given",
+                 choices=("xy", "xz", "yz"), required=False, default="yz"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector", "mirror in this planar face instead",
+                 required=False, default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("operation", "enum", "copy, join or replace",
+                 choices=("copy", "join", "replace"), required=False,
+                 default="copy"),
+            Slot("result_name", "name", "the copy's name (operation copy)",
+                 required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="transform",
+        purpose="Move and turn a body (or a copy of it): rotate about the x, "
+                "y or z axis through any point, then translate.",
+        planner_note="The rotation is done FIRST, about the axis (x, y or "
+                     "z) through the point about_x/y/z_mm, then the body is "
+                     "moved by dx/dy/dz. A positive angle turns right-handed "
+                     "about the axis. copy_as leaves the original where it "
+                     "is and puts the moved copy under a new name; a copy "
+                     "that overlaps the original is refused.",
+        expect="a MoveFeature; the body weighs what it did, and sits where "
+               "the turn and move put it",
+        tags=("transform", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to move"),
+            Slot("dx_mm", "coord", "move along x", required=False,
+                 default=0.0),
+            Slot("dy_mm", "coord", "move along y", required=False,
+                 default=0.0),
+            Slot("dz_mm", "coord", "move along z", required=False,
+                 default=0.0),
+            Slot("rotate_deg", "deg", "turn, right-handed about the axis",
+                 required=False, default=0.0),
+            Slot("axis", "enum", "the axis it turns about",
+                 choices=("x", "y", "z"), required=False, default="z"),
+            Slot("about_x_mm", "coord", "a point the axis passes through: x",
+                 required=False, default=0.0),
+            Slot("about_y_mm", "coord", "...y", required=False, default=0.0),
+            Slot("about_z_mm", "coord", "...z", required=False, default=0.0),
+            Slot("copy_as", "name", "make the moved copy under this name "
+                 "and keep the original", required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="split",
+        purpose="Cut a body in two by a plane or the plane of a planar "
+                "face; keep one side, or both as two bodies.",
+        planner_note="The plane is a named plane with an offset, or a face "
+                     "(on_face, optionally of another body via face_body). "
+                     "keep=above keeps the side the plane's normal points "
+                     "to (xy +z, yz +x, xz -y; a face's outward normal); "
+                     "below the other; both makes two bodies: body_name "
+                     "keeps the side below and other_name takes the side "
+                     "above. A side that would be several pieces is "
+                     "refused.",
+        expect="a SplitFeature; the two sides' volumes add up to the "
+               "original's",
+        tags=("split", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to cut"),
+            Slot("plane", "enum", "the plane, unless on_face is given",
+                 choices=("xy", "xz", "yz"), required=False, default="xy"),
+            Slot("offset_mm", "coord", "move the plane along its normal",
+                 required=False, default=0.0),
+            Slot("on_face", "selector", "cut at this planar face's plane "
+                 "instead", required=False, default=None),
+            Slot("face_body", "name",
+                 "the body that face belongs to (default body_name)",
+                 required=False, default=None),
+            Slot("keep", "enum", "which side to keep",
+                 choices=("above", "below", "both"), required=False,
+                 default="both"),
+            Slot("other_name", "name", "keep=both: the name of the side "
+                 "above the plane", required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="pattern_along",
+        purpose="Copies of a body at equal spacing along a path (a line, an "
+                "arc or a spline), optionally turned to follow it.",
+        planner_note="The body is the first copy, and it should sit at the "
+                     "path's first point. count includes it; the copies are "
+                     "named Body_2, Body_3, ... Give the path as points "
+                     "and say whether it is a polyline, a spline or an arc "
+                     "(three points). Two points make a straight row in "
+                     "any direction. align=yes turns each copy to follow "
+                     "the path's direction. Copies that overlap are "
+                     "refused.",
+        expect="count - 1 new bodies; the spacing is the path's length "
+               "divided by count - 1",
+        tags=("pattern", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to repeat"),
+            Slot("path_points_mm", "points3",
+                 "the path, from its start: x,y,z; x,y,z; ..."),
+            Slot("count", "num", "how many bodies there are AFTERWARDS, "
+                 "including the original"),
+            Slot("path_style", "enum", "how the path runs through its points",
+                 choices=("polyline", "spline", "arc"), required=False,
+                 default="polyline"),
+            Slot("align", "enum", "turn each copy to follow the path",
+                 choices=("no", "yes"), required=False, default="no"),
         ),
         template="",
     ),
