@@ -504,4 +504,22 @@ check("  ...and one that built nothing in place leaves the last one standing",
 check("  ...and a run started from the session carries it",
       pipeline._context_from_session(_sess).recipe == _recipe)
 
-raise SystemExit(report(min_checks=100))
+# The acceptance list (MAX-44) belongs to the design: it is folded back into the
+# session, read back by the next turn, saved with it, and forgotten with it.
+_item = {"id": "tall", "says": "60 mm tall", "kind": "size", "axis": "z",
+         "lo": 59.0, "hi": 61.0, "revised": 1, "was": "z extent: 59 to 61 mm"}
+_ctx3 = pipeline.PipelineContext(brief="box")
+_ctx3.acceptance = [_item]
+_sess3 = S.DesignSession(id="acc")
+pipeline._absorb(_sess3, _ctx3, "not done (1 acceptance item not met)")
+check("a run folds its acceptance list into the session",
+      _sess3.acceptance == [_item] and _sess3.ended.startswith("not done"))
+check("  ...which survives the file", S.DesignSession.from_dict(
+    json.loads(json.dumps(_sess3.to_dict()))).acceptance == [_item])
+check("  ...and the next turn's context starts from it, as a copy",
+      pipeline._context_from_session(_sess3).acceptance == [_item]
+      and pipeline._context_from_session(_sess3).acceptance is not _sess3.acceptance)
+_sess3.start_new_design("a vase")
+check("  ...and a new design forgets it", _sess3.acceptance == [])
+
+raise SystemExit(report(min_checks=104))

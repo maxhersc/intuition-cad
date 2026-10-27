@@ -240,6 +240,13 @@ class Row:
     #: (and on every row written before this field). OUTCOME, for the reason
     #: in the module docstring.
     commit: str = ""
+    #: The acceptance list (`acceptance.py`, MAX-44) at the end of the run: how
+    #: many items it held, how many passed, and how many were not met (given up
+    #: or still failing). 0/0/0 on the pipeline, which declares none, and on
+    #: every row written before this field.
+    items: int = 0
+    items_passed: int = 0
+    items_given_up: int = 0
     #: The models and switches THIS run used. See the module docstring: this is
     #: filled at record time and never at read time.
     config: dict = field(default_factory=dict)
@@ -429,7 +436,8 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         batches: int = 0, labelled: int = 0,
         seconds: float = 0.0, usage: dict | None = None,
         config: dict | None = None, entry: str = "",
-        instruction: str = "", commit: str | None = None) -> Row:
+        instruction: str = "", commit: str | None = None,
+        items: int = 0, items_passed: int = 0, items_given_up: int = 0) -> Row:
     """Build one row. Pure: reads the clock and the usage table, writes nothing.
 
     *usage* defaults to `llm.usage_by_agent()` and is summed here rather than
@@ -463,6 +471,8 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         entry=str(entry or ""),
         instruction=(instruction or "")[:MAX_BRIEF_CHARS],
         commit=commit_now() if commit is None else str(commit),
+        items=int(items), items_passed=int(items_passed),
+        items_given_up=int(items_given_up),
     )
 
 

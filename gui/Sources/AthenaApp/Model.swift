@@ -1133,7 +1133,9 @@ final class AppModel {
             }
             designs[i].status = .running
         case "pipeline_done":
-            finishRun(i, as: .done)
+            // A run that did not meet its acceptance list ends "not done":
+            // the closing stage is marked as a warning, not as finished.
+            finishRun(i, as: (e["ended"] as? String ?? "completed") == "completed" ? .done : .warning)
             if let summary = e["summary"] as? String, !summary.isEmpty {
                 designs[i].items.append(Item(kind: .text, text: summary))
             }

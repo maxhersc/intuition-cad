@@ -589,7 +589,12 @@ class Renderer:
 
     def _on_pipeline_done(self, ev: dict) -> None:
         self._ended = time.monotonic()
-        self._settle("✓", NORM)
+        # A run that did not meet its acceptance list is not a finished one,
+        # and the row that closes it must not look like one (MAX-44).
+        ended = str(ev.get("ended") or "completed")
+        finished = ended == "completed"
+        self._settle("✓" if finished else "✗", NORM if finished else BRIGHT,
+                     "" if finished else ended)
         self._stop_live()
         self.running = False
         summary = _flat(ev.get("summary", ""))

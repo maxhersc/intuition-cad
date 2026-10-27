@@ -611,6 +611,12 @@ class PipelineContext:
     # Design-gate findings that survived the replan budget — carried to the
     # builder so an unresolved defect is never silently dropped.
     design_notes: list[str] = field(default_factory=list)
+    #: The acceptance list the one agent holds for this design (`acceptance.py`)
+    #: and, once `done` has been decided, how the run ends if not "completed"
+    #: and the tally of the items (`acceptance.tally`). Empty on the pipeline.
+    acceptance: list = field(default_factory=list)
+    ended_word: str = ""
+    acceptance_tally: dict = field(default_factory=dict)
     #: Every change the design reviewer has asked for in THIS run, across
     #: every gate it ran. A gate after a builder bounce starts with no memory
     #: of the one before it, and 20261002_145745's first gate asked for a
@@ -8038,6 +8044,12 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         lines.append(f"error:  {error}")
     if ctx.requirements:
         lines.append(f"part:   {ctx.requirements.get('part', '?')}")
+    if ctx.acceptance_tally:
+        t = ctx.acceptance_tally
+        lines.append(f"acceptance: {t.get('items', 0)} items, {t.get('passed', 0)} "
+                     f"passed, {t.get('failed', 0)} failed, "
+                     f"{t.get('given_up', 0)} given up, "
+                     f"{t.get('unmeasured', 0)} not measured")
     if ctx.materials_plan:
         lines.append(f"material: {ctx.materials_plan.get('material', '?')}")
 
@@ -8156,6 +8168,10 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         seconds=ctx.spend.elapsed() if ctx.spend is not None else 0.0,
         entry=ctx.entry,
         instruction=ctx.instruction,
+        items=ctx.acceptance_tally.get("items", 0),
+        items_passed=ctx.acceptance_tally.get("passed", 0),
+        items_given_up=(ctx.acceptance_tally.get("given_up", 0)
+                        + ctx.acceptance_tally.get("failed", 0)),
     ), log_dir=run_dir.parent)
 
 
@@ -8228,6 +8244,7 @@ def _context_from_session(sess: "design_session.DesignSession",
                              if reference_image is None else False),
         image_kind=sess.image_kind,
         design_notes=list(sess.design_notes or []),
+        acceptance=[dict(i) for i in (sess.acceptance or []) if isinstance(i, dict)],
         gated=sess.gated,
         notes=sess.note_texts(),
         recipe=list(sess.recipe or []),
@@ -8262,6 +8279,7 @@ def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
                           if ctx.build_outcome is not None else None)
     sess.gated = ctx.gated
     sess.design_notes = list(ctx.design_notes)
+    sess.acceptance = [dict(i) for i in ctx.acceptance]
     sess.stage = ctx.stage
     sess.ended = ended
     # The state the run ended in is what the document is now. A run that
@@ -9009,10 +9027,13 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
     finally:
         clear_budget()
 
-    _write_outcome(run_dir, ctx, "completed", summary=run.summary)
-    _close_session(session, ctx, run_dir, "completed")
+    # A run that handed in an acceptance list it did not meet (or never said
+    # `done` after building) ends as what it was, not as "completed".
+    ended = ctx.ended_word or "completed"
+    _write_outcome(run_dir, ctx, ended, summary=run.summary)
+    _close_session(session, ctx, run_dir, ended)
     emit("state", state=ctx.state, state_text=ctx.state_text)
-    emit("pipeline_done", summary=run.summary)
+    emit("pipeline_done", summary=run.summary, ended=ended)
 
 
 def run_pipeline(brief: str, reference_image: Path | None = None,

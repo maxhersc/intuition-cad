@@ -30,16 +30,26 @@ number. The recipe is the record; the plan is its index.
 `python pipeline.py` it is `__main__`, and importing it again would build a
 second copy whose event sink nothing reads (CLAUDE.md, tui hand-off).
 
-NOT BUILT HERE, on purpose (FRONTIER.md 6.1 / 6.2): the guarded `script` tool,
-the acceptance-list contract that refuses `done`, the MCP server. `done` reports
-the findings still open instead of refusing.
+THE CONTRACT FOR "DONE" (FRONTIER.md 6.2, MAX-44, `acceptance.py`). Before it
+builds, the agent declares the acceptance list with `accept`: checkable items
+with the numbers from the brief. Every build step and `check` report how many
+pass; `done` is REFUSED while a measured item fails, naming the item and its
+number, unless the agent gives that item up by name with a reason. The summary
+the run ends with carries each item's result as the harness measured it, and a
+run that gave an item up (or built and never said `done`) ends `not done` in
+`summary.txt`, the ledger and the UI, not `completed`.
+
+NOT BUILT HERE, on purpose (FRONTIER.md 6.1 / 6.2): the guarded `script` tool
+(MAX-45) and the MCP server.
 """
 
 from __future__ import annotations
 
 import json
 
+import acceptance
 import anthropic_client as AC
+import backend
 import design_checks
 import fusion_actions
 import llm
@@ -70,14 +80,23 @@ HOW YOU WORK
   happens or it is refused and the part is unchanged, and a refusal says why.
   Copy body names exactly. Every length is mm. Give `why` (one short line) so the
   recipe reads as a plan.
-- After a feature that matters, call `check`: it measures the part and lists the
-  findings with numbers. A BLOCKING finding is a defect to fix, not to explain.
+- Before you build, call `accept` with the ACCEPTANCE LIST: 3 to 8 items that
+  turn the request into numbers the harness can measure (a size, a volume, a body
+  count, a gap, a wall). Use the person's numbers; where they gave none, choose
+  one and say so. A judgement no number settles ("looks like a vase") may be an
+  item of kind `stated`; it is reported as not measured, never as passed.
+- After a feature that matters, call `check`: it measures the part against the
+  acceptance list and lists the findings with numbers. A BLOCKING finding is a
+  defect to fix, not to explain. Every build step also reports how many items pass.
 - To change a part that already exists, use `rewind` (numbers on the recipe, then
   a replay) rather than building a second copy.
 - Ask the person (`ask_user`) only when a size you cannot choose is missing. A
   size they did not give is yours to choose; say what you chose.
-- Call `done` when the part is finished, with a plain summary. Say what is not as
-  asked. A part with an open blocking finding is not finished.
+- Call `done` when the part is finished, with a plain summary. `done` is REFUSED
+  while a measured item fails or a blocking finding is open: fix the part. Do not
+  re-declare an item to make it pass; a rewritten item is reported as revised.
+  If an item truly cannot be met, name it in `give_up` with the reason: the run
+  then ends as NOT DONE, and the report says which item and why.
 - Answer a question that needs no tool in plain text, with no tool call.
 """
 
@@ -152,9 +171,30 @@ def core_tools() -> list[dict]:
          "description": "Read the part as measured right now: bodies with sizes "
                         "and volumes, faces, parameters, the timeline.",
          "input_schema": _object()},
+        {"name": "accept",
+         "description": "Declare the ACCEPTANCE LIST: what the part must be, as "
+                        "items the harness measures. Call it before building, "
+                        "and again to add an item; an item with an id you "
+                        "already used replaces it (and is reported as revised). "
+                        "Items are never removed: an item that cannot be met is "
+                        "given up at `done`. Kinds:\n" + "\n".join(
+                            f"- {k}: {v}" for k, v in acceptance.KINDS.items()),
+         "input_schema": {"type": "object", "properties": {
+             "items": {"type": "array", "items": {
+                 "type": "object",
+                 "properties": {
+                     "id": {"type": "string",
+                            "description": "short name: lower-case, digits, - _"},
+                     "says": {"type": "string",
+                              "description": "what it asks for, one sentence, "
+                                             "in the person's words"},
+                     "kind": {"type": "string", "enum": list(acceptance.KINDS)}},
+                 "required": ["id", "says", "kind"]}}},
+             "required": ["items"]}},
         {"name": "check",
          "description": "Measure the part as it stands and list the findings "
-                        "with numbers. BLOCKING ones are defects.",
+                        "with numbers, then the acceptance list item by item. "
+                        "BLOCKING findings are defects.",
          "input_schema": _object()},
         {"name": "rewind",
          "description": "Change the part built so far by changing its recipe "
@@ -170,10 +210,20 @@ def core_tools() -> list[dict]:
          "input_schema": {"type": "object", "properties": {
              "question": {"type": "string"}}, "required": ["question"]}},
         {"name": "done",
-         "description": "End the run. State plainly what was built and anything "
-                        "that is not as asked.",
+         "description": "End the run. Refused while a measured acceptance item "
+                        "fails or a blocking finding is open. State plainly "
+                        "what was built and anything that is not as asked; the "
+                        "harness adds each item's measured result.",
          "input_schema": {"type": "object", "properties": {
-             "summary": {"type": "string"}}, "required": ["summary"]}},
+             "summary": {"type": "string"},
+             "give_up": {"type": "array", "description":
+                         "Items you could not meet, each with the reason. The "
+                         "run then ends as not done.",
+                         "items": {"type": "object", "properties": {
+                             "id": {"type": "string"},
+                             "why": {"type": "string"}},
+                             "required": ["id", "why"]}}},
+             "required": ["summary"]}},
     ]
 
 
@@ -212,6 +262,11 @@ class _Run:
         self.calls = self.actions = self.failures = 0
         self.summary = ""
         self.finished = False
+        self.refusals = 0
+        self.settled: list = []
+        #: The acceptance list, the same list object the context and the
+        #: session hold, so what is declared is what is saved.
+        self.items = ctx.acceptance
         if ctx.plan is None:
             ctx.plan = {"parameters": [], "steps": [], "design_intent": {}}
         ctx.plan.setdefault("parameters", [])
@@ -223,16 +278,55 @@ class _Run:
         self.ctx.refresh_state()
         return self.ctx.state_text, False
 
+    def findings(self):
+        return design_checks.check_geometry(self.ctx.plan, self.ctx.state,
+                                            self.ctx.requirements)
+
+    def results(self, deep: bool, found=None):
+        """The acceptance list against the part as it stands. *deep* also asks
+        the kernel the geometric questions (a gap, an overlap, a wall), which
+        take a moment; the cheap pass is arithmetic over the state."""
+        found = self.findings() if found is None else found
+        return acceptance.evaluate(
+            self.items, self.ctx.state, measure=_measure if deep else None,
+            blocking=[f"{f.code}: {f.text}" for f in found if f.blocking])
+
+    def acceptance_line(self) -> str:
+        """One line after an operation, once there is a list to report on."""
+        if not self.items:
+            return ""
+        return "\n" + acceptance.digest(self.results(deep=False))
+
     def check(self, _args):
         self.ctx.refresh_state()
-        found = design_checks.check_geometry(self.ctx.plan, self.ctx.state,
-                                             self.ctx.requirements)
+        found = self.findings()
         lines = [f"{'BLOCKING' if f.blocking else 'note'} {f.code}: {f.text}"
                  for f in found]
-        head = llm.state_digest(self.ctx.state)
-        return (head + "\n" + ("\n".join(lines) if lines else
-                               "No findings: nothing the checks can measure objects."),
-                False)
+        out = (llm.state_digest(self.ctx.state) + "\n"
+               + ("\n".join(lines) if lines else
+                  "No findings: nothing the checks can measure objects."))
+        if self.items:
+            out += "\n" + acceptance.report(
+                self.items, self.results(deep=True, found=found))
+        else:
+            out += ("\nThere is no acceptance list yet: declare it with "
+                    "`accept` before `done`.")
+        return out, False
+
+    def accept(self, args):
+        merged, problems, notes = acceptance.merge(self.items, args.get("items"))
+        if merged is None:
+            return ("REFUSED, and the list is as it was:\n- "
+                    + "\n- ".join(problems)), True
+        self.items[:] = merged
+        self.ctx.refresh_state()
+        out = (f"The acceptance list holds {len(self.items)} item(s)."
+               + ("".join(f"\n{n}" for n in notes)))
+        if all(i["kind"] == "stated" for i in self.items):
+            out += ("\nEvery item is a judgement, so nothing but `check`'s own "
+                    "findings can refuse `done`: add the numbers the request "
+                    "gave.")
+        return out + "\n" + acceptance.digest(self.results(deep=False)), False
 
     def ask_user(self, args):
         question = str(args.get("question") or "").strip()
@@ -242,15 +336,27 @@ class _Run:
 
     def done(self, args):
         said = str(args.get("summary") or "").strip() or "Done."
+        give_up, bad = acceptance.parse_give_up(args.get("give_up"))
+        if bad:
+            return "`done` REFUSED: " + "; ".join(bad) + ".", True
+        if self.actions and not self.items:
+            return ("`done` REFUSED: this turn built the part and declared no "
+                    "acceptance list. Call `accept` with the numbers the "
+                    "request asked for, check the part against them, then call "
+                    "`done` again."), True
         self.ctx.refresh_state()
-        open_ = [f"{f.code}: {f.text}" for f in design_checks.check_geometry(
-            self.ctx.plan, self.ctx.state, self.ctx.requirements) if f.blocking]
-        if open_:
-            said += (f" {len(open_)} blocking finding(s) still open: "
-                     + "; ".join(_clip(t, 160) for t in open_[:3]))
+        results = self.results(deep=True)
+        why = acceptance.refusal(results, give_up)
+        if why:
+            self.refusals += 1
+            return why, True
+        settled = acceptance.settle(results, give_up)
+        self.settled = settled
         if not self.ctx.recipe:
             said += " (Nothing was built.)"
-        self.summary, self.finished = said, True
+        block = acceptance.report(self.items, settled)
+        self.summary = said + ("\n" + block if block else "")
+        self.finished = True
         return "Run ended.", False
 
     def rewind(self, args):
@@ -269,7 +375,7 @@ class _Run:
             return f"DID NOT BUILD: {why}", True
         self.actions += len(rewound.changed)
         return ("Changed the part: " + "; ".join(rewound.lines[:6])
-                + ". " + llm.state_digest(ctx.state)), False
+                + ". " + llm.state_digest(ctx.state) + self.acceptance_line()), False
 
     def action(self, action_id, args):
         pl, ctx = self.pl, self.ctx
@@ -327,10 +433,11 @@ class _Run:
                     ctx.plan["parameters"].append(
                         {"name": name, "value_mm": value, "description": ""})
         out = _clip(response.get("stdout") or "ok", 600)
-        return f"OK. {out}\n{llm.state_digest(ctx.state)}", False
+        return (f"OK. {out}\n{llm.state_digest(ctx.state)}"
+                + self.acceptance_line()), False
 
     def dispatch(self, call):
-        handler = {"state": self.state, "check": self.check,
+        handler = {"state": self.state, "check": self.check, "accept": self.accept,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
         try:
@@ -345,6 +452,14 @@ class _Run:
         return f"There is no tool `{call.name}`.", True
 
 
+def _measure(query: str, **args):
+    """`llm.measure` for the acceptance list: where the CAD has no such
+    measurement (Fusion) the item is NOT MEASURED, not failed."""
+    if not backend.is_kernel():
+        raise acceptance.Unavailable(llm.MEASURE_NEEDS_KERNEL)
+    return llm.measure(query, **args)
+
+
 def _context_text(pl, user_input, history, sess) -> str:
     """The volatile part of the first message: the part now, and the words."""
     parts = []
@@ -353,6 +468,11 @@ def _context_text(pl, user_input, history, sess) -> str:
                      "names them by these numbers):\n" + rewind_edit.numbered(sess.recipe))
     else:
         parts.append("NOTHING IS BUILT YET.")
+    if sess.acceptance:
+        parts.append("THE ACCEPTANCE LIST SO FAR (`accept` adds or revises; "
+                     "`done` is held to it):\n" + "\n".join(
+                         f"- {i['id']}: {i['says']} [{acceptance.describe(i)}]"
+                         for i in sess.acceptance))
     faces = pl._lead_faces_block(sess)
     if faces:
         parts.append(faces)
@@ -396,6 +516,7 @@ def turn(pl, user_input: str, history: list, sess, reference_image=None):
         ctx.stage = pl.STAGES[4]
         pl.emit("stage", label="Working on the part", agent="geometryAgent")
         reply = _loop(pl, state, user_input, history, sess, reference_image)
+        _end_word(state, ctx)
         ctx.stage = pl.STAGES[7]
         ctx.attempts.append(pl.BuildOutcome(
             phase="geometry", ended="done" if state.finished else "cap",
@@ -408,6 +529,34 @@ def turn(pl, user_input: str, history: list, sess, reference_image=None):
     if not state.actions and not state.finished:
         return pl.LeadResult("chat", run.summary, tool="chat")
     return pl.LeadResult("run", run.summary, tool="one_agent")
+
+
+def _end_word(state, ctx) -> None:
+    """Decide how the run ends, from the acceptance results.
+
+    `done` accepted: the settled results (an item given up reads as given up).
+    No `done` after building: the results as they stand, and the summary says
+    so, with every item's number, instead of "completed".
+    """
+    built = bool(state.actions)
+    if state.finished:
+        results = state.settled
+    elif built:
+        try:
+            ctx.refresh_state()
+            results = state.results(deep=True)
+        except (llm.PipelineCancelled, llm.PipelineError):
+            raise
+        except Exception:    # noqa: BLE001 — an epitaph never costs the run
+            results = []
+        block = acceptance.report(state.items, results)
+        if block:
+            state.summary += "\n" + block
+    else:
+        results = []
+    ctx.acceptance_tally = acceptance.tally(results) if results else {}
+    word = acceptance.ended_word(results, finished=state.finished, built=built)
+    ctx.ended_word = "" if word == "completed" else word
 
 
 def _loop(pl, state, user_input, history, sess, reference_image) -> str:
