@@ -1324,7 +1324,7 @@ PARAM_PATH = plan(
            "(0,0,body_height); revolve that circle of diameter body_dia "
            "360 deg about Z -> 'MugBody'.",
            "3. [shell_body] Shell 'MugBody', removing the top face.",
-           "4. [sweep_handle] Sketch the handle path as an arc: start point "
+           "4. [sweep] Sketch the handle path as an arc: start point "
            "at (handle_sweep_radius,0,handle_attach_low_z), mid point at "
            "(handle_sweep_radius+10,0,(handle_attach_low_z+"
            "handle_attach_high_z)/2), end point at (handle_sweep_radius,0,"
@@ -3524,17 +3524,16 @@ check("  ...including a batched step that makes a body and then uses it",
       ]) == [],
       "the wedge is made and consumed in one step — CONSTRUCTION_STRATEGY's "
       "own build-the-complement move")
-# `sweep_handle` is tagged `handle` rather than `body` — for what it is FOR,
-# not for what it makes — and it makes a solid like any other body-maker. The
-# one hand-written entry in `_body_making_actions`, and without it every swept
-# handle's own name is reported as a body the plan never made.
+# `sweep` makes a solid like any other body-maker, and it is tagged for it, so
+# `_body_making_actions` needs no hand-written entry: derived from the tags, a
+# swept handle's own name is not reported as a body the plan never made.
 check("a swept handle names the solid it makes, not one it is missing",
       _bodies([
           "1. [revolve_profile] Revolve the half-profile -> body 'MugBody'.",
-          "2. [sweep_handle] Sweep a Ø11 section along the arc onto 'MugBody' "
+          "2. [sweep] Sweep a Ø11 section along the arc onto 'MugBody' "
           "-> body 'Grip'.",
       ]) == [],
-      "sweep_handle is a body-maker whatever its tag says")
+      "sweep is a body-maker, by its tag")
 check("a lowercase name is missed rather than misreported",
       _bodies(["1. [extrude_rectangle] Extrude an 80 x 40 panel -> body 'block'.",
                "2. [fillet_edges] Fillet R1 on 'lid'."]) == [],

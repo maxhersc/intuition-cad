@@ -145,7 +145,7 @@ MUG_PLAN = {
         "foot, 95 tall -> solid 'Mug'",
         "3. [shell_body] Shell 'Mug', wall 3.5, open at the top; the cavity "
         "runs 91.5 deep",
-        "4. [sweep_handle] Sweep a Ø11 handle from z=18 to z=85, 30 clear",
+        "4. [sweep] Sweep a Ø11 handle along an arc from z=20 to z=80, joined",
         "5. [fillet_edges] Fillet the rim R1",
         "6. [chamfer_edges] Chamfer the base 1 mm",
     ],
@@ -160,10 +160,11 @@ BUILD = [
                   "height_mm": 95}},
         {"action": "shell_body",
          "args": {"body_name": "Mug", "wall_mm": 3.5, "open_face": "top"}}]},
-    {"tool": "run_action", "plan_step": 4, "action": "sweep_handle",
-     "args": {"body_name": "Mug", "attach_dia_mm": 83.6, "wall_mm": 3.5,
-              "top_z_mm": 85, "bottom_z_mm": 18, "clear_depth_mm": 30,
-              "section_dia_mm": 11, "attach_dia_bottom_mm": 74.5}},
+    {"tool": "run_action", "plan_step": 4, "action": "sweep",
+     "args": {"body_name": "Mug",
+              "path_points_mm": "40,0,80; 80,0,50; 36,0,20",
+              "profile_dia_mm": 11, "path_style": "arc",
+              "operation": "join"}},
     {"tool": "run_actions", "plan_step": 5, "actions": [
         {"action": "fillet_edges",
          "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}},
@@ -197,10 +198,10 @@ check("THE REVIEW'S OWN ARITHMETIC HAS NO BLOCKING OBJECTION TO IT",
       not blocking, [str(f) for f in blocking])
 check("the state text the next prompt carries describes that mug",
       "Mug (solid)" in ctx.state_text and "top opening" in ctx.state_text
-      and "at x -42.4..80.5" in ctx.state_text
+      and "at x -42.4..85.5" in ctx.state_text
       and "1 hole(s) through it" in ctx.state_text, ctx.state_text)
 check("the builder was sent the kernel sheet, with this plan's slots",
-      "Athena's CAD kernel" in PROMPTS[0] and "attach_dia_mm" in PROMPTS[0]
+      "Athena's CAD kernel" in PROMPTS[0] and "path_points_mm" in PROMPTS[0]
       and "adsk" not in PROMPTS[0], PROMPTS[0][:200])
 check("all four review renders were written where the sheet reads them",
       llm.RENDER_PATH.exists()
@@ -335,9 +336,9 @@ check("the next run is moved to a new design and told so",
 check("which is empty", ctx.state["bodies"] == [] and ctx.state["timeline"] == []
       and ctx.state["parameters"] == [], ctx.state)
 
-answer = llm.api_lookup("ops.sweep_handle")
+answer = llm.api_lookup("ops.sweep")
 check("an API lookup is answered from the live kernel, with the real arguments",
-      "attach_dia_mm" in answer and "clear_depth_mm" in answer, answer)
+      "path_points_mm" in answer and "profile_dia_mm" in answer, answer)
 answer = llm.api_lookup("Shape.makeFillet")
 check("and it knows the kernel's own solids", "makeFillet" in answer, answer)
 answer = llm.api_lookup("ops.shel_body")

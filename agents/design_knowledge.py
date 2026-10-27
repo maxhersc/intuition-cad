@@ -708,8 +708,8 @@ never happened), and the void still the size the plan gave it.
 # The lever paragraph is the load-bearing half. That run's design gate did not
 # have ATTACHMENT in its rubric, reasoned about the join from scratch, and
 # rejected a correct Ø9 handle for a defect the harness had already made
-# impossible — `fusion_actions.sweep_handle` solves the embed against the cap
-# tilt and bounds it at wall/2, so a thick member cannot reach the cavity. Its
+# impossible — the removed `sweep_handle` action solved the embed against the
+# cap tilt and bounded it at wall/2, so a thick member could not reach the cavity. Its
 # prescription, "reduce handle diameter to ≤ wall thickness (e.g. Ø3 mm)", was
 # copied into the next plan parenthetical and all. A reviewer that pulls the
 # wrong lever writes the defect itself, so say which lever it is.
@@ -1611,9 +1611,9 @@ concluding a form cannot be built here:
 4. MAKE THE HARD FEATURE SEPARATELY AND PUT IT ON. A feature that will not cut
    into the finished body — because the face it needs is gone, or because the
    body is already hollow — is built as its own solid while the geometry is
-   still simple, and joined. [sweep_handle] is this move and it is not special
-   to handles: a boss, a rib, a lug, a spout, a foot, a bracket arm are all
-   the same thing.
+   still simple, and joined. A swept handle, carried along its path and
+   joined, is this move and it is not special to handles: a boss, a rib, a
+   lug, a spout, a foot, a bracket arm are all the same thing.
 
 5. MAKE ONE AND REPEAT IT. Anything that appears N times around an axis or
    along a line is one feature plus [pattern_circular], [pattern_rectangular]

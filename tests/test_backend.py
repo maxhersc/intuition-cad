@@ -90,7 +90,7 @@ section("The catalog: all of it on Fusion, the ported part on the kernel")
 
 ALL = [a.id for a in fusion_actions.ACTIONS if not a.kernel_only]   # Fusion lists no kernel-only action
 check("on Fusion the catalog is every action", fusion_actions.ids() == ALL
-      and len(ALL) == 42, len(fusion_actions.ids()))
+      and len(ALL) == 41, len(fusion_actions.ids()))
 check("on Fusion an action renders its Fusion template",
       "root." in fusion_actions.render(
           fusion_actions.get("shell_body"),
@@ -106,7 +106,7 @@ check("every ported id is a real catalog action",
 # id goes vacuous, or red, the day that action lands.
 REAL_PORTED = fusion_actions.KERNEL_PORTED
 fusion_actions.KERNEL_PORTED = frozenset({
-    "user_parameters", "revolve_profile", "shell_body", "sweep_handle",
+    "user_parameters", "revolve_profile", "shell_body", "hole",
     "fillet_edges", "combine"})
 
 with on_kernel():
@@ -170,7 +170,7 @@ with on_kernel():
           and "[spur_gear]" not in planner)
     builder = fusion_actions.builder_view()
     check("the builder is shown only what the kernel can build",
-          "[sweep_handle]" in builder and "[gear_train]" not in builder)
+          "[hole]" in builder and "[gear_train]" not in builder)
     check("the reviewer is shown only what the kernel can build",
           "[combine]" in fusion_actions.reviewer_view()
           and "[joint_limit]" not in fusion_actions.reviewer_view())
@@ -239,7 +239,7 @@ finally:
         fusion_actions._BY_ID.pop(_gone, None)
 
 check("back on Fusion the whole catalog is there again",
-      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 42)
+      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 41)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Preflight: a kernel script is checked as a kernel script")

@@ -4198,13 +4198,8 @@ def _through_pocket_findings(plan: dict | None) -> list[Finding]:
 #: reason: an action added later is covered the day it lands, and one renamed
 #: cannot leave a stale name behind.
 #:
-#: `sweep_handle` is in by hand and is the one entry that is: it is tagged
-#: `handle` rather than `body` because of what it is FOR, and it makes a solid
-#: like any other body-maker. Getting that wrong would report every swept
-#: handle's own name as a body the plan never made.
 def _body_making_actions() -> set[str]:
-    made = {a.id for a in fusion_actions.ACTIONS if "body" in a.tags}
-    return made | {"sweep_handle"}
+    return {a.id for a in fusion_actions.ACTIONS if "body" in a.tags}
 
 
 def plan_bodies(plan: dict | None) -> list[str]:

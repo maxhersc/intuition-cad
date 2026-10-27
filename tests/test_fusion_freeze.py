@@ -42,7 +42,7 @@ FROZEN = frozenset({
     "pattern_circular", "pattern_rectangular", "perforate_surface",
     "pin_socket", "radial_ribs", "revolve_curved_profile", "revolve_outline",
     "revolve_profile", "rod", "shell_body", "slot_cut", "spur_gear",
-    "stack_gear", "sweep_handle", "unfile_component", "user_parameters",
+    "stack_gear", "unfile_component", "user_parameters",
 })
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -50,8 +50,8 @@ section("The set of actions with a Fusion template is pinned")
 
 catalog = fusion_actions.ACTIONS
 ids = [a.id for a in catalog]
-check("the frozen list is the 42 actions that have a Fusion template",
-      len(FROZEN) == 42)
+check("the frozen list is the 41 actions that have a Fusion template",
+      len(FROZEN) == 41)
 check("every catalog id is unique", len(ids) == len(set(ids)))
 
 templated = {a.id for a in catalog if not a.kernel_only}

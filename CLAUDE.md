@@ -139,7 +139,7 @@ sufficient (see above).
 backend, so nothing new gets a Fusion template: not an action, the core API,
 the editor or the parts library. A new catalog action is a kernel operation
 (`kernel/athena_kernel/ops.py`) marked `Action.kernel_only=True`; Fusion
-neither lists nor renders it. `tests/test_fusion_freeze.py` pins the 42
+neither lists nor renders it. `tests/test_fusion_freeze.py` pins the 41
 actions that still have a template and fails when another gains one. A Fusion
 bug is fixed only if it blocks the fillet measurement (§11, step 3).
 
@@ -270,7 +270,7 @@ on a signal, and check the tree after any interrupted run.
 
 One line per module. The long per-module reasoning (the TUI chip, the keepawake release, the ledger columns) is in `docs/notes/layout.md`, verbatim — read it before changing that module.
 
-- `backend.py` / `kernel_client.py` / `kernel/` — which CAD a run builds in (`fusion` or `kernel`), Athena's side of the kernel, and the code that runs inside it. `kernel/athena_kernel/pick.py` — selectors: faces, edges and bodies picked by geometry, adjacency and the operation that made them (`docs/notes/action-catalog.md`, last section).
+- `backend.py` / `kernel_client.py` / `kernel/` — which CAD a run builds in (`fusion` or `kernel`), Athena's side of the kernel, and the code that runs inside it. `kernel/athena_kernel/pick.py` — selectors: faces, edges and bodies picked by geometry, adjacency and the operation that made them (`docs/notes/action-catalog.md`, last section). `kernel/athena_kernel/core.py` — the general core operations (a profile on any plane or face, extruded, revolved or lofted; holes of every kind; mirror, move, split, offset, thicken, draft, text on a face), none of them knowing what is being made (`docs/notes/action-catalog.md`, **The core operations**).
 - `llm.py` — single-agent loop **and the shared infra** (Fusion IPC, state formatting, NVIDIA client, logging, Rich console, review sheet, `check_script` preflight). `pipeline.py` imports from it; never duplicate.
 - `anthropic_client.py` / `one_agent.py` — FRONTIER.md §5. The native `anthropic` SDK behind the `Provider` object (tool_use blocks, image blocks, cache breakpoints on the tools and system prompt, streaming, none of `budget_tokens`/sampling/forced `tool_choice`), and ONE agent that takes a turn in place of the lead and the stages when `AI_CAD_AGENT=one`: tools `state`, one typed tool per catalog action, `check`, `rewind`, `ask_user`, `done`, inside `_metered_run` (budget, log, ledger condition `B` and the model). The model table is `providers.ANTHROPIC_MODELS` (`AI_CAD_EFFORT` low/medium/high picks haiku/sonnet/opus-5-5). NVIDIA and the pipeline stay the default. **No live Anthropic run has been made**: `tests/test_anthropic.py` and `tests/test_one_agent.py` drive a scripted client at the SDK boundary.
 - `instructions.py` — the single-agent system prompt (Fusion API cheatsheet).
