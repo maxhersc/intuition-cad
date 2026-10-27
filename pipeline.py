@@ -73,6 +73,7 @@ Design decisions the harness commits to (documented so they're easy to change):
 """
 
 import contextlib
+import one_agent
 import dataclasses
 import difflib
 import concurrent.futures
@@ -773,6 +774,17 @@ def call_vision_model(prompt: str, image_path: Path | None = None,
     # user picks off their own disk is usually a JPEG. `image_data_url` returns
     # None for a file that is not an image at all, which degrades to the
     # text-only review below rather than sending the model a broken URL.
+    if has_image and llm.ACTIVE.kind == "anthropic":
+        # The render goes as an image block through the native SDK; a failure
+        # degrades to the text review exactly as the other provider's does.
+        try:
+            return llm.call_anthropic_text(prompt, model=llm.VISION_MODEL,
+                                           image_path=image_path)
+        except PipelineCancelled:
+            raise
+        except Exception:  # noqa: BLE001 — degrade to text-only, don't abort
+            emit("note", text="Vision model unavailable — reviewing from state only")
+            has_image = False
     data_url = llm.image_data_url(image_path) if has_image else None
     if data_url:
         try:
@@ -10993,7 +11005,15 @@ def handle_input(user_input: str, history: list[dict],
         return None
 
     try:
-        result = lead_turn(user_input, history, sess, reference_image)
+        # AI_CAD_AGENT=one: the one agent (one_agent.py, FRONTIER.md section 5)
+        # takes the turn in place of the lead and the stages. The fast path
+        # above is still tried first: a named parameter needs no model.
+        if one_agent.enabled():
+            import sys as _sys
+            result = one_agent.turn(_sys.modules[__name__], user_input, history,
+                                    sess, reference_image)
+        else:
+            result = lead_turn(user_input, history, sess, reference_image)
     except PipelineError as exc:
         history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
         raise

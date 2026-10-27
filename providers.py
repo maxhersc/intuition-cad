@@ -22,6 +22,14 @@ retry budget before degrading.
 tuned for a flaky shared gateway that queues for minutes and 504s, and CLAUDE.md
 measures a 24x latency spread on identical work an hour apart to justify it.
 
+**A SECOND KIND OF HOST: ANTHROPIC (FRONTIER.md section 5).** `kind="anthropic"`
+says the call path is the native `anthropic` SDK (`anthropic_client.py`), not an
+OpenAI-compatible `/v1`: native tool use, image blocks, prompt caching. It is
+the same object with the same fields, so `llm.use_provider`, the ledger's
+`config_now` and the banner need no second code path. NVIDIA stays the default;
+nothing selects Anthropic except `AI_CAD_AGENT=one`, the one agent that needs it. `ModelTable` is the one place the Anthropic model ids live: the
+agent per effort level, research extraction, and vision.
+
 No model is asked anything here and Fusion is not involved, like
 `design_checks.py`, `budget.py` and `filepicker.py`.
 """
@@ -29,6 +37,7 @@ No model is asked anything here and Fusion is not involved, like
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 #: How long the HARNESS waits before each of its own retries of a call the
@@ -111,6 +120,17 @@ class Provider:
     key_env: tuple[str, ...] = ()
     #: What to print when there is no key and the host needs one.
     key_hint: str = ""
+    #: How calls are made: "openai" is an OpenAI-compatible `/v1` through the
+    #: `openai` SDK (every provider before Anthropic); "anthropic" is the native
+    #: `anthropic` SDK. `llm._get_client` and the call paths read it.
+    kind: str = "openai"
+    #: The effort level that chose `model` ("low" / "medium" / "high"), "" for
+    #: a provider with no such table. Recorded so a row says why it ran on that
+    #: model, not just which.
+    effort: str = ""
+    #: The model research extraction runs on ("" when the provider has none of
+    #: its own; the pipeline's reasoning model is used then).
+    research_model: str = ""
 
     @property
     def needs_key(self) -> bool:
@@ -151,6 +171,10 @@ class Provider:
                              (self.review_model, "review")):
             if value and value != self.model:
                 parts.append(f"{label}={value}")
+        if self.effort:
+            parts.append(f"effort={self.effort}")
+        if self.research_model and self.research_model != self.model:
+            parts.append(f"research={self.research_model}")
         parts.append(f"vision={self.vision_model}" if self.vision_model
                      else "no vision")
         if self.no_think:
@@ -160,3 +184,131 @@ class Provider:
     def summary(self) -> str:
         """The whole configuration on one line. See `notes()` about width."""
         return ", ".join([self.short(), *self.notes()])
+
+
+# ─── Anthropic: the model table, and which runtime a run uses ───────────────
+
+@dataclass(frozen=True)
+class ModelTable:
+    """Every Anthropic model id Athena uses, in one place (FRONTIER.md section 5).
+
+    The agent's model is picked by effort level; research extraction and vision
+    have one model each. For the benchmark the model is FIXED per run: the
+    effort is read once when the provider is built, never per call. This table
+    is also what the model picker (section 6.11) chooses from and what its
+    served list fills in, so nothing else in the code names a model id.
+    """
+
+    low: str
+    medium: str
+    high: str
+    research: str
+    vision: str
+
+    def agent(self, effort: str) -> str:
+        return {"low": self.low, "medium": self.medium,
+                "high": self.high}.get(effort, self.low)
+
+
+ANTHROPIC_MODELS = ModelTable(
+    low="claude-haiku-5-5",
+    medium="claude-sonnet-5-5",
+    high="claude-opus-5-5",
+    # Reading a datasheet into numbers is bounded work (FRONTIER.md 6.6 `extract`).
+    research="claude-haiku-5-5",
+    # Judging a render is the one place a weak model costs a wrong "it looks
+    # right"; Sonnet reads images well at a price a review can afford.
+    vision="claude-sonnet-5-5",
+)
+
+EFFORTS = ("low", "medium", "high")
+
+#: Low until the mapping is measured, as ANTHROPIC_PROVIDER.md proposed: the
+#: cheap model unless a run asks for more.
+DEFAULT_EFFORT = "low"
+
+AGENT_ENV = "AI_CAD_AGENT"
+EFFORT_ENV = "AI_CAD_EFFORT"
+
+#: The two runtimes: the ten-agent pipeline (default) and the one agent.
+RUNTIMES = ("pipeline", "one")
+
+
+def agent_selected(raw: str | None = None) -> str:
+    """Which runtime a run uses: `AI_CAD_AGENT` as "one", else the pipeline.
+
+    Anything that is not clearly "one" is the pipeline, for the reason
+    `gateway_retry_waits` keeps its default on a typo: a misspelt value in
+    `.env` must not be what silently moves a user onto a runtime they did not
+    pick, and the pipeline is the one that has always worked.
+    """
+    raw = os.environ.get("AI_CAD_AGENT") if raw is None else raw
+    value = (raw or "").strip().lower()
+    return "one" if value in ("one", "1", "single", "one-agent", "one_agent") \
+        else "pipeline"
+
+
+def effort_selected(raw: str | None = None) -> str:
+    """`AI_CAD_EFFORT` as low / medium / high; the default for anything else."""
+    raw = os.environ.get("AI_CAD_EFFORT") if raw is None else raw
+    value = (raw or "").strip().lower()
+    return value if value in EFFORTS else DEFAULT_EFFORT
+
+
+def anthropic_wanted() -> bool:
+    """True when the environment asks for the Anthropic provider: the one agent
+    is the only thing that selects it, so the pipeline's models never move by
+    accident."""
+    return agent_selected() == "one"
+
+
+def anthropic_key_set() -> bool:
+    """Whether `ANTHROPIC_API_KEY` is set, for a message before the first call."""
+    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+
+def anthropic_provider(env: Mapping[str, str] | None = None,
+                       table: ModelTable = ANTHROPIC_MODELS) -> Provider:
+    """The Anthropic configuration, from *env* (default: the environment).
+
+    `AI_CAD_MODEL` pins the agent's model outright (a benchmark run names the
+    model it measures); otherwise `AI_CAD_EFFORT` picks it from the table.
+    `AI_CAD_RESEARCH_MODEL` and `AI_CAD_VISION_MODEL` override those two roles.
+    The retry budget is the SDK's own (`AI_CAD_MODEL_RETRIES`, default 2) with
+    the harness's gateway layer on top, as on the other provider.
+    """
+    if env is None:
+        env = {
+            "AI_CAD_EFFORT": os.environ.get("AI_CAD_EFFORT") or "",
+            "AI_CAD_MODEL": os.environ.get("AI_CAD_MODEL") or "",
+            "AI_CAD_RESEARCH_MODEL": os.environ.get("AI_CAD_RESEARCH_MODEL") or "",
+            "AI_CAD_VISION_MODEL": os.environ.get("AI_CAD_VISION_MODEL") or "",
+            "AI_CAD_MODEL_RETRIES": os.environ.get("AI_CAD_MODEL_RETRIES") or "",
+            "AI_CAD_MODEL_TIMEOUT": os.environ.get("AI_CAD_MODEL_TIMEOUT") or "",
+            "AI_CAD_GATEWAY_RETRY_WAITS":
+                os.environ.get("AI_CAD_GATEWAY_RETRY_WAITS") or "",
+        }
+    effort = effort_selected(env.get("AI_CAD_EFFORT"))
+    model = (env.get("AI_CAD_MODEL") or "").strip() or table.agent(effort)
+    research = (env.get("AI_CAD_RESEARCH_MODEL") or "").strip() or table.research
+    vision = (env.get("AI_CAD_VISION_MODEL") or "").strip() or table.vision
+    return Provider(
+        name="anthropic",
+        host="Anthropic",
+        base_url="",        # the SDK's own default; ANTHROPIC_BASE_URL moves it
+        model=model,
+        code_model=model,
+        review_model=model,
+        vision_model=vision,
+        no_think=False,
+        max_retries=int(env.get("AI_CAD_MODEL_RETRIES") or "2"),
+        timeout=float(env.get("AI_CAD_MODEL_TIMEOUT") or "600"),
+        gateway_retry_waits=gateway_retry_waits(
+            env.get(GATEWAY_RETRY_ENV) or None),
+        key_env=("ANTHROPIC_API_KEY",),
+        key_hint=("Anthropic API key not set.\n"
+                  "  export ANTHROPIC_API_KEY=sk-ant-... or add it to .env — see .env.example"),
+        kind="anthropic",
+        effort=effort,
+        research_model=research,
+    )

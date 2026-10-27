@@ -1,7 +1,7 @@
 # Frontier pivot — design note
 
 **Status: proposal, 2026-10-14; revised 2026-10-22 and 2026-10-23.
-Nothing is built.**
+Only §5 step 1 is built (the Anthropic provider and the one agent).**
 Written to be reviewed and answered before any code. Supersedes
 `ANTHROPIC_PROVIDER.md` (its provider work becomes Phase 1 below).
 
@@ -386,6 +386,13 @@ pipeline**:
   benchmark the model is fixed per run. The table is what the model picker
   (§6.11) chooses from and what its served list fills in.
 - NVIDIA stays until the benchmark decides; it is deleted last (§8).
+
+**Built (step 1):** the provider is `anthropic_client.py` plus
+`providers.ANTHROPIC_MODELS`; the agent is `one_agent.py`, selected with
+`AI_CAD_AGENT=one` (ledger condition `B`, the model recorded). Its tools are
+`state`, one typed tool per catalog action, `check`, `rewind`, `ask_user` and
+`done`; `done` reports open findings and does not refuse (that is §6.2.1).
+**Not verified: no live Anthropic run has been made.**
 
 Then re-run the §4.1 briefs as condition B with only these tools. That
 measures what the existing harness is worth to a frontier model before

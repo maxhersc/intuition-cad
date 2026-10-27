@@ -415,7 +415,15 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_MAX_RUN_CALLS` | off | Agent-call ceiling for one run. |
 | `AI_CAD_LESSONS` | `1` | Carry failures that happened in **more than one** previous run into the builder's prompt, read out of `self_correction_logs/`. No model is asked what was learned. |
 | `AI_CAD_LEDGER` | `1` | Append one row per run to `self_correction_logs/runs.jsonl`. `python ledger.py` groups the rows by configuration. |
-| `AI_CAD_CONDITION` | `pipeline` | The benchmark condition a run is recorded as in the ledger (`FRONTIER.md` §4.3): `A`, `K`, `B`, `B2`, `D` or `pipeline`. Anything else is recorded as `unknown`. |
+| `AI_CAD_CONDITION` | `pipeline` | The benchmark condition a run is recorded as in the ledger (`FRONTIER.md` §4.3): `A`, `K`, `B`, `B2`, `D` or `pipeline`. Anything else is recorded as `unknown`. Unset with `AI_CAD_AGENT=one`, it is `B`. |
+| `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | Seconds the harness waits before each of its own retries of a call refused for a transient reason (429/502/503/504, no connection), on top of the SDK's. `off` turns it off. |
+| `AI_CAD_MODEL_RETRIES` | `2` | The model client's own retries of a call, before the harness layer above. |
+| `AI_CAD_MODEL_TIMEOUT` | `300` (NVIDIA), `600` (Anthropic) | Seconds a single attempt may take. |
+| `AI_CAD_AGENT` | `pipeline` | Which runtime: the ten-agent `pipeline` on NVIDIA, or `one`, ONE agent with native tool use on the Anthropic provider (`FRONTIER.md` §5). `one` needs `ANTHROPIC_API_KEY` and switches the provider for the process. |
+| `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high` picks the one agent's model from the table in `providers.py`: `claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`. Fixed for the whole run. |
+| `AI_CAD_MODEL` | — | Pins the one agent's model outright, over `AI_CAD_EFFORT`. |
+| `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The Anthropic model research extraction runs on. |
+| `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The Anthropic model that judges a render. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
 | `AI_CAD_BACKEND` | `fusion` | Which CAD a run builds in. `kernel` builds in Athena's own kernel, which Athena starts itself. See `CAD_BACKEND.md`. |

@@ -15,3 +15,8 @@ pillow>=10.1
 # depends on it); without it the system bundle is used, and without either a
 # web lookup fails its certificate check and says so.
 certifi
+# The native Anthropic SDK, for the Anthropic provider and the one agent
+# (AI_CAD_AGENT=one, FRONTIER.md section 5). Optional: NVIDIA is the default
+# and the pipeline never imports it; a run that selects it without the package
+# is told to install it.
+anthropic

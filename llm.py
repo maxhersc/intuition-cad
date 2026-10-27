@@ -37,6 +37,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import anthropic_client
 import backend
 import fusion_api_surface
 import kernel_client
@@ -4463,6 +4464,14 @@ def _get_client() -> OpenAI:
     it prints when none is set.
     """
     global _client
+    if _client is None and ACTIVE.kind == "anthropic":
+        # The native SDK, not an OpenAI-compatible client: see anthropic_client.
+        # Typed as OpenAI above for the callers that predate it; the ones that
+        # reach an Anthropic client are `call_anthropic_text` and `one_agent`.
+        try:
+            _client = anthropic_client.build_client(ACTIVE)
+        except anthropic_client.AnthropicUnavailable as exc:
+            raise PipelineError(str(exc)) from exc
     if _client is None:
         api_key = ACTIVE.api_key()
         if api_key is None:
@@ -4679,6 +4688,15 @@ def _note_usage_locked(response) -> None:
         # "reasoned 0" from "the provider never said".
         row["reasoning"] = row.get("reasoning", 0) + thought
     total = getattr(usage, "total_tokens", None)
+    if not isinstance(total, (int, float)):
+        # Anthropic reports the parts, never the sum: input, output, and the
+        # two cache counts (cache reads are billed at a tenth, but they are
+        # still context the model held, which is what this gauge measures).
+        parts = [getattr(usage, name, None) for name in (
+            "input_tokens", "output_tokens", "cache_read_input_tokens",
+            "cache_creation_input_tokens")]
+        if any(isinstance(p, (int, float)) for p in parts[:2]):
+            total = sum(p for p in parts if isinstance(p, (int, float)))
     if isinstance(total, (int, float)) and total > 0:
         _tokens_used += int(total)
         row["tokens"] += int(total)
@@ -4888,7 +4906,16 @@ def is_transient_gateway_error(exc: BaseException) -> bool:
         return False
     if isinstance(exc, APIStatusError):
         return getattr(exc, "status_code", None) in _TRANSIENT_STATUS
-    return isinstance(exc, APIConnectionError)
+    if isinstance(exc, APIConnectionError):
+        return True
+    # The `anthropic` SDK has its own exception classes with the same names and
+    # the same `status_code`. Matched by shape so this module does not import
+    # it: a timeout is still not retried, for the reason above.
+    if type(exc).__module__.split(".")[0] == "anthropic":
+        if isinstance(getattr(exc, "status_code", None), int):
+            return exc.status_code in _TRANSIENT_STATUS
+        return type(exc).__name__ == "APIConnectionError"
+    return False
 
 
 def _retry_note(text: str) -> None:
@@ -4991,6 +5018,8 @@ def call_text_model(prompt: str, model: str | None = None,
     *system* is passed to `chat_messages`; the list is built here, on the
     calling thread, because the request itself may run on a worker.
     """
+    if ACTIVE.kind == "anthropic":
+        return call_anthropic_text(prompt, model=model, system=system)
     messages = chat_messages(prompt, system)
 
     def _do_call():
@@ -5020,6 +5049,45 @@ def call_text_model(prompt: str, model: str | None = None,
             _retry_note(f"{model or MODEL} came back with nothing in its "
                         f"answer ({str(exc)[:60]}...) — asking once more")
     raise AssertionError("unreachable")
+
+
+def call_anthropic_text(prompt: str, model: str | None = None,
+                        system: str | None = None,
+                        image_path: Path | str | None = None) -> str:
+    """One Anthropic call returning text: the same job `call_text_model` does
+    on the other provider, with the render attached as an image block when
+    *image_path* is given and readable.
+
+    The standing instructions in force (`static_prefix`) become the system
+    prompt, as `chat_messages` makes them the system turn, so the cacheable
+    prefix is the same bytes from one call of an agent to the next.
+    """
+    if system is None:
+        system, prompt = _split_static(prompt, current_static_prefix())
+    content: list = []
+    block = anthropic_client.image_block(image_path) if image_path else None
+    if block is not None:
+        content.append(block)
+    content.append({"type": "text", "text": prompt})
+    messages = [{"role": "user", "content": content}]
+    use = model or MODEL
+    client = _get_client()
+    try:
+        message = call_with_gateway_retry(
+            lambda: anthropic_client.create(client, use, system, None, messages,
+                                            max_tokens=16_000))
+    except (PipelineError, PipelineCancelled):
+        raise
+    except Exception as exc:
+        raise PipelineError(f"{ACTIVE.host} API request failed: {exc}") from exc
+    note_usage(message)
+    turn = anthropic_client.read(message)
+    if turn.stop_reason == "refusal":
+        raise PipelineError(f"`{use}` declined the request (stop_reason: refusal)")
+    if not turn.text:
+        raise EmptyReply(f"`{use}` returned no text (stop_reason: "
+                         f"{turn.stop_reason or 'none'})")
+    return turn.text
 
 
 def strip_json_fence(text: str) -> str:
