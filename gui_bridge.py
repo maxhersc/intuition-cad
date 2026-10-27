@@ -59,11 +59,31 @@ Commands (app -> bridge), one object per line:
                                              recipe into the kernel. A step
                                              that fails is named, and the file
                                              is left as it was.
+    {"cmd": "edit_decision", "session": id, "edit": id,
+     "decision": "accept"|"reject"|"revert", "to": "after"|"before"
+     (revert only, default "after"), "project": path|null}
+                                          -> edit_decided, then edit_history
+                                             (and state, render and mesh when
+                                             the part went back). The user's
+                                             answer to an `edit` (FRONTIER.md
+                                             6.10): accept keeps it, reject
+                                             puts the part and the recipe back
+                                             as the edit found them, revert
+                                             goes to any earlier edit. The
+                                             part is put back by replaying a
+                                             recipe, no model. A decision that
+                                             cannot be carried out is not
+                                             recorded; `edit_decided` says why.
+    {"cmd": "edit_history", "session": id}
+                                          -> edit_history: every edit of the
+                                             design, oldest first.
 
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
 `run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `exported`,
-`design_saved`, `design_opening`, `design_opened`, `notice`. A `stage` event gains a
+`design_saved`, `design_opening`, `design_opened`, `edit_decided`, `notice`;
+the pipeline's `edit` (a change just made, with its diff) and `edit_history`
+(every edit and what the user did with it) travel as they are. A `stage` event gains a
 `display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
 `state` event is reduced to what a screen shows plus the `+N −M` feature delta,
 and a `render` event gains the image paths.
@@ -102,6 +122,7 @@ if str(ROOT) not in sys.path:
 
 import backend  # noqa: E402 — must follow _claim_stdout
 import design_store  # noqa: E402
+import edit_record  # noqa: E402
 import exports  # noqa: E402
 import filepicker  # noqa: E402
 import install_action_runner_addin as installer  # noqa: E402
@@ -354,7 +375,8 @@ class Bridge:
                 else:
                     reference = Path(attached.path)
             if demo:
-                tui.run_demo(text, self.sink, pipeline)
+                tui.run_demo(text, self.sink, pipeline,
+                             session=pipeline.get_session(session))
                 reply = None
             else:
                 # Only a drawing says what it is; a photo is the default, and
@@ -491,6 +513,10 @@ class Bridge:
             self.save_design(cmd)
         elif name == "open_design":
             self.open_design(cmd)
+        elif name == "edit_decision":
+            self.edit_decision(cmd)
+        elif name == "edit_history":
+            self.edit_history(cmd)
         else:
             self.send("notice", text=f"Unknown command {name!r}.")
 
@@ -614,6 +640,65 @@ class Bridge:
                 traceback.print_exc()
                 self.send("notice", session=session or None,
                           text=f"{type(exc).__name__}: {exc}")
+            finally:
+                self.session = None
+                self.worker = None
+                self.send("run_state", state="idle", session=session)
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
+    def edit_history(self, cmd: dict) -> None:
+        """Say every edit of a design and what became of it. Reads, never writes."""
+        session = str(cmd.get("session") or "")
+        if not session:
+            self.send("notice", text="Which design? edit_history needs a session.")
+            return
+        self.send("edit_history", session=session,
+                  edits=edit_record.history(pipeline.get_session(session).edits))
+
+    def edit_decision(self, cmd: dict) -> None:
+        """Carry out the user's answer to an edit, and say what became of it.
+
+        On the bridge's one worker, reported as a run is (`run_state`): putting
+        a part back replays its recipe, which takes seconds on a real part, and
+        nothing else may touch the document meanwhile. `pipeline.decide_edit`
+        decides what each answer means; this only carries it and tells the app.
+        """
+        session = str(cmd.get("session") or "")
+        edit = cmd.get("edit")
+        decision = cmd.get("decision")
+        if not session or not isinstance(edit, str) or not edit:
+            self.send("notice", text="edit_decision needs a session and an edit.")
+            return
+        if self.worker is not None:
+            self.send("edit_decided", session=session, edit=edit,
+                      decision=decision, ok=False,
+                      message="Another design is running. Stop it before changing this part.")
+            return
+        to = cmd.get("to") if cmd.get("to") in (edit_record.AFTER, edit_record.BEFORE) \
+            else edit_record.AFTER
+        project = cmd.get("project")
+        project = project if isinstance(project, str) and project else None
+        self.session = session
+        self.send("run_state", state="running", session=session)
+
+        def work() -> None:
+            try:
+                self._timeline = None
+                result = pipeline.decide_edit(session, edit, str(decision or ""), to)
+                self.send("edit_decided", session=session, edit=edit,
+                          decision=result.decision or decision, ok=result.ok,
+                          message=result.message)
+                # The part going back emitted its own `state`, which the sink
+                # follows with the mesh; the design file is rewritten here.
+                if result.ok and decision != edit_record.ACCEPT:
+                    self._save_design(session, project)
+            except Exception as exc:  # noqa: BLE001 — worker guard
+                traceback.print_exc()
+                self.send("edit_decided", session=session, edit=edit,
+                          decision=decision, ok=False,
+                          message=f"{type(exc).__name__}: {exc}")
             finally:
                 self.session = None
                 self.worker = None
