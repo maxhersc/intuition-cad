@@ -135,6 +135,14 @@ sufficient (see above).
 
 ## The Fusion bridge (critical mental model)
 
+**Fusion is frozen (MAX-57, `CAD_BACKEND.md` §11).** It is being removed as a
+backend, so nothing new gets a Fusion template: not an action, the core API,
+the editor or the parts library. A new catalog action is a kernel operation
+(`kernel/athena_kernel/ops.py`) marked `Action.kernel_only=True`; Fusion
+neither lists nor renders it. `tests/test_fusion_freeze.py` pins the 43
+actions that still have a template and fails when another gains one. A Fusion
+bug is fixed only if it blocks the fillet measurement (§11, step 3).
+
 `pipeline.py`/`llm.py` never call Fusion directly. They write
 `fusion_request.json`; a Fusion **add-in** (`fusion_addin/ai_CAD_action_runner/`)
 watches for it, runs the script on Fusion's main thread, and writes

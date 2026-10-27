@@ -107,6 +107,10 @@ be true and so "succeeded" having done nothing.
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
+  **Fusion is frozen (MAX-57):** the forty-three above are the last actions
+  that get a Fusion template. A later one is `kernel_only` and appears only
+  when the backend is the kernel, so `fusion_actions.ids()` on Fusion stays at
+  forty-three; `tests/test_fusion_freeze.py` pins the set.
 - **`revolve_curved_profile` is the only action that can build a CURVE.**
   Until it landed the whole buildable vocabulary was straight-sided —
   `revolve_profile` renders a four-point frustum and `loft` blends two circles
