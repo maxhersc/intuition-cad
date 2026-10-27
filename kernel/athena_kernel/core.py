@@ -28,7 +28,7 @@ import math
 import FreeCAD as App
 import Part
 
-from . import helpers, model, pick
+from . import helpers, model, pick, surface
 from .helpers import V, need_solid
 from .model import KernelError
 
@@ -896,6 +896,304 @@ def split(body_name, plane="xy", offset_mm=0.0, on_face=None,
         return
     model.set_shape(obj, pieces[keep])
     model.log("SplitFeature", base="Split", body=body_name, keep=keep)
+
+
+# ── offset and thicken ──────────────────────────────────────────────────────
+
+def offset_body(body_name, distance_mm):
+    """Grow (positive) or shrink (negative) a body evenly on every face."""
+    d = float(distance_mm)
+    if abs(d) < 1e-9:
+        raise KernelError("distance_mm is 0, so nothing moves; give the "
+                          "amount to grow (positive) or shrink (negative)")
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    box = model.bbox(shape)
+    smallest = min(box.XLength, box.YLength, box.ZLength)
+    if d < 0 and -2.0 * d >= smallest - 1e-6:
+        raise KernelError(
+            f"shrinking {body_name!r} by {-d:g} mm a side leaves nothing: "
+            f"its thinnest direction is {smallest:.1f} mm, and a shrink "
+            f"takes {-2 * d:g} of it. Use a smaller distance")
+    try:
+        result = shape.makeOffsetShape(d, 1e-4, False, False, 0, 0)
+    except Exception as exc:
+        raise KernelError(f"the kernel could not offset {body_name!r} by "
+                          f"{d:g} mm: {exc}") from None
+    result = need_solid(helpers.one_solid(result), "the offset")
+    if len(result.Solids) != 1:
+        raise KernelError(f"the offset left {body_name!r} in "
+                          f"{len(result.Solids)} pieces")
+    if (result.Volume > shape.Volume) != (d > 0):
+        raise KernelError(
+            f"offsetting by {d:g} mm took the volume {shape.Volume:.1f} -> "
+            f"{result.Volume:.1f} mm3, the wrong way")
+    after = model.bbox(result)
+    for label, was, now, sign in (
+            ("x min", box.XMin, after.XMin, -1), ("x max", box.XMax, after.XMax, 1),
+            ("y min", box.YMin, after.YMin, -1), ("y max", box.YMax, after.YMax, 1),
+            ("z min", box.ZMin, after.ZMin, -1), ("z max", box.ZMax, after.ZMax, 1)):
+        if abs((now - was) - sign * d) > 0.05 + 0.01 * abs(d):
+            raise KernelError(
+                f"after offsetting by {d:g} mm the {label} moved "
+                f"{now - was:+.2f} mm, not {sign * d:+.2f}: the kernel did "
+                f"not offset every face")
+    print(f"offset {body_name} by {d:+g} mm: volume {shape.Volume:.1f} -> "
+          f"{result.Volume:.1f} mm3")
+    model.set_shape(obj, result)
+    model.log("OffsetFeature", base="Offset", body=body_name, distance_mm=d)
+
+
+def thicken(body_name, faces, thickness_mm, face_body=None,
+            direction="out", operation="join"):
+    """A layer of constant thickness on the picked faces of a body: joined to
+    it, or as a new body."""
+    if direction not in ("out", "in"):
+        raise KernelError(f"direction is out or in, not {direction!r}")
+    t = float(thickness_mm)
+    if t <= 0:
+        raise KernelError(f"thickness_mm must be more than 0, got "
+                          f"{thickness_mm}")
+    if operation not in ("join", "new"):
+        raise KernelError(f"operation is join or new, not {operation!r}")
+    src = face_body or body_name
+    if operation == "new" and model.find_body(body_name) is not None \
+            and src == body_name:
+        raise KernelError(
+            f"a new layer needs a name of its own: {body_name!r} is the "
+            f"body the faces are on. Name the layer, and give face_body")
+    obj = model.get_body(src)
+    shape = model.shape_of(obj)
+    sel = pick.resolve(shape, faces, "faces", obj, "faces")
+    layers, area, flat = [], 0.0, True
+    for f in sel.items():
+        n = V(*model.outward(f))
+        flat = flat and model.is_planar(f)
+        # a face's own offset solid, towards its outward normal for "out"
+        sign = 1.0 if direction == "out" else -1.0
+        try:
+            layer = f.makeOffsetShape(sign * t, 1e-4, False, False, 0, 0, True)
+        except Exception as exc:
+            raise KernelError(f"the kernel could not thicken a face: "
+                              f"{exc}") from None
+        solids = layer.Solids
+        if not solids:
+            layer = Part.makeSolid(Part.makeShell(layer.Faces)) \
+                if layer.Faces else layer
+            solids = layer.Solids
+        if not solids:
+            raise KernelError("thickening a face made no solid; the face "
+                              "may be too curved for this thickness")
+        layers.extend(solids)
+        area += f.Area
+        del n
+    tool = layers[0] if len(layers) == 1 else layers[0].multiFuse(layers[1:])
+    expected = area * t
+    got = abs(tool.Volume)
+    lo, hi = (0.99, 1.01) if flat else (0.8, 1.3)
+    if not lo * expected <= got <= hi * expected:
+        raise KernelError(
+            f"the thickened layer weighs {got:.1f} mm3 where {len(sel)} "
+            f"face(s) of {area:.1f} mm2 at {t:g} mm make {expected:.1f}: "
+            f"the kernel did not build the layer that was asked for")
+    print(f"thicken {src}: {len(sel)} face(s), {area:.1f} mm2, {t:g} mm "
+          f"{direction}wards -> {got:.1f} mm3")
+    merge(body_name, tool, "new" if operation == "new" else "join",
+          "the layer", "ThickenFeature", None, via="thicken")
+
+
+# ── draft ───────────────────────────────────────────────────────────────────
+
+_PULLS = {"+x": V(1, 0, 0), "-x": V(-1, 0, 0), "+y": V(0, 1, 0),
+          "-y": V(0, -1, 0), "+z": V(0, 0, 1), "-z": V(0, 0, -1)}
+
+
+def draft(body_name, faces, angle_deg, pull="+z", neutral_mm=None):
+    """Tilt planar side faces so the part releases from a mould opening along
+    *pull*: each face turns about its line on the neutral plane, its normal
+    leaning toward the pull. Material is only removed, so the neutral plane
+    must be at or below every picked face (along the pull)."""
+    if pull not in _PULLS:
+        raise KernelError(f"pull is one of {', '.join(_PULLS)}, not {pull!r}")
+    theta = float(angle_deg)
+    if not 0 < theta <= 45:
+        raise KernelError(f"angle_deg is the draft, over 0 and at most 45 "
+                          f"degrees; got {angle_deg}")
+    p = _PULLS[pull]
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    sel = pick.resolve(shape, faces, "faces", obj, "faces")
+    picked = sel.items()
+    heights = [p.dot(v.Point) for f in picked for v in f.Vertexes]
+    low = min(heights)
+    neutral = low if neutral_mm is None else float(neutral_mm)
+    if neutral > low + 1e-6:
+        raise KernelError(
+            f"the neutral plane at {neutral:g} mm along the pull is above "
+            f"the foot of a picked face ({low:g} mm). Drafting there would "
+            f"add material below it; put the neutral plane at or below the "
+            f"faces ({low:g}), or leave neutral_mm out")
+    tan = math.tan(math.radians(theta))
+    before = shape.Volume
+    n_faces = len(shape.Faces)
+    result = shape
+    expect_removed, targets = 0.0, []
+    for f in picked:
+        if not model.is_planar(f):
+            raise KernelError(
+                "only flat faces can be drafted here; a round wall is "
+                "drafted by making it a cone with revolve_section")
+        n = _unit(V(*model.outward(f)))
+        perp = p - n * p.dot(n)
+        if perp.Length < 0.1:
+            raise KernelError(
+                "a face square to the pull cannot be drafted: draft the "
+                "faces that run along it")
+        perp = _unit(perp)
+        cos_phi = perp.dot(p)
+        n2 = _unit(n * math.cos(math.radians(theta)) + perp *
+                   math.sin(math.radians(theta)))
+        c = f.CenterOfMass
+        s_c = (p.dot(c) - neutral) / cos_phi
+        expect_removed += f.Area * s_c * tan
+        hinge = c + perp * (-s_c)
+        u = _unit(perp.cross(n2))
+        frame = Frame(hinge, u, _unit(n2.cross(u)), "")
+        # the region beyond the tilted plane and above the neutral plane
+        box = model.bbox(result)
+        size = 4.0 * box.DiagonalLength + 10.0
+        beyond = _half_space(Frame(hinge, u, _unit(n2.cross(u)), ""), hinge,
+                             +1, size)
+        pf = _unit(p.cross(V(0, 0, 1) if abs(p.z) < 0.9 else V(1, 0, 0)))
+        above = _half_space(Frame(p * neutral, pf, _unit(p.cross(pf)), ""),
+                            hinge, +1, size)
+        # (the frame's normal is u x v; make it point along the pull)
+        if (pf.cross(_unit(p.cross(pf)))).dot(p) < 0:
+            above = _half_space(Frame(p * neutral, _unit(p.cross(pf)), pf,
+                                      ""), hinge, +1, size)
+        wedge = beyond.common(above)
+        cut = result.cut(wedge)
+        result = need_solid(helpers.one_solid(cut), "the draft")
+        targets.append((n2, hinge))
+        del frame
+    gone = before - result.Volume
+    if gone <= 1e-6:
+        raise KernelError(f"the draft removed nothing from {body_name!r}: "
+                          f"the faces are not where {faces!r} says")
+    # neighbouring faces drafted together share a sliver at their corner, so
+    # the total can be a little under the sum of the wedges, never over
+    lower = 0.03 if len(picked) == 1 else 0.15
+    if not ((1.0 - lower) * expect_removed - 0.05 <= gone
+            <= 1.03 * expect_removed + 0.05):
+        raise KernelError(
+            f"the draft removed {gone:.2f} mm3 where {angle_deg:g} degrees "
+            f"on {len(picked)} face(s) removes {expect_removed:.2f}: the "
+            f"cut took more than the faces' wedge, or less. Pick faces "
+            f"whose neighbours are not also being cut away")
+    if len(result.Solids) != 1:
+        raise KernelError(f"the draft left {body_name!r} in "
+                          f"{len(result.Solids)} pieces")
+    if len(result.Faces) != n_faces:
+        raise KernelError(
+            f"the draft changed the face count {n_faces} -> "
+            f"{len(result.Faces)}: it cut something other than the faces "
+            f"asked for")
+    for n2, hinge in targets:
+        found = [g for g in result.Faces if model.is_planar(g)
+                 and _unit(V(*model.outward(g))).dot(n2) > 0.99999
+                 and abs((g.CenterOfMass - hinge).dot(n2)) < 1e-3]
+        if not found:
+            raise KernelError(
+                f"after the draft no face leans {angle_deg:g} degrees as "
+                f"asked: the result is not the tilted face")
+    print(f"draft {body_name}: {len(picked)} face(s) by {theta:g} degrees, "
+          f"pull {pull}, neutral plane at {neutral:g} mm; removed "
+          f"{gone:.2f} mm3")
+    model.set_shape(obj, result)
+    model.log("DraftFeature", base="Draft", body=body_name, angle_deg=theta)
+
+
+# ── text on a face ──────────────────────────────────────────────────────────
+
+def text_on_face(body_name, text, on_face, cap_height_mm, depth_mm,
+                 center_u_mm=0.0, center_v_mm=0.0, mode="engrave",
+                 rotate_deg=0.0):
+    """A label on any planar face: cut in, or standing proud. `u` runs along
+    the text and `v` up it, then `rotate_deg` turns it on the face."""
+    if mode not in ("engrave", "raise"):
+        raise KernelError(f"mode is engrave or raise, not {mode!r}")
+    label = str(text).strip()
+    if not label:
+        raise KernelError("the label is empty")
+    if len(label) > surface.MAX_LABEL_CHARS:
+        raise KernelError(
+            f"a label is at most {surface.MAX_LABEL_CHARS} characters; this "
+            f"one is {len(label)}. Every letter is its own cut")
+    cap, depth = float(cap_height_mm), float(depth_mm)
+    if cap <= 0 or depth <= 0:
+        raise KernelError("cap_height_mm and depth_mm must be more than 0")
+    font = surface.font_path()
+    if font is None:
+        raise KernelError(
+            "no font was found to draw the label in. Leave the label off "
+            "rather than building the part without it silently")
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    sel = pick.resolve(shape, on_face, "faces", obj, "on_face")
+    if len(sel) != 1:
+        raise KernelError(f"on_face {on_face!r} matched {len(sel)} faces; "
+                          f"a label goes on exactly one. {sel.describe()}")
+    frame = face_frame(sel.items()[0], f"the face {on_face!r}")
+    reference = Part.makeCompound(surface._letters("H", 10.0, font))
+    scale = 10.0 * cap / model.bbox(reference).YLength
+    try:
+        faces = surface._letters(label, scale, font)
+    except Exception as exc:
+        raise KernelError(f"the label {label!r} could not be drawn: "
+                          f"{exc}") from None
+    if not faces:
+        raise KernelError(f"the label {label!r} draws nothing")
+    flat = Part.makeCompound(faces)
+    fb = model.bbox(flat)
+    raised = mode == "raise"
+    sunk = 0.2 if raised else depth
+    flat.translate(V(-(fb.XMin + fb.XMax) / 2.0, -cap / 2.0, -sunk))
+    letters = flat.extrude(V(0, 0, sunk + (depth if raised else 0.5)))
+    letters.rotate(V(0, 0, 0), V(0, 0, 1), float(rotate_deg))
+    letters.Placement = App.Placement(
+        frame.to3d(float(center_u_mm), float(center_v_mm)),
+        App.Rotation(frame.u, frame.v, frame.n, "ZXY"))
+    want = flat.Area * depth
+    before, genus_before = shape.Volume, model.genus(shape)
+    result = surface._checked(
+        surface._apply(shape, letters.Solids, not raised), "the label")
+    moved = (result.Volume - before) if raised else (before - result.Volume)
+    if len(result.Solids) != 1:
+        raise KernelError(
+            f"the label left {body_name!r} in {len(result.Solids)} pieces. "
+            + ("Some letters stand clear of the part: they land off the "
+               "face's edge." if raised else
+               "The letters are as deep as the part is thick, so the "
+               "middle of an O has fallen out. Reduce depth_mm."))
+    if not (0.98 * want <= moved <= 1.02 * want):
+        raise KernelError(
+            f"{'raising' if raised else 'engraving'} {label!r} moved "
+            f"{moved:.1f} mm3 where letters this size, {depth:g} mm deep, "
+            f"move {want:.1f}: they land off the edge of the face or on "
+            f"something other than it")
+    genus_after = model.genus(result)
+    if (isinstance(genus_before, int) and isinstance(genus_after, int)
+            and genus_after != genus_before):
+        raise KernelError(
+            f"the label changed the count of holes through {body_name!r} "
+            f"{genus_before} -> {genus_after}: it has cut through. Reduce "
+            f"depth_mm below the thickness of the part")
+    print(f"{mode}d {label!r} on {frame.text} at {cap:g} mm cap, "
+          f"{fb.XLength:.1f} mm wide; {moved:.1f} of the {want:.1f} mm3")
+    model.set_shape(obj, result)
+    model.log("JoinFeature" if raised else "CutFeature", base="Text",
+              body=body_name, text=label, via="text_on_face")
+
 
 
 def sweep_path(points, style):

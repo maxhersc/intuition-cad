@@ -798,6 +798,216 @@ for label, script, word in PC:
     check(f"{label}: refused", word in why, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("offset_body")
+OB = "offset_body"
+fresh()
+plate()
+r = ok(op(OB, "Plate", distance_mm=-2))
+check("a 40 x 20 x 10 plate shrunk by 2 a side: 36 x 16 x 6 = 3456",
+      near(vol(r, "Plate"), 3456, .5), vol(r, "Plate"))
+bb = box_of(r, "Plate")
+check("...x 2..38, y 2..18, z 2..8",
+      near(bb["min"][0], 2, .01) and near(bb["max"][1], 18, .01)
+      and near(bb["max"][2], 8, .01), bb)
+fresh()
+plate()
+r = ok(op(OB, "Plate", distance_mm=1))
+bb = box_of(r, "Plate")
+check("grown by 1: x -1..41, y -1..21, z -1..11, and it weighs the box + "
+      "its faces + a quarter cylinder on each edge + an eighth sphere on "
+      "each corner: 8000 + 2800 + 280 pi/4 + 4 pi/3 = 11024",
+      near(bb["min"][0], -1, .01) and near(bb["max"][0], 41, .01)
+      and near(bb["max"][2], 11, .01)
+      and near(vol(r, "Plate"), 8000 + 2800 + 280 * PI / 4 + 4 * PI / 3, 1),
+      vol(r, "Plate"))
+fresh()
+plate()
+before = run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"]
+OC = [
+    ("a distance of 0", op(OB, "Plate", distance_mm=0), "nothing moves"),
+    ("a shrink that eats the thinnest direction", op(OB, "Plate",
+        distance_mm=-5), "leaves nothing"),
+    ("a body that is not there", op(OB, "Nope", distance_mm=1), "Nope"),
+]
+for label, script, word in OC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+check("...and the plate is as it was",
+      before == run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"])
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("thicken")
+TK = "thicken"
+fresh()
+plate()
+r = ok(op(TK, "Plate", faces=TOP, thickness_mm=3))
+check("3 mm on the top face of the plate: +40 x 20 x 3 = 2400, one piece, "
+      "top at z 13", near(vol(r, "Plate"), 10400, .1) and lumps(r, "Plate") == 1
+      and near(box_of(r, "Plate")["max"][2], 13, .01), vol(r, "Plate"))
+fresh()
+plate()
+r = ok(op(TK, "Pad", faces='faces(normal="-z")', face_body="Plate",
+          thickness_mm=2, operation="new"))
+bb = box_of(r, "Pad")
+check("a new 2 mm pad under the plate: 1600 mm3 at z -2..0, the plate "
+      "unchanged", near(vol(r, "Pad"), 1600, .1) and near(bb["min"][2], -2, .01)
+      and near(bb["max"][2], 0, .01) and near(vol(r, "Plate"), 8000, .01), bb)
+fresh()
+plate()
+r = ok(op(TK, "Plate", faces='faces(normal="+z")|faces(normal="-z")',
+          thickness_mm=1))
+check("two faces at once, top and bottom, 1 mm: +2 x 800 = 1600",
+      near(vol(r, "Plate"), 9600, .1), vol(r, "Plate"))
+fresh()
+plate()
+before = run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"]
+KC = [
+    ("a thickness of 0", op(TK, "Plate", faces=TOP, thickness_mm=0),
+        "more than 0"),
+    ("an unknown direction", op(TK, "Plate", faces=TOP, thickness_mm=1,
+        direction="up"), "out or in"),
+    ("an unknown operation", op(TK, "Plate", faces=TOP, thickness_mm=1,
+        operation="cut"), "join or new"),
+    ("a layer inward joined to the body, which adds nothing",
+        op(TK, "Plate", faces=TOP, thickness_mm=1, direction="in"),
+        "added nothing"),
+    ("a new layer named like the body", op(TK, "Plate", faces=TOP,
+        thickness_mm=1, operation="new"), "name of its own"),
+    ("faces that match nothing", op(TK, "Plate",
+        faces='faces(normal="+z", at="min z")', thickness_mm=1),
+        "matched no faces"),
+]
+for label, script, word in KC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+check("...and the plate is as it was",
+      before == run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"])
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("draft")
+DF = "draft"
+fresh()
+ok(op("extrude_profile", "Tower", shape="rect", length_mm=20, width_mm=20,
+      distance_mm=30))
+r = ok(op(DF, "Tower", faces='faces(normal="+x")', angle_deg=5))
+want = 20 * 30 * 30 / 2 * math.tan(math.radians(5))
+check("one 20 x 30 side of a 20 x 20 x 30 tower drafted 5 degrees: it loses "
+      "a wedge of 20 x 30 x 30 x tan5 / 2 = 787",
+      near(vol(r, "Tower"), 12000 - want, .5), vol(r, "Tower"))
+bb = box_of(r, "Tower")
+check("...the foot stays at x = 10 and the top leans in to "
+      "10 - 30 tan 5 = 7.375",
+      near(bb["max"][0], 10, .01)
+      and near(float(run("""
+f = [f for f in body("Tower").Faces if abs(f.CenterOfMass.z - 30) < 1e-6][0]
+print("TOPX", f.BoundBox.XMax)""")["stdout"].split("TOPX")[1]),
+              10 - 30 * math.tan(math.radians(5)), .01), bb)
+fresh()
+ok(op("extrude_profile", "Tower", shape="rect", length_mm=20, width_mm=20,
+      distance_mm=30))
+r = ok(op(DF, "Tower", faces='faces(normal="+x")|faces(normal="-x")|'
+          'faces(normal="+y")|faces(normal="-y")', angle_deg=2))
+b_top = 20 - 2 * 30 * math.tan(math.radians(2))
+check("all four sides at 2 degrees: a square frustum, 20 square at the foot "
+      "and 20 - 2 x 30 tan 2 at the top: 30/3 (a2 + ab + b2) = 10787",
+      near(vol(r, "Tower"), 10 * (400 + 20 * b_top + b_top ** 2), 1.5),
+      vol(r, "Tower"))
+fresh()
+ok(op("extrude_profile", "Tower", shape="rect", length_mm=20, width_mm=20,
+      distance_mm=30))
+before = run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"]
+FC = [
+    ("a face square to the pull", op(DF, "Tower", faces='faces(normal="+z")',
+        angle_deg=5), "square to the pull"),
+    ("a pull along the face", op(DF, "Tower", faces='faces(normal="+x")',
+        angle_deg=5, pull="+x"), "square to the pull"),
+    ("an angle of 0", op(DF, "Tower", faces='faces(normal="+x")',
+        angle_deg=0), "over 0"),
+    ("an angle of 60", op(DF, "Tower", faces='faces(normal="+x")',
+        angle_deg=60), "at most 45"),
+    ("an unknown pull", op(DF, "Tower", faces='faces(normal="+x")',
+        angle_deg=5, pull="up"), "pull is"),
+    ("a neutral plane above the foot of the face", op(DF, "Tower",
+        faces='faces(normal="+x")', angle_deg=5, neutral_mm=10),
+        "above the foot"),
+    ("faces that match nothing", op(DF, "Tower",
+        faces='faces(normal="+x", at="min x")', angle_deg=5),
+        "matched no faces"),
+]
+for label, script, word in FC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+check("...and the tower is as it was",
+      before == run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"])
+fresh()
+ok(op("extrude_profile", "Cyl", shape="circle", dia_mm=20, distance_mm=30))
+why = refused(op(DF, "Cyl", faces='faces(kind="cylinder")', angle_deg=3))
+check("a round wall is refused (a cone is a revolve)", "flat faces" in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("text_on_face")
+TX = "text_on_face"
+fresh()
+ok(op("extrude_profile", "Blk", shape="rect", length_mm=60, width_mm=30,
+      distance_mm=10, center_u_mm=30, center_v_mm=15))
+r = ok(op(TX, "Blk", text="HI", on_face=TOP, cap_height_mm=5, depth_mm=1,
+          center_u_mm=30, center_v_mm=15))
+cut = 18000 - vol(r, "Blk")
+check("'HI' engraved 1 mm deep on the top face: a few mm3 gone, "
+      "and still one piece", 5 < cut < 40 and lumps(r, "Blk") == 1, cut)
+fresh()
+ok(op("extrude_profile", "Blk", shape="rect", length_mm=60, width_mm=30,
+      distance_mm=10, center_u_mm=30, center_v_mm=15))
+r = ok(op(TX, "Blk", text="HI", on_face=TOP, cap_height_mm=5, depth_mm=1,
+          center_u_mm=30, center_v_mm=15, mode="raise"))
+check("raised: the same few mm3 added, the top now at z 11",
+      0 < vol(r, "Blk") - 18000 < 40 and near(box_of(r, "Blk")["max"][2], 11, .01),
+      vol(r, "Blk") - 18000)
+fresh()
+ok(op("extrude_profile", "Blk", shape="rect", length_mm=60, width_mm=30,
+      distance_mm=10, center_u_mm=30, center_v_mm=15))
+r = ok(op(TX, "Blk", text="HI", on_face='faces(normal="+x")',
+          cap_height_mm=5, depth_mm=1, center_u_mm=15, center_v_mm=5))
+side = 18000 - vol(r, "Blk")
+r2 = None
+check("the same label on the +x face (square to x) engraves the same "
+      "volume: the frame is the face's, not the top's", 5 < side < 40, side)
+inside = run("""
+b = body("Blk")
+tool = [f for f in b.Faces if abs(f.CenterOfMass.x - 59) < 0.6 and f.Area < 10]
+print("NFACES", len(tool))""")["stdout"]
+check("...and its letters' floors are inside the +x face, at x 59",
+      "NFACES 0" not in inside, inside)
+fresh()
+ok(op("extrude_profile", "Blk", shape="rect", length_mm=60, width_mm=30,
+      distance_mm=10, center_u_mm=30, center_v_mm=15))
+before = run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"]
+XC = [
+    ("a label off the face", op(TX, "Blk", text="HI", on_face=TOP,
+        cap_height_mm=5, depth_mm=1, center_u_mm=200, center_v_mm=15),
+        "off the edge"),
+    ("an empty label", op(TX, "Blk", text="  ", on_face=TOP, cap_height_mm=5,
+        depth_mm=1), "empty"),
+    ("a label of 100 characters", op(TX, "Blk", text="A" * 100, on_face=TOP,
+        cap_height_mm=5, depth_mm=1), "at most"),
+    ("an unknown mode", op(TX, "Blk", text="HI", on_face=TOP,
+        cap_height_mm=5, depth_mm=1, mode="burn"), "engrave or raise"),
+    ("a cut as deep as the block", op(TX, "Blk", text="OO", on_face=TOP,
+        cap_height_mm=8, depth_mm=10, center_u_mm=30, center_v_mm=15),
+        "fallen out"),
+    ("a zero cap height", op(TX, "Blk", text="HI", on_face=TOP,
+        cap_height_mm=0, depth_mm=1), "more than 0"),
+    ("a face that matches several", op(TX, "Blk", text="HI",
+        on_face='faces(kind="plane")', cap_height_mm=5, depth_mm=1),
+        "6 faces"),
+]
+for label, script, word in XC:
+    why = refused(script)
+    check(f"{label}: refused", word in why, why)
+check("...and the block is as it was",
+      before == run("import json\nprint(json.dumps(model.fingerprint(), default=str))")["stdout"])
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("The catalog")
 NEW = (
     ("extrude_profile", "P", {"body_name": "P", "shape": "circle",
@@ -815,6 +1025,14 @@ NEW = (
                      "result_name": "P"}),
     ("transform", "P", {"body_name": "Blk", "dx_mm": 100, "copy_as": "P"}),
     ("split", "P", {"body_name": "Blk", "plane": "yz", "other_name": "P"}),
+    ("offset_body", "Blk", {"body_name": "Blk", "distance_mm": 1}),
+    ("thicken", "Blk", {"body_name": "Blk", "faces": 'faces(normal="+z")',
+                        "thickness_mm": 2}),
+    ("draft", "Blk", {"body_name": "Blk", "faces": 'faces(normal="+x")',
+                      "angle_deg": 3}),
+    ("text_on_face", "Blk", {"body_name": "Blk", "text": "A",
+                             "on_face": 'faces(normal="+z")',
+                             "cap_height_mm": 4, "depth_mm": 1}),
     ("pattern_along", "Blk_2", {"body_name": "Blk",
                                 "path_points_mm": "0,0,0; 100,0,0",
                                 "count": 2}))
@@ -851,4 +1069,4 @@ finally:
     os.environ["AI_CAD_BACKEND"] = "kernel"
 
 check("nothing in this module ran slowly", not SLOW, SLOW)
-raise SystemExit(report(min_checks=185))
+raise SystemExit(report(min_checks=238))

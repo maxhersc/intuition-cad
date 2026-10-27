@@ -650,7 +650,8 @@ def render(action: Action, args: dict) -> str:
 KERNEL_PORTED = frozenset({
     "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
     "sweep", "extrude_profile", "revolve_section", "loft_sections", "drill",
-    "mirror", "transform", "split", "pattern_along",
+    "mirror", "transform", "split", "pattern_along", "offset_body", "thicken",
+    "draft", "text_on_face",
     "sweep_handle", "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
     "clear_void", "combine", "delete_bodies",
     "revolve_curved_profile", "revolve_outline", "extrude_outline",
@@ -3375,6 +3376,119 @@ if root.bRepBodies.count > bodies_before:
                  default="polyline"),
             Slot("align", "enum", "turn each copy to follow the path",
                  choices=("no", "yes"), required=False, default="no"),
+        ),
+        template="",
+    ),
+    Action(
+        id="offset_body",
+        purpose="Grow or shrink a whole body evenly on every face: a clearance "
+                "round a part, a wall inside one, a mould's cavity.",
+        planner_note="A positive distance grows the body by that much on "
+                     "every side (rounding its convex edges); a negative "
+                     "one shrinks it. A shrink cannot take a rounded "
+                     "corner tighter than its radius, and it cannot be more "
+                     "than half the thinnest direction. To make a hollow "
+                     "part, copy the body, offset the copy inward and cut "
+                     "it out with combine.",
+        expect="an OffsetFeature; the bounding box moved by the distance on "
+               "all six sides",
+        tags=("offset", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to grow or shrink"),
+            Slot("distance_mm", "coord", "positive grows, negative shrinks"),
+        ),
+        template="",
+    ),
+    Action(
+        id="thicken",
+        purpose="A layer of constant thickness on picked faces of a body: "
+                "joined to it, or as a new body (a skin, a pad, a gasket).",
+        planner_note="Pick the faces with a selector, e.g. "
+                     "faces(normal=\"+z\", at=\"max z\"). direction out "
+                     "builds the layer on the outside of those faces and "
+                     "joins it; direction in builds it inside (give it as a "
+                     "NEW body, a skin cut from the body's face). For a "
+                     "new layer give it a name of its own as body_name and "
+                     "the body the faces belong to as face_body.",
+        expect="a ThickenFeature; the body gains area x thickness",
+        tags=("thicken", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the body to join to, or the name of the new layer"),
+            Slot("faces", "selector", "the faces to thicken"),
+            Slot("thickness_mm", "mm", "the layer's thickness"),
+            Slot("face_body", "name",
+                 "the body the faces belong to (default body_name)",
+                 required=False, default=None),
+            Slot("direction", "enum", "out of the faces or into the body",
+                 choices=("out", "in"), required=False, default="out"),
+            Slot("operation", "enum", "join to the body, or make a new body",
+                 choices=("join", "new"), required=False, default="join"),
+        ),
+        template="",
+    ),
+    Action(
+        id="draft",
+        purpose="Tilt flat side faces by a draft angle so the part releases "
+                "from a mould (or a printer's bed) opening along a pull "
+                "direction.",
+        planner_note="Pick the side faces with a selector, give the angle "
+                     "and the direction the mould opens (pull, e.g. +z). "
+                     "Each face turns about its line on the neutral plane "
+                     "(by default the foot of the picked faces, which makes "
+                     "the draft only remove material) so the part narrows "
+                     "toward the pull. Flat faces only; a round wall is a "
+                     "cone, made with revolve_section.",
+        expect="a DraftFeature; the picked faces lean by the angle and "
+               "nothing else moved",
+        tags=("draft", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to draft"),
+            Slot("faces", "selector", "the flat side faces to tilt"),
+            Slot("angle_deg", "deg", "the draft angle, up to 45"),
+            Slot("pull", "enum", "the direction the mould opens",
+                 choices=("+x", "-x", "+y", "-y", "+z", "-z"),
+                 required=False, default="+z"),
+            Slot("neutral_mm", "coord", "where the neutral plane is, along "
+                 "the pull axis (default: the foot of the faces)",
+                 required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="text_on_face",
+        purpose="A label on any planar face, in any orientation: cut in, or "
+                "standing proud.",
+        planner_note="Pick the face with a selector. The text runs along u "
+                     "and up v of that face (on a top face u is x and v is "
+                     "y; on a face square to x u is y and v is z), centred "
+                     "on centre_u/v in the face's world coordinates, then "
+                     "turned by rotate_deg. engrave cuts into the part "
+                     "(keep depth under the thickness); raise stands the "
+                     "letters out of the face. A centre off the face is "
+                     "refused.",
+        expect="a CutFeature (engrave) or JoinFeature (raise); the body "
+               "changes by the letters' area x depth",
+        tags=("text", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to mark"),
+            Slot("text", "text", "the label"),
+            Slot("on_face", "selector", "the planar face it goes on"),
+            Slot("cap_height_mm", "mm", "height of a capital letter"),
+            Slot("depth_mm", "mm", "how deep it is cut, or how far it stands"),
+            Slot("center_u_mm", "coord", "centre of the text along u",
+                 required=False, default=0.0),
+            Slot("center_v_mm", "coord", "...and along v", required=False,
+                 default=0.0),
+            Slot("mode", "enum", "cut in or stand proud",
+                 choices=("engrave", "raise"), required=False,
+                 default="engrave"),
+            Slot("rotate_deg", "deg", "turn the text on the face",
+                 required=False, default=0.0),
         ),
         template="",
     ),
