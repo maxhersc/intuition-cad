@@ -1025,6 +1025,24 @@ check("the two-point form still parses exactly as before",
       (lambda h: h is not None and h.standoff == 72 and h.clear_span == 50
        and h.reach is None)(design_checks._handle_geometry(TWO_POINT)))
 
+# A SQUARE SECTION IS NOT A DIAMETER. `sweep` carries a rectangle as readily as a
+# circle, and a live mug run (2026-10-27) wrote "sweep a 12 x 12 mm square
+# profile" in the handle step and "a centred Ø60 circle" in the foot-recess
+# step; the whole-plan fallback read the foot recess as the handle's section
+# and the gate blocked the plan for a Ø60 bar (D3, D5, D9). The handle's own
+# step is searched first now, and a square there ends the search.
+_SQ_STEPS = ("3. cut the foot recess: a centred Ø60 circle, 1.5 mm deep.\n"
+             "4. [sweep] Sweep a 12 x 12 mm square profile along the arc "
+             "from (41,0,18) through (83.5,0,49) to (41,0,80), joined.")
+check("a square handle section is not read as a diameter from another step",
+      design_checks._handle_geometry(_SQ_STEPS) is None)
+_RD_STEPS = ("3. cut the foot recess: a centred Ø60 circle, 1.5 mm deep.\n"
+             "4. [sweep] Sweep a Ø11 circle along the arc "
+             "from (41,0,18) through (83.5,0,49) to (41,0,80), joined.")
+_rd = design_checks._handle_geometry(_RD_STEPS)
+check("  ...while a round one is read from the handle's own step, not the "
+      "foot recess's", _rd is not None and _rd.section_dia == 11, str(_rd))
+
 # The arithmetic that makes the fuller form worth asking for. A symmetric arc's
 # furthest point IS its middle point; a sagging one's is further out, and only
 # the curve knows by how much.
@@ -1604,14 +1622,16 @@ check("  ...and ends properly sunk into it are silent",
 # A recessed foot RING is a detail cut into the underside, not the body's
 # silhouette. Reading one as a taper would invent 6.5 mm of lean on a
 # straight-sided mug and report a fault in a correct plan — 20260821_010418
-# carries exactly that pair of parameters.
+# carries exactly that pair of parameters. (The handle's arc is the open one of
+# the case above: this section used to read the revolve step's "Ø85 profile"
+# as the handle's section, which is why a too-closed arc never showed.)
 _ring = check_plan(plan(
     envelope=(128, 85, 95),
     stance="Stands on XY, H95 x Ø85, vertical sides, no taper",
     steps=["1. parameters", "2. revolve a straight Ø85 profile -> 'MugBody'",
            "3. shell it, top face removed, wall 3.5",
-           "4. Sketch the handle path as an arc from (41,0,20) through "
-           "(80,0,50.5) to (41,0,81); sweep a Ø11 circle along it, joined.",
+           "4. Sketch the handle path as an arc from (41,0,8) through "
+           "(80,0,46.5) to (41,0,85); sweep a Ø11 circle along it, joined.",
            "5. cut a Ø70 foot recess 1.5 deep in the base",
            "6. fillet the rim R2"],
     params=(("body_dia", 85), ("foot_outer_dia", 78), ("foot_inner_dia", 70),
