@@ -63,20 +63,31 @@ def fingerprint():
 
 
 def solids(script):
-    reply = ok(script)
-    return reply
+    return ok(script)
+
+
+C17, S17 = math.cos(math.radians(17)), math.sin(math.radians(17))
+EDGE = (20 - 20 * C17, 115 - 20 * S17)          # the middle of the plate's near edge
+ALONG = (-S17 * 2.4, C17 * 2.4)                 # 2.4 mm along it: off every sample of the edge's face
+HOLE = (EDGE[0] + 5 * C17 + ALONG[0], EDGE[1] + 5 * S17 + ALONG[1])   # 5 mm in from it
 
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Wall thickness: the thinnest wall, and where it is")
 
 fresh()
-solids("""
+solids(f"""
 add_body('Cube', Part.makeBox(10, 10, 10))
 add_body('Box', Part.makeBox(40, 30, 20).cut(Part.makeBox(36, 26, 18, V(2, 2, 2))))
 add_body('Tube', Part.makeCylinder(10, 30).cut(Part.makeCylinder(8, 30)))
-add_body('Plate', Part.makeBox(40, 30, 10, V(0, 100, 0)).cut(
-    Part.makeCylinder(4, 10, V(5, 115, 0))))
+# (The plate is built below, turned 17 degrees, with its hole cut AFTER the
+# turn: the hole's seam is on the world's axes, so the ligament points 17
+# degrees off any sample.)
+_plate = Part.makeBox(40, 30, 10, V(0, 100, 0))
+_plate.rotate(V(20, 115, 0), V(0, 0, 1), 17)
+_plate = _plate.cut(Part.makeCylinder(4, 10, V({HOLE[0]!r}, {HOLE[1]!r}, 0)))
+add_body('Plate', _plate)
+add_body('Sheet', Part.makeBox(10, 10, 10, V(0, 300, 0)).Shells[0])
 add_body('Stepped', Part.makeBox(40, 40, 4, V(0, 200, 0)).fuse(
     Part.makeBox(20, 20, 6, V(10, 210, 4))).removeSplitter())
 """)
@@ -108,13 +119,14 @@ check("  ...found on the cylinder, not on the rim's flat end (30 mm of tube behi
       tube and [(e["face_kind"], e["thickness_mm"]) for e in tube["thinnest"]])
 
 # The ligament between an R4 hole and the plate's edge is 5 - 4 = 1 mm, and it
-# lies in one direction only. A grid of points round the hole's wall lands off
-# it; walking the best of them downhill is what reaches it.
+# lies in one direction only. The plate is turned 17 degrees so that direction
+# is between the grid's: a grid of points round the hole's wall reads 1.046
+# there, and walking the best of them downhill is what reaches 1.
 plate, _ = ask("wall_thickness", body="Plate")
 check("a hole R4 whose centre is 5 mm from the edge leaves a 1 mm ligament, found",
       plate and near(plate["min_mm"], 1.0, 5e-3), plate and plate["min_mm"])
 check("  ...at the ligament, between the hole and the edge",
-      plate and 0.0 <= plate["at_mm"][0] <= 1.1 and abs(plate["at_mm"][1] - 115) < 0.5,
+      plate and near_pt(plate["at_mm"][:2], [EDGE[0] + ALONG[0] + 0.5 * C17, EDGE[1] + ALONG[1] + 0.5 * S17], 0.15),
       plate and plate["at_mm"])
 check("  ...and it is the cylinder face that found it",
       plate and plate["thinnest"][0]["face_kind"] in ("cylinder", "plane"),
@@ -138,9 +150,13 @@ check("min_mm turns it into a verdict: 2 mm fails a 2.5 mm rule, passes 1.5",
       (verdict and verdict.get("meets"), passes and passes.get("meets")))
 
 whole, _ = ask("wall_thickness")
-check("with no body named, every body is measured and the thinnest wins: the Plate's 1 mm",
+check("with no body named, every solid body is measured (the sheet is named and passed over) and the thinnest wins: the Plate's 1 mm",
       whole and near(whole["min_mm"], 1.0, 5e-3) and whole["body"] == "Plate"
-      and len(whole["bodies"]) == 5, whole and (whole["min_mm"], whole.get("body")))
+      and len(whole["bodies"]) == 5 and whole["skipped_not_solid"] == ["Sheet"], whole and (whole["min_mm"], whole.get("body")))
+
+# A sheet (a shell with no inside) has no wall to measure.
+_, e = ask("wall_thickness", body="Sheet")
+check("a body that is not a solid has no walls: refused, not read as 0", "is not a solid" in e, e)
 
 # A sphere has no flat face and a curved wall all round.
 fresh()
@@ -327,6 +343,9 @@ diagonal, _ = ask("section", plane={"point": [0, 205, 0], "normal": [1, 1, 0]}, 
 check("a plane at 45 degrees through a 10 mm cube: 10 x 10 root 2 = 141.42 mm2",
       diagonal and near(diagonal["area_mm2"], 100 * math.sqrt(2), 5e-3),
       diagonal and diagonal["area_mm2"])
+check("  ...and the plane is reported with a unit normal, however long the one sent",
+      diagonal and near_pt(diagonal["plane"]["normal"], [math.sqrt(0.5), math.sqrt(0.5), 0], 1e-3),
+      diagonal and diagonal["plane"])
 every_body, _ = ask("section", plane="y=0")
 check("with no body named, every body is cut: the sphere and the pipe are cut, the cube is not",
       every_body and {s["body"] for s in every_body["sections"] if s["cuts"]} == {"Ball", "Pipe"}

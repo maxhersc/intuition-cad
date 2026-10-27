@@ -670,8 +670,14 @@ def wall_thickness(body=None, region=None, min_mm=None):
     if min_mm is not None:
         min_mm = _number(min_mm, "min_mm")
     names = _body_names(body, "body")
+    skipped = []
+    if body is None:
+        # Asked about the whole design, a sheet or a wire in it is not a
+        # reason to refuse: it has no wall, so it is passed over and named.
+        skipped = [n for n in names if not model.shape_of(n).Solids]
+        names = [n for n in names if n not in skipped]
     if not names:
-        raise model.KernelError("the design holds no bodies to measure")
+        raise model.KernelError("the design holds no solid bodies to measure")
     deadline = time.monotonic() + WALL_SECONDS
     per_body = [_wall_of(name, region, deadline) for name in names]
     measured = [w for w in per_body if w["min_mm"] is not None]
@@ -686,6 +692,8 @@ def wall_thickness(body=None, region=None, min_mm=None):
                        body=worst["body"], thinnest=worst["thinnest"])
         else:
             out.update(min_mm=None, at_mm=None, body=None, thinnest=[])
+    if skipped:
+        out["skipped_not_solid"] = skipped
     if out["min_mm"] is None:
         out["summary"] = ("no wall found: no face has material behind it "
                           "inside the region" if region else
