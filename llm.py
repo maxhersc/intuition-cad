@@ -630,7 +630,7 @@ def _kernel_request(request_type: str, script: str | None = None,
                                 for label, path in RENDER_VIEW_PATHS.items()}})
     wait = response_timeout(script) if timeout is None else timeout
     try:
-        return kernel_client.shared().request(
+        return kernel_client.active().request(
             request_type, timeout=wait, poll=raise_if_cancelled, **fields)
     except kernel_client.KernelTimeout:
         raise PipelineError(
@@ -1157,7 +1157,7 @@ def ensure_fusion_ready():
     """
     if backend.is_kernel():
         try:
-            kernel_client.shared().start()
+            kernel_client.active().start()
         except kernel_client.KernelError as exc:
             raise PipelineError(str(exc)) from None
         return

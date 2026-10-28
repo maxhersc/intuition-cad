@@ -294,6 +294,54 @@ round-trips but adds **no LLM calls**, and the LLM call is the 60–1000 s term.
 A Fusion round-trip is seconds. That is the right trade, and it is the same
 trade `check_script` already makes.
 
+### Shadow workspace on the kernel (MAX-52, `shadow.py`)
+
+Built, for the edits that need no model: a rewind change, a picked-face edit and
+a hand edit are all `pipeline.run_from(sess, "rewind")`, and `_run_rewind` now
+asks `shadow.preview` before it asks `build_rewind`.
+
+- **What it does.** The design is copied into a `kernel_pool` member (one member,
+  kept warm, stopped at exit), the changed recipe is built there, and the
+  blocking checks are read off the copy. A step that does not build, or a blocking
+  finding the change brings, ends the edit: the real design is not asked to do any
+  of it (compared byte for byte in `test_kernel_shadow`: state, operation log,
+  recipe, plan, edits), and the user gets "Could not make the change: ..." with the
+  entry or the finding and its numbers, ending "Checked on a copy of the part
+  first, so nothing was changed. The part is back as it was." (the last sentence
+  is what `lead_turn` reads to let the lead write another change). Otherwise the
+  real design gets the replay it always had and the edit is shown with
+  Accept/Reject.
+- **The replay is the real one.** `kernel_client.using(member)` aims this
+  thread's bridge requests at the copy (`llm` asks `kernel_client.active()`), so
+  `pipeline._replay_entries` runs unchanged, every action's guard included.
+- **A fork cannot be rewound.** The undo history is the kernel's memory and does
+  not travel in the saved copy (`revert` answers "no record of the design that
+  early"). So a change in the middle builds the WHOLE changed recipe into a fresh
+  document of the copy; an addition at the end replays only the new entries. The
+  copy's state before the change is the baseline.
+- **What blocks.** `design_checks.check_geometry` blocking findings on the copy
+  that the part did not already have (compared with their numbers set aside,
+  because a finding quotes the state: "no fillet in the 3-entry timeline" becomes
+  "4-entry" when an entry is added; so a standing finding made worse does not
+  block), and each acceptance item (`sess.acceptance`) that fails on the copy and
+  did not fail before, measured on the copy. Plan-level findings stay reported,
+  not blocking, as before. There is no override short of `AI_CAD_SHADOW=0`.
+- **When it does not run, it says so and the edit goes ahead as before:** pool
+  busy, the copy could not be saved, the copy's kernel crashed (a crash is no
+  statement about the edit) or timed out, Fusion (once per process). Only a Stop
+  is let through. Switch: `AI_CAD_SHADOW` (`0` off, `1` on); **default on**.
+- **Measured** (`tests/test_kernel_shadow.py`, this Mac, FreeCAD 1.1.4, warm copy
+  kernel, alternating on/off, 2026-10-28): the shadow adds 0.06 s to a face edit
+  and 0.07 s to a rewind from entry 1 on a 3-entry part (whole edit about 1.3 s),
+  and 0.37 s and 0.38 s on a 12-entry part (whole edit 2.0 to 2.6 s). The first
+  copy of a process starts its kernel: 0.69 s once. A copy kernel stays resident
+  between edits (memory, not time). That is why it is on by default; it grows with
+  the recipe's length, since the copy rebuilds all of it.
+- **Not built.** Agent-written edits (the lead's or the one agent's own scripts,
+  `amend`, `run_script`): the model's scripts are not a recipe to replay and the
+  loop around them needs its own design. The material is not applied on the copy.
+  An edit is not compared afterwards against what the copy said it would make.
+
 ---
 
 ### 3.4 Accept/reject — **Athena has no human checkpoint at all**
