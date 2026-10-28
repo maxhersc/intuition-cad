@@ -162,9 +162,17 @@ enum PartMesh {
         return (low, high)
     }
 
+    /// The direction the review pictures are drawn from, in kernel axes.
+    static let reviewDirection = simd_normalize(SIMD3<Float>(1, -1, 1))
+
     /// The scene: one node per body, its edges inked over it, and a camera
-    /// looking from the direction the review pictures are drawn from.
-    static func scene(_ bodies: [PartBody]) -> SCNScene {
+    /// looking from *toward* (kernel axes, from the part toward the eye; the
+    /// review pictures' direction unless said) with *up* (kernel axes) up the
+    /// picture, seeing *scale* (half the picture's height, millimetres) or
+    /// enough for the whole part, at *middle* or the middle of the bodies' box.
+    static func scene(_ bodies: [PartBody], toward: SIMD3<Float> = reviewDirection,
+                      up: SIMD3<Float> = SIMD3(0, 0, 1), scale: Float? = nil,
+                      centre middle: SIMD3<Float>? = nil) -> SCNScene {
         let scene = SCNScene()
         scene.background.contents = paper
         // The kernel's Z is up and SceneKit's Y is: everything the kernel
@@ -192,18 +200,18 @@ enum PartMesh {
         func upright(_ v: SIMD3<Float>) -> SCNVector3 {
             SCNVector3(CGFloat(v.x), CGFloat(v.z), CGFloat(-v.y))
         }
-        let centre = (low + high) / 2
-        let toward = simd_normalize(SIMD3<Float>(1, -1, 1))
+        let centre = middle ?? (low + high) / 2
         let camera = SCNCamera()
         camera.usesOrthographicProjection = true
-        camera.orthographicScale = Double(reach * 1.08)
+        camera.projectionDirection = .vertical
+        camera.orthographicScale = Double(scale ?? reach * 1.08)
         camera.zNear = 0.1
         camera.zFar = Double(reach * 8)
         let eye = SCNNode()
         eye.name = "camera"
         eye.camera = camera
-        eye.position = upright(centre + toward * reach * 3)
-        eye.look(at: upright(centre), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+        eye.position = upright(centre + simd_normalize(toward) * reach * 3)
+        eye.look(at: upright(centre), up: upright(up), localFront: SCNVector3(0, 0, -1))
         scene.rootNode.addChildNode(eye)
 
         // Lit from over the viewer's shoulder, so it turns with the view and

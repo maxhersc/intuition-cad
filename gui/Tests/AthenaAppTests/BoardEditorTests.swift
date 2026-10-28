@@ -82,15 +82,16 @@ struct BoardEditorTests {
         #expect(moved.x == 400 && moved.y == 300, "the corner it was held by follows the pointer")
     }
 
-    @Test func draggingTheBackgroundPansAndChangesNothingElse() {
+    @Test func withTheSpaceBarHeldADragPansAndChangesNothingElse() {
         var (editor, a, _) = Self.editor()
         let before = Self.steps(editor.board)
-        editor.press(at: CGPoint(x: 20, y: 20))
-        editor.drag(to: CGPoint(x: 70, y: 50))
+        editor.holdingSpace = true
+        editor.press(at: CGPoint(x: 150, y: 140))   // on A, even: the space bar wins
+        editor.drag(to: CGPoint(x: 200, y: 170))
         editor.release()
         #expect(editor.viewport.origin == CGPoint(x: -50, y: -30), "the board follows the hand")
         #expect(editor.board.item(a.id)?.x == 100 && Self.steps(editor.board) == before)
-        #expect(editor.selection == nil)
+        #expect(editor.selection == nil && editor.hover(at: CGPoint(x: 150, y: 140)) == .background)
     }
 
     @Test func anItemOnTopIsGrabbedBeforeOneUnderIt() {
@@ -381,6 +382,458 @@ struct BoardEditorTests {
         blank.fit(in: CGSize(width: 600, height: 300))
         #expect(blank.viewport.scale == 1 && blank.viewport.origin == CGPoint(x: -300, y: -150),
                 "the board's origin in the middle, where the first note or view lands")
+    }
+}
+
+// MARK: - Selecting several
+
+@MainActor
+struct BoardSelectionTests {
+    /// A at (100,100), B at (500,100), C at (100,400): notes 200 x 120, at 1:1.
+    static func editor() -> (editor: BoardEditor, a: BoardItem, b: BoardItem, c: BoardItem) {
+        var (editor, a, b) = BoardEditorTests.editor()
+        let c = editor.board.addNote("Pi 5 inside", at: CGPoint(x: 100, y: 400), colour: .green)!
+        return (editor, a, b, c)
+    }
+
+    static func box(_ editor: inout BoardEditor, from a: CGPoint, to b: CGPoint, extend: Bool = false) {
+        editor.press(at: a, extend: extend)
+        editor.drag(to: CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
+        editor.drag(to: b)
+    }
+
+    @Test func draggingTheBackgroundDrawsABoxThatSelectsWhatItTouches() {
+        var (editor, a, b, c) = Self.editor()
+        let before = BoardEditorTests.steps(editor.board)
+        let origin = editor.viewport.origin
+        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 560, y: 150))
+        #expect(editor.marquee == CGRect(x: 20, y: 20, width: 540, height: 130), "drawn as it goes")
+        #expect(editor.selection == .items([a.id, b.id]), "selected as it goes, touching is enough")
+        editor.release()
+        #expect(editor.marquee == nil && editor.selectedIDs == [a.id, b.id] && !editor.selectedIDs.contains(c.id))
+        #expect(editor.viewport.origin == origin, "the board did not move")
+        #expect(BoardEditorTests.steps(editor.board) == before, "selecting changes nothing")
+    }
+
+    @Test func aBoxAroundOneItemIsThatItemAndAClickOnTheBackgroundLetsGo() {
+        var (editor, a, _, _) = Self.editor()
+        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 120, y: 120))
+        editor.release()
+        #expect(editor.selection == .item(a.id), "one is a plain selection, with its handles")
+        BoardEditorTests.click(&editor, 1000, 1000)
+        #expect(editor.selection == nil && editor.marquee == nil)
+    }
+
+    @Test func shiftAddsToTheSelectionAndTakesAnItemOutOfIt() {
+        var (editor, a, b, c) = Self.editor()
+        BoardEditorTests.click(&editor, 150, 140)
+        editor.press(at: CGPoint(x: 550, y: 140), extend: true)
+        editor.release()
+        #expect(editor.selection == .items([a.id, b.id]))
+        editor.press(at: CGPoint(x: 150, y: 140), extend: true)
+        editor.release()
+        #expect(editor.selection == .item(b.id), "shift-clicking a selected item lets go of it")
+        Self.box(&editor, from: CGPoint(x: 20, y: 380), to: CGPoint(x: 130, y: 430), extend: true)
+        editor.release()
+        #expect(editor.selection == .items([b.id, c.id]), "a box with Shift adds what it touches")
+    }
+
+    @Test func grabbingOneOfSeveralMovesThemAllInOneStep() {
+        var (editor, a, b, c) = Self.editor()
+        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 560, y: 150))
+        editor.release()
+        let before = BoardEditorTests.steps(editor.board)
+        editor.press(at: CGPoint(x: 550, y: 140))       // on B
+        editor.drag(to: CGPoint(x: 580, y: 180))
+        editor.drag(to: CGPoint(x: 600, y: 200))
+        #expect(editor.shown.item(a.id)?.x == 150 && editor.board.item(a.id)?.x == 100)
+        editor.release()
+        #expect(editor.board.item(a.id)?.frame.origin == CGPoint(x: 150, y: 160))
+        #expect(editor.board.item(b.id)?.frame.origin == CGPoint(x: 550, y: 160))
+        #expect(editor.board.item(c.id)?.frame.origin == CGPoint(x: 100, y: 400), "not selected, not moved")
+        #expect(BoardEditorTests.steps(editor.board) == before + 1, "ONE step for all of them")
+        #expect(editor.selection == .items([a.id, b.id]), "and they stay selected")
+        editor.undo()
+        #expect(editor.board.item(a.id)?.x == 100 && editor.board.item(b.id)?.x == 500)
+    }
+
+    @Test func clickingAnItemOutsideTheSelectionSelectsOnlyIt() {
+        var (editor, _, b, c) = Self.editor()
+        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 560, y: 150))
+        editor.release()
+        editor.press(at: CGPoint(x: 150, y: 440))       // on C
+        editor.drag(to: CGPoint(x: 160, y: 460))
+        editor.release()
+        #expect(editor.selection == .item(c.id) && editor.board.item(b.id)?.x == 500)
+    }
+
+    @Test func deleteTakesEverythingSelectedAndTheirLinesInOneStep() {
+        var (editor, a, b, c) = Self.editor()
+        editor.board.connect(a.id, c.id)
+        editor.board.connect(b.id, c.id)
+        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 560, y: 150))
+        editor.release()
+        let before = BoardEditorTests.steps(editor.board)
+        let deleted = editor.deleteSelection()
+        #expect(deleted)
+        #expect(editor.board.items.map(\.id) == [c.id] && editor.board.links.isEmpty && editor.selection == nil)
+        #expect(BoardEditorTests.steps(editor.board) == before + 1)
+        editor.undo()
+        #expect(editor.board.items.count == 3 && editor.board.links.count == 2, "one undo brings all back")
+    }
+
+    @Test func colouringSeveralNotesIsOneStep() {
+        var (editor, a, b, _) = Self.editor()
+        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 560, y: 150))
+        editor.release()
+        let before = BoardEditorTests.steps(editor.board)
+        let painted = editor.setColour(.pink)
+        #expect(painted)
+        #expect(editor.board.item(a.id)?.colour == .pink && editor.board.item(b.id)?.colour == .pink)
+        #expect(BoardEditorTests.steps(editor.board) == before + 1)
+        let again = editor.setColour(.pink)
+        #expect(!again, "the same again changes nothing")
+    }
+
+    @Test func commandASelectsEverythingAndUndoForgetsWhatIsGone() {
+        var (editor, a, b, c) = Self.editor()
+        #expect(BoardKey.from(keyCode: 0, characters: "a", modifiers: .command) == .selectAll)
+        #expect(BoardKey.from(keyCode: 0, characters: "a", modifiers: [.command, .shift]) == nil)
+        editor.selectAll()
+        #expect(editor.selection == .items([a.id, b.id, c.id]))
+        editor.board.addNote("late", at: CGPoint(x: 900, y: 900))
+        editor.undo()
+        editor.undo()                                      // takes C back off the board
+        #expect(editor.selection == .items([a.id, b.id]), "the selection keeps what is still there")
+    }
+
+    @Test func aDoubleClickOnANoteTypesInItWithNoButton() {
+        var (editor, a, _, _) = Self.editor()
+        BoardEditorTests.click(&editor, 150, 140)
+        #expect(editor.editingNote == nil, "one click selects")
+        BoardEditorTests.click(&editor, 150, 140, count: 2)
+        #expect(editor.editingNote == a.id && editor.editText == "Lid snaps on")
+        editor.editText = "Lid snaps on, firmly"
+        BoardEditorTests.click(&editor, 1000, 1000)
+        #expect(editor.board.item(a.id)?.text == "Lid snaps on, firmly", "a click elsewhere keeps the words")
+        let source = try! String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AthenaApp/BoardView.swift"), encoding: .utf8)
+        #expect(!source.contains("Button(\"Edit\")"), "the inspector has no Edit button")
+    }
+}
+
+// MARK: - Arrows that point at a spot
+
+@MainActor
+struct BoardArrowTests {
+    /// A note at (0,0) 200 x 120, and the view "Top" at (400,0) 400 x 300, at 1:1.
+    static func editor() -> (editor: BoardEditor, note: BoardItem, view: BoardItem) {
+        var board = Board()
+        let note = board.addNote("Chamfer this edge", at: .zero)!
+        let view = board.addView("Top", at: CGPoint(x: 400, y: 0))!
+        var editor = BoardEditor(board: board)
+        editor.setTool(.arrow)
+        return (editor, note, view)
+    }
+
+    static func close(_ a: CGPoint, _ b: CGPoint) -> Bool { hypot(a.x - b.x, a.y - b.y) < 1e-6 }
+
+    @Test func anArrowFromANoteToAViewIsPinnedToTheSpotItWasLetGoOn() throws {
+        var (editor, note, view) = Self.editor()
+        let before = BoardEditorTests.steps(editor.board)
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 440, y: 30))
+        let link = try #require(editor.board.links.first)
+        #expect(link.from == note.id && link.to == view.id && link.arrow)
+        #expect(link.toAt == CGPoint(x: 0.1, y: 0.1) && link.fromAt == nil, "the head at the spot, the tail free")
+        #expect(editor.selection == .link(link.id) && editor.tool == .arrow)
+        #expect(BoardEditorTests.steps(editor.board) == before + 1)
+        #expect(editor.board.item(view.id)?.sketch?.isBlank == true, "a line of the board's, not a mark in the view")
+        let (start, end) = try #require(editor.board.ends(of: link))
+        #expect(Self.close(end, CGPoint(x: 440, y: 30)), "it points exactly there: \(end)")
+        #expect(note.frame.insetBy(dx: -0.01, dy: -0.01).contains(start) && !note.frame.insetBy(dx: 1, dy: 1).contains(start),
+                "and leaves the note from its edge")
+    }
+
+    @Test func thePinFollowsTheViewWhenItMovesOrGrows() throws {
+        var (editor, note, view) = Self.editor()
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 440, y: 30))
+        editor.board.resize(view.id, to: CGRect(x: 1000, y: 500, width: 800, height: 600))
+        let link = try #require(editor.board.links.first)
+        let (_, end) = try #require(editor.board.ends(of: link))
+        #expect(Self.close(end, CGPoint(x: 1080, y: 560)), "the same detail of the view: a tenth across, a tenth down")
+        editor.board.move(note.id, to: CGPoint(x: 1100, y: 520))     // over the view, even
+        #expect(editor.board.ends(of: link) != nil, "an arrow lies over the view it points into")
+    }
+
+    @Test func aPointedArrowIsOverTheViewSoItIsPickedBeforeIt() throws {
+        var (editor, _, view) = Self.editor()
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 700, y: 150))
+        let link = try #require(editor.board.links.first)
+        editor.setTool(.select)
+        let (start, end) = try #require(editor.board.ends(of: link))
+        let onTheLineInsideTheView = CGPoint(x: start.x + (end.x - start.x) * 0.8, y: start.y + (end.y - start.y) * 0.8)
+        #expect(view.frame.contains(onTheLineInsideTheView))
+        #expect(editor.hover(at: onTheLineInsideTheView) == .link)
+        BoardEditorTests.click(&editor, onTheLineInsideTheView.x, onTheLineInsideTheView.y)
+        #expect(editor.selection == .link(link.id))
+        BoardEditorTests.click(&editor, 790, 290)                   // the view, away from the line
+        #expect(editor.selection == .item(view.id))
+    }
+
+    @Test func fromTheOpenBoardToASpotAnArrowBringsANoteToTypeInOneStep() throws {
+        var (editor, _, view) = Self.editor()
+        let before = BoardEditorTests.steps(editor.board)
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 600, y: 500), to: CGPoint(x: 600, y: 150))
+        let made = try #require(editor.board.items.last)
+        #expect(made.kind == .note && editor.editingNote == made.id, "a new note, being typed in")
+        #expect(abs(made.frame.minY - 500) < 0.001 && made.centre.x == 600,
+                "its edge is where the arrow started, the note beyond it")
+        #expect(!made.frame.contains(CGPoint(x: 600, y: 150)), "it never covers the spot")
+        let link = try #require(editor.board.links.last)
+        #expect(link.from == made.id && link.to == view.id && link.toAt == CGPoint(x: 0.5, y: 0.5))
+        #expect(BoardEditorTests.steps(editor.board) == before + 1, "the note and its arrow: ONE step")
+        editor.editText = "Fillet 2 mm"
+        editor.commitEditing()
+        editor.undo()
+        editor.undo()
+        #expect(editor.board.items.count == 2 && editor.board.links.isEmpty, "two undos: the words, then both")
+    }
+
+    @Test func fromASpotToTheOpenBoardTheNoteIsAtTheHead() throws {
+        var (editor, _, view) = Self.editor()
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 700, y: 250), to: CGPoint(x: 1000, y: 250))
+        let made = try #require(editor.board.items.last)
+        #expect(made.kind == .note && made.frame.minX == 1000)
+        let link = try #require(editor.board.links.last)
+        #expect(link.from == view.id && link.to == made.id)
+        #expect(Self.close(link.fromAt ?? .zero, CGPoint(x: 0.75, y: 250.0 / 300)))
+        let (start, _) = try #require(editor.board.ends(of: link))
+        #expect(Self.close(start, CGPoint(x: 700, y: 250)), "from the very spot: \(start)")
+    }
+
+    @Test func insideOneViewItIsAMarkAndBetweenTwoEmptyPlacesANewView() throws {
+        var (editor, _, view) = Self.editor()
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 450, y: 50), to: CGPoint(x: 600, y: 200))
+        let mark = try #require(editor.board.item(view.id)?.sketch?.elements.first)
+        #expect(mark.kind == .arrow && mark.points == [CanvasPoint(50, 50), CanvasPoint(200, 200)])
+        #expect(editor.board.links.isEmpty)
+        let before = BoardEditorTests.steps(editor.board)
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 1500, y: 1500), to: CGPoint(x: 1600, y: 1550))
+        let made = try #require(editor.views.last)
+        #expect(editor.views.count == 2 && made.sketch?.elements.first?.kind == .arrow)
+        #expect(made.centre == CGPoint(x: 1550, y: 1525), "centred on the arrow")
+        #expect(BoardEditorTests.steps(editor.board) == before + 1, "the view and its arrow: ONE step")
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 1500, y: 0), to: CGPoint(x: 1502, y: 1))
+        #expect(editor.views.count == 2, "a drag too short to point is nothing")
+    }
+
+    @Test func oneNoteCanPointAtTwoSpotsOfOneViewButPlainLinesStayOnePerPair() {
+        var (editor, note, view) = Self.editor()
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 440, y: 30))
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 760, y: 270))
+        #expect(editor.board.links.count == 2 && Set(editor.board.links.map(\.to)) == [view.id])
+        let plain = editor.board.connect(note.id, view.id)
+        #expect(plain != nil, "a plain line beside the pointed ones")
+        let second = editor.board.connect(view.id, note.id)
+        #expect(second == nil, "but only one plain line per pair")
+    }
+
+    @Test func spotsSurviveSavingAndAreRepairedWhenTheyAreNotNumbers() throws {
+        var (editor, _, _) = Self.editor()
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 440, y: 30))
+        let data = try JSONEncoder().encode(editor.board)
+        let back = try JSONDecoder().decode(Board.self, from: data)
+        #expect(back.links == editor.board.links)
+        var raw = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var links = try #require(raw["links"] as? [[String: Any]])
+        #expect(links[0]["to_at"] as? [Double] == [0.1, 0.1] && links[0]["from_at"] == nil)
+        links[0]["to_at"] = [3, -1]
+        links.append(links[0].merging(["id": "second", "to_at": "nowhere"]) { $1 })
+        raw["links"] = links
+        let repaired = try JSONDecoder().decode(Board.self, from: JSONSerialization.data(withJSONObject: raw))
+        #expect(repaired.links.first?.toAt == CGPoint(x: 1, y: 0), "held inside the item")
+        #expect(repaired.links.count == 2 && repaired.links[1].toAt == nil,
+                "a spot that is not one is dropped, and the line kept")
+    }
+
+    @Test func pointedArrowsAreDrawnOverTheViewInThePicture() throws {
+        var board = Board()
+        let view = board.addView("Top", at: CGPoint(x: 300, y: 0))!
+        let note = board.addNote("here", at: .zero)!
+        board.connect(note.id, view.id, toAt: CGPoint(x: 0.5, y: 0.5))
+        let pixels = try #require(CanvasTests.Pixels(BoardRender.png(board, maxEdge: 1400)))
+        let scale = Double(pixels.width) / board.clip!.width
+        // On the line, well inside the view: the line, not the view's paper.
+        let (start, end) = try #require(board.ends(of: board.links[0]))
+        let p = CGPoint(x: start.x + (end.x - start.x) * 0.7, y: start.y + (end.y - start.y) * 0.7)
+        #expect(view.frame.contains(p))
+        let seen = pixels.rgb(Int((p.x - board.clip!.minX) * scale), Int((p.y - board.clip!.minY) * scale))
+        #expect(seen.r < 0.5 && seen.g < 0.5, "the arrow is on top of the view: \(seen)")
+    }
+
+    @Test func whatTheArrowSaysReachesTheAgentInWords() throws {
+        var (editor, _, _) = Self.editor()
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 440, y: 30))
+        let wire = try BoardSendTests.sent(editor.board)
+        let result = try BoardSendTests.python(wire)
+        #expect(result["problem"] as? String == "")
+        let kept = try #require((result["kept"] as? [String: Any])?["links"] as? [[String: Any]])
+        #expect(kept.first?["to_at"] as? [Double] == [0.1, 0.1], "board.py keeps the spot")
+        let digest = try #require(result["digest"] as? String)
+        #expect(digest.contains("N1 → D1, pointing at the top left of D1"), "\(digest)")
+    }
+}
+
+// MARK: - Views of the real part
+
+@MainActor
+struct BoardPartViewTests {
+    @Test func eachDirectionLooksDownItsOwnAxis() {
+        #expect(PartDirection.top.right == SIMD3(1, 0, 0) && PartDirection.top.up == SIMD3(0, 1, 0),
+                "the top view: X across, the front at the bottom")
+        #expect(PartDirection.front.right == SIMD3(1, 0, 0) && PartDirection.front.up == SIMD3(0, 0, 1))
+        #expect(PartDirection.side.right == SIMD3(0, 1, 0), "the right side: the front on the left")
+        #expect(PartDirection.allCases.allSatisfy { DesignView.names.contains($0.title) })
+    }
+
+    @Test func aPictureOfThePartFillsItsOwnShape() throws {
+        let bodies = try PartTests.bodies()
+        let (low, high) = PartMesh.bounds(bodies)
+        let (top, aspect) = try #require(BoardParts.picture(bodies, from: .top))
+        let expected = Double((high.x - low.x) / (high.y - low.y))
+        #expect(abs(aspect - min(max(expected, 0.5), 2.5)) < 0.01, "the part's own width / depth seen from above")
+        let (seen, bitmap) = try PartTests.look(at: top)
+        let total = bitmap.pixelsWide * bitmap.pixelsHigh
+        #expect(max(bitmap.pixelsWide, bitmap.pixelsHigh) == Int(BoardParts.maxEdge))
+        #expect(seen.mug + seen.coaster > total / 5, "the part is drawn, and fills the picture: \(seen)")
+        let corner = bitmap.colorAt(x: 2, y: 2)?.usingColorSpace(.deviceRGB)
+        #expect((corner?.redComponent ?? 0) > 0.9, "with paper round it")
+    }
+
+    /// Nothing of the part is cut off at the picture's edge, from any side:
+    /// every border pixel is paper.
+    @Test func noDirectionCutsThePartOff() throws {
+        let bodies = try PartTests.bodies()
+        for direction in PartDirection.allCases {
+            let (image, _) = try #require(BoardParts.picture(bodies, from: direction))
+            let (_, bitmap) = try PartTests.look(at: image)
+            let w = bitmap.pixelsWide, h = bitmap.pixelsHigh
+            var cut = 0
+            for x in stride(from: 0, to: w, by: 4) {
+                for y in [1, h - 2] where !Self.paper(bitmap, x, y) { cut += 1 }
+            }
+            for y in stride(from: 0, to: h, by: 4) {
+                for x in [1, w - 2] where !Self.paper(bitmap, x, y) { cut += 1 }
+            }
+            #expect(cut == 0, "\(direction.title): \(cut) border pixels are the part")
+            // And centred: as much paper on the left as on the right, above as below.
+            var (minX, maxX, minY, maxY) = (w, 0, h, 0)
+            for y in stride(from: 0, to: h, by: 2) {
+                for x in stride(from: 0, to: w, by: 2) where !Self.paper(bitmap, x, y) {
+                    (minX, maxX, minY, maxY) = (min(minX, x), max(maxX, x), min(minY, y), max(maxY, y))
+                }
+            }
+            #expect(abs(minX - (w - 1 - maxX)) <= w / 50 && abs(minY - (h - 1 - maxY)) <= h / 50,
+                    "\(direction.title): the part is centred (\(minX)...\(maxX) of \(w), \(minY)...\(maxY) of \(h))")
+        }
+    }
+
+    static func paper(_ bitmap: NSBitmapImageRep, _ x: Int, _ y: Int) -> Bool {
+        guard let c = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+        return c.redComponent > 0.9 && c.greenComponent > 0.9 && c.blueComponent > 0.9
+    }
+
+    @Test func oneBodyCanBeDrawnAlone() throws {
+        let bodies = try PartTests.bodies()
+        #expect(bodies.count >= 2)
+        let (both, _) = try #require(BoardParts.picture(bodies, from: .front))
+        let (alone, _) = try #require(BoardParts.picture(bodies, body: bodies[0].name, from: .front))
+        let (seenBoth, _) = try PartTests.look(at: both)
+        let (seenAlone, _) = try PartTests.look(at: alone)
+        #expect(seenBoth.coaster > 100 && seenAlone.coaster < seenBoth.coaster / 10,
+                "only the body asked for: \(seenAlone) against \(seenBoth)")
+        #expect(BoardParts.picture(bodies, body: "no such body", from: .front) == nil)
+    }
+
+    @Test func aViewOfThePartIsMarkedUpInRedAndSaysWhatItShows() throws {
+        let bodies = try PartTests.bodies()
+        let (path, size) = try #require(BoardParts.importPicture(bodies, from: .top))
+        #expect(path.hasPrefix(BoardPhotos.folder.path) && FileManager.default.fileExists(atPath: path))
+        #expect(size.width == BoardItem.viewSize.width)
+        var editor = BoardEditor()
+        let added = editor.addView("Top", background: path, part: BoardPartRef(), size: size,
+                                   visible: CGSize(width: 1000, height: 700))
+        let view = try #require(added)
+        #expect(view.showsPart && view.sketch?.mode == .annotate && !view.isEmptyView,
+                "kept even before a mark is made: the picture says something")
+        let renamed = editor.setViewTitle("Front")
+        #expect(!renamed, "a picture from the top is not renamed the front")
+        editor.setTool(.pen)
+        let at = editor.viewport.toScreen(view.centre)
+        BoardDrawingTests.stroke(&editor, from: at, to: CGPoint(x: at.x + 60, y: at.y + 30))
+        #expect(editor.board.item(view.id)?.sketch?.elements.count == 1, "every drawing tool works on it")
+        #expect(CanvasRender.colour(for: editor.board.item(view.id)!.sketch!.mode) == CanvasRender.mark)
+
+        let other = BoardItem.view("Side", at: .zero, background: path,
+                                   part: BoardPartRef(design: "Bracket", body: nil))
+        #expect(other.heading == "Side · Bracket" && view.heading == "Top")
+        var board = editor.board
+        board.add(BoardItem.view("Front", at: CGPoint(x: 0, y: 900), background: path,
+                                 part: BoardPartRef(design: nil, body: "Lid")))
+        board.add(other)
+        let wire = try BoardSendTests.sent(board)
+        let items = try #require(wire["items"] as? [[String: Any]])
+        #expect(items.allSatisfy { $0["sketch"] == nil }, "no picture's path leaves the Mac")
+        #expect(items[0]["source"] as? String == "session" && items[2]["caption"] as? String == "Bracket")
+        let digest = try #require(try BoardSendTests.python(wire)["digest"] as? String)
+        #expect(digest.contains("\"Top\" view of this design's part as built: a picture of the real part"), "\(digest)")
+        #expect(digest.contains("only the body \"Lid\""), "\(digest)")
+        #expect(digest.contains("\"Side\" view of \"Bracket\", another design in this project"), "\(digest)")
+        #expect(!digest.contains("sketch the user drew"), "none of them is told as a sketch")
+        #expect(!digest.contains(BoardPhotos.folder.path))
+    }
+
+    @Test func thePartsOnOfferAreThisDesignsThenItsProjects() throws {
+        let mesh = try PartTests.fixture()
+        let model = AppModel(live: false)
+        let project = Project(name: "Kitchen", path: "/tmp")
+        func design(_ name: String, mesh: String?, in project: Project?, imported: Bool = false) -> Design {
+            var d = Design(name: name)
+            d.projectID = project?.id
+            d.imported = imported
+            if let mesh { d.items = [Item(kind: .render, mesh: mesh)] }
+            return d
+        }
+        let mine = design("Mug", mesh: mesh, in: project)
+        let coaster = design("Coaster", mesh: mesh, in: project)
+        model.projects = [project]
+        model.designs = [mine, coaster, design("Sketch only", mesh: nil, in: project),
+                         design("Gone", mesh: "/no/such.mesh.json", in: project),
+                         design("Elsewhere", mesh: mesh, in: nil),
+                         design("Old run", mesh: mesh, in: project, imported: true)]
+        let offered = model.partSources(for: .design(mine.id))
+        #expect(offered.map(\.name) == ["Mug", "Coaster"] && offered.map(\.current) == [true, false])
+        model.draftProject = project.id
+        #expect(model.partSources(for: .draft).map(\.name).sorted() == ["Coaster", "Mug"],
+                "a new design's board offers its project's parts")
+    }
+
+    @Test func theWindowShowsAViewOfThePartWithAnArrowOnIt() throws {
+        let bodies = try PartTests.bodies()
+        let (path, size) = try #require(BoardParts.importPicture(bodies, from: .isometric))
+        var board = Board()
+        let view = board.addView("Isometric", at: CGPoint(x: 360, y: 40), size: size, background: path,
+                                 part: BoardPartRef())!
+        board.sketch(view.id) { $0.add(CanvasElement(kind: .ellipse, points: [CanvasPoint(150, 120), CanvasPoint(230, 190)])) }
+        let note = board.addNote("Make the handle thicker", at: CGPoint(x: 0, y: 80))!
+        board.connect(note.id, view.id, toAt: CGPoint(x: 0.8, y: 0.45))
+        var editor = BoardEditor(board: board)
+        editor.selectAll()
+        _ = try #require(BoardWindowRenderTests.render(editor, as: "board-part-view"))
+        if let dir = ProcessInfo.processInfo.environment["ATHENA_BOARD_PNG"], let png = BoardRender.png(board) {
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("board-part-export.png"))
+        }
     }
 }
 

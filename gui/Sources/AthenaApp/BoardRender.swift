@@ -10,10 +10,10 @@ import Foundation
 // arranged. The words go to the pipeline as text; this picture says how they
 // are laid out (CANVAS_BOARD.md section 6.3).
 //
-// Notes, views (sketches of the design, drawn by `CanvasRender.draw`) and
-// photos are drawn as themselves. Any other kind is a plain labelled box, so it
-// has somewhere for a line to land and the layout is not lost; part stills and
-// library parts are later slices.
+// Notes, views (sketches of the design, or pictures of the real part with the
+// user's marks on them, drawn by `CanvasRender.draw`) and photos are drawn as
+// themselves. Any other kind is a plain labelled box, so it has somewhere for a
+// line to land and the layout is not lost; library parts are a later slice.
 
 enum BoardRender {
     static let paper = CanvasRender.paper
@@ -56,25 +56,45 @@ enum BoardRender {
         context.restoreGState()
     }
 
-    /// The lines, then the items: what both the screen and the PNG draw.
+    /// The plain lines, then the items, then the pointed arrows over them:
+    /// what both the screen and the PNG draw.
     static func drawContents(_ board: Board, in context: CGContext) {
-        for link in board.links { draw(link, on: board, in: context) }
+        for link in board.links where !link.isPointed { draw(link, on: board, in: context) }
         for item in board.items { draw(item, in: context) }
+        for link in board.links where link.isPointed { draw(link, on: board, in: context) }
     }
+
+    /// A pointed arrow lies on a picture: a band of paper under it keeps it
+    /// readable over any part, and a dot marks a tail pinned to a spot.
+    static let haloWidth = 6.0
+    static let pinRadius = 3.5
 
     static func draw(_ link: BoardLink, on board: Board, in context: CGContext) {
         guard let (start, end) = board.ends(of: link) else { return }
         context.saveGState()
         defer { context.restoreGState() }
-        context.setStrokeColor(lineColour)
-        context.setLineWidth(lineWidth)
         context.setLineCap(.round)
         context.setLineJoin(.round)
+        let head = link.arrow ? CanvasRender.arrowHead(from: start, to: end) : []
+        if link.isPointed {
+            context.setStrokeColor(paper)
+            context.setLineWidth(lineWidth + haloWidth)
+            context.addLines(between: [start, end])
+            if !head.isEmpty { context.addLines(between: head) }
+            context.strokePath()
+        }
+        context.setStrokeColor(lineColour)
+        context.setLineWidth(lineWidth)
         context.addLines(between: [start, end])
         context.strokePath()
-        if link.arrow {
-            context.addLines(between: CanvasRender.arrowHead(from: start, to: end))
+        if !head.isEmpty {
+            context.addLines(between: head)
             context.strokePath()
+        }
+        if link.fromAt != nil {
+            context.setFillColor(lineColour)
+            context.fillEllipse(in: CGRect(x: start.x - pinRadius, y: start.y - pinRadius,
+                                           width: pinRadius * 2, height: pinRadius * 2))
         }
         let label = link.label.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty else { return }
@@ -165,7 +185,7 @@ enum BoardRender {
         context.setLineWidth(0.5)
         context.strokePath()
 
-        let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = item.heading.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: viewTitleSize, weight: .semibold),
