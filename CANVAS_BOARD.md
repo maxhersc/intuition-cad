@@ -1,6 +1,8 @@
 # Canvas board — design note
 
-Status: **proposal, no code written.** For Linear MAX-70 (a sub-issue of
+Status: **proposal; slice 2 (the Swift `Board` model and `BoardRender`, no UI) is built** in
+`gui/Sources/AthenaApp/Board.swift`, `BoardRender.swift` and `gui/Tests/AthenaAppTests/BoardTests.swift`;
+the rest is not. For Linear MAX-70 (a sub-issue of
 MAX-10, Canvas). Read `CANVAS.md` first: this note builds on it and does not
 repeat it. I worked from the ticket as it was described to me, not its text.
 
