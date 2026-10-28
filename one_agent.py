@@ -65,6 +65,7 @@ import design_checks
 import fusion_actions
 import guarded_script
 import llm
+import parts_library
 import providers
 import rewind_edit
 
@@ -92,6 +93,9 @@ HOW YOU WORK
   happens or it is refused and the part is unchanged, and a refusal says why.
   Copy body names exactly. Every length is mm. Give `why` (one short line) so the
   recipe reads as a plan.
+- A screw, nut, washer or hole size is read with `part`, which gives sourced
+  numbers; never write such a dimension from memory. If `part` finds nothing,
+  ask the person for the figure or say that yours is an assumption.
 - Before you build, call `accept` with the ACCEPTANCE LIST: 3 to 8 items that
   turn the request into numbers the harness can measure (a size, a volume, a body
   count, a gap, a wall). Use the person's numbers; where they gave none, choose
@@ -188,6 +192,18 @@ def core_tools() -> list[dict]:
          "description": "Read the part as measured right now: bodies with sizes "
                         "and volumes, faces, parameters, the timeline.",
          "input_schema": _object()},
+        {"name": "part",
+         "description": "Look a real part up in the parts library: a screw, nut, "
+                        "washer or hole size, by name and size (\"M3 socket head "
+                        "cap screw\", \"M4 hex nut\", \"M3 clearance hole\"). "
+                        "Returns its dimensions as numbers with tolerances, where "
+                        "each was read, and whether two kinds of source agree. "
+                        "Several matches come back as a list to choose from; no "
+                        "match says so. Read-only.",
+         "input_schema": {"type": "object", "properties": {
+             "query": {"type": "string",
+                       "description": "a part, a standard, a size"}},
+             "required": ["query"]}},
         {"name": "accept",
          "description": "Declare the ACCEPTANCE LIST: what the part must be, as "
                         "items the harness measures. Call it before building, "
@@ -308,6 +324,10 @@ class _Run:
     def state(self, _args):
         self.ctx.refresh_state()
         return self.ctx.state_text, False
+
+    def part(self, args):
+        return parts_library.part(args.get("query"), self.pl._project_folder,
+                                  research=False), False
 
     def findings(self):
         return design_checks.check_geometry(self.ctx.plan, self.ctx.state,
@@ -525,7 +545,7 @@ class _Run:
         return delegate.handle(self, args)
 
     def dispatch(self, call):
-        handler = {"state": self.state, "check": self.check, "accept": self.accept,
+        handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "script": self.script, "delegate": self.delegate,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
