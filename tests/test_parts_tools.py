@@ -16,7 +16,6 @@ No kernel, no model, no network. What is load-bearing:
   * A PROJECT'S OWN PARTS answer through the same tool, and only that project's.
 """
 
-import copy
 import json
 import tempfile
 import types
@@ -28,7 +27,6 @@ import agents
 import one_agent
 import parts_library as pl
 import pipeline
-import session as S
 
 LIB = pl.load()
 S_ = lambda q: pl.search(LIB, q)
@@ -168,7 +166,7 @@ check("  as a cheap tool: it changes nothing and may chain", "part" in pipeline.
       and "part" not in pipeline.LEAD_RUN_TOOLS)
 lead = agents.AGENTS["leadAgent"].INSTRUCTIONS
 check("the prompt documents it, with its field", '"tool": "part", "query"' in lead)
-check("  and says never to write such a dimension from memory", "never write such a dimension from memory" in lead)
+check("  and says never to write such a dimension from memory", "Never state such a dimension from memory" in lead)
 try:
     pipeline.parse_agent_output(json.dumps({"thought": "t", "tool": "part", "query": 3}), "leadAgent")
     refused = False
