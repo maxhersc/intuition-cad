@@ -73,6 +73,13 @@ for a benchmark brief.
   clearance wall interference motion present visual`. A `visual` item is
   carried in the sheet and reported as `for_a_person`: the scorer never
   scores it and never counts it as a pass or a fail.
+- **A blocked item.** An item whose reference value is blank or disputed
+  carries `"blocked": "<why>"` (the sentence says what is missing and who
+  decides). It may leave out the value it is blocked for; every value it does
+  carry is still checked. The scorer never sends it to the measurer and
+  reports it `could_not_measure` with the reason, so a sheet with a blocked
+  item cannot pass and the blank is never filled by a guess
+  (`BASELINE_BRIEFS.md` section 12). A `visual` item cannot be blocked.
 - **Bodies are chosen by geometry, never by name.** Names come from whoever
   built the part, so a sheet that said `"Lid"` would fail every condition that
   called it something else. A selector is `"all"` (every solid as one) or
