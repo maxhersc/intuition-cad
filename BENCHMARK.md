@@ -280,6 +280,9 @@ Tested by driving the server as a subprocess over stdio against the real
 kernel (`tests/_kernel_harness.py`'s skip when none is installed), and
 verified from a real MCP client, Claude Code, with `--mcp-config`.
 
+Condition B's counterpart is `athena_mcp.py` (FRONTIER.md §6.3, MAX-46); both
+speak the protocol in `mcp_stdio.py`.
+
 ## 8. Commits after approval
 
 The first use is no longer the A/K/B comparison. The removal of the

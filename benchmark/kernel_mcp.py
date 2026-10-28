@@ -18,17 +18,13 @@ is left out on purpose:
     not give;
   * no catalog, no design checks, no parts, no rewind, no prompts.
 
-The protocol is written here directly (JSON-RPC 2.0, one message per line,
-MCP's stdio transport) rather than with the `mcp` package: three tools need
-about a hundred lines of it, and the package would be a new dependency.
-STDOUT BELONGS TO THE PROTOCOL; anything else goes to stderr.
+The protocol is `mcp_stdio.py`'s (JSON-RPC 2.0 over stdio, no `mcp` package).
 """
 
 from __future__ import annotations
 
 import base64
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -38,9 +34,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import kernel_client  # noqa: E402
-
-PROTOCOL_VERSION = "2025-06-18"
-SERVER = {"name": "athena-bare-kernel", "version": "1"}
+from mcp_stdio import StdioServer, main_stdio, text_block as _text  # noqa: E402
 
 #: The body fields `state` passes on. Everything else the kernel reports is
 #: Athena's analysis, and K must not have it.
@@ -69,7 +63,9 @@ TOOLS = [
 ]
 
 
-class Server:
+class Server(StdioServer):
+    SERVER = {"name": "athena-bare-kernel", "version": "1"}
+
     def __init__(self, kernel: kernel_client.Kernel | None = None):
         self.tmp = Path(tempfile.mkdtemp(prefix="athena-bare-kernel-"))
         self.kernel = kernel or kernel_client.Kernel(
@@ -129,78 +125,23 @@ class Server:
 
     # ── protocol ────────────────────────────────────────────────────────────
 
-    def handle(self, message: dict) -> dict | None:
-        """One JSON-RPC message in, its reply out (None for a notification)."""
-        method = message.get("method")
-        msg_id = message.get("id")
-        if msg_id is None:                     # a notification: no reply
-            return None
-        params = message.get("params") or {}
-        try:
-            if method == "initialize":
-                version = params.get("protocolVersion") or PROTOCOL_VERSION
-                result = {"protocolVersion": version,
-                          "capabilities": {"tools": {}},
-                          "serverInfo": SERVER}
-            elif method == "ping":
-                result = {}
-            elif method == "tools/list":
-                result = {"tools": TOOLS}
-            elif method == "tools/call":
-                name = params.get("name")
-                tool = getattr(self, f"tool_{name}", None)
-                if name not in {t["name"] for t in TOOLS} or tool is None:
-                    return _error(msg_id, -32602, f"unknown tool {name!r}")
-                content, is_error = tool(params.get("arguments") or {})
-                result = {"content": content, "isError": is_error}
-            else:
-                return _error(msg_id, -32601, f"method not found: {method}")
-        except kernel_client.KernelError as exc:
-            result = {"content": [_text(f"the kernel is not available: {exc}")],
-                      "isError": True}
-        except Exception as exc:   # noqa: BLE001 — a tool error is a reply
-            result = {"content": [_text(f"{type(exc).__name__}: {exc}")],
-                      "isError": True}
-        return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+    def tool_list(self) -> list[dict]:
+        return TOOLS
 
-    def serve(self, stdin=None, stdout=None) -> None:
-        stdin = stdin or sys.stdin
-        stdout = stdout or sys.stdout
-        try:
-            for line in stdin:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    reply = _error(None, -32700, "parse error")
-                else:
-                    reply = (self.handle(message) if isinstance(message, dict)
-                             else _error(None, -32600, "invalid request"))
-                if reply is not None:
-                    stdout.write(json.dumps(reply) + "\n")
-                    stdout.flush()
-        finally:
-            self.kernel.stop()
+    def call_tool(self, name: str, arguments: dict) -> tuple[list[dict], bool]:
+        return getattr(self, f"tool_{name}")(arguments)
 
+    def tool_error(self, exc: Exception):
+        if isinstance(exc, kernel_client.KernelError):
+            return [_text(f"the kernel is not available: {exc}")]
+        return None
 
-def _text(text: str) -> dict:
-    return {"type": "text", "text": text}
-
-
-def _error(msg_id, code: int, message: str) -> dict:
-    return {"jsonrpc": "2.0", "id": msg_id,
-            "error": {"code": code, "message": message}}
+    def close(self) -> None:
+        self.kernel.stop()
 
 
 def main() -> int:
-    # Nothing but protocol may reach stdout: point fd 1 at stderr for
-    # anything a library prints, and keep a private copy for the replies.
-    out = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
-    os.dup2(2, 1)
-    Server().serve(sys.stdin, out)
-    return 0
+    return main_stdio(Server())
 
 
 if __name__ == "__main__":
