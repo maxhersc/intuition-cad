@@ -42,7 +42,7 @@ the note at its word: a box, a flat lid, a revolute joint — and no knuckle, no
 pin, no socket. The design gate's model half rejected it for exactly that
 (*"No hinge geometry is present"*), and **`check_plan` returned one advisory
 note about an empty `archetype` and nothing else.** This is the defect class
-this file already records for `revolve_curved_profile` and `loft` — a note
+this file already records for revolve_curved_profile and `loft` — a note
 promising more than its template builds, with no failure when the promise is
 taken up — found on the assembly side for the first time. The note and
 `ASSEMBLY_FIT` now say a joint is the MOTION and the hinge is geometry with its
@@ -107,7 +107,7 @@ Found in the record rather than this run, and it is decomposition's own
 failure: **13 of the 21 `[combine]` steps in the logged record** write "join
 'Base' and 'Cup' into one body 'BaseCup'", 9 of those names are used by a later
 step, and the template left the survivor called 'Base'. `20260905_205055`
-batched that combine with a `clear_void` on 'BaseCup', died on `no body named
+batched that combine with a clear_void on 'BaseCup', died on `no body named
 'BaseCup'`, and spent its next step hand-writing a rename; `20260827_133857`
 and `20260818_183101` hand-renamed too. `result_name` renames the survivor and
 reads the name back, refusing a name another body holds before assigning it,
@@ -921,7 +921,7 @@ it, not a new action.
 `planner_view()` shows each action's purpose and `planner_note`, **never its
 slots**, by design (see **The action catalog**). `extrude_rectangle` has had
 `base_z_mm` since PR #172. Its note never mentioned it, and neither did
-`revolve_profile`'s, `extrude_outline`'s or `extrude_ellipse`'s. The only place
+revolve_profile's, `extrude_outline`'s or `extrude_ellipse`'s. The only place
 the planner met the idea was one clause in `hinge`'s note ("its base_z at the
 base's top"), which is in a step that comes *after* the lid is made and names no
 action. So the planner built every lid from the origin and wrote a separate
@@ -957,7 +957,7 @@ the body had to be round. `SIGNATURE_MOVES` then offered "a lip-and-groove
 joint" to the **Enclosure** family, which is a box. `20260911_101623`'s first
 two plans did what they were told: a `[groove]` cut into "the front face
 (Y = 0) of 'Box'" and a raised one on the lid. This is the defect class
-**A vase came out a lens** records for `revolve_curved_profile` and `loft`: a
+**A vase came out a lens** records for revolve_curved_profile and `loft`: a
 note that promises more than its template builds.
 
 - The note now leads with A RING TURNED ABOUT THE Z AXIS, says it is only ever

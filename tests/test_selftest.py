@@ -1204,8 +1204,7 @@ section("the declared body counts agree with what the actions actually do")
 # COMPLETE, because the dangerous direction is an unclassified one: it would
 # contribute 0, and a new body-maker modelled as neutral could make a wrong
 # declaration agree. A new action has to be a decision here.
-_MAKES_A_BODY = {"revolve_profile", "revolve_curved_profile",
-                 "extrude_rectangle", "extrude_polygon", "extrude_ellipse",
+_MAKES_A_BODY = {"extrude_rectangle", "extrude_polygon", "extrude_ellipse",
                  "extrude_outline", "revolve_outline", "loft",
                  # its knuckles FUSE to the two parts and its bore cuts them,
                  # so the one body it adds is the pin

@@ -162,7 +162,7 @@ check("a body that is not a solid has no walls: refused, not read as 0", "is not
 # rim goes inward AND upward and leaves through the rim 0.14 mm away: a corner,
 # not a wall. The first live check read that as the mug's wall.
 fresh()
-ok("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, foot_dia_mm=72.0, height_mm=95.0)")
+ok("ops.revolve_outline(body_name='Mug', stations_mm='36,0; 39.25,47.5; 42.5,95')")
 ok("ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
 mug, _ = ask("wall_thickness", body="Mug")
 check("a tapered mug shelled to 3.5 mm reads 3.5, not the 0.14 mm of its rim's corner",

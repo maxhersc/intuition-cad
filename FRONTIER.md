@@ -630,7 +630,8 @@ right for those models. For a frontier model it is an odd, narrow
 vocabulary to think in.
 
 - **About 17 are named after one kind of part.** Vessels: `revolve_profile`
-  (rim and foot diameters), `revolve_curved_profile` (bulge), `clear_void`.
+  (rim and foot diameters), `revolve_curved_profile` (bulge), `clear_void`
+  (all three removed, OBJECT_TOOLS.md step 4).
   Mugs: `sweep_handle`. Bands on a round body: `flute_band`, `groove`,
   `radial_ribs`, `perforate_surface`. Case macros: `enclosure`
   (removed, OBJECT_TOOLS.md step 3), `hinge`, `pin_socket`. Gears: `spur_gear`, `stack_gear`,
@@ -664,11 +665,11 @@ failure):
 |---|---|
 | `profile(plane_or_face, segments)` — lines, arcs, circles, splines, rounded corners | the shape half of every extrude and revolve |
 | `extrude(profile, distance, operation)` | `extrude_rectangle`, `extrude_polygon`, `extrude_ellipse`, `extrude_outline`, `cut_pocket`, `slot_cut`, `face_pocket` |
-| `revolve(profile, axis, angle)` | `revolve_profile`, `revolve_curved_profile`, `revolve_outline` |
+| `revolve(profile, axis, angle)` | `revolve_outline` (and `revolve_section`; `revolve_profile` and `revolve_curved_profile` were removed) |
 | `sweep(profile, path)` | `sweep_handle`, `rod` |
 | `loft(profiles)` | `loft` |
 | `boolean(target, tool, operation)` | `combine` |
-| `shell(body, faces, wall)` | `shell_body`, `clear_void` |
+| `shell(body, faces, wall)` | `shell_body` (`clear_void` was removed) |
 | `fillet(edges, r)` / `chamfer(edges, d)` | `fillet_edges`, `chamfer_edges` |
 | `hole(face, centres, kind)` — simple, counterbore, countersink, thread | `hole`, `counterbore` |
 | `pattern(features, linear / circular / along a path)` | `pattern_rectangular`, `pattern_circular` |

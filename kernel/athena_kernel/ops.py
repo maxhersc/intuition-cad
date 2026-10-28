@@ -87,33 +87,6 @@ def user_parameters(names, values_mm):
 
 # ── body makers ─────────────────────────────────────────────────────────────
 
-def revolve_profile(body_name, rim_dia_mm, foot_dia_mm, height_mm,
-                    base_z_mm=0.0):
-    """A tapered solid of revolution: foot at base_z, rim above it."""
-    lo, hi = float(base_z_mm), float(base_z_mm) + height_mm
-    r_foot, r_rim = foot_dia_mm / 2.0, rim_dia_mm / 2.0
-    face = helpers.face_xz([(0.0, lo), (r_foot, lo), (r_rim, hi), (0.0, hi)],
-                           "revolve_profile")
-    solid = _need_solid(face.revolve(V(0, 0, 0), V(0, 0, 1), 360),
-                        "the revolve")
-    want = math.pi / 3.0 * height_mm * (
-        r_foot * r_foot + r_foot * r_rim + r_rim * r_rim)
-    if abs(solid.Volume - want) > 1e-3 * want:
-        raise KernelError(
-            f"{body_name} weighs {solid.Volume:.1f} mm3 where a frustum "
-            f"Ø{foot_dia_mm:g} to Ø{rim_dia_mm:g} over {height_mm:g} mm weighs "
-            f"{want:.1f}: the revolve did not build the profile it was given")
-    z_lo, z_hi = _zr(solid)
-    if abs(z_lo - lo) > 0.05 or abs(z_hi - hi) > 0.05:
-        raise KernelError(
-            f"{body_name} was asked to stand z {lo:.1f}..{hi:.1f} mm and "
-            f"landed z {z_lo:.1f}..{z_hi:.1f} mm")
-    model.add_body(body_name, solid)
-    model.log("RevolveFeature", body=body_name)
-    print(f"{body_name} volume {solid.Volume:.1f} mm3, "
-          f"z {z_lo:.1f}..{z_hi:.1f} mm")
-
-
 def extrude_rectangle(body_name, length_mm, width_mm, height_mm,
                       corner_r_mm=0.0, base_z_mm=0.0, center_x_mm=0.0,
                       center_y_mm=0.0, operation="new"):
@@ -343,8 +316,8 @@ def shell_body(body_name, wall_mm, open_face=None, open_faces=None):
             f"the kernel could not hollow {body_name!r} at a {wall_mm} mm "
             f"wall: {why}. Build the cavity as its own solid instead — the "
             f"same profile, one wall smaller, starting one wall above the "
-            f"base — and remove it with `combine` operation cut, or "
-            f"`clear_void` for a round cavity")
+            f"base (`revolve_outline` for a round one) — and remove it "
+            f"with `combine` operation cut")
     print(f"shelled {body_name!r} wall {wall_mm} mm, "
           f"volume {before:.1f} -> {result.Volume:.1f} mm3 ({why})")
     model.set_shape(obj, result)
@@ -753,87 +726,6 @@ def cut_pocket(body_name, center_x_mm, center_y_mm, length_mm, width_mm,
     model.log("PocketFeature", body=body_name)
 
 
-def clear_void(body_name, inner_dia_mm, from_z_mm, to_z_mm,
-               inner_dia_bottom_mm=None):
-    """Re-cut a round space that has to stay EMPTY."""
-    obj = model.get_body(body_name)
-    shape = model.shape_of(obj)
-    if to_z_mm <= from_z_mm:
-        raise KernelError(
-            f"to_z_mm {to_z_mm} must be above from_z_mm {from_z_mm}")
-    bb = model.bbox(shape)
-    r_top = inner_dia_mm / 2.0
-    r_bot = (inner_dia_bottom_mm / 2.0) if inner_dia_bottom_mm else r_top
-    r_outer = max(abs(bb.XMax), abs(bb.XMin), abs(bb.YMax), abs(bb.YMin))
-    if max(r_top, r_bot) >= r_outer:
-        raise KernelError(
-            f"a Ø{2 * max(r_top, r_bot):.1f} void is not narrower than "
-            f"{body_name!r}, which is Ø{2 * r_outer:.1f} at its widest — "
-            f"that would cut the part away rather than clear a space inside "
-            f"it")
-    before, genus_before = shape.Volume, model.genus(shape)
-    if from_z_mm <= bb.ZMin + 1e-6:
-        raise KernelError(
-            f"from_z_mm {from_z_mm} is at or below the bottom of "
-            f"{body_name!r} (z={bb.ZMin:.2f}), so this is not a void inside "
-            f"the part — it opens the underside and takes the floor with it. "
-            f"A vessel's cavity starts at the TOP of its floor: one wall "
-            f"thickness up from the base, not at zero. If a bore really is "
-            f"meant to go all the way through, `hole` is the action that "
-            f"does that")
-    print(f"floor left under the void: {from_z_mm - bb.ZMin:.2f} mm")
-    face = helpers.face_xz([(0.0, from_z_mm), (r_bot, from_z_mm),
-                            (r_top, to_z_mm), (0.0, to_z_mm)], "clear_void")
-    tool = face.revolve(V(0, 0, 0), V(0, 0, 1), 360)
-    result = _need_solid(helpers.one_solid(shape.cut(tool)), "clearing the void")
-    after = result.Volume
-    print(f"void Ø{2 * r_bot:.1f} at z={from_z_mm} to Ø{2 * r_top:.1f} at "
-          f"z={to_z_mm}: volume {before:.1f} -> {after:.1f} mm3 "
-          f"({before - after:.1f} mm3 was sticking into it)")
-    if len(result.Solids) != 1:
-        raise KernelError(
-            f"clearing the void left {body_name!r} in {len(result.Solids)} "
-            f"pieces — the void is cutting through material that was holding "
-            f"the part together. Check inner_dia_mm against the wall")
-    genus_after = model.genus(result)
-    print(f"holes through the part: {genus_before} -> {genus_after}")
-    if (isinstance(genus_before, int) and isinstance(genus_after, int)
-            and genus_after > genus_before):
-        # Say where the floor actually is. The usual cause is a void started
-        # below the top of the floor, and "check from_z_mm" does not say what
-        # to change it to: the solid on the axis does.
-        floor = ""
-        try:
-            core = shape.common(Part.makeCylinder(
-                0.5, bb.ZLength, V(0, 0, bb.ZMin)))
-            # The run of solid on the axis that the void's start lands in.
-            top = max(model.bbox(piece).ZMax for piece in core.Solids
-                      if model.bbox(piece).ZMin - 0.01 <= from_z_mm
-                      < model.bbox(piece).ZMax)
-            if top > from_z_mm + 0.01:
-                floor = (f" The floor under the cavity is solid up to "
-                         f"z={top:.2f} on the axis and the void starts at "
-                         f"z={from_z_mm:g}, so it takes "
-                         f"{top - from_z_mm:.2f} mm of floor with it: start "
-                         f"it at from_z_mm={top:.2f}.")
-        except Exception:
-            pass
-        raise KernelError(
-            f"clearing the void opened {genus_after - genus_before} new "
-            f"hole(s) through {body_name!r} ({genus_before} -> "
-            f"{genus_after}).{floor} A void re-cut can only take back what "
-            f"reached INTO it, so the part's topology must not change; a new "
-            f"hole means the cut broke out through a wall. Check from_z_mm, "
-            f"to_z_mm and inner_dia_mm against the space that is actually "
-            f"meant to be empty")
-    if before - after <= 1e-6:
-        print("nothing had intruded: the space was already empty, which is "
-              "what a correctly attached feature leaves behind")
-        return
-    model.set_shape(obj, result)
-    model.log("ClearVoidFeature", base="ClearVoid", body=body_name)
-
-
 # ── booleans and teardown ───────────────────────────────────────────────────
 
 def combine(target_body, tool_body, operation, result_name=None):
@@ -1004,65 +896,6 @@ def _stand_check(body_name, solid, lo, hi):
     return z_lo, z_hi
 
 
-def revolve_curved_profile(body_name, rim_dia_mm, foot_dia_mm, height_mm,
-                           bulge_mm, profile_kind="arc"):
-    """A solid of revolution whose side is ONE curve from foot to rim."""
-    rim_r, foot_r = rim_dia_mm / 2.0, foot_dia_mm / 2.0
-    h, bulge = float(height_mm), float(bulge_mm)
-    if abs(bulge) < 0.1:
-        raise KernelError(
-            f"bulge {bulge} mm is too small to curve anything — three "
-            f"collinear points are not an arc. For a straight side use "
-            f"revolve_profile; to curve this one, state a bulge of at least "
-            f"0.1 mm either way")
-    mid_r = (rim_r + foot_r) / 2.0
-    if mid_r + bulge <= 0.0:
-        raise KernelError(
-            f"a bulge of {bulge} mm waists the middle to radius "
-            f"{mid_r + bulge:.2f} mm, which crosses the axis it is revolved "
-            f"about — there would be nothing left to turn")
-    if profile_kind == "arc":
-        side = Part.Arc(V(foot_r, 0, 0), V(mid_r + bulge, 0, h / 2.0),
-                        V(rim_r, 0, h)).toShape()
-    else:
-        stations = []
-        for i in range(9):
-            t = i / 8.0
-            r = foot_r + (rim_r - foot_r) * t + bulge * math.sin(math.pi * t)
-            if r <= 0.0:
-                raise KernelError(
-                    f"spline station {i} lands at radius {r:.2f} mm, on or "
-                    f"past the axis — reduce the bulge or widen the diameters")
-            stations.append(V(r, 0, h * t))
-        spline = Part.BSplineCurve()
-        spline.interpolate(stations)
-        side = spline.toShape()
-    wire = Part.Wire([Part.makeLine(V(0, 0, 0), V(foot_r, 0, 0)), side,
-                      Part.makeLine(V(rim_r, 0, h), V(0, 0, h)),
-                      Part.makeLine(V(0, 0, h), V(0, 0, 0))])
-    solid = _need_solid(Part.Face(wire).revolve(V(0, 0, 0), V(0, 0, 1), 360),
-                        "the revolve")
-    built = solid.Volume
-    frustum = math.pi * h / 3.0 * (rim_r ** 2 + rim_r * foot_r + foot_r ** 2)
-    delta = built - frustum
-    z_lo, z_hi = _zr(solid)
-    print(f"{body_name} volume {built:.1f} mm3 vs straight frustum "
-          f"{frustum:.1f} mm3 ({delta:+.1f}), z {z_lo:.1f}..{z_hi:.1f} mm")
-    if abs(delta) < 0.005 * frustum:
-        raise KernelError(
-            f"the silhouette came out straight: volume {built:.1f} mm3 is "
-            f"the frustum {frustum:.1f} mm3 to within 0.5%. The curve "
-            f"collapsed to its chord")
-    if (delta > 0) != (bulge > 0):
-        raise KernelError(
-            f"a bulge of {bulge} mm should have moved the volume "
-            f"{'up' if bulge > 0 else 'down'} from the frustum, and it went "
-            f"the other way ({delta:+.1f} mm3) — the profile is mirrored")
-    _stand_check(body_name, solid, 0.0, h)
-    model.add_body(body_name, solid)
-    model.log("RevolveFeature", body=body_name)
-
-
 def revolve_outline(body_name, stations_mm, corner_r_mm=0.0):
     """A solid of revolution from any number of (radius, height) stations."""
     corner_r = float(corner_r_mm)
@@ -1223,7 +1056,7 @@ def extrude_polygon(body_name, sides, across_mm, height_mm,
     if n < 3 or n > 24:
         raise KernelError(
             f"a polygon has 3 to 24 sides here, not {n} — for a round body "
-            f"use revolve_profile or loft, which build a real circle rather "
+            f"use revolve_outline or loft, which build a real circle rather "
             f"than a 24-sided approximation of one")
     if measured_across == "flats" and n % 2:
         raise KernelError(

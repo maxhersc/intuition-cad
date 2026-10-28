@@ -557,7 +557,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ctx = pipeline.PipelineContext(brief="a standard coffee mug")
     ctx.stage = "geometry"
     ctx.state = {"bodies": [{"name": "MugBody"}, {"name": "Handle"}]}
-    ctx.plan = {"steps": ["1. [revolve_profile] the body",
+    ctx.plan = {"steps": ["1. [revolve_outline] the body",
                           "2. [shell_body] hollow it",
                           "3. Fillet the rim by hand"]}
     ctx.attempts = [
