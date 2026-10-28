@@ -327,6 +327,8 @@ final class AppModel {
     var draftAttachment: String?
     /// The drawings made in the new-design composer, before a design exists.
     var draftCanvases: [CanvasDocument] = []
+    /// The board made in the new-design composer, before a design exists.
+    var draftBoard: Board?
     /// The faces picked on the part on screen, and whether clicks pick them.
     /// Not saved, and dropped when the mesh they were picked on is replaced.
     var faceSelection: FaceSelection?
@@ -334,6 +336,8 @@ final class AppModel {
     /// The canvas editor, while it is open. Worked on as a copy and written
     /// back only by Done, so closing it any other way changes nothing.
     var canvasEditing: CanvasEditing?
+    /// The board sheet, while it is open: a copy, written back only by Done.
+    var boardEditing: BoardEditing?
     var composerNotice: String?
 
     // Bridge status, from its `ready` event.
@@ -528,6 +532,8 @@ final class AppModel {
             draftAttachment = nil
             design.canvases = draftCanvases.isEmpty ? nil : draftCanvases
             draftCanvases = []
+            design.board = draftBoard
+            draftBoard = nil
             designs.insert(design, at: 0)
             selection = design.id
             start(designIndex: 0, text: text, demo: demo, mentions: mentions)
@@ -560,7 +566,8 @@ final class AppModel {
         designs[i].status = .running
         busySession = designs[i].id
         var command = inputCommand(text: text, history: designs[i].history, demo: demo,
-                                   session: designs[i].id, reference: reference, picked: picked)
+                                   session: designs[i].id, reference: reference, picked: picked,
+                                   board: designs[i].board)
         if let project = project(of: designs[i]) { command["project"] = project.path }
         if !mentions.isEmpty { command["mentions"] = mentions.map(\.wire) }
         bridge.send(command)
@@ -587,6 +594,10 @@ final class AppModel {
         // choosing between a photo and a drawing would drop one of them.
         if path != nil, !currentCanvases.isEmpty {
             composerNotice = "Remove the drawing first — a design takes one reference at a time."
+            return
+        }
+        if path != nil, currentBoard != nil {
+            composerNotice = "Remove the board first — a design takes one reference at a time."
             return
         }
         if let id = selection, let i = index(of: id) {

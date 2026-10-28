@@ -18,7 +18,7 @@ struct CanvasEditing: Identifiable {
 /// The picture a message carries, and what it is.
 struct ReferenceImage: Equatable {
     var path: String
-    /// `pipeline.IMAGE_KINDS`: "photo", "sketch" or "annotation".
+    /// `pipeline.IMAGE_KINDS`: "photo", "sketch", "annotation" or "board".
     var kind: String
 }
 
@@ -41,6 +41,10 @@ extension AppModel {
     func openCanvas() {
         if currentAttachment != nil {
             composerNotice = "Remove the reference photo first — a design takes one reference at a time."
+            return
+        }
+        if currentBoard != nil {
+            composerNotice = "Remove the board first — a sketch can't go with it yet."
             return
         }
         composerNotice = nil
@@ -88,9 +92,13 @@ extension AppModel {
         store(currentCanvases.filter { $0.id != id })
     }
 
-    /// What goes with the next message of design *i*: its drawings as one
-    /// sheet (written to a file of their own, so each message's bubble keeps the
-    /// picture that was sent), else its photo, else nothing.
+    /// What goes with the next message of design *i*, in one order
+    /// (CANVAS_BOARD.md section 6.3): marks on a render (an annotation, which
+    /// says where one change goes), else the board, else the drawings as one
+    /// sheet, else the photo, else nothing. Each picture is written to a file
+    /// of its own, so each message's bubble keeps the picture that was sent. The
+    /// board's WORDS are sent whichever picture wins (`inputCommand`), so an
+    /// annotation does not cost the user their notes.
     ///
     /// An ANNOTATION is spent by being sent. Its marks said where one change
     /// goes, and the part has just been changed; sending them again with the
@@ -98,6 +106,11 @@ extension AppModel {
     /// stays, like a photo: it is still what the user wants.
     func reference(forDesignAt i: Int) -> ReferenceImage? {
         let documents = designs[i].canvases ?? []
+        if CanvasSheet.kind(of: documents) != "annotation", let board = designs[i].board,
+           let png = BoardRender.png(board) {
+            let url = rendersFolder.appendingPathComponent("board-\(UUID().uuidString).png")
+            if (try? png.write(to: url)) != nil { return ReferenceImage(path: url.path, kind: "board") }
+        }
         if let kind = CanvasSheet.kind(of: documents), let png = CanvasSheet.png(documents) {
             let url = rendersFolder.appendingPathComponent("canvas-\(UUID().uuidString).png")
             if (try? png.write(to: url)) != nil {

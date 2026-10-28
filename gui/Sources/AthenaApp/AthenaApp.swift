@@ -80,6 +80,8 @@ struct DesignCommands: Commands {
                 .disabled(model.currentAttachment == nil)
             Button("Draw a Sketch…") { model.openCanvas() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Open the Board…") { model.openBoard() }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
             Divider()
             Button("Show Run Folder in Finder") {
                 if let dir = model.selected?.runDir {

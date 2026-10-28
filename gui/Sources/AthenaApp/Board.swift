@@ -131,6 +131,10 @@ struct Board: Codable, Hashable {
     static let margin = 40.0
     /// How close, in board points, a click must be to a line to pick it.
     static let linkReach = 8.0
+    /// What `board.normalize` keeps of a note (`NOTE_CHARS`): one line, this
+    /// long. Clipped here too, so the user never types words the agent is not
+    /// sent.
+    static let maxNoteCharacters = 160
 
     var format = Board.currentFormat
     private(set) var items: [BoardItem] = []
@@ -208,12 +212,45 @@ struct Board: Codable, Hashable {
     }
 
     /// Change a note's words; false for an item that is not a note or says the
-    /// same already.
+    /// same already. The words are what the agent reads: one line (a newline is
+    /// a space) and at most `maxNoteCharacters`, as `board.normalize` keeps them.
     @discardableResult
     mutating func setText(_ id: String, _ text: String) -> Bool {
+        let kept = Board.oneLine(text)
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].kind == .note,
-              items[i].text != text else { return false }
-        commit { $0.items[i].text = text }
+              items[i].text != kept else { return false }
+        commit { $0.items[i].text = kept }
+        return true
+    }
+
+    static func oneLine(_ text: String) -> String {
+        String(text.components(separatedBy: .newlines).joined(separator: " ")
+            .prefix(maxNoteCharacters))
+    }
+
+    /// Give *id* a new rectangle (a resize, or a move and resize in one). Refused,
+    /// with no undo step, when it is smaller than `BoardItem.minimumSide` on a
+    /// side, not a number, or the same as it was.
+    @discardableResult
+    mutating func resize(_ id: String, to frame: CGRect) -> Bool {
+        guard let i = items.firstIndex(where: { $0.id == id }),
+              [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite),
+              frame.width >= BoardItem.minimumSide, frame.height >= BoardItem.minimumSide,
+              items[i].frame != frame else { return false }
+        commit {
+            $0.items[i].x = frame.minX
+            $0.items[i].y = frame.minY
+            $0.items[i].w = frame.width
+            $0.items[i].h = frame.height
+        }
+        return true
+    }
+
+    @discardableResult
+    mutating func setColour(_ id: String, _ colour: BoardItem.Colour) -> Bool {
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].kind == .note,
+              items[i].colour != colour else { return false }
+        commit { $0.items[i].colour = colour }
         return true
     }
 
