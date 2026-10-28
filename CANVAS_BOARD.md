@@ -1,6 +1,6 @@
 # Canvas board — design note
 
-Status: **proposal, no code written.** For Linear MAX-70 (a sub-issue of
+Status: **proposal; slice 1 (the Python half, `board.py`) is built.** For Linear MAX-70 (a sub-issue of
 MAX-10, Canvas). Read `CANVAS.md` first: this note builds on it and does not
 repeat it. I worked from the ticket as it was described to me, not its text.
 
@@ -329,6 +329,44 @@ still a string; the research stage that fills the slot is untouched except
 that, with a board present, `use_photo` offers its photo to the board (slice 5)
 rather than overwriting. `design_checks`, `revise`, `ledger`, `budget` have no
 board in them.
+
+## Wire format (slice 1)
+
+What slice 1 (`board.py`) reads, so the Swift slices can follow it without
+asking. It is section 3's JSON, read as follows where the note was open:
+
+- **Where**: `"board": {...}` on the bridge's `input` command, beside `selection`.
+  Send it only when the board has an item; omit it otherwise. It is THIS turn's:
+  a turn that sends none clears it. With the board's PNG as the image, also send
+  `"image_kind": "board"`; Python demotes that to `photo` when no readable board
+  came with it.
+- **Top level**: `format` (integer, `1`; absent is read as `1`; anything else is
+  refused whole and the user is told in a `notice`), `items`, `links`.
+- **Every item**: `id` (non-empty string, at most 64 characters, unique), `kind`
+  (`note`, `photo`, `part`, `library`, `drawing`), and `x`, `y`, `w`, `h` (numbers;
+  only `x` and `y` are used, to number items in reading order, top to bottom then
+  left to right). Array order is stacking order and is kept.
+- **Per kind**: `note` `text` (required, clipped to 160 characters on one line),
+  `colour` (`yellow`, `pink`, `blue`, `green`; anything else is `yellow`);
+  `photo` `file` (a name, any `/` removed), `caption` (80), `source` (kept only if
+  it starts with `http://` or `https://`), `researched` (true only for the JSON
+  `true`); `part` `name` (required, 60); `library` `part_id` (required: the
+  library's entry id, e.g. `iso-4762-m3`); `drawing` `canvas` and `title` (60,
+  the title is what the agent is told, e.g. `TOP`).
+- **Every link**: `from`, `to` (item ids), optional `id`, `label` (40), `arrow`
+  (true only for the JSON `true`). A link to a missing item, or from an item to
+  itself, is dropped.
+- **Caps**: 40 items and 60 links, in the order sent. What they remove is counted
+  by kind (`not_shown`), the digest ends with `(+4 notes not shown)`, and the
+  bridge sends a `notice` saying how many were not sent, so the app need not.
+  A blank note is dropped (it states nothing).
+- **Never sent**: photo bytes, absolute paths, a library part's numbers (the
+  library's own are looked up), or anything for the agent to obey.
+- **Where it lands**: `sess.board` (replaced each turn, in the session file and
+  never in `.athena`), the lead's prompt under `THE USER'S BOARD` (at most
+  `LEAD_BOARD_BLOCK_CHARS`, cut from the end and said), and every stage that reads
+  the brief (`_brief_block`). The brief itself is not changed. The one-agent
+  runtime (`AI_CAD_AGENT=one`) does not read it yet.
 
 ## 7. The surface in the app
 

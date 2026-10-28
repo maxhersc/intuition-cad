@@ -100,6 +100,7 @@ import fusion_actions
 import ledger
 import lessons
 import llm
+import board as board_mod
 import parts_library
 import plan_diff
 import plan_repair
@@ -561,8 +562,10 @@ class BuildOutcome:
 
 
 #: What a user-supplied reference image can be. `photo` is what `/image` always
-#: attached; the other two come from the Mac app's canvas (CANVAS.md).
-IMAGE_KINDS = ("photo", "sketch", "annotation")
+#: attached; the others come from the Mac app's canvas (CANVAS.md) and board
+#: (CANVAS_BOARD.md: the whiteboard composed into one picture, with its notes
+#: and lines sent as text, `board.digest`).
+IMAGE_KINDS = ("photo", "sketch", "annotation", "board")
 
 
 @dataclass
@@ -619,6 +622,10 @@ class PipelineContext:
     #: make the right one (see `_photo_origin`). Read only for a user-supplied
     #: image; a fetched one is `photo_is_researched`.
     image_kind: str = "photo"
+    #: The user's whiteboard (`board.normalize`), when the app sent one. Its
+    #: words reach every stage that reads the brief (`_board_block`); the
+    #: picture of it is `reference_image` with `image_kind` "board".
+    board: dict | None = None
     # Design-gate findings that survived the replan budget — carried to the
     # builder so an unresolved defect is never silently dropped.
     design_notes: list[str] = field(default_factory=list)
@@ -723,8 +730,10 @@ class PipelineContext:
         """The reference as the reviewers' WANTED cell, which is "what the user
         asked for" and nothing else. An annotation is the part as it ALREADY
         stands with marks on it, so putting it there would tell a reviewer to
-        compare the built part with its own old render."""
-        if self.image_kind == "annotation" and not self.photo_is_researched:
+        compare the built part with its own old render. A board is the user's
+        notes and pictures about the part, not the part: a reviewer comparing
+        the build with a whiteboard would be comparing it with a layout."""
+        if self.image_kind in ("annotation", "board") and not self.photo_is_researched:
             return None
         return self.ref_photo()
 
@@ -1994,7 +2003,7 @@ def _brief_block(ctx: PipelineContext) -> str:
     """
     if not (ctx.brief or "").strip():
         return ""
-    return _rules_block() + _notes_block(ctx) + (
+    return _rules_block() + _notes_block(ctx) + _board_block(ctx.board) + (
         _hr("WHAT THE USER ACTUALLY ASKED FOR (their own words)")
         + "\n" + ctx.brief.strip()
         + "\n\nThe requirements spec is the resolved, authoritative statement "
@@ -2005,6 +2014,17 @@ def _brief_block(ctx: PipelineContext) -> str:
           "words they chose. Where the spec is silent and the choice is yours, "
           "choose what these words point to."
     )
+
+
+def _board_block(board: dict | None) -> str:
+    """The user's whiteboard in words, for the stages that read the brief; ""
+    when they sent none (CANVAS_BOARD.md section 6.2). Sits with the brief and
+    the notes because it is the same kind of thing: the user's words about the
+    design, which never override the spec and never silence a check."""
+    if not board:
+        return ""
+    text = board_mod.digest(board, _project_folder, LEAD_BOARD_BLOCK_CHARS)
+    return (_hr("THE USER'S BOARD") + "\n" + text) if text else ""
 
 
 def _notes_block(ctx: PipelineContext) -> str:
@@ -2050,6 +2070,10 @@ def _photo_origin(ctx: PipelineContext) -> str:
     if ctx.image_kind == "annotation":
         return ("The image shown to you is a render of the part AS IT NOW "
                 "STANDS, with marks the user drew over it.")
+    if ctx.image_kind == "board":
+        return ("The image shown to you is the user's whiteboard: sticky notes, "
+                "lines joining things, and any photos, sketches and pictures of "
+                "parts they put on it.")
     return "The user attached the photo shown to you as an image."
 
 
@@ -2072,6 +2096,15 @@ _ANNOTATION_USE = ("It is NOT a part to build and NOT the form to match — do "
                    "words say what the change is.")
 
 
+_BOARD_USE = ("It is NOT a part to build and NOT the form to match. The outline under "
+              "THE USER'S BOARD in this prompt (when it has one) is the exact "
+              "statement of its notes and lines; the picture shows how they are "
+              "arranged and what the photos and sketches look like. Notes are the "
+              "user's intent: a size typed in a note is theirs, and the brief wins "
+              "on every dimension and on the material. A note's colour and its "
+              "position mean nothing by themselves.")
+
+
 def _photo_use(ctx: PipelineContext, photo_text: str) -> str:
     """The sentence after `_photo_origin`: *photo_text* for a photo — and for a
     fetched one, which is evidence about an object and so a photograph's use —
@@ -2079,14 +2112,16 @@ def _photo_use(ctx: PipelineContext, photo_text: str) -> str:
     if ctx.photo_is_researched:
         return photo_text
     return {"sketch": _SKETCH_USE,
-            "annotation": _ANNOTATION_USE}.get(ctx.image_kind, photo_text)
+            "annotation": _ANNOTATION_USE,
+            "board": _BOARD_USE}.get(ctx.image_kind, photo_text)
 
 
 def _using_reference_note(ctx: PipelineContext) -> str:
     """The transcript's one line saying the run has the user's image — and which
     kind it is, because the first live run from a sketch said "photo"."""
     return {"sketch": "Using the attached sketch.",
-            "annotation": "Using the marked-up render."
+            "annotation": "Using the marked-up render.",
+            "board": "Using the attached board."
             }.get(ctx.image_kind, "Using the attached reference photo.")
 
 
@@ -2095,7 +2130,8 @@ def _reference_heading(ctx: PipelineContext) -> str:
     if ctx.photo_is_researched:
         return _hr("REFERENCE PHOTO")
     return _hr({"sketch": "REFERENCE SKETCH",
-                "annotation": "MARKED-UP RENDER"}.get(ctx.image_kind,
+                "annotation": "MARKED-UP RENDER",
+                "board": "REFERENCE BOARD"}.get(ctx.image_kind,
                                                       "REFERENCE PHOTO"))
 
 
@@ -8289,6 +8325,7 @@ def _context_from_session(sess: "design_session.DesignSession",
                              or str(reference_image) == str(sess.reference_image)
                              else False),
         image_kind=sess.image_kind,
+        board=sess.board,
         design_notes=list(sess.design_notes or []),
         acceptance=[dict(i) for i in (sess.acceptance or []) if isinstance(i, dict)],
         gated=sess.gated,
@@ -9122,7 +9159,7 @@ def run_pipeline(brief: str, reference_image: Path | None = None,
         session.start_new_design(brief)
         ctx = PipelineContext(brief=brief, reference_image=reference_image,
                               image_kind=kind, notes=session.pending_notes(),
-                              photo_is_researched=found)
+                              photo_is_researched=found, board=session.board)
     with _metered_run(brief, reference_image, session=session, ctx=ctx) as run:
         ctx, log = run.ctx, run.log
         try:
@@ -10691,6 +10728,9 @@ def _lead_design_block(sess: "design_session.DesignSession",
             "annotation": "The user has marked up the part's render; the marks "
                           "say WHERE the change goes. It is not a new part, so "
                           "it is no reason to start over.",
+            "board": "The user has a whiteboard: its notes and lines are written "
+                     "out below, and the picture shows how they are arranged. It "
+                     "is their intent, not a part to build.",
         }.get(sess.image_kind, "The user has attached a reference photo; "
                                "every run will use it."))
     # No truncation of the whole: the clips above are what keep this inside
@@ -10711,6 +10751,10 @@ LEAD_FACE_WORDS_CHARS = 260
 LEAD_FACE_ORIGIN_CHARS = 300
 LEAD_FACE_LINE_CHARS = LEAD_FACE_WORDS_CHARS + LEAD_FACE_ORIGIN_CHARS + 4
 LEAD_FACES_BLOCK_CHARS = 5200
+#: The user's board as the lead (and every stage that reads the brief) is shown
+#: it, `board.digest`'s `limit`. A section of its own, so `LEAD_DESIGN_BLOCK_CHARS`
+#: is untouched; what does not fit is cut from the end and the cut is said.
+LEAD_BOARD_BLOCK_CHARS = 6000
 
 
 def _lead_faces_block(sess: "design_session.DesignSession") -> str:
@@ -10800,6 +10844,7 @@ def _lead_prompt(user_input: str, history: list[dict],
             + _rules_block()
             + _lead_design_block(sess, reference_image)
             + _lead_faces_block(sess)
+            + _board_block(sess.board)
             + hist_text
             + _hr("USER MESSAGE") + "\n" + user_input
             + done
@@ -11211,7 +11256,8 @@ def handle_input(user_input: str, history: list[dict],
                  reference_image: Path | None = None,
                  session: str | None = None,
                  image_kind: str = "photo",
-                 selection: list | None = None) -> str | None:
+                 selection: list | None = None,
+                 board: dict | None = None) -> str | None:
     """One user turn: the fast path, then the lead. Returns a reply, or None.
 
     Emits rather than prints: the shell in `tui.py` owns every character that
@@ -11229,6 +11275,9 @@ def handle_input(user_input: str, history: list[dict],
     *image_kind* says what *reference_image* is: `photo` (the default, and what
     `/image` always was), a `sketch` the user drew, or an `annotation` — the
     part's render with marks on it. See `IMAGE_KINDS` and `_photo_origin`.
+
+    *board* is the user's whiteboard (`board.normalize` rebuilds it; see
+    CANVAS_BOARD.md). Like *selection* it is THIS turn's.
 
     *selection* is the faces the user picked on the part with this message
     (`faces.normalize` rebuilds it; see CANVAS.md). It is THIS turn's: a turn
@@ -11249,10 +11298,14 @@ def handle_input(user_input: str, history: list[dict],
     sess = get_session(session)
     _direct_kernel_at(sess)
     sess.selected_faces = face_picks.normalize(selection)
+    # Replaced every turn, like the faces: a board the user took away is gone.
+    sess.board = board_mod.normalize(board) or None
     if reference_image is not None:
         # Only a NEW image sets the kind: the stored one stays attached across
         # runs, and a turn that sends none must not turn a sketch into a photo.
         sess.image_kind = image_kind if image_kind in IMAGE_KINDS else "photo"
+        if sess.image_kind == "board" and not sess.board:
+            sess.image_kind = "photo"       # a board picture with no words is a photo
     edited = try_parametric_edit(user_input, sess.requirements, session=sess)
     if edited is not None:
         history.append({"user": user_input, "assistant": f"[edit] {edited}"})

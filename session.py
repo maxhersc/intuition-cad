@@ -81,6 +81,11 @@ class DesignSession:
     #: `faces.normalize` leaves them. Replaced on every turn, so a pick never
     #: outlives the message it was made with.
     selected_faces: list = field(default_factory=list)
+    #: The user's whiteboard as `board.normalize` leaves it, or None. Sent with
+    #: each message and REPLACED every turn like the faces (CANVAS_BOARD.md); it
+    #: is the app's, kept here only so the lead and the stages can read it, and
+    #: is never written into the `.athena` file (`design_file` does not know it).
+    board: dict | None = None
     #: What `reference_image` is: "photo", "sketch" or "annotation"
     #: (`pipeline.IMAGE_KINDS`). Old session files have none, hence the default.
     image_kind: str = "photo"
@@ -169,7 +174,7 @@ class DesignSession:
                    if isinstance(n, dict) and n.get("after_run", "") == self.last_run]
         fresh = DesignSession(id=self.id, brief=brief, notes=pending,
                               last_run=self.last_run,
-                              snapshot=self.snapshot)
+                              snapshot=self.snapshot, board=self.board)
         self.__dict__.update(fresh.__dict__)
 
     # ── serialisation ────────────────────────────────────────────────────
@@ -208,6 +213,7 @@ _FIELD_KINDS: dict[str, tuple] = {
     "build_outcome": (dict, type(None)), "snapshot": (dict, type(None)),
     "gated": (str, type(None)), "research_requests": (list,),
     "design_notes": (list,), "acceptance": (list,), "notes": (list,), "photo_is_researched": (bool,), "image_kind": (str,), "selected_faces": (list,),
+    "board": (dict, type(None)),
     "recipe": (list,), "previous": (dict, type(None)), "edits": (list,),
     "file": (str, type(None)),
     "sync": (str,), "sync_detail": (str,), "document": (str,),
