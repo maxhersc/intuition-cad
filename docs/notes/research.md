@@ -16,6 +16,7 @@ Sections in this file:
 - A range states its unit once — 2026-10-12
 - A known board's own parts are not researched — 2026-10-12
 - A quote on a page is provenance, not verification — 2026-10-24 (MAX-32)
+- The lead can adopt a photo research found — 2026-10-27 (MAX-6)
 
 
 ## Research — the only source of numbers that describes THIS object
@@ -808,3 +809,36 @@ user's own statement of the object; a link to a shop page is therefore trusted
 for what it says. Two pages quoting each other (Wikipedia citing a maker) count as
 two sources if they are different sites. `_MAKER_OF` is five lines, and a
 maker outside it and outside the name is rank 3.
+
+
+## The lead can adopt a photo research found — 2026-10-27 (MAX-6)
+
+`use_photo {url}` is a cheap lead tool: `research.fetch_reference_photo` reads
+the image, `pipeline._lead_use_photo` makes it the session's reference photo.
+A research lookup that fetched a photo names its address in the result the lead
+reads (`_lead_photo_offer`), which is how the lead knows one exists.
+
+* **The guards are `_read`'s** (`_validate`, the redirect guard, the
+  content-type list), not a second copy; `test_research` pins that
+  `_validate(url)` is called once. The size cap is `REFERENCE_MAX_BYTES`
+  (5 MB, below `MAX_IMAGE_BYTES`, because a model names this URL and every
+  stage then sees the picture).
+* **Pillow is NOT required here**, unlike `fetch_image`. With it the bytes are
+  decoded and re-encoded as a PNG at most `IMAGE_MAX_EDGE` wide; without it the
+  magic bytes (png, jpeg, gif, webp) are the proof and the file is kept as it
+  is, with the extension of what it is.
+* **A refusal writes nothing.** The image goes to a `.part` file and replaces
+  the old one only when whole, so a failed adoption cannot damage the photo the
+  user attached. The lead gets `REFUSED: <one line>`.
+* **It is saved where `/image` saves** (`llm.REFERENCE_PATH`), which means it
+  REPLACES the photo `/image` attached; the result says so. The source is
+  written beside it as `reference_photo.png.source` and shown in the transcript
+  as a `note` event.
+* **It is flagged `photo_is_researched`**, not presented as the user's: the
+  prompts then call it a picture of the object, evidence and not a preference
+  (`_photo_origin`). That is the one departure from "as if the user had added
+  it", and it is deliberate: a found photo can be the wrong object. A run keeps
+  the flag when it is handed the session's own photo (`_context_from_session`,
+  `run_pipeline`), and a `start_design` in the same turn is handed it too (a
+  new design used to forget the session's photo).
+* **Not verified:** no live model run has chosen a photo or used it.

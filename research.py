@@ -1641,6 +1641,78 @@ def fetch_image(url: str, dest, page: str = "") -> Photo:
                  width=width, height=height)
 
 
+#: The most of one image an AGENT may adopt as the reference photo. Lower than
+#: `MAX_IMAGE_BYTES`, which bounds the one photo the harness picks off a page
+#: itself: this one is named by a model and goes to every stage.
+REFERENCE_MAX_BYTES = 5_000_000
+
+
+def _sniff_image(head: bytes) -> str:
+    """The file extension *head* is the start of, or "" when it is no image
+    this project sends to a model. The magic bytes, not the server's word."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    return ""
+
+
+def fetch_reference_photo(url: str, dest) -> Photo:
+    """Download a photo an agent found, to be adopted as the reference photo.
+
+    Never raises. On any failure the Photo carries a one-line `error` and
+    NOTHING has been written to *dest*: a refused fetch must not replace the
+    photo already attached. The address, redirect and content-type guards are
+    `_read`'s, the same as every other fetch here; the size is bounded at
+    `REFERENCE_MAX_BYTES`; and the bytes must prove they are an image — decoded
+    by Pillow and re-encoded as a PNG at *dest* when it is installed, else
+    checked by their magic bytes and saved as they are, with the extension of
+    what they are (the returned `path`, which can differ from *dest*).
+    """
+    got = _read(url, "image/*", IMAGE_TYPES, REFERENCE_MAX_BYTES)
+    if isinstance(got, str):
+        return Photo(url=url, error=got.replace("not the expected content type",
+                                                "not an image"))
+    where = got.final_url or url
+    if got.truncated:
+        return Photo(url=where, error=f"image larger than "
+                                      f"{REFERENCE_MAX_BYTES // 1_000_000} MB")
+    ext = _sniff_image(got.raw[:32])
+    if not ext:
+        return Photo(url=where, error="not an image (the bytes are not a "
+                                      "png, jpeg, gif or webp)")
+    from pathlib import Path
+    dest = Path(dest)
+    try:
+        from PIL import Image
+    except ImportError:
+        Image = None
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if Image is None:
+            dest = dest.with_suffix(ext)
+            tmp = dest.with_name(dest.name + ".part")
+            tmp.write_bytes(got.raw)
+            os.replace(tmp, dest)
+            return Photo(url=where, path=str(dest))
+        with Image.open(io.BytesIO(got.raw)) as img:
+            img.load()                      # decodes: the real check
+            img = img.convert("RGB")
+            img.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
+            width, height = img.size
+            tmp = dest.with_name(dest.name + ".part")
+            img.save(tmp, format="PNG")
+        os.replace(tmp, dest)               # only a whole image replaces the old one
+    except Exception as exc:                # noqa: BLE001 — a bad image is a reason
+        return Photo(url=where, error=f"could not decode the image "
+                                      f"({type(exc).__name__})")
+    return Photo(url=where, path=str(dest), width=width, height=height)
+
+
 #: Attributes whose image is the page's own statement of "this is the product",
 #: best first. `og:image` is what a page hands a link preview, which is exactly
 #: the question being asked here, so it beats guessing from the <img> tags.

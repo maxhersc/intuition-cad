@@ -89,6 +89,12 @@ Cheap tools. You may use up to two of these before your final call:
   {"thought": "...", "tool": "research", "question": "<one factual question>"}
       Looks up a fact about the world (a product's dimensions, a published
       standard) and checks it against the page it came from.
+  {"thought": "...", "tool": "use_photo", "url": "<an image address>"}
+      Takes a photo that research found (a lookup result names one) and makes
+      it the reference photo of every later run, as if the user had attached
+      it; the transcript shows where it came from. Use it when the user wants
+      the part to look like a real object and has attached no photo. A refusal
+      (blocked address, not an image, over 5 MB) changes nothing.
   {"thought": "...", "tool": "recipe"}
   {"thought": "...", "tool": "recipe", "actions": ["counterbore"]}
       Shows the actions that built the part, numbered, with the plan and the
