@@ -60,6 +60,7 @@ import json
 import acceptance
 import anthropic_client as AC
 import backend
+import delegate
 import design_checks
 import fusion_actions
 import guarded_script
@@ -539,9 +540,13 @@ class _Run:
             ctx.rewind_points[number] = (before_len, before_params, seq)
         return f"{text}\n{llm.state_digest(ctx.state)}" + self.acceptance_line(), False
 
+    def delegate(self, args):
+        """Condition B2: bounded jobs to cheap workers on copies (`delegate.py`)."""
+        return delegate.handle(self, args)
+
     def dispatch(self, call):
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
-                   "script": self.script,
+                   "script": self.script, "delegate": self.delegate,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
         try:
@@ -695,7 +700,10 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
     content.append({"type": "text",
                     "text": _context_text(pl, user_input, history, sess)})
     messages: list = [{"role": "user", "content": content}]
-    tool_list = tools()
+    # Condition B2 adds one tool and one paragraph; B is exactly as it was.
+    b2 = delegate.enabled()
+    tool_list = tools() + ([delegate.tool()] if b2 else [])
+    system = SYSTEM + (delegate.LEAD_NOTE if b2 else "")
     said = ""
     while state.calls < MAX_AGENT_CALLS and not state.finished:
         llm.raise_if_cancelled()
@@ -703,7 +711,7 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
         state.calls += 1
         with llm.usage_scope(AGENT):
             message = llm.call_with_gateway_retry(
-                lambda: AC.create(client, llm.MODEL, SYSTEM, tool_list, messages),
+                lambda: AC.create(client, llm.MODEL, system, tool_list, messages),
                 what="agent call")
             llm.note_usage(message)
         turn_ = AC.read(message)
@@ -730,7 +738,9 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
                              "send it again, smaller.", True)
             else:
                 text, bad = state.dispatch(call)
-            results.append(AC.tool_result(call.id, _clip(text), bad))
+            results.append(AC.tool_result(call.id, _clip(
+                text, delegate.RESULT_CHARS if call.name == "delegate"
+                else RESULT_CHARS), bad))
         messages.append({"role": "user", "content": results})
     if not state.finished:
         state.summary = (f"Stopped after {state.calls} model call(s) without "

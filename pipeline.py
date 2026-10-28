@@ -628,6 +628,10 @@ class PipelineContext:
     acceptance: list = field(default_factory=list)
     ended_word: str = ""
     acceptance_tally: dict = field(default_factory=dict)
+    #: Worker jobs the lead handed out this run (`delegate.py`, condition B2)
+    #: and the model they ran on; recorded in the ledger row.
+    delegated: int = 0
+    worker_model: str = ""
     #: Every change the design reviewer has asked for in THIS run, across
     #: every gate it ran. A gate after a builder bounce starts with no memory
     #: of the one before it, and 20261002_145745's first gate asked for a
@@ -8211,6 +8215,7 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         items_passed=ctx.acceptance_tally.get("passed", 0),
         items_given_up=(ctx.acceptance_tally.get("given_up", 0)
                         + ctx.acceptance_tally.get("failed", 0)),
+        delegated=ctx.delegated, worker_model=ctx.worker_model,
     ), log_dir=run_dir.parent)
 
 

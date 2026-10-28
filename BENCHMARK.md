@@ -232,7 +232,7 @@ or the weakness accepted:
 - **`condition` is configuration**, so it goes in `config` beside `model`
   (which is already recorded per run there, from `llm.MODEL`, at record
   time). Being configuration is what makes the grouped table split A from K.
-- Values: `A K B B2 D pipeline`. A pipeline run records `pipeline`; a
+- Values: `A K B B2 D pipeline`. `AI_CAD_AGENT=one` records `B`; with `AI_CAD_DELEGATE=1` (or `AI_CAD_CONDITION=B2`) it records `B2`, and a B2 row also carries `delegated`, `worker_model`, `worker_tokens`, `worker_calls` as outcome fields (`FRONTIER.md` §6.6). The scorer sees only the STEP file, so B2 is scored as B is. No B2 run has been made. A pipeline run records `pipeline`; a
   benchmark runner passes its own `config` with the condition and model it
   used. `AI_CAD_CONDITION` sets it for a process; a value outside the set is
   recorded as `unknown` rather than refused, since the ledger never raises.

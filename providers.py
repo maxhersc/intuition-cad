@@ -248,6 +248,33 @@ def agent_selected(raw: str | None = None) -> str:
         else "pipeline"
 
 
+
+
+def delegate_selected(raw: str | None = None, condition: str | None = None) -> bool:
+    """True for condition B2: the one agent with the `delegate` tool.
+
+    `AI_CAD_DELEGATE=1` on top of `AI_CAD_AGENT=one`, or `AI_CAD_CONDITION=B2`
+    (a benchmark runner naming it). Never when the runtime is not the one
+    agent, and never when the process was told it is some OTHER condition: the
+    tool being present and the ledger saying `B` would be a B2 run recorded as
+    B. One function, so the tool list and the ledger's label cannot disagree.
+    """
+    raw = os.environ.get("AI_CAD_DELEGATE") if raw is None else raw
+    named = (os.environ.get("AI_CAD_CONDITION", "") if condition is None
+             else condition).strip()
+    wanted = (raw or "").strip().lower() in ("1", "true", "yes", "on") \
+        or named == "B2"
+    return wanted and agent_selected() == "one" and named in ("", "B2")
+
+
+def worker_model(env: Mapping[str, str] | None = None,
+                 table: ModelTable = ANTHROPIC_MODELS) -> str:
+    """The model `delegate` workers run on: the table's `low` (Haiku) unless
+    `AI_CAD_WORKER_MODEL` names another, recorded in the ledger either way."""
+    env = {"AI_CAD_WORKER_MODEL": os.environ.get("AI_CAD_WORKER_MODEL") or ""} if env is None else env
+    return (env.get("AI_CAD_WORKER_MODEL") or "").strip() or table.agent("low")
+
+
 def effort_selected(raw: str | None = None) -> str:
     """`AI_CAD_EFFORT` as low / medium / high; the default for anything else."""
     raw = os.environ.get("AI_CAD_EFFORT") if raw is None else raw
