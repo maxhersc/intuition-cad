@@ -92,6 +92,7 @@ import backend
 import convergence
 import design_checks
 import edit_record
+import edit_stream
 import face_origin
 import faces as face_picks
 import fusion_actions
@@ -8299,7 +8300,9 @@ def _absorb(sess: "design_session.DesignSession", ctx: PipelineContext,
         # A design built from scratch is not the change `undo` would take back,
         # nor one the editor could put the old part back from.
         sess.previous = None
+        _was = edit_stream.statuses(sess.edits)
         edit_record.supersede_all(sess.edits)
+        edit_stream.log_changes(sess, _was)
 
 
 def _close_session(sess, ctx: PipelineContext, run_dir: Path, ended: str) -> None:
@@ -10049,7 +10052,9 @@ def _run_undo(sess) -> str:
     if ok:
         sess.previous = None
         # The edit stream says it too: the user took this one back.
+        _was = edit_stream.statuses(sess.edits)
         edit_record.mark_undone(sess.edits)
+        edit_stream.log_changes(sess, _was)
     return summary
 
 
@@ -10152,7 +10157,10 @@ def _record_edit(sess, kind: str, request: str, before_plan: dict | None,
         return {}
     if demo:
         record["demo"] = True
+    _was = edit_stream.statuses(sess.edits)
     edit_record.begin(sess.edits, record)
+    edit_stream.log_changes(sess, _was, before_recipe=before_recipe,
+                            after_recipe=after_recipe)
     _save_between_runs(sess)
     emit("edit", edit=edit_record.public(record), edits=edit_record.history(sess.edits))
     return record
@@ -10199,7 +10207,9 @@ def decide_edit(session_id: str, edit_id: str, decision: str,
             return EditOutcome(False, summary, edit_id, decision)
         # The change `undo` would take back is gone with this one.
         sess.previous = None
+    _was = edit_stream.statuses(sess.edits)
     edit_record.commit(sess.edits, planned)
+    edit_stream.log_changes(sess, _was)
     _save_between_runs(sess)
     emit("edit_history", edits=edit_record.history(sess.edits))
     return EditOutcome(True, planned.message, edit_id, decision)
