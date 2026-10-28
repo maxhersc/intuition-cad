@@ -3,7 +3,9 @@
 Status: **proposal; slice 1 (the Python half, `board.py`) and slice 2 (the Swift `Board` model and
 `BoardRender`, no UI, in `gui/Sources/AthenaApp/Board.swift`, `BoardRender.swift` and
 `gui/Tests/AthenaAppTests/BoardTests.swift`) and slice 3 (the sheet, the composer button and
-the send; **Slice 3, as built** below) are built**; the rest is not. For Linear MAX-70 (a sub-issue of
+the send; **Slice 3, as built** below) are built, and the board and the sketch are now one
+surface in a window of its own (**The board and the sketch, combined** below)**; the rest is
+not. For Linear MAX-70 (a sub-issue of
 MAX-10, Canvas). Read `CANVAS.md` first: this note builds on it and does not
 repeat it. I worked from the ticket as it was described to me, not its text.
 
@@ -449,6 +451,46 @@ the user. The part was never built: the geometry stage's model call timed out. S
 a board note reaches the part is **not answered**; that a note reaches the plan is. The
 conflict-between-a-note-and-a-researched-fact handling is a Python-side finding, not
 touched here.
+
+## The board and the sketch, combined
+
+The owner's review of slice 3 (2026-10-28): put the + button back as it was, combine the
+board and the sketch, make it Liquid Glass and macOS 27 in style, make the views views of
+the design, and make full screen work. What changed, against the sections above:
+
+- **One surface.** Section 2's "beside first, then take it in" is done in one step: a sketch
+  is a `drawing` item on the board, a VIEW of the design ("Top", "Front", from
+  `DesignView.names`, or "Current part", drawn over the part's latest picture). Its strokes
+  (`BoardItem.sketch`, a `CanvasDocument`) are stored with the board, so ONE undo history
+  covers notes, lines and strokes, and are never sent as words: `Board.wire` drops them and
+  sends `title` and `canvas`, which `board.py` already reads ("D1 "Top" sketch the user
+  drew"). The canvas's tools (pen, line, rectangle, ellipse, arrow, label, eraser) draw
+  inside a view; drawing outside every view starts an unnamed one there. A view keeps its
+  proportions when resized. A view nobody drew in is not kept (`withoutEmptyViews`).
+- **Old sketches join the board.** A design's sketch canvases become views on its board the
+  first time the board is opened or a message is sent (`Board.absorbing`), laid out to the
+  right of what is there. Mark-up (an annotation on the render) is unchanged: its own editor,
+  spent on send, and it still wins the picture.
+- **The picture.** Annotation, else the board, else the photo. There is no separate sketch
+  sheet any more for a design that has been opened or sent since.
+- **A window, not a sheet** (`BoardWindow`, `WindowGroup("Sketch", for: BoardTarget.self)`): it
+  resizes, goes full screen, and sits beside the conversation. It edits the design's board
+  live; Done closes it. A draft's window follows the design its first message makes.
+- **The composer.** The + menu is back to its two items; Draw a Sketch (⇧⌘D) opens the window
+  with a view ready for the pen. One chip, "Sketch · 2 views, 3 notes", opens it again.
+- **Liquid Glass.** The native toolbar (undo and redo, Add View, Add Note, Done as
+  `.glassProminent`); the tools in two floating glass capsules at the bottom (single-key
+  shortcuts V N C P L R O A T E); zoom in a glass capsule at the bottom left; a glass
+  inspector at the top for what is selected (a note's colour, which view a view is, a line's
+  arrow) or what the tool in hand wants next; an empty board says what it is for. Pointer
+  shapes follow what a press will do; every corner of a note or view resizes it. Nothing is
+  fitted, revealed or placed under the controls (`BoardInsets`).
+
+**Not verified by eye.** Liquid Glass is composited by the window server, so the offscreen
+renders the tests write leave it out (in light mode most of the palette's icons are missing
+from the bitmap; the dark render shows them), and screen capture was not available. How the
+glass looks, drag and drawing feel, the cursors, the keys and full screen are the owner's to
+judge.
 
 ## 9. Questions for the owner
 

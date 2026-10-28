@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("onboarded") private var onboarded = false
     /// The sidebar's visibility, kept in the model so ⌘B can reach it.
     private var columns: Binding<NavigationSplitViewVisibility> {
@@ -40,10 +41,9 @@ struct ContentView: View {
                                      set: { model.canvasEditing = $0 })) { editing in
                     CanvasEditorView(editing: editing) { model.finishCanvasEditing($0) }
                 }
-                // The board, the same way: a copy until Done.
-                .sheet(item: Binding(get: { model.boardEditing },
-                                     set: { model.boardEditing = $0 })) { editing in
-                    BoardEditorView(editing: editing) { model.finishBoardEditing($0) }
+                // The board has a window of its own; the model asks for it.
+                .onChange(of: model.boardRequest) { _, request in
+                    if let request { openWindow(id: "board", value: request.target) }
                 }
         }
     }

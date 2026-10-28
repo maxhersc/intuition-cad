@@ -3,41 +3,150 @@ import Foundation
 
 // MARK: - What a pointer does on the board
 //
-// The board sheet's behaviour as a pure value (CANVAS_BOARD.md section 7: "the
+// The board's behaviour as a pure value (CANVAS_BOARD.md section 7: "the
 // viewport ... is a small pure struct with unit tests; the gestures on top of
-// it I cannot test"). The view only turns pointer events into these calls, so
-// the rules that matter are tested without a window: what a press hits, how a
-// drag becomes ONE undo step, how connect mode pairs two clicks, when a note
-// that was never typed in is taken back.
+// it I cannot test"). The window only turns pointer events into these calls,
+// so the rules that matter are tested without a window: what a press hits, how
+// a drag becomes ONE undo step, how connect mode pairs two clicks, when a note
+// that was never typed in is taken back, and how a stroke lands in a view.
+//
+// The board and the sketch are one surface: a VIEW of the design ("Top",
+// "Front") is an item on the board with its strokes inside it, drawn with the
+// canvas's own tools, and one undo history covers notes, lines and strokes.
 //
 // Points handed in are SCREEN points in the board view (origin top-left); the
 // editor maps them through its `viewport`.
 
-struct BoardEditor {
-    enum Mode: Equatable { case select, connect }
+enum BoardTool: String, CaseIterable, Identifiable {
+    case select, note, connect, pen, line, rectangle, ellipse, arrow, text, eraser
 
+    var id: String { rawValue }
+
+    /// The canvas tool this is, for the ones that draw inside a view.
+    var canvasTool: CanvasTool? { CanvasTool(rawValue: rawValue) }
+    var draws: Bool { canvasTool != nil }
+
+    var title: String {
+        switch self {
+        case .select: "Select"
+        case .note: "Note"
+        case .connect: "Connect"
+        case .pen: "Pen"
+        case .line: "Line"
+        case .rectangle: "Rectangle"
+        case .ellipse: "Ellipse"
+        case .arrow: "Arrow"
+        case .text: "Label"
+        case .eraser: "Eraser"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .select: "cursorarrow"
+        case .note: "note.text"
+        case .connect: "point.topleft.down.to.point.bottomright.curvepath"
+        default: canvasTool?.symbol ?? "questionmark"
+        }
+    }
+
+    /// The single key that picks it, as in most drawing apps.
+    var key: Character {
+        switch self {
+        case .select: "v"
+        case .note: "n"
+        case .connect: "c"
+        case .pen: "p"
+        case .line: "l"
+        case .rectangle: "r"
+        case .ellipse: "o"
+        case .arrow: "a"
+        case .text: "t"
+        case .eraser: "e"
+        }
+    }
+}
+
+/// The views of a design a sketch can be, in the order the Add View menu offers
+/// them. A view's name is what the agent is told the drawing shows.
+enum DesignView {
+    static let names = ["Top", "Front", "Side", "Back", "Bottom", "Isometric", "Section", "Detail"]
+    /// What a view drawn over the part's latest picture is called.
+    static let overPart = "Current part"
+}
+
+/// The edges of the board's view that the window's controls cover (the glass
+/// toolbar above, the tool palette below), in screen points. The board runs
+/// under them, but nothing is fitted, revealed or placed there.
+struct BoardInsets: Equatable {
+    var top = 0.0, left = 0.0, bottom = 0.0, right = 0.0
+
+    /// What is left of a view of *size* once the controls are taken off.
+    func open(_ size: CGSize) -> CGRect {
+        CGRect(x: left, y: top, width: max(size.width - left - right, 1),
+               height: max(size.height - top - bottom, 1))
+    }
+}
+
+struct BoardEditor {
     enum Selection: Equatable {
         case item(String)
         case link(String)
     }
 
-    /// The square at a selected note's bottom-right corner that resizes it, and
-    /// how far (screen points) from the corner a press still takes it.
+    /// What is being typed: a note's words, or a label inside a view.
+    enum Editing: Equatable {
+        case note(String)
+        case label(view: String, at: CanvasPoint)
+    }
+
+    enum Corner: CaseIterable, Equatable {
+        case topLeft, topRight, bottomLeft, bottomRight
+
+        func point(of frame: CGRect) -> CGPoint {
+            switch self {
+            case .topLeft: CGPoint(x: frame.minX, y: frame.minY)
+            case .topRight: CGPoint(x: frame.maxX, y: frame.minY)
+            case .bottomLeft: CGPoint(x: frame.minX, y: frame.maxY)
+            case .bottomRight: CGPoint(x: frame.maxX, y: frame.maxY)
+            }
+        }
+
+        var opposite: Corner {
+            switch self {
+            case .topLeft: .bottomRight
+            case .topRight: .bottomLeft
+            case .bottomLeft: .topRight
+            case .bottomRight: .topLeft
+            }
+        }
+    }
+
+    /// What is under the pointer, for its shape.
+    enum Hover: Equatable {
+        case background, item, handle(Corner), link, draw
+    }
+
+    /// How far (screen points) from a selected item's corner a press still
+    /// takes the corner's handle.
     static let handleReach = 9.0
     /// A drag shorter than this is a click that wobbled, not a move.
     static let clickSlop = 3.0
     /// Where a note added by the button goes when another is already there.
     static let stagger = 24.0
+    /// The room left between views laid out in a row.
+    static let viewGap = 60.0
 
     var board: Board
     var viewport = BoardViewport()
-    private(set) var mode: Mode = .select
+    var insets = BoardInsets()
+    private(set) var tool: BoardTool = .select
     private(set) var selection: Selection?
-    /// Connect mode: the first note clicked, waiting for the second.
+    /// Connect mode: the first item clicked, waiting for the second.
     private(set) var connectFrom: String?
-    /// The note whose words are being typed, and the words so far. Not in the
-    /// board until `commitEditing`, so a whole edit is ONE undo step.
-    private(set) var editing: String?
+    /// What is being typed, and the words so far. Not in the board until
+    /// `commitEditing`, so a whole edit is ONE undo step.
+    private(set) var editing: Editing?
     var editText = ""
     /// A note just made and not yet typed in: taken back if it stays blank.
     private var fresh: String?
@@ -45,7 +154,9 @@ struct BoardEditor {
     private enum Gesture {
         case pan(startOrigin: CGPoint, startScreen: CGPoint)
         case move(id: String, grab: CGSize, moved: Bool)
-        case resize(id: String, frame: CGRect, moved: Bool)
+        case resize(id: String, frame: CGRect, corner: Corner, moved: Bool)
+        case stroke(view: String, element: CanvasElement)
+        case erase(view: String, path: [CGPoint])
     }
     private var gesture: Gesture?
     /// The board with the drag in progress applied: what is drawn while the
@@ -60,6 +171,11 @@ struct BoardEditor {
     var shown: Board { preview ?? board }
     var isDragging: Bool { gesture != nil }
 
+    var editingNote: String? {
+        if case .note(let id) = editing { return id }
+        return nil
+    }
+
     var selectedItem: BoardItem? {
         if case .item(let id) = selection { return shown.item(id) }
         return nil
@@ -70,23 +186,26 @@ struct BoardEditor {
         return nil
     }
 
-    // MARK: modes
+    var views: [BoardItem] { board.items.filter(\.isView) }
 
-    mutating func setMode(_ next: Mode) {
+    // MARK: tools
+
+    mutating func setTool(_ next: BoardTool) {
         commitEditing()
-        mode = next
+        tool = next
         connectFrom = nil
     }
 
     /// Escape: the innermost thing first. Typing is thrown away, then a
-    /// half-made connection, then connect mode, then the selection.
+    /// half-made connection, then the tool goes back to Select, then the
+    /// selection is let go.
     mutating func escape() {
         if editing != nil {
             cancelEditing()
         } else if connectFrom != nil {
             connectFrom = nil
-        } else if mode == .connect {
-            mode = .select
+        } else if tool != .select {
+            tool = .select
         } else {
             selection = nil
         }
@@ -94,20 +213,43 @@ struct BoardEditor {
 
     // MARK: pointer
 
-    /// A press at *screen*. `clickCount` 2 on a note edits it; 2 on the
-    /// background makes a note there.
+    /// What the pointer at *screen* is over, for the shape it takes.
+    func hover(at screen: CGPoint) -> Hover {
+        if tool.draws { return .draw }
+        if tool == .select, let item = selectedItem,
+           let corner = handle(of: item, near: screen) { return .handle(corner) }
+        let point = viewport.toBoard(screen)
+        if board.item(at: point) != nil { return .item }
+        if tool == .select, board.link(near: point, reach: Board.linkReach / viewport.scale) != nil {
+            return .link
+        }
+        return .background
+    }
+
+    /// A press at *screen*. `clickCount` 2 on a note edits it, on a view takes
+    /// up the pen, and on the background makes a note there.
     mutating func press(at screen: CGPoint, clickCount: Int = 1) {
         commitEditing()
         let point = viewport.toBoard(screen)
-        switch mode {
+        switch tool {
         case .connect:
-            pressInConnectMode(at: point)
+            pressToConnect(at: point)
         case .select:
-            pressInSelectMode(at: point, screen: screen, clickCount: clickCount)
+            pressToSelect(at: point, screen: screen, clickCount: clickCount)
+        case .note:
+            if board.item(at: point) == nil {
+                addNote(at: CGPoint(x: point.x - BoardItem.noteSize.width / 2,
+                                    y: point.y - BoardItem.noteSize.height / 2))
+                tool = .select
+            } else {
+                pressToSelect(at: point, screen: screen, clickCount: clickCount)
+            }
+        case .pen, .line, .rectangle, .ellipse, .arrow, .text, .eraser:
+            pressToDraw(at: point)
         }
     }
 
-    private mutating func pressInConnectMode(at point: CGPoint) {
+    private mutating func pressToConnect(at point: CGPoint) {
         guard let item = board.item(at: point) else {
             connectFrom = nil
             selection = nil
@@ -120,7 +262,7 @@ struct BoardEditor {
         }
         connectFrom = nil
         if first == item.id {
-            selection = .item(item.id)     // the same note again: let go of it
+            selection = .item(item.id)     // the same item again: let go of it
         } else if let link = board.connect(first, item.id) {
             selection = .link(link.id)
         } else {
@@ -129,15 +271,17 @@ struct BoardEditor {
         }
     }
 
-    private mutating func pressInSelectMode(at point: CGPoint, screen: CGPoint, clickCount: Int) {
-        if let item = selectedItem, handleHit(item, screen: screen) {
-            gesture = .resize(id: item.id, frame: item.frame, moved: false)
+    private mutating func pressToSelect(at point: CGPoint, screen: CGPoint, clickCount: Int) {
+        if let item = selectedItem, let corner = handle(of: item, near: screen) {
+            gesture = .resize(id: item.id, frame: item.frame, corner: corner, moved: false)
             return
         }
         if let item = board.item(at: point) {
             selection = .item(item.id)
             if clickCount >= 2, item.kind == .note {
                 beginEditing(item.id)
+            } else if clickCount >= 2, item.isView {
+                tool = .pen
             } else {
                 gesture = .move(id: item.id,
                                 grab: CGSize(width: point.x - item.x, height: point.y - item.y),
@@ -151,18 +295,69 @@ struct BoardEditor {
         }
         selection = nil
         if clickCount >= 2 {
-            let origin = CGPoint(x: point.x - BoardItem.noteSize.width / 2,
-                                 y: point.y - BoardItem.noteSize.height / 2)
-            addNote(at: origin)
+            addNote(at: CGPoint(x: point.x - BoardItem.noteSize.width / 2,
+                                y: point.y - BoardItem.noteSize.height / 2))
         } else {
             gesture = .pan(startOrigin: viewport.origin, startScreen: screen)
         }
     }
 
-    private func handleHit(_ item: BoardItem, screen: CGPoint) -> Bool {
-        guard item.kind == .note else { return false }
-        let corner = viewport.toScreen(CGPoint(x: item.frame.maxX, y: item.frame.maxY))
-        return abs(screen.x - corner.x) <= Self.handleReach && abs(screen.y - corner.y) <= Self.handleReach
+    /// A drawing tool pressed on the board: into the view under the pointer, or
+    /// into a new view made there (drawing outside any view starts one).
+    private mutating func pressToDraw(at point: CGPoint) {
+        guard let tool = tool.canvasTool else { return }
+        let target = board.items.last { $0.isView && $0.frame.contains(point) }
+        let view: BoardItem
+        if let target {
+            view = target
+        } else {
+            guard tool != .eraser, tool != .text else { return }
+            let size = BoardItem.viewSize
+            guard let made = board.addView("", at: CGPoint(x: point.x - size.width / 2,
+                                                           y: point.y - size.height / 2)) else { return }
+            view = made
+        }
+        selection = .item(view.id)
+        let here = Self.canvasPoint(point, in: view)
+        switch tool {
+        case .text:
+            editing = .label(view: view.id, at: here)
+            editText = ""
+        case .eraser:
+            gesture = .erase(view: view.id, path: [here.cg])
+        case .pen:
+            gesture = .stroke(view: view.id, element: CanvasElement(kind: .pen, points: [here]))
+        default:
+            guard let kind = tool.shape else { return }
+            gesture = .stroke(view: view.id, element: CanvasElement(kind: kind, points: [here, here]))
+        }
+    }
+
+    /// *point* on the board as a point of *view*'s own page, held inside it.
+    static func canvasPoint(_ point: CGPoint, in view: BoardItem) -> CanvasPoint {
+        guard let sketch = view.sketch else { return CanvasPoint(point) }
+        let frame = view.frame
+        let scale = min(frame.width / sketch.width, frame.height / sketch.height)
+        let left = frame.midX - sketch.width * scale / 2, top = frame.midY - sketch.height * scale / 2
+        return CanvasPoint(min(max((point.x - left) / scale, 0), sketch.width),
+                           min(max((point.y - top) / scale, 0), sketch.height))
+    }
+
+    /// Where a point of *view*'s page is on the board.
+    static func boardPoint(_ point: CanvasPoint, in view: BoardItem) -> CGPoint {
+        guard let sketch = view.sketch else { return point.cg }
+        let frame = view.frame
+        let scale = min(frame.width / sketch.width, frame.height / sketch.height)
+        return CGPoint(x: frame.midX - sketch.width * scale / 2 + point.x * scale,
+                       y: frame.midY - sketch.height * scale / 2 + point.y * scale)
+    }
+
+    private func handle(of item: BoardItem, near screen: CGPoint) -> Corner? {
+        guard item.kind == .note || item.isView else { return nil }
+        return Corner.allCases.first { corner in
+            let p = viewport.toScreen(corner.point(of: item.frame))
+            return abs(screen.x - p.x) <= Self.handleReach && abs(screen.y - p.y) <= Self.handleReach
+        }
     }
 
     /// The pointer moved with the button down.
@@ -182,32 +377,76 @@ struct BoardEditor {
             var next = board
             next.move(id, to: origin)
             preview = next
-        case .resize(let id, let frame, let moved):
-            let size = CGSize(width: max(point.x - frame.minX, BoardItem.minimumSide),
-                              height: max(point.y - frame.minY, BoardItem.minimumSide))
-            let resized = CGRect(origin: frame.origin, size: size)
+        case .resize(let id, let frame, let corner, let moved):
+            guard let item = board.item(id) else { return }
+            let resized = Self.resize(frame, corner: corner, to: point, keepingAspect: item.isView)
             guard moved || hypot(resized.width - frame.width, resized.height - frame.height)
                     * viewport.scale > Self.clickSlop else { return }
-            self.gesture = .resize(id: id, frame: frame, moved: true)
+            self.gesture = .resize(id: id, frame: frame, corner: corner, moved: true)
             var next = board
             next.resize(id, to: resized)
+            preview = next
+        case .stroke(let viewID, var element):
+            guard let view = board.item(viewID) else { return }
+            let here = Self.canvasPoint(point, in: view)
+            if element.kind == .pen {
+                guard let last = element.points.last, CanvasElement.gap(last.cg, here.cg) >= 1.5 else { return }
+                element.points.append(here)
+            } else {
+                element.points[1] = here
+            }
+            self.gesture = .stroke(view: viewID, element: element)
+            var next = board
+            next.sketch(viewID) { $0.add(element) }
+            preview = next
+        case .erase(let viewID, var path):
+            guard let view = board.item(viewID) else { return }
+            path.append(Self.canvasPoint(point, in: view).cg)
+            self.gesture = .erase(view: viewID, path: path)
+            var next = board
+            next.sketch(viewID) { $0.erase(along: path) }
             preview = next
         }
     }
 
-    /// The pointer lifted. A move or resize that really happened becomes ONE
-    /// undo step, at the place it was let go.
+    /// *frame* with *corner* dragged to *point*, the opposite corner held still.
+    /// A view keeps its proportions, so its sketch is never stretched.
+    static func resize(_ frame: CGRect, corner: Corner, to point: CGPoint, keepingAspect: Bool) -> CGRect {
+        let anchor = corner.opposite.point(of: frame)
+        let leftward = [Corner.topLeft, .bottomLeft].contains(corner)
+        let upward = [Corner.topLeft, .topRight].contains(corner)
+        // Dragged past the corner held still, an item stops at its smallest; it
+        // does not turn inside out.
+        var width = max(leftward ? anchor.x - point.x : point.x - anchor.x, BoardItem.minimumSide)
+        var height = max(upward ? anchor.y - point.y : point.y - anchor.y, BoardItem.minimumSide)
+        if keepingAspect, frame.width > 0, frame.height > 0 {
+            let scale = max(width / frame.width, height / frame.height,
+                            BoardItem.minimumSide / min(frame.width, frame.height))
+            width = frame.width * scale
+            height = frame.height * scale
+        }
+        let left = leftward ? anchor.x - width : anchor.x
+        let top = upward ? anchor.y - height : anchor.y
+        return CGRect(x: left, y: top, width: width, height: height)
+    }
+
+    /// The pointer lifted. A move, a resize or a stroke that really happened
+    /// becomes ONE undo step, as it was where it was let go.
     mutating func release() {
         defer {
             gesture = nil
             preview = nil
         }
-        guard let preview, let gesture else { return }
+        guard let gesture else { return }
         switch gesture {
         case .move(let id, _, true):
-            if let item = preview.item(id) { board.move(id, to: CGPoint(x: item.x, y: item.y)) }
-        case .resize(let id, _, true):
-            if let item = preview.item(id) { board.resize(id, to: item.frame) }
+            if let item = preview?.item(id) { board.move(id, to: CGPoint(x: item.x, y: item.y)) }
+        case .resize(let id, _, _, true):
+            if let item = preview?.item(id) { board.resize(id, to: item.frame) }
+        case .stroke(let view, let element):
+            board.sketch(view) { $0.add(element) }
+        case .erase(let view, let path):
+            board.sketch(view) { $0.erase(along: path) }
         default:
             break
         }
@@ -223,14 +462,42 @@ struct BoardEditor {
         viewport.pan(by: delta)
     }
 
-    /// Show the whole board in a view of *size*; a blank one is shown from its
-    /// origin.
+    /// Show the whole board in a view of *size*; a blank one is shown with its
+    /// origin in the middle, where a first note or view lands.
     mutating func fit(in size: CGSize) {
+        let open = insets.open(size)
         guard let clip = board.clip else {
             viewport = BoardViewport()
+            viewport.origin = CGPoint(x: -open.midX, y: -open.midY)
             return
         }
-        viewport = .fitting(clip, in: size)
+        viewport = .fitting(clip, in: open.size)
+        viewport.origin.x -= open.minX / viewport.scale
+        viewport.origin.y -= open.minY / viewport.scale
+    }
+
+    /// The middle of the part of the board not under the controls, in board points.
+    func openCentre(of size: CGSize) -> CGPoint {
+        let open = insets.open(size)
+        return viewport.toBoard(CGPoint(x: open.midX, y: open.midY))
+    }
+
+    /// Move the view, if it has to, so all of *frame* is on screen in a view of
+    /// *size*: what was just added is never added out of sight.
+    mutating func reveal(_ frame: CGRect, in size: CGSize) {
+        let open = insets.open(size)
+        let shown = CGRect(x: viewport.origin.x + open.minX / viewport.scale,
+                           y: viewport.origin.y + open.minY / viewport.scale,
+                           width: open.width / viewport.scale, height: open.height / viewport.scale)
+        guard !shown.contains(frame.insetBy(dx: -20, dy: -40)) else { return }
+        if frame.width > shown.width * 0.9 || frame.height > shown.height * 0.9 {
+            viewport = .fitting(frame.insetBy(dx: -40, dy: -60), in: open.size)
+            viewport.origin.x -= open.minX / viewport.scale
+            viewport.origin.y -= open.minY / viewport.scale
+        } else {
+            viewport.origin = CGPoint(x: frame.midX - shown.width / 2 - open.minX / viewport.scale,
+                                      y: frame.midY - shown.height / 2 - open.minY / viewport.scale)
+        }
     }
 
     // MARK: changing the board
@@ -247,57 +514,93 @@ struct BoardEditor {
         return note
     }
 
-    /// The Add button: a note at the middle of what is on screen (a view of
+    /// The Note button: a note at the middle of what is on screen (a view of
     /// *visible* points), moved down and across while another sits exactly there,
     /// so a second press does not hide the first.
     @discardableResult
     mutating func addNoteAtCentre(of visible: CGSize) -> BoardItem? {
-        let centre = viewport.toBoard(CGPoint(x: visible.width / 2, y: visible.height / 2))
+        let centre = openCentre(of: visible)
         var origin = CGPoint(x: centre.x - BoardItem.noteSize.width / 2,
                              y: centre.y - BoardItem.noteSize.height / 2)
         while board.items.contains(where: { $0.x == origin.x && $0.y == origin.y }) {
             origin.x += Self.stagger
             origin.y += Self.stagger
         }
+        tool = .select
         return addNote(at: origin)
+    }
+
+    /// Add View: a view of the design called *title*, beside the last view (so
+    /// views line up like the views on a drawing), or in the middle of the
+    /// screen for the first; selected, on screen, with the pen taken up.
+    @discardableResult
+    mutating func addView(_ title: String, background: String? = nil,
+                          size: CGSize = BoardItem.viewSize, visible: CGSize) -> BoardItem? {
+        commitEditing()
+        let origin: CGPoint
+        if let last = views.last {
+            origin = CGPoint(x: last.frame.maxX + Self.viewGap, y: last.y)
+        } else {
+            let centre = openCentre(of: visible)
+            origin = CGPoint(x: centre.x - size.width / 2, y: centre.y - size.height / 2)
+        }
+        guard let view = board.addView(title, at: origin, size: size, background: background) else { return nil }
+        selection = .item(view.id)
+        tool = .pen
+        reveal(view.frame, in: visible)
+        return view
+    }
+
+    /// Name the selected view.
+    @discardableResult
+    mutating func setViewTitle(_ title: String) -> Bool {
+        guard case .item(let id) = selection else { return false }
+        return board.setViewTitle(id, title)
     }
 
     mutating func beginEditing(_ id: String) {
         commitEditing()
         guard let note = board.item(id), note.kind == .note else { return }
-        editing = id
+        editing = .note(id)
         editText = note.text ?? ""
         selection = .item(id)
     }
 
     /// Take the typed words into the board: one undo step. A note that was just
     /// made and is still blank is not kept (its add is undone, so it leaves no
-    /// history either).
+    /// history either); a blank label is not drawn.
     mutating func commitEditing() {
-        guard let id = editing else { return }
+        guard let current = editing else { return }
         editing = nil
         let blank = editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if fresh == id, blank {
+        switch current {
+        case .note(let id):
+            if fresh == id, blank {
+                fresh = nil
+                if board.canUndo { board.undo() }
+                if board.item(id) == nil { selection = nil }
+                return
+            }
             fresh = nil
-            if board.canUndo { board.undo() }
-            if board.item(id) == nil { selection = nil }
-            return
+            board.setText(id, editText)
+        case .label(let view, let at):
+            guard !blank else { return }
+            let words = Board.oneLine(editText)
+            board.sketch(view) { $0.add(CanvasElement(kind: .text, points: [at], text: words)) }
         }
-        fresh = nil
-        board.setText(id, editText)
     }
 
     /// Escape while typing: the words are thrown away.
     mutating func cancelEditing() {
-        guard editing != nil else { return }
+        guard let current = editing else { return }
         editText = ""
         // A fresh note is blank by definition; an old one keeps what it said,
         // which `commitEditing` would overwrite with nothing, so restore first.
-        if let id = editing, let note = board.item(id), fresh != id { editText = note.text ?? "" }
+        if case .note(let id) = current, let note = board.item(id), fresh != id { editText = note.text ?? "" }
         commitEditing()
     }
 
-    /// Delete: the selected note and its lines, or the selected line.
+    /// Delete: the selected item and its lines, or the selected line.
     @discardableResult
     mutating func deleteSelection() -> Bool {
         guard editing == nil, let selection else { return false }
@@ -341,5 +644,12 @@ struct BoardEditor {
     mutating func setColour(_ colour: BoardItem.Colour) -> Bool {
         guard case .item(let id) = selection else { return false }
         return board.setColour(id, colour)
+    }
+
+    /// Point the selected line one way, or neither.
+    @discardableResult
+    mutating func setArrow(_ arrow: Bool) -> Bool {
+        guard case .link(let id) = selection else { return false }
+        return board.setArrow(id, arrow)
     }
 }

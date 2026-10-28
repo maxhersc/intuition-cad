@@ -37,26 +37,16 @@ extension AppModel {
         }
     }
 
-    /// Open the editor on a new sketch, added to any the design already has.
-    func openCanvas() {
-        if currentAttachment != nil {
-            composerNotice = "Remove the reference photo first — a design takes one reference at a time."
-            return
-        }
-        if currentBoard != nil {
-            composerNotice = "Remove the board first — a sketch can't go with it yet."
-            return
-        }
-        composerNotice = nil
-        let fresh = CanvasDocument(mode: .sketch)
-        canvasEditing = CanvasEditing(documents: currentCanvases + [fresh], active: fresh.id)
-    }
-
-    /// Open an existing drawing to change it.
+    /// Open a drawing to change it: a mark-up in its editor, a sketch on the
+    /// board (where sketches are drawn now; this one joins it as a view).
     func editCanvas(_ id: CanvasDocument.ID) {
         let documents = currentCanvases
-        guard documents.contains(where: { $0.id == id }) else { return }
-        canvasEditing = CanvasEditing(documents: documents, active: id)
+        guard let document = documents.first(where: { $0.id == id }) else { return }
+        if document.mode == .sketch {
+            openBoard()
+        } else {
+            canvasEditing = CanvasEditing(documents: documents, active: id)
+        }
     }
 
     /// Mark up the part's latest picture, at *path*: the render goes under a
@@ -94,8 +84,8 @@ extension AppModel {
 
     /// What goes with the next message of design *i*, in one order
     /// (CANVAS_BOARD.md section 6.3): marks on a render (an annotation, which
-    /// says where one change goes), else the board, else the drawings as one
-    /// sheet, else the photo, else nothing. Each picture is written to a file
+    /// says where one change goes), else the board (its notes and its views of
+    /// the design), else the photo, else nothing. Each picture is written to a file
     /// of its own, so each message's bubble keeps the picture that was sent. The
     /// board's WORDS are sent whichever picture wins (`inputCommand`), so an
     /// annotation does not cost the user their notes.
@@ -105,6 +95,9 @@ extension AppModel {
     /// next message would point at something that is no longer there. A sketch
     /// stays, like a photo: it is still what the user wants.
     func reference(forDesignAt i: Int) -> ReferenceImage? {
+        // A sketch made before the board is a view on it now, so the board is
+        // the one picture that shows it.
+        absorbSketches(for: .design(designs[i].id))
         let documents = designs[i].canvases ?? []
         if CanvasSheet.kind(of: documents) != "annotation", let board = designs[i].board,
            let png = BoardRender.png(board) {

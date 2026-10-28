@@ -333,11 +333,16 @@ final class AppModel {
     /// Not saved, and dropped when the mesh they were picked on is replaced.
     var faceSelection: FaceSelection?
     var pickingFaces = false
-    /// The canvas editor, while it is open. Worked on as a copy and written
-    /// back only by Done, so closing it any other way changes nothing.
+    /// The mark-up editor (an annotation on the part's render), while it is
+    /// open. Worked on as a copy and written back only by Done, so closing it
+    /// any other way changes nothing. Sketches are drawn on the board instead.
     var canvasEditing: CanvasEditing?
-    /// The board sheet, while it is open: a copy, written back only by Done.
-    var boardEditing: BoardEditing?
+    /// A board window asked for, which the main window opens (`openWindow`
+    /// lives in views, not here), and which the board window then takes up.
+    var boardRequest: BoardRequest?
+    /// The design a board drafted on the new-design screen went into, so a
+    /// board window still showing the draft follows it there.
+    var draftBoardAdoptedBy: Design.ID?
     var composerNotice: String?
 
     // Bridge status, from its `ready` event.
@@ -533,6 +538,7 @@ final class AppModel {
             design.canvases = draftCanvases.isEmpty ? nil : draftCanvases
             draftCanvases = []
             design.board = draftBoard
+            if draftBoard != nil { draftBoardAdoptedBy = design.id }
             draftBoard = nil
             designs.insert(design, at: 0)
             selection = design.id
@@ -597,7 +603,7 @@ final class AppModel {
             return
         }
         if path != nil, currentBoard != nil {
-            composerNotice = "Remove the board first — a design takes one reference at a time."
+            composerNotice = "Remove the sketch first — a design takes one reference at a time."
             return
         }
         if let id = selection, let i = index(of: id) {

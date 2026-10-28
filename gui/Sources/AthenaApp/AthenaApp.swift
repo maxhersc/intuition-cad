@@ -33,6 +33,19 @@ struct AthenaApp: App {
             DesignCommands(model: model)
         }
 
+        // The sketch: the board of one design, notes and views of it, in a
+        // window of its own so it can sit beside the conversation, be resized
+        // and go full screen.
+        WindowGroup("Sketch", id: "board", for: BoardTarget.self) { $target in
+            if let value = target {
+                BoardWindow(target: Binding(get: { value }, set: { target = $0 }))
+                    .environment(model)
+                    .font(baseFont)
+            }
+        }
+        .defaultSize(width: 1180, height: 800)
+        .windowToolbarStyle(.unified)
+
         Window("Pipeline Log", id: "log") {
             LogView().environment(model).font(baseFont)
         }
@@ -78,10 +91,8 @@ struct DesignCommands: Commands {
             .keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Remove Reference Photo") { model.setAttachment(nil) }
                 .disabled(model.currentAttachment == nil)
-            Button("Draw a Sketch…") { model.openCanvas() }
+            Button("Draw a Sketch…") { model.openSketch() }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
-            Button("Open the Board…") { model.openBoard() }
-                .keyboardShortcut("b", modifiers: [.command, .shift])
             Divider()
             Button("Show Run Folder in Finder") {
                 if let dir = model.selected?.runDir {
