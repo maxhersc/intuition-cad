@@ -44,8 +44,8 @@ check("the default is a photo, described exactly as it always was",
       pipeline.PipelineContext(brief="b").image_kind == "photo"
       and pipeline._photo_origin(ctx()) ==
       "The user attached the photo shown to you as an image.")
-check("the three kinds are the ones the bridge may send",
-      pipeline.IMAGE_KINDS == ("photo", "sketch", "annotation"))
+check("the four kinds are the ones the bridge may send",
+      pipeline.IMAGE_KINDS == ("photo", "sketch", "annotation", "board"))
 sketch, note = ctx("sketch"), ctx("annotation")
 check("a sketch is described as drawn by the user, not as a photo",
       "drew the sketch" in pipeline._photo_origin(sketch)
