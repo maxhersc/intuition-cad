@@ -2,6 +2,8 @@
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 
+> **Removed 2026-10-23 (OBJECT_TOOLS.md, step 1).** The sections below that describe `plan_repair._board_case_layout` (a known board's posts, pilots, port openings and header slot laid out by the harness), `plan_repair._spec_opening_layout` and `design_checks.opening_pocket_args` (the spec's openings cut by the harness), the pipeline's `harness_actions` path (`_run_harness_actions`, `_harness_owns`, `_harness_twin`), `design_checks.board_case_note`, `_board_case_box_findings` and `spec_openings_from_layout` describe code that no longer exists. They are left as written, as the history of why those were built; the planner and builder now write and cut those steps themselves.
+
 Sections in this file:
 - Builder reliability
 - One run, thirteen causes — 20261002_145745, "make a case for a pi5"
@@ -1481,3 +1483,6 @@ still runs. A fake design that does not move on success is not one: the
 interleave test's fake now adds a timeline feature on success, which is what
 any script that changes something does.
 
+
+
+> **2026-10-23:** the default `NVIDIA_MODEL` changed from `nvidia/nemotron-3-super-120b-a12b` to `nvidia/nemotron-3.5-super-vl-120b-a12b`; the old id began returning 404 `Not found for account` on the project's key. Figures above describe runs on the old id.

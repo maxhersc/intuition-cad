@@ -293,10 +293,29 @@ check("  the fallback draws the same two rules as the shell",
       drawn.count("─" * 8) >= 2, drawn)
 check("  and says how to get the pinned one", "pip install" in drawn)
 
+section("a run that is not done does not close with a tick (MAX-44)")
+
+
+def closing(ev):
+    r = a_renderer()
+    r._label = "Working on the part"
+    return render(100, lambda: r.handle({"kind": "pipeline_done", "summary": "x", **ev}))
+
+
+done_rows = closing({"ended": "completed"})
+not_done = closing({"ended": "not done (1 acceptance item not met)"})
+check("a completed run closes with a tick", any("✓" in l for l in done_rows), str(done_rows))
+check("  and an older event with no `ended` still does",
+      any("✓" in l for l in closing({})), str(closing({})))
+check("a run that is not done closes with a cross, not a tick",
+      any("✗" in l for l in not_done) and not any("✓" in l for l in not_done), str(not_done))
+check("  and says how it ended", any("not done (1 acceptance item not met)" in l for l in not_done),
+      str(not_done))
+
 # `raise SystemExit`, not a bare `report()`. run_tests.py drives each module as
 # a subprocess and reads its RETURN CODE; a module that prints "RESULT: 2
 # FAILED" and then falls off the end exits 0, and the suite summarises it as
 # PASS. Both TUI modules did exactly that from the day they were added, which
 # is the same vacuity `min_checks` guards against, one level up: the checks ran
 # and their verdict reached nobody.
-raise SystemExit(report(min_checks=112))
+raise SystemExit(report(min_checks=121))

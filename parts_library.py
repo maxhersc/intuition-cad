@@ -1,0 +1,629 @@
+"""parts_library.py: real parts as sourced data the agents look up (MAX-22).
+
+PARTS_LIBRARY.md is the design note; this is its first slice: the entry
+schema, the loader for `parts/**/*.json`, the validator, and the lookup
+`part(query)`. No model, no kernel and no network, like `design_checks.py`:
+the library is data, and a solid is built from an entry on demand, later.
+
+The rule the whole module exists to hold: NO DIMENSION COMES FROM MEMORY. A
+value is recorded with the source it was read from (an id in `parts/sources.json`,
+with its URL, retrieval date and licence note), or derived by a formula
+written beside it from values that are. `validate` refuses an entry that
+breaks that, and refuses `verified` unless the cited sources are of two
+different kinds and come from two different publishers.
+
+An entry is plain JSON so a user can write one (a project folder's own
+`parts/`, merged over the built-in set, private to the project). A user entry
+is checked by the same rules; one that fails is left out and reported, never
+half-loaded.
+"""
+
+from __future__ import annotations
+
+import ast
+import datetime
+import json
+import math
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent / "parts"
+SOURCES_FILE = "sources.json"
+
+CATEGORIES = ("board", "device", "connector", "fastener", "motion", "power",
+              "interface", "structure")
+#: A value's status. `proposed` is not one of them: it is an ENTRY status
+#: (below) for a part known by name whose numbers have not been read yet.
+STATUSES = ("verified", "single-source", "measured", "outcome-corrected")
+ENTRY_STATUSES = ("active", "proposed")
+#: What a source is. Two sources are independent only when both their kind and
+#: their publisher differ: two websites reproducing one standard are one kind.
+KINDS = ("standard", "manufacturer-drawing", "manufacturer-catalogue",
+         "distributor-table", "reference-table", "measured")
+#: What may be recorded from a source. `facts`: dimensions of a published
+#: standard or a catalogue, cited, with none of the document reproduced.
+#: `permitted`: an explicit licence says so. Anything else (`unstated`,
+#: `forbidden`) is a source no value may cite: the entry waits (Q4).
+REDISTRIBUTION = ("facts", "permitted")
+UNITS = ("mm", "deg", "g", "count")
+INTERFACE_KINDS = ("hole", "port", "button", "shaft", "bore", "face", "seat")
+#: Strength of a status, for a value derived from others: it is never stronger
+#: than the weakest value it is computed from.
+_RANK = {"single-source": 1, "verified": 2, "measured": 2, "outcome-corrected": 2}
+
+_ENTRY_KEYS = {"id", "name", "aliases", "category", "revision", "variants",
+               "status", "frame", "body", "params", "interfaces", "keepouts",
+               "sources", "notes"}
+_ID = re.compile(r"[a-z0-9][a-z0-9._-]*\Z")
+_PARAM = re.compile(r"[a-z][a-z0-9_]*\Z")
+MAX_FILE_BYTES = 256_000
+MAX_FILES = 2000
+
+
+# ─── validation ─────────────────────────────────────────────────────────────
+
+def _number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _text(x) -> bool:
+    return isinstance(x, str) and bool(x.strip())
+
+
+def _evaluate(formula: str, names: dict[str, float]) -> float:
+    """A formula over the entry's own parameters: numbers, names, + - * / ()."""
+    def walk(n):
+        if isinstance(n, ast.Expression):
+            return walk(n.body)
+        if isinstance(n, ast.Constant) and _number(n.value):
+            return float(n.value)
+        if isinstance(n, ast.Name) and n.id in names:
+            return names[n.id]
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            v = walk(n.operand)
+            return -v if isinstance(n.op, ast.USub) else v
+        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+            a, b = walk(n.left), walk(n.right)
+            return {ast.Add: a + b, ast.Sub: a - b, ast.Mult: a * b,
+                    ast.Div: a / b if b else math.nan}[type(n.op)]
+        raise ValueError("only numbers, parameter names and + - * / are allowed")
+    return walk(ast.parse(formula, mode="eval"))
+
+
+_FORMULA_NODES = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load,
+                  ast.Add, ast.Sub, ast.Mult, ast.Div, ast.USub, ast.UAdd)
+
+
+def _formula_names(formula: str) -> list[str]:
+    nodes = list(ast.walk(ast.parse(formula, mode="eval")))
+    if not all(isinstance(n, _FORMULA_NODES) for n in nodes):
+        raise ValueError("only numbers, parameter names and + - * / are allowed")
+    return [n.id for n in nodes if isinstance(n, ast.Name)]
+
+
+def validate_source(sid: str, src) -> list[str]:
+    """Problems with one entry of the source table."""
+    where = f"source {sid!r}"
+    if not isinstance(src, dict):
+        return [f"{where}: not an object"]
+    out = []
+    for key in ("kind", "publisher", "title", "url", "retrieved", "redistribution", "licence"):
+        if not _text(src.get(key)):
+            out.append(f"{where}: no {key}")
+    if src.get("kind") and src["kind"] not in KINDS:
+        out.append(f"{where}: kind {src['kind']!r} is not one of {', '.join(KINDS)}")
+    if _text(src.get("url")) and not src["url"].startswith(("https://", "http://")):
+        out.append(f"{where}: url is not a web address")
+    if _text(src.get("retrieved")):
+        try:
+            day = datetime.date.fromisoformat(src["retrieved"])
+            if day > datetime.date.today() + datetime.timedelta(days=1):
+                out.append(f"{where}: retrieved {src['retrieved']} is in the future")
+        except ValueError:
+            out.append(f"{where}: retrieved {src['retrieved']!r} is not a date (YYYY-MM-DD)")
+    if src.get("redistribution") and src["redistribution"] not in REDISTRIBUTION + ("unstated", "forbidden"):
+        out.append(f"{where}: redistribution {src['redistribution']!r} is not one of "
+                   f"{', '.join(REDISTRIBUTION + ('unstated', 'forbidden'))}")
+    return out
+
+
+def _check_sources(where: str, ids, sources: dict) -> list[str]:
+    """Every id exists and may be cited."""
+    if not isinstance(ids, list) or not ids:
+        return [f"{where}: no source"]
+    out = []
+    for sid in ids:
+        src = sources.get(sid) if isinstance(sid, str) else None
+        if not isinstance(src, dict):
+            out.append(f"{where}: source {sid!r} is not in the source table")
+        elif src.get("redistribution") not in REDISTRIBUTION:
+            out.append(f"{where}: source {sid!r} has redistribution "
+                       f"{src.get('redistribution')!r}: its numbers may not be recorded")
+    return out
+
+
+def _check_param(entry_id: str, name: str, p, sources: dict) -> list[str]:
+    where = f"{entry_id}.{name}"
+    if not isinstance(p, dict):
+        return [f"{where}: not an object"]
+    out = []
+    if not _PARAM.match(name):
+        out.append(f"{where}: parameter names are lower-case letters, digits and _")
+    if not _number(p.get("value")):
+        out.append(f"{where}: value is not a finite number")
+    if p.get("unit") not in UNITS:
+        out.append(f"{where}: unit {p.get('unit')!r} is not one of {', '.join(UNITS)}")
+    tol = p.get("tol")
+    if tol is not None and not (isinstance(tol, list) and len(tol) == 2 and all(map(_number, tol))
+                                and tol[0] <= tol[1]):
+        out.append(f"{where}: tol is null or [lower deviation, upper deviation] with lower <= upper")
+    status = p.get("status")
+    if status not in STATUSES:
+        out.append(f"{where}: status {status!r} is not one of {', '.join(STATUSES)}")
+    formula = p.get("formula")
+    cited = p.get("source")
+    # a derived value may cite sources only to say what else agrees with it
+    if formula is None or cited:
+        out += _check_sources(where, cited, sources)
+    if "tol_source" in p:
+        if tol is None:
+            out.append(f"{where}: tol_source without a tol")
+        else:
+            out += _check_sources(f"{where}.tol_source", p["tol_source"], sources)
+    known = [sources[s] for s in (cited if isinstance(cited, list) else [])
+             if isinstance(s, str) and isinstance(sources.get(s), dict)]
+    if formula is not None:
+        pass        # its status is held to its inputs' by `_check_derived`
+    elif status == "verified":
+        kinds = {s.get("kind") for s in known}
+        pubs = {s.get("publisher") for s in known}
+        if len(kinds) < 2 or len(pubs) < 2:
+            out.append(f"{where}: verified needs sources of two different kinds from two different "
+                       f"publishers, got kinds {sorted(map(str, kinds))} and {len(pubs)} publisher(s)")
+    elif status == "measured":
+        if not any(s.get("kind") == "measured" for s in known):
+            out.append(f"{where}: measured needs a source of kind 'measured'")
+    elif status == "outcome-corrected" and not _text(p.get("note")):
+        out.append(f"{where}: outcome-corrected needs a note saying what corrected it")
+    return out
+
+
+def _check_derived(entry_id: str, params: dict) -> list[str]:
+    out = []
+    for name, p in params.items():
+        formula = p.get("formula") if isinstance(p, dict) else None
+        if formula is None:
+            continue
+        where = f"{entry_id}.{name}"
+        if not isinstance(formula, str):
+            out.append(f"{where}: formula is not a string")
+            continue
+        try:
+            names = _formula_names(formula)
+            values = {}
+            for n in names:
+                q = params.get(n)
+                if n == name or not isinstance(q, dict) or not _number(q.get("value")):
+                    raise ValueError(f"{n!r} is not another parameter of this entry")
+                if q.get("formula") is not None:
+                    raise ValueError(f"{n!r} is itself derived")
+                values[n] = float(q["value"])
+            result = _evaluate(formula, values)
+        except (ValueError, SyntaxError) as exc:
+            out.append(f"{where}: formula {formula!r}: {exc}")
+            continue
+        if _number(p.get("value")) and not math.isclose(result, p["value"], abs_tol=1e-6):
+            out.append(f"{where}: value {p['value']} is not {formula} = {result:g}")
+        weakest = min((_RANK.get(params[n].get("status"), 0) for n in names), default=0)
+        if _RANK.get(p.get("status"), 0) > weakest:
+            out.append(f"{where}: status {p.get('status')!r} is stronger than the values it is "
+                       f"computed from")
+    return out
+
+
+def _check_listed(entry_id: str, what: str, items, sources: dict, kinds=None) -> list[str]:
+    """Interfaces and keep-outs: named, sourced, and (keep-outs) explained."""
+    if not isinstance(items, list):
+        return [f"{entry_id}: {what} is not a list"]
+    out = []
+    for i, item in enumerate(items):
+        where = f"{entry_id}.{what}[{i}]"
+        if not isinstance(item, dict) or not _text(item.get("name")):
+            out.append(f"{where}: needs a name")
+            continue
+        if kinds and item.get("kind") not in kinds:
+            out.append(f"{where}: kind {item.get('kind')!r} is not one of {', '.join(kinds)}")
+        if what == "keepouts" and not _text(item.get("why")):
+            out.append(f"{where}: a keep-out says why, in words the user is shown")
+        if item.get("status") not in STATUSES:
+            out.append(f"{where}: status {item.get('status')!r} is not one of {', '.join(STATUSES)}")
+        out += _check_sources(where, item.get("source"), sources)
+    return out
+
+
+def validate_entry(entry, sources: dict) -> list[str]:
+    """Problems with one entry, against the source table it cites."""
+    if not isinstance(entry, dict):
+        return ["entry is not an object"]
+    eid = entry.get("id")
+    if not (isinstance(eid, str) and _ID.match(eid)):
+        return [f"id {eid!r}: lower-case letters, digits and . _ -"]
+    out = []
+    stray = sorted(set(entry) - _ENTRY_KEYS)
+    if stray:
+        out.append(f"{eid}: unknown field(s) {', '.join(stray)}")
+    if not _text(entry.get("name")):
+        out.append(f"{eid}: no name")
+    aliases = entry.get("aliases", [])
+    if not (isinstance(aliases, list) and all(_text(a) for a in aliases)):
+        out.append(f"{eid}: aliases is a list of non-empty strings")
+    if entry.get("category") not in CATEGORIES:
+        out.append(f"{eid}: category {entry.get('category')!r} is not one of {', '.join(CATEGORIES)}")
+    if not _text(entry.get("revision")):
+        out.append(f"{eid}: no revision (a Pi 5 is not a Pi 4: say which one this is)")
+    variants = entry.get("variants", [])
+    if not (isinstance(variants, list) and all(_text(v) for v in variants)):
+        out.append(f"{eid}: variants is a list of non-empty strings")
+    status = entry.get("status", "active")
+    if status not in ENTRY_STATUSES:
+        out.append(f"{eid}: status {status!r} is not one of {', '.join(ENTRY_STATUSES)}")
+    params = entry.get("params", {})
+    if not isinstance(params, dict):
+        return out + [f"{eid}: params is not an object"]
+    if status == "proposed":
+        if params or entry.get("interfaces") or entry.get("keepouts") or entry.get("body"):
+            out.append(f"{eid}: a proposed entry carries no numbers: no params, interfaces, keep-outs or body")
+        return out
+    if not params:
+        out.append(f"{eid}: an active entry has parameters; one without is `proposed`")
+    local = entry.get("sources", {})
+    if not isinstance(local, dict):
+        return out + [f"{eid}: sources is not an object"]
+    table = {**sources, **local}
+    for sid, src in local.items():
+        out += validate_source(sid, src)
+    for name, p in params.items():
+        out += _check_param(eid, str(name), p, table)
+    out += _check_derived(eid, params)
+    out += _check_listed(eid, "interfaces", entry.get("interfaces", []), table, INTERFACE_KINDS)
+    out += _check_listed(eid, "keepouts", entry.get("keepouts", []), table)
+    return out
+
+
+#: Words that say nothing about which part is meant.
+_STOP = {"a", "an", "the", "for", "of", "with", "mm", "please", "find", "look", "up", "me",
+         "what", "is", "are", "size", "sizes", "dimension", "dimensions", "part", "specs",
+         "spec", "and", "to", "in", "on", "my", "i", "need", "want", "get", "give"}
+
+
+def tokens(text: str) -> list[str]:
+    """The words and numbers of a name or query, lower-case, without the words
+    that say nothing; a thread size (m3, m2.5) stays one word."""
+    return [t for t in re.findall(r"m\d+(?:\.\d+)?|\d+(?:\.\d+)?|[a-z]+", str(text).lower())
+            if t not in _STOP]
+
+
+def _names(entry: dict) -> list[str]:
+    return [entry.get("id", ""), entry.get("name", "")] + list(entry.get("aliases") or [])
+
+
+def validate_all(entries: dict[str, dict]) -> list[str]:
+    """What only shows across entries: an alias two entries share answers
+    neither of them, so it is a defect, not a tie."""
+    out = []
+    owner: dict[tuple, str] = {}
+    for eid, entry in sorted(entries.items()):
+        seen = set()
+        for alias in (entry.get("aliases") or []):
+            key = tuple(tokens(alias))
+            if not key:
+                out.append(f"{eid}: alias {alias!r} has no words")
+            elif key in seen:
+                out.append(f"{eid}: alias {alias!r} is listed twice")
+            seen.add(key)
+        for name in _names(entry)[1:]:
+            key = tuple(tokens(name))
+            other = owner.get(key)
+            if other and other != eid:
+                out.append(f"{name!r} names both {other} and {eid}: a query for it could not be answered")
+            owner.setdefault(key, eid)
+    for eid in sorted(entries):
+        other = owner.get(tuple(tokens(eid)))
+        if other and other != eid:
+            out.append(f"the id {eid!r} is also a name of {other}")
+    return out
+
+
+# ─── loading ────────────────────────────────────────────────────────────────
+
+@dataclass
+class Library:
+    entries: dict[str, dict] = field(default_factory=dict)
+    sources: dict[str, dict] = field(default_factory=dict)
+    #: Everything that was left out and why, one line each. Empty for a
+    #: library that loaded whole.
+    problems: list[str] = field(default_factory=list)
+    #: Entry ids that came from the project folder, not the built-in set.
+    private: set[str] = field(default_factory=set)
+
+
+def _read_json(path: Path, root: Path, problems: list[str]):
+    try:
+        if not path.resolve().is_relative_to(root.resolve()):
+            problems.append(f"{path.name}: outside the parts folder, not read")
+            return None
+        if path.stat().st_size > MAX_FILE_BYTES:
+            problems.append(f"{path.name}: over {MAX_FILE_BYTES} bytes, not read")
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        problems.append(f"{path.name}: not read ({type(exc).__name__}: {exc})")
+        return None
+
+
+def _load_folder(root: Path, lib: Library, private: bool) -> None:
+    if not root.is_dir():
+        return
+    table = lib.sources
+    declared = _read_json(root / SOURCES_FILE, root, lib.problems) if (root / SOURCES_FILE).exists() else {}
+    if not isinstance(declared, dict):
+        lib.problems.append(f"{SOURCES_FILE}: not an object")
+        declared = {}
+    for sid, src in list(declared.items()):
+        bad = validate_source(sid, src)
+        if bad:
+            lib.problems += bad
+            declared.pop(sid)
+    table.update(declared)
+    files = sorted(p for p in root.rglob("*.json") if p.name != SOURCES_FILE)
+    if len(files) > MAX_FILES:
+        lib.problems.append(f"{len(files)} parts files: only the first {MAX_FILES} are read")
+        files = files[:MAX_FILES]
+    for path in files:
+        entry = _read_json(path, root, lib.problems)
+        if entry is None:
+            continue
+        bad = validate_entry(entry, table)
+        if bad:
+            lib.problems += [f"{path.name}: {b}" for b in bad]
+            continue
+        eid = entry["id"]
+        if eid in lib.entries and not private:
+            lib.problems.append(f"{path.name}: id {eid!r} is already used by another built-in entry")
+            continue
+        lib.entries[eid] = entry
+        lib.private.discard(eid)
+        if private:
+            lib.private.add(eid)
+        for sid, src in (entry.get("sources") or {}).items():
+            table.setdefault(sid, src)
+
+
+def load(project_dir: str | Path | None = None, root: Path | None = None) -> Library:
+    """The built-in library, with the project's own `parts/` merged over it.
+
+    Data only: reading it needs no kernel and no network. A file that fails
+    validation is left out and named in `problems`; the rest still loads.
+    """
+    lib = Library()
+    _load_folder(Path(root) if root else ROOT, lib, private=False)
+    if project_dir:
+        _load_folder(Path(project_dir) / "parts", lib, private=True)
+    for bad in validate_all(lib.entries):
+        lib.problems.append(bad)
+    return lib
+
+
+# ─── the lookup ─────────────────────────────────────────────────────────────
+
+#: How well a query must cover a name to count at all.
+MIN_SCORE = 0.5
+MAX_CANDIDATES = 6
+_LENGTH = re.compile(r"\b(m\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\b", re.I)
+
+
+def _query_words(query: str) -> tuple[list[str], list[str]]:
+    """The words of a query, and what was set aside: `M3x10` names the size M3;
+    the length is chosen per use and is no part of the entry."""
+    ignored = []
+
+    def size_only(m):
+        ignored.append(f"length {m.group(2)} mm")
+        return m.group(1)
+    text = _LENGTH.sub(size_only, query)
+    return tokens(text), ignored
+
+
+def _score(q: set[str], name_tokens: list[str]) -> float:
+    """3 for the name itself, 2 and a little for a name the query contains in
+    full (the longer, the more specific), else how much they share (Dice)."""
+    t = set(name_tokens)
+    if not t:
+        return 0.0
+    if q == t:
+        return 3.0
+    if t <= q:
+        return 2.0 + len(t) / 100
+    inter = len(q & t)
+    return 2 * inter / (len(q) + len(t)) if inter else 0.0
+
+
+def search(lib: Library, query: str) -> dict:
+    """Match a query against names and aliases. No model.
+
+    `found`: one entry. `ambiguous`: several, returned as candidates for the
+    caller to ask about, never picked between. `none`: nothing, with the
+    nearest by words (marked as not matching) so the miss is not a dead end.
+    A word with a digit in it (a size, a standard number, a revision) must
+    appear in an entry for the entry to match: an M4 is not an M3, a Pi 5 is
+    not a Pi 4.
+    """
+    words, ignored = _query_words(query)
+    q = set(words)
+    hard = {w for w in q if any(c.isdigit() for c in w)}
+    soft = q - hard
+    scored, near = [], []
+    for eid, entry in lib.entries.items():
+        names = _names(entry)
+        universe = set().union(*(tokens(n) for n in names))
+        # a name that shares only the size says nothing about the part asked for
+        best = max((_score(q, tokens(n)) for n in names if not soft or soft & set(tokens(n))),
+                   default=0.0)
+        if best < MIN_SCORE:
+            continue
+        if hard - universe:
+            near.append((best, eid))
+            continue
+        scored.append((best, eid))
+    scored.sort(key=lambda s: (-s[0], s[1]))
+    base = {"query": query, "ignored": ignored}
+    if not q or not scored:
+        near.sort(key=lambda s: (-s[0], s[1]))
+        return {**base, "status": "none",
+                "near": [{"id": e, "name": lib.entries[e]["name"]} for _, e in near[:3]]}
+    top = scored[0][0]
+    if top >= 2.0:
+        winners = [e for s, e in scored if abs(s - top) < 1e-9]
+        also = [e for s, e in scored if s >= 2.0 and e not in winners]
+    else:
+        winners, also = [e for _, e in scored], []
+    if len(winners) == 1:
+        return {**base, "status": "found", "entry": winners[0], "also": also,
+                "exact": top >= 3.0, "loose": top < 2.0}
+    return {**base, "status": "ambiguous", "candidates": winners[:MAX_CANDIDATES],
+            "more": max(0, len(winners) - MAX_CANDIDATES)}
+
+
+# ─── what the tool returns ──────────────────────────────────────────────────
+
+def _g(x: float) -> str:
+    return f"{x:.4f}".rstrip("0").rstrip(".")
+
+
+def _param_line(name: str, p: dict) -> str:
+    line = f"  {name} = {_g(p['value'])} {p['unit']}"
+    if p.get("tol"):
+        lo, hi = p["tol"]
+        line += f", tol {lo:+g} / {hi:+g}" if (lo or hi) else ""
+    if p.get("formula"):
+        line += f" = {p['formula']}"
+    cited = ", ".join(p.get("source") or [])
+    line += f"  [{p['status']}" + (f"; {cited}" if cited else "")
+    if p.get("tol") and p.get("tol_source"):
+        line += f"; tol from {', '.join(p['tol_source'])}"
+    return line + "]"
+
+
+def render_entry(lib: Library, eid: str) -> str:
+    """One entry as the numbers and where each came from."""
+    e = lib.entries[eid]
+    lines = [f"{e['name']}  [{eid}]  category {e['category']}",
+             f"Revision: {e['revision']}"]
+    if e.get("variants"):
+        lines.append("Variants sharing this body: " + ", ".join(e["variants"]))
+    if e.get("frame"):
+        lines.append(f"Frame: {e['frame']}")
+    if eid in lib.private:
+        lines.append("From this project's own parts folder (private to the project).")
+    if e.get("status") == "proposed":
+        lines.append("STATUS PROPOSED: this part is known by name and has NO numbers in the library. "
+                     "Nothing here may be used as a dimension.")
+    else:
+        lines.append("Parameters (millimetres unless said; tol is the deviation from the value, "
+                     "lower / upper):")
+        lines += [_param_line(n, p) for n, p in e["params"].items()]
+    for what in ("interfaces", "keepouts"):
+        for item in e.get(what) or []:
+            lines.append(f"{what[:-1].capitalize()} {item['name']} ({item.get('kind', 'keep-out')}): "
+                         + json.dumps({k: v for k, v in item.items() if k not in ("name", "kind")},
+                                      ensure_ascii=False))
+    used = []
+    for p in e.get("params", {}).values():
+        for key in ("source", "tol_source"):
+            used += [s for s in p.get(key) or [] if s not in used]
+    if used:
+        lines.append("Sources:")
+        local = e.get("sources") or {}
+        for sid in used:
+            s = lib.sources.get(sid) or local.get(sid) or {}
+            lines.append(f"  {sid}: {s.get('kind')}, {s.get('publisher')}, \"{s.get('title')}\", "
+                         f"{s.get('url')}, retrieved {s.get('retrieved')}, {s.get('pages', 'no page given')}")
+    if e.get("notes"):
+        lines.append("Notes: " + e["notes"])
+    return "\n".join(lines)
+
+
+def render(lib: Library, result: dict, research: bool = True) -> str:
+    """The reply to `part(query)`, as text for a model: numbers with sources."""
+    head = []
+    if result.get("ignored"):
+        head.append(f"(Set aside: {'; '.join(result['ignored'])}: a part is by size, "
+                    "the length is chosen per use.)")
+    if result["status"] == "found":
+        body = render_entry(lib, result["entry"])
+        if result.get("loose"):
+            body = ("Closest match by words only, check it is the part meant:\n" + body)
+        if result.get("also"):
+            body += ("\nAlso matched, less exactly: "
+                     + ", ".join(f"{lib.entries[e]['name']} [{e}]" for e in result["also"]))
+        return "\n".join(head + [body])
+    if result["status"] == "ambiguous":
+        lines = [f"{len(result['candidates']) + result['more']} parts match \"{result['query']}\". "
+                 "Do not choose between them silently: ask which is meant, or say which you took."]
+        lines += [f"  {e}: {lib.entries[e]['name']}; {lib.entries[e]['revision']}"
+                  for e in result["candidates"]]
+        if result["more"]:
+            lines.append(f"  ...and {result['more']} more: narrow the query.")
+        return "\n".join(head + lines)
+    lines = [f"No part in the library matches \"{result['query']}\"."]
+    if result.get("near"):
+        lines.append("Nearest by words, NOT a match (a size or revision differs): "
+                     + "; ".join(f"{n['name']} [{n['id']}]" for n in result["near"]))
+    lines.append("Do not fill in its dimensions from memory. "
+                 + ("Use `research` to look the part up: what it finds is a proposed entry, never verified."
+                    if research else
+                    "Ask the user for the dimensions, or say that a figure is an assumption."))
+    return "\n".join(head + lines)
+
+
+_default: Library | None = None
+
+
+def library(project_dir: str | Path | None = None) -> Library:
+    """The built-in library (loaded once) with the project's parts over it."""
+    global _default
+    if project_dir:
+        return load(project_dir)
+    if _default is None:
+        _default = load()
+    return _default
+
+
+def part(query: str, project_dir: str | Path | None = None, research: bool = True) -> str:
+    """`part(query)`: the library's answer as text. Read-only, no model."""
+    query = " ".join(str(query or "").split())
+    if not query:
+        return "part needs a `query`: a part name, a standard and a size, e.g. \"M3 socket head cap screw\"."
+    lib = library(project_dir)
+    return render(lib, search(lib, query), research=research)
+
+
+def main(argv: list[str]) -> int:
+    lib = load()
+    if len(argv) > 1:
+        print(part(" ".join(argv[1:])))
+        return 0
+    kinds: dict[str, int] = {}
+    for e in lib.entries.values():
+        kinds[e["category"]] = kinds.get(e["category"], 0) + 1
+    print(f"{len(lib.entries)} entries ({', '.join(f'{n} {k}' for k, n in sorted(kinds.items()))}), "
+          f"{len(lib.sources)} sources, {len(lib.problems)} problem(s).")
+    for p in lib.problems:
+        print("  PROBLEM:", p)
+    return 1 if lib.problems else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

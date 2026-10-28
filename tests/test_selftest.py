@@ -718,7 +718,7 @@ section("the action catalog is actually executed, and reported per action")
 # `fusion_actions`' docstring has always claimed this file "can EXECUTE each one
 # against real Fusion" — and until now fusion_selftest.py did not import
 # fusion_actions at all. Thirteen templates shipped having only ever been
-# syntax-checked, which is the standard `sweep_handle` met while carrying two
+# syntax-checked, which is the standard the old handle action met while carrying two
 # real geometry defects. So: does the self-test now run them, and does it report
 # per action rather than losing a group to its first failure?
 import fusion_actions as _fa  # noqa: E402
@@ -727,41 +727,6 @@ import fusion_selftest as _cat  # noqa: E402
 # Indexed rather than unpacked: a group may carry a FOURTH element, the
 # assembly expectation, and every reader here cares only about its steps.
 _cat_ids = {a for _g in _cat.CATALOG_GROUPS for a, _ in _g[2]}
-
-# THE FIXTURE MUST NOT ITSELF CARRY THE DEFECT. Every group here is executed
-# against real Fusion and judged on its body count, and a body count cannot
-# see a join that fused nothing — so a fixture attaching a handle at ONE
-# radius on a body that tapers passes while building a mug with the handle
-# floating beside it. That is precisely what this fixture used to do: a
-# Ø85-rim / Ø72-foot revolve with `attach_dia_mm` 80 for both ends, which is
-# 3.2 mm inside the wall at the top and 3.2 mm outside it at the bottom.
-_sweeps = [args for _g in _cat.CATALOG_GROUPS
-           for action, args in _g[2] if action == "sweep_handle"]
-check("the swept-handle fixture states a diameter for EACH attachment height",
-      bool(_sweeps)
-      and all(a.get("attach_dia_bottom_mm") not in (None, a["attach_dia_mm"])
-              for a in _sweeps),
-      f"{_sweeps} — one radius cannot land in two different walls")
-# And the body it lands on has to be the body those diameters describe, or the
-# fixture is only self-consistent. r(z) = foot/2 + (rim - foot)/2 x z / height.
-_vessel = next((_g[2] for _g in _cat.CATALOG_GROUPS
-                if any(a == "sweep_handle" for a, _ in _g[2])), [])
-_rev = next((args for a, args in _vessel if a == "revolve_profile"), None)
-_swp = next((args for a, args in _vessel if a == "sweep_handle"), None)
-
-
-def _wall_r(z):
-    lo, hi = _rev["foot_dia_mm"] / 2.0, _rev["rim_dia_mm"] / 2.0
-    return lo + (hi - lo) * z / _rev["height_mm"]
-
-
-check("  ...and each one is the body's OWN diameter at that height",
-      _rev is not None and _swp is not None
-      and abs(_swp["attach_dia_mm"] / 2 - _wall_r(_swp["top_z_mm"])) < 0.1
-      and abs(_swp["attach_dia_bottom_mm"] / 2
-              - _wall_r(_swp["bottom_z_mm"])) < 0.1,
-      f"wall is at r={_wall_r(_swp['bottom_z_mm']):.2f} and "
-      f"r={_wall_r(_swp['top_z_mm']):.2f}" if _rev and _swp else "no fixture")
 
 check("every catalog action has a fixture in the self-test",
       _cat_ids == set(_fa.ids()),
@@ -1239,15 +1204,11 @@ section("the declared body counts agree with what the actions actually do")
 # COMPLETE, because the dangerous direction is an unclassified one: it would
 # contribute 0, and a new body-maker modelled as neutral could make a wrong
 # declaration agree. A new action has to be a decision here.
-_MAKES_A_BODY = {"revolve_profile", "revolve_curved_profile",
-                 "extrude_rectangle", "extrude_polygon", "extrude_ellipse",
+_MAKES_A_BODY = {"extrude_rectangle", "extrude_polygon", "extrude_ellipse",
                  "extrude_outline", "revolve_outline", "loft",
                  # its knuckles FUSE to the two parts and its bore cuts them,
                  # so the one body it adds is the pin
-                 "hinge", "spur_gear",
-                 # a macro whose cuts and edge breaks all act on the one body
-                 # its first piece makes
-                 "fitted_case"}
+                 "hinge", "spur_gear"}
 #: A boolean consumes its tool whichever operation it performs.
 _CONSUMES_ONE = {"combine"}
 _PATTERNS = {"pattern_rectangular", "pattern_circular"}
@@ -1290,10 +1251,6 @@ def _loose_bodies(steps) -> int:
     for action_id, args in steps:
         if action_id in _MAKES_A_BODY:
             total += 1
-        elif action_id == "enclosure":
-            # A macro whose temporaries (the lip ring and its void) are
-            # consumed inside it: what is left is the base and the lid.
-            total += 2
         elif action_id in _BY_OPERATION:
             total += args.get("operation") == "new"
         elif action_id in _CONSUMES_ONE:

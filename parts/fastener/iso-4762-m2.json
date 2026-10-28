@@ -1,0 +1,94 @@
+{
+  "id": "iso-4762-m2",
+  "name": "ISO 4762 M2 hexagon socket head cap screw",
+  "aliases": [
+    "M2 socket head cap screw",
+    "M2 cap screw",
+    "M2 socket cap screw",
+    "M2 SHCS",
+    "M2 hex socket head screw",
+    "ISO 4762 M2"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 4762 (DIN EN ISO 4762, 2004 edition as dated by fasten.it); product grade A, coarse pitch",
+  "variants": [],
+  "frame": "Screw axis is Z; the underside of the head is Z=0 and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "head_dia": {
+      "value": 3.8,
+      "unit": "mm",
+      "tol": [
+        -0.18,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "head_height": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": [
+        -0.14,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "hex_socket_size": {
+      "value": 1.5,
+      "unit": "mm",
+      "tol": [
+        0.02,
+        0.08
+      ],
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso4762"
+      ]
+    },
+    "socket_depth_min": {
+      "value": 1.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Dimensions are the standard's maxima for the head and nominal for the socket, with the stated tolerance as deviations from that value."
+}

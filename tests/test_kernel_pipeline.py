@@ -104,15 +104,20 @@ check("the ported actions are exactly the operations the kernel has",
       set(described["ops"]) - extra == set(fusion_actions.KERNEL_PORTED),
       sorted((set(described["ops"]) - extra)
              ^ set(fusion_actions.KERNEL_PORTED)))
-# A MACRO HAS NO OPERATION OF ITS OWN. `enclosure` is offered on the kernel
+# A MACRO HAS NO OPERATION OF ITS OWN. `gear_train` is offered on the kernel
 # because every piece it expands into is ported (`fusion_actions.kernel_has`),
 # so it is in `available()` and has no signature to compare against; its pieces
 # are each compared here in their own right.
 operations = [a for a in fusion_actions.available()
               if a.id in fusion_actions.KERNEL_PORTED]
 for action in operations:
-    slots = {s.name: s.required for s in action.slots}
-    params = {p["name"]: p["required"]
+    # a slot Fusion requires but the kernel does not (`kernel_optional`) may be
+    # None, and the operation refuses a call that leaves out both ways of
+    # saying it; whether Python needs the argument positionally is not the
+    # contract, so those are compared as optional on both sides
+    skip = {s.name for s in action.slots if s.kernel_optional}
+    slots = {s.name: s.required and s.name not in skip for s in action.slots}
+    params = {p["name"]: p["required"] and p["name"] not in skip
               for p in described["signatures"][action.id]}
     check(f"`{action.id}`: the action's slots are the operation's arguments",
           slots == params, (slots, params))
@@ -136,11 +141,11 @@ MUG_PLAN = {
                    {"name": "wall", "value_mm": 3.5}],
     "steps": [
         "1. [user_parameters] body_dia 85, foot_dia 72, height 95, wall 3.5",
-        "2. [revolve_profile] Revolve Ø85 at the rim tapering to Ø72 at the "
+        "2. [revolve_outline] Revolve Ø85 at the rim tapering to Ø72 at the "
         "foot, 95 tall -> solid 'Mug'",
         "3. [shell_body] Shell 'Mug', wall 3.5, open at the top; the cavity "
         "runs 91.5 deep",
-        "4. [sweep_handle] Sweep a Ø11 handle from z=18 to z=85, 30 clear",
+        "4. [sweep] Sweep a Ø11 handle along an arc from z=20 to z=80, joined",
         "5. [fillet_edges] Fillet the rim R1",
         "6. [chamfer_edges] Chamfer the base 1 mm",
     ],
@@ -150,15 +155,16 @@ BUILD = [
         {"action": "user_parameters",
          "args": {"names": ["body_dia", "foot_dia", "height", "wall"],
                   "values_mm": [85, 72, 95, 3.5]}},
-        {"action": "revolve_profile",
-         "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
-                  "height_mm": 95}},
+        {"action": "revolve_outline",
+         "args": {"body_name": "Mug",
+                  "stations_mm": "36,0; 39.25,47.5; 42.5,95"}},
         {"action": "shell_body",
          "args": {"body_name": "Mug", "wall_mm": 3.5, "open_face": "top"}}]},
-    {"tool": "run_action", "plan_step": 4, "action": "sweep_handle",
-     "args": {"body_name": "Mug", "attach_dia_mm": 83.6, "wall_mm": 3.5,
-              "top_z_mm": 85, "bottom_z_mm": 18, "clear_depth_mm": 30,
-              "section_dia_mm": 11, "attach_dia_bottom_mm": 74.5}},
+    {"tool": "run_action", "plan_step": 4, "action": "sweep",
+     "args": {"body_name": "Mug",
+              "path_points_mm": "40,0,80; 80,0,50; 36,0,20",
+              "profile_dia_mm": 11, "path_style": "arc",
+              "operation": "join"}},
     {"tool": "run_actions", "plan_step": 5, "actions": [
         {"action": "fillet_edges",
          "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}},
@@ -192,10 +198,10 @@ check("THE REVIEW'S OWN ARITHMETIC HAS NO BLOCKING OBJECTION TO IT",
       not blocking, [str(f) for f in blocking])
 check("the state text the next prompt carries describes that mug",
       "Mug (solid)" in ctx.state_text and "top opening" in ctx.state_text
-      and "at x -42.4..80.5" in ctx.state_text
+      and "at x -42.4..85.5" in ctx.state_text
       and "1 hole(s) through it" in ctx.state_text, ctx.state_text)
 check("the builder was sent the kernel sheet, with this plan's slots",
-      "Athena's CAD kernel" in PROMPTS[0] and "attach_dia_mm" in PROMPTS[0]
+      "Athena's CAD kernel" in PROMPTS[0] and "path_points_mm" in PROMPTS[0]
       and "adsk" not in PROMPTS[0], PROMPTS[0][:200])
 check("all four review renders were written where the sheet reads them",
       llm.RENDER_PATH.exists()
@@ -213,9 +219,9 @@ section("A batch that fails is rolled back whole, by the kernel's own revert")
 # cannot, and the design must end as the mug stood BEFORE the batch: the
 # fillet undone by a real revert, not merely never shown.
 outcome, ctx = drive("geometryAgent", "geometry", MUG_PLAN, [
-    {"tool": "run_action", "action": "revolve_profile",
-     "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
-              "height_mm": 95}},
+    {"tool": "run_action", "action": "revolve_outline",
+     "args": {"body_name": "Mug",
+              "stations_mm": "36,0; 39.25,47.5; 42.5,95"}},
     {"tool": "run_actions", "actions": [
         {"action": "fillet_edges",
          "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}},
@@ -330,9 +336,9 @@ check("the next run is moved to a new design and told so",
 check("which is empty", ctx.state["bodies"] == [] and ctx.state["timeline"] == []
       and ctx.state["parameters"] == [], ctx.state)
 
-answer = llm.api_lookup("ops.sweep_handle")
+answer = llm.api_lookup("ops.sweep")
 check("an API lookup is answered from the live kernel, with the real arguments",
-      "attach_dia_mm" in answer and "clear_depth_mm" in answer, answer)
+      "path_points_mm" in answer and "profile_dia_mm" in answer, answer)
 answer = llm.api_lookup("Shape.makeFillet")
 check("and it knows the kernel's own solids", "makeFillet" in answer, answer)
 answer = llm.api_lookup("ops.shel_body")
@@ -360,6 +366,7 @@ BOX_PLAN = {"design_intent": {"archetype": "Open box"},
                       "2. [extrude_rectangle] 'Box' box_length x box_width x "
                       "box_height",
                       "3. [shell_body] 'Box' wall 2, open top"]}
+llm.use_design("replay")        # the design the session below is about
 outcome, ctx = drive("geometryAgent", "geometry", BOX_PLAN, [
     {"tool": "run_actions", "actions": [
         {"action": "user_parameters",
@@ -434,183 +441,6 @@ check("  ...and the box is exactly as it was before the attempt",
       box["bounding_box_mm"]["max"][2] == 40.0 and box["top_opening_mm2"] > 0
       and next(p["value_mm"] for p in state["parameters"]
                if p["name"] == "box_height") == 40.0, (box, state["parameters"]))
-
-# ═════════════════════════════════════════════════════════════════════════════
-section("A known board's laid-out steps are built by the harness, not skipped")
-# 20261012_030029's builder read the Pi 5's eight post and pilot steps as the
-# box's own screw bosses and never built them. Here the scripted builder builds
-# ONLY the box and calls done: the harness must build every laid-out step.
-import re  # noqa: E402
-import plan_repair  # noqa: E402
-_pi, _ = plan_repair.repair({
-    "design_intent": {"archetype": "A Raspberry Pi 5 case",
-                      "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
-                                   "access": "+Z", "article_mm": [85, 56, 1.6]}},
-    "parameters": [],
-    "steps": ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
-              "height_mm=22, wall=2, lid=2, closure screws."]})
-_dims = {k: float(re.search(rf"{k}_mm=(\d+(?:\.\d+)?)", _pi["steps"][0]).group(1))
-         for k in ("length", "width", "height")}
-_out, _ctx = drive("geometryAgent", "body", _pi, [
-    {"tool": "run_action", "action": "enclosure", "plan_step": 1,
-     "args": {"length_mm": _dims["length"], "width_mm": _dims["width"],
-              "height_mm": _dims["height"], "closure": "screws"}},
-    {"tool": "done", "summary": "the box is built"}])
-_laid = [a["plan_step"] for a in _pi["harness_actions"]]
-check("the harness built every laid-out step under its own plan step",
-      _laid == list(range(2, 2 + 15)) and _out.scripts_run == 16
-      and _out.failures == 0 and not _out.unlabelled and _out.ended == "done",
-      (_out.scripts_run, _out.failures, _out.unlabelled, _out.ended))
-_probe_script = (
-    "from FreeCAD import Vector as V\n"
-    "b, l = body('Base'), body('Lid')\n"
-    "op = lambda s, x, y, z: not s.isInside(V(x, y, z), 0.01, True)\n"
-    "bx, by = -42.5, -28.0\n"
-    "posts = all(not op(b, bx+hx+2, by+hy, 4.7) and op(b, bx+hx, by+hy, 4.5)"
-    " for hx, hy in ((3.5,3.5),(61.5,3.5),(3.5,52.5),(61.5,52.5)))\n"
-    "xw, yw = b.BoundBox.XMax - 1, b.BoundBox.YMin + 1\n"
-    "side = all(op(b, xw, by+a, 6.6+u/2) for a, u in ((10.2,13.5),(29.1,16),(47,16)))\n"
-    "front = all(op(b, bx+a, yw, 6.6+u/2) for a, u in ((11.2,3.3),(25.8,3.5),(39.2,3.5)))\n"
-    "lz = (l.BoundBox.ZMin + l.BoundBox.ZMax)/2\n"
-    "header = all(op(l, bx+32.5+d, by+52.5, lz) for d in (-25,0,25))\n"
-    "print('LAID', posts, side, front, header)\n")
-_probe = KERNEL.request("execute_script", script=_probe_script, timeout=120)
-check("  ...and the case holds the board on posts, every port open, the header clear",
-      "LAID True True True True" in (_probe.get("stdout") or ""),
-      _probe.get("stdout") or _probe.get("error"))
-
-# 20261012_124230: a critique's rebuild rewound a verified Pi 4 case to before
-# its first port opening; nothing rebuilt the laid-out steps, and the case it
-# finished with had no ports. A rewind now hands them back to the harness.
-_first_port = min(a["plan_step"] for a in _pi["harness_actions"]
-                  if a["action"] == "face_pocket")
-_rebuild = [{"tool": "rewind", "plan_step": _first_port},
-            {"tool": "done", "summary": "rebuilt"}]
-_at = {"i": 0}
-
-
-def _scripted(prompt, image_path=None, text_model=None):
-    i = min(_at["i"], len(_rebuild) - 1)
-    _at["i"] += 1
-    return json.dumps({"thought": "scripted", **_rebuild[i]})
-
-
-_real_model = pipeline.call_vision_model
-pipeline.call_vision_model = _scripted
-try:
-    _out3 = pipeline.run_builder("geometryAgent", _ctx, "body", ["fix the ports"],
-                                 lambda *a: None, max_steps=12)
-finally:
-    pipeline.call_vision_model = _real_model
-_probe3 = KERNEL.request("execute_script", script=_probe_script, timeout=120)
-check("a rebuild that rewinds past the laid-out ports gets them all back",
-      "LAID True True True True" in (_probe3.get("stdout") or "")
-      and _out3.failures == 0,
-      (_probe3.get("stdout") or _probe3.get("error"), _out3.failures))
-# 20261012_120658: the builder named the box's bodies from the step's prose,
-# 'BaseBody' and 'LidBody', and all 16 laid-out steps failed on 'Base'.
-_pi2, _ = plan_repair.repair({
-    "design_intent": {"archetype": "A Raspberry Pi 5 case",
-                      "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
-                                   "access": "+Z", "article_mm": [85, 56, 1.6]}},
-    "parameters": [],
-    "steps": ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
-              "height_mm=22, wall=2, lid=2, closure screws."]})
-_out2, _ = drive("geometryAgent", "body", _pi2, [
-    {"tool": "run_action", "action": "enclosure", "plan_step": 1,
-     "args": {"length_mm": _dims["length"], "width_mm": _dims["width"],
-              "height_mm": _dims["height"], "closure": "screws",
-              "base_body": "BaseBody", "lid_body": "LidBody"}},
-    {"tool": "done", "summary": "the box is built"}])
-check("  ...onto the box's own bodies when the builder named them otherwise",
-      _out2.scripts_run == 16 and _out2.failures == 0 and _out2.ended == "done",
-      (_out2.scripts_run, _out2.failures, _out2.ended))
-
-# ═════════════════════════════════════════════════════════════════════════════
-section("A phone case's openings are cut by the harness at the spec's places")
-# 20261013_154755: an iPhone 16 case whose openings the builder placed by
-# converting the spec's frame itself, three times over, and never got the
-# volume buttons onto the part. Here the plan's opening steps are handed to
-# the harness, the scripted builder sends one batch — the shell, then its OWN
-# (wrong) USB-C pocket, then a microphone hole the harness was not given —
-# and the harness cuts every spec opening in its place in that batch,
-# against the case as the kernel built it (centred on z, not standing on 0).
-_phone_spec = {
-    "dimensions_mm": {"length": 75.6, "width": 151.6, "thickness": 12.0},
-    "article": {"what": "iPhone 16", "size_mm": [71.6, 147.6, 7.8]},
-    "features": [
-        {"type": "opening", "for": "iPhone 16 screen", "face": "+Z",
-         "along_mm": 0, "across_mm": 0, "width_mm": 68, "height_mm": 144},
-        {"type": "opening", "for": "USB-C", "face": "-Y", "along_mm": 0,
-         "z_mm": 6, "width_mm": 12.5, "height_mm": 6},
-        {"type": "opening", "for": "speaker", "face": "-Y", "along_mm": -20,
-         "z_mm": 6, "width_mm": 14, "height_mm": 3},
-        {"type": "opening", "for": "volume up", "face": "-X", "along_mm": 30,
-         "z_mm": 6, "width_mm": 10, "height_mm": 3},
-        {"type": "opening", "for": "camera", "face": "-Z", "along_mm": -20,
-         "across_mm": 55, "width_mm": 14, "height_mm": 26}]}
-_phone, _phone_notes = plan_repair.repair({
-    "design_intent": {"envelope_mm": {"width": 75.6, "depth": 151.6, "height": 12},
-                      "function": {"mode": "encloses", "access": "+Z",
-                                   "holds": "iPhone 16"}},
-    "parameters": [{"name": "wall_thickness", "value_mm": 1.8}],
-    "steps": [
-        "1. [extrude_rectangle] Outer block \u2192 solid 'Outer'.",
-        "2. [extrude_rectangle] Inner block \u2192 solid 'Inner'.",
-        "3. [combine] Cut 'Inner' from 'Outer' \u2192 solid 'Case'.",
-        "4. [face_pocket] Cut screen opening on face +Z, depth wall_thickness, "
-        "through \u2192 modifies 'Case'.",
-        "5. [face_pocket] Cut USB-C opening on face -Y, depth wall_thickness.",
-        "6. [face_pocket] Cut speaker opening on face -Y, depth wall_thickness.",
-        "7. [face_pocket] Cut volume-up opening on face -X, depth wall_thickness.",
-        "8. [face_pocket] Cut rear camera opening on face -Z, depth wall_thickness.",
-        "9. [face_pocket] Cut a microphone hole on face -Y at (-30, -75.8, 0), "
-        "2 x 2, depth 1.8, through."]}, _phone_spec)
-check("the plan's five spec openings are the harness's",
-      [a["plan_step"] for a in _phone["harness_actions"]] == [4, 5, 6, 7, 8],
-      (_phone.get("harness_actions"), _phone_notes))
-_fp = lambda step, x, y, w, h: {  # noqa: E731
-    "action": "face_pocket", "plan_step": step,
-    "args": {"body_name": "Case", "face": "front", "center_x_mm": x,
-             "center_y_mm": y, "center_z_mm": 0, "length_mm": w,
-             "width_mm": h, "depth_mm": 1.8, "through": "yes"}}
-_pout, _ = drive("geometryAgent", "body", _phone, [
-    {"tool": "run_actions", "actions": [
-        {"action": "extrude_rectangle", "plan_step": 1,
-         "args": {"body_name": "Outer", "length_mm": 75.6, "width_mm": 151.6,
-                  "height_mm": 12, "base_z_mm": -6}},
-        {"action": "extrude_rectangle", "plan_step": 2,
-         "args": {"body_name": "Inner", "length_mm": 72, "width_mm": 148,
-                  "height_mm": 8.4, "base_z_mm": -4.2}},
-        {"action": "combine", "plan_step": 3,
-         "args": {"target_body": "Outer", "tool_body": "Inner",
-                  "operation": "cut", "result_name": "Case"}},
-        # The builder's OWN USB-C pocket, 30 mm along the wall from where
-        # the spec puts it (a y off the face would only be projected back
-        # onto it), and filed under the WRONG step — the combine's, as
-        # 20261013_191526's builder filed its screen window under the lip's.
-        # Its face and size are the USB-C's, so the harness's is cut instead.
-        _fp(3, 30, -75.8, 12.5, 6),
-        _fp(9, -30, -75.8, 2, 2)]},
-    {"tool": "done", "summary": "the case is built"}])
-check("  ...all cut, in the builder's one batch, with nothing failing",
-      _pout.failures == 0 and _pout.ended == "done" and not _pout.unlabelled,
-      (_pout.failures, _pout.ended, _pout.scripts_run))
-check("  ...and the builder's own call for a harness step was not run",
-      _pout.scripts_run == 9, _pout.scripts_run)
-_phone_probe = KERNEL.request("execute_script", script=(
-    "from FreeCAD import Vector as V\n"
-    "c = body('Case')\n"
-    "op = lambda x, y, z: not c.isInside(V(x, y, z), 0.01, True)\n"
-    "print('OPEN', op(0, 0, 5.1), op(0, -74.9, 0), op(-20, -74.9, 0),"
-    " op(-36.9, 30, 0), op(-20, 55, -5.1), op(-30, -74.9, 0))\n"
-    "print('SHUT', op(30, -74.9, 0), op(-36.9, -30, 0), op(20, -55, -5.1),"
-    " op(0, 74.9, 0))\n"), timeout=120)
-_said = _phone_probe.get("stdout") or _phone_probe.get("error") or ""
-check("  ...each opening open exactly where the spec put it on the case",
-      "OPEN True True True True True True" in _said, _said)
-check("  ...and the walls whole everywhere else",
-      "SHUT False False False False" in _said, _said)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("An amendment builds only the change, onto the part as built")
@@ -803,6 +633,7 @@ import dataclasses  # noqa: E402
 import ledger  # noqa: E402
 import session as design_session  # noqa: E402
 
+llm.use_design("kernel-amend")      # the design the session below is about
 _o, _c = drive("geometryAgent", "geometry", json.loads(json.dumps(PLATE)), [
     {"tool": "run_actions", "actions": [
         {"action": e["action"], "plan_step": e["plan_step"], "args": e["args"]}

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 // MARK: - The conversation, as data
 
@@ -76,6 +77,9 @@ struct Item: Identifiable, Codable, Hashable {
         case notice
         /// A past run's summary.txt, for runs made before this app.
         case log
+        /// A change just made to the part, shown as a diff (`editID` names it
+        /// in `Design.edits`) with Accept and Reject.
+        case edit
     }
 
     var id = UUID()
@@ -93,6 +97,9 @@ struct Item: Identifiable, Codable, Hashable {
     /// were written, so the bubble can draw them apart. Optional so designs
     /// saved before @ existed still decode.
     var mentions: [Mention.Wire]?
+    /// The edit this item shows, for `.edit`. Optional so designs saved before
+    /// edits existed still decode.
+    var editID: String?
 }
 
 enum DesignStatus: String, Codable {
@@ -193,9 +200,18 @@ struct Design: Identifiable, Codable, Hashable {
     var leadTokens: Int?
     /// The folder the last run's results were copied into, inside the project.
     var exportDir: String?
+    /// The file File > Export last wrote for this design. Optional so designs
+    /// saved before export existed still decode.
+    var exportedFile: String?
+    /// The design's `.athena` file (DESIGN_FILES.md), once the pipeline has
+    /// written it. Optional so designs saved before design files still decode.
+    var file: String?
     /// The bodies the design had after its latest state, which `@` offers as
     /// parts. Optional so designs saved before @ existed still decode.
     var parts: [PartRef]?
+    /// Every edit made to the part and what the user did with it, as the
+    /// bridge last sent them. Optional so designs saved before edits still decode.
+    var edits: [EditEntry]?
 
     var isActive: Bool { [.running, .waiting, .paused].contains(status) }
 
@@ -210,6 +226,33 @@ struct Design: Identifiable, Codable, Hashable {
     var subtitle: String {
         if status == .running, let stage = liveStage { return stage.name }
         return status.label
+    }
+}
+
+/// What File > Export writes. The pipeline's `exports.FORMATS` is the list;
+/// a format it does not know is refused there, not here.
+enum ExportFormat: String, CaseIterable, Identifiable {
+    case step
+    case stl
+    case threeMF = "3mf"
+
+    var id: String { rawValue }
+
+    /// The menu's words: the format, and what it is for.
+    var title: String {
+        switch self {
+        case .step: "STEP — for other CAD"
+        case .stl: "STL — for printing"
+        case .threeMF: "3MF — for printing"
+        }
+    }
+
+    /// Named after the design, as the pipeline names it in a project folder.
+    func fileName(for design: String) -> String {
+        let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
+        let stem = design.components(separatedBy: unsafe).joined(separator: "-")
+            .trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: ".")))
+        return (stem.isEmpty ? "Untitled" : stem) + "." + rawValue
     }
 }
 
@@ -390,6 +433,38 @@ final class AppModel {
     /// A run holds the CAD, so it cannot be switched until the run ends.
     var canChooseCAD: Bool { busySession == nil }
 
+    /// A design that was built here can be exported, between runs. On Fusion
+    /// the item stays enabled: the pipeline's refusal says what to do instead.
+    var canExport: Bool {
+        guard let design = selected else { return false }
+        return !design.imported && busySession == nil
+    }
+
+    // MARK: Design files
+
+    /// Designs already opened (or built) since the pipeline started. The
+    /// pipeline's kernel starts empty, so each design is opened once per launch
+    /// from its file; one built in this launch is already in the kernel.
+    var openedThisLaunch: Set<Design.ID> = []
+
+    /// What opens a design: its file, replayed into the kernel. Nil for a
+    /// design that has none yet (it gets one when its next turn ends).
+    func openCommand(for design: Design) -> [String: Any]? {
+        guard let file = design.file else { return nil }
+        return ["cmd": "open_design", "session": design.id.uuidString, "file": file]
+    }
+
+    /// Called when a design is selected. Only on Athena's own CAD (a design
+    /// built in Fusion stays in its Fusion document), only between runs, and
+    /// only once per design per launch.
+    func openSelectedIfNeeded() {
+        guard cad.isKernel, busySession == nil, let design = selected, !design.imported,
+              !openedThisLaunch.contains(design.id), let command = openCommand(for: design)
+        else { return }
+        openedThisLaunch.insert(design.id)
+        bridge.send(command)
+    }
+
     // MARK: Lookups
 
     var selected: Design? {
@@ -473,6 +548,7 @@ final class AppModel {
                           faces: picked.isEmpty ? nil : picked.map(\.face.label))
         if !mentions.isEmpty { bubble.mentions = mentions.map(Mention.Wire.init) }
         designs[i].items.append(bubble)
+        openedThisLaunch.insert(designs[i].id)
         if reference != nil, !hasVision {
             designs[i].items.append(Item(kind: .notice, text: Self.noVisionNotice))
         }
@@ -526,8 +602,65 @@ final class AppModel {
         bridge.send(["cmd": "install_addin"])
     }
 
+    // MARK: Edits
+
+    /// The user's answer to an edit: "accept", "reject", or "revert" to the
+    /// part as it was `to` an edit ("after" or "before"). The bridge replays the
+    /// recipe to put the part back; it answers with `edit_decided`.
+    func decideEdit(in design: Design, edit: String, decision: String, to: String? = nil) {
+        var command: [String: Any] = ["cmd": "edit_decision", "session": design.id.uuidString,
+                                      "edit": edit, "decision": decision]
+        if let to { command["to"] = to }
+        if let project = project(of: design) { command["project"] = project.path }
+        bridge.send(command)
+    }
+
+    /// The person sets a parameter's value (`hand_edit.py`): the part is rebuilt
+    /// with no model and the change arrives as an `edit`; a refusal as `hand_edited`.
+    func setParameter(in design: Design, name: String, value: Double) {
+        var command: [String: Any] = ["cmd": "hand_edit", "session": design.id.uuidString,
+                                      "kind": "parameter", "name": name, "value": value]
+        if let project = project(of: design) { command["project"] = project.path }
+        bridge.send(command)
+    }
+
     func refreshStatus() {
         bridge.send(["cmd": "refresh"])
+    }
+
+    // MARK: Export
+
+    /// What File > Export sends: the part beside the design in its project
+    /// folder, or at *path* when a save panel chose one.
+    func exportCommand(for design: Design, as format: ExportFormat, path: String? = nil) -> [String: Any] {
+        var command: [String: Any] = ["cmd": "export", "session": design.id.uuidString,
+                                      "format": format.rawValue, "name": design.name]
+        if let path {
+            command["path"] = path
+        } else if let project = project(of: design) {
+            command["project"] = project.path
+        }
+        return command
+    }
+
+    /// Export the selected design. One in a project needs no question: the
+    /// file goes beside it. One in no project has nowhere of its own yet, so
+    /// a save panel asks.
+    func exportPart(as format: ExportFormat) {
+        guard canExport, let design = selected else { return }
+        if project(of: design) != nil {
+            bridge.send(exportCommand(for: design, as: format))
+            return
+        }
+        let panel = NSSavePanel()
+        panel.title = "Export \(design.name)"
+        panel.nameFieldStringValue = format.fileName(for: design.name)
+        if let type = UTType(filenameExtension: format.rawValue) {
+            panel.allowedContentTypes = [type]
+        }
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        bridge.send(exportCommand(for: design, as: format, path: url.path))
     }
 
     func rename(_ id: Design.ID, to name: String) {
@@ -805,6 +938,58 @@ final class AppModel {
             designs[i].leadTokens = (designs[i].leadTokens ?? 0) + (e["used"] as? Int ?? 0)
         case "project_export":
             designs[i].exportDir = e["dir"] as? String
+        case "exported":
+            // Said in the conversation either way: where the file went, or
+            // why none was written.
+            if e["ok"] as? Bool == true, let path = e["path"] as? String {
+                designs[i].exportedFile = path
+            }
+            if let text = e["message"] as? String, !text.isEmpty {
+                designs[i].items.append(Item(kind: .notice, text: text))
+            }
+            scheduleSave()
+        case "design_saved":
+            // The file is recorded either way. Said once, when it is first
+            // written: every turn after that rewrites it without comment. A
+            // refusal arrives as a notice of its own.
+            if e["ok"] as? Bool == true, let path = e["path"] as? String {
+                let first = designs[i].file == nil
+                designs[i].file = path
+                if first, e["wrote"] as? Bool == true,
+                   let text = e["message"] as? String, !text.isEmpty {
+                    designs[i].items.append(Item(kind: .notice, text: text))
+                }
+                scheduleSave()
+            }
+        case "design_opened":
+            // A failure arrives as a notice as well, so only success is said
+            // here, and a design that was already open says nothing.
+            if e["ok"] as? Bool == true {
+                if let path = e["path"] as? String { designs[i].file = path }
+                if e["reused"] as? Bool != true,
+                   let text = e["message"] as? String, !text.isEmpty {
+                    designs[i].items.append(Item(kind: .notice, text: text))
+                }
+                scheduleSave()
+            }
+        case "edit":
+            // The change is already in the part; the card asks what to do
+            // with it. The whole history rides along, so a decision made
+            // elsewhere is never out of date here.
+            designs[i].edits = EditEntry.list(e["edits"])
+            if let one = (e["edit"] as? [String: Any]).flatMap(EditEntry.init) {
+                designs[i].items.append(Item(kind: .edit, editID: one.id))
+            }
+            scheduleSave()
+        case "edit_history":
+            designs[i].edits = EditEntry.list(e["edits"])
+            scheduleSave()
+        case "edit_decided", "hand_edited":
+            // Said in the conversation either way: what was done, or why not.
+            if let text = e["message"] as? String, !text.isEmpty {
+                designs[i].items.append(Item(kind: .notice, text: text))
+            }
+            scheduleSave()
         case "run_meta":
             designs[i].runDir = e["dir"] as? String
             mutateRun(i) { run in
@@ -957,7 +1142,9 @@ final class AppModel {
             }
             designs[i].status = .running
         case "pipeline_done":
-            finishRun(i, as: .done)
+            // A run that did not meet its acceptance list ends "not done":
+            // the closing stage is marked as a warning, not as finished.
+            finishRun(i, as: (e["ended"] as? String ?? "completed") == "completed" ? .done : .warning)
             if let summary = e["summary"] as? String, !summary.isEmpty {
                 designs[i].items.append(Item(kind: .text, text: summary))
             }

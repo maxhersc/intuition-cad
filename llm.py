@@ -37,6 +37,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import anthropic_client
 import backend
 import fusion_api_surface
 import kernel_client
@@ -124,6 +125,12 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # same way after any change: `python ledger.py`.
 #
 # It is a REASONING model, and it REASONS ON EVERY CALL WHATEVER NO_THINK SAYS.
+# (Everything from here to the end of this comment was measured on its
+# predecessor, `nvidia/nemotron-3-super-120b-a12b`, which began answering 404
+# "Not found for account" on 2026-10-23 and was replaced by this one; the same
+# was measured to hold for this one that day -- 15,287 of 17,015 completion
+# tokens on a planner call WITH the turn, and `enable_thinking: False` is what
+# switches it off.)
 # This comment used to say it needed the `/no_think` system turn to put its
 # answer in `content`; measured on 2026-10-08 that is false on both counts. With
 # the turn it still spent 173-309 reasoning tokens on a small call, and 10,487
@@ -135,7 +142,7 @@ NVIDIA_BASE_URL          = os.environ.get("NVIDIA_BASE_URL",
 # not. See "The no-think turn never switched reasoning off" in
 # docs/notes/budgets-and-measurement.md.
 MODEL                    = os.environ.get("NVIDIA_MODEL",
-                                          "nvidia/nemotron-3-super-120b-a12b")
+                                          "nvidia/nemotron-3.5-super-vl-120b-a12b")
 # Code-specialized model for the agents that write Fusion API Python
 # (geometryAgent). A general chat model makes far more API
 # mistakes here — but NVIDIA's hosted "flagship coder" models have proven
@@ -204,8 +211,9 @@ REVIEW_MODEL             = os.environ.get("NVIDIA_REVIEW_MODEL", MODEL)
 NO_THINK_TURN = "/no_think"
 
 #: Whether to send it. ON by default, and ON DOES NOTHING TO THE DEFAULT MODEL:
-#: `nemotron-3-super-120b-a12b` ignores the turn and reasons anyway, and
-#: answers in `content` either way (measured 2026-10-08; see MODEL above). The
+#: `nemotron-3.5-super-vl-120b-a12b` ignores the turn and reasons anyway, and
+#: answers in `content` either way (measured 2026-10-23, and 2026-10-08 on its
+#: predecessor `nemotron-3-super-120b-a12b`; see MODEL above). The
 #: default is kept because it is what every ledger row on this model ran with,
 #: and because the turn is still what some OTHER reasoning models on this
 #: endpoint need — `message_text` below names it for the model that answers
@@ -542,6 +550,25 @@ class DesignStatusPrinter:
 # Fusion IPC helpers
 # ═══════════════════════════════════════════════════════════════════════════
 
+#: The design (the front end's session id) the next kernel request is for.
+#: The kernel holds several designs open and a request that names none acts on
+#: whichever was used last, which is how switching designs in the Mac app's
+#: sidebar used to leave the kernel on the wrong part. Set by whoever begins a
+#: turn for a session (`use_design`); a request can still name another with
+#: `design=`. Fusion has one document per design already and ignores it.
+_active_design: str | None = None
+
+
+def use_design(design: str | None) -> None:
+    """Direct kernel requests at *design* from here on. None undirects them."""
+    global _active_design
+    _active_design = str(design) if design else None
+
+
+def active_design() -> str | None:
+    return _active_design
+
+
 def send_request_to_fusion(request_type: str, script: str | None = None,
                            *, timeout: float | None = None, **extra) -> dict:
     """
@@ -559,6 +586,7 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
     """
     if backend.is_kernel():
         return _kernel_request(request_type, script, timeout=timeout, **extra)
+    extra.pop("design", None)
 
     request_id = str(uuid.uuid4())
     request: dict = {"request_id": request_id, "type": request_type, **extra}
@@ -590,6 +618,9 @@ def _kernel_request(request_type: str, script: str | None = None,
     fields = dict(extra)
     if script is not None:
         fields["script"] = script
+    design = fields.pop("design", None) or _active_design
+    if design:
+        fields["design"] = design
     if request_type == "execute_script":
         # `render=False` is `no_render`'s request; the kernel's own word for
         # "no render" is an empty set of paths.
@@ -809,6 +840,124 @@ def run_script_in_fusion(script: str) -> dict:
     if rendering():
         return send_request_to_fusion("execute_script", script=script)
     return send_request_to_fusion("execute_script", script=script, render=False)
+
+
+#: Said on Fusion, where there is nothing to call: a guarded script's
+#: postconditions are checked inside the kernel's transaction.
+SCRIPT_NEEDS_KERNEL = (
+    "A guarded script needs Athena's own CAD: its postconditions are checked "
+    "inside the kernel's transaction. Switch to it (/cad athena in the "
+    "terminal, Design > Build In in the app) and build the part there.")
+
+
+def run_script_guarded(script: str, expect: dict) -> dict:
+    """Execute *script* in the kernel with its declared postconditions
+    (`kernel/athena_kernel/guard.py`). The reply is `run_script_in_fusion`'s,
+    plus `postconditions`; a violated one comes back as a failure whose
+    transaction was aborted, so the design is as it was.
+
+    Raises `PipelineError` on Fusion, which has no such operation (frozen,
+    CAD_BACKEND.md section 11).
+    """
+    if not backend.is_kernel():
+        raise PipelineError(SCRIPT_NEEDS_KERNEL)
+    if rendering():
+        return send_request_to_fusion("execute_script", script=script, expect=expect)
+    return send_request_to_fusion("execute_script", script=script, expect=expect,
+                                  render=False)
+
+
+#: Said on Fusion, where there is nothing to call: the measurements read the
+#: kernel's own solids (CAD_BACKEND.md, section 11), so Fusion gets none.
+MEASURE_NEEDS_KERNEL = (
+    "Measuring needs Athena's own CAD. Switch to it (/cad athena in the "
+    "terminal, Design > Build In in the app) and build the part there.")
+
+
+def measure(query: str, design: str | None = None, **args) -> dict:
+    """Ask the kernel one measurement of the part as it stands, and return the
+    answer (`distance`, `clearance`, `interference`, `wall_thickness`,
+    `section`; see `kernel/athena_kernel/measure.py` for each one's arguments).
+
+    Reads the design and changes nothing. Raises `PipelineError` with the
+    kernel's sentence when it refuses (an unknown body, a plane that is not
+    one), and on Fusion, which has no such operation.
+    """
+    if not backend.is_kernel():
+        raise PipelineError(MEASURE_NEEDS_KERNEL)
+    fields = {"design": design} if design else {}
+    reply = send_request_to_fusion("measure", query=query, args=args,
+                                   timeout=MEASURE_TIMEOUT_SECONDS, **fields)
+    if reply.get("status") != "success":
+        error = str(reply.get("error") or "the CAD kernel gave no answer")
+        error = error.strip().splitlines()[-1] if error.strip() else error
+        raise PipelineError(re.sub(r"^\w+Error: ", "", error))
+    return reply["measurement"]
+
+
+#: A wall measurement stops itself at 20 s, and the other four are quicker.
+MEASURE_TIMEOUT_SECONDS = 60.0
+
+#: The formats `export_part` writes, by the extension it is asked for: STEP
+#: for other CAD, STL and 3MF for printing. The kernel's `handle_export`
+#: also writes OBJ; nobody has asked for it.
+EXPORT_SUFFIXES = (".step", ".stp", ".stl", ".3mf")
+
+#: Said on Fusion, where there is nothing to call: Fusion is frozen (see
+#: CAD_BACKEND.md, section 11), so it gets no export template.
+EXPORT_NEEDS_KERNEL = (
+    "Exporting needs Athena's own CAD. Switch to it (/cad athena in the "
+    "terminal, Design > Build In in the app), build the part there, then "
+    "export it.")
+
+#: A STEP of a large assembly is the slowest of the three; a mug writes in
+#: well under a second.
+EXPORT_TIMEOUT_SECONDS = 120.0
+
+
+def export_part(path: str | Path, bodies: list[str] | None = None,
+                design: str | None = None) -> dict:
+    """Write the part as it stands to *path*, in the format its extension names.
+
+    Returns the kernel's response with `path` (absolute) and `bytes` set.
+    Raises `PipelineError` with a sentence a user can read: on Fusion, for a
+    format it does not write, for a folder that is not there, or for anything
+    the kernel refused ("there is nothing to export").
+
+    The kernel writes into a hidden folder beside *path* and the file is moved
+    into place whole, so a slicer or a Finder preview watching the folder never
+    reads half a file, and a failed export leaves an earlier one untouched. The
+    folder, not a scratch name, because a STEP file records its own file name
+    in its header.
+    """
+    if not backend.is_kernel():
+        raise PipelineError(EXPORT_NEEDS_KERNEL)
+    path = Path(path).expanduser().resolve()
+    if path.suffix.lower() not in EXPORT_SUFFIXES:
+        raise PipelineError(f"Cannot export to {path.suffix or path.name!r}: "
+                            "use .step, .stl or .3mf.")
+    if not path.parent.is_dir():
+        raise PipelineError(f"The folder {path.parent} does not exist.")
+    import tempfile
+    scratch = Path(tempfile.mkdtemp(prefix=".athena-export-", dir=path.parent))
+    written = scratch / path.name
+    fields = {"bodies": list(bodies)} if bodies else {}
+    if design:
+        fields["design"] = design
+    try:
+        reply = send_request_to_fusion("export", path=str(written),
+                                       timeout=EXPORT_TIMEOUT_SECONDS, **fields)
+        if reply.get("status") != "success" or not written.is_file():
+            error = str(reply.get("error") or "the CAD kernel wrote no file")
+            # The kernel names the exception ("KernelError: ..."); the
+            # sentence after it is the part a user can act on.
+            error = error.strip().splitlines()[-1] if error.strip() else error
+            raise PipelineError("The part could not be exported: "
+                                + re.sub(r"^\w+Error: ", "", error))
+        os.replace(written, path)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return {**reply, "path": str(path), "bytes": path.stat().st_size}
 
 
 _render_tls = threading.local()
@@ -1678,7 +1827,7 @@ FUSION_SCRIPT_GLOBALS = frozenset({
 #: `tests/test_kernel.py` holds the two equal.
 KERNEL_SCRIPT_GLOBALS = frozenset({
     "App", "Part", "math", "V", "ops", "model", "helpers", "assembly",
-    "KernelError",
+    "measure", "pick", "KernelError",
     "doc", "body", "get_body", "add_body", "set_body", "remove_body",
     "rename_body", "body_names", "bbox", "param", "genus", "log", "face_xy",
     "face_xz", "round_loop", "cap_face", "flat_faces", "pick_edges",
@@ -4340,6 +4489,14 @@ def _get_client() -> OpenAI:
     it prints when none is set.
     """
     global _client
+    if _client is None and ACTIVE.kind == "anthropic":
+        # The native SDK, not an OpenAI-compatible client: see anthropic_client.
+        # Typed as OpenAI above for the callers that predate it; the ones that
+        # reach an Anthropic client are `call_anthropic_text` and `one_agent`.
+        try:
+            _client = anthropic_client.build_client(ACTIVE)
+        except anthropic_client.AnthropicUnavailable as exc:
+            raise PipelineError(str(exc)) from exc
     if _client is None:
         api_key = ACTIVE.api_key()
         if api_key is None:
@@ -4556,6 +4713,15 @@ def _note_usage_locked(response) -> None:
         # "reasoned 0" from "the provider never said".
         row["reasoning"] = row.get("reasoning", 0) + thought
     total = getattr(usage, "total_tokens", None)
+    if not isinstance(total, (int, float)):
+        # Anthropic reports the parts, never the sum: input, output, and the
+        # two cache counts (cache reads are billed at a tenth, but they are
+        # still context the model held, which is what this gauge measures).
+        parts = [getattr(usage, name, None) for name in (
+            "input_tokens", "output_tokens", "cache_read_input_tokens",
+            "cache_creation_input_tokens")]
+        if any(isinstance(p, (int, float)) for p in parts[:2]):
+            total = sum(p for p in parts if isinstance(p, (int, float)))
     if isinstance(total, (int, float)) and total > 0:
         _tokens_used += int(total)
         row["tokens"] += int(total)
@@ -4765,7 +4931,16 @@ def is_transient_gateway_error(exc: BaseException) -> bool:
         return False
     if isinstance(exc, APIStatusError):
         return getattr(exc, "status_code", None) in _TRANSIENT_STATUS
-    return isinstance(exc, APIConnectionError)
+    if isinstance(exc, APIConnectionError):
+        return True
+    # The `anthropic` SDK has its own exception classes with the same names and
+    # the same `status_code`. Matched by shape so this module does not import
+    # it: a timeout is still not retried, for the reason above.
+    if type(exc).__module__.split(".")[0] == "anthropic":
+        if isinstance(getattr(exc, "status_code", None), int):
+            return exc.status_code in _TRANSIENT_STATUS
+        return type(exc).__name__ == "APIConnectionError"
+    return False
 
 
 def _retry_note(text: str) -> None:
@@ -4868,6 +5043,8 @@ def call_text_model(prompt: str, model: str | None = None,
     *system* is passed to `chat_messages`; the list is built here, on the
     calling thread, because the request itself may run on a worker.
     """
+    if ACTIVE.kind == "anthropic":
+        return call_anthropic_text(prompt, model=model, system=system)
     messages = chat_messages(prompt, system)
 
     def _do_call():
@@ -4897,6 +5074,45 @@ def call_text_model(prompt: str, model: str | None = None,
             _retry_note(f"{model or MODEL} came back with nothing in its "
                         f"answer ({str(exc)[:60]}...) — asking once more")
     raise AssertionError("unreachable")
+
+
+def call_anthropic_text(prompt: str, model: str | None = None,
+                        system: str | None = None,
+                        image_path: Path | str | None = None) -> str:
+    """One Anthropic call returning text: the same job `call_text_model` does
+    on the other provider, with the render attached as an image block when
+    *image_path* is given and readable.
+
+    The standing instructions in force (`static_prefix`) become the system
+    prompt, as `chat_messages` makes them the system turn, so the cacheable
+    prefix is the same bytes from one call of an agent to the next.
+    """
+    if system is None:
+        system, prompt = _split_static(prompt, current_static_prefix())
+    content: list = []
+    block = anthropic_client.image_block(image_path) if image_path else None
+    if block is not None:
+        content.append(block)
+    content.append({"type": "text", "text": prompt})
+    messages = [{"role": "user", "content": content}]
+    use = model or MODEL
+    client = _get_client()
+    try:
+        message = call_with_gateway_retry(
+            lambda: anthropic_client.create(client, use, system, None, messages,
+                                            max_tokens=16_000))
+    except (PipelineError, PipelineCancelled):
+        raise
+    except Exception as exc:
+        raise PipelineError(f"{ACTIVE.host} API request failed: {exc}") from exc
+    note_usage(message)
+    turn = anthropic_client.read(message)
+    if turn.stop_reason == "refusal":
+        raise PipelineError(f"`{use}` declined the request (stop_reason: refusal)")
+    if not turn.text:
+        raise EmptyReply(f"`{use}` returned no text (stop_reason: "
+                         f"{turn.stop_reason or 'none'})")
+    return turn.text
 
 
 def strip_json_fence(text: str) -> str:

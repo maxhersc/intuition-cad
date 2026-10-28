@@ -192,6 +192,19 @@ Proposed:
   separately, so this does not say which one the lead needed; the before arm
   had no split to write at all. One bracket, one message, the picked hole
   alternating sides, 8 samples: enough to show the difference, not a rate.
+  **Built: the edit itself, without the lead (MAX-50, 2026-10-27).** A picked
+  face whose instruction is a number on the action that made it never needs the
+  lead's 60-1000 s: `face_edit.py` places every picked face with `face_origin`
+  (all of them, exactly, or the lead gets the turn as before), reads the words
+  with a closed grammar (a size "by" or "to" a number, a hole "by" or "to" a
+  position; a word it does not know, like "the port", is ambiguous), and applies
+  the result as `rewind` changes, a split for one of several holes. Served
+  faces: a hole's size and place, a block's top, bottom and sides (the face
+  moves, the opposite stays), a pocket's floor depth, a fillet's radius, a
+  chamfer's distance. Ambiguous words get one model call that only names
+  numbers on the actions the faces name, validated by the harness, then a
+  question through the pause. On the real kernel a no-model turn (pick, place,
+  replay, record) took 1.0-1.2 s on a 3-entry part.
 - **Bridge:** `input` gains `"selection": [descriptor, ...]`, the descriptors
   themselves, not ids, so nothing in Python has to look a face up.
 - **Pipeline:** the lead's design block gets a `FACES THE USER SELECTED`

@@ -319,10 +319,13 @@ MODELING ORDER (follow this sequence)
    AN OPENING THE SPEC PLACES (a face, along_mm, z_mm or across_mm, a size)
    is ONE [face_pocket] step per opening, named in the spec's own words
    ("Cut the volume up opening"), on the spec's face as an axis ("face -X"),
-   with its depth (that wall's thickness, through) and the body it cuts. Do
-   not turn the spec's place into coordinates: the harness cuts each such
-   step at the spec's place on the part as built, so a number you work out
-   is one more frame to get wrong. Never one step for two openings.
+   with its depth (that wall's thickness, through) and the body it cuts. State
+   the centre in the spec's own frame (X along the part's length, Y across it,
+   Z up through it): along_mm from the wall's centre line and z_mm above the
+   part's outside bottom, or along_mm and across_mm from a top or bottom
+   face's centre. Build the part in that frame too — a part stood on other
+   axes makes every number one more frame to convert, and the gate measures
+   it. Never one step for two openings.
    The same goes for the features the OBJECT requires whether the spec lists
    them or not — see DEFINING FEATURES ARE NOT OPTIONAL. A mug plan with no
    handle step is a plan for a cylinder.
@@ -343,9 +346,6 @@ MODELING ORDER (follow this sequence)
    Rotationally symmetric forms (mug, vase, bottle, knob, shaft) are usually
    better REVOLVED from a half-profile than extruded — that is what lets them
    have a taper, a foot and a shaped rim instead of being a plain cylinder.
-   A CASE THAT WRAPS AN ARTICLE (a phone case, a sleeve, a snap-in holder)
-   is not a base body at all: it is ONE [fitted_case] step, and it does
-   steps 2, 3 and 6 for you — see the note below step 7.
 3. HOLLOWING — shell or pocket any vessel before the detail features. A shell
    with the top face removed is the correct way to make a mug or box; never
    plan a vessel as a solid.
@@ -367,18 +367,13 @@ MODELING ORDER (follow this sequence)
    [joint_limit]. Filing moves a body out
    of the root, where every geometry action looks for it, so a fillet or a cut
    written after the part is filed is a step that cannot run.
-   A BOX, CASE OR ENCLOSURE WITH A LID is ONE [enclosure] step, FIRST: it
-   builds the base hollowed open at the top and the lid standing on its rim,
-   held by a lip, by corner screw bosses, or by nothing for a [hinge]. Then
-   its cutouts and edge breaks, any [hinge], and last the filing — never the
-   lid, its lip or its bosses composed from blocks.
-   A CASE THAT WRAPS ONE ARTICLE WITH NO LID — a phone or tablet case, a
-   remote's sleeve, a snap-in holder — is ONE [fitted_case] step, FIRST,
-   given the article's own sizes and corner radius: it draws the cavity
-   round the article's outline, the outside one wall further out with
-   concentric corners, the lip over the open face, and rounds the edges.
-   Then its openings as [face_pocket] through=yes, and no other finishing —
-   never the box, its cavity or its lip composed from blocks.
+   A BOX OR CASE WITH A LID is two bodies built from the general operations:
+   the base ([extrude_rectangle], then [shell_body] open at the top), and the
+   lid ([extrude_rectangle] standing on the base's rim, with a lip under it
+   from [extrude_rectangle] and [combine] if it is to locate). Screws are
+   [rod] bosses in the base with a pilot [hole], and a [hole] or
+   [counterbore] through the lid. Then the cutouts and edge breaks, any
+   [hinge], and last the filing.
    PARTS THAT DRIVE EACH OTHER — a gear train on a plate is ONE [gear_train]
    step and needs no filing, joint or link steps of its own. Composed by hand
    (a rack and pinion, gears on separate frames) it is one [joint] per moving

@@ -676,8 +676,8 @@ check("a real gate prompt carries the catalog heading",
       "THE ACTION CATALOG — WHAT THIS SYSTEM CAN BUILD" in _GATE,
       "the block is not wired into stage_design_gate")
 check("  ...and every action in it", all(
-      f"[{a.id}]" in _GATE for a in fusion_actions.ACTIONS),
-      str([a.id for a in fusion_actions.ACTIONS if f"[{a.id}]" not in _GATE]))
+      f"[{a.id}]" in _GATE for a in fusion_actions.available()),
+      str([a.id for a in fusion_actions.available() if f"[{a.id}]" not in _GATE]))
 check("  ...and what [hinge] already applies, the number three verdicts "
       "asked a correct plan to add",
       "clearance_mm=0.35" in _GATE)
@@ -1004,19 +1004,17 @@ try:
     check("the post-build inspector degrades the same way, not by raising",
           isinstance(_av, dict) and "issues" in _av, _av)
     # 20261012_124230: a Pi 4 case that passed 92/92 against its drawing was
-    # failed for "base and lid ... no joint" and a D6 that "is not violated";
-    # the rebuild left it at 20. Neither is acted on now.
+    # failed for a D6 that "is not violated"; the rebuild left it at 20. It is
+    # not acted on now.
     _box = pipeline.PipelineContext(brief="a box with a lid")
     _box.requirements = {"part": "box"}
     _box.plan = {"design_intent": {"archetype": "a box"}, "parameters": [],
-                 "steps": ["1. [enclosure] Build base and lid: length_mm=60, "
-                           "width_mm=40, height_mm=30, closure='screws'."]}
-    _lid_joint = ("D5: The base and lid are two separate bodies with no stated "
-                  "joint relationship")
+                 "steps": ["1. [extrude_rectangle] Block: length_mm=60, "
+                           "width_mm=40, height_mm=30."]}
     _stance = "D6: base_span is 60 mm, so D6 (wrong stance) is not violated"
     _real = "D2: the front opening is 4 mm narrower than the USB plug"
     SCRIPT["analysisAgent"] = [{"thought": "x", "tool": "verdict", "pass": False,
-                                "issues": [_lid_joint, _stance, _real]}]
+                                "issues": [_stance, _real]}]
     _notes.clear()
     pipeline.get_agent_decision = fake_decision
     pipeline.get_fusion_state = lambda: {"state": {"bodies": [], "timeline": []},
@@ -1027,10 +1025,10 @@ try:
     finally:
         pipeline.get_fusion_state, pipeline.review_image = _saved_fs, _saved_ri
     check("an objection the plan itself answers is not acted on",
-          _lid_joint not in _bv["issues"] and _stance not in _bv["issues"]
+          _stance not in _bv["issues"]
           and _real in _bv["issues"], _bv["issues"])
     check("  ...and the user is told which, and why",
-          any("the plan itself answers" in n and "lid lifts off" in n
+          any("the plan itself answers" in n and "nothing fails" in n
               for n in _notes), _notes)
 finally:
     pipeline.emit, pipeline.get_agent_decision = _saved_emit, _saved_dec

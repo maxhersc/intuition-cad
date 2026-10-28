@@ -1062,3 +1062,7 @@ the run's total as `reasoning_tokens`. That is what a later experiment with
 `enable_thinking: false` — for the builder, say, which is about 39 s a call —
 would be judged by. Nothing has measured whether turning it off costs quality.
 
+
+
+> **2026-10-23:** the default `NVIDIA_MODEL` changed from `nvidia/nemotron-3-super-120b-a12b` to `nvidia/nemotron-3.5-super-vl-120b-a12b`; the old id began returning 404 `Not found for account` on the project's key. Figures above describe runs on the old id.
+> Measured on the new id the same day: it still ignores `/no_think` (15,287 of 17,015 completion tokens were reasoning on the mug planner call with the turn, 14,355 of 16,754 without), keeps its reasoning in `reasoning_content` rather than in prose in `content`, and drops to 611 tokens / 5 s when sent `chat_template_kwargs={"enable_thinking": False}`. `model_bench.py --design`: 3/3 clean plans (the 550b `nemotron-3-ultra` was 2/3). A 30x20x10 block with a hole on the kernel completed to `finished` in 445 s, 9 calls, 18,129 reasoning tokens; the ledger row's `config` shows `model`, `code_model` and `review_model` all the new id.

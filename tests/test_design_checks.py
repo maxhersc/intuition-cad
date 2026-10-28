@@ -1025,6 +1025,24 @@ check("the two-point form still parses exactly as before",
       (lambda h: h is not None and h.standoff == 72 and h.clear_span == 50
        and h.reach is None)(design_checks._handle_geometry(TWO_POINT)))
 
+# A SQUARE SECTION IS NOT A DIAMETER. `sweep` carries a rectangle as readily as a
+# circle, and a live mug run (2026-10-27) wrote "sweep a 12 x 12 mm square
+# profile" in the handle step and "a centred Ø60 circle" in the foot-recess
+# step; the whole-plan fallback read the foot recess as the handle's section
+# and the gate blocked the plan for a Ø60 bar (D3, D5, D9). The handle's own
+# step is searched first now, and a square there ends the search.
+_SQ_STEPS = ("3. cut the foot recess: a centred Ø60 circle, 1.5 mm deep.\n"
+             "4. [sweep] Sweep a 12 x 12 mm square profile along the arc "
+             "from (41,0,18) through (83.5,0,49) to (41,0,80), joined.")
+check("a square handle section is not read as a diameter from another step",
+      design_checks._handle_geometry(_SQ_STEPS) is None)
+_RD_STEPS = ("3. cut the foot recess: a centred Ø60 circle, 1.5 mm deep.\n"
+             "4. [sweep] Sweep a Ø11 circle along the arc "
+             "from (41,0,18) through (83.5,0,49) to (41,0,80), joined.")
+_rd = design_checks._handle_geometry(_RD_STEPS)
+check("  ...while a round one is read from the handle's own step, not the "
+      "foot recess's", _rd is not None and _rd.section_dia == 11, str(_rd))
+
 # The arithmetic that makes the fuller form worth asking for. A symmetric arc's
 # furthest point IS its middle point; a sagging one's is further out, and only
 # the curve knows by how much.
@@ -1319,12 +1337,12 @@ PARAM_PATH = plan(
     stance="Stands on XY, height 100 mm, outer diameter 90 mm, straight "
            "sides (no taper).",
     steps=["1. [user_parameters] Create user parameters.",
-           "2. [revolve_profile] Sketch a half-profile through (0,0,0), "
+           "2. [revolve_outline] Sketch a half-profile through (0,0,0), "
            "(body_dia/2,0,0), (body_dia/2,0,body_height) and "
            "(0,0,body_height); revolve that circle of diameter body_dia "
            "360 deg about Z -> 'MugBody'.",
            "3. [shell_body] Shell 'MugBody', removing the top face.",
-           "4. [sweep_handle] Sketch the handle path as an arc: start point "
+           "4. [sweep] Sketch the handle path as an arc: start point "
            "at (handle_sweep_radius,0,handle_attach_low_z), mid point at "
            "(handle_sweep_radius+10,0,(handle_attach_low_z+"
            "handle_attach_high_z)/2), end point at (handle_sweep_radius,0,"
@@ -1604,14 +1622,16 @@ check("  ...and ends properly sunk into it are silent",
 # A recessed foot RING is a detail cut into the underside, not the body's
 # silhouette. Reading one as a taper would invent 6.5 mm of lean on a
 # straight-sided mug and report a fault in a correct plan — 20260821_010418
-# carries exactly that pair of parameters.
+# carries exactly that pair of parameters. (The handle's arc is the open one of
+# the case above: this section used to read the revolve step's "Ø85 profile"
+# as the handle's section, which is why a too-closed arc never showed.)
 _ring = check_plan(plan(
     envelope=(128, 85, 95),
     stance="Stands on XY, H95 x Ø85, vertical sides, no taper",
     steps=["1. parameters", "2. revolve a straight Ø85 profile -> 'MugBody'",
            "3. shell it, top face removed, wall 3.5",
-           "4. Sketch the handle path as an arc from (41,0,20) through "
-           "(80,0,50.5) to (41,0,81); sweep a Ø11 circle along it, joined.",
+           "4. Sketch the handle path as an arc from (41,0,8) through "
+           "(80,0,46.5) to (41,0,85); sweep a Ø11 circle along it, joined.",
            "5. cut a Ø70 foot recess 1.5 deep in the base",
            "6. fillet the rim R2"],
     params=(("body_dia", 85), ("foot_outer_dia", 78), ("foot_inner_dia", 70),
@@ -2753,7 +2773,7 @@ for _join in ("3. [combine] Join 'LidKnuckle' into 'Lid' → body 'LidWithKnuckl
 # record besides run 20260910_151335's real phantom knuckles.
 check("  ...nor is a result named after a description — the record's 'Bottle'",
       not [f for f in check_plan(plan(steps=[
-          "1. [revolve_profile] the body -> body 'Outer'",
+          "1. [revolve_outline] the body -> body 'Outer'",
           "2. [shell_body] Shell 'Outer' removing the top face -> hollow "
           "bottle 'Bottle'."])) if _NOBODY in f.text])
 
@@ -3454,7 +3474,7 @@ def _bodies(steps):
 
 
 _missing = _bodies([
-    "1. [revolve_profile] Revolve the half-profile Ø60 rim to Ø52 foot over 90 "
+    "1. [revolve_outline] Revolve the half-profile Ø60 rim to Ø52 foot over 90 "
     "-> body 'BodyShell'.",
     "2. [extrude_rectangle] Extrude a 40 x 20 plate 6 tall from z=90 -> body 'Arm'.",
     "3. [fillet_edges] Fillet R2 on 'BracketArm'.",
@@ -3473,7 +3493,7 @@ check("a plan whose steps carry no markers says nothing at all",
                "2. Shell 'MugBody', top face removed, wall 3.5."]) == [],
       "scoped to marked steps, the discipline _action_findings already follows")
 check("a body introduced UNQUOTED is still introduced",
-      _bodies(["1. [revolve_profile] Revolve 360 deg about Z -> body MugBody.",
+      _bodies(["1. [revolve_outline] Revolve 360 deg about Z -> body MugBody.",
                "2. [shell_body] Shell 'MugBody', top face removed, wall 3.5."]) == [],
       "a plan writes `-> body MugBody` as often as it quotes it")
 check("a body made in an UNMARKED step is introduced too",
@@ -3482,7 +3502,7 @@ check("a body made in an UNMARKED step is introduced too",
       "an unmarked step could have made anything")
 check("a rename mid-plan is not a missing body",
       _bodies([
-          "1. [revolve_profile] Revolve -> body 'BodyShell'.",
+          "1. [revolve_outline] Revolve -> body 'BodyShell'.",
           "2. [extrude_rectangle] Extrude a plate -> body 'Arm'.",
           "3. [combine] Join 'Arm' to 'BodyShell', renaming the result 'Bracket'.",
           "4. [fillet_edges] Fillet R2 on 'Bracket'.",
@@ -3510,7 +3530,7 @@ check("an engraved label is not read as a body",
           "2. [emboss_text] Engrave 'Athena' 0.6 deep on the top face of 'Block'.",
       ]) == [])
 check("a body-MAKING step is never judged as a consumer",
-      _bodies(["1. [revolve_profile] Revolve the half-profile -> body 'MugBody'."]) == [],
+      _bodies(["1. [revolve_outline] Revolve the half-profile -> body 'MugBody'."]) == [],
       "makers take a name slot too — the name of the solid they create")
 # ...and the clause that does that is only load-bearing on a step naming BOTH,
 # which is exactly what batching a marked plan encourages. Written with a lone
@@ -3524,17 +3544,16 @@ check("  ...including a batched step that makes a body and then uses it",
       ]) == [],
       "the wedge is made and consumed in one step — CONSTRUCTION_STRATEGY's "
       "own build-the-complement move")
-# `sweep_handle` is tagged `handle` rather than `body` — for what it is FOR,
-# not for what it makes — and it makes a solid like any other body-maker. The
-# one hand-written entry in `_body_making_actions`, and without it every swept
-# handle's own name is reported as a body the plan never made.
+# `sweep` makes a solid like any other body-maker, and it is tagged for it, so
+# `_body_making_actions` needs no hand-written entry: derived from the tags, a
+# swept handle's own name is not reported as a body the plan never made.
 check("a swept handle names the solid it makes, not one it is missing",
       _bodies([
-          "1. [revolve_profile] Revolve the half-profile -> body 'MugBody'.",
-          "2. [sweep_handle] Sweep a Ø11 section along the arc onto 'MugBody' "
+          "1. [revolve_outline] Revolve the half-profile -> body 'MugBody'.",
+          "2. [sweep] Sweep a Ø11 section along the arc onto 'MugBody' "
           "-> body 'Grip'.",
       ]) == [],
-      "sweep_handle is a body-maker whatever its tag says")
+      "sweep is a body-maker, by its tag")
 check("a lowercase name is missed rather than misreported",
       _bodies(["1. [extrude_rectangle] Extrude an 80 x 40 panel -> body 'block'.",
                "2. [fillet_edges] Fillet R1 on 'lid'."]) == [],
@@ -3551,7 +3570,7 @@ check("the worked example the planner shows comes back silent",
 
 # ── the call site, which every check above passes without ────────────────────
 _via = [f for f in design_checks.check_plan(
-            plan(steps=["1. [revolve_profile] Revolve -> body 'BodyShell'.",
+            plan(steps=["1. [revolve_outline] Revolve -> body 'BodyShell'.",
                         "2. [fillet_edges] Fillet R2 on 'BracketArm'."]))
         if "BracketArm" in f.text]
 check("check_plan runs it", len(_via) == 1,
@@ -3765,7 +3784,7 @@ check("  ...ADVISORY — a move is expensive, not impossible",
 check("  ...and it names the lever: a start height on the step that makes it",
       _mv and "base_z_mm" in _mv[0].text and "[extrude_rectangle]" in _mv[0].text)
 check("  ...naming every body-maker the CATALOG says takes one",
-      _mv and "revolve_profile" in design_checks._stands_at_actions()
+      _mv and "extrude_rectangle" in design_checks._stands_at_actions()
       and all(f"[{a}]" in _mv[0].text
               for a in design_checks._stands_at_actions()))
 for _verb in ("Move 'LidBlank' up by 45 mm.",
@@ -3835,18 +3854,18 @@ check("  ...so a [flute_band] on a box is reported too",
 # doing its job. 20260827_133857's bottle carries exactly this.
 check("silent on a groove round a REVOLVED body",
       design_checks._ring_on_square_findings({"steps": [
-          "1. [revolve_profile] the bottle, rim Ø45 foot Ø60 over 200 -> solid "
+          "1. [revolve_outline] the bottle, rim Ø45 foot Ø60 over 200 -> solid "
           "'Bottle'",
           "2. [groove] cut a label band round 'Bottle' at 100 mm"]}) == [])
 check("silent when a square foot is JOINED to a round body (mixed lineage)",
       design_checks._ring_on_square_findings({"steps": [
-          "1. [revolve_profile] the cup, Ø80 over 90 -> solid 'Cup'",
+          "1. [revolve_outline] the cup, Ø80 over 90 -> solid 'Cup'",
           "2. [extrude_rectangle] a 90 x 90 x 5 foot -> solid 'Foot'",
           "3. [combine] join 'Foot' into 'Cup' as 'Mug'",
           "4. [groove] a grip band round 'Mug' at 50 mm"]}) == [])
 check("silent on a maker that quotes a neighbour without naming a result",
       design_checks._ring_on_square_findings({"steps": [
-          "1. [revolve_profile] the mug, Ø85 over 95 -> solid 'Mug'",
+          "1. [revolve_outline] the mug, Ø85 over 95 -> solid 'Mug'",
           "2. [extrude_rectangle] a 20 x 20 x 3 foot block under 'Mug'",
           "3. [groove] a grip band round 'Mug' at 50 mm"]}) == [])
 check("silent on a many-sided polygon, which is round enough for a band",
@@ -4555,18 +4574,7 @@ check("  ...and on a max_y hinge it is silent, because it is correct there",
           if "opens at" in f.text])
 
 
-# AN [enclosure] STEP HOLLOWS ITS BASE whatever words it is written in. The
-# D4 screen read only the steps' prose, so a box plan whose enclosure step
-# said "closure screws" and nothing about a shell was a lump to it — silent
-# until then only because a later [face_pocket] said "pocket".
-_box = ["1. [enclosure] Base and lid 93.5 x 65 x 30, closure screws M3, "
-        "corner R5 -> 'Base' and 'Lid'",
-        "2. [fillet_edges] Fillet the top edges of 'Lid' R1"]
-check("an [enclosure] box is not told it was never hollowed",
-      not [f for f in check_plan(plan("Raspberry Pi case", (93.5, 65, 30),
-                                      steps=_box))
-           if f.code == "D4" and "No step hollows" in f.text])
-check("  ...while the same box built as a block still is",
+check("a box built as a block is told it was never hollowed",
       any(f.code == "D4" and f.blocking and "No step hollows" in f.text
           for f in check_plan(plan("Raspberry Pi case", (93.5, 65, 30), steps=[
               "1. [extrude_rectangle] a 93.5 x 65 x 30 block -> 'Base'",
@@ -4585,11 +4593,11 @@ def _frame(steps):
 
 
 _CORNER = ["1. [user_parameters] sizes",
-           "2. [enclosure] Build the base and lid, 90 x 61 x 30, closure screws.",
+           "2. [extrude_rectangle] Build the base block, 90 x 61 x 30.",
            "3. Add a boss at (10, 10).", "4. Add a boss at (84, 10).",
            "5. Add a boss at (10, 51).", "6. Add a boss at (84, 51)."]
 _f = _frame(_CORNER)
-check("corner positions on a centred enclosure are blocked, with both fixes",
+check("corner positions on a centred block are blocked, with both fixes",
       len(_f) == 1 and _f[0].blocking and "(84, 10)" in _f[0].text
       and "center_x_mm=45" in _f[0].text and "subtract (45, 30.5)" in _f[0].text,
       [x.text[:160] for x in _f])
@@ -4597,8 +4605,8 @@ check("centred positions on a centred body are silent",
       _frame(_CORNER[:2] + ["3. boss at (-35, -20)", "4. boss at (35, -20)",
                             "5. boss at (-35, 20)", "6. boss at (35, 20)"]) == [])
 check("a body placed by its centre is silent",
-      _frame([_CORNER[0], _CORNER[1].replace("closure screws",
-              "closure screws, center_x_mm 45, center_y_mm 30.5")]
+      _frame([_CORNER[0], _CORNER[1].replace("30.",
+              "30, center_x_mm 45, center_y_mm 30.5.")]
              + _CORNER[2:]) == [])
 check("a body placed from its corner is silent",
       _frame([_CORNER[0], "2. [extrude_rectangle] block from (0, 0) to "
@@ -4608,183 +4616,12 @@ check("a negative position means the plan is not in the corner frame — silent"
 check("one stray position is not a frame — silent",
       _frame(_CORNER[:2] + ["3. boss at (10, 10)", "4. boss at (84, 10)"]) == [])
 check("a plan with no centred-default body step is not judged",
-      _frame(["1. [revolve_profile] mug", "2. handle at (84, 10)",
+      _frame(["1. [revolve_outline] mug", "2. handle at (84, 10)",
               "3. foot at (84, 51)"]) == [])
 check("the check is reached from check_plan",
       any("CENTRED on the origin" in x.text for x in design_checks.check_plan(
           {"design_intent": {**_FR_INTENT, "archetype": "Case"},
            "parameters": [], "steps": _CORNER})))
-
-section("a box and its lid composed by hand, when [enclosure] builds both")
-_BOXED = ["1. [user_parameters] sizes",
-          "2. [extrude_rectangle] base block 90 x 61 x 25 -> 'Base'",
-          "3. [shell_body] shell 'Base' open at the top, wall 2",
-          "4. bosses for M3 screws in each corner",
-          "5. [extrude_rectangle] lid 90 x 61 x 2 on top -> 'Lid'"]
-_e = design_checks._enclosure_findings({"steps": _BOXED})
-check("a hand-composed box with a screwed lid is sent to [enclosure], closure screws",
-      len(_e) == 1 and _e[0].blocking and "closure `screws`" in _e[0].text,
-      [x.text[:120] for x in _e])
-check("  ...a hinged one gets closure plain, for the [hinge] after it",
-      "closure `plain`" in design_checks._enclosure_findings({"steps": [
-          "1. [extrude_rectangle] box 80 x 60 x 40 -> 'Base'",
-          "2. [shell_body] hollow it", "3. lid plate 2 mm",
-          "4. [hinge] on the back edge"]})[0].text)
-check("a plan already using [enclosure] is silent",
-      design_checks._enclosure_findings({"steps": [
-          "1. [enclosure] 90 x 61 x 25, closure screws",
-          "2. [face_pocket] ports through the -Y side of 'Base'"]}) == [])
-check("a revolved vessel with a cap is not a box — silent",
-      design_checks._enclosure_findings({"steps": [
-          "1. [revolve_profile] bottle body", "2. [shell_body] hollow it",
-          "3. a screw lid on the neck"]}) == [])
-check("a part that is only a lid, or a box with no cavity, is silent",
-      design_checks._enclosure_findings({"steps": ["1. a lid 90 x 61 x 2"]}) == []
-      and design_checks._enclosure_findings({"steps": [
-          "1. [extrude_rectangle] solid base block", "2. a lid on top"]}) == [])
-
-section("lid holes drilled again after [enclosure] closure screws drilled them")
-_ENC = "2. [enclosure] base and lid: length=90, width=61, height=22, wall_mm=2, lid_mm=2, closure=screws, center_x_mm=45, center_y_mm=30.5"
-_rd = design_checks._enclosure_redrill_findings({"steps": [
-    "1. [user_parameters] sizes", _ENC,
-    "3. [hole] clearance holes through lid_body at (5,5), (85,5), (5,56), (85,56)"]})
-check("re-drilling the lid after a screwed [enclosure] is blocked, with the "
-      "enclosure's OWN hole positions",
-      len(_rd) == 1 and _rd[0].blocking and "(3.94, 3.94)" in _rd[0].text
-      and "(86.06, 57.06)" in _rd[0].text, [x.text for x in _rd])
-check("  ...a counterbore cut as a face_pocket on the lid counts too",
-      len(design_checks._enclosure_redrill_findings({"steps": [
-          _ENC, "3. [face_pocket] counterbore for the screw heads on Lid"]})) == 1)
-check("  ...a hole in the BASE (a port, a vent) is silent",
-      design_checks._enclosure_redrill_findings({"steps": [
-          _ENC, "3. [hole] vent holes through the Base floor"]}) == [])
-check("  ...and so is a lid hole after an enclosure that is NOT screwed",
-      design_checks._enclosure_redrill_findings({"steps": [
-          _ENC.replace("screws", "lip"), "3. [hole] a finger hole in the lid"]}) == [])
-
-check("  ...and sends a counterbore to the enclosure's screw_head slot, never "
-      "to its own centres: 20261012_231545 centred one as told and the kernel "
-      "refused it",
-      "screw_head counterbore" in _rd[0].text
-      and "centre it on exactly" not in _rd[0].text, _rd[0].text)
-
-section("[enclosure] screw_head counterbore needs a lid deep enough for the head")
-_SUNK = _ENC + ", screw=M3, screw_head=counterbore"
-_hf = design_checks._enclosure_head_findings({"steps": [_SUNK]})
-check("a 2 mm lid cannot sink an M3 head flush: blocked, with the 4 mm to use",
-      len(_hf) == 1 and _hf[0].blocking and "at least 4 mm thick" in _hf[0].text,
-      [x.text for x in _hf])
-check("  ...a 4 mm lid is silent",
-      design_checks._enclosure_head_findings(
-          {"steps": [_SUNK.replace("lid_mm=2", "lid_mm=4")]}) == [])
-check("  ...plain heads on the 2 mm lid are silent",
-      design_checks._enclosure_head_findings({"steps": [_ENC]}) == [])
-check("  ...and the box is still READ, so the checks that measure it keep "
-      "working on the plan whose lid is too thin",
-      design_checks.box_size({"steps": [_SUNK]}) is not None)
-check("  ...and check_plan carries the finding",
-      any("at least 4 mm thick" in f.text for f in design_checks.check_plan(
-          {"design_intent": {"archetype": "a case"}, "parameters": [],
-           "steps": [_SUNK]}, None)))
-
-section("a signature promising a lip the screwed [enclosure] cannot build")
-# 20261012_212825 and _231545, verbatim: the lip went into the box step's
-# prose, the box is closed with screws, and nothing built it.
-_LIP_SIG = ("A 1 mm deep internal lip on the lid's inner perimeter that seats "
-            "inside the base's outer wall, giving a self-locating fit.")
-_PI_BOX = ("2. [enclosure] Build base and lid with screw closure: base external "
-           "footprint external_length × external_width, height external_height "
-           "- lid_thickness (lid sits on top), wall thickness wall_thickness, "
-           "lid thickness lid_thickness; closure=screws, screw=M3, corner_r_mm=3. "
-           + _LIP_SIG)
-_lp = design_checks._enclosure_lip_promise_findings(
-    {"signature": _LIP_SIG}, {"steps": ["1. [user_parameters] sizes", _PI_BOX,
-                                        "3. [fillet_edges] the inner lip edges at R0.2"]})
-check("a lip signature on a screw-closed [enclosure] with no step building it "
-      "is blocked, even though the words are in the box step",
-      len(_lp) == 1 and _lp[0].blocking and "step 2" in _lp[0].text
-      and "closed with screws" in _lp[0].text, [x.text for x in _lp])
-check("  ...a box closed with a lip builds it: silent",
-      design_checks._enclosure_lip_promise_findings(
-          {"signature": _LIP_SIG},
-          {"steps": [_PI_BOX.replace("closure=screws, screw=M3", "closure=lip")
-                     .replace("screw closure", "lid")]}) == [])
-check("  ...a step that really makes geometry and names the lip may build it: "
-      "silent",
-      design_checks._enclosure_lip_promise_findings(
-          {"signature": _LIP_SIG},
-          {"steps": [_PI_BOX, "3. [extrude_rectangle] the lip ring under 'Lid', "
-                              "operation join"]}) == [])
-check("  ...and check_plan carries it",
-      any("promises a lip" in f.text for f in design_checks.check_plan(
-          {"design_intent": {"signature": _LIP_SIG}, "parameters": [],
-           "steps": ["1. [user_parameters] sizes", _PI_BOX]}, None)))
-check("  ...a signature with no lip in it: silent",
-      design_checks._enclosure_lip_promise_findings(
-          {"signature": "Recessed screw heads"}, {"steps": [_PI_BOX]}) == [])
-
-section("an inspector asking for the R3 corners the [enclosure] already drew")
-# 20261012_231545's inspector, verbatim. The box drew R3 into its footprint,
-# the state lists only fillet radii, and the rebuild this started never ended.
-_D1 = ("D1: Outer vertical edges lack the required R3 fillet; state fillet "
-       "radii are R0.2 and R0.3 only, leaving sharp edges where a hand "
-       "contacts the case.")
-_ref = design_checks.refuted_issues([_D1], {"steps": [_PI_BOX]})
-check("the objection is answered by the plan, with the box's radius",
-      len(_ref) == 1 and "R3 into the footprint" in _ref[0][1], _ref)
-check("  ...an unstated radius is the box's default 3, not sharp",
-      len(design_checks.refuted_issues(
-          [_D1], {"steps": [_PI_BOX.replace(", corner_r_mm=3", "")]})) == 1)
-check("  ...a box drawn square (corner_r_mm=0) leaves the objection standing",
-      design_checks.refuted_issues(
-          [_D1], {"steps": [_PI_BOX.replace("corner_r_mm=3", "corner_r_mm=0")]})
-      == [])
-check("  ...an objection asking for a DIFFERENT radius stands",
-      design_checks.refuted_issues(
-          ["D1: the outer vertical edges are sharp; the intent asks for R6"],
-          {"steps": [_PI_BOX]}) == [])
-check("  ...as does one about an opening's edges, not the outside corners",
-      design_checks.refuted_issues(
-          ["D1: the USB opening's vertical edges are sharp"],
-          {"steps": [_PI_BOX]}) == [])
-check("  ...and with no [enclosure] at all",
-      design_checks.refuted_issues(
-          [_D1], {"steps": ["1. [extrude_rectangle] a block"]}) == [])
-
-section("an [enclosure] not closed with screws, then screwed shut by hand")
-_PLAIN = "2. [enclosure] base and lid: length_mm=90, width_mm=61, height_mm=34"
-_hs = design_checks._enclosure_hand_screws_findings({"steps": [
-    "1. [user_parameters] sizes", _PLAIN,
-    "3. bosses: [rod] axis Z, diameter 6.4, joined to 'Base' at the corners",
-    "4. [hole] clearance holes 3.2 through 'Lid' at the corners"]},
-    "a screw on lid for m3 screws")
-check("hand-built bosses and lid holes on a plain [enclosure] are sent to "
-      "closure screws",
-      len(_hs) == 1 and _hs[0].blocking and "closure screws" in _hs[0].text
-      and "steps 3, 4" in _hs[0].text, [x.text[:120] for x in _hs])
-check("  ...an [enclosure] already closed with screws is silent",
-      design_checks._enclosure_hand_screws_findings({"steps": [
-          _PLAIN + ", closure=screws", "3. [rod] boss"]}, "m3 screws") == [])
-check("  ...as is a plain one for a [hinge] with no screw in sight",
-      design_checks._enclosure_hand_screws_findings({"steps": [
-          _PLAIN, "3. [hinge] on the back edge"]}, "a hinged box") == [])
-
-section("an [enclosure]'s rounded corners are finished edges, not 'sharp on every edge'")
-_TL = {"timeline": [{"entity_type": "ExtrudeFeature", "name": "Extrude1"},
-                    {"entity_type": "ShellFeature", "name": "Shell1"}],
-       "bodies": [{"name": "Base", "tangent_edges": 8}]}
-_EP = {"steps": ["1. [enclosure] 91 x 62 x 29, closure screws"]}
-check("a box from [enclosure] with smooth corners in the state is not D1",
-      design_checks._finishing_findings(_TL, _EP) == [])
-check("  ...but naming the action proves nothing without the smooth edges",
-      len(design_checks._finishing_findings(
-          {**_TL, "bodies": [{"name": "Base", "tangent_edges": 0}]}, _EP)) == 1)
-check("  ...nor does an [enclosure] told corner_r_mm 0",
-      len(design_checks._finishing_findings(
-          _TL, {"steps": ["1. [enclosure] 91 x 62 x 29, corner_r_mm=0"]})) == 1)
-check("  ...and a hand-built box with no fillet is still D1",
-      len(design_checks._finishing_findings(
-          _TL, {"steps": ["1. [extrude_rectangle] box", "2. [shell_body]"]})) == 1)
 
 section("a part the user named, that no step builds")
 _OPEN_BOX = {"steps": ["1. [extrude_rectangle] case block 90 x 61 x 20",
@@ -4793,8 +4630,8 @@ _OPEN_BOX = {"steps": ["1. [extrude_rectangle] case block 90 x 61 x 20",
 _np = design_checks._named_part_findings(
     _OPEN_BOX, "make a case for a raspberry pi 5 with a screw on lid for m3 screws")
 check("a brief's lid that the plan never builds is blocked, quoting the brief",
-      len(_np) == 1 and _np[0].blocking and "screw on lid" in _np[0].text
-      and "[enclosure]" in _np[0].text, [x.text[:140] for x in _np])
+      len(_np) == 1 and _np[0].blocking and "screw on lid" in _np[0].text,
+      [x.text[:140] for x in _np])
 check("  ...and a plan that builds it, in any of its words, is silent",
       design_checks._named_part_findings(
           {"steps": _OPEN_BOX["steps"] + ["4. a 2 mm cover plate on top"]},
@@ -4809,7 +4646,7 @@ check("  ...silent with no brief at all",
       design_checks._named_part_findings(_OPEN_BOX, None) == [])
 
 section("a brief that wants the plugs reachable, and a plan that cuts no opening")
-_SHUT = {"steps": ["1. [enclosure] 91 x 62 x 29, closure screws",
+_SHUT = {"steps": ["1. [extrude_rectangle] 91 x 62 x 29 block, closure screws",
                    "2. [face_pocket] lip-recess pocket on each boss",
                    "3. [fillet_edges] outer vertical edges R1"]}
 _op = design_checks._named_part_findings(
@@ -4976,69 +4813,6 @@ check("blind pockets are not openings through the wall",
           "-Y face, centre at (20, 0, 6)",
           "2. [face_pocket] Logo recess: width 13, height 6, depth 0.5 on the "
           "-Y face, centre at (25, 0, 6)"]}) == [])
-section("a lid the user asked to be screwed down is built with screws")
-# Eight of the nineteen logged [enclosure] plans, all of them Pi 5 cases whose
-# brief said "a screw on lid on the top for m3 screws", built the lid plain or
-# on a lip, and the gate passed every one.
-_pi_brief = ("make a case for a raspberry pi 5, it needs all the plugs "
-             "accessible, and a screw on lid on the top for m3 screws.")
-_pi_spec = {"part": "protective enclosure for Raspberry Pi 5",
-            "constraints": ["removable top lid secured by M3 screws"]}
-
-
-def _box(slots):
-    return {"steps": ["1. [user_parameters] Create the parameters.",
-                      f"2. [enclosure] Build the base and lid: length 93, width "
-                      f"64, height 30, {slots}.",
-                      "3. [make_component] File base_body as 'Base'."]}
-
-
-for _cl in ("closure=lip", "closure `plain`", "wall_mm 2"):
-    _f = design_checks._asked_closure_findings(_box(_cl), _pi_spec, _pi_brief)
-    check(f"a screwed lid asked for, built with {_cl!r}: blocked",
-          len(_f) == 1 and _f[0].blocking and "closure=screws" in _f[0].text
-          and "screw=M3" in _f[0].text, _f)
-check("the finding quotes what the user asked",
-      "m3 screws" in design_checks._asked_closure_findings(
-          _box("closure=lip"), None, _pi_brief)[0].text)
-check("the spec alone is enough to ask",
-      len(design_checks._asked_closure_findings(_box("closure=lip"), _pi_spec,
-                                                "a pi 5 case")) == 1)
-check("closure=screws at the asked size is silent",
-      design_checks._asked_closure_findings(
-          _box("closure=screws, screw=M3"), _pi_spec, _pi_brief) == [])
-check("closure=screws at the default size, which is the asked M3, is silent",
-      design_checks._asked_closure_findings(
-          _box("closure `screws`"), _pi_spec, _pi_brief) == [])
-_wrong = design_checks._asked_closure_findings(
-    _box("closure=screws, screw=M2.5"), None, _pi_brief)
-check("screws of the wrong size are named",
-      len(_wrong) == 1 and "M2.5" in _wrong[0].text
-      and "screw=M3" in _wrong[0].text, _wrong)
-_m4 = design_checks._asked_closure_findings(
-    _box("closure=screws"), None, "a box whose lid is held by four M4 bolts")
-check("a different size asked, and the slot left at its M3 default",
-      len(_m4) == 1 and "screw=M4" in _m4[0].text, _m4)
-check("no screws asked for: silent",
-      design_checks._asked_closure_findings(
-          _box("closure=lip"), None, "a box with a lid for my pencils") == [])
-check("a threaded screw-top lid is a different closure: silent",
-      design_checks._asked_closure_findings(
-          _box("closure=lip"), None, "a jar with a screw-top lid") == [])
-check("screws that mount the board, not the lid: silent",
-      design_checks._asked_closure_findings(
-          _box("closure=lip"), None,
-          "a case with a lid. Mount the board on top of standoffs with M2.5 "
-          "screws.") == [])
-check("cap screws are not a cap: silent",
-      design_checks._asked_closure_findings(
-          _box("closure=lip"), None, "fixed to the wall with M3 cap screws") == [])
-check("a plan with no [enclosure] step is not this check's business",
-      design_checks._asked_closure_findings(
-          {"steps": ["1. [extrude_rectangle] a plate"]}, None, _pi_brief) == [])
-check("check_plan carries it",
-      any("screwed down" in f.text for f in design_checks.check_plan(
-          _box("closure=lip"), _pi_spec, _pi_brief)))
 section("a case's port openings, against the connectors they are for")
 from agents.design_knowledge import CONNECTOR_OPENINGS, CONNECTORS  # noqa: E402
 
@@ -5224,7 +4998,7 @@ check("a holder the user never asked to close loses its closure",
       _dropped is not None
       and not design_checks.spec_closures(_dropped[0])
       and len(_dropped[0]["features"]) == 1
-      and "no [enclosure]" in _dropped[0]["assumptions"][-1], _dropped)
+      and "no lid plate" in _dropped[0]["assumptions"][-1], _dropped)
 check("  ...and the spec it was handed is not changed in place",
       len(_aa_spec["features"]) == 2)
 for _words in ("make a case for a raspberry pi 5",
@@ -5430,39 +5204,25 @@ try:
           == [76.2, 25.4, 12.7], _ctxu.requirements.get("article"))
 finally:
     _plr.get_agent_decision = _saved_decide
-section("a case for a known board builds its box with [enclosure]")
-# 20261012_114328: a Pi 4 case built its own box and eleven openings of its
-# own, on the wrong faces, and none of the board machinery saw it.
+section("a case for a known board is not sent back for how its box is built")
+# 20261012_114328's Pi 4 case built its own box (extrude, shell, a lid) and was
+# blocked for not using [enclosure], so the harness could lay its posts and ports
+# out. The harness no longer does, so the box is the planner's to build any way.
 _pi4_plan = {"design_intent": {"archetype": "protective enclosure",
                                "function": {"holds": "a Raspberry Pi 4 board"}},
              "parameters": [],
              "steps": ["1. [extrude_rectangle] Base block 90 x 61 x 19 mm -> 'Base'.",
                        "2. [shell_body] Shell 'Base', top removed, wall 2 mm.",
-                       "3. [revolve_profile] Standoff at (-29, -24.5), diameter 6.",
+                       "3. [revolve_outline] Standoff at (-29, -24.5), diameter 6.",
                        "4. [extrude_rectangle] Lid 90 x 61 x 2 mm -> 'Lid'."]}
 _PI4_BRIEF = "make a case for a raspberry pi 4 with every port reachable"
-_bx = design_checks._board_case_box_findings(_pi4_plan, {}, _PI4_BRIEF)
-check("a Pi 4 case planned without [enclosure] is sent back to use it",
-      len(_bx) == 1 and _bx[0].blocking and "Raspberry Pi 4" in _bx[0].text
-      and "ONE [enclosure] step" in _bx[0].text, [f.text for f in _bx])
-check("  ...and check_plan raises it",
-      any("no step builds it with [enclosure]" in f.text
-          for f in design_checks.check_plan(_pi4_plan, {}, brief=_PI4_BRIEF)))
-_with_box = dict(_pi4_plan, steps=["1. [enclosure] Build base and lid: length "
-                                   "95, width 66, height 30, wall 2, lid 2, "
-                                   "closure='screws'."])
-check("  ...silent once it does",
-      design_checks._board_case_box_findings(_with_box, {}, _PI4_BRIEF) == [])
-check("  ...silent for a mount, which is not a box",
-      design_checks._board_case_box_findings(
-          dict(_pi4_plan, design_intent={"archetype": "mounting plate",
-                                         "function": {"holds": "a Raspberry Pi 4"}}),
-          {}, "make a wall mount plate for a raspberry pi 4") == [])
-check("  ...and for a box that holds no board the table knows",
-      design_checks._board_case_box_findings(
-          dict(_pi4_plan, design_intent={"archetype": "box",
-                                         "function": {"holds": "a Jetson Nano"}}),
-          {}, "make a case for a jetson nano") == [])
+check("a Pi 4 case planned without [enclosure] is not asked to use it",
+      not any("[enclosure]" in f.text and f.blocking for f in
+              design_checks.check_plan(_pi4_plan, {}, brief=_PI4_BRIEF)),
+      [f.text[:100] for f in design_checks.check_plan(_pi4_plan, {}, brief=_PI4_BRIEF)])
+check("  ...and nothing tells a board's spec the harness lays its case out",
+      not hasattr(design_checks, "board_case_note")
+      and not hasattr(design_checks, "spec_openings_from_layout"))
 section("a case for a known board records the board as its article")
 # 20261012_120658: a Pi 4 case spec with no article and a 7 mm case height;
 # the reviewer stopped the run to ask how tall the case should be.
@@ -5508,40 +5268,7 @@ try:
           _ctxb.requirements)
 finally:
     _plr.get_agent_decision = _saved_decide
-section("a box whose corners [enclosure] rounds has broken its edges")
-# 20261012_124230: the planner added "fillet the outer vertical edges", the
-# repair removed it ([enclosure] already rounds them), D1 then blocked for no
-# edge break, and the planner added it again — two planner calls for nothing.
-def _d1(steps):
-    plan = {"design_intent": {"archetype": "a box"}, "parameters": [],
-            "steps": steps}
-    return [f for f in design_checks.check_plan(plan)
-            if "breaks any edge" in f.text or "breaks edges, but" in f.text]
-
-
-_BOX = ("1. [enclosure] Build base and lid: length_mm=101, width_mm=69, "
-        "height_mm=28, wall=2, lid=2, closure='screws'.")
-check("a plan whose only edge treatment is [enclosure]'s rounding passes D1",
-      _d1([_BOX, "2. [make_component] Base -> 'Base'."]) == [],
-      [f.text[:80] for f in _d1([_BOX])])
-check("  ...but not a box built with square corners and no fillet",
-      len(_d1([_BOX.replace("closure=", "corner_r_mm=0, closure="),
-               "2. [make_component] Base -> 'Base'."])) == 1)
-check("  ...nor a plan with no box and no fillet",
-      len(_d1(["1. [extrude_rectangle] Block 40 x 30 x 10 mm -> 'Block'."])) == 1)
 section("an inspector objection the plan itself answers")
-_ENC = {"steps": ["1. [enclosure] Build base and lid: length_mm=60, width_mm=40, "
-                  "height_mm=30, closure='screws'."]}
-_J = "D5: Base and Lid are separate bodies with no joint relationship"
-check("'base and lid have no joint' on an [enclosure] plan is answered by it",
-      [i for i, _ in design_checks.refuted_issues([_J], _ENC)] == [_J])
-check("  ...but not on a hinged box, where a missing hinge is a real claim",
-      design_checks.refuted_issues([_J], {"steps": _ENC["steps"] + [
-          "2. [hinge] Hinge the lid to the base along the back edge."]}) == [])
-check("  ...nor on a plan that composed its own box",
-      design_checks.refuted_issues([_J], {"steps": [
-          "1. [extrude_rectangle] Base 60 x 40 x 28.",
-          "2. [extrude_rectangle] Lid 60 x 40 x 2."]}) == [])
 check("an objection that says itself nothing fails is answered by itself",
       len(design_checks.refuted_issues(
           ["D6: base_span is 101 mm, so D6 (wrong stance) is not violated"],
@@ -5559,178 +5286,7 @@ check("  ...but a PROFILE objection read off the outline stands",
            "plan committed to"], {"steps": []}) == [])
 check("  ...while a real objection on the same plan stands",
       design_checks.refuted_issues(
-          ["D2: the USB-C opening is 3 mm short of the plug"], _ENC) == [])
-section("a known board's case is told, in its spec, that it is [enclosure]")
-# Four of four Pi 4 case runs planned their own box first and were sent back.
-_bn = design_checks.board_case_note(_pi4_spec, _PI4_SAID)
-check("the spec of a Pi 4 case says it is ONE [enclosure] step",
-      _bn is not None and "ONE [enclosure] step" in _bn[0]["assumptions"][-1]
-      and "Raspberry Pi 4" in _bn[0]["assumptions"][-1], _bn)
-check("  ...once",
-      _bn is not None and design_checks.board_case_note(_bn[0], _PI4_SAID) is None)
-check("  ...not for a mount",
-      design_checks.board_case_note({"part": "wall mount plate"},
-                                    "make a wall mount plate for a raspberry pi 4")
-      is None)
-check("  ...nor for a board the table does not hold",
-      design_checks.board_case_note({"part": "Jetson Nano case"},
-                                    "make a case for a jetson nano") is None)
-try:
-    _plr.get_agent_decision = lambda agent, prompt, image_path=None, status="": \
-        _plr.parse_agent_output(json.dumps(
-            {"thought": "s", "tool": "requirements", "spec": _pi4_spec}), agent)
-    _ctxn = _plr.PipelineContext(brief=_PI4_SAID)
-    _plr.stage_requirements(_ctxn)
-    check("the REAL requirements stage writes it before planning",
-          any("ONE [enclosure] step" in a
-              for a in _ctxn.requirements.get("assumptions") or []),
-          _ctxn.requirements.get("assumptions"))
-finally:
-    _plr.get_agent_decision = _saved_decide
-section("the spec's size follows the box the gate approved")
-# 20261012_135202: a Pi 4 case grown by the harness to 101 x 69 was failed by
-# the inspector for not being the spec's first guess, 93 x 64.
-_grown = {"parameters": [{"name": "outer_length", "value_mm": 101},
-                         {"name": "outer_width", "value_mm": 69},
-                         {"name": "outer_height", "value_mm": 27}],
-          "steps": ["2. [enclosure] Build base and lid: length outer_length, "
-                    "width outer_width, height_mm outer_height, wall_mm 2, "
-                    "lid_mm 2, closure screws."]}
-_first = {"part": "Pi 4 case", "dimensions_mm": {"length": 93, "width": 64,
-                                                  "height": 16}}
-_sb = design_checks.spec_from_box(_first, _grown, "make a case for a raspberry pi 4")
-check("the spec takes the approved box's length, width and height",
-      _sb is not None and _sb[0]["dimensions_mm"] == {"length": 101, "width": 69,
-                                                      "height": 27}, _sb)
-check("  ...not over a size the user gave",
-      design_checks.spec_from_box(_first, _grown, "a pi 4 case 93 x 64 mm") is None)
-check("  ...nothing when they already agree",
-      design_checks.spec_from_box(dict(_first, dimensions_mm={
-          "length": 101, "width": 69, "height": 27}), _grown, "a pi 4 case") is None)
-check("  ...nor for a plan with no box",
-      design_checks.spec_from_box(_first, {"steps": ["1. [extrude_rectangle] x"]},
-                                  "a block") is None)
-_saved_lg = _plr._light_gate
-try:
-    _plr._light_gate = lambda ctx, log: {"pass": True, "issues": []}
-    _ctxg = _plr.PipelineContext(brief="make a case for a raspberry pi 4")
-    _ctxg.requirements, _ctxg.plan = dict(_first), _grown
-    _plr.stage_design_gate(_ctxg, lambda *a, **k: None, light=True)
-    check("the REAL gate stage writes it once the plan is approved",
-          _ctxg.requirements["dimensions_mm"]["length"] == 101,
-          _ctxg.requirements.get("dimensions_mm"))
-finally:
-    _plr._light_gate = _saved_lg
-section("a box the harness resizes is the spec's size before the gate reads it")
-# 20261012_142145: the layout grew a Pi 4 case to 101x69x28 and the gate's
-# reviewer rejected it for not being the spec's 93x64x24.
-def _plan_reply(steps, holds):
-    return {"thought": "p", "tool": "plan",
-            "design_intent": {"archetype": "a protective case",
-                              "function": {"mode": "encloses", "holds": holds,
-                                           "access": "+Z",
-                                           "article_mm": [85, 56, 17.6]}},
-            "parameters": [], "steps": steps}
-
-
-_spec0 = {"part": "Raspberry Pi 5 case",
-          "dimensions_mm": {"length": 91, "width": 62, "height": 22}}
-for _label, _steps, _holds, _grows in (
-        ("a box the board layout grew",
-         ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
-          "height_mm=22, wall=2, lid=2, closure screws."], "a Raspberry Pi 5", True),
-        ("a box the planner sized and the repair left alone",
-         ["1. [enclosure] Build base and lid: length_mm=120, width_mm=80, "
-          "height_mm=40, wall=2, lid=2, closure screws.",
-          "2. [fillet_edges] Round the lid's top edges, radius 1."], "spare parts", False)):
-    try:
-        _plr.get_agent_decision = (lambda reply: lambda agent, prompt, image_path=None,
-                                   status="": _plr.parse_agent_output(
-                                       json.dumps(reply), agent))(_plan_reply(_steps, _holds))
-        _ctxp = _plr.PipelineContext(brief="make a case for a raspberry pi 5")
-        _ctxp.requirements = json.loads(json.dumps(_spec0))
-        _plr.stage_plan(_ctxp)
-        _box = design_checks.box_size(_ctxp.plan)
-        _dims = _ctxp.requirements["dimensions_mm"]
-        if _grows:
-            check(f"{_label}: the spec takes its size at once",
-                  _box is not None and _dims["length"] == _box["length"] != 91,
-                  (_dims, _box))
-        else:
-            check(f"{_label}: the spec is left for the reviewer to judge against",
-                  _dims == _spec0["dimensions_mm"], (_dims, _box))
-    finally:
-        _plr.get_agent_decision = _saved_decide
-section("a box step's sizes are read however the plan writes them")
-check("sizes written as parameters named after the slots",
-      design_checks.box_size({"parameters": [
-          {"name": "length_mm", "value_mm": 93}, {"name": "width_mm", "value_mm": 64},
-          {"name": "height_mm", "value_mm": 24}, {"name": "wall_mm", "value_mm": 2},
-          {"name": "lid_thickness_mm", "value_mm": 2}],
-          "steps": ["2. [enclosure] Build base_body and lid_body: outer dimensions "
-                    "length_mm, width_mm, height_mm, wall_mm, lid_thickness_mm, "
-                    "closure screws (M3)."]})
-      == {"length": 93.0, "width": 64.0, "height": 24.0})
-check("sizes written as one triple of parameters",
-      design_checks.box_size({"parameters": [
-          {"name": "length", "value_mm": 90}, {"name": "width", "value_mm": 61},
-          {"name": "height", "value_mm": 26}, {"name": "wall", "value_mm": 2}],
-          "steps": ["2. [enclosure] Build a block length×width×height, wall "
-                    "thickness wall, lid thickness 2, closure screws."]})
-      == {"length": 90.0, "width": 61.0, "height": 26.0})
-check("  ...or of numbers",
-      design_checks.box_size({"parameters": [], "steps": [
-          "2. [enclosure] Build base and lid: base external dimensions 90×61×22 mm, "
-          "wall 2 mm, lid 2 mm, closure=screws."]})
-      == {"length": 90.0, "width": 61.0, "height": 22.0})
-section("a box step that never says how big the box is")
-# 20261012_144610: "[enclosure] ... hollowed open at the top with wall_thickness
-# ... closure screws" and no size; approved, and built with no port at all.
-_nosize = {"design_intent": {"archetype": "a box"}, "parameters": [],
-           "steps": ["1. [enclosure] Build base_body and lid_body: base_body "
-                     "hollowed open at the top with wall_thickness, lid_body "
-                     "thickness lid_thickness, closure screws M3."]}
-check("an [enclosure] step with no size in it is sent back",
-      any("never says how big it is" in f.text and f.blocking
-          for f in design_checks.check_plan(_nosize)))
-check("  ...not one that names its size",
-      design_checks._unsized_box_findings({"steps": [
-          "1. [enclosure] Build base and lid: length_mm=90, width_mm=60, "
-          "height_mm=25, closure=screws."]}) == [])
-check("  ...nor one that names it in words the reader cannot use",
-      design_checks._unsized_box_findings({"parameters": [], "steps": [
-          "1. [enclosure] Build base and lid: length outer_length, width "
-          "outer_width, height outer_height, closure screws."]}) == [])
-section("the spec's openings follow the board's laid-out openings")
-# 20261012_155437: a Pi 5 case laid out from the drawing (83/83 as built)
-# kept a spec with every opening at z 3.6 and the header on the +Y wall.
-_pi5spec = {"part": "Raspberry Pi 5 case",
-            "features": [{"type": "opening", "for": "GPIO header", "face": "+Y",
-                          "z_mm": 3.6, "width_mm": 50.8, "height_mm": 2.5},
-                         {"type": "opening", "for": "RJ45 Ethernet", "face": "+X",
-                          "z_mm": 3.6},
-                         {"type": "closure", "by": "screws"}]}
-try:
-    _plr.get_agent_decision = (lambda reply: lambda agent, prompt, image_path=None,
-                               status="": _plr.parse_agent_output(
-                                   json.dumps(reply), agent))(_plan_reply(
-        ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
-         "height_mm=22, wall=2, lid=2, closure screws."], "a Raspberry Pi 5"))
-    _ctxo = _plr.PipelineContext(brief="make a case for a raspberry pi 5")
-    _ctxo.requirements = json.loads(json.dumps(_pi5spec))
-    _plr.stage_plan(_ctxo)
-    _ops = [f for f in _ctxo.requirements["features"] if f.get("type") == "opening"]
-    check("the REAL plan stage gives the spec the openings the layout placed",
-          len(_ops) == len([a for a in _ctxo.plan["harness_actions"]
-                            if a["action"] == "face_pocket"])
-          and any(f["face"] == "+Z" and "GPIO" in f["for"] for f in _ops)
-          and not any(f.get("z_mm") == 3.6 for f in _ops), _ops)
-    check("  ...keeping the spec's other features",
-          any(f.get("type") == "closure" for f in _ctxo.requirements["features"]))
-finally:
-    _plr.get_agent_decision = _saved_decide
-check("  ...and leaves a spec alone when nothing was laid out",
-      design_checks.spec_openings_from_layout(_pi5spec, {"steps": []}) is None)
+          ["D2: the USB-C opening is 3 mm short of the plug"], {"steps": []}) == [])
 section("the spec's article goes into a plan that leaves it out")
 _specA = {"part": "SD holder", "article": {"what": "full-size SD card",
                                            "size_mm": [32, 24, 2.1]}}
@@ -5761,64 +5317,6 @@ try:
           _ctxa.plan["design_intent"]["function"])
 finally:
     _plr.get_agent_decision = _saved_decide
-section("a wall opening is kept clear of the screw bosses behind it")
-# 20261011_041913: a 90 x 61 box closed with M3 screws, an RJ45 opening 16.5
-# wide centred at x 35 on the -Y wall. The boss in that corner stands behind
-# the wall from x 37.76, and the cut opened nothing four times running.
-_bc = design_checks._boss_clearance_findings
-
-
-def _boxed(*openings, closure="screws", centre=""):
-    return {"parameters": [{"name": "external_length", "value_mm": 90},
-                           {"name": "rj_x", "value_mm": 35}],
-            "steps": [f"1. [enclosure] Build base and lid: length="
-                      f"external_length, width=61, height=20, wall=2, lid=2, "
-                      f"closure='{closure}'{centre}."]
-            + [f"{i}. {o}" for i, o in enumerate(openings, 2)]}
-
-
-_rj = ("[face_pocket] Cut RJ45 opening on Base: face='-Y', width=16.5, "
-       "height=14, centre at (rj_x, -30.5), through=yes.")
-_f = _bc(_boxed(_rj))
-check("an opening running into a corner boss is blocked",
-      len(_f) == 1 and _f[0].blocking and "26.75 to 43.25" in _f[0].text, _f)
-check("  ...naming where the bosses stand and the span the wall can take",
-      bool(_f) and "37.76 to 44.36" in _f[0].text
-      and "between x -37.26 and 37.26" in _f[0].text, _f)
-check("  ...and where to centre it instead",
-      bool(_f) and "centre it between -29.01 and 29.01" in _f[0].text, _f)
-_dot = _boxed(_rj)
-_dot["steps"][0] = _dot["steps"][0].replace("closure='screws'.", "closure=screws.")
-check("a box step that ends its sentence on the closure is still read",
-      len(_bc(_dot)) == 1, _dot["steps"][0])
-_named_screw = _boxed(_rj)
-_named_screw["steps"][0] = _named_screw["steps"][0].replace("closure='screws'", "screw M3")
-check("a box that names its screw size and no closure is a screwed box",
-      len(_bc(_named_screw)) == 1, _named_screw["steps"][0])
-check("an opening clear of the bosses is silent",
-      _bc(_boxed(_rj.replace("rj_x", "20"))) == [])
-check("a box held by a lip has no bosses to hit",
-      _bc(_boxed(_rj, closure="lip")) == [])
-check("a box in the corner frame is read in its own frame",
-      len(_bc(_boxed(_rj.replace("rj_x", "10").replace("-30.5", "0"),
-                     centre=", center_x_mm=45, center_y_mm=30.5"))) == 1
-      and _bc(_boxed(_rj.replace("rj_x", "45").replace("-30.5", "0"),
-                     centre=", center_x_mm=45, center_y_mm=30.5")) == [])
-check("a side wall is read along Y",
-      len(_bc(_boxed("[face_pocket] HDMI opening: face='+X', width=17, "
-                     "height=8, centre at (45, 18), through=yes."))) == 1)
-_off = _bc(_boxed(_rj.replace("rj_x", "70")))
-check("an opening hanging off the end of its wall is blocked",
-      len(_off) == 1 and "hangs off its end" in _off[0].text
-      and "runs only from x -45 to 45" in _off[0].text, _off)
-_wide = _bc(_boxed("[face_pocket] Vent: face='-Y', width=80, height=4, "
-                   "centre at (0, -30.5), through=yes."))
-check("an opening wider than the wall can take is told to narrow",
-      len(_wide) == 1 and "narrow it to 74.52 or less" in _wide[0].text, _wide)
-check("check_plan carries it",
-      any("screw bosses" in f.text for f in design_checks.check_plan(_boxed(_rj))))
-
-
 section("a case for a board holds the board")
 # 35 of the 38 logged board-case plans built walls, lid, screws and openings
 # and nothing to stand the board on. 20261011_051812 completed that way.
@@ -5828,8 +5326,8 @@ _dm = design_checks._device_mount_findings
 def _board_case(*extra, holds="Raspberry Pi 5 board, 85 x 56 x 17 mm"):
     return {"design_intent": {"function": {"mode": "encloses", "holds": holds,
                                             "article_mm": [85, 56, 17]}},
-            "steps": ["1. [enclosure] Base and lid, closure=screws, with M3 "
-                      "bosses in the corners and holes through the lid."]
+            "steps": ["1. [extrude_rectangle] Base block 95 x 66 x 20 mm -> "
+                      "'Base'."]
             + [f"{i}. {e}" for i, e in enumerate(extra, 2)]}
 
 
@@ -5846,96 +5344,12 @@ for _how in ("[rod] Four standoffs, Ø6, 4 mm tall at the board's holes.",
              "rests on.",
              "[rod] Four board posts with pilots."):
     check(f"held: {_how[:44]}", _dm(_board_case(_how)) == [])
-_m25 = _board_case()
-_m25["steps"][0] = ("1. [enclosure] Base and lid, closure=screws, screw=M2.5, "
-                    "mounting the lid on corner bosses.")
-check("the box's own lid screws, even at M2.5, do not hold the board",
-      len(_dm(_m25)) == 1, _m25)
 check("a case for something that is not a device is not this check's",
       _dm(_board_case(holds="a deck of playing cards")) == [])
 check("a holder for a cable's plug is not a board",
       _dm(_board_case(holds="an HDMI cable's plug end")) == [])
 check("check_plan carries it",
       any("STANDOFFS" in f.text for f in design_checks.check_plan(_board_case())))
-section("an opening is cut in the wall it names, at a point on that wall")
-# 20261011_055920: "USB-C opening on back face (-Y)" — back is +Y — and
-# "Ethernet opening on right face (+X) ... center at (-15.0, 32.0, 14.0)" on a
-# 93 x 64 box whose right wall is at x 46.5; y 32 is the back wall.
-_fp = design_checks._face_position_findings
-
-
-def _walls(*openings, centre=""):
-    return {"steps": ["1. [enclosure] Build base and lid: length=93, width=64, "
-                      f"height=28, wall=2, lid=2, closure=screws{centre}."]
-            + [f"{i}. {o}" for i, o in enumerate(openings, 2)]}
-
-
-_f = _fp(_walls("[face_pocket] USB-C opening on back face (-Y): length=12.5, "
-                "width=7, center at (-10, -32, 14) -> cut through 'Base'."))
-check("a face word and an axis that disagree are blocked",
-      len(_f) == 1 and _f[0].blocking and 'write "front (-Y)"' in _f[0].text, _f)
-check("  ...and ones that agree are not",
-      _fp(_walls("[face_pocket] USB-C opening on front face (-Y): length=12.5, "
-                 "width=7, center at (-10, -32, 14) -> cut through 'Base'.")) == [])
-_f = _fp(_walls("[face_pocket] Ethernet opening on right face (+X): "
-                "length=16.5, width=14, center at (-15.0, 32.0, 14.0) -> cut "
-                "through 'Base'."))
-check("a centre on another wall than the one named is blocked, naming it",
-      len(_f) == 1 and "stands at x = 46.5" in _f[0].text
-      and "on the +Y wall" in _f[0].text, _f)
-check("a centre on the wall's inside face is on the wall",
-      _fp(_walls("[face_pocket] Ethernet opening on the +X face: length=16.5, "
-                 "width=14, center at (44.5, 0, 14), through=yes.")) == [])
-check("a box in the corner frame is read in its own frame",
-      _fp(_walls("[face_pocket] Ethernet opening on the +X face: length=16.5, "
-                 "width=14, center at (93, 32, 14), through=yes.",
-                 centre=", center_x_mm=46.5, center_y_mm=32")) == []
-      and len(_fp(_walls("[face_pocket] Ethernet opening on the +X face: "
-                         "length=16.5, width=14, center at (46.5, 32, 14), "
-                         "through=yes.",
-                         centre=", center_x_mm=46.5, center_y_mm=32"))) == 1)
-check("a face given as a slot value is read",
-      len(_fp(_walls("[face_pocket] USB-A: face='-Y', length=15, width=8, "
-                     "center at (0, 20, 14), through=yes."))) == 1)
-check("a centre written as named X, Y and Z is read too",
-      len(_fp(_walls("[face_pocket] Ethernet opening on right face (+X): "
-                     "width 16.5 mm, height 14 mm, center X = -15 mm, Y = 32 mm, "
-                     "Z = 14 mm, operation cut, through yes."))) == 1)
-check("a two-number centre says nothing across the wall: silent",
-      _fp(_walls("[face_pocket] USB-A on the -Y face: length=15, width=8, "
-                 "centre at (0, 14), through=yes.")) == [])
-check("no [enclosure]: no walls to place against",
-      _fp({"steps": ["1. [face_pocket] on the +X face: centre at (-15, 32, 14)"]}) == [])
-check("check_plan carries it",
-      any("calls one wall two things" in f.text for f in design_checks.check_plan(
-          _walls("[face_pocket] USB-C opening on back face (-Y): length=12.5, "
-                 "width=7, center at (-10, -32, 14) -> cut through 'Base'."))))
-section("a board's standoff is not put inside the lid's screw boss")
-# 20261011_123828: standoffs at (+-40, +-25.5) in a 90 x 61 screws box, whose
-# bosses stand at (+-41.06, +-26.56): four corner columns, nothing under the board.
-_sb = design_checks._standoff_boss_findings
-
-
-def _posts(x, y, closure="screws"):
-    return {"steps": [
-        f"1. [enclosure] Build base and lid: length 90, width 61, height 24, "
-        f"wall 2, lid 2, closure {closure}.",
-        f"2. [rod] Join a rod of diameter 6, length 3.8, along Z, starting at "
-        f"( {x}, {y}, 2 ) -> 'standoff1' joined to 'base_body'."]}
-
-
-_f = _sb(_posts(-40, -25.5))
-check("a standoff inside a corner boss is blocked",
-      len(_f) == 1 and _f[0].blocking and "(-41.06, -26.56)" in _f[0].text, _f)
-check("a standoff under the board's own hole, clear of the bosses, is not",
-      _sb(_posts(-29, -24.5)) == [])
-check("a box with no screws has no bosses to stand in",
-      _sb(_posts(-40, -25.5, closure="lip")) == [])
-check("check_plan carries it",
-      any("screw boss" in f.text and "holds nothing" in f.text
-          for f in design_checks.check_plan(_posts(-40, -25.5))))
-
-
 section("a known board's standoffs go under its own holes")
 # Every logged Pi case that gave its posts a position put them wrong — 80 x 50,
 # 76 x 47, 75 x 46, 64 x 35, 85 x 56 apart against the board's 58 x 49 — and
@@ -5946,8 +5360,8 @@ _PI = "make a case for a raspberry pi 5 with a screw-on lid"
 
 
 def _on(points, more=""):
-    return {"steps": ["1. [enclosure] Build base and lid: length 90, width 61, "
-                      f"height 24, wall 2, lid 2, closure screws{more}."]
+    return {"steps": ["1. [extrude_rectangle] Build the base block: length 90, "
+                      f"width 61, height 24{more}."]
             + [f"{i}. [rod] standoff {i}, Ø6 x 4, along Z, starting at "
                f"({x}, {y}, 2)" for i, (x, y) in enumerate(points, 2)]}
 
@@ -5993,48 +5407,6 @@ check("check_plan carries it",
       any("holds nothing" in f.text and "58 x 49" in f.text
           for f in design_checks.check_plan(
               _on([(-40, -25.5), (-40, 25.5), (40, -25.5), (40, 25.5)]), None, _PI)))
-section("the device fits between the bosses, and openings leave the rim")
-# 20261011_182839: an 85 x 56 Pi in a 90 x 61 box closed with M3 screws — the
-# corner bosses sat on the board's corners — and two 45 x 25 port windows cut
-# from the floor up through the rim of a 26 mm base.
-_df = design_checks._device_fit_findings
-
-
-def _pi_box(L=90, W=61, more=()):
-    return {"design_intent": {"function": {"mode": "encloses",
-                                            "holds": "Raspberry Pi 5",
-                                            "article_mm": [85, 56, 17]}},
-            "steps": [f"2. [enclosure] Build base and lid: length_mm {L}, width_mm "
-                      f"{W}, height_mm 27, wall_mm 2, lid_thickness_mm 1, closure "
-                      f"screws."] + list(more)}
-
-
-_f = _df(_pi_box())
-check("a board whose corners sit on the screw bosses is blocked",
-      len(_f) == 1 and _f[0].blocking and "does not fit between" in _f[0].text
-      and "at least 101 long" in _f[0].text, _f)
-check("  ...and one in a box sized as the finding says is not",
-      _df(_pi_box(L=101)) == [] and _df(_pi_box(W=72)) == [])
-check("the box's lid is read from lid_thickness_mm, not from 'base and lid:'",
-      design_checks._enclosure_box(_pi_box()["steps"][0], {})["slots"]["lid_mm"] == 1)
-_notch = _df(_pi_box(L=101, more=[
-    "7. [face_pocket] USB opening: face -Y, center at (0, -30.5, 13.5), "
-    "width_mm 45, height_mm 25, through yes."]))
-check("an opening that runs up through the rim is blocked",
-      len(_notch) == 1 and "through the rim" in _notch[0].text, _notch)
-check("  ...a port opening clear of the rim is not, nor a small cable notch",
-      _df(_pi_box(L=101, more=[
-          "7. [face_pocket] USB-C: face -Y, center at (0, -30.5, 10), width_mm "
-          "12.5, height_mm 7, through yes.",
-          "8. [face_pocket] cable notch: face +Y, center at (0, 30.5, 24), "
-          "width_mm 6, height_mm 4, through yes."])) == [])
-check("a standoff written 'at (x, y, z)' is read",
-      len(design_checks._standoff_boss_findings(_pi_box(more=[
-          "3. [rod] Join a Ø6mm rod 3mm tall along Z at (-39, -24.5, 2) to "
-          "base_body"]))) == 1)
-check("check_plan carries it",
-      any("does not fit between" in f.text
-          for f in design_checks.check_plan(_pi_box())))
 section("a numbered port opening, or its coordinate, is not a hand opening")
 # Every blocking firing of the 25 mm opening floor in the logs was a port
 # cut-out's size or position: opening2_height_mm 7, opening1_z_mm 1. The last
@@ -6084,18 +5456,11 @@ _f = _pe(_ports(_CENTRED, [("USB-A", "-Y"), ("RJ45 Ethernet", "-Y"),
 check("USB-A and Ethernet in a long wall of a Pi case are blocked",
       len(_f) == 1 and _f[0].blocking and "USB-A opening in -Y" in _f[0].text
       and "RJ45 Ethernet opening in -Y" in _f[0].text
-      and "faces +X" in _f[0].text and "faces +X or" not in _f[0].text
+      and "faces +X or -X" in _f[0].text
       and "USB-C opening" not in _f[0].text, _f)
-_ee = _pe(_ports([(39, -24.5), (-19, -24.5), (39, 24.5), (-19, 24.5)],
-                 [("USB-A", "+X")]), None, _PI)
-check("  ...and the posts fix which end: a board turned end for end faces -X",
-      len(_ee) == 1 and "faces -X." in _ee[0].text.replace(" —", "."), _ee)
 check("every port in its wall, centred on it, passes",
       _pe(_ports(_CENTRED, _RIGHT), None, _PI) == [],
       _pe(_ports(_CENTRED, _RIGHT), None, _PI))
-_mir = _pe(_ports(_CENTRED, [("micro-HDMI", "+Y")]), None, _PI)
-check("  ...and a mirror image is not a way a board lies: the micro-HDMI "
-      "edge faces -Y only", len(_mir) == 1 and "faces -Y —" in _mir[0].text, _mir)
 check("  ...with the board a quarter turn round in a box set the other way",
       _pe(_ports([(-24.5, -39), (24.5, -39), (-24.5, 19), (24.5, 19)],
                  [("USB-A", "+Y", (-1.1, 45)), ("USB-C", "+X", (30.5, -31.3))],
@@ -6125,13 +5490,8 @@ check("the Pi 4 is not the Pi 5: its Ethernet is at the other end",
           "a raspberry pi 4 case") != []
       and _pe(_ports(_CENTRED, [("RJ45 Ethernet", "+X", (45, 17.75))]), None,
               "a raspberry pi 4 case") == [])
-_f = _pe(_ports([], [("USB-A", "-Y"), ("USB-A", "-X")]), None, _PI)
-check("with no posts the board lies along the box: a short-edge port in a long "
-      "wall is blocked",
-      len(_f) == 1 and "USB-A opening in -Y" in _f[0].text
-      and "opening in -X" not in _f[0].text and "+X or -X" in _f[0].text, _f)
-check("  ...and a box near square, with nothing to go by, is left alone",
-      _pe(_ports([], [("USB-A", "-Y")], box="length 70, width 64"), None, _PI) == [])
+check("with no posts there is nothing to go by, and the check is silent",
+      _pe(_ports([], [("USB-A", "-Y"), ("USB-A", "-X")]), None, _PI) == [])
 check("an opening naming no connector, and a board the table does not know, "
       "are left alone",
       _pe(_ports(_CENTRED, [("vent", "-Y")]), None, _PI) == []
@@ -6141,40 +5501,6 @@ check("check_plan carries it",
           _ports(_CENTRED, [("USB-A", "-Y")]), None, _PI)))
 
 
-section("a port opening covers the height its connector stands at")
-# 20261011_214700 stood a Pi on 3 mm posts on a 2 mm floor and centred every
-# opening at z = 1.6, the board's thickness read as a height: each ran down
-# through the floor and stopped before its connector began.
-_ph = design_checks._port_height_findings
-
-
-def _tall(openings, post="starting at (-39, -24.5, 2), length 4"):
-    return {"steps": ["1. [enclosure] Build base and lid: length 95, width 66, "
-                      "height 30, wall 2, lid 2, closure screws.",
-                      f"2. [rod] standoff, Ø6, along Z, {post}."]
-            + [f"{i}. [face_pocket] Cut the {name} opening on the +X face: "
-               f"width 15, height {h}, centre at (47.5, 0, {z}), through=yes"
-               for i, (name, z, h) in enumerate(openings, 3)]}
-
-
-# Posts 2 to 6, the board 6 to 7.6: a USB-C (3.3) stands 7.6 to 10.9, an
-# RJ45 (13.5) 7.6 to 21.1.
-_f = _ph(_tall([("USB-C", 1.6, 7), ("RJ45 Ethernet", 10, 8)]))
-check("openings below their connectors are blocked, each with its centre",
-      len(_f) == 1 and _f[0].blocking and "USB-C opening runs z -1.9 to 5.1" in _f[0].text
-      and "centre it at z 9.25" in _f[0].text and "RJ45 Ethernet stands from 7.6 to 21.1"
-      in _f[0].text, _f)
-check("openings that cover their connectors pass",
-      _ph(_tall([("USB-C", 9.25, 7), ("RJ45 Ethernet", 14.35, 14)])) == [])
-check("  ...the post height read from a parameter too",
-      _ph({**_tall([("USB-C", 1.6, 7)], post="at (-39, -24.5)"),
-           "parameters": [{"name": "standoff_height", "value_mm": 4}]}) != [])
-check("posts with no stated height, a header, and an unnamed opening are left alone",
-      _ph(_tall([("USB-C", 1.6, 7)], post="at (-39, -24.5, 2)")) == []
-      and _ph(_tall([("pin header", 1.6, 7), ("vent", 1.6, 7)])) == [])
-check("check_plan carries it",
-      any("striking the wall" in f.text for f in design_checks.check_plan(
-          _tall([("USB-C", 1.6, 7)]), None, "a box")))
 section("a position named by a negative parameter is read")
 # 20261011_214700 centred its box on the origin and named every position:
 # `standoff1_x = -37.5`, `usb_a_y = -12`. `_parameters` keeps only positive
@@ -6192,13 +5518,6 @@ check("openings centred by negative parameters are compared",
 check("  ...and sizes still read only what is positive",
       dict(design_checks._parameters(_neg)) == {"w": 12.0}
       and design_checks._plan_params(_neg) == {"a_y": -12.0, "b_y": -3.0, "w": 12.0})
-check("a standoff placed by negative parameters is read too (20261011_214700)",
-      len(_sb({**_posts("sx", "sy"), "parameters": [
-          {"name": "sx", "value_mm": -40}, {"name": "sy", "value_mm": -25.5}]})) == 1)
-check("  ...and an opening centred by one",
-      len(_bc({**_boxed(_rj.replace("rj_x", "ox")), "parameters": [
-          {"name": "external_length", "value_mm": 90},
-          {"name": "ox", "value_mm": -35}]})) == 1)
 # 20261011_214700 named three of its four posts by negative parameters, and
 # the check saw one post — too few to judge, so a 75 x 46 pattern passed.
 _negposts = _on([("p1x", "p1y"), ("p2x", "p1y"), ("p1x", "p2y"), ("p2x", "p2y")])
@@ -6214,65 +5533,8 @@ _negp["parameters"] = [{"name": "ax", "value_mm": -39}, {"name": "bx", "value_mm
                        {"name": "ay", "value_mm": -24.5}, {"name": "by", "value_mm": 24.5}]
 _npf = _pe(_negp, None, _PI)
 check("posts placed by negative parameters still fix how the board lies",
-      len(_npf) == 1 and "faces +X" in _npf[0].text
-      and "faces +X or" not in _npf[0].text, _npf)
-_negw = _walls("[face_pocket] Ethernet opening on right face (+X): "
-               "length=16.5, width=14, center at (ex, ey, 14) -> cut through 'Base'.")
-_negw["parameters"] = [{"name": "ex", "value_mm": -15}, {"name": "ey", "value_mm": -32}]
-check("a centre named by negative parameters is read (20261011_214700)",
-      len(_fp(_negw)) == 1 and "on the -Y wall" in _fp(_negw)[0].text, _fp(_negw))
+      len(_npf) == 1 and "faces +X or -X" in _npf[0].text, _npf)
 
-
-section("one reader for an [enclosure] closure, however the step says it")
-# 20261012_231545/01, verbatim in the part that matters. Three readers took
-# this step three ways: `_enclosure_box` read the closure as "base" and gave
-# up on the box, `_box_closure` read screws, and the asked-for-screws check
-# read it as unstated and blocked the plan — in both 2026-10-12 Pi 5 runs.
-_SAID_BOX = ("2. [enclosure] length_mm=external_length, width_mm=external_width, "
-             "height_mm=external_height; Build base and lid with screw closure: "
-             "base external footprint external_length × external_width, height "
-             "external_height - lid_thickness (lid sits on top), wall thickness "
-             "wall_thickness, lid thickness lid_thickness; add M3 screw bosses in "
-             "each inside corner; closure set to screws, screw=M3, corner_r_mm=3.")
-_SAID_PARAMS = {"external_length": 101.0, "external_width": 69.0,
-                "external_height": 29.0, "wall_thickness": 2.0,
-                "lid_thickness": 3.0}
-for _said, _want in (("closure=screws.", "screws"), ("closure: lip", "lip"),
-                     ("closure set to lip", "lip"), ("closure is plain", "plain"),
-                     ("Build base and lid with screw closure", "screws"),
-                     ("a lip closure, 1 mm", "lip"),
-                     ("screw=M3 base_body=Tray", "screws"),
-                     ("with no screws, closure=lip", "lip"),
-                     ("Build the box, wall 2", None)):
-    check(f"closure_said({_said!r}) is {_want}",
-          design_checks.closure_said(_said) == _want,
-          design_checks.closure_said(_said))
-_sb = design_checks._enclosure_box(_SAID_BOX, _SAID_PARAMS)
-check("the logged step is read as a box, closed with screws",
-      _sb is not None and _sb["slots"]["closure"] == "screws",
-      _sb and _sb["slots"])
-check("  ...its lid is the plan's 3 mm lid_thickness, not the 2 mm default "
-      "('lid with', 'lid thickness' are prose, not sizes)",
-      _sb is not None and _sb["slots"]["lid_mm"] == 3.0
-      and _sb["slots"]["wall_mm"] == 2.0, _sb and _sb["slots"])
-_SAID_BRIEF = ("Design a case for a Raspberry Pi 5 that leaves all ports "
-               "accessible, and includes a screw-on lid for M3 screws.")
-_sa = design_checks._asked_closure_findings(
-    {"steps": ["1. [user_parameters] sizes", _SAID_BOX],
-     "parameters": [{"name": k, "value_mm": v} for k, v in _SAID_PARAMS.items()]},
-    None, _SAID_BRIEF)
-check("a box that says 'screw closure ... closure set to screws' is not "
-      "blocked as unstated when the user asked for screws",
-      _sa == [], [f.text for f in _sa])
-_sp = design_checks._asked_closure_findings(
-    {"steps": ["1. [user_parameters] sizes",
-               _SAID_BOX.replace("screw closure", "lid").replace(
-                   "closure set to screws, screw=M3", "closure set to lip")
-                        .replace("add M3 screw bosses in each inside corner; ", "")],
-     "parameters": [{"name": k, "value_mm": v} for k, v in _SAID_PARAMS.items()]},
-    None, _SAID_BRIEF)
-check("  ...one that says 'closure set to lip' still is",
-      len(_sp) == 1 and "closure lip" in _sp[0].text, [f.text for f in _sp])
 
 section("a gate reviewer's claim that the plan leaves out what it holds")
 # Verbatim from 20261012_212825 and _231545's gate reviews.
@@ -6281,25 +5543,20 @@ _FP = {"design_intent": {"function": {
            "article_mm": [85, 56, 17.6], "cavity_mm": [97, 65, 25],
            "closed_by": {"-Z": "the floor (step 2)", "+X": "wall", "-X": "wall",
                          "+Y": "wall", "-Y": "wall"}}},
-       "parameters": [{"name": k, "value_mm": v} for k, v in _SAID_PARAMS.items()],
-       "steps": ["1. [user_parameters] sizes", _SAID_BOX]}
+       "parameters": [],
+       "steps": ["1. [user_parameters] sizes",
+                 "2. [extrude_rectangle] Box 101 x 69 x 28 -> 'Base'."]}
 _OMITS_Z = ("The design intent's function.closed_by omits the +Z direction "
             "(the lid). Add \"+Z\": \"the lid held down by M3 screws in the "
             "corner bosses\" to closed_by.")
-_NO_CLOSURE = ("Step 2 [enclosure] does not explicitly set closure=screws and "
-               "screw=M3 (as required by the user's request for a screw-on "
-               "lid). Add closure=screws and screw=M3 to the parameters of the "
-               "[enclosure] step.")
 _NO_CAVITY = ("The design_intent.function does not state the cavity dimensions "
               "(cavity_mm) that the part provides, preventing a fit check.")
 _NO_ARTICLE = ("The design_intent.function.article_mm is missing; it should be "
                "set to [85, 56, 17.6].")
 _r = dict(design_checks.refuted_issues(
-    [_OMITS_Z, _NO_CLOSURE, _NO_CAVITY, _NO_ARTICLE], _FP))
+    [_OMITS_Z, _NO_CAVITY, _NO_ARTICLE], _FP))
 check("'closed_by omits +Z' when +Z is the access: answered, and why",
       "is the access" in _r.get(_OMITS_Z, ""), _r)
-check("'does not set closure=screws and screw=M3' on a box closed with screws "
-      "at M3: answered", "closed with screws, at M3" in _r.get(_NO_CLOSURE, ""), _r)
 check("'does not state cavity_mm' beside a stated cavity_mm: answered",
       "[97, 65, 25]" in _r.get(_NO_CAVITY, ""), _r)
 check("'article_mm is missing' beside a stated article_mm: answered",
@@ -6321,17 +5578,6 @@ check("  ...an objection to the cavity's VALUE names no absence: stands",
       design_checks.refuted_issues(
           ["cavity_mm [97, 65, 25] is too tight for the board's connectors; "
            "raise it to 30 mm tall."], _FP) == [])
-check("  ...'does not set screw=M4' on a box at M3: stands (a different screw)",
-      design_checks.refuted_issues(
-          ["Step 2 [enclosure] does not set screw=M4; the user asked for M4."],
-          _FP) == [])
-_lipped = copy.deepcopy(_FP)
-_lipped["steps"][1] = _SAID_BOX.replace(
-    "screw closure", "lid").replace("closure set to screws, screw=M3",
-                                    "closure=lip").replace(
-    "add M3 screw bosses in each inside corner; ", "")
-check("  ...'does not set closure=screws' on a box closed with a lip: stands",
-      design_checks.refuted_issues([_NO_CLOSURE], _lipped) == [])
 
 section("a reviewer asking for edge finishing AFTER the [hinge]")
 # 6 of the 20 logged objections pairing finishing with a hinge asked for it
@@ -6391,4 +5637,4 @@ finally:
     _plr.get_agent_decision = _saved_decide
 
 
-raise SystemExit(report(min_checks=1047))
+raise SystemExit(report(min_checks=1144))

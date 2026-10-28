@@ -35,7 +35,7 @@ REQUIRED_IMPORTS = {"openai": "openai", "dotenv": "python-dotenv", "rich": "rich
 #: a result rather than a problem. A runner that refused to start over either
 #: would assert the opposite of what those two modules exist to prove.
 OPTIONAL_IMPORTS = {"PIL": "pillow", "prompt_toolkit": "prompt_toolkit",
-                    "certifi": "certifi"}
+                    "certifi": "certifi", "anthropic": "anthropic"}
 
 
 def missing_dependencies() -> list[str]:

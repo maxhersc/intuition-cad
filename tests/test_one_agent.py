@@ -1,0 +1,654 @@
+"""The one agent: a scripted model driving the real harness.
+
+The model is a scripted stand-in AT THE SDK BOUNDARY and the CAD bridge is
+faked (`run_script_in_fusion`, `get_fusion_state`), as in `test_lead`. What is
+asserted is what the HARNESS did with each tool call, because that is what the
+agent runtime owns: that every catalog action is a typed tool, that an action
+becomes a script and a recipe entry with a derived plan step, that a refused or
+failed call changes nothing and is handed back as an error result, that the
+assistant turn is replayed whole, that `done` reports open findings instead of
+hiding them, that the run is a metered one with a ledger row of condition B and
+the model, and that `rewind` goes through the existing replay. **No live
+Anthropic run has been made**; this proves the loop, not the model.
+"""
+
+import json
+import os
+import re
+
+from _harness import check, report, section
+from _scripted_model import FakeClient, block, reply  # noqa: F401
+
+import design_checks
+import fusion_actions
+import guarded_script
+import ledger
+import llm
+import one_agent
+import pipeline
+import providers
+
+CLOUD = llm.CLOUD
+os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
+os.environ["AI_CAD_AGENT"] = "one"
+os.environ.pop("AI_CAD_DELEGATE", None)     # B, not B2
+
+
+STATE0 = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
+          "timeline": []}
+LIVE = {"state": STATE0}
+SCRIPTS: list[str] = []
+FAIL_NEXT = {"on": False}
+
+
+def body_state(n):
+    return {"design_name": "T", "parameters": [], "sketches": [],
+            "bodies": [{"name": "Box", "volume_cm3": 10.0, "is_solid": True,
+                        "face_count": 6, "edge_count": 12, "bbox_fill": 1.0,
+                        "base_footprint_mm2": 400.0,
+                        "bounding_box_mm": {"min": [0, 0, 0], "max": [20, 20, 25]}}],
+            "timeline": [{"index": i, "name": f"F{i}", "entity_type": "X"}
+                         for i in range(n)]}
+
+
+def fake_script(script):
+    SCRIPTS.append(script)
+    if FAIL_NEXT["on"]:
+        FAIL_NEXT["on"] = False
+        return {"status": "failure", "stdout": "", "error": "boom: nothing cut",
+                "state": LIVE["state"]}
+    n = len(LIVE["state"].get("timeline") or []) + 1
+    LIVE["state"] = body_state(n)
+    return {"status": "success", "stdout": "ok", "error": None,
+            "render_updated": False, "state": LIVE["state"]}
+
+
+pipeline.ensure_fusion_ready = lambda: None
+pipeline.check_addin_current = lambda: None
+pipeline.start_in_clean_document = lambda ctx: ""
+pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
+pipeline.run_script_in_fusion = fake_script
+pipeline.emit = lambda kind, **kw: None
+pipeline.ask_user = lambda q: "make it 20 mm"
+pipeline.review_image = lambda *a, **k: None
+pipeline.sync_session = lambda sess: None
+
+#: The fixture box has no fillet, which the real checks call BLOCKING (D1) and
+#: which `done` now refuses. Most scenarios are about the loop, not about
+#: finishing, so the checks are quiet here; the scenario that is about them
+#: drives the real ones.
+REAL_CHECK = design_checks.check_geometry
+design_checks.check_geometry = lambda *a, **k: []
+
+
+def run(*replies, user="make a box", sess_id="oa", history=None):
+    llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "medium"}))
+    client = FakeClient(*replies)
+    llm._client = client
+    SCRIPTS.clear()
+    LIVE["state"] = STATE0
+    sess = pipeline.get_session(sess_id)
+    result = one_agent.turn(pipeline, user, history or [], sess)
+    return result, client, sess
+
+
+BOX = ("extrude_rectangle", {"body_name": "Box", "length_mm": 20, "width_mm": 20,
+                             "height_mm": 25, "why": "the block"})
+#: The acceptance list `done` is held to (MAX-44): the box is 25 mm tall.
+ACC = ("accept", {"items": [{"id": "height", "says": "a box 25 mm tall",
+                             "kind": "size", "axis": "z", "mm": 25, "tol_mm": 0.5}]})
+
+try:
+    # ═══════════════════════════════════════════════════════════════════════
+    section("every catalog action is a typed tool, and the list is stable")
+    # ═══════════════════════════════════════════════════════════════════════
+    tl = one_agent.tools()
+    names = [t["name"] for t in tl]
+    core = {"state", "accept", "check", "rewind", "ask_user", "done"}
+    check("the core tools are the ones the brief names", core <= set(names))
+    check("every available catalog action is a tool",
+          {a.id for a in fusion_actions.available()} <= set(names))
+    check("tool names are unique and valid for the API",
+          len(names) == len(set(names))
+          and all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", n) for n in names))
+    check("the list is identical on every call (a stable cached prefix)",
+          json.dumps(one_agent.tools(), sort_keys=True) == json.dumps(tl, sort_keys=True))
+    box = next(t for t in tl if t["name"] == "extrude_rectangle")
+    check("a catalog tool carries its slots as a schema with the required ones",
+          "length_mm" in box["input_schema"]["properties"]
+          and "length_mm" in box["input_schema"]["required"]
+          and "why" in box["input_schema"]["properties"]
+          and "why" not in box["input_schema"]["required"])
+    check("a length slot takes a number or a parameter's name",
+          set(box["input_schema"]["properties"]["length_mm"]["type"]) == {"number", "string"})
+    check("rewind carries the protocol it is written against",
+          "HOW TO WRITE A REWIND" in next(t for t in tl if t["name"] == "rewind")["description"])
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("a build: action, check, done")
+    # ═══════════════════════════════════════════════════════════════════════
+    result, client, sess = run(
+        reply(("state", {}), ACC, BOX),
+        reply(("check", {})),
+        reply(("done", {"summary": "A 20 x 20 x 25 box."})),
+        sess_id="oa-build")
+    check("the turn is a run with the agent's summary",
+          result.kind == "run" and result.text.startswith("A 20 x 20 x 25 box."),
+          f"{result.kind}: {result.text}")
+    check("the action reached the bridge once, as a rendered script",
+          len(SCRIPTS) == 1 and "Box" in SCRIPTS[0], str(len(SCRIPTS)))
+    check("it is in the session's recipe with a derived plan step",
+          [e["action"] for e in sess.recipe] == ["extrude_rectangle"]
+          and sess.recipe[0]["plan_step"] == 1
+          and sess.plan["steps"] == ["[extrude_rectangle] the block"], str(sess.plan))
+    check("the session ended completed, so rewind and the app can use it",
+          sess.ended == "completed", sess.ended)
+    sent = client.requests
+    check("three model calls, on the active model, with the tools and system prompt",
+          len(sent) == 3 and all(r["model"] == llm.MODEL for r in sent)
+          and sent[0]["system"][0]["text"] == one_agent.SYSTEM
+          and len(sent[0]["tools"]) == len(tl))
+    second = sent[1]["messages"]
+    check("the assistant turn is replayed after the first call, tool results answer it",
+          second[1]["role"] == "assistant" and second[2]["role"] == "user"
+          and [b["type"] for b in second[2]["content"]] == ["tool_result"] * 3
+          and second[2]["content"][0]["tool_use_id"] == "id0_state")
+    check("a thinking block is in the replayed assistant content, first",
+          second[1]["content"][0]["type"] == "thinking")
+    check("the message list only grows between calls",
+          len(sent[0]["messages"]) == 1 and len(sent[1]["messages"]) == 3
+          and len(sent[2]["messages"]) == 5)
+    check("the first user turn carries the words",
+          "make a box" in sent[0]["messages"][0]["content"][-1]["text"])
+    rows = ledger.read(llm.LOG_DIR)
+    last = rows[-1] if rows else None
+    check("the ledger row records condition B and the model",
+          last is not None and last.config.get("condition") == "B"
+          and last.config.get("model") == "claude-sonnet-5-5"
+          and last.config.get("provider") == "anthropic",
+          str(last.config if last else None))
+    check("  ...and the action count",
+          last is not None and last.actions == 1 and last.scripts == 1,
+          str((last.actions, last.scripts) if last else None))
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("refusals and failures change nothing and go back as errors")
+    # ═══════════════════════════════════════════════════════════════════════
+    FAIL_NEXT["on"] = False
+    result, client, sess = run(
+        reply(("extrude_rectangle", {"body_name": "Box"})),                 # slots missing
+        reply(("no_such_action", {})),                                      # unknown tool
+        reply(ACC, BOX),
+        reply(("done", {"summary": "ok"})),
+        sess_id="oa-refuse")
+    msgs = client.requests[-1]["messages"]
+    results = [b for m in msgs if m["role"] == "user" and isinstance(m["content"], list)
+               for b in m["content"] if b.get("type") == "tool_result"]
+    check("a call with missing slots is a refusal result, not an exception",
+          results[0].get("is_error") is True and "REFUSED" in results[0]["content"],
+          str(results[0]))
+    check("an unknown tool name is an error result",
+          results[1].get("is_error") is True and "no tool" in results[1]["content"])
+    check("neither reached the CAD", len(SCRIPTS) == 1)
+
+    FAIL_NEXT["on"] = True
+    result, client, sess = run(reply(BOX), reply(ACC, BOX), reply(("done", {"summary": "x"})),
+                               sess_id="oa-fail")
+    msgs = client.requests[-1]["messages"]
+    results = [b for m in msgs if m["role"] == "user" and isinstance(m["content"], list)
+               for b in m["content"] if b.get("type") == "tool_result"]
+    check("a script that fails at the CAD is an error result naming the error",
+          results[0].get("is_error") is True and "boom" in results[0]["content"])
+    check("  ...and records no recipe entry (the part is unchanged)",
+          len(sess.recipe) == 1, str(len(sess.recipe)))
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("done on an empty design; a reply with no tool is a chat answer")
+    # ═══════════════════════════════════════════════════════════════════════
+    result, client, sess = run(reply(("done", {"summary": "nothing"})),
+                               sess_id="oa-empty")
+    check("done on an empty design says nothing was built",
+          "Nothing was built" in result.text, result.text)
+    result, client, sess = run(reply(text="A 3 mm wall is typical.", stop="end_turn"),
+                               user="how thick should a wall be?", sess_id="oa-chat")
+    check("an answer with no tool call is a chat reply, with no recipe",
+          result.kind == "chat" and "3 mm" in result.text and not sess.recipe,
+          f"{result.kind}: {result.text}")
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("the harness's guards still stand under the agent")
+    # ═══════════════════════════════════════════════════════════════════════
+    real_findings = design_checks.check_geometry     # the quiet stand-in
+    design_checks.check_geometry = lambda *a, **k: [
+        design_checks.Finding("D5", "the wall is 0.4 mm", blocking=True)]
+    try:
+        result, client, sess = run(
+            reply(ACC, BOX), reply(("done", {"summary": "finished"})),
+            reply(("done", {"summary": "finished", "give_up": [
+                {"id": "check", "why": "the 0.4 mm wall is the design"}]})),
+            sess_id="oa-open")
+    finally:
+        design_checks.check_geometry = real_findings
+    refused = client.requests[2]["messages"][-1]["content"][0]
+    check("done is REFUSED while a blocking finding is open, naming it",
+          refused.get("is_error") is True and "REFUSED" in refused["content"]
+          and "0.4 mm" in refused["content"], str(refused))
+    check("giving the finding up ends the run, and the summary says so",
+          "GIVEN UP check" in result.text and "the 0.4 mm wall is the design" in result.text,
+          result.text)
+    check("  ...as not done, in the session",
+          sess.ended.startswith("not done"), sess.ended)
+
+    real_pre = llm.check_script
+    llm.check_script = lambda script: "SyntaxError at line 1"
+    try:
+        result, client, sess = run(reply(BOX), reply(("done", {"summary": "x"})),
+                                   sess_id="oa-pre")
+    finally:
+        llm.check_script = real_pre
+    res = client.requests[-1]["messages"][-1]["content"][0]
+    check("a script the preflight rejects never reaches the CAD",
+          not SCRIPTS and res.get("is_error") is True and "SyntaxError" in res["content"],
+          str(res))
+
+    result, client, sess = run(reply(BOX, stop="max_tokens"),
+                               reply(("done", {"summary": "x"})), sess_id="oa-cut")
+    res = client.requests[-1]["messages"][-1]["content"][0]
+    check("a tool call cut off at max_tokens is not run",
+          not SCRIPTS and res.get("is_error") is True and "cut off" in res["content"],
+          str(res))
+
+    asked = []
+    real_budget = pipeline._check_budget
+    pipeline._check_budget = lambda name: asked.append(name)
+    try:
+        run(reply(("state", {})), reply(("done", {"summary": "x"})), sess_id="oa-budget")
+    finally:
+        pipeline._check_budget = real_budget
+    check("the budget is checked before EVERY model call",
+          asked == [one_agent.AGENT, one_agent.AGENT], str(asked))
+
+    pipeline.try_parametric_edit = lambda *a, **k: None
+    taken = []
+    real_lead = pipeline.lead_turn
+    real_turn = one_agent.turn
+    pipeline.lead_turn = lambda *a, **k: (taken.append("lead"),
+                                          pipeline.LeadResult("chat", "lead"))[1]
+    one_agent.turn = lambda *a, **k: (taken.append("one"),
+                                      pipeline.LeadResult("chat", "one"))[1]
+    try:
+        pipeline.handle_input("hi", [], session="oa-sel")
+        os.environ.pop("AI_CAD_AGENT")
+        pipeline.handle_input("hi", [], session="oa-sel")
+        os.environ["AI_CAD_AGENT"] = "one"
+    finally:
+        pipeline.lead_turn, one_agent.turn = real_lead, real_turn
+    check("handle_input gives the turn to the agent when selected, the lead otherwise",
+          taken == ["one", "lead"], str(taken))
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("rewind goes through the existing replay")
+    # ═══════════════════════════════════════════════════════════════════════
+    pipeline.revert_design_to = lambda marker, params, design: {
+        "status": "success", "state": body_state(marker)}
+    change = {"change": "number", "entry": 1, "slot": "height_mm", "to": 30}
+    result, client, sess = run(
+        reply(ACC, BOX), reply(("rewind", {"changes": [change]})),
+        reply(("done", {"summary": "taller"})), sess_id="oa-rewind")
+    msgs = client.requests[-1]["messages"]
+    res = [b for m in msgs if m["role"] == "user" and isinstance(m["content"], list)
+           for b in m["content"] if b.get("type") == "tool_result"]
+    check("a rewind replays the recipe with the new number, no model call for it",
+          res[2].get("is_error") is not True and len(SCRIPTS) == 2
+          and sess.recipe[0]["args"]["height_mm"] == 30
+          and len(client.requests) == 3, f"{res[2]} scripts={len(SCRIPTS)}")
+    result, client, sess = run(
+        reply(("rewind", {"changes": [change]})), reply(("done", {"summary": "x"})),
+        sess_id="oa-rewind-empty")
+    res = client.requests[-1]["messages"][-1]["content"][0]
+    check("a rewind with nothing built is refused with the reason",
+          res.get("is_error") is True and "nothing built" in res["content"], str(res))
+    result, client, sess = run(
+        reply(ACC, BOX), reply(("rewind", {"changes": [{"change": "number", "entry": 9,
+                                                   "slot": "height_mm", "to": 3}]})),
+        reply(("done", {"summary": "x"})), sess_id="oa-rewind-bad")
+    res = client.requests[-1]["messages"][-1]["content"][0]
+    check("a change the harness cannot apply is a refusal, and the part is as it was",
+          res.get("is_error") is True and "REFUSED" in res["content"]
+          and sess.recipe[0]["args"]["height_mm"] == 25 and len(SCRIPTS) == 1, str(res))
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("done is held to the acceptance list (MAX-44)")
+    # ═══════════════════════════════════════════════════════════════════════
+    def tool_results(client):
+        return [b for m in client.requests[-1]["messages"]
+                if m["role"] == "user" and isinstance(m["content"], list)
+                for b in m["content"] if b.get("type") == "tool_result"]
+
+    TALL = ("accept", {"items": [{"id": "tall", "says": "the box is 60 mm tall",
+                                  "kind": "size", "axis": "z", "mm": 60, "tol_mm": 1}]})
+    result, client, sess = run(
+        reply(BOX), reply(("done", {"summary": "all good"})),
+        reply(ACC), reply(("done", {"summary": "all good"})), sess_id="oa-nolist")
+    res = tool_results(client)
+    check("building and calling done with no acceptance list is refused",
+          res[1].get("is_error") is True and "no acceptance list" in res[1]["content"],
+          str(res[1]))
+    check("  ...and declaring it lets the same done through, completed",
+          result.text.startswith("all good") and sess.ended == "completed",
+          f"{result.text!r} {sess.ended}")
+
+    result, client, sess = run(
+        reply(TALL, BOX), reply(("done", {"summary": "a tall box, as asked"})),
+        reply(("done", {"summary": "a 25 mm box",
+                        "give_up": [{"id": "tall", "why": "the block is only 25 mm"}]})),
+        sess_id="oa-fails")
+    res = tool_results(client)
+    refusal_text = next(b["content"] for b in res if "REFUSED" in b.get("content", ""))
+    check("a failing measured item refuses done with the item and the number",
+          "tall" in refusal_text and "25.000 mm" in refusal_text
+          and "60 mm tall" in refusal_text, refusal_text)
+    check("  ...and the part and the session are untouched by the refusal",
+          len(sess.recipe) == 1 and len(SCRIPTS) == 1)
+    check("giving it up ends the run NOT DONE, in the session",
+          sess.ended == "not done (1 acceptance item not met)", sess.ended)
+    check("the summary carries the agent's words AND the measured result",
+          result.text.startswith("a 25 mm box") and "GIVEN UP tall" in result.text
+          and "25.000 mm" in result.text and "the block is only 25 mm" in result.text,
+          result.text)
+    last = ledger.read(llm.LOG_DIR)[-1]
+    check("the ledger row says not done, and counts the items",
+          last.ended == "not done (1 acceptance item not met)"
+          and (last.items, last.items_passed, last.items_given_up) == (2, 1, 1),
+          str((last.ended, last.items, last.items_passed, last.items_given_up)))
+    check("the saved list holds the item, so the next turn is held to it",
+          [i["id"] for i in sess.acceptance] == ["tall"])
+    result, client, sess2 = run(
+        reply(("done", {"summary": "again"})),
+        reply(("done", {"summary": "again", "give_up": [
+            {"id": "tall", "why": "still only 25 mm, as before"}]})),
+        sess_id="oa-fails", history=[])
+    check("the next turn is shown the list it inherits",
+          "THE ACCEPTANCE LIST SO FAR" in client.requests[0]["messages"][0]["content"][-1]["text"]
+          and "tall" in client.requests[0]["messages"][0]["content"][-1]["text"])
+    check("  ...and its done is refused until that item passes or is given up",
+          "REFUSED" in tool_results(client)[0]["content"]
+          and sess2.ended.startswith("not done"), sess2.ended)
+
+    # The list cannot be softened in silence.
+    LOOSE = ("accept", {"items": [{"id": "tall", "says": "the box is 20+ mm tall",
+                                   "kind": "size", "axis": "z", "min_mm": 20}]})
+    result, client, sess = run(reply(TALL), reply(LOOSE, BOX),
+                               reply(("done", {"summary": "tall enough"})),
+                               sess_id="oa-loosen")
+    check("an item rewritten to pass is accepted but reported as revised, with the first ask",
+          sess.ended == "completed" and "REVISED 1x" in result.text
+          and "59 to 61" in result.text.split("first asked:")[-1], result.text)
+    res = tool_results(client)
+    check("  ...and the agent is told it was a revision",
+          "revised" in res[1]["content"], res[1]["content"])
+
+    result, client, sess = run(reply(("accept", {"items": [{"id": "x", "says": "s",
+                                                             "kind": "size"}]})),
+                               reply(("done", {"summary": "x"})), sess_id="oa-badlist")
+    res = tool_results(client)
+    check("a list entry with no number to check is refused with the reason",
+          res[0].get("is_error") is True and "REFUSED" in res[0]["content"]
+          and not sess.acceptance, str(res[0]))
+
+    result, client, sess = run(
+        reply(("accept", {"items": [{"id": "look", "says": "looks like a box",
+                                     "kind": "stated"}]}), BOX),
+        reply(("done", {"summary": "a box"})), sess_id="oa-stated")
+    check("a judgement is reported NOT MEASURED, never passed, and does not block",
+          "NOT MEASURED look" in result.text and "PASS look" not in result.text
+          and sess.ended == "completed", result.text)
+    res = tool_results(client)
+    check("  ...and the agent is warned that nothing measurable is on the list",
+          "judgement" in res[0]["content"], res[0]["content"])
+
+    # A run that builds and never says done is not "completed".
+    saved = one_agent.MAX_AGENT_CALLS
+    one_agent.MAX_AGENT_CALLS = 2
+    try:
+        result, client, sess = run(reply(TALL, BOX), reply(("check", {})),
+                                   reply(("done", {"summary": "x"})), sess_id="oa-nodone")
+    finally:
+        one_agent.MAX_AGENT_CALLS = saved
+    check("building without ever calling done ends not done, with the numbers",
+          sess.ended == "not done (stopped without `done`)"
+          and "without `done`" in result.text and "FAIL tall" in result.text,
+          f"{sess.ended}: {result.text}")
+
+    # The geometric kinds ask the kernel, through the one entry point.
+    GAP = ("accept", {"items": [{"id": "gap", "says": "0.5 mm between the parts",
+                                 "kind": "clearance", "a": "Box", "b": "Box",
+                                 "min_mm": 0.5}]})
+    real_measure = one_agent._measure
+    seen = []
+    one_agent._measure = lambda q, **a: (seen.append((q, a)),
+                                          {"verdict": "clear", "gap_mm": 0.2})[1]
+    try:
+        result, client, sess = run(reply(GAP, BOX), reply(("done", {"summary": "x"})),
+                                   reply(("check", {})),
+                                   reply(("done", {"summary": "x", "give_up": [
+                                       {"id": "gap", "why": "no second body to space"}]})),
+                                   sess_id="oa-gap")
+    finally:
+        one_agent._measure = real_measure
+    refusal_text = next(b["content"] for b in tool_results(client)
+                        if "REFUSED" in b.get("content", ""))
+    check("a measured gap that is too small refuses done with the kernel's number",
+          "gap 0.200 mm" in refusal_text and seen[0][0] == "clearance", refusal_text)
+    check("  ...and only done and check asked the kernel (done, check, done), never a build step",
+          len(seen) == 3 and seen[0] == ("clearance", {"a": "Box", "b": "Box"}),
+          str(seen))
+    result, client, sess = run(reply(GAP, BOX), reply(("done", {"summary": "x"})),
+                               sess_id="oa-gap-nokernel")
+    check("with no kernel to measure it the item is NOT MEASURED, and done is not blocked",
+          "NOT MEASURED gap" in result.text and sess.ended == "completed", result.text)
+
+    # The REAL checks, not the quiet stand-in: a plain box has no finish (D1).
+    design_checks.check_geometry = REAL_CHECK
+    try:
+        result, client, sess = run(
+            reply(ACC, BOX), reply(("done", {"summary": "a box"})),
+            reply(("done", {"summary": "a box", "give_up": [
+                {"id": "check", "why": "a sharp-edged box is what was asked"}]})),
+            sess_id="oa-real")
+    finally:
+        design_checks.check_geometry = lambda *a, **k: []
+    check("the real checks make a box with no finish a blocking item, and done refuses it",
+          any("REFUSED" in b.get("content", "") and "fillet" in b["content"].lower()
+              for b in tool_results(client)), str(tool_results(client)))
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("the guarded script tool (MAX-45)")
+    # ═══════════════════════════════════════════════════════════════════════
+    GUARDED = []
+    GUARD_REPLY = {"on": None}
+    real_guarded = pipeline.run_script_guarded
+
+    def fake_guarded(script, expect):
+        GUARDED.append((script, expect))
+        if GUARD_REPLY["on"] is not None:
+            return GUARD_REPLY["on"]
+        n = len(LIVE["state"].get("timeline") or []) + 1
+        LIVE["state"] = body_state(n)
+        return {"status": "success", "stdout": "", "error": None, "state": LIVE["state"],
+                "render_updated": False,
+                "postconditions": {"held": True, "measured": {"volume_mm3": {
+                    "before": 10000.0, "after": 9875.0, "delta": -125.0}}}}
+
+    pipeline.run_script_guarded = fake_guarded
+    os.environ["AI_CAD_BACKEND"] = "kernel"
+    CODE = "set_body('Box', body('Box').cut(Part.makeBox(5, 5, 5)))"
+    EXPECT = {"volume": "decrease", "bodies": 1}
+    SCRIPT = ("script", {"code": CODE, "expect": EXPECT, "why": "notch the corner"})
+    try:
+        tl_script = next(t for t in one_agent.tools() if t["name"] == "script")
+        check("`script` is a tool; code and expect are required",
+              set(tl_script["input_schema"]["required"]) == {"code", "expect"}
+              and "volume" in tl_script["description"]
+              and "rolls the whole script back" in tl_script["description"])
+        GUARDED.clear()
+        before_rows = len(guarded_script.read(llm.LOG_DIR))
+        result, client, sess = run(reply(ACC, BOX), reply(SCRIPT),
+                                   reply(("done", {"summary": "notched box"})),
+                                   sess_id="oa-script")
+        res = tool_results(client)
+        check("a script that held reaches the kernel once, with its declaration",
+              GUARDED == [(CODE, EXPECT)], str(GUARDED))
+        check("  ...and the model is told it held, with the volume",
+              res[2].get("is_error") is not True and "postcondition held" in res[2]["content"]
+              and "-125" in res[2]["content"], str(res[2]))
+        check("  ...it is a recipe entry whose action is `script`, with the code and expect",
+              [e["action"] for e in sess.recipe] == ["extrude_rectangle", "script"]
+              and sess.recipe[1]["args"] == {"code": CODE, "expect": EXPECT}
+              and sess.recipe[1]["plan_step"] == 2, str(sess.recipe[1]))
+        check("  ...and a plan step, so rewind can name it",
+              sess.plan["steps"][1] == "[script] notch the corner", str(sess.plan["steps"]))
+        rows = guarded_script.read(llm.LOG_DIR)[before_rows:]
+        check("  ...and its shape is logged with its outcome and declared direction",
+              len(rows) == 1 and rows[0]["outcome"] == "ok" and rows[0]["volume"] == "decrease"
+              and rows[0]["calls"] == guarded_script.shape(CODE)["calls"], str(rows))
+        check("  ...and the run ended completed (the list held)", sess.ended == "completed",
+              sess.ended)
+
+        # A violated postcondition: the kernel rolled it back.
+        GUARD_REPLY["on"] = {
+            "status": "failure", "stdout": "", "state": body_state(1),
+            "error": "PostconditionError: rolled back",
+            "postconditions": {"held": False, "violated": [
+                "volume: declared a decrease, the design measured +0.000 mm3 (10000.000 -> 10000.000)"]}}
+        before_rows = len(guarded_script.read(llm.LOG_DIR))
+        result, client, sess = run(
+            reply(ACC, BOX), reply(SCRIPT), reply(("done", {"summary": "box"})),
+            sess_id="oa-script-miss")
+        res = tool_results(client)
+        check("a script that missed is an error result with the numbers and 'as it was'",
+              res[2].get("is_error") is True and "ROLLED BACK" in res[2]["content"]
+              and "+0.000 mm3" in res[2]["content"] and "exactly as it was" in res[2]["content"],
+              str(res[2]))
+        check("  ...and records nothing in the recipe or the plan",
+              [e["action"] for e in sess.recipe] == ["extrude_rectangle"]
+              and len(sess.plan["steps"]) == 1)
+        rows = guarded_script.read(llm.LOG_DIR)[before_rows:]
+        check("  ...and is logged as rolled back, naming the kind of miss",
+              rows and rows[0]["outcome"] == "rolled_back" and rows[0]["violated"] == ["volume"],
+              str(rows))
+        GUARD_REPLY["on"] = {"status": "failure", "stdout": "", "state": body_state(1),
+                             "error": "Traceback...\nValueError: boom"}
+        result, client, sess = run(reply(ACC, BOX), reply(SCRIPT),
+                                   reply(("done", {"summary": "box"})), sess_id="oa-script-raise")
+        res = tool_results(client)
+        check("a script that raised is a failure with the error, not a rollback",
+              res[2].get("is_error") is True and "boom" in res[2]["content"]
+              and "ROLLED BACK" not in res[2]["content"], str(res[2]))
+        GUARD_REPLY["on"] = None
+
+        # What is refused before the CAD is asked.
+        GUARDED.clear()
+        for what, args, word in (
+            ("no declaration", {"code": CODE}, "expect"),
+            ("a declaration with no volume", {"code": CODE, "expect": {"bodies": 1}}, "expect.volume"),
+            ("an empty script", {"code": " ", "expect": EXPECT}, "empty"),
+            ("a script that swallows a failed operation",
+             {"code": "try:\n    set_body('Box', body('Box').cut(Part.makeBox(1,1,1)))\n"
+                      "except Exception:\n    pass", "expect": EXPECT}, "except"),
+        ):
+            result, client, sess = run(reply(ACC, BOX), reply(("script", args)),
+                                       reply(("done", {"summary": "box"})), sess_id="oa-script-bad")
+            res = tool_results(client)
+            check(f"{what}: refused, with a reason naming it",
+                  res[2].get("is_error") is True and word in res[2]["content"], str(res[2]))
+        check("  ...and none of them reached the kernel", GUARDED == [])
+        os.environ["AI_CAD_BACKEND"] = "fusion"
+        result, client, sess = run(reply(ACC, BOX), reply(SCRIPT),
+                                   reply(("done", {"summary": "box"})), sess_id="oa-script-fusion")
+        res = tool_results(client)
+        check("on Fusion (frozen) the tool says it needs Athena's own CAD",
+              res[2].get("is_error") is True and "Athena's own CAD" in res[2]["content"]
+              and GUARDED == [], str(res[2]))
+        os.environ["AI_CAD_BACKEND"] = "kernel"
+
+        # Replay: rewind, undo and a reopened file run the script again, guarded.
+        pipeline.run_script_in_fusion = fake_script
+        entry = {"seq": 1, "action": "script", "plan_step": 1,
+                 "args": {"code": CODE, "expect": EXPECT}}
+        GUARDED.clear()
+        error, replayed, state = pipeline._replay_entries([entry], None, body_state(1))
+        check("replaying a script step sends the same code with the same declaration",
+              error == "" and GUARDED == [(CODE, EXPECT)] and replayed[0]["action"] == "script",
+              f"{error!r} {GUARDED}")
+        GUARD_REPLY["on"] = {
+            "status": "failure", "stdout": "", "state": body_state(1),
+            "error": "PostconditionError: rolled back\n- bbox: 'Box' z extent is 40.000 mm, declared 20 to 20"}
+        error, replayed, state = pipeline._replay_entries([entry], None, body_state(1))
+        check("a replay whose postconditions no longer hold FAILS, naming the script and the number",
+              error.startswith("script (recipe step 1)") and "40.000 mm" in error
+              and replayed == [], error)
+        GUARD_REPLY["on"] = None
+        import rewind_edit
+        recipe = [{"seq": 0, "action": "extrude_rectangle", "plan_step": 1,
+                   "args": {"body_name": "Box", "length_mm": 20, "width_mm": 20,
+                            "height_mm": 25}}, entry | {"plan_step": 2}]
+        plan = {"parameters": [], "steps": ["[extrude_rectangle] box", "[script] notch"]}
+        refusal = rewind_edit.apply(recipe, plan, [{"change": "number", "entry": 2,
+                                                    "slot": "code", "to": 1}])
+        check("a number change aimed at a script is refused, saying to remove it and rewrite",
+              isinstance(refusal, str) and "[script]" in refusal and "no slots" in refusal,
+              str(refusal))
+        shown = rewind_edit.numbered(recipe)
+        check("the recipe the agent is shown lists the script as a numbered step",
+              "2. [script] code=" in shown, shown)
+    finally:
+        pipeline.run_script_guarded = real_guarded
+        os.environ.pop("AI_CAD_BACKEND", None)
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("ask_user, the call ceiling and the key")
+    # ═══════════════════════════════════════════════════════════════════════
+    result, client, sess = run(reply(("ask_user", {"question": "how wide?"})),
+                               reply(("done", {"summary": "ok"})), sess_id="oa-ask")
+    got = client.requests[1]["messages"][-1]["content"][0]
+    check("the person's answer is the tool result", got["content"] == "make it 20 mm",
+          str(got))
+    saved = one_agent.MAX_AGENT_CALLS
+    one_agent.MAX_AGENT_CALLS = 2
+    try:
+        result, client, sess = run(reply(("state", {})), reply(("state", {})),
+                                   reply(("state", {})), sess_id="oa-cap")
+    finally:
+        one_agent.MAX_AGENT_CALLS = saved
+    check("a run that never calls done stops at the ceiling and says so",
+          len(client.requests) == 2 and "without `done`" in result.text,
+          result.text)
+    llm.use_provider(CLOUD)
+    llm._client = None
+    os.environ.pop("ANTHROPIC_API_KEY")
+    try:
+        one_agent.ensure_provider()
+        said = ""
+    except pipeline.PipelineError as exc:
+        said = str(exc)
+    check("selecting the agent with no key is a message naming the variable",
+          "ANTHROPIC_API_KEY" in said, said)
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("the runtime is chosen by AI_CAD_AGENT, and the pipeline is the default")
+    # ═══════════════════════════════════════════════════════════════════════
+    os.environ.pop("AI_CAD_AGENT")
+    check("unset, the condition is pipeline", ledger.condition_now() == "pipeline")
+    os.environ["AI_CAD_AGENT"] = "one"
+    check("with the agent selected and no condition, it is B",
+          ledger.condition_now() == "B")
+    os.environ["AI_CAD_CONDITION"] = "K"
+    check("an explicit condition wins", ledger.condition_now() == "K")
+    os.environ.pop("AI_CAD_CONDITION")
+finally:
+    llm.use_provider(CLOUD)
+    llm._client = None
+    os.environ.pop("AI_CAD_AGENT", None)
+
+raise SystemExit(report(min_checks=82))

@@ -671,7 +671,7 @@ for _phrase, _action in (
         ("inset lip 1.5 deep", "extrude_rectangle"),
         ("shoulder at 0.7 x height", "revolve_outline"),
         ("rim flaring out 6", "revolve_outline"),
-        ("waist narrowing", "revolve_curved_profile"),
+        ("waist narrowing", "revolve_outline"),
         ("soft-square section", "extrude_outline"),
         ("recessed 1.5 deep", "face_pocket"),
         ("cable pass-through", "face_pocket"),
@@ -759,20 +759,16 @@ check("  ...and given the four cases, so it is not a vague exhortation",
       and "changes direction" in _planner.INSTRUCTIONS)
 
 # A BOW HAS A HEIGHT AS WELL AS A MAGNITUDE, and the knowledge says so because
-# leaving it out does not leave it open: `revolve_curved_profile` puts the bow
-# at exactly half the height, which is what built `20260906_014421` as a lens.
-# This is knowledge and prompt only — no check enforces it, and the one that
-# was written for it was measured and reverted (see CLAUDE.md). What IS pinned
-# is that the claim stays TRUE of the action it is about.
+# leaving it out does not leave it open: the removed `revolve_curved_profile`
+# put the bow at exactly half the height, which is what built `20260906_014421`
+# as a lens. This is knowledge and prompt only — no check enforces it, and the
+# one that was written for it was measured and reverted (see CLAUDE.md).
 import fusion_actions as _fa  # noqa: E402
 
 check("SKETCH_CRAFT asks where the fullest point sits, not only how far out",
       "SAY WHERE THE FULLEST POINT IS" in SKETCH_CRAFT)
 check("  ...and names the shape that follows from leaving it out",
       "is a lens rather than a vase" in SKETCH_CRAFT)
-check("  ...and the action it is about really does put the bow at mid-height",
-      "MID-HEIGHT" in _fa.get("revolve_curved_profile").planner_note.upper(),
-      "the knowledge would otherwise assert something the catalog denies")
 # The planner is TOLD, separately: the knowledge check above passes with the
 # instruction deleted from the prompt.
 check("the planner is told to place every part of the form it names",

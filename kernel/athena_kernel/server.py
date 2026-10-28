@@ -24,8 +24,8 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import (PROTOCOL, assembly, helpers, mesh, model, ops,  # noqa: E402
-               render, state)
+from . import (PROTOCOL, assembly, guard, helpers, measure, mesh,  # noqa: E402
+               model, ops, pick, render, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
@@ -35,7 +35,7 @@ def script_globals():
     return {
         "App": App, "Part": Part, "math": math, "V": helpers.V,
         "ops": ops, "model": model, "helpers": helpers,
-        "assembly": assembly,
+        "assembly": assembly, "measure": measure, "pick": pick,
         "KernelError": model.KernelError,
         "doc": model.doc,
         "body": model.shape_of, "get_body": model.get_body,
@@ -48,6 +48,23 @@ def script_globals():
         "round_loop": helpers.round_loop, "cap_face": helpers.cap_face,
         "flat_faces": helpers.flat_faces, "pick_edges": helpers.pick_edges,
         "one_solid": helpers.one_solid,
+    }
+
+
+def bare_globals():
+    """What a script gets with `bare: true`: FreeCAD, and the document's bodies.
+
+    Condition K of the benchmark (`FRONTIER.md` §4.3, `BENCHMARK.md` §7) is a
+    model with a CAD kernel and nothing of Athena's. `ops`, `assembly` and
+    `helpers` are the action catalog's kernel half, so a bare script cannot
+    see them; what is left is FreeCAD's own API and the four calls that put a
+    shape in the design, change it, read it back and take it out, without
+    which `state` and `render` would have nothing to show.
+    """
+    return {
+        "App": App, "Part": Part, "math": math,
+        "add_body": model.add_body, "set_body": model.set_shape,
+        "body": model.shape_of, "remove_body": model.remove_body,
     }
 
 
@@ -99,13 +116,16 @@ def _state():
 
 
 def _autosave():
-    path = os.environ.get("ATHENA_KERNEL_AUTOSAVE")
+    """Save the active design where a restarted kernel will find it. Returns
+    that file, or None when nothing was saved."""
+    path = model.autosave_path(model.active_design())
     if not path:
-        return
+        return None
     try:
         model.doc().saveCopy(path)
     except Exception:
-        pass
+        return None
+    return path
 
 
 def _render(request):
@@ -118,18 +138,59 @@ def _render(request):
         return False
 
 
+class PostconditionFailed(Exception):
+    """A guarded script's declared postconditions were not met. Raised INSIDE
+    the script's transaction so the ordinary failure path aborts it."""
+
+    def __init__(self, violated, measured):
+        super().__init__("; ".join(violated))
+        self.violated, self.measured = violated, measured
+
+
+def _guard_snapshot():
+    """Every body as `guard` reads it: volume, validity, pieces, through-holes,
+    exact box, and a key that changes exactly when the body does."""
+    prints = model.fingerprint()
+    snap = {}
+    for obj in model.bodies():
+        shape = model.shape_of(obj)
+        bb = model.bbox(shape)
+        snap[obj.Label] = {
+            "volume": shape.Volume,
+            "valid": bool(shape.Solids) and shape.isValid(),
+            "lumps": state.lump_count(shape),
+            "holes": model.genus(shape),
+            "bbox": [bb.XMin, bb.YMin, bb.ZMin, bb.XMax, bb.YMax, bb.ZMax],
+            "key": (prints.get("body:" + obj.Label), round(shape.Volume, 3)),
+        }
+    return snap
+
+
 def handle_execute_script(request):
     script = request.get("script") or ""
     document = model.doc()
     out = io.StringIO()
+    # `expect` makes it a GUARDED script (guard.py): the change it declares is
+    # checked inside the transaction, and a miss aborts it. A bad declaration
+    # is refused before anything runs.
+    expect = None
+    if request.get("expect") is not None:
+        expect, problems = guard.parse(request["expect"])
+        if problems:
+            return {"status": "failure", "stdout": "", "state": _state(),
+                    "error": "ValueError: the script was NOT run; its postconditions "
+                             "cannot be read: " + "; ".join(problems),
+                    "render_updated": False, "rollback": {"aborted": False}}
     before_log = len(model.timeline())
     before = model.fingerprint()
     before.pop("params", None)
+    snapshot = _guard_snapshot() if expect is not None else None
     document.openTransaction("script")
     try:
         code = compile(script, SCRIPT_NAME, "exec")
         with contextlib.redirect_stdout(out):
-            exec(code, script_globals())
+            exec(code, bare_globals() if request.get("bare") else
+                 script_globals())
         # A script that changed the design without going through an
         # operation still has to show up in the log, or the harness reads it
         # as one that built nothing. Parameters alone are not a build step:
@@ -140,20 +201,38 @@ def handle_execute_script(request):
         if len(model.timeline()) == before_log and after != before:
             model.log(_script_kind(script), base="Script")
         document.recompute()
+        held = None
+        if expect is not None:
+            bad, measured = guard.verify(snapshot, _guard_snapshot(), expect)
+            if bad:
+                raise PostconditionFailed(bad, measured)
+            held = {"held": True, "measured": measured}
         document.commitTransaction()
-    except BaseException:
+    except BaseException as exc:
+        violated = exc if isinstance(exc, PostconditionFailed) else None
         error = _short_error()
+        if violated is not None:
+            error = ("PostconditionError: the script ran, but its declared "
+                     "postconditions were not met, so it was rolled back and the "
+                     "design is exactly as it was:\n- " + "\n- ".join(violated.violated))
         try:
             document.abortTransaction()
-        except Exception as exc:
-            error += f"\n(rollback failed: {exc})"
-        return {"status": "failure", "stdout": out.getvalue(), "error": error,
-                "state": _state(), "render_updated": False,
-                "rollback": {"aborted": True}}
+        except Exception as exc2:
+            error += f"\n(rollback failed: {exc2})"
+        reply = {"status": "failure", "stdout": out.getvalue(), "error": error,
+                 "state": _state(), "render_updated": False,
+                 "rollback": {"aborted": True}}
+        if violated is not None:
+            reply["postconditions"] = {"held": False, "violated": violated.violated,
+                                       "measured": violated.measured}
+        return reply
     model.remember(document)
-    _autosave()
-    return {"status": "success", "stdout": out.getvalue(), "error": None,
-            "state": _state(), "render_updated": _render(request)}
+    reply = {"status": "success", "stdout": out.getvalue(), "error": None,
+             "state": _state(), "render_updated": _render(request),
+             "autosave": _autosave()}
+    if held is not None:
+        reply["postconditions"] = held
+    return reply
 
 
 def handle_get_state(request):
@@ -179,26 +258,36 @@ def handle_revert(request):
                           "design that early (it was restarted since)"),
                 "render_updated": False,
                 "rollback": {"undone": 0, "complete": False}}
-    _autosave()
     return {"status": "success", "stdout": "", "error": None,
             "state": _state(), "render_updated": False,
-            "rollback": {"undone": dropped, "complete": True}}
+            "rollback": {"undone": dropped, "complete": True},
+            "autosave": _autosave()}
 
 
 def handle_new_document(request):
-    model.new_document(str(request.get("label") or "Athena"))
+    label = str(request.get("label") or "Athena")
+    design = request.get("design")
+    if design:
+        model.new_design(str(design), label)
+    else:
+        model.new_document(label)
     return {"status": "success", "stdout": "NEW DOCUMENT", "error": None,
-            "state": _state(), "render_updated": False}
+            "state": _state(), "render_updated": False,
+            "autosave": _autosave()}
 
 
 def handle_open_document(request):
     path = str(request.get("path") or "")
-    opened = App.openDocument(path)
-    opened.UndoMode = 1
-    App.setActiveDocument(opened.Name)
-    if opened.getObject(model.META) is None:
-        raise model.KernelError(f"{path} is not an Athena design")
-    model.history(opened)
+    design = request.get("design")
+    if design:
+        model.open_design(str(design), path)
+    else:
+        opened = App.openDocument(path)
+        opened.UndoMode = 1
+        App.setActiveDocument(opened.Name)
+        if opened.getObject(model.META) is None:
+            raise model.KernelError(f"{path} is not an Athena design")
+        model.history(opened)
     return {"status": "success", "stdout": "", "error": None,
             "state": _state(), "render_updated": False}
 
@@ -208,6 +297,23 @@ def handle_save_document(request):
     model.doc().saveCopy(path)
     return {"status": "success", "stdout": path, "error": None,
             "state": {}, "render_updated": False}
+
+
+def handle_close_document(request):
+    """Close a design for good. Answers `closed: false` for one not held."""
+    design = str(request.get("design") or "")
+    if not design:
+        raise model.KernelError("close_document needs a design")
+    closed = model.close_design(design)
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "closed": closed}
+
+
+def handle_designs(request):
+    """Which designs are open, which are saved aside, and which is active."""
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, **model.designs(),
+            "active": model.active_design()}
 
 
 def handle_export(request):
@@ -240,6 +346,14 @@ def handle_mesh(request):
                    "deflection_mm": payload["deflection_mm"]}
     return {"status": "success", "stdout": "", "error": None, "state": {},
             "render_updated": False, "mesh": payload}
+
+
+def handle_measure(request):
+    """Answer one measurement (`measure.py`). Reads the design, changes nothing:
+    no transaction, no log entry, no history step."""
+    answer = measure.run(request.get("query"), request.get("args"))
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "measurement": answer}
 
 
 def handle_render(request):
@@ -345,12 +459,40 @@ HANDLERS = {
     "new_document": handle_new_document,
     "open_document": handle_open_document,
     "save_document": handle_save_document,
+    "close_document": handle_close_document,
+    "designs": handle_designs,
     "export": handle_export,
     "mesh": handle_mesh,
+    "measure": handle_measure,
     "render": handle_render,
     "describe": handle_describe,
     "lookup": handle_lookup,
 }
+
+
+#: The requests that act on a design's document. One that names a design
+#: (`design`: the front end's session id) finds it activated first, so the
+#: part it reads or changes is that design's and nobody else's.
+ON_A_DESIGN = frozenset({
+    "execute_script", "get_state", "revert", "save_document", "export",
+    "mesh", "measure", "render"})
+
+
+def _dispatch(kind, request):
+    handler = HANDLERS.get(kind)
+    if handler is None:
+        return {"status": "failure", "stdout": "", "state": {},
+                "error": f"unknown request type {kind!r}",
+                "render_updated": False}
+    design = request.get("design")
+    try:
+        if design and kind in ON_A_DESIGN:
+            model.activate(str(design))
+        return handler(request)
+    except BaseException as exc:
+        return {"status": "failure", "stdout": "",
+                "error": f"{type(exc).__name__}: {exc}",
+                "state": _state(), "render_updated": False}
 
 
 def _send(payload):
@@ -389,19 +531,8 @@ def main():
         kind = request.get("type")
         if kind == "quit":
             break
-        handler = HANDLERS.get(kind)
         started = time.time()
-        if handler is None:
-            reply = {"status": "failure", "stdout": "", "state": {},
-                     "error": f"unknown request type {kind!r}",
-                     "render_updated": False}
-        else:
-            try:
-                reply = handler(request)
-            except BaseException as exc:
-                reply = {"status": "failure", "stdout": "",
-                         "error": f"{type(exc).__name__}: {exc}",
-                         "state": _state(), "render_updated": False}
+        reply = _dispatch(kind, request)
         reply["request_id"] = request.get("request_id")
         reply["seconds"] = round(time.time() - started, 3)
         reply["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S")

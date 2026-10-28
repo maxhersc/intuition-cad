@@ -37,7 +37,7 @@ pipeline.py — run_pipeline(brief)
       │                                                │  the action catalog:
       │   Fusion:  fusion_request.json / fusion_response.json  ← Athena Action Runner
       │   Kernel:  the same protocol, answered by Athena's own kernel
-      │         (state + stdout + render.png)           ─┘  43 typed operations
+      │         (state + stdout + render.png)           ─┘  42 typed operations
       │                                                    in fusion_actions.py
       ├── GEOMETRY REVIEW      analysisAgent → critiqueAgent → rebuild
       └── materialsPlanningAgent → one fixed script applies the material
@@ -75,8 +75,8 @@ default. On the kernel there is no CAD window, so the Mac app draws the part
 itself, and the review pictures are drawn by the kernel and written to the same
 `latest_render*.png` files.
 
-All 43 catalog actions have a kernel implementation; `enclosure` and `fitted_case`
-expand into kernel operations. The kernel test modules (`tests/test_kernel*.py`)
+All 37 catalog actions that have a Fusion template have a kernel implementation;
+`gear_train` and `assemble_gears` expand into kernel operations. The kernel test modules (`tests/test_kernel*.py`)
 drive a real kernel and skip when none is installed.
 
 ---
@@ -397,7 +397,7 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | Env var | Default | Description |
 |---|---|---|
 | `NVIDIA_API_KEY` | — (required) | Your free key from build.nvidia.com (`nvapi-...`). `NVIDIA_API_TOKEN` is accepted as an alias. |
-| `NVIDIA_MODEL` | `nvidia/nemotron-3-super-120b-a12b` | General model for the reasoning agents. **The setting that decides whether a run finishes.** See [Choosing models](#choosing-models). |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | General model for the reasoning agents. **The setting that decides whether a run finishes.** See [Choosing models](#choosing-models). |
 | `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write CAD code (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Vision model for the review agents. Must be vision-capable. Benchmark it on your account first: `python model_bench.py --vision`. |
 | `NVIDIA_REVIEW_MODEL` | same as `NVIDIA_MODEL` | Model for the agents that **judge** work (design gate, inspector, critic). Worth setting to a different model. |
@@ -415,6 +415,19 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_MAX_RUN_CALLS` | off | Agent-call ceiling for one run. |
 | `AI_CAD_LESSONS` | `1` | Carry failures that happened in **more than one** previous run into the builder's prompt, read out of `self_correction_logs/`. No model is asked what was learned. |
 | `AI_CAD_LEDGER` | `1` | Append one row per run to `self_correction_logs/runs.jsonl`. `python ledger.py` groups the rows by configuration. |
+| `AI_CAD_EDIT_STREAM` | `1` | Append one row per edit event (proposed, accepted, rejected, undone, reverted) to `self_correction_logs/edits.jsonl`. Local only, nothing is sent. `python edit_stream.py` summarises it, `--rows` shows it, `--delete` removes it. |
+| `AI_CAD_CONDITION` | `pipeline` | The benchmark condition a run is recorded as in the ledger (`FRONTIER.md` §4.3): `A`, `K`, `B`, `B2`, `D` or `pipeline`. Anything else is recorded as `unknown`. Unset with `AI_CAD_AGENT=one`, it is `B`. |
+| `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | Seconds the harness waits before each of its own retries of a call refused for a transient reason (429/502/503/504, no connection), on top of the SDK's. `off` turns it off. |
+| `AI_CAD_MODEL_RETRIES` | `2` | The model client's own retries of a call, before the harness layer above. |
+| `AI_CAD_MODEL_TIMEOUT` | `300` (NVIDIA), `600` (Anthropic) | Seconds a single attempt may take. |
+| `AI_CAD_AGENT` | `pipeline` | Which runtime: the ten-agent `pipeline` on NVIDIA, or `one`, ONE agent with native tool use on the Anthropic provider (`FRONTIER.md` §5). `one` needs `ANTHROPIC_API_KEY` and switches the provider for the process. |
+| `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high` picks the one agent's model from the table in `providers.py`: `claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`. Fixed for the whole run. |
+| `AI_CAD_MODEL` | — | Pins the one agent's model outright, over `AI_CAD_EFFORT`. |
+| `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The Anthropic model research extraction runs on. |
+| `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The Anthropic model that judges a render. |
+| `AI_CAD_DELEGATE` | — | `1` with `AI_CAD_AGENT=one` is condition B2 (`FRONTIER.md` §6.6): the agent gets a `delegate` tool that hands bounded jobs to cheap workers on copies of the part, and the ledger row is `B2`. Kernel only. |
+| `AI_CAD_WORKER_MODEL` | `claude-haiku-5-5` | The model `delegate` workers run on. |
+| `AI_CAD_KERNEL_POOL` | `3` | Kernel processes the pool holds: the most `delegate` workers that run at once. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
 | `AI_CAD_BACKEND` | `fusion` | Which CAD a run builds in. `kernel` builds in Athena's own kernel, which Athena starts itself. See `CAD_BACKEND.md`. |
@@ -571,14 +584,14 @@ The design and the reasoning come from [Meta-Harness](https://arxiv.org/abs/2603
 
 ## Supported Operations
 
-The pipeline builds through `fusion_actions.py`'s **catalog** of 43 typed,
+The pipeline builds through `fusion_actions.py`'s **catalog** of 37 typed,
 self-verifying operations. The builder names an action and fills its slots, and
 each action checks its own outcome and raises rather than reporting success on a
 shell that shelled nothing or a join that left two bodies.
 
 - **Bodies**: revolve (straight, stepped and curved profiles, and outlines),
   extrude (rectangle, polygon, ellipse, arbitrary outline), loft, sweep a handle,
-  rods, shelled bodies, enclosures and fitted cases
+  rods and shelled bodies
 - **Cuts & features**: hole, pocket (cut and face), slot, groove, flute band,
   counterbore, void clearing, angled cut, perforated surfaces, radial ribs, chamfer,
   fillet, engraved or raised text

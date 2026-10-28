@@ -1889,9 +1889,9 @@ def _fake_action_run(script):
 
 
 ACTION_TURNS = [
-    {"tool": "run_action", "action": "revolve_profile",
-     "args": {"body_name": "MugBody", "rim_dia_mm": 85, "foot_dia_mm": 72,
-              "height_mm": 95}},
+    {"tool": "run_action", "action": "revolve_outline",
+     "args": {"body_name": "MugBody",
+              "stations_mm": "36,0; 39.25,47.5; 42.5,95"}},
     {"tool": "run_action", "action": "shell_bodies",           # typo
      "args": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"}},
     {"tool": "run_action", "action": "shell_body",
@@ -2042,7 +2042,7 @@ for label, bounces_forever, expect_error in [
               f"{rounds['n']} builds, cap {pipeline.MAX_ACTION_BOUNCES}")
         check("  ...and says which action is missing",
               "emboss_text" in raised)
-        check("  ...and lists what does exist", "revolve_profile" in raised)
+        check("  ...and lists what does exist", "revolve_outline" in raised)
     else:
         check("  ...having replanned exactly once", rounds["n"] == 2,
               f"{rounds['n']} builds")

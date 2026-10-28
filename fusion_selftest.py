@@ -18,8 +18,8 @@ So this drives the real bridge and asserts what the prompts promise:
   * the helpers the agents are told they have are actually injected;
   * EVERY action in the catalog actually builds — each template is rendered and
     executed in a scratch document and reported by name. Until this existed the
-    templates were only ever syntax-checked, which is the standard sweep_handle
-    met while carrying two real geometry defects;
+    templates were only ever syntax-checked, which is the standard the old handle
+    action met while carrying two real geometry defects;
   * poly() closes a profile, and profile_of() explains an empty one;
   * a cylinder reports a real base_footprint_mm2 and a cone reports ~0 —
     the check that distinguishes a mug from the cone this system once built;
@@ -149,9 +149,9 @@ def _indent(text, prefix):
 # one against real Fusion, which is a stronger guarantee than the cheatsheet has
 # ever had" — and until now this file did not import fusion_actions at all. So
 # thirteen templates shipped having only ever been syntax-checked, which is the
-# exact standard `sweep_handle` met while carrying two real geometry defects
-# (a path built below the origin, a section on a plane that was not across it).
-# Neither was findable without running it.
+# exact standard the old handle action met while carrying two real geometry
+# defects (a path built below the origin, a section on a plane that was not
+# across it). Neither was findable without running it.
 #
 # THREE SCRIPTS, NOT ONE, and the split is geometric rather than tidy. A
 # cut-extrude in Fusion consumes every body it passes through, and
@@ -404,48 +404,14 @@ CATALOG_GROUPS = [
                                  "spacing_x_mm": 140, "count_y": 1,
                                  "spacing_y_mm": 1}),
     ]),
-    # ONE. A revolve makes a body, a correct shell hollows that same body, and
-    # the handle sweeps with JoinFeatureOperation. Two means the shell removed
-    # a side instead of a cap and the body came apart — the exact signature.
-    ("a vessel: revolve, shell, swept handle", 1, [
-        ("revolve_profile", {"body_name": "MugBody", "rim_dia_mm": 85,
-                             "foot_dia_mm": 72, "height_mm": 95}),
+    # ONE. A revolve makes a body and a correct shell hollows that same body.
+    # Two means the shell removed a side instead of a cap and the body came
+    # apart — the exact signature.
+    ("a vessel: revolve, shell", 1, [
+        ("revolve_outline", {"body_name": "MugBody",
+                            "stations_mm": "36,0; 39.25,47.5; 42.5,95"}),
         ("shell_body", {"body_name": "MugBody", "wall_mm": 3.5,
                         "open_face": "top"}),
-        # The opening the plan states, not the bulge: 30 deep x 61 tall clears
-        # both HUMAN_FACTORS floors. `wall_mm` MATCHES THE SHELL ABOVE, which
-        # is the whole point of the slot — an earlier fixture had no wall to
-        # check against and buried the ends 5.5 mm into a 3.5 mm one, so this
-        # group built a handle inside the mug and passed on its body count.
-        #
-        # THE TWO ATTACHMENT DIAMETERS ARE THE BODY'S OWN, AT THE TWO HEIGHTS
-        # THE HANDLE LANDS. This revolve runs Ø85 at z=95 to Ø72 at z=0, so
-        # r(z) = 36 + 6.5 z / 95: Ø73.6 at z=12 and Ø83.5 at z=84. The fixture
-        # used to state ONE diameter (80) for both, which is neither — it is
-        # 3.2 mm inside the wall at the top and 3.2 mm outside it at the
-        # bottom, so the lower end fused nothing. That fixture passed, because
-        # a join that fuses nothing still leaves one BODY; what it leaves is
-        # one body in two LUMPS, which is what the count below now reads.
-        ("sweep_handle", {"body_name": "MugBody", "attach_dia_mm": 83.49,
-                          "attach_dia_bottom_mm": 73.64,
-                          "wall_mm": 3.5, "top_z_mm": 84, "bottom_z_mm": 12,
-                          "clear_depth_mm": 30, "section_dia_mm": 11}),
-        # And the other half of the same idea: re-cut the space that had to
-        # stay clear, so anything the handle pushed into the cup comes back
-        # out. On a handle that landed correctly this removes NOTHING, which
-        # is exactly why a plan can commit to it in advance — and it is the
-        # only step in this file whose success includes "changed nothing".
-        # The void tapers with the body, and the offset is along the surface
-        # NORMAL rather than radial: a shell of thickness t leaves the
-        # interior at r(z) - t/cos(a), not r(z) - t. On this mug that is
-        # 3.5082 rather than 3.5, and the 0.008 mm difference is not academic
-        # — measured against Fusion, cutting at the naive r - t shaved
-        # 168.77 mm3 off the WALL and reported it as an intrusion, while
-        # r - t/cos(a) found nothing to cut, which is the correct answer for
-        # a handle that landed properly.
-        ("clear_void", {"body_name": "MugBody", "inner_dia_mm": 78.12,
-                        "inner_dia_bottom_mm": 65.46, "from_z_mm": 3.5,
-                        "to_z_mm": 96}),
     ]),
     # Two bodies in, one out: that is what `join` means, and a count of 2 says
     # the combine silently did nothing.
@@ -465,8 +431,8 @@ CATALOG_GROUPS = [
     # AFTER the cut deliberately: r_surface comes off the bounding box, so a
     # band raised first would move the radius the cut then measures against.
     ("a turned ring: revolve, a groove cut in, a band raised out", 1, [
-        ("revolve_profile", {"body_name": "Tumbler", "rim_dia_mm": 70,
-                             "foot_dia_mm": 62, "height_mm": 120}),
+        ("revolve_outline", {"body_name": "Tumbler",
+                            "stations_mm": "31,0; 33,60; 35,120"}),
         # THE DIAMETER AT THE RING'S OWN HEIGHT, not the widest section. This
         # tumbler runs Ø70 at z=120 to Ø62 at z=0, so r(z) = 31 + 4 z / 120:
         # Ø66 at z=60 and Ø62.8 at z=12. The fixture stated neither and the
@@ -496,8 +462,8 @@ CATALOG_GROUPS = [
     # last for the ring group's reason — a band standing proud moves the
     # bounding box the next call would measure against.
     ("a fluted band: 10 flutes cut in, then 8 ribs raised out", 1, [
-        ("revolve_profile", {"body_name": "Fluted", "rim_dia_mm": 70,
-                             "foot_dia_mm": 70, "height_mm": 120}),
+        ("revolve_outline", {"body_name": "Fluted",
+                            "stations_mm": "35,0; 35,60; 35,120"}),
         # Ø6 cutters 1.5 deep on a Ø70 body put each axis at r=36.5, so the
         # inner edge reaches 33.5 — exactly 1.5 inside the surface. Ten of them
         # sit 22.9 mm apart, well clear of merging into fewer profiles.
@@ -559,11 +525,10 @@ CATALOG_GROUPS = [
                         "open_face": "bottom"}),
     ]),
     ("a stacked vessel: a body, a neck standing on it, joined", 1, [
-        ("revolve_profile", {"body_name": "Bottle", "rim_dia_mm": 60,
-                             "foot_dia_mm": 60, "height_mm": 199.3}),
-        ("revolve_profile", {"body_name": "Neck", "rim_dia_mm": 28,
-                             "foot_dia_mm": 28, "height_mm": 25,
-                             "base_z_mm": 195}),
+        ("revolve_outline", {"body_name": "Bottle",
+                            "stations_mm": "30,0; 30,99.65; 30,199.3"}),
+        ("revolve_outline", {"body_name": "Neck",
+                            "stations_mm": "14,195; 14,207.5; 14,220"}),
         # NAMED AS THE RESULT, then worked on under that name — the shape 13
         # of the 21 logged [combine] steps are written in ("join 'Neck' into
         # 'Bottle' as 'Vessel'"). The shell is the point: a rename that only
@@ -582,12 +547,10 @@ CATALOG_GROUPS = [
     # took someone to reach for it in a real build. A NEGATIVE bulge is used
     # for the waist so the sign actually travels through the slot system.
     ("a curved silhouette: an arc swell, and a spline waist", 2, [
-        ("revolve_curved_profile", {"body_name": "Belly", "rim_dia_mm": 70,
-                                    "foot_dia_mm": 62, "height_mm": 120,
-                                    "bulge_mm": 12, "profile_kind": "arc"}),
-        ("revolve_curved_profile", {"body_name": "Waist", "rim_dia_mm": 64,
-                                    "foot_dia_mm": 64, "height_mm": 120,
-                                    "bulge_mm": -8, "profile_kind": "spline"}),
+        ("revolve_outline", {"body_name": "Belly",
+                            "stations_mm": "31,0,12; 35,120; 0,120"}),
+        ("revolve_outline", {"body_name": "Waist",
+                            "stations_mm": "32,0,-8; 32,120; 0,120"}),
     ]),
     # TWO bodies, because neither of these joins the other, and the group
     # exists to put the two new PROFILE shapes in front of real Fusion. Both
@@ -739,32 +702,6 @@ CATALOG_GROUPS = [
         ("joint_limit", {"joint_name": "LidHinge", "min_angle_deg": 0,
                          "max_angle_deg": 110}),
     ], {"components": 2, "joints": 1, "component_bodies": 2}),
-    # THE ENCLOSURE MACRO, both ways it is used. Screws is the closure with
-    # the most pieces — a shelled base, a lid on its rim, four bosses fused
-    # into the corners, four pilots and four lid holes — so a piece that
-    # fused nothing or split a body shows here as a count other than two.
-    ("an enclosure: a base, a lid on its rim, corner bosses and lid holes", 2, [
-        ("enclosure", {"length_mm": 93.5, "width_mm": 65, "height_mm": 30,
-                       "closure": "screws", "corner_r_mm": 5}),
-    ]),
-    # A CASE ROUND AN ARTICLE: a rounded block, the mouth and the wider
-    # cavity under the lip cut out of it, then its bottom and top loops
-    # broken. A cut that split the body or a fillet that took the rim shows
-    # as a body count other than one.
-    ("a fitted case round a phone: concentric corners, a lip, broken edges", 1, [
-        ("fitted_case", {"article_length_mm": 147.6, "article_width_mm": 71.6,
-                         "article_thickness_mm": 7.8,
-                         "article_corner_r_mm": 10}),
-    ]),
-    # PLAIN, then the [hinge] it exists for: the hinge refuses a lid that is
-    # not standing on its base and flush on the hinge side, so this is the
-    # proof that the enclosure leaves both parts where a hinge can find them.
-    ("an enclosure with a hinged lid: plain closure, then knuckles and pin", 3, [
-        ("enclosure", {"length_mm": 80, "width_mm": 60, "height_mm": 40,
-                       "closure": "plain", "base_body": "Box"}),
-        ("hinge", {"base_body": "Box", "lid_body": "Lid", "edge": "max_y",
-                   "pin_dia_mm": 4}),
-    ]),
     # A SECOND joint kind, because `joint_limit` reads a different Fusion
     # object for a slider than for a revolute (`slideLimits` vs
     # `rotationLimits`) and converts a different unit (mm vs degrees) — the
@@ -1047,7 +984,7 @@ CATALOG_GROUPS = [
     # the first action in the catalog to drill along a direction that is
     # neither an origin axis nor the normal of some plane a sketch could sit
     # on. It gets there by sweeping ONE cutter in the xZ meridian and
-    # patterning the rest round — a composition of `sweep_handle`'s path idiom
+    # patterning the rest round — a composition of a path sweep
     # with `pattern_circular`'s, neither of which has been run TOGETHER.
     #
     # TWO is what a cutter that missed the body leaves: the combine consumes
@@ -1065,8 +1002,8 @@ CATALOG_GROUPS = [
     # 16.7 deg slope crosses 3.13 mm of wall — so every one of the 16 must
     # break through, and the template's genus count is what says they did.
     ("a perforated bowl: holes drilled through a round side", 1, [
-        ("revolve_profile", {"body_name": "Bowl", "rim_dia_mm": 90,
-                             "foot_dia_mm": 60, "height_mm": 50}),
+        ("revolve_outline", {"body_name": "Bowl",
+                            "stations_mm": "30,0; 37.5,25; 45,50"}),
         ("shell_body", {"body_name": "Bowl", "wall_mm": 3,
                         "open_face": "top"}),
         ("perforate_surface", {"body_name": "Bowl", "hole_dia_mm": 4,
@@ -1090,8 +1027,8 @@ CATALOG_GROUPS = [
     # z=40, Ø37.5 at z=45 and Ø31 at z=58. Those are the body's OWN diameters
     # at the heights each band lands, not the widest section.
     ("a ribbed boss: fins that fade out, then a band of grooves", 1, [
-        ("revolve_profile", {"body_name": "Boss", "rim_dia_mm": 30,
-                             "foot_dia_mm": 60, "height_mm": 60}),
+        ("revolve_outline", {"body_name": "Boss",
+                            "stations_mm": "30,0; 22.5,30; 15,60"}),
         # Standing 10 mm proud at the foot and NOTHING at the top: the rib
         # runs out into the surface rather than stopping in a step, which is
         # the whole point of stating a height at each end.

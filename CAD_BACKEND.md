@@ -29,7 +29,7 @@ is the same kernel with a far smaller surface, pip-installable, and trivially
 testable. It loses on two things this product has: it is a library, so there is
 nothing to fork and no application for the user to open the part in, and it
 has no assembly solver, so hinges, joint limits and gear trains (9 assembly
-and 8 mechanism actions of the catalog's 41) would have to be built from
+and 8 mechanism actions of the catalog's 37) would have to be built from
 nothing.
 
 ## 2. What "fork" should mean
@@ -167,7 +167,7 @@ them.**
    `top_opening_mm2`, `through_holes`, `max_overhang_deg`, `disjoint_lumps`,
    `tangent_edges`, `fillet_radii_mm`, `open_ends`, ...). All of them are
    arithmetic over faces, edges, loops and shells, which OpenCASCADE exposes.
-3. **The action catalog's public face**: the 41 ids, their slots, their planner
+3. **The action catalog's public face**: the 37 ids, their slots, their planner
    notes and their outcome guards. Plans, the gate, `run_actions` batching and
    the recipe trim all key on these.
 
@@ -432,7 +432,7 @@ that Athena starts itself. Fusion is still the default and is untouched.
 | 0 spike | done (section 9) |
 | 1 the seam | done differently: `backend.py` is the switch and `llm.py` routes each bridge function. Nothing was extracted into a new module |
 | 2 the bridge and the state | done: `kernel_client.py`, `kernel/athena_kernel/server.py`, `model.py`, `state.py` |
-| 3 to 6 the catalog | done: all 42 actions run on the kernel (`enclosure` as the kernel operations it expands into) |
+| 3 to 6 the catalog | done: all 42 actions (41 now: `sweep_handle` was removed, MAX-26) run on the kernel (`enclosure` was removed in OBJECT_TOOLS.md step 3: 40; `revolve_profile`, `revolve_curved_profile` and `clear_void` in step 4: 37 now) |
 | 7 preflight and prompts | partly: a kernel preflight, and kernel sheets for the geometry builder, the materials builder and the materials planner. The planner, the gate and the reviewers read the same text as on Fusion |
 | 8 display | mostly: the kernel tessellates and draws the four review views; the bridge sends the mesh after every change; the Mac app draws it in the conversation, has a CAD picker in Settings, and its onboarding no longer asks for Fusion when Athena's own CAD is chosen. The app has not been looked at on a screen |
 | 9 the fork | not started |
@@ -448,8 +448,11 @@ red.
 | parameters, body makers, shell, fillet, chamfer, hole, pocket, void, combine, delete, handle | `ops.py` | `test_kernel` | checked per commit |
 | curved and stepped revolves, outlines, polygon, ellipse, loft, rod, face pocket, counterbore, slot, groove, patterns | `ops.py` | `test_kernel` | checked per commit |
 | parts, joints, limits, pin and socket, hinge | `assembly.py` | `test_kernel` | checked per commit |
-| flutes, perforations, ribs, angled cut, text | `surface.py` | `test_kernel` | 51 of 51 caught |
+| flutes, perforations, ribs, angled cut, text | `surface.py` | `test_kernel` | 51 of 51 caught; after the MAX-47 rewrite (features read the body's real surface) and the faults its live runs found, 32 more: 27 caught first time, and the 5 that were not each got a test (or had the code removed) and were then caught |
 | gears, double gears, motion links, trains | `gears.py` | `test_kernel_gears` | 61: 59 caught, 2 change nothing observable |
+| selectors (`pick.py`, `made_by` in `model.py`), the general `sweep` (MAX-26) | `pick.py`, `ops.py` | `test_kernel_select`, `test_kernel_sweep` | 28 mutations in `ops.py`, `pick.py`, `model.py` and `fusion_actions.py`: 21 caught first time; 3 more after a test was added (a replaced shape with the same face count, a bar lying on a face) or the pattern was fixed (the join's piece count); 4 change nothing observable (the record's length, guarded by the per-face comparison; a taken name, which `add_body` refuses too; the corners-first selector guard, whose re-pick finds nothing to redo; the volume check alone, which does fire through the two pipe-setting mutations) |
+| the core operations (MAX-26, second slice): `extrude_profile`, `revolve_section`, `loft_sections`, `drill`, `mirror`, `transform`, `split`, `pattern_along`, `offset_body`, `thicken`, `draft`, `text_on_face` | `core.py`, `ops.py` | `test_kernel_core` | 130 guards broken on purpose in three groups. Profiles (47): 37 caught first time, 2 more after a test (a profile of three collinear points, an operation that is none of new, join, cut), 8 change nothing observable (the kernel's own `isClosed`, the new body's volume against area x length, `add_body`'s own name check, the centroid on the axis, the loft's volume and length checks). drill, mirror, transform, split, pattern_along (52): 40 caught after the compound-condition mutations were redone and a 65-holes test added, 12 change nothing observable (a hole's coplanar exit, the genus checks, which the common-volume check pre-empts, the volume and centre of a mirror image or a moved body, the sum of a split's halves, `add_body`'s name check). offset, thicken, draft, text (31): 20 caught, 11 change nothing observable (a valid solid, the right volume sign, a draft's face count, a font that exists). |
+| distance, clearance, interference, wall thickness, section (read-only; MAX-43) | `measure.py` | `test_kernel_measure`, `test_backend` | 38 on `measure.py` and the server: 34 caught first time, the 3 that were not (the walk downhill, the unit normal, a sheet's refusal) each got a test and were caught; 1 changes nothing observable (the wall ray's choice of the first crossing, guarded twice over). 6 more on `llm.measure`: 5 caught, the sixth (its timeout) after the constant was made different from the default |
 
 ### Measured
 
@@ -537,8 +540,66 @@ linear; it is now under 2. A cold start is about a second.
   Fusion way. That costs nothing but a replan on a plan that would have run.
 - **The kernel has its own settings folder** (`FREECAD_USER_HOME`), so it
   neither reads nor writes a FreeCAD the user has installed.
+- **Several designs open at once (MAX-62, 2026-10-24).** The kernel held one
+  document, so after a switch in the Mac app's sidebar the part in it was the
+  last one built and `sync_session` read that as `FOREIGN`. A request now
+  names its design (`design`, the front end's session id). The kernel keeps
+  the four most recently used open, one FreeCAD document each with its own
+  undo history, saves the least recently used into `~/Library/Application
+  Support/Athena/open-designs/<pid>/` and closes it when a fifth is named,
+  and reopens it, history included, the next time it is named. A request that
+  names none acts on the active document, as before. `llm.use_design` is how
+  the pipeline names it (`handle_input`, `sync_session`, every metered run);
+  the bridge, the mesh and an export name it too. Crash recovery follows: the
+  kernel autosaves each design to its own file and the client reopens up to
+  four after a restart. Tests: `test_kernel_designs`.
+- **A design is a file (MAX-63, 2026-10-27).** `design_file.py` and
+  `design_store.py` save a design as `<name>.athena`, one plain JSON file
+  holding its recipe, plan and spec, and open it by replaying the recipe into
+  the kernel (`DESIGN_FILES.md`). The kernel itself did not change. Tests:
+  `test_design_file` (no kernel), `test_kernel_design_file`,
+  `test_design_file_bridge`.
 - **Text** is drawn in the DejaVu Sans that FreeCAD ships. The fork should
   carry its own font file; `kernel/fonts/` is looked in first.
+
+### Kernel pool (MAX-30, `kernel_pool.py`)
+
+`FRONTIER.md` §6.6 needs more than one kernel: independent work (variants of a
+feature, a proposal built on a copy while the user keeps editing) cannot queue
+behind `kernel_client.shared()`'s lock. `kernel_pool.KernelPool` is that, and
+nothing else:
+
+- **Members.** Up to `AI_CAD_KERNEL_POOL` (default 3) `Kernel` processes,
+  started on the first `fork` that needs one. Each has its own folder under the
+  pool's root: `FREECAD_USER_HOME`, autosave path, store, log, and a set of
+  render paths (`member.render_paths()`, passed as `render=` so pictures never
+  land in another kernel's files). `release(member)` closes its forked designs
+  and hands it out again, same process; `shutdown()` (also at exit) stops every
+  member and removes the folder. A full pool raises `PoolFull`, or waits when
+  `fork(..., wait=seconds)`.
+- **Fork.** `pool.fork(design)` has the source (`kernel_client.shared()` unless
+  the pool was given one) `save_document` the design into the member's folder
+  and the member `open_document` it under the same design id. The recipe's
+  operation log travels in the file, so the checks read the fork as they read
+  the original. The copy is also the member's crash-recovery file until its
+  first script succeeds. A fork of a design the source does not hold is
+  refused (it would otherwise create an empty one in the source). Naming a
+  design activates it in the source, so the source's previously active design is
+  re-touched afterwards; its least-recently-used order is otherwise as it was.
+- **Used by** `delegate.py` (B2, `FRONTIER.md` §6.6), which forks the lead's
+  design per build/diagnose worker and releases it when the worker ends,
+  whether it reported, failed or timed out.
+- **Default path.** Unchanged: `kernel_client.py` was not edited, the pool is
+  never created by it, and a process that never calls `fork` starts nothing.
+- **Measured** (`tests/test_kernel_pool.py`, this Mac, 10 cores, 2026-10-28):
+  two forks built different things in parallel threads and ended different,
+  the original untouched; a fork killed by `os._exit` came back in a new
+  process holding its last good step (or, if it had built nothing, the copy)
+  with the original and the other fork unaffected; shutdown left none of the
+  five pids alive (`ps`). Two 100-hole plates (about 1 s of boolean work each):
+  2.05 to 2.11 s in series on one kernel, 1.09 to 1.18 s in parallel on two,
+  1.8x on average over three rounds. A fork took 0.7 s with a process to start
+  and 0.01 s into one already running.
 
 ### Not verified
 
@@ -575,6 +636,14 @@ linear; it is now under 2. A cold start is about a second.
   the part to follow. On the kernel a parameter drives nothing, so the fast
   path reports that nothing moved and the full pipeline runs. The replay in
   decision 5 is not built.
+- **The pool under load.** One timing on one 10-core laptop, two workers.
+  Memory per member (each is a full FreeCAD) and three or more in parallel
+  are not measured; nothing in the app or pipeline uses the pool yet, and
+  `delegate.py` (FRONTIER.md §6.6) is the only user of the pool: two members
+  are tested, no run with a live model has used it, and B2 waits for the
+  baseline.
+  A fork copies a design as saved, so a design the source is part-way through
+  changing is copied at its last finished script, never mid-script.
 - **Sessions.** The kernel can save and open a design file, and the session
   code does not use that yet: a new process starts from an empty design.
 - **The Mac app on a screen.** The app compiles, its reducer is tested, and
@@ -662,6 +731,17 @@ Each step is its own commit or PR, suite green per commit.
    the editor, the parts library or any new action. A Fusion bug is fixed
    only if it blocks the measurement in step 3. `CLAUDE.md` states the
    freeze, so a session does not extend the add-in by habit.
+
+   **Done 2026-10-27 (MAX-57).** `Action.kernel_only` marks an action that
+   exists only as a kernel operation: Fusion's `ids()`, `get()` and
+   `available()` leave it out and `render` refuses it with a message saying
+   Fusion is frozen. `tests/test_fusion_freeze.py` holds the set of 37 actions
+   that have a Fusion template and fails by name when a new id gains one
+   (shown failing on a catalog entry added on purpose, with the refusal
+   removed, and with the Fusion listing unfiltered). A kernel-only action must
+   have no template or expansion and be in `KERNEL_PORTED`. `CLAUDE.md` states
+   the freeze under **The Fusion bridge**. Not enforced: the add-in, `llm.py`
+   and the Mac app, which a test cannot tell from a fix.
 3. **Measure the fillet gap.** OpenCASCADE's fillet is weaker than Fusion's,
    and on the kernel a failure is refused, not worked round (section 10,
    "Fillets on hard geometry"). It is the one quality loss this removal is
@@ -699,8 +779,7 @@ Each step is its own commit or PR, suite green per commit.
      plain refusal saying Fusion was removed and when;
    - tests: `test_addin_helpers`, `test_selftest`, `test_unattended_fusion`,
      the Fusion half of `test_cheatsheet` and of `test_backend`, and the
-     Fusion cases in any module that switches backends (`test_fitted_case`,
-     `test_materials`). Every assertion floor is re-set from what still runs,
+     Fusion cases in any module that switches backends (`test_materials`). Every assertion floor is re-set from what still runs,
      never lowered to pass;
    - the Mac app: the CAD picker, the Settings CAD tab and the onboarding
      card that asks for Fusion (`ContentView.swift`, `SettingsView.swift`,

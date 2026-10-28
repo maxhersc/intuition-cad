@@ -28,6 +28,10 @@ import types
 
 import design_checks
 import fusion_actions
+
+#: What Fusion lists. A kernel-only action (`Action.kernel_only`) has no Fusion
+#: template, planner view or sample; `test_backend` and `test_kernel_*` cover it.
+FUSION_ACTIONS = tuple(a for a in fusion_actions.ACTIONS if not a.kernel_only)
 import llm
 
 # One valid argument set per action. Kept complete on purpose: the loop below
@@ -35,26 +39,9 @@ import llm
 # than being skipped — the vacuity failure this suite has hit before.
 SAMPLE = {
     "user_parameters": {"names": "body_dia, wall", "values_mm": "85, 3.5"},
-    "revolve_profile": {"body_name": "MugBody", "rim_dia_mm": 85,
-                        "foot_dia_mm": 72, "height_mm": 95},
-    # A real swell, and rim != foot: with bulge 0 the action refuses outright,
-    # and with rim == foot a template that dropped one diameter would render
-    # identically to one that reads both.
-    "revolve_curved_profile": {"body_name": "Vase", "rim_dia_mm": 70,
-                               "foot_dia_mm": 62, "height_mm": 200,
-                               "bulge_mm": 14, "profile_kind": "arc"},
     "extrude_rectangle": {"body_name": "Plate", "length_mm": 100,
                           "width_mm": 100, "height_mm": 10},
     "shell_body": {"body_name": "MugBody", "wall_mm": 3.5, "open_face": "top"},
-    # A CORRECT TWO-FINGER MUG HANDLE, which the action refused until now: the
-    # opening is 30 deep x 61 tall, over both HUMAN_FACTORS floors (>= 25 and
-    # >= 45). `wall_mm` is what the mug is actually shelled to, and the slot is
-    # the OPENING rather than the bulge — the previous fixture stated a bulge
-    # and its own comment then got the conversion wrong (it called 36 - 11 a
-    # 25 mm opening; the path is a centreline, so it is 36 - 5.5 = 30.5).
-    "sweep_handle": {"body_name": "MugBody", "attach_dia_mm": 85,
-                     "wall_mm": 3.5, "top_z_mm": 84, "bottom_z_mm": 12,
-                     "clear_depth_mm": 30, "section_dia_mm": 11},
     "fillet_edges": {"body_name": "MugBody", "radius_mm": 2},
     "chamfer_edges": {"body_name": "Plate", "distance_mm": 1},
     # A negative X on purpose: a coordinate is the one length that may be
@@ -79,11 +66,6 @@ SAMPLE = {
     "flute_band": {"body_name": "MugBody", "count": 10, "flute_dia_mm": 6,
                    "depth_mm": 1.5, "from_z_mm": 30, "to_z_mm": 70,
                    "surface_dia_mm": 85},
-    # A vessel's own cavity, re-cut: Ø85 body with a 3.5 wall leaves Ø78
-    # inside, one wall of floor under it, and a top set ABOVE the rim so the
-    # cut certainly breaks the surface.
-    "clear_void": {"body_name": "MugBody", "inner_dia_mm": 78,
-                   "from_z_mm": 3.5, "to_z_mm": 96},
     "counterbore": {"body_name": "Plate", "center_x_mm": -15, "center_y_mm": 8,
                     "clearance_dia_mm": 4.5, "head_dia_mm": 8,
                     "head_depth_mm": 4},
@@ -111,19 +93,6 @@ SAMPLE = {
     # Between two gears the values are DERIVED, so the sample leaves them out.
     "motion_link": {"link_name": "Mesh12", "joint_one": "J1",
                     "joint_two": "J2"},
-    # Off the default on every slot a sample can reach, screws so every
-    # piece renders, and an off-centre box so the bosses follow the centre.
-    "enclosure": {"length_mm": 93.5, "width_mm": 65, "height_mm": 30,
-                  "closure": "screws", "wall_mm": 2.4, "lid_mm": 2.5,
-                  "corner_r_mm": 5, "center_x_mm": 10, "center_y_mm": -4,
-                  "screw": "M2.5", "base_body": "Case", "lid_body": "Cover"},
-    # Off the default on every slot: a sharp-cornered article would leave
-    # the cavity square, so give it a radius the concentric arithmetic uses.
-    "fitted_case": {"article_length_mm": 170, "article_width_mm": 48,
-                    "article_thickness_mm": 21, "article_corner_r_mm": 6,
-                    "wall_mm": 2.4, "clearance_mm": 0.3, "lip_mm": 2,
-                    "edge_r_mm": 1.5, "center_x_mm": 5, "center_y_mm": -3,
-                    "body_name": "Sleeve"},
     "hinge": {"base_body": "Box", "lid_body": "Lid", "edge": "max_x",
               "pin_dia_mm": 4, "knuckles": 3, "span_mm": 40,
               "clearance_mm": 0.3, "gap_mm": 0.5, "wall_mm": 2.4,
@@ -270,7 +239,7 @@ check("every action has a sample to render",
       f"missing: {sorted(set(fusion_actions.ids()) - set(SAMPLE))}; "
       f"stale: {sorted(set(SAMPLE) - set(fusion_actions.ids()))}")
 
-for action in fusion_actions.ACTIONS:
+for action in FUSION_ACTIONS:
     code = _safe_render(action.id)
     if not code:
         continue
@@ -292,90 +261,6 @@ for action in fusion_actions.ACTIONS:
 # ── the templates must obey the geometry conventions the cheatsheet documents ─
 
 section("a template is executed verbatim, so its conventions must be right")
-# revolve_profile put the RIM at POSITIVE sketch-y, which — on the very same
-# xZ-runs-downward convention the SWEEP check below pins — hangs every body
-# it builds BELOW the origin (z runs -height..0, not 0..height). Invisible on
-# a plain cylinder (both caps read the same), and confirmed live: TWO logged
-# runs report bounding_box_mm z: [-100, 0] and [-219.3, 0] straight off this
-# template. The second one stacked a second revolve on top by hand, following
-# the same (wrong) sign, and built a water bottle with its neck attached BELOW
-# the body: a wide opening where the spout should be, standing on a closed,
-# unstable nub. design_checks._neck_orientation_findings catches the built
-# SYMPTOM of this; this pins the template CAUSE.
-revolve = _safe_render("revolve_profile")
-revolve_tree = ast.parse(revolve)
-_poly_call = next(n for n in ast.walk(revolve_tree)
-                   if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-                   and n.func.id == "poly")
-_poly_ys = [elt.elts[1] for elt in _poly_call.args[1].elts]
-check("revolve_profile sketches the rim at NEGATIVE sketch-y, as the "
-      "cheatsheet says",
-      all(isinstance(y, ast.UnaryOp) and isinstance(y.op, ast.USub)
-          or (isinstance(y, ast.Constant) and y.value == 0)
-          for y in _poly_ys),
-      f"poly() y-values: {[ast.dump(y) for y in _poly_ys]} — positive "
-      f"height hangs the body below the origin")
-
-# Neither of these can be run from here — that needs a live Fusion, which is
-# what fusion_selftest.py is for. What CAN be checked is that the shipped
-# template agrees with the convention the cheatsheet documents and the logged
-# builds confirm, because the two disagreeing is how both of these got in.
-# sweep_handle had never been executed once when they were found: no geometry
-# build on record post-dates the catalog landing.
-sweep = _safe_render("sweep_handle")
-
-# ON xZ, SKETCH-Y RUNS DOWNWARD. geometryAgent's REVOLVE recipe says so in
-# capitals and every logged vessel confirms it — poly() with negative y built a
-# body running z=0..97. The template used POSITIVE values, which puts the
-# handle below the origin, under the body it is meant to join.
-arc_pts = re.findall(r"p3d\(([^)]*)\)", sweep)
-ys = [p.split(",")[1].strip() for p in arc_pts if "," in p]
-check("sweep_handle sketches its path DOWNWARD on xZ, as the cheatsheet says",
-      bool(ys) and all(y.startswith("-") for y in ys),
-      f"sketch-Y values: {ys} — positive puts the handle below the origin")
-
-# THE SECTION MUST SIT ON THE PATH AND ACROSS IT. The template sketched it on
-# xYConstructionPlane, which is neither — the "floating hook" the cheatsheet's
-# own SWEEP recipe uses setByDistanceOnPath to avoid.
-check("  ...and builds the section plane from the path, not a standard plane",
-      "setByDistanceOnPath" in sweep)
-check("  ...so the section is not sketched on a standard plane",
-      "xYConstructionPlane" not in sweep and "yZConstructionPlane" not in sweep,
-      "a circle on a standard plane is not across the path — the floating hook")
-
-# The two arithmetic properties the template exists to get right, since both
-# are mistakes the record is full of when a builder does it by hand.
-check("  ...halves the section diameter for addByCenterRadius",
-      re.search(r"addByCenterRadius\([\s\S]{0,160}?mm\([\d.]+ / 2\.0\)", sweep)
-      is not None,
-      "6 of 7 logged hand-written sweeps passed the diameter in as the radius")
-# Read off the AST rather than the text: the middle point's sketch-Y must be
-# the MEAN of the two ends' rather than any other expression over them, and a
-# substring test cannot tell "(top + bottom) / 2.0" from "(top - bottom) / 2.0".
-_sweep_tree = ast.parse(sweep)
-_mid = next((n for n in ast.walk(_sweep_tree)
-             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-             and n.func.attr == "addByThreePoints"), None)
-# The middle point's height is now carried by a name (the ends move when the
-# embed is solved, so the arc is built from variables) — so the property is
-# asserted where it is DEFINED. Evaluating the p3d argument itself stopped
-# being possible and, more to the point, stopped being the claim: what must be
-# true is that z_mid is the MEAN of the two ends, and a substring test cannot
-# tell "(top + bottom) / 2.0" from "(top - bottom) / 2.0".
-_zmid = next((n.value for n in ast.walk(_sweep_tree)
-              if isinstance(n, ast.Assign) and len(n.targets) == 1
-              and getattr(n.targets[0], "id", "") == "z_mid"), None)
-_want_mid = (SAMPLE["sweep_handle"]["top_z_mm"]
-             + SAMPLE["sweep_handle"]["bottom_z_mm"]) / 2.0
-check("  ...and places the middle point at the ends' mid-height",
-      _zmid is not None
-      and abs(eval(ast.unparse(_zmid)) - _want_mid) < 1e-9,     # noqa: S307
-      f"an asymmetric arc's furthest point is not the reach it states: "
-      f"{ast.unparse(_zmid) if _zmid else 'no z_mid assignment'}")
-check("  ...and the middle point is the one that carries it",
-      _mid is not None and ast.unparse(_mid.args[1]) == "p3d(x_mid, -z_mid)",
-      ast.unparse(_mid.args[1]) if _mid else "no addByThreePoints call")
-
 # ── shell_body picked the SIDE of every vessel it was ever asked to hollow ───
 # Run 20260813_233134 called this action THIRTEEN times and was told
 # "shelled 'MugBody' wall 4.0 mm, volume now 25446.9 mm3" every time — the same
@@ -461,9 +346,9 @@ check("  ...and reports the volume it started from, not only the one it ended at
 # and EXAMPLE_PLAN's finishing step no longer chamfers its mug's base; that is
 # pinned in test_knowledge_consistency, not here.)
 # None of these can be executed from here either, so what is pinned is the same
-# thing sweep_handle's section pins: the template agrees with the convention the
+# thing the removed handle action's section pinned: the template agrees with the convention the
 # cheatsheet and the knowledge document, since the two disagreeing is how both
-# of sweep_handle's defects got in.
+# of that action's defects got in.
 # Exact names out of the tree, never substrings of the source. Two reasons, and
 # both bit this section while it was being written: a comment naming the OLD
 # mistake satisfies a substring test (`"200" not in hole` failed on the comment
@@ -899,7 +784,7 @@ check("the builder view states mm for a coord slot too",
 # Stated that way rather than by widening the kind set, which would let a
 # `num`-typed length through on the strength of a sibling's exemption.
 _UNITED = {"mm", "coord"}
-for action in fusion_actions.ACTIONS:
+for action in FUSION_ACTIONS:
     for slot in action.slots:
         if slot.name.endswith("_mm"):
             check(f"{action.id}.{slot.name} tells the builder it is in mm",
@@ -945,11 +830,11 @@ blocked = design_checks._action_findings(
 check("  ...and the finding suggests the real action",
       blocked and "[shell_body]" in blocked[0].text, blocked[0].text[:140])
 check("  ...and lists what does exist",
-      blocked and "[revolve_profile]" in blocked[0].text)
+      blocked and "[revolve_outline]" in blocked[0].text)
 check("  ...and it blocks", blocked and blocked[0].blocking)
 
 check("a real action is silent",
-      _codes({"steps": ["1. [revolve_profile] Ø85 to Ø72 over 95"]}) == [])
+      _codes({"steps": ["1. [revolve_outline] Ø85 to Ø72 over 95"]}) == [])
 check("every catalog action is accepted by the gate",
       all(_codes({"steps": [f"1. [{i}] do it"]}) == []
           for i in fusion_actions.ids()))
@@ -1040,7 +925,7 @@ section("planner and builder views")
 planner = fusion_actions.planner_view()
 builder = fusion_actions.builder_view()
 
-for action in fusion_actions.ACTIONS:
+for action in FUSION_ACTIONS:
     check(f"{action.id} is offered to the planner", f"[{action.id}]" in planner)
     check(f"{action.id} is offered to the builder", f"[{action.id}]" in builder)
 
@@ -1065,10 +950,10 @@ for _line in planner.splitlines():
         _blocks[_cur] = ""
     elif _line.startswith("      ") and _blocks:
         _blocks[_cur] += _line
-_stands = {a.id for a in fusion_actions.ACTIONS if "body" in a.tags
+_stands = {a.id for a in FUSION_ACTIONS if "body" in a.tags
            and any(s.name == "base_z_mm" for s in a.slots)}
 check("the start-height line is under every body-maker that takes one",
-      {"extrude_rectangle", "revolve_profile"} <= _stands
+      {"extrude_rectangle", "loft"} <= _stands
       and all(fusion_actions.STANDS_AT_LINE in _blocks.get(a, "")
               for a in _stands), sorted(_stands))
 check("  ...and under nothing else",
@@ -1137,12 +1022,12 @@ check("  ...and is given the reason marking PAYS",
       "slot detail" in planner or "full slot" in planner,
       "a marker now shrinks the builder's prompt; that is the incentive")
 check("the planner view carries NO slots — it decides form, not API",
-      "rim_dia_mm" not in planner,
+      "stations_mm" not in planner,
       "slot detail in the planner prompt is the bloat this project measured "
       "as a cause of runs failing to finish")
-check("the builder view DOES carry slots", "rim_dia_mm" in builder)
+check("the builder view DOES carry slots", "stations_mm" in builder)
 check("the builder view states units for every mm slot",
-      builder.count(" mm") >= sum(1 for a in fusion_actions.ACTIONS
+      builder.count(" mm") >= sum(1 for a in FUSION_ACTIONS
                                   for s in a.slots if s.kind == "mm"))
 
 # ── the builder is shown an index, and slots only for what its plan uses ────
@@ -1158,13 +1043,15 @@ full_view = fusion_actions.builder_view(None)
 focused = fusion_actions.builder_view({"shell_body"})
 
 check("with no focus every action is rendered in full",
-      all(s.name in full_view for a in fusion_actions.ACTIONS for s in a.slots))
+      all(s.name in full_view for a in FUSION_ACTIONS
+          for s in a.slots if not s.kernel_only))
 check("focused, the chosen action keeps its slots",
       all(s.name in focused
-          for s in fusion_actions.get("shell_body").slots))
+          for s in fusion_actions.get("shell_body").slots
+          if not s.kernel_only))
 check("  ...and an unfocused action loses them",
-      "rim_dia_mm" not in focused,
-      "revolve_profile's slots should be gone")
+      "stations_mm" not in focused,
+      "revolve_outline's slots should be gone")
 check("  ...but is still LISTED, or the builder cannot know it exists",
       all(f"[{i}]" in focused for i in ALL_IDS),
       "an action it cannot see would be bounced as unknown_action")
@@ -1206,7 +1093,7 @@ def _prompt_for(plan):
 PROSE = _prompt_for({"steps": ["1. Revolve the body", "2. Shell it"]})
 MARKED = _prompt_for({"steps": [f"{i}. [{a}] x"
                                 for i, a in enumerate(fusion_actions.ids())]})
-PARTIAL = _prompt_for({"steps": ["1. [revolve_profile] body",
+PARTIAL = _prompt_for({"steps": ["1. [revolve_outline] body",
                                  "2. Sweep the handle by hand"]})
 
 # The sentinels are prompt-source bookkeeping and must never reach the model.
@@ -1239,9 +1126,9 @@ check("an unfocused action's slots are absent from the real prompt",
       "      wall_mm:" not in PARTIAL,
       "shell_body is not in this plan, so its slots should be gone")
 check("  ...while the focused one's slots are present",
-      "      rim_dia_mm:" in PARTIAL)
+      "      stations_mm:" in PARTIAL)
 check("a prose plan gets every action's slots",
-      "      wall_mm:" in PROSE and "      rim_dia_mm:" in PROSE)
+      "      wall_mm:" in PROSE and "      stations_mm:" in PROSE)
 
 # The whole builder prompt used to be 56,000+ characters for a marked mug and
 # 103,000 for a prose plan, resent on every builder call. Now the slot detail
@@ -1948,151 +1835,8 @@ check("a raised band asserts the volume went UP, not merely that it moved",
       or "op == 'raise' and after <= before" in _groove_raise,
       "a raise that added nothing must not report success")
 
-section("revolve_curved_profile builds a CURVE, and proves it is not straight")
-
-_curved = _safe_render("revolve_curved_profile")
-_ctree = ast.parse(_curved)
-
-
-def _render_curved(**kw):
-    args = {**SAMPLE["revolve_curved_profile"], **kw}
-    return fusion_actions.render(
-        fusion_actions.get("revolve_curved_profile"), args)
-
-
-def _run_headless(**kw):
-    """Exec the rendered code with NO root/adsk/p3d in scope.
-
-    A guard that fires must raise before it can touch Fusion; a guard that does
-    not fire falls through to the first live reference and dies on NameError.
-    That difference is what tells a working guard from a decorative one, and it
-    needs no Fusion at all — the same technique CLAUDE.md records for the
-    `combine` same-name check, which read correctly and could never fire.
-    """
-    try:
-        exec(compile(_render_curved(**kw), "<curved>", "exec"), {})
-    except ValueError as exc:
-        return ("guard", str(exc))
-    except NameError:
-        return ("reached-fusion", "")
-    except Exception as exc:                     # noqa: BLE001
-        return (type(exc).__name__, str(exc))
-    return ("no-raise", "")
-
-# bulge_mm is `coord`, not `mm`. A waist IS a negative bulge, so under kind
-# `mm` — which refuses anything <= 0 — half the shapes this action exists for
-# could not be asked for at all. Behavioural: this fails if the kind reverts.
-try:
-    _render_curved(bulge_mm=-9)
-    _neg_ok = True
-except Exception as exc:                         # noqa: BLE001
-    _neg_ok = f"refused a negative bulge: {exc}"
-check("a NEGATIVE bulge renders — a waist is expressible",
-      _neg_ok is True, "" if _neg_ok is True else str(_neg_ok))
-
-# poly() chains straight LINES. If it could draw this there would be no reason
-# for the action to exist, so the arc call is the thing to assert on.
-_calls = {n.func.attr for n in ast.walk(_ctree)
-          if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
-check("the silhouette is an ARC, not a poly() chain",
-      "addByThreePoints" in _calls and not any(
-          isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-          and n.func.id == "poly" for n in ast.walk(_ctree)),
-      f"calls: {sorted(_calls)[:6]}")
-
-# Same rule the REVOLVE recipe states in capitals: on xZ sketch-Y runs DOWNWARD,
-# so every sketch y is negative or zero. A positive y hangs the body below the
-# origin — invisible on a plain cylinder, destructive once anything stacks on it.
-_ys = [n.args[1] for n in ast.walk(_ctree)
-       if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
-       and n.func.id == "p3d" and len(n.args) == 2]
-check("every p3d() y is negative or zero — the body stands up from z=0",
-      len(_ys) >= 4 and all(
-          isinstance(y, ast.UnaryOp) and isinstance(y.op, ast.USub)
-          or (isinstance(y, ast.Constant) and y.value == 0)
-          or (isinstance(y, ast.BinOp) and isinstance(y.left, ast.UnaryOp))
-          for y in _ys),
-      f"{len(_ys)} p3d y-values: {[ast.dump(y)[:40] for y in _ys]}")
-
-# A degenerate bulge is three collinear points. Fusion either refuses it or
-# quietly builds the straight frustum revolve_profile already builds — and a
-# straight body from the CURVED action is the failure nothing downstream sees.
-_kind, _msg = _run_headless(bulge_mm=0.05)
-check("a bulge too small to curve anything is refused before Fusion",
-      _kind == "guard" and "collinear" in _msg, f"{_kind}: {_msg[:70]}")
-_kind, _msg = _run_headless(bulge_mm=-40, rim_dia_mm=66, foot_dia_mm=62)
-check("a waist that crosses the axis is refused before Fusion",
-      _kind == "guard" and "axis" in _msg, f"{_kind}: {_msg[:70]}")
-check("  ...while a real bulge is NOT refused — the guards are not blanket",
-      _run_headless(bulge_mm=14)[0] == "reached-fusion")
-
-# The outcome assertion. A curve that came out straight builds cleanly, has the
-# right bounding box, and lands bbox_fill on the frustum value — every measured
-# check downstream passes it. Comparing against the analytic frustum is the only
-# thing that can see it, and the SIGN is what catches a mirrored profile.
-# Structural, NOT a name lookup. Asserting merely that `delta` and `frustum`
-# appear somewhere passed with this guard disabled outright — the names survive
-# in the assignments and the print. What has to exist is a branch that TESTS
-# them and RAISES.
-_straight_guard = [
-    n for n in ast.walk(_ctree)
-    if isinstance(n, ast.If)
-    and {"delta", "frustum"} <= {d.id for d in ast.walk(n.test)
-                                 if isinstance(d, ast.Name)}
-    and any(isinstance(r, ast.Raise) for r in ast.walk(n))]
-check("a silhouette that came out STRAIGHT is caught against the frustum",
-      len(_straight_guard) == 1,
-      f"{len(_straight_guard)} guard(s) testing delta against frustum")
-check("  ...and the sign of the difference must match the sign of the bulge",
-      any(isinstance(n, ast.Compare)
-          and "delta" in {d.id for d in ast.walk(n) if isinstance(d, ast.Name)}
-          and "bulge" in {d.id for d in ast.walk(n) if isinstance(d, ast.Name)}
-          for n in ast.walk(_ctree)),
-      "an outward bulge that removed volume means a mirrored profile")
-check("arc and spline render different code — profile_kind is read",
-      _render_curved(profile_kind="arc") != _render_curved(profile_kind="spline"))
-
-
-section("the three actions that reported success while building the wrong part")
-
-# Every case here is from run 20260820_183022, a mug whose handle hung off the
-# side, whose rim carried four notches, and whose corners were square. All three
-# steps reported SUCCESS. The run's own step 14 printed "Handle edges: 0".
-
-
-class _HandleRun:
-    """One execution of the rendered sweep_handle template, and what came out.
-
-    The template opens by looking the body up, so exec-ing with an empty
-    namespace dies on `root` before any arithmetic runs and cannot tell a
-    firing guard from a missing one. This fake goes ALL the way through — the
-    arc, the sweep, the body count, the lumps, the volumes — so the assertions
-    below are about the geometry the action actually produces rather than
-    about the shape of its source. That distinction is the one this suite
-    keeps paying for: a check against the source text of a template passes
-    with the bug put straight back, and only running it proves anything.
-    """
-
-    def __init__(self, arc, printed, error):
-        self.arc, self.printed, self.error = arc, printed, error
-
-    @property
-    def ok(self):
-        return self.error is None
-
-    def end_radius(self, which):
-        """How far from the axis an END of the path sits, in mm.
-
-        `which` is "lower" or "upper". The arc is sketched on xZ where
-        sketch-Y runs downward, so the lower end is the one whose sketch-Y is
-        least negative.
-        """
-        if len(self.arc) != 3:
-            return None
-        low, _mid, high = sorted(self.arc, key=lambda p: -p[1])
-        return (low if which == "lower" else high)[0]
-
-
+# A stand-in for any Fusion object a template touches: attribute access and
+# calls both return another stand-in.
 class _Stub:
     """Answers any attribute or call with another stub. Fusion, minus Fusion."""
 
@@ -2103,341 +1847,6 @@ class _Stub:
 
     def __call__(self, *a, **k):
         return _Stub()
-
-
-def _run_handle(r_actual_mm=42.5, lumps=1, bodies=(1, 1), gain_mm3=800.0,
-                **over):
-    args = {**SAMPLE["sweep_handle"], **over}
-    arc, printed = [], []
-
-    class Arcs:
-        def addByThreePoints(self, a, b, c):
-            arc.extend([a, b, c])
-            return _Stub()
-
-    sketch = _Stub()
-    sketch.sketchCurves.sketchArcs = Arcs()
-
-    class Point:
-        def __init__(self, x, y, z):
-            self.x, self.y, self.z = x, y, z
-
-    class Box:
-        def __init__(self, r_cm):
-            self.minPoint = Point(-r_cm, -r_cm, 0.0)
-            self.maxPoint = Point(r_cm, r_cm, 9.5)
-
-    volumes = iter([100000.0, 100000.0 + gain_mm3] + [100000.0] * 8)
-
-    class Body:
-        name = args["body_name"]
-        boundingBox = Box(r_actual_mm / 10.0)
-        lumps = _Stub()
-
-        @property
-        def physicalProperties(self):
-            props = _Stub()
-            props.volume = next(volumes) / 1000.0     # cm3, as Fusion reports
-            return props
-
-    body = Body()
-    body.lumps.count = lumps
-    counts = iter(list(bodies) + [bodies[-1]] * 8)
-
-    class Bodies:
-        def __iter__(self):
-            return iter([body])
-
-        @property
-        def count(self):
-            return next(counts)
-
-        def itemByName(self, _name):
-            return body
-
-    root = _Stub()
-    root.bRepBodies = Bodies()
-    root.sketches.add = lambda _plane: sketch
-    env = {"root": root, "adsk": _Stub(), "math": math,
-           "mm": lambda v: v / 10.0,
-           "p3d": lambda x, y: (x, y),
-           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
-    code = fusion_actions.render(fusion_actions.get("sweep_handle"), args)
-    try:
-        exec(compile(code, "<handle>", "exec"), env)
-    except Exception as exc:                                     # noqa: BLE001
-        return _HandleRun(arc, printed, exc)
-    return _HandleRun(arc, printed, None)
-
-
-def _drive_handle(**over):
-    """The older, coarser reading of the same run: did a guard fire?"""
-    run = _run_handle(**over)
-    if run.error is None:
-        return ("accepted", "")
-    if isinstance(run.error, ValueError):
-        return ("guard", str(run.error))
-    return (type(run.error).__name__, str(run.error))
-
-
-# ── the handle that went INTO the mug ───────────────────────────────────────
-# Run 20260821_010418 step 12: a Ø85 body shelled to wall 4, a Ø12 bar, and
-# `embed = section_dia_mm / 2` = 6 mm. The end plane landed at r=36.5 against an
-# inner wall at 38.5 and the tilted cap disc reached 5 mm into the drinking
-# cavity — two lumps inside the mug. The step printed three cheerful lines and
-# every downstream check passed it, because half a section is ALWAYS more than a
-# mug wall and nothing in the action knew what the wall was.
-# A Ø14 bar reaching 40 mm out over a 25 mm span is an arc so far from a
-# semicircle that its end caps lean 6.09 mm — more than the whole 3.5 mm wall
-# on their own — so no embed makes it sound and the action says so before it
-# draws anything.
-_kind, _msg = _drive_handle(wall_mm=3.5, top_z_mm=45, bottom_z_mm=20,
-                            clear_depth_mm=40, section_dia_mm=14)
-check("a handle whose ends cannot bury in the wall is refused",
-      _kind == "guard" and "CREASE" in _msg, f"{_kind}: {_msg[:110]}")
-check("  ...naming what it can bury and what a joint needs",
-      _kind == "guard" and "0.4 x wall" in _msg and "3.5 mm of" in _msg,
-      _msg[:160])
-check("  ...and the way out that KEEPS the opening the plan asked for",
-      _kind == "guard" and "widen the span" in _msg and "BIGGER" in _msg,
-      _msg[-260:])
-check("  ...and the one that always works, whatever the arc looks like",
-      _kind == "guard" and "overlap_trim" in _msg and "clear_void" in _msg)
-
-# THE EMBED IS SOLVED, NOT FIXED, and that is the difference between an action
-# that refuses correct work and one that builds it. Fixing the embed at wall/2
-# and adding the cap tilt on top computes 3.48 mm into a 3.5 mm wall for an
-# ORDINARY Ø85 mug with a Ø11 bar — so the previous version raised on the
-# handle HUMAN_FACTORS asks for. What is asserted is the outcome: the deepest
-# point stays inside the wall AND the centreline still overlaps it.
-_ok = _run_handle()
-check("a correct two-finger handle is accepted — it never was before",
-      _ok.ok, f"{type(_ok.error).__name__ if _ok.error else ''}: {_ok.error}")
-check("  ...and so is the deeper whole-hand opening",
-      _run_handle(clear_depth_mm=35, top_z_mm=90, bottom_z_mm=6).ok)
-_depths = [float(re.search(r"cap edge ([\d.]+) mm", line).group(1))
-           for line in _ok.printed if "cap edge" in line]
-check("  ...with the deepest point of the cap still INSIDE the wall",
-      len(_depths) == 2 and all(0 < d < SAMPLE["sweep_handle"]["wall_mm"]
-                                for d in _depths),
-      f"cap depths {_depths} against a "
-      f"{SAMPLE['sweep_handle']['wall_mm']} mm wall")
-_buried = [float(re.search(r"buried ([\d.]+) mm", line).group(1))
-           for line in _ok.printed if "buried" in line]
-check("  ...and the centreline still genuinely OVERLAPPING it",
-      len(_buried) == 2 and all(d > 0.05 for d in _buried),
-      f"centreline embeds {_buried} — an end that only grazes fuses nothing")
-
-# ── THE ONE THIS SECTION IS FOR: the wall is at a different radius at each
-#    attachment height, and the action had ONE. ───────────────────────────────
-# Every logged mug tapers, because the design gate blocks a straight-sided
-# revolve. On a Ø85-rim / Ø72-foot body the wall stands at r=37.4 at z=20 and
-# r=41.5 at z=81 — 4.2 mm apart, against a 3.5 mm wall — so a single stated
-# radius buries one end through the wall and into the cup while the other
-# floats clear of the body and fuses nothing. That is the whole of "the handle
-# misses, or the handle goes through", and it is one defect, not two.
-_TAPER = {"attach_dia_mm": 83.5, "attach_dia_bottom_mm": 74.7,
-          "top_z_mm": 81, "bottom_z_mm": 20, "wall_mm": 3.5}
-_tapered = _run_handle(**_TAPER)
-check("a tapered body's two attachment diameters are both read",
-      _tapered.ok,
-      f"{type(_tapered.error).__name__ if _tapered.error else ''}: "
-      f"{_tapered.error}")
-_lo = _tapered.end_radius("lower")
-_hi = _tapered.end_radius("upper")
-check("  ...so the path's two ends land at DIFFERENT radii",
-      _lo is not None and _hi is not None and abs(_hi - _lo) > 3.0,
-      f"lower end r={_lo}, upper end r={_hi} — one radius for both is the bug")
-check("  ...each just inside the wall AT ITS OWN HEIGHT",
-      _lo is not None and 0 < (74.7 / 2 - _lo) < 3.5
-      and 0 < (83.5 / 2 - _hi) < 3.5,
-      f"lower {74.7 / 2 - (_lo or 0):.2f} mm in, upper "
-      f"{83.5 / 2 - (_hi or 0):.2f} mm in")
-# AND IT IS BURIED PERPENDICULAR TO THE WALL, not along X. A leaning wall
-# means moving straight in by `embed` buries LESS than `embed` — dx must be
-# embed / cos(alpha). On a mug's 4-degree taper that correction is 0.2% and no
-# test could see it, so this drives a STEEP cone where cos(alpha) is 0.894 and
-# the difference is 12%: the x-offset must exceed the reported perpendicular
-# embed by exactly 1 / cos(alpha).
-_STEEP = {"attach_dia_mm": 90.0, "attach_dia_bottom_mm": 30.0,
-          "top_z_mm": 80, "bottom_z_mm": 20, "wall_mm": 3.5,
-          "clear_depth_mm": 30, "section_dia_mm": 11}
-_steep = _run_handle(r_actual_mm=45.0, **_STEEP)
-_slope = (45.0 - 15.0) / 60.0
-_sec = math.sqrt(1.0 + _slope * _slope)
-_steep_buried = [float(re.search(r"buried ([\d.]+) mm", line).group(1))
-                 for line in _steep.printed if "buried" in line]
-check("the embed is measured PERPENDICULAR to a leaning wall, not along X",
-      _steep.ok and len(_steep_buried) == 2
-      and abs((15.0 - _steep.end_radius("lower"))
-              - _steep_buried[0] * _sec) < 5e-3,
-      f"x-offset {15.0 - (_steep.end_radius('lower') or 0):.4f} against "
-      f"a perpendicular embed of {_steep_buried[0] if _steep_buried else 0} "
-      f"x sec(alpha) {_sec:.4f}")
-
-# THE EMBED IS SOLVED AGAINST THE CAP TILT, NOT FIXED. The further an arc is
-# from a semicircle the more its end caps lean, and a leaning cap digs deeper
-# than the centreline — so a FIXED embed of wall/2 plus that lean refuses
-# handles that are perfectly buildable. A Ø11 bar reaching 30 mm out over a
-# 60 mm span leans 1.17 mm: fixed at wall/2 it bites 2.92 mm of a 3.5 mm wall,
-# solved it buries 1.45 mm and bites 2.62 — inside the wall, and still past
-# the 1.40 mm (0.4 x wall) an overlap wants. It must BUILD, with an embed
-# below the wall/2 a fixed rule would have used.
-_tight = _run_handle(top_z_mm=80, bottom_z_mm=20, clear_depth_mm=30)
-_tight_buried = [float(re.search(r"buried ([\d.]+) mm", line).group(1))
-                 for line in _tight.printed if "buried" in line]
-check("the embed is SOLVED against the cap tilt, not fixed at half the wall",
-      _tight.ok and _tight_buried
-      and _tight_buried[0] < SAMPLE["sweep_handle"]["wall_mm"] / 2.0 - 0.1,
-      f"{_tight.error}: buried {_tight_buried}")
-check("  ...and still buries what a joint needs",
-      _tight_buried
-      and _tight_buried[0] >= 0.4 * SAMPLE["sweep_handle"]["wall_mm"],
-      f"buried {_tight_buried} against 0.4 x wall = "
-      f"{0.4 * SAMPLE['sweep_handle']['wall_mm']}")
-
-# THE INVARIANT THAT REPLACED THE BREACH GUARD. `land` gives the cap at most
-# 0.75 x wall and refuses anything leaving the centreline under 0.4 x wall,
-# and those two together make a breach arithmetically impossible — driven over
-# every (wall, section, lean) combination the worst surviving cap edge is
-# exactly 0.75 of the wall. The guard that used to sit in the template could
-# no longer fire, so it is gone; this is what keeps that honest if either
-# constant moves.
-def _worst_cap_fraction():
-    worst = 0.0
-    for w in [x / 4 for x in range(4, 41)]:
-        for r in [x / 4 for x in range(2, 61)]:
-            lean = 0.0
-            while lean <= r:
-                allow, floor, start = 0.75 * w, max(0.3, 0.15 * w), min(r, w / 2)
-                embed = min(start, max(floor, allow - lean))
-                if embed >= 0.4 * w:
-                    worst = max(worst, (embed + lean) / w)
-                lean += r / 40 if r else 1.0
-    return worst
-
-
-check("a cap edge can never reach the wall in `land` mode",
-      _worst_cap_fraction() < 1.0, f"worst {_worst_cap_fraction():.4f} x wall")
-check("  ...so the template carries no breach branch that cannot fire",
-      "breaks through into the cavity" not in _safe_render("sweep_handle"))
-
-# ── strategy B, as something the ACTION can do ─────────────────────────────
-# Without it the only answers to an arc too closed to land were "build a
-# crease" or "refuse", and the first is what shipped three times running.
-_trim = _run_handle(r_actual_mm=45.0, body_name="MugBody", attach_dia_mm=90,
-                    wall_mm=4, top_z_mm=75, bottom_z_mm=25,
-                    clear_depth_mm=35, section_dia_mm=12,
-                    attach_mode="overlap_trim")
-check("`overlap_trim` builds the arc that `land` refuses", _trim.ok,
-      str(_trim.error))
-_trim_ends = [_trim.end_radius("lower"), _trim.end_radius("upper")]
-check("  ...by driving the ends a whole wall THROUGH the surface",
-      all(45.0 - e >= 4.0 - 1e-6 for e in _trim_ends),
-      f"ends at {_trim_ends} against a wall at r=45.0")
-check("  ...and says the interior is breached ON PURPOSE",
-      any("BREACHED BY DESIGN" in ln for ln in _trim.printed),
-      [ln for ln in _trim.printed if "OVERLAP" in ln][:1])
-check("  ...naming the action that puts the interior back",
-      any("clear_void" in ln for ln in _trim.printed))
-check("  ...while `land` on the same numbers refuses",
-      _drive_handle(r_actual_mm=45.0, body_name="MugBody", attach_dia_mm=90,
-                    wall_mm=4, top_z_mm=75, bottom_z_mm=25,
-                    clear_depth_mm=35, section_dia_mm=12)[0] == "guard")
-
-# The mutation that matters: with the bottom diameter ignored, both ends land
-# on the TOP one, which is what the action did for two months. That must not
-# be what a stated taper produces.
-_straight = _run_handle(attach_dia_mm=83.5, top_z_mm=81, bottom_z_mm=20,
-                        wall_mm=3.5)
-check("  ...and omitting it still gives the straight-sided behaviour exactly",
-      _straight.ok
-      and abs(_straight.end_radius("lower")
-              - _straight.end_radius("upper")) < 1e-9,
-      "an omitted bottom diameter means a genuinely straight side")
-
-# A stated diameter the body was never as wide as puts BOTH ends in mid-air,
-# whatever the embed does. 20260821_010418's plan stated r=48.5 on a body whose
-# surface is at 42.5.
-_kind, _msg = _drive_handle(attach_dia_mm=97, r_actual_mm=42.5)
-check("a diameter wider than the body itself is refused",
-      _kind == "guard" and "never wider than" in _msg, f"{_kind}: {_msg[:120]}")
-
-# AND THE BACKSTOP, which needs no arithmetic at all. Fusion does not FAIL a
-# join between two solids that never overlap: it returns ONE body holding two
-# lumps that do not touch. The body count reads 1, the bounding box is the size
-# the handle makes it, the volume went up by the whole tube — every check
-# written before this one passes it. A run's own step 14 printed
-# "Handle edges: 0" while the step reported success.
-_kind, _msg = _drive_handle(lumps=2)
-check("a join that fused NOTHING is caught by the lump count",
-      _kind == "guard" and "DISCONNECTED" in _msg, f"{_kind}: {_msg[:130]}")
-check("  ...and a single connected piece is not",
-      _drive_handle(lumps=1)[0] == "accepted")
-
-# Asserting merely that A guard fired is too weak here and was MISSED by the
-# mutation: with the span check disabled, an inverted span makes span negative,
-# and the arc arithmetic then raises on its own. The message has to name the
-# actual fault.
-_kind, _msg = _drive_handle(top_z_mm=12, bottom_z_mm=84)
-check("a span stated upside down is refused as such",
-      _kind == "guard" and "must be above" in _msg, f"{_kind}: {_msg[:90]}")
-
-# The slot IS the opening now. An observed builder read "how far the handle
-# bulges outward" as something to derive and turned a plan's 35 mm opening into
-# a 12 mm bulge on a 12 mm bar — a 6 mm gap, which no finger fits. The sum that
-# went wrong is in the template, so what the plan states is what gets built —
-# and it is measured off the wall at MID-height, where the gap is tightest.
-_handle_src = _safe_render("sweep_handle")
-_htree = ast.parse(_handle_src)
-_xmid = next((ast.unparse(n.value) for n in ast.walk(_htree)
-              if isinstance(n, ast.Assign)
-              and getattr(n.targets[0], "id", "") == "x_mid"), "")
-check("the opening the plan states reaches the arc as the opening",
-      _xmid == f"r_mid + {float(SAMPLE['sweep_handle']['clear_depth_mm'])!r} + _r",
-      f"x_mid = {_xmid} — the centreline bulge is derived here, not by the "
-      f"builder, and off the wall rather than off a stated diameter")
-
-# The embed is bounded BY THE WALL, not merely by some smaller number: the
-# version this replaced sank the ends `section_dia_mm / 2` — 5.5 mm of a Ø11
-# bar into 3.5 mm of wall. Both the bound and its use are asserted, since a
-# mutation swapping the bound for a constant passes any "less than half a
-# section" test.
-_start_src = next(
-    (ast.unparse(n.value) for n in ast.walk(_htree)
-     if isinstance(n, ast.Assign)
-     and getattr(n.targets[0], "id", "") == "_start"), "")
-check("the ends are buried by the WALL's measure, never the bar's alone",
-      "min(" in _start_src
-      and str(float(SAMPLE["sweep_handle"]["wall_mm"])) in _start_src,
-      f"_start = {_start_src} — half a Ø12 bar is 6 mm and a mug wall is 3-4")
-
-_arc = next((n for n in ast.walk(_htree)
-             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-             and n.func.attr == "addByThreePoints"), None)
-check("the swept path is an arc through three points", _arc is not None)
-# Even a PERFECT semicircle only touches the wall if both ends sit on it: the
-# end cap is perpendicular to the tangent, which at a semicircle is horizontal,
-# so the tube occupies the far side of the plane x = x0 and shares no volume
-# with the body. Asserted by EXECUTION, because the ends are now built from
-# solved variables and no source pattern can say where they landed.
-check("  ...whose two ENDS are embedded, not parked on the surface",
-      _ok.ok and _ok.end_radius("lower") < 42.5 - 0.05
-      and _ok.end_radius("upper") < 42.5 - 0.05,
-      f"ends at r={_ok.end_radius('lower')}, {_ok.end_radius('upper')} "
-      f"against a wall at r=42.5")
-check("  ...while the middle still bulges outward past both of them",
-      _ok.arc and _ok.arc[1][0] > max(_ok.end_radius("lower"),
-                                      _ok.end_radius("upper")))
-
-# A graze leaves one body and adds volume, so neither obvious check sees it.
-# What separates a joined handle from a touching one is how much volume the
-# union gained against the tube's own.
-check("the join is proved by shared volume, not by the body count alone",
-      "0.99 * _tube" in _handle_src and "_tube" in _handle_src,
-      "a tube that only touches gains its whole volume")
-check("  ...and a handle that gained the WHOLE tube is refused",
-      _drive_handle(gain_mm3=10 ** 7)[0] == "guard")
 
 
 # ── groove had the identical defect, and running it is what found it ────────
@@ -2669,198 +2078,6 @@ for _name, _over, _want in (
           _err is not None and _want in str(_err), f"{_err}")
 
 
-# ── the shape that reads as a gap, and the one that does not ───────────────
-# 20260825_231559, reported as "the handle doesn't fully meet the body" for the
-# third time. The action had printed the shortfall AND the fix, in those words,
-# twice, and the builder went straight on to the next step — so this is now a
-# refusal rather than a report. Measured on Fusion 2704.1.53, contact per end
-# on a Ø90 mug with a Ø12 bar: span 50 gives 110 mm3, span 76 gives 216 mm3.
-_SHALLOW = {"body_name": "MugBody", "attach_dia_mm": 90, "wall_mm": 4,
-            "top_z_mm": 75, "bottom_z_mm": 25, "clear_depth_mm": 35,
-            "section_dia_mm": 12}
-_kind, _msg = _drive_handle(r_actual_mm=45.0, **_SHALLOW)
-check("an arc too closed to bury its ends is REFUSED, not reported",
-      _kind == "guard" and "CREASE" in _msg, f"{_kind}: {_msg[:140]}")
-check("  ...measured against the 0.4 x wall the knowledge asks for",
-      _kind == "guard" and "1.60 mm (0.4 x wall" in _msg, _msg[:200])
-check("  ...naming the span that squares the caps up",
-      _kind == "guard" and "widen the span to about 85 mm" in _msg,
-      _msg[-240:])
-check("  ...and saying the ARC is what decides it, not the end radius",
-      _kind == "guard" and "ARC'S SHAPE" in _msg)
-# Taking the advice must actually work — verified against real Fusion, where
-# span 76 doubles the shared volume (235.6 -> 432.7 mm3 over both ends).
-_widened = _run_handle(r_actual_mm=45.0,
-                       **{**_SHALLOW, "top_z_mm": 88, "bottom_z_mm": 12})
-check("  ...and the widened span builds, with the full embed available",
-      _widened.ok, str(_widened.error))
-_wide_embed = [float(re.search(r"buried ([\d.]+) mm", ln).group(1))
-               for ln in _widened.printed if "buried" in ln]
-check("  ...well past the 0.4 x wall a crease falls short of",
-      _wide_embed and _wide_embed[0] >= 0.4 * _SHALLOW["wall_mm"],
-      f"embed {_wide_embed} against {0.4 * _SHALLOW['wall_mm']}")
-
-
-section("clear_void — overlap deliberately, then take the overshoot back out")
-
-# The other half of the same concept, and the one that needs no arithmetic at
-# all: rather than deriving where a feature must stop, run it deliberately deep
-# and RE-CUT the space that had to stay clear. On geometry that landed
-# correctly the cut removes nothing, which is what makes it something a plan
-# can commit to in advance.
-_void = _safe_render("clear_void")
-_vtree = ast.parse(_void)
-check("clear_void revolves a profile that starts AT THE AXIS",
-      any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "poly"
-          and "0.0" in ast.unparse(n)
-          for n in ast.walk(_vtree)),
-      "a void runs from the axis out to its radius — a profile that starts "
-      "at the radius is a groove, not a void")
-check("  ...as a CUT, not a join",
-      "CutFeatureOperation" in _void and "JoinFeatureOperation" not in _void)
-check("  ...on xZ, with sketch-Y running downward",
-      "xZConstructionPlane" in _void
-      and f"-{float(SAMPLE['clear_void']['from_z_mm'])!r}" in _void)
-# The void of a tapered vessel tapers with it — the SAME mistake this action
-# exists to clean up after, one level down. A single diameter cut into a
-# tapered mug is wider than the wall low down and severs it.
-# Asserted from the PROFILE IT DRAWS, not from the source text: `r_bot` stays
-# in the rendering when the slot is ignored, so a substring test passes with
-# the taper deleted.
-# REMOVING NOTHING IS A PASS, and it is the outcome on a part that was built
-# correctly. An action that raised there could not be put in a plan in advance,
-# which is the whole point of it.
-check("  ...while a cut that SEVERS the part is refused",
-      "changed the body count" in _void)
-
-
-# A body whose counts make the shipped `_genus_of` return exactly *g*.
-# Euler-Poincare on a cube (V=8, E=12, F=6): V - E + 2F - L = 2(S - G), so
-# L = 6 + 2G with one shell.
-def _brep_for(g):
-    holder = _Stub()
-    holder.vertices.count, holder.edges.count = 8, 12
-    holder.shells.count = 1
-
-    class _F:
-        def __init__(self, loops):
-            self.loops = _Stub()
-            self.loops.count = loops
-
-    class _Fs(list):
-        @property
-        def count(self):
-            return len(self)
-
-    if g is None:
-        holder.vertices.count = 7            # leaves an odd number -> None
-        holder.faces = _Fs([_F(1)] * 6)
-    else:
-        holder.faces = _Fs([_F(6 + 2 * g - 5)] + [_F(1)] * 5)
-    return holder
-
-
-def _run_void(r_actual_mm=42.5, removed_mm3=0.0, bodies=(1, 1),
-              genus=(0, 0), **over):
-    """Execute clear_void far enough to reach its guards and its report."""
-    printed = []
-
-    class Point:
-        def __init__(self, x, y, z):
-            self.x, self.y, self.z = x, y, z
-
-    class Box:
-        def __init__(self, r_cm):
-            self.minPoint = Point(-r_cm, -r_cm, 0.0)
-            self.maxPoint = Point(r_cm, r_cm, 9.6)
-
-    volumes = iter([100000.0, 100000.0 - removed_mm3] + [0.0] * 8)
-
-    # THE REAL `_genus_of` IS THE ONE UNDER TEST, so the counts are synthesised
-    # to land on the wanted genus rather than the function being stubbed out —
-    # the template defines it at the top and would shadow any injection
-    # anyway, which is how the first version of this fake quietly measured
-    # nothing. Euler-Poincare on a cube (V=8, E=12, F=6) gives
-    # V - E + 2F - L = 2(S - G), so L = 6 + 2G with one shell.
-
-    class _Face:
-        def __init__(self, loops):
-            self.loops = _Stub()
-            self.loops.count = loops
-
-    class _Faces(list):
-        @property
-        def count(self):
-            return len(self)
-
-    _brep = _brep_for
-
-    class Body:
-        """The body as it is BEFORE the cut; `itemByName` hands back AFTER."""
-
-        name = SAMPLE["clear_void"]["body_name"]
-        boundingBox = Box(r_actual_mm / 10.0)
-
-        def __init__(self, which=0):
-            brep = _brep(genus[which])
-            for attr in ("vertices", "edges", "faces", "shells"):
-                setattr(self, attr, getattr(brep, attr))
-
-        @property
-        def physicalProperties(self):
-            props = _Stub()
-            props.volume = next(volumes) / 1000.0
-            return props
-
-    counts = iter(list(bodies) + [bodies[-1]] * 8)
-
-    class Bodies:
-        def __iter__(self):
-            return iter([Body(0)])
-
-        @property
-        def count(self):
-            return next(counts)
-
-        def itemByName(self, _name):
-            return Body(1)
-
-    root = _Stub()
-    root.bRepBodies = Bodies()
-    drawn = []
-    env = {"root": root, "adsk": _Stub(),
-           "poly": lambda _sk, pts: drawn.extend(pts),
-           "profile_of": lambda *a: _Stub(), "val_deg": lambda v: v,
-           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
-    code = fusion_actions.render(fusion_actions.get("clear_void"),
-                                 {**SAMPLE["clear_void"], **over})
-    try:
-        exec(compile(code, "<void>", "exec"), env)
-    except Exception as exc:                                     # noqa: BLE001
-        return printed, exc
-    printed.append(f"profile {drawn}")
-    return printed, None
-
-
-# REMOVING NOTHING IS A PASS, and it is the outcome on a part that was built
-# correctly. An action that raised there could not be put into a plan in
-# advance, which is the whole point of it.
-_lines, _err = _run_void(removed_mm3=0.0)
-check("  ...and removing NOTHING is a PASS, reported as the good news it is",
-      _err is None and any("already empty" in ln for ln in _lines),
-      f"{_err}: {_lines}")
-_lines, _err = _run_void(removed_mm3=430.0)
-check("  ...while material that HAD intruded is removed and quantified",
-      _err is None and any("430" in ln for ln in _lines), f"{_err}: {_lines}")
-_lines, _err = _run_void(bodies=(1, 2))
-check("  ...and a cut that split the part into two is caught",
-      isinstance(_err, ValueError) and "body count" in str(_err), str(_err))
-# A void as wide as the body is not a void, it is the body.
-_lines, _err = _run_void(inner_dia_mm=200)
-check("  ...and a void wider than the body is refused before it cuts",
-      isinstance(_err, ValueError) and "not narrower than" in str(_err),
-      str(_err)[:120])
-
 
 section("a cut has to leave something behind")
 
@@ -2871,7 +2088,7 @@ section("a cut has to leave something behind")
 # is still one body — it is a tube) and the VOLUME is supposed to drop, which
 # is the whole point of a cut. Both cases below were run against Fusion
 # 2704.1.53 and neither raised anything before this.
-_cut_src = {i: _safe_render(i) for i in ("clear_void", "cut_pocket", "hole")}
+_cut_src = {i: _safe_render(i) for i in ("cut_pocket", "hole")}
 
 check("every cut counts the holes through the part, before and after",
       all("_genus_of" in s and "genus_before" in s and "genus_after" in s
@@ -2950,6 +2167,34 @@ check("  ...and every template carrying it renders that same arithmetic",
                           and n.name == "_genus_of")) == _euler(_addin_genus)
               for s in _genus_rendered.values()),
       sorted(_genus_rendered))
+
+
+
+
+# A body whose counts make the shipped `_genus_of` return exactly *g*.
+# Euler-Poincare on a cube (V=8, E=12, F=6): V - E + 2F - L = 2(S - G), so
+# L = 6 + 2G with one shell.
+def _brep_for(g):
+    holder = _Stub()
+    holder.vertices.count, holder.edges.count = 8, 12
+    holder.shells.count = 1
+
+    class _F:
+        def __init__(self, loops):
+            self.loops = _Stub()
+            self.loops.count = loops
+
+    class _Fs(list):
+        @property
+        def count(self):
+            return len(self)
+
+    if g is None:
+        holder.vertices.count = 7            # leaves an odd number -> None
+        holder.faces = _Fs([_F(1)] * 6)
+    else:
+        holder.faces = _Fs([_F(6 + 2 * g - 5)] + [_F(1)] * 5)
+    return holder
 
 
 def _run_cut(action, args, genus=(0, 0), volumes=(96000.0, 90000.0),
@@ -3090,57 +2335,6 @@ check("  ...naming what it did instead",
       isinstance(_err, ValueError) and "notch" in str(_err))
 check("  ...while an uncountable genus is not read as a failure",
       _run_cut("hole", HOLE, genus=(None, None))[1] is None)
-
-
-# ── the reported failure: a void stated from the bottom of the part ────────
-# 20260826_161310 passed from_z_mm=0 on a shelled Ø85 x 95 mug. The action cut
-# from the very bottom, the 4 mm floor came away with the handle's overshoot,
-# and it printed "19882.7 mm3 was sticking into it" — the floor, described as
-# an intrusion. base_footprint fell 5674 -> 1018 mm2 and the genus went 1 -> 2.
-_lines, _err = _run_void(from_z_mm=0.0)
-check("a void stated from the bottom of the part is refused",
-      isinstance(_err, ValueError) and "at or below the bottom" in str(_err),
-      str(_err)[:150])
-check("  ...saying a cavity starts at the TOP of its floor",
-      isinstance(_err, ValueError) and "TOP of its floor" in str(_err))
-check("  ...and naming the action for a bore that really goes through",
-      isinstance(_err, ValueError) and "`hole`" in str(_err))
-_lines, _err = _run_void()
-check("  ...while a void above the floor reports what it left under it",
-      _err is None and any("floor left under the void" in ln for ln in _lines),
-      f"{_err}: {_lines}")
-
-# ── the general form: a blind cut must not change the topology ─────────────
-_lines, _err = _run_void(genus=(1, 2))
-check("a void that opened a new hole through the part is refused",
-      isinstance(_err, ValueError) and "new hole" in str(_err), str(_err)[:150])
-check("  ...and one that changed nothing is not",
-      _run_void(genus=(1, 1))[1] is None)
-# `None` is could-not-tell, and must not read as a change in either direction.
-check("  ...while an uncountable genus is not read as a breach",
-      _run_void(genus=(None, None))[1] is None)
-
-
-# THE VOID OF A TAPERED VESSEL TAPERS WITH IT — the same mistake this action
-# exists to clean up after, one level down. A single diameter cut into a
-# tapered mug is wider than the wall low down and severs it. Read off the
-# PROFILE the action draws, not its source: `r_bot` survives in the rendering
-# when the slot is ignored, so a substring test passes with the taper deleted.
-_lines, _err = _run_void(inner_dia_bottom_mm=65.5)
-_profile = next((ln for ln in _lines if ln.startswith("profile ")), "")
-_radii = sorted({float(v) for v in re.findall(r"\(([\d.]+),", _profile)
-                 if float(v) > 0})
-check("  ...and the void's own two ends can differ, because it tapers too",
-      _err is None and len(_radii) == 2
-      and abs(_radii[0] - 65.5 / 2) < 1e-9
-      and abs(_radii[1] - SAMPLE["clear_void"]["inner_dia_mm"] / 2) < 1e-9,
-      f"profile radii {_radii} — a void with one radius severs a tapered wall")
-_lines, _err = _run_void()
-_profile = next((ln for ln in _lines if ln.startswith("profile ")), "")
-check("  ...while omitting it gives parallel sides, exactly as before",
-      _err is None
-      and len({float(v) for v in re.findall(r"\(([\d.]+),", _profile)
-               if float(v) > 0}) == 1, _profile)
 
 
 # fillet_edges printed a count and asserted nothing whatever, which is why a
@@ -4226,78 +3420,6 @@ check("a diameter the body was never as wide as is refused at either end",
 
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-section("revolve_profile can stack a second piece, and checks where it landed")
-# ═══════════════════════════════════════════════════════════════════════════
-# `20260818_183101` needed a neck on a body and this action could only stand a
-# piece on z=0, so the builder hand-wrote the second revolve — and hand-writing
-# it is where the sign convention gets lost. It counted the plan's numbers UP,
-# which is how they read, while sketch-Y on xZ runs DOWN. The neck landed on
-# the wrong side of the body's rim and the bottle came out a uniform cylinder
-# with a sealed nub at one end and its mouth at the other.
-
-
-def _run_revolve(landed=None, **over):
-    """Execute the template; `landed` forces the (lo, hi) Fusion reports back."""
-    args = {**SAMPLE["revolve_profile"], **over}
-    pts, printed = [], []
-    base = float(args.get("base_z_mm", 0.0))
-    lo, hi = landed if landed else (base, base + args["height_mm"])
-
-    body = _Stub()
-    body.name = ""
-    body.boundingBox.minPoint.z = lo / 10.0
-    body.boundingBox.maxPoint.z = hi / 10.0
-    body.physicalProperties.volume = 100.0
-    feat = _Stub()
-    feat.bodies.item = lambda _i: body
-    root = _Stub()
-    root.features.revolveFeatures.add = lambda _inp: feat
-    env = {"root": root, "adsk": _Stub(),
-           "poly": lambda _sk, p: pts.extend(p),
-           "profile_of": lambda *a: _Stub(), "val_deg": lambda v: v,
-           "print": lambda *a: printed.append(" ".join(str(x) for x in a))}
-    code = fusion_actions.render(fusion_actions.get("revolve_profile"), args)
-    try:
-        exec(compile(code, "<revolve>", "exec"), env)
-    except Exception as exc:                                     # noqa: BLE001
-        return pts, printed, exc
-    return pts, printed, None
-
-
-# — the default is byte-for-byte the behaviour every existing plan relies on.
-_pts, _l, _err = _run_revolve()
-check("a piece with no base stated still stands on z=0",
-      _err is None and len(_pts) == 4
-      and [y for _x, y in _pts] == [0.0, 0.0, -95.0, -95.0],
-      f"{_pts}")
-
-# — and a stacked piece sketches BOTH its ends at negative sketch-y, offset by
-#   the base. The bottle's own numbers: a 20 tall neck on a 199.3 body.
-_pts, _l, _err = _run_revolve(base_z_mm=199.3, height_mm=20)
-check("a stacked piece is offset by its base, still at NEGATIVE sketch-y",
-      _err is None and [y for _x, y in _pts] == [-199.3, -199.3, -219.3, -219.3],
-      f"{_pts}")
-check("...so it stands ON the piece below rather than through the origin",
-      _err is None and any("199.3..219.3" in ln for ln in _l), f"{_l}")
-
-# — THE GUARD, and it is the half that matters. Printing the bounding box was
-#   already the cheatsheet's advice and is not enforcement: the run that built
-#   the bottle inside out printed one the whole way and nothing compared it
-#   with anything. A revolve is exact, so a piece that came back mirrored about
-#   z=0 is the sketch-Y sign being wrong — the one mistake here that builds
-#   cleanly, reports success, and is invisible on any single untapered piece.
-_pts, _l, _err = _run_revolve(base_z_mm=199.3, height_mm=20,
-                              landed=(-219.3, -199.3))
-check("a piece that came back MIRRORED about z=0 is refused, not reported",
-      _err is not None and "sketch-Y sign is wrong" in str(_err), f"{_err}")
-_pts, _l, _err = _run_revolve(base_z_mm=199.3, height_mm=20, landed=(0.0, 20.0))
-check("...and so is one that ignored the base and stood on the origin",
-      _err is not None and "asked to stand" in str(_err), f"{_err}")
-check("a piece that landed where it was asked to raises nothing",
-      _run_revolve(base_z_mm=50, height_mm=30)[2] is None)
-
-
 # ═════════════════════════════════════════════════════════════════════════════
 section("extrude_polygon converts across-flats before it draws anything")
 # A hexagon is 15% wider across the corners than across the flats, and a part
@@ -5192,7 +4314,7 @@ check("stating a centre of 0,0 is identical to not stating one",
 # THE GUARD IS THE ONLY THING THAT CAN SEE A SKETCH PLANE'S ORIENTATION. A
 # centred rectangle is symmetric about both axes, so a plane whose axes were
 # swapped or reversed drew the identical loop and nothing could tell --
-# `sweep_handle` and `revolve_profile` each shipped exactly that defect on a
+# the removed handle action and `revolve_profile` each shipped exactly that defect on a
 # plane that had "worked" for a symmetric case.
 _pl, _l, _err = _run_rect(length_mm=79, width_mm=59.5, center_y_mm=0.25,
                           landed_xy=((-29.75, 29.75), (-39.5, 39.5)))
@@ -6773,7 +5895,7 @@ check("  ...and reaches the script as a STRING LITERAL, never as code",
 # terminates the string early. The next action with a label will meet it, and
 # the check that catches it has to exist before that action does.
 _HOSTILE = """it's a "35 ml" mark"""
-for _action in fusion_actions.ACTIONS:
+for _action in FUSION_ACTIONS:
     for _slot in _action.slots:
         if _slot.kind != "text":
             continue
@@ -6811,12 +5933,12 @@ _PIECE_PLAN = {
         "1. [extrude_rectangle] Extrude an 80 x 40 plate 12 tall -> body 'Block'.",
         "2. [extrude_polygon] Extrude the wedge 30 tall -> body 'Wedge'.",
         "3. [combine] cut 'Wedge' from 'Block' to leave the inclined face.",
-        "4. [sweep_handle] Sweep a Ø10 section onto 'Block' -> body 'Arm'.",
+        "4. [rod] Run a Ø10 rod up from the block -> body 'Arm'.",
     ],
 }
 _MUG_PLAN = {
     "parameters": [], "design_intent": {"archetype": "Mug"},
-    "steps": ["1. [revolve_profile] Revolve the half-profile -> body 'MugBody'.",
+    "steps": ["1. [revolve_outline] Revolve the half-profile -> body 'MugBody'.",
               "2. [shell_body] Shell 'MugBody', top face removed, wall 3.5."],
 }
 
@@ -7141,7 +6263,7 @@ check("...which MOVES IN Z along the hole — a radial drill would not",
       f"{_lines}")
 # ON xZ, SKETCH-Y RUNS DOWNWARD, so a hole in a band at z=33..47 is sketched
 # at NEGATIVE y. Positive values build the cutters under the body — the defect
-# `revolve_profile` and `sweep_handle` each shipped with.
+# `revolve_profile` and the removed handle action each shipped with.
 check("...and the xZ sketch runs Y downward, as the convention requires",
       len(_lines) == 2
       and all(pt[1] < 0 for line in _lines for pt in line), f"{_lines}")
@@ -7903,42 +7025,6 @@ check("a NEGATIVE angle tilts the other way and is legal",
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-section("the note promises exactly what the template builds — one bow, mid-height")
-# ═══════════════════════════════════════════════════════════════════════════
-# The note used to read "reach for this whenever the side is not a straight
-# line: ... a shoulder that swells before the neck, a belly" — two bows and a
-# low one, none of which this action can place. A vase planner read it, reached
-# for this action, and got the one symmetric arc it can build: `20260906_014421`
-# came out a lens on a stem and passed every measured check downstream.
-#
-# So the note now states the limitation, and the limitation is a FACT ABOUT THE
-# TEMPLATE rather than a matter of taste: the arc's middle point is at h/2.
-# Asserted against the rendered source, so the note and the code cannot drift
-# the way `EXAMPLE_PLAN` and its checker are deliberately kept from drifting.
-_note = fusion_actions.get("revolve_curved_profile").planner_note
-check("the note says the widest point is at mid-height",
-      "MID-HEIGHT" in _note.upper())
-check("  ...and routes anything else to revolve_outline",
-      "revolve_outline" in _note and "revolve_outline" in fusion_actions.ids())
-check("  ...naming the two shapes it cannot place: a second bow, and a low one",
-      "two bows" in _note and "belly that sits low" in _note)
-check("  ...and saying it does not FAIL, it quietly builds the arc it can",
-      "quietly builds" in _note,
-      "a silent wrong success is the shape this project keeps paying for")
-
-# The template's own arithmetic, which is what makes that claim true. The arc
-# is three points and the middle one is at half the height; a template that
-# stopped doing this would leave the note asserting something false.
-_mid = [n for n in ast.walk(ast.parse(_safe_render("revolve_curved_profile")))
-        if isinstance(n, ast.Call)
-        and getattr(n.func, "attr", "") == "addByThreePoints"]
-check("the arc really is built from THREE points", len(_mid) == 1, f"{len(_mid)}")
-_src_mid = ast.unparse(_mid[0].args[1]) if _mid else ""
-check("  ...and the middle one sits at half the height",
-      "h / 2" in _src_mid.replace("/ 2.0", "/ 2"), _src_mid)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
 section("loft is a straight frustum, and its note used to deny it")
 # ═══════════════════════════════════════════════════════════════════════════
 # It read "use when a revolve cannot describe it and a straight taper is not
@@ -7957,11 +7043,18 @@ check("the note says outright that the side is straight",
 check("  ...and no longer claims it is for when a straight taper is not enough",
       "taper is not enough" not in _loft_note
       or "used to say" in _loft_note)
-check("  ...naming what it has that revolve_profile does not",
+check("  ...naming what it has that a two-station revolve does not",
       "base_z_mm" in _loft_note
       and "base_z_mm" in {s.name for s in fusion_actions.get("loft").slots})
-check("  ...and routing a non-straight side to the actions that can build one",
-      "revolve_curved_profile" in _loft_note and "revolve_outline" in _loft_note)
+check("  ...and routing a non-straight side to the action that can build one",
+      "`revolve_outline`, which curves any run between its stations"
+      in " ".join(_loft_note.split()))
+_polygon_src = fusion_actions.render(
+    fusion_actions.get("extrude_polygon"),
+    {"body_name": "Hex", "sides": 6, "across_mm": 20, "height_mm": 5})
+check("a polygon's own refusal sends a round body to revolve_outline or loft",
+      "use revolve_outline or loft" in re.sub(r'"\s*f"', "", _polygon_src),
+      "the template names the removed revolve_profile otherwise")
 check("  ...and warning that a piece which merely touches leaves two bodies",
       "two bodies" in _loft_note,
       "ATTACHMENT's rule, at the action that most often stacks a piece")
@@ -9066,11 +8159,11 @@ _RV = fusion_actions.reviewer_view()
 # held to the same rule for the same reason: an action the reader cannot see
 # is one it either invents around or refuses to credit.
 check("every action is in it",
-      all(f"[{a.id}]" in _RV for a in fusion_actions.ACTIONS),
-      str([a.id for a in fusion_actions.ACTIONS if f"[{a.id}]" not in _RV]))
+      all(f"[{a.id}]" in _RV for a in FUSION_ACTIONS),
+      str([a.id for a in FUSION_ACTIONS if f"[{a.id}]" not in _RV]))
 check("  ...each with a scope tag",
       all(f"[{a.id}] ({fusion_actions.action_scope(a)})" in _RV
-          for a in fusion_actions.ACTIONS))
+          for a in FUSION_ACTIONS))
 # THE THREE SCOPES THE RECORD SHOWS A REVIEWER GETTING WRONG. All three of
 # 20260911_152344's verdicts turned on one of them.
 for _id, _want in (("joint", "part"), ("joint_limit", "joint"),
@@ -9113,7 +8206,7 @@ check("[cut_pocket] carries its top-face-only limit",
 check("[hinge] carries the order that stalled the first live hinge",
       "BREAK BOTH PARTS' EDGES FIRST" in _RV)
 check("  ...and every action with a note has it",
-      all((a.planner_note or "") in _RV for a in fusion_actions.ACTIONS))
+      all((a.planner_note or "") in _RV for a in FUSION_ACTIONS))
 # THE BOUND, the convention the builder sheet sets at 55,000. This view is
 # sent ONCE or twice a run, against that sheet's up-to-MAX_PHASE_BUILDER_STEPS
 # times, so the notes are affordable here in a way slot detail is not. Raised
@@ -9143,11 +8236,6 @@ check("  ...and every action with a note has it",
 # 33,000 on 2026-10-14 for the seventh, fitted_case: every logged phone case
 # composed its case from square blocks, and a reviewer that cannot see the
 # action keeps prescribing the blocks, the cavity cut and the lip piecemeal.
-# 20261012: three of three Pi 4 case plans built their own box, so the board
-# layout (which reads [enclosure]) never ran until the gate sent them back.
-check("the box action tells the planner a board's case is ALWAYS it",
-      "for a board's case" in fusion_actions.get("enclosure").planner_note
-      and "harness lays those out" in fusion_actions.get("enclosure").planner_note)
 check("  ...and it stays within the gate's budget", len(_RV) < 33_000,
       f"{len(_RV):,}")
 
@@ -9619,7 +8707,7 @@ _gear_spec = {"features": [{"type": "gear", "teeth": 20, "module_mm": 1.5},
                            {"type": "hole", "diameter_mm": 4.2}]}
 _disc_plan = {"steps": [
     "1. [extrude_rectangle] Plate 110 x 40 x 5 -> 'Plate'",
-    "2. [revolve_profile] a gear of radius 15 at x -30 -> 'Gear1'",
+    "2. [revolve_outline] a gear of radius 15 at x -30 -> 'Gear1'",
     "3. [combine] Join 'Gear1' into 'Plate'",
     "4. [hole] axle clearance holes, clearance 0.35 per side"]}
 _found = design_checks._gear_feature_findings(_disc_plan, _gear_spec)
@@ -9635,7 +8723,7 @@ check("  ...and a spec with no gear feature is silent",
           _disc_plan, {"features": [{"type": "hole"}, {"type": "gearbox mount"}]}))
 check("  ...and a step that only CITES [spur_gear] is not one", design_checks.
       _gear_feature_findings({"steps": [
-          "1. [revolve_profile] a disc, not a [spur_gear]"] * 3}, _gear_spec))
+          "1. [revolve_outline] a disc, not a [spur_gear]"] * 3}, _gear_spec))
 check("the gear count is WIRED into check_plan", any(
     "[spur_gear]" in f.text and f.blocking
     for f in design_checks.check_plan(_disc_plan, _gear_spec)))
@@ -10554,137 +9642,4 @@ check("  ...while a plan with neither still blocks on D1", any(
 check("the note tells the planner to write no fillet after it",
       "write no fillet step" in fusion_actions.get("gear_train").planner_note)
 
-# ═══════════════════════════════════════════════════════════════════════════
-section("[enclosure]: the box and its lid, every number derived once")
-
-_enc = fusion_actions.get("enclosure")
-_enc_defaults = {sl.name: sl.default for sl in _enc.slots}
-
-
-def _enc_layout(**args):
-    return fusion_actions.enclosure_layout({**_enc_defaults, **args})
-
-
-def _enc_refused(**args) -> str:
-    try:
-        fusion_actions.enclosure_layout({**_enc_defaults, **args})
-    except fusion_actions.ActionError as exc:
-        return str(exc)
-    return ""
-
-
-# 20261008_181909's case: a Pi 5, 85 x 56 x 17, in 93.5 x 65 x 30.
-_pi = dict(length_mm=93.5, width_mm=65, height_mm=30, corner_r_mm=5)
-_k = _enc_layout(closure="screws", **_pi)
-check("height is the CLOSED box: the base stops a lid below it",
-      _k["base_h"] == 28.0 and _k["height"] == 30.0, _k)
-check("the cavity is length/width less two walls, depth less lid and floor",
-      _k["cavity"] == (89.5, 61.0, 26.0), _k["cavity"])
-check("an M3 is a Ø2.5 pilot under a Ø3.4 clearance hole",
-      (_k["pilot"], _k["clearance"]) == (2.5, 3.4), _k)
-check("four bosses, one per corner, symmetric about the centre",
-      len(_k["bosses"]) == 4
-      and sorted(abs(x) for x, _ in _k["bosses"]) == [42.22] * 4
-      and sorted(abs(y) for _, y in _k["bosses"]) == [27.97] * 4,
-      _k["bosses"])
-# The fault the Pi case was rejected for: holes over open cavity. Each boss
-# reaches into both walls, and the pilot stays inside the boss.
-for _x, _y in _k["bosses"]:
-    _wall_x = 89.5 / 2 - abs(_x)          # boss centre to the inner X wall
-    _wall_y = 61.0 / 2 - abs(_y)
-    check(f"the boss at ({_x}, {_y}) bites both walls",
-          _wall_x < _k["boss_dia"] / 2 and _wall_y < _k["boss_dia"] / 2,
-          (_wall_x, _wall_y, _k["boss_dia"]))
-check("the pilot leaves boss round it on every side",
-      _k["boss_dia"] - _k["pilot"] >= 2 * 2.0, _k)
-_big = _enc_layout(closure="screws", **{**_pi, "corner_r_mm": 12})
-check("a big corner radius moves the boss along the diagonal, out of the "
-      "wall and into the cavity's own rounded corner",
-      _big["inset"] > _k["inset"], (_big["inset"], _k["inset"]))
-check("the bosses follow the box's centre",
-      _enc_layout(closure="screws", center_x_mm=10, **_pi)["bosses"][0][0]
-      == round(10 - 42.22, 2))
-
-_lip = _enc_layout(closure="lip", **_pi)["lip"]
-check("the lip sits inside the walls by the clearance on each side",
-      _lip["outer"] == (93.5 - 2 * 2.2, 65 - 2 * 2.2), _lip)
-check("...and is a ring a wall thick", _lip["inner"] == (85.1, 56.6), _lip)
-
-check("a box with no room for a cavity is refused",
-      "no cavity" in _enc_refused(closure="plain", length_mm=50, width_mm=40,
-                                  height_mm=4), _enc_refused(
-          closure="plain", length_mm=50, width_mm=40, height_mm=4))
-check("a lip deeper than the box is refused",
-      "does not fit" in _enc_refused(closure="lip", lip_mm=30, **_pi))
-check("bosses that would collide are refused",
-      "do not fit" in _enc_refused(closure="screws", length_mm=16,
-                                   width_mm=16, height_mm=20, screw="M4",
-                                   corner_r_mm=0))
-check("a base and lid of one name are refused",
-      "TWO parts" in _enc_refused(closure="plain", lid_body="Base", **_pi))
-
-
-def _pieces(closure, **more):
-    return [sid for sid, _ in fusion_actions._expand_enclosure(
-        {**_enc_defaults, "closure": closure, **_pi, **more})]
-
-
-check("plain is the base, its shell and the lid",
-      _pieces("plain") == ["extrude_rectangle", "shell_body",
-                           "extrude_rectangle"], _pieces("plain"))
-check("lip adds a ring cut from a block and joined to the lid",
-      _pieces("lip")[3:] == ["extrude_rectangle", "extrude_rectangle",
-                             "combine", "combine"], _pieces("lip"))
-check("screws add four bosses, four pilots and four lid holes",
-      _pieces("screws")[3:] == ["rod"] * 8 + ["hole"] * 4, _pieces("screws"))
-check("every piece is one the macro declares it uses",
-      {p for c in ("plain", "lip", "screws") for p in _pieces(c)}
-      | set(_pieces("screws", screw_head="counterbore", lid_mm=4))
-      == set(_enc.uses))
-
-# 20261012_231545: the lid's own holes were drilled by the enclosure, and a
-# later [counterbore] step at the builder's guess of the corners never landed
-# on them. The screw heads are the enclosure's to sink, at its own bosses.
-_sunk = fusion_actions._expand_enclosure(
-    {**_enc_defaults, "closure": "screws", "screw_head": "counterbore",
-     "lid_mm": 4, **_pi})
-check("screw_head counterbore sinks the heads in the lid holes, not beside them",
-      [sid for sid, _ in _sunk][3:] == ["rod"] * 8 + ["counterbore"] * 4
-      and [(a["center_x_mm"], a["center_y_mm"]) for sid, a in _sunk
-           if sid == "counterbore"]
-      == _enc_layout(closure="screws", **_pi)["bosses"]
-      and all(a["body_name"] == "Lid" and a["clearance_dia_mm"] == 3.4
-              and (a["head_dia_mm"], a["head_depth_mm"]) == (6.0, 3.0)
-              for sid, a in _sunk if sid == "counterbore"), _sunk)
-check("plain screw heads are still clearance holes",
-      _pieces("screws", screw_head="plain")[-4:] == ["hole"] * 4)
-_thin = _enc_refused(closure="screws", screw_head="counterbore", lid_mm=3,
-                     **_pi)
-check("a lid too thin to sink an M3 head flush is refused with the thickness "
-      "to use", "at least 4 mm thick" in _thin and "lid_mm is 3" in _thin,
-      _thin)
-check("...and the same lid with plain heads is fine",
-      _enc_refused(closure="screws", lid_mm=3, **_pi) == "")
-check("an M4 head wants a 5 mm lid",
-      "at least 5 mm" in _enc_refused(closure="screws", screw="M4",
-                                      screw_head="counterbore", lid_mm=4.5,
-                                      **_pi))
-check("the planner is told the slot exists and what lid it needs",
-      "screw_head `counterbore`" in _enc.planner_note
-      and "lid 4 for M3" in _enc.planner_note
-      and "screw_head counterbore" in fusion_actions.get(
-          "counterbore").planner_note)
-_lid = fusion_actions._expand_enclosure(
-    {**_enc_defaults, "closure": "plain", **_pi})[2][1]
-check("the lid stands ON the base's rim — never extruded from z=0",
-      _lid["base_z_mm"] == 28.0, _lid)
-check("the planner is told height includes the lid, and not to list the lid "
-      "as closing the access",
-      "lid included" in _enc.planner_note
-      and "NOT listed under closed_by" in _enc.planner_note)
-
-# 1560 -> 1520: the recipe and topic trimming checks were removed with the
-# machinery (the builder is actions-only, so there is no script sheet to trim).
-
-
-raise SystemExit(report(min_checks=1541))
+raise SystemExit(report(min_checks=1498))

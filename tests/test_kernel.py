@@ -37,9 +37,19 @@ check("it keeps its settings in its OWN folder, not a FreeCAD the user has",
       or str(INFO.get("settings", "")).startswith(str(TMP / "home")), INFO)
 check("it names its own Python, which is not Athena's",
       str(INFO.get("python", "")).startswith("3.") and INFO.get("pid"), INFO)
+
+
+def frustum(name, rim_dia, foot_dia, height, base_z=0.0):
+    """`revolve_profile`'s shape, which left the catalog (OBJECT_TOOLS.md step
+    4): the straight run is `revolve_outline` with its middle station stated."""
+    return (f"ops.revolve_outline(body_name='{name}', stations_mm='"
+            f"{foot_dia / 2:g},{base_z:g}; {(foot_dia + rim_dia) / 4:g},"
+            f"{base_z + height / 2:g}; {rim_dia / 2:g},{base_z + height:g}')")
+
+
 described = K.request("describe")
 check("it lists the operations it has",
-      {"revolve_profile", "shell_body", "fillet_edges", "sweep_handle",
+      {"revolve_outline", "shell_body", "fillet_edges", "sweep",
        "combine", "delete_bodies"} <= set(described.get("ops", [])),
       described.get("ops"))
 check("a fresh design is empty",
@@ -148,8 +158,7 @@ check("a name that is nothing at all is still reported as such",
 section("Body makers")
 
 fresh()
-reply = ok("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, "
-           "foot_dia_mm=72.0, height_mm=95.0)")
+reply = ok(frustum("Mug", 85.0, 72.0, 95.0))
 mug = body(reply["state"], "Mug")
 check("a tapered revolve weighs its frustum: 460.83 cm3",
       mug["volume_cm3"] == 460.8337, mug["volume_cm3"])
@@ -166,10 +175,8 @@ check("a hand-written script cannot make a second 'Mug' either",
       "already exists" in refused("add_body('Mug', Part.makeBox(1, 1, 1))"))
 check("a second body under the same name is REFUSED, never renamed",
       "already exists" in refused(
-          "ops.revolve_profile(body_name='Mug', rim_dia_mm=60.0, "
-          "foot_dia_mm=60.0, height_mm=20.0)"))
-state = ok("ops.revolve_profile(body_name='Neck', rim_dia_mm=28.0, "
-           "foot_dia_mm=28.0, height_mm=20.0, base_z_mm=91.0)")["state"]
+          frustum("Mug", 60.0, 60.0, 20.0)))
+state = ok(frustum("Neck", 28.0, 28.0, 20.0, 91.0))["state"]
 check("a second piece stands at the height it was given",
       body(state, "Neck")["bounding_box_mm"]["min"][2] == 91.0
       and body(state, "Neck")["bounding_box_mm"]["max"][2] == 111.0,
@@ -200,8 +207,7 @@ check("a corner radius of half the short side is refused",
 section("Shell: a vessel is hollow AND open")
 
 fresh()
-ok("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, foot_dia_mm=72.0, "
-   "height_mm=95.0)")
+ok(frustum("Mug", 85.0, 72.0, 95.0))
 reply = ok("ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
 mug = body(reply["state"], "Mug")
 check("the shell removes the inside: 460.8 -> 90.2 cm3",
@@ -277,8 +283,8 @@ check("a body that does not exist is named, with what does exist",
 # 20261012_204700: a builder re-ran a finished shell three times on a hollow
 # vase and was told, each time, to build the cavity as a separate solid.
 fresh()
-ok("ops.revolve_curved_profile(body_name='Vase', rim_dia_mm=38, "
-   "foot_dia_mm=46, height_mm=200, bulge_mm=18, profile_kind='arc')")
+ok("ops.revolve_outline(body_name='Vase', stations_mm="
+   "'23,0,18; 19,200')")
 ok("ops.shell_body(body_name='Vase', wall_mm=4, open_face='top')")
 why = refused("ops.shell_body(body_name='Vase', wall_mm=4, open_face='top')")
 check("a second shell of a hollow body says it is ALREADY HOLLOW, and not to "
@@ -287,8 +293,8 @@ check("a second shell of a hollow body says it is ALREADY HOLLOW, and not to "
 check("...and does not send the builder to build the cavity as its own solid",
       "its own solid" not in why, why)
 fresh()
-ok("ops.revolve_curved_profile(body_name='Solid', rim_dia_mm=38, "
-   "foot_dia_mm=46, height_mm=200, bulge_mm=18, profile_kind='arc')")
+ok("ops.revolve_outline(body_name='Solid', stations_mm="
+   "'23,0,18; 19,200')")
 check("a SOLID body's cap is not taken for a rim (the check cannot fire on a "
       "shell that works)",
       refused("_s = model.shape_of(model.get_body('Solid'))\n"
@@ -492,84 +498,27 @@ check("a named body is deleted and the other is untouched",
       names(reply["state"]) == ["Post"], names(reply["state"]))
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The handle: it meets the body, and it is a loop")
+section("A swept loop meets the body")
 
-MUG = ("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, "
-       "foot_dia_mm=72.0, height_mm=95.0)\n"
+MUG = (frustum("Mug", 85.0, 72.0, 95.0) + "\n"
        "ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
+# a Ø11 loop whose two ends are driven in through the wall, into the cavity
+LOOP = ("ops.sweep(body_name='Mug', path_points_mm=[(30, 0, 80), (75, 0, 50), "
+        "(30, 0, 20)], profile_dia_mm=11.0, path_style='arc', "
+        "operation='join')")
 fresh()
 ok(MUG)
-reply = ok("ops.sweep_handle(body_name='Mug', attach_dia_mm=83.6, "
-           "wall_mm=3.5, top_z_mm=85.0, bottom_z_mm=18.0, "
-           "clear_depth_mm=30.0, section_dia_mm=11.0, "
-           "attach_dia_bottom_mm=74.5)")
+reply = ok(LOOP)
 mug = body(reply["state"], "Mug")
-check("the handle fuses: still one body, one lump",
+check("the loop fuses: still one body, one lump",
       names(reply["state"]) == ["Mug"] and mug["disjoint_lumps"] == 1, mug)
-check("a handle is a LOOP: one hole through the part",
+check("a loop is a LOOP: one hole through the part",
       mug["through_holes"] == 1, mug)
 check("it shares volume with the wall rather than touching it",
-      "less means it is embedded" in reply["stdout"]
-      and mug["volume_cm3"] > 90.2121, reply["stdout"])
-check("the cavity is still open and the same size",
-      mug["top_opening_mm2"] == 4776.36, mug["top_opening_mm2"])
-check("it says how deep each end is buried",
-      "lower end: centreline buried" in reply["stdout"], reply["stdout"])
-
-fresh()
-ok(MUG)
-why = refused("ops.sweep_handle(body_name='Mug', attach_dia_mm=82.3, "
-              "wall_mm=3.5, top_z_mm=75.0, bottom_z_mm=25.0, "
-              "clear_depth_mm=35.0, section_dia_mm=12.0, "
-              "attach_dia_bottom_mm=75.4)")
-check("an arc too closed to bury its ends is REFUSED, with the three ways out",
-      "CREASE" in why and "overlap_trim" in why, why)
-reply = ok("ops.sweep_handle(body_name='Mug', attach_dia_mm=82.3, "
-           "wall_mm=3.5, top_z_mm=75.0, bottom_z_mm=25.0, "
-           "clear_depth_mm=35.0, section_dia_mm=12.0, "
-           "attach_dia_bottom_mm=75.4, attach_mode='overlap_trim')")
-check("overlap_trim drives the ends through and says the cavity is breached",
-      "OVERLAP-AND-TRIM" in reply["stdout"], reply["stdout"])
-breached = body(reply["state"], "Mug")["volume_cm3"]
-# The void is stated a hair INSIDE the true cavity (Ø78.12 at the rim,
-# Ø65.46 at the floor), so it cannot shave the wall: whatever it removes is
-# handle. That matters — stated a hundredth too wide it shaved 10 mm3 of wall
-# and this check passed with the ends never driven through at all.
-reply = ok("ops.clear_void(body_name='Mug', inner_dia_mm=78.0, "
-           "from_z_mm=3.5, to_z_mm=96.0, inner_dia_bottom_mm=65.4)")
-removed = round((breached - body(reply["state"], "Mug")["volume_cm3"]) * 1000)
-check("clear_void takes back the handle ends that reached into the cavity",
-      "was sticking into it" in reply["stdout"] and removed > 100,
-      (removed, reply["stdout"]))
-check("and the handle is still a loop on one lump",
-      body(reply["state"], "Mug")["through_holes"] == 1
-      and body(reply["state"], "Mug")["disjoint_lumps"] == 1)
-reply = ok("ops.clear_void(body_name='Mug', inner_dia_mm=78.0, "
-           "from_z_mm=3.5, to_z_mm=96.0, inner_dia_bottom_mm=65.4)")
-check("run again on a clear cavity it removes nothing and PASSES",
-      "nothing had intruded" in reply["stdout"], reply["stdout"])
-check("a void starting at the floor's underside is refused: it takes the floor",
-      "takes the floor with it" in refused(
-          "ops.clear_void(body_name='Mug', inner_dia_mm=78.0, from_z_mm=0.0, "
-          "to_z_mm=96.0)"))
-fresh()
-ok(MUG)
-# The live run that first met this: a mug with a 1.5 mm foot recess under a
-# 3 mm floor, and a void stated from z=1.5. That is above the body's lowest
-# point, so the bottom check cannot see it; the hole count does.
-ok("ops.revolve_profile(body_name='Plug', rim_dia_mm=55, foot_dia_mm=55, "
-   "height_mm=1.5)\n"
-   "ops.combine(target_body='Mug', tool_body='Plug', operation='cut')")
-why = refused("ops.clear_void(body_name='Mug', inner_dia_mm=60.0, "
-              "from_z_mm=1.5, to_z_mm=96.0)")
-check("a void started inside the floor is refused, and told where the floor is",
-      "opened 1 new hole" in why and "solid up to z=3.50 on the axis" in why
-      and "start it at from_z_mm=3.50" in why, why)
-check("a diameter wider than the body is refused before anything is swept",
-      "never wider than" in refused(
-          "ops.sweep_handle(body_name='Mug', attach_dia_mm=120.0, "
-          "wall_mm=3.5, top_z_mm=85.0, bottom_z_mm=18.0, "
-          "clear_depth_mm=30.0, section_dia_mm=11.0)"))
+      "join: Mug volume" in reply["stdout"] and mug["volume_cm3"] > 90.2121,
+      reply["stdout"])
+check("the cavity is still open",
+      mug["top_opening_mm2"] > 4000, mug["top_opening_mm2"])
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Curved and stepped revolves weigh what their outline says")
@@ -636,28 +585,6 @@ check("a negative radius is refused",
       "wrong side of the axis" in refused(
           "ops.revolve_outline(body_name='X', "
           "stations_mm=[(10, 0), (-5, 20)])"))
-
-fresh()
-reply = ok("ops.revolve_curved_profile(body_name='Vase', rim_dia_mm=60, "
-           "foot_dia_mm=60, height_mm=100, bulge_mm=10)")
-vase = body(reply["state"], "Vase")
-check("a positive bulge swells: wider than its rim, heavier than a cylinder",
-      vase["bounding_box_mm"]["max"][0] == 40.0 and vase["volume_cm3"] == 426.3521,
-      vase)
-reply = ok("ops.revolve_curved_profile(body_name='Waist', rim_dia_mm=60, "
-           "foot_dia_mm=60, height_mm=100, bulge_mm=-10, profile_kind='spline')")
-waist = body(reply["state"], "Waist")
-check("a negative bulge waists: no wider than its rim, lighter than a cylinder",
-      waist["bounding_box_mm"]["max"][0] == 30.0 and waist["volume_cm3"] < 282.7,
-      waist)
-check("a bulge too small to curve anything is refused",
-      "too small to curve" in refused(
-          "ops.revolve_curved_profile(body_name='X', rim_dia_mm=60, "
-          "foot_dia_mm=60, height_mm=100, bulge_mm=0.01)"))
-check("a waist that crosses the axis is refused",
-      "crosses the axis" in refused(
-          "ops.revolve_curved_profile(body_name='X', rim_dia_mm=20, "
-          "foot_dia_mm=20, height_mm=100, bulge_mm=-12)"))
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Outlines, polygons, ovals and lofts")
@@ -1095,6 +1022,24 @@ check("a new rod cannot take a name that exists, and is pointed at join/cut",
 # ═════════════════════════════════════════════════════════════════════════════
 section("Rings turned about the axis, and a shell that follows them")
 
+# These features stand on the surface the body HAS, read off it (MAX-47).
+# The stated surface diameters are accepted and not used, so a stated value
+# that is wrong is no longer a way to make one miss; the checks that used to
+# do that now assert it lands on the real surface instead.
+
+
+def integral(f, lo, hi, n=400):
+    """Simpson's rule. Independent of anything the kernel computes."""
+    h = (hi - lo) / n
+    return h / 3 * sum((1 if i in (0, n) else 4 if i % 2 else 2)
+                       * f(lo + i * h) for i in range(n + 1))
+
+
+def tum_r(z):
+    """The tumbler's radius: Ø62 at the foot to Ø70 at z=100."""
+    return 31.0 + 0.04 * z
+
+
 fresh()
 ok("add_body('Cyl', Part.makeCylinder(30, 100))")
 reply = ok("ops.groove(body_name='Cyl', center_z_mm=50, width_mm=6, "
@@ -1112,31 +1057,43 @@ check("a ring outside the body's height is refused",
       "lies outside" in refused(
           "ops.groove(body_name='Cyl', center_z_mm=150, width_mm=6, "
           "depth_mm=2)"))
-check("one edge diameter without the other is refused",
-      "only mean anything together" in refused(
-          "ops.groove(body_name='Cyl', center_z_mm=50, width_mm=6, "
-          "depth_mm=2, surface_dia_bottom_mm=60)"))
+reply = ok("ops.groove(body_name='Cyl', center_z_mm=80, width_mm=6, "
+           "depth_mm=2, surface_dia_bottom_mm=70)")
+check("on a round body the stated diameters are not used: a lone edge "
+      "diameter, wider than the body, is cut 2 mm into the Ø60 there",
+      reply["status"] == "success"
+      and abs(282.8941 - body(reply["state"], "Cyl")["volume_cm3"]
+              - math.pi * (900 - 784) * 6 / 1000) < 0.0005
+      and "(not used)" in reply["stdout"], reply.get("error") or reply["stdout"])
 
 fresh()
-ok("ops.revolve_profile(body_name='Tum', rim_dia_mm=70, foot_dia_mm=62, "
-   "height_mm=100)")
-why = refused("ops.groove(body_name='Tum', center_z_mm=12, width_mm=4, "
-              "depth_mm=1.5, operation='raise')")
-check("a band raised off the WIDEST diameter of a taper floats, and is refused",
-      "2 pieces" in why and "surface diameter" in why, why)
+state = ok("ops.revolve_outline(body_name='Tum', stations_mm="
+   "[[0, 0], [31, 0], [35, 100], [0, 100]])")["state"]
+before = body(state, "Tum")["volume_cm3"] * 1000
 reply = ok("ops.groove(body_name='Tum', center_z_mm=12, width_mm=4, "
+           "depth_mm=1.5, operation='raise')")
+grew = body(reply["state"], "Tum")["volume_cm3"] * 1000 - before
+want = integral(lambda z: math.pi * ((tum_r(z) + 1.5) ** 2 - tum_r(z) ** 2),
+                10, 14)
+check("a band raised on a taper with no diameter stated stands on the "
+      "surface at its own height, not off the widest one",
+      "pieces 1" in reply["stdout"] and abs(grew - want) < 1, (grew, want))
+reply = ok("ops.groove(body_name='Tum', center_z_mm=80, width_mm=4, "
            "depth_mm=1.5, operation='raise', surface_dia_mm=62.96)")
-check("stated at the diameter the surface has THERE, it fuses",
-      "pieces 1" in reply["stdout"], reply["stdout"])
-reply = ok("ops.shell_body(body_name='Tum', wall_mm=2, open_face='top')")
-check("the banded tumbler still shells, by the second route",
-      "crossings resolved" in reply["stdout"]
-      and body(reply["state"], "Tum")["top_opening_mm2"] > 3000,
+check("a stated diameter the surface does not have there is shown, not "
+      "used: the band fuses all the same",
+      "pieces 1" in reply["stdout"] and "(not used)" in reply["stdout"],
       reply["stdout"])
-why = refused("ops.groove(body_name='Tum', center_z_mm=60, width_mm=4, "
-              "depth_mm=3, surface_dia_mm=66.8)")
-check("a groove deeper than the wall severs the vessel, and is refused",
-      "2 pieces" in why, why)
+reply = ok("ops.shell_body(body_name='Tum', wall_mm=2, open_face='top')")
+check("the banded tumbler still shells",
+      reply["status"] == "success"
+      and body(reply["state"], "Tum")["top_opening_mm2"] > 3000,
+      reply.get("error") or reply["stdout"])
+why = refused("ops.groove(body_name='Tum', center_z_mm=50, width_mm=4, "
+              "depth_mm=3)")
+check("a groove deeper than the wall is refused before it severs the "
+      "vessel, saying how thick the wall is and by how much",
+      "the wall is 2.0 mm thick" in why and "1.0 mm too deep" in why, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Flutes, ribs and holes on a round side")
@@ -1173,6 +1130,10 @@ def pierce(body="Pot", d=4, n=8, lo=20, hi=50, dlo=60, dhi=60, depth=5,
                         depth=depth, more=more)
 
 
+def volume(reply, name):
+    return body(reply["state"], name)["volume_cm3"] * 1000
+
+
 fresh()
 ok("add_body('Cyl', Part.makeCylinder(30, 100))")
 reply = ok(flute())
@@ -1193,18 +1154,26 @@ check("...and the body is one piece 2 mm wider each side",
       and body(reply["state"], "Cyl")["disjoint_lumps"] == 1,
       body(reply["state"], "Cyl"))
 why = refused(flute(n=40))
-check("flutes that would merge into each other are refused, by arithmetic",
-      "overlap each other" in why and "5.3 mm" in why, why)
-check("with a band raised, the widest diameter is no longer the surface: "
-      "flutes placed off it cut air",
-      "removed no material" in refused(flute(n=32, lo=5, hi=15)))
-check("32 Ø6 flutes at r=31.5 are 6.17 mm apart, and build",
-      ok(flute(n=32, lo=5, hi=15, more=", surface_dia_mm=60"))["status"]
-      == "success")
-check("ribs stated inside the surface add nothing, and are refused",
-      "added no material" in refused(
-          flute(depth=2, lo=62, hi=68,
-                more=", operation='raise', surface_dia_mm=40")))
+# Read at azimuth 0, the side is the floor of the flute already cut there,
+# r 28.5, so a new cutter's axis sits at 28.5 - 1.5 + 3 = 30.
+check("flutes that would merge into each other are refused, by arithmetic "
+      "on the surface as it now is",
+      "overlap each other" in why
+      and f"{2 * 30 * math.sin(math.pi / 40):.1f} mm" in why, why)
+before = volume(reply, "Cyl")
+reply = ok(flute(n=32, lo=5, hi=15))
+check("under a raised band the surface is still Ø60: 32 Ø6 flutes at "
+      "r=31.5, 6.17 mm apart, build and take their lens",
+      abs(before - volume(reply, "Cyl") - 32 * lens(30, 3, 31.5) * 10) < 1.0,
+      (before - volume(reply, "Cyl"), 32 * lens(30, 3, 31.5) * 10))
+before = volume(reply, "Cyl")
+reply = ok(flute(depth=2, lo=62, hi=68,
+                 more=", operation='raise', surface_dia_mm=40"))
+check("raised flutes stated on a Ø40 the body does not have stand on the "
+      "Ø60 it does",
+      abs(volume(reply, "Cyl") - before
+          - 8 * (math.pi * 9 - lens(30, 3, 29)) * 6) < 1.0,
+      (volume(reply, "Cyl") - before, 8 * (math.pi * 9 - lens(30, 3, 29)) * 6))
 check("fewer than three is not a band",
       "3 to 64" in refused(flute(n=2)))
 check("a raised flute thinner than it stands proud would float",
@@ -1212,54 +1181,69 @@ check("a raised flute thinner than it stands proud would float",
                                       more=", operation='raise'")))
 check("a band above the body is refused",
       "lies outside" in refused(flute(lo=120, hi=140)))
-check("one end diameter without the other is refused",
-      "only mean anything together" in refused(
-          flute(more=", surface_dia_top_mm=60")))
-check("a diameter the body never has is refused",
-      "never wider" in refused(flute(more=", surface_dia_mm=70")))
+reply = ok(flute(lo=92, hi=98, more=", surface_dia_top_mm=70"))
+check("a lone end diameter, wider than the body ever is, is shown and not "
+      "used, so not refused",
+      reply["status"] == "success" and "(not used)" in reply["stdout"],
+      reply.get("error") or reply["stdout"])
 
 fresh()
-ok("ops.revolve_profile(body_name='Tum', rim_dia_mm=70, foot_dia_mm=62, "
-   "height_mm=100)")
-why = refused(flute(body="Tum", n=10))
-check("on a taper, flutes placed off the WIDEST diameter cut air",
-      "removed no material" in why, why)
-why = refused(flute(body="Tum", n=10, depth=5, more=", operation='raise'"))
-check("...and ribs raised off it float clear of the body",
-      "11 pieces" in why and "ribs loose" in why, why)
-why = refused(pierce(body="Tum", n=6, lo=70, hi=80, dlo=70, dhi=70, depth=2,
-                     more=", through='no'"))
-check("blind dimples stated a millimetre outside the surface mostly cut "
-      "air, and are refused",
-      "cutting air" in why, why)
-TAPER = ", surface_dia_bottom_mm=63.6, surface_dia_top_mm=66.8"
-reply = ok(flute(body="Tum", n=10, more=TAPER))
-took = 342538.3 - body(reply["state"], "Tum")["volume_cm3"] * 1000
-check("stated at both ends they follow the surface: the same bite all the "
-      "way up, within the taper's own range",
-      10 * lens(31.8, 3, 33.3) * 40 - 5 < took < 10 * lens(33.4, 3, 34.9) * 40 + 5,
-      (took, 10 * lens(31.8, 3, 33.3) * 40, 10 * lens(33.4, 3, 34.9) * 40))
+state = ok("ops.revolve_outline(body_name='Tum', stations_mm="
+   "[[0, 0], [31, 0], [35, 100], [0, 100]])")["state"]
+before = body(state, "Tum")["volume_cm3"] * 1000
+reply = ok(flute(body="Tum", n=10))
+want = 10 * integral(lambda z: lens(tum_r(z), 3, tum_r(z) + 1.5), 20, 60)
+check("on a taper the flutes follow the surface with nothing stated: the "
+      "same bite at every height",
+      abs(before - volume(reply, "Tum") - want) < 0.005 * want,
+      (before - volume(reply, "Tum"), want))
+reply = ok(flute(body="Tum", n=10, depth=5, lo=70, hi=90,
+                 more=", operation='raise'"))
+# Asked of a slice, not of the volume: measured on FreeCAD 1.1.4, `Volume`
+# of a cone fused with these oblique (B-spline) flutes reads 2% light, while
+# its slices integrate to the formula to 0.001%.
+sliced = K.request("execute_script", script=(
+    "s = body('Tum')\n"
+    "print(sum(Part.Face(w).Area for w in s.slice(V(0, 0, 1), 80.0)))"))
+added = float(sliced["stdout"].split()[-1]) - math.pi * tum_r(80) ** 2
+want = 10 * (math.pi * 9 - lens(tum_r(80), 3, tum_r(80) + 2))
+check("...and raised, they stand on it rather than floating off the widest "
+      "diameter: at z=80 each adds its circle less the lens it sinks in by",
+      body(reply["state"], "Tum")["disjoint_lumps"] == 1
+      and abs(added - want) < 0.001 * want, (added, want))
+before = volume(reply, "Tum")
+reply = ok(pierce(body="Tum", n=6, lo=92, hi=98, dlo=70, dhi=70, depth=2,
+                  more=", through='no'"))
+check("blind dimples stated a millimetre outside the surface land on it",
+      reply["status"] == "success"
+      and before - volume(reply, "Tum") > 0.6 * 6 * math.pi * 4 * 2,
+      reply.get("error") or reply["stdout"])
+fresh()
+ok("ops.revolve_outline(body_name='Tum', stations_mm="
+   "[[0, 0], [31, 0], [35, 100], [0, 100]])")
 ok("ops.shell_body(body_name='Tum', wall_mm=2, open_face='top')")
 why = refused(flute(body="Tum", n=10, depth=3, lo=70, hi=90,
                     more=", surface_dia_bottom_mm=67.6, "
                          "surface_dia_top_mm=69.2"))
-check("flutes deeper than the wall open the cavity, and are refused",
-      "went THROUGH" in why and "0 -> 10" in why, why)
+check("flutes deeper than the wall are refused before they open the "
+      "cavity, with the wall and the excess",
+      "the wall is 2.0 mm thick" in why and "1.0 mm too deep" in why, why)
 
 fresh()
 ok("add_body('Pot', Part.makeCylinder(30, 60))")
 ok("ops.shell_body(body_name='Pot', wall_mm=3, open_face='top')")
 why = refused(pierce(depth=2))
-check("holes stated THROUGH that stop inside the wall are refused",
-      "moved by 0, where 8 was expected" in why
-      and "stopped inside the wall" in why, why)
+check("holes stated THROUGH that stop inside the wall are refused, saying "
+      "by how much",
+      "stopped inside the wall" in why and "stops 1.0 mm short" in why, why)
 reply = ok(pierce(depth=2, more=", through='no'"))
 check("the same holes stated blind are dimples: no passage opened",
       body(reply["state"], "Pot")["through_holes"] == 0
       and body(reply["state"], "Pot")["volume_cm3"] < 39.1034)
 why = refused(pierce(depth=5, lo=2, hi=18, more=", through='no'"))
-check("blind holes that come out of the far side are refused",
-      "stated blind" in why and "0 -> 8" in why, why)
+check("blind holes that come out of the far side are refused, saying by how "
+      "much",
+      "stated blind" in why and "goes 2.0 mm past it" in why, why)
 reply = ok(pierce(n=6, lo=5, hi=50, more=", rings=2"))
 check("two rings of six through holes are twelve passages, at z 20 and 35",
       body(reply["state"], "Pot")["through_holes"] == 12
@@ -1276,6 +1260,9 @@ check("the six are spread round the WHOLE turn: the wall is open every 60 "
                                    "120", "False", "180", "False", "240",
                                    "False", "300", "False"],
       around["stdout"])
+fresh()
+ok("add_body('Pot', Part.makeCylinder(30, 60))")
+ok("ops.shell_body(body_name='Pot', wall_mm=3, open_face='top')")
 check("holes that would run into each other are refused",
       "run into each other" in refused(pierce(n=60)))
 check("rings that would run into each other are refused",
@@ -1295,8 +1282,8 @@ check("the first hole into a SEALED cavity merges two shells instead of "
       and "shells 2 -> 1" in reply["stdout"], reply["stdout"])
 
 fresh()
-ok("ops.revolve_profile(body_name='Cone', rim_dia_mm=30, foot_dia_mm=80, "
-   "height_mm=40)")
+ok("ops.revolve_outline(body_name='Cone', stations_mm="
+   "[[0, 0], [40, 0], [15, 40], [0, 40]])")
 ok("ops.shell_body(body_name='Cone', wall_mm=3, open_face='bottom')")
 reply = ok(pierce(body="Cone", d=5, lo=10, hi=30, dlo=67.5, dhi=42.5,
                   depth=3.4))
@@ -1305,8 +1292,8 @@ check("on a steep cone the holes run along the surface normal and all "
       body(reply["state"], "Cone")["through_holes"] == 8, reply["stdout"])
 
 fresh()
-ok("ops.revolve_profile(body_name='Dish', rim_dia_mm=10, foot_dia_mm=90, "
-   "height_mm=15)")
+ok("ops.revolve_outline(body_name='Dish', stations_mm="
+   "[[0, 0], [45, 0], [5, 15], [0, 15]])")
 ok("ops.shell_body(body_name='Dish', wall_mm=3, open_face='bottom')")
 reply = ok(pierce(body="Dish", d=1.5, n=8, lo=4, hi=10, dlo=68.667,
                   dhi=36.667, depth=4))
@@ -1315,15 +1302,21 @@ check("on a shallow dish a hole drilled RADIALLY would run along the wall; "
       body(reply["state"], "Dish")["through_holes"] == 8, reply["stdout"])
 
 fresh()
-ok("ops.revolve_profile(body_name='Tum', rim_dia_mm=70, foot_dia_mm=62, "
-   "height_mm=100)")
-why = refused("_real = model.genus\n"
+ok("ops.revolve_outline(body_name='Tum', stations_mm="
+   "[[0, 0], [31, 0], [35, 100], [0, 100]])")
+why = refused("from athena_kernel import surface as _s\n"
+              "_real_outer, _real_genus = _s._Meridian.outer, model.genus\n"
+              "_s._Meridian.outer = lambda self, z: (\n"
+              "    None if _real_outer(self, z) is None\n"
+              "    else _real_outer(self, z) + 5)\n"
               "model.genus = lambda shape: None\n"
               "try:\n    " + pierce(body="Tum", n=6, lo=10, hi=20, dlo=70,
-                                      dhi=70, depth=2) + "\n"
-              "finally:\n    model.genus = _real")
-check("when the passages cannot be counted, holes that cut air are still "
-      "refused",
+                                      dhi=70, depth=2,
+                                      more=", through='no'") + "\n"
+              "finally:\n"
+              "    _s._Meridian.outer, model.genus = _real_outer, _real_genus")
+check("if the surface were misread 5 mm out and the passages could not be "
+      "counted, holes that cut air are still refused by what they removed",
       "removed no material" in why, why)
 
 RIBS = ("ops.radial_ribs(body_name='{body}', count={n}, from_z_mm={lo}, "
@@ -1360,25 +1353,420 @@ check("a negative height is refused",
       "neither can be negative" in refused(ribs(hlo=-2, hhi=3)))
 check("ribs thicker than the gap between them are refused",
       "run into each other" in refused(ribs(n=60, hlo=2, hhi=2)))
-
-check("ribs stated inside the surface add nothing",
-      "added no material" in refused(ribs(dlo=20, dhi=20, hlo=3, hhi=3)))
-
 fresh()
-ok("ops.revolve_profile(body_name='Tum', rim_dia_mm=70, foot_dia_mm=50, "
-   "height_mm=100)")
-check("grooves stated outside the surface cut air",
-      "removed no material" in refused(
-          ribs(body="Tum", dlo=70, dhi=70, hlo=3, hhi=3,
-               more=", operation='cut'")))
-why = refused(ribs(body="Tum", dlo=70, dhi=70, hlo=3, hhi=3))
-check("ribs stood off the widest diameter of a taper never reach it",
-      "7 pieces" in why and "loose" in why, why)
+ok("add_body('Boss', Part.makeCylinder(20, 50))")
+reply = ok(ribs(dlo=20, dhi=20, hlo=3, hhi=3))
+grew = body(reply["state"], "Boss")["volume_cm3"] * 1000 - 62831.853
+check("ribs stated on a Ø20 the body does not have stand on its Ø40: 6 x "
+      "3 x 3 x 30",
+      abs(grew - 6 * 3 * 3 * 30) < 0.01 * 6 * 3 * 3 * 30, grew)
+
+# A straight cone: a rib is the parallelogram it always was.
+fresh()
+state = ok("ops.revolve_outline(body_name='Tum', stations_mm="
+   "[[0, 0], [25, 0], [35, 100], [0, 100]])")["state"]
+before = body(state, "Tum")["volume_cm3"] * 1000
+slant = math.hypot(30, 3)
+reply = ok(ribs(body="Tum", dlo=70, dhi=70, hlo=3, hhi=3,
+                more=", operation='cut'"))
+check(f"grooves stated outside a straight taper are cut into it: 6 x 3 x 3 "
+      f"x the {slant:.2f} mm slant",
+      abs(before - volume(reply, "Tum") - 6 * 3 * 3 * slant) < 0.01 * 162 * slant,
+      (before - volume(reply, "Tum"), 6 * 3 * 3 * slant))
+before = volume(reply, "Tum")
+reply = ok(ribs(body="Tum", lo=50, hi=80, dlo=70, dhi=70, hlo=3, hhi=3))
+check("ribs stated off its widest diameter stand on it: the same 6 x 3 x 3 "
+      "x slant, in one piece",
+      body(reply["state"], "Tum")["disjoint_lumps"] == 1
+      and abs(volume(reply, "Tum") - before - 6 * 3 * 3 * slant)
+      < 0.01 * 162 * slant,
+      (volume(reply, "Tum") - before, 6 * 3 * 3 * slant))
+fresh()
+ok("ops.revolve_outline(body_name='Tum', stations_mm="
+   "[[0, 0], [25, 0], [35, 100], [0, 100]])")
 ok("ops.shell_body(body_name='Tum', wall_mm=2, open_face='top')")
 why = refused(ribs(body="Tum", dlo=52, dhi=58, hlo=3, hhi=3,
                    more=", operation='cut'"))
-check("grooves deeper than the wall open the cavity, and are refused",
-      "changed the count of holes" in why and "0 -> 6" in why, why)
+check("grooves deeper than the wall are refused before they open the "
+      "cavity, with the wall and the excess",
+      "the wall is 2.0 mm thick" in why and "1.0 mm too deep" in why, why)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("On the surface the body has, not a cone through two diameters")
+
+# MAX-47, run 20261012_204700: "a curved vase with vertical ribs". The vase
+# bulges, and the ribs were drawn up a straight cone through the Ø46 and Ø38
+# the plan stated, so they ran up through the cavity and were refused eight
+# times. Every body here is a `revolve_outline` turned and then shelled, so
+# nothing depends on which action made the surface: the bulge is the same arc
+# the run's `revolve_curved_profile` (since removed) made, through (23, 0), (39, 100) and
+# (19, 200), and a `revolve_outline` bulge is the sagitta at the chord's
+# midpoint. Each body's radius at any height is known here by arithmetic,
+# without asking the kernel anything.
+
+
+def _circle(p0, p1, p2):
+    (x1, y1), (x2, y2), (x3, y3) = p0, p1, p2
+    d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
+    ux = ((x1 * x1 + y1 * y1) * (y2 - y3) + (x2 * x2 + y2 * y2) * (y3 - y1)
+          + (x3 * x3 + y3 * y3) * (y1 - y2)) / d
+    uy = ((x1 * x1 + y1 * y1) * (x3 - x2) + (x2 * x2 + y2 * y2) * (x1 - x3)
+          + (x3 * x3 + y3 * y3) * (x2 - x1)) / d
+    return ux, uy, math.hypot(x1 - ux, y1 - uy)
+
+
+VASE_CX, VASE_CZ, VASE_R = _circle((23, 0), (39, 100), (19, 200))
+WAIST_CX, WAIST_CZ, WAIST_R = _circle((30, 0), (20, 50), (30, 100))
+
+
+def vase_r(z):
+    """Ø46 at the foot, Ø78 at the belly, Ø38 at the rim."""
+    return VASE_CX + math.sqrt(VASE_R ** 2 - (z - VASE_CZ) ** 2)
+
+
+def waist_r(z):
+    """Ø60 at both ends, waisted to Ø40 at z=50: the surface bows in."""
+    return WAIST_CX - math.sqrt(WAIST_R ** 2 - (z - WAIST_CZ) ** 2)
+
+
+def vase():
+    fresh()
+    ok("ops.revolve_outline(body_name='Vase', stations_mm="
+       "[[0, 0], [23, 0, 18], [19, 200], [0, 200]])")
+    state = ok("ops.shell_body(body_name='Vase', wall_mm=4, "
+               "open_face='top')")["state"]
+    return body(state, "Vase")["volume_cm3"] * 1000
+
+
+def waist():
+    fresh()
+    ok("ops.revolve_outline(body_name='Waist', stations_mm="
+       "[[0, 0], [30, 0, -10], [30, 100], [0, 100]])")
+    state = ok("ops.shell_body(body_name='Waist', wall_mm=2, "
+               "open_face='top')")["state"]
+    return body(state, "Waist")["volume_cm3"] * 1000
+
+
+def inside(name, points):
+    """Whether each (r, deg, z) is inside *name*, by the kernel's own point
+    test. Nothing here reads the surface the operations read."""
+    script = f"s = body({name!r})\n" + "\n".join(
+        f"a = math.radians({deg})\n"
+        f"print(s.isInside(V({r} * math.cos(a), {r} * math.sin(a), {z}), "
+        f"1e-6, True))" for r, deg, z in points)
+    return K.request("execute_script", script=script)["stdout"].split()
+
+
+def grown(reply, name, before):
+    return body(reply["state"], name)["volume_cm3"] * 1000 - before
+
+
+# ── the vase: ribs ──
+before = vase()
+reply = ok(ribs(body="Vase", n=8, lo=4, hi=196, dlo=46, dhi=38, t=1, hlo=1,
+                hhi=1))
+v = body(reply["state"], "Vase") if reply["status"] == "success" else {}
+check("the same ribs on the same arc turned by revolve_outline: eight "
+      "ribs and no passage opened into the cavity",
+      v.get("through_holes") == 0 and v.get("disjoint_lumps") == 1,
+      reply.get("error") or v)
+arc = VASE_R * (math.asin((196 - VASE_CZ) / VASE_R)
+                - math.asin((4 - VASE_CZ) / VASE_R))
+grew = grown(reply, "Vase", before) if v else 0
+check(f"each stands 1 mm proud all the way up the bulge: 8 x 1 x 1 x the "
+      f"{arc:.1f} mm of arc it runs along",
+      abs(grew - 8 * arc) < 0.01 * 8 * arc, (grew, 8 * arc))
+check(f"...so at the widest, r {VASE_CX + VASE_R:.2f}, the part reaches "
+      f"1 mm further",
+      v and abs(v["bounding_box_mm"]["max"][0] - (VASE_CX + VASE_R + 1))
+      < 0.01,
+      v and v["bounding_box_mm"])
+probe = [(39.5, 0, 100), (39.5, 22.5, 100),
+         (vase_r(20) + 0.5, 45, 20), (vase_r(20) + 0.5, 67.5, 20),
+         (vase_r(190) + 0.5, 90, 190), (vase_r(190) + 0.5, 112.5, 190)]
+check("on the surface at the foot, the belly and the neck, and bare between "
+      "them",
+      inside("Vase", probe) == ["True", "False"] * 3, inside("Vase", probe))
+check("the stated Ø46/Ø38 are printed against what the body measures, and "
+      "not used",
+      "(not used)" in reply["stdout"]
+      and f"Ø{2 * vase_r(4):.1f} at z=4.0" in reply["stdout"],
+      reply["stdout"])
+why = refused(ribs(body="Vase", n=8, lo=150, hi=210, dlo=40, dhi=40, t=1,
+                   hlo=1, hhi=1))
+check("ribs run past the rim are refused, saying by how much",
+      "overruns its top by 10.0 mm" in why
+      and "to_z_mm down to 200.0" in why, why)
+why = refused(ribs(body="Vase", n=8, lo=-10, hi=50, dlo=40, dhi=40, t=1,
+                   hlo=1, hhi=1))
+check("ribs started below the foot are refused, saying by how much",
+      "10.0 mm below it" in why and "from_z_mm up to 0.0" in why, why)
+vase()
+why = refused(ribs(body="Vase", n=8, lo=40, hi=160, dlo=40, dhi=40, t=1,
+                   hlo=5, hhi=5, more=", operation='cut'"))
+check("grooves deeper than the wall are refused before anything is cut, "
+      "with the wall and the excess",
+      "the wall is 4.0 mm thick" in why and "1.0 mm too deep" in why, why)
+reply = ok(ribs(body="Vase", n=8, lo=40, hi=160, dlo=40, dhi=40, t=1,
+                hlo=2, hhi=2, more=", operation='cut'"))
+check("grooves sunk 2 mm stay in the 4 mm wall and open nothing",
+      reply["status"] == "success"
+      and body(reply["state"], "Vase")["through_holes"] == 0,
+      reply.get("error") or reply["stdout"])
+
+vase()
+reply = ok(ribs(body="Vase", n=8, lo=0, hi=200, dlo=46, dhi=38, t=1, hlo=2,
+                hhi=2))
+v = body(reply["state"], "Vase") if reply["status"] == "success" else {}
+check("ribs run from the very foot to the rim stay inside the band: they "
+      "stand on the surface's normal, which is tilted at the steep foot, "
+      "and are cut square at z=0 and z=200 so the part is no taller or "
+      "lower than it was",
+      v and abs(v["bounding_box_mm"]["min"][2]) < 0.001
+      and abs(v["bounding_box_mm"]["max"][2] - 200) < 0.001,
+      reply.get("error") or v)
+check("...and still stands on a flat foot: the base is the Ø46 disc plus "
+      "the ribs' own feet (it read 0 mm2 when the ribs dipped under it)",
+      v and v["base_footprint_mm2"] >= math.pi * 23 ** 2 - 1,
+      v and v["base_footprint_mm2"])
+
+# ── the vase: flutes ──
+before = vase()
+reply = ok(flute(body="Vase", n=8, d=4, depth=1, lo=20, hi=180,
+                 more=", surface_dia_bottom_mm=46, surface_dia_top_mm=38"))
+took = -grown(reply, "Vase", before)
+want = 8 * integral(lambda z: lens(vase_r(z), 2, vase_r(z) + 1), 20, 180)
+check("eight flutes follow the bulge: each takes, at every height, the lens "
+      "a Ø4 cutter 1 mm deep shares with the side THERE",
+      abs(took - want) < 0.01 * want, (took, want))
+check("...and none reaches the cavity",
+      body(reply["state"], "Vase")["through_holes"] == 0)
+check("on the run's vase a flute band used to 'succeed' inside the floor "
+      "and neck; this one is on the outside, at the belly",
+      inside("Vase", [(38.5, 0, 100), (38.5, 22.5, 100)]) == ["False",
+                                                              "True"])
+vase()
+why = refused(flute(body="Vase", n=8, d=8, depth=5, lo=60, hi=140))
+check("flutes deeper than the wall are refused before anything is cut, "
+      "with the wall and the excess",
+      "the wall is 4.0 mm thick" in why and "1.0 mm too deep" in why, why)
+
+# ── the vase: holes ──
+vase()
+why = refused(pierce(body="Vase", n=8, lo=60, hi=140, dlo=46, dhi=38,
+                     depth=3))
+check("through holes too short for the wall at the belly are refused, "
+      "saying by how much",
+      "stops 1.0 mm short" in why and "4.0 mm thick" in why, why)
+why = refused(pierce(body="Vase", n=8, lo=60, hi=140, dlo=46, dhi=38,
+                     depth=5, more=", through='no'"))
+check("blind holes deeper than the wall are refused, saying by how much",
+      "goes 1.0 mm past it" in why, why)
+reply = ok(pierce(body="Vase", n=8, lo=60, hi=140, dlo=46, dhi=38, depth=6))
+check("eight holes through the belly, where the stated Ø46 cone was 16 mm "
+      "inside it",
+      body(reply["state"], "Vase")["through_holes"] == 8, reply["stdout"])
+why = refused(ribs(body="Vase", n=8, lo=60, hi=140, dlo=40, dhi=40, t=1,
+                   hlo=1, hhi=1))
+check("ribs up the same azimuths would bridge the holes, and are refused "
+      "naming the opening",
+      "an opening in the side" in why and "read at 0 deg" in why, why)
+
+# ── the vase: a groove ──
+before = vase()
+reply = ok("ops.groove(body_name='Vase', center_z_mm=100, width_mm=4, "
+           "depth_mm=1, surface_dia_mm=46)")
+took = -grown(reply, "Vase", before)
+want = integral(lambda z: math.pi * (vase_r(z) ** 2 - (vase_r(z) - 1) ** 2),
+                98, 102)
+check("a groove at the belly, stated at Ø46, is cut 1 mm into the Ø78 that "
+      "is there",
+      abs(took - want) < 0.005 * want, (took, want))
+why = refused("ops.groove(body_name='Vase', center_z_mm=60, width_mm=4, "
+              "depth_mm=4.5)")
+check("a groove deeper than the wall is refused before it severs the vase",
+      "the wall is 4.0 mm thick" in why and "0.5 mm too deep" in why, why)
+
+# ── a waisted profile: the surface bows INWARD ──
+before = waist()
+reply = ok(ribs(body="Waist", n=6, lo=10, hi=90, dlo=60, dhi=60, t=2, hlo=2,
+                hhi=2))
+check("ribs follow a waist in: at its narrowest, r 20, they stand to r 22 "
+      "and the side between them is bare",
+      inside("Waist", [(21, 0, 50), (21, 30, 50), (waist_r(25) + 1, 60, 25),
+                       (waist_r(25) + 1, 90, 25)])
+      == ["True", "False", "True", "False"],
+      reply.get("error") or reply["stdout"])
+check("...and open no passage",
+      reply["status"] == "success"
+      and body(reply["state"], "Waist")["through_holes"] == 0)
+before = waist()
+reply = ok(flute(body="Waist", n=6, d=4, depth=1, lo=20, hi=80))
+took = -grown(reply, "Waist", before)
+want = 6 * integral(lambda z: lens(waist_r(z), 2, waist_r(z) + 1), 20, 80)
+check("flutes follow it in: the same lens at every height",
+      abs(took - want) < 0.02 * want, (took, want))
+before = waist()
+reply = ok(pierce(body="Waist", n=6, lo=40, hi=60, dlo=60, dhi=60, depth=3))
+check("six holes through the waist, where the stated Ø60 is 10 mm off it",
+      body(reply["state"], "Waist")["through_holes"] == 6, reply["stdout"])
+before = waist()
+reply = ok("ops.groove(body_name='Waist', center_z_mm=50, width_mm=4, "
+           "depth_mm=1)")
+took = -grown(reply, "Waist", before)
+want = integral(lambda z: math.pi * (waist_r(z) ** 2 - (waist_r(z) - 1) ** 2),
+                48, 52)
+check("a groove in the waist is cut 1 mm into the Ø40 there, not the Ø60 "
+      "the box says",
+      abs(took - want) < 0.01 * want, (took, want))
+
+# ── a profile with corners ──
+fresh()
+ok("ops.revolve_outline(body_name='Step', stations_mm=[[0, 0], [30, 0], "
+   "[30, 40], [20, 50], [20, 100], [0, 100]])")
+reply = ok(ribs(body="Step", n=4, lo=10, hi=90, dlo=60, dhi=40, t=2, hlo=2,
+                hhi=2))
+check("ribs over a chamfer turn its corners rather than curving round "
+      "them: nowhere further out than 30 + 2",
+      reply["status"] == "success"
+      and abs(body(reply["state"], "Step")["bounding_box_mm"]["max"][0]
+              - 32.0) < 0.01,
+      reply.get("error") or body(reply["state"], "Step"))
+check("...and stand their full 2 mm right up to a corner: just under the "
+      "chamfer the edge is still at r 32, where a plain bisector would have "
+      "pulled it in",
+      inside("Step", [(31.97, 0, 40.5), (31.97, 90, 40.5)])
+      == ["True", "True"])
+
+# ── a body that is not round: each rib on the side at its own azimuth ──
+fresh()
+ok("add_body('Post', Part.makeBox(40, 40, 50, V(-20, -20, 0)))")
+reply = ok(ribs(body="Post", n=8, lo=10, hi=40, dlo=40, dhi=40, t=1, hlo=2,
+                hhi=2))
+check("on a square post, ribs at the flats stand 2 mm off r 20 and the ones "
+      "at the corners 2 mm off r 28.3",
+      inside("Post", [(21.5, 0, 25), (21.5, 90, 25), (29.8, 45, 25),
+                      (29.8, 135, 25), (30.5, 45, 25)])
+      == ["True", "True", "True", "True", "False"],
+      reply.get("error") or reply["stdout"])
+
+# ── a body that is not round: the groove keeps the stated diameter ──
+fresh()
+ok("add_body('Cyl', Part.makeCylinder(30, 100))")
+ok(flute(n=8, lo=10, hi=90))
+reply = ok("ops.groove(body_name='Cyl', center_z_mm=50, width_mm=6, "
+           "depth_mm=2, surface_dia_mm=60)")
+check("across flutes a turned ring has no one surface to follow, so it "
+      "says so and uses the stated diameter",
+      "not round across the ring" in reply["stdout"]
+      and reply["status"] == "success", reply["stdout"])
+check("...and there the stated pair is still held to its own rules",
+      "only mean anything together" in refused(
+          "ops.groove(body_name='Cyl', center_z_mm=30, width_mm=6, "
+          "depth_mm=2, surface_dia_bottom_mm=60)"))
+check("...and a ring cut deeper than the stated radius is refused before "
+      "it crosses the axis",
+      "would cross the axis" in refused(
+          "ops.groove(body_name='Cyl', center_z_mm=30, width_mm=6, "
+          "depth_mm=31, surface_dia_mm=60)"))
+
+# ── a ring hanging off a rim ──
+fresh()
+state = ok("add_body('Cyl', Part.makeCylinder(30, 100))")["state"]
+reply = ok("ops.groove(body_name='Cyl', center_z_mm=100, width_mm=6, "
+           "depth_mm=2)")
+check("a ring centred on the rim cuts the half that is on the body: "
+      "pi (30^2 - 28^2) 3",
+      reply["status"] == "success"
+      and abs(282743.3388 - volume(reply, "Cyl") - math.pi * 116 * 3) < 0.5,
+      reply.get("error") or volume(reply, "Cyl"))
+
+# ── the run's own vase: a shell whose inner wall has a sliver at the belly ──
+# Run 20261023_200458 built this body with revolve_outline and shell_body,
+# and flute_band refused it three times: the shelled solid's inner wall has
+# a 0.14 mm stretch around z=100 that a section cannot trace, so one crossing
+# is missing there. The reader bridges it from the heights either side.
+fresh()
+ok("ops.revolve_outline(body_name='Run', stations_mm="
+   "'20,0,2;27,20,4;40,100,4;27,180,2;20,200')")
+ok("ops.shell_body(body_name='Run', wall_mm=2, open_face='top')")
+why = refused(flute(body="Run", n=8, d=4, depth=2, lo=20, hi=180,
+                    more=", operation='raise'"))
+check("a raised Ø4 flute standing 2 mm proud sinks 2 mm into a 2 mm wall, "
+      "right up to the cavity: refused, saying so, not left to make an "
+      "invalid solid",
+      "flutes' feet" in why and "the wall is 2.0 mm thick" in why
+      and "right up to the far side" in why and "closer to depth_mm" in why,
+      why)
+reply = ok(flute(body="Run", n=8, d=4, depth=3, lo=20, hi=180,
+                 more=", operation='raise'"))
+r = body(reply["state"], "Run") if reply["status"] == "success" else {}
+check("raised 3 mm proud (1 mm of foot) across the belly of the run's "
+      "shelled vase it builds, bridging the sliver in its inner wall",
+      r and r["disjoint_lumps"] == 1 and r["through_holes"] == 0
+      and 42.99 < r["bounding_box_mm"]["max"][0] < 43.2,
+      reply.get("error") or r)
+fresh()
+ok("ops.revolve_outline(body_name='Run', stations_mm="
+   "'20,0,2;27,20,4;40,100,4;27,180,2;20,200')")
+ok("ops.shell_body(body_name='Run', wall_mm=2, open_face='top')")
+why = refused(ribs(body="Run", n=8, lo=20, hi=180, dlo=54, dhi=54, t=3,
+                   hlo=3, hhi=3, more=", operation='cut'"))
+check("grooves 3 mm deep down the same belly are refused against its 2 mm "
+      "wall at the readings either side of the sliver",
+      "the wall is 2.0 mm thick" in why and "1.0 mm too deep" in why, why)
+fresh()
+ok("add_body('Thin', Part.makeCylinder(30, 60).cut(Part.makeCylinder(29.5, "
+   "60, V(0, 0, 2))))")
+why = refused(ribs(body="Thin", n=6, lo=10, hi=40, dlo=60, dhi=60, t=2,
+                   hlo=3, hhi=3))
+check("a rib whose 1 mm foot would go through a 0.5 mm wall is refused",
+      "ribs' feet" in why and "the wall is 0.5 mm thick" in why, why)
+
+# ── a foot exactly as deep as the wall ──
+fresh()
+ok("add_body('Pipe', Part.makeCylinder(30, 60).cut(Part.makeCylinder(28, 60, "
+   "V(0, 0, 2))))")
+why = refused(flute(body="Pipe", n=8, d=4, depth=2, lo=10, hi=50,
+                    more=", operation='raise'"))
+check("a raised flute whose foot goes exactly as deep as a 2.0 mm wall is "
+      "refused, not only one that goes deeper",
+      "right up to the far side" in why and "the wall is 2.0 mm thick" in why,
+      why)
+
+# ── a bridge only across a gap, never across a change in the outline ──
+fresh()
+ok("add_body('Cyl', Part.makeCylinder(30, 100))")
+why = refused("from athena_kernel import surface as _s\n"
+              "_real = _s._Meridian._crossings\n"
+              "def _fake(self, at):\n"
+              "    if abs(at - 50.0) < 1e-3:\n"
+              "        return [10.0, 20.0, 30.0]\n"
+              "    return [10.0, 20.0] if at < 50.0 else [10.0, 20.0, 30.0, 40.0]\n"
+              "_s._Meridian._crossings = _fake\n"
+              "try:\n"
+              "    _s._Meridian(body('Cyl'), 0.0).spans(50.0)\n"
+              "finally:\n"
+              "    _s._Meridian._crossings = _real")
+check("a gap is not bridged when the heights either side disagree about how "
+      "many stretches of material there are",
+      "could not be read" in why, why)
+
+# ── a section the reader cannot pair ──
+fresh()
+ok("add_body('Cyl', Part.makeCylinder(30, 100))")
+why = refused("from athena_kernel import surface as _s\n"
+              "_init = _s._Meridian.__init__\n"
+              "def _no_axis(self, shape, deg):\n"
+              "    _init(self, shape, deg)\n"
+              "    self.segs = [g for g in self.segs\n"
+              "                 if abs(g[0][0]) > 1e-9 or abs(g[1][0]) > 1e-9]\n"
+              "_s._Meridian.__init__ = _no_axis\n"
+              "try:\n    " + flute() + "\n"
+              "finally:\n    _s._Meridian.__init__ = _init")
+check("a section whose crossings cannot be paired into material and air is "
+      "refused, not guessed at",
+      "could not be read" in why and "odd number of times" in why, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("A face on a slant")
@@ -1618,121 +2006,52 @@ check("a part that does not exist cannot be unfiled",
           "ops.unfile_component(component_name='Nope')"))
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("An enclosure: base, lid on its rim, and how they are held")
+section("A box and its lid from the general operations, and the hinge on it")
 
 import fusion_actions  # noqa: E402
 
-_ENC = dict(length_mm=93.5, width_mm=65, height_mm=30, corner_r_mm=5)
 
-
-def _refuse_enclosure():
-    try:
-        enclosed("screws", length_mm=16, width_mm=16, height_mm=20,
-                 corner_r_mm=0, screw="M4")
-    except fusion_actions.ActionError as exc:
-        return str(exc)
-    return ""
-
-
-def enclosed(closure, **more):
-    """`[enclosure]` as the kernel runs it: the catalog's own expansion,
-    rendered on the kernel backend, one call per piece."""
-    saved = os.environ.get("AI_CAD_BACKEND")
-    os.environ["AI_CAD_BACKEND"] = "kernel"
-    try:
-        script = fusion_actions.render(fusion_actions.get("enclosure"),
-                                       {**_ENC, "closure": closure, **more})
-    finally:
-        if saved is None:
-            os.environ.pop("AI_CAD_BACKEND")
-        else:
-            os.environ["AI_CAD_BACKEND"] = saved
+def lidded_box(length_mm=93.5, width_mm=65, height_mm=30, wall_mm=2,
+               lid_mm=2, corner_r_mm=5):
+    """What `enclosure` used to be one step for (OBJECT_TOOLS.md step 3): the
+    base shelled open at the top, and the lid standing on its rim, each made
+    with the operation that makes any shape."""
     fresh()
-    return ok(script)
+    base_h = height_mm - lid_mm
+    box = (f"length_mm={length_mm}, width_mm={width_mm}, "
+           f"corner_r_mm={corner_r_mm}")
+    ok(f"ops.extrude_rectangle(body_name='Base', {box}, height_mm={base_h}, "
+       f"base_z_mm=0)")
+    ok(f"ops.shell_body(body_name='Base', wall_mm={wall_mm}, open_face='top')")
+    return ok(f"ops.extrude_rectangle(body_name='Lid', {box}, "
+              f"height_mm={lid_mm}, base_z_mm={base_h})")
 
 
 PROBE = ("b, l = body('Base'), body('Lid')\n"
          "print('overlap', round(b.common(l).Volume, 4))\n")
-for closure in ("plain", "lip", "screws"):
-    reply = enclosed(closure)
-    state = reply["state"]
-    base, lid = body(state, "Base"), body(state, "Lid")
-    check(f"{closure}: it builds, as exactly a base and a lid",
-          reply["status"] == "success" and names(state) == ["Base", "Lid"],
-          names(state))
-    check(f"{closure}: the base is 93.5 x 65 x 28, hollow and open at the top",
-          base["bounding_box_mm"] == {"min": [-46.75, -32.5, 0.0],
-                                      "max": [46.75, 32.5, 28.0]}
-          and base["top_opening_mm2"] > 5000, base)
-    check(f"{closure}: the lid's top is the closed box's 30",
-          lid["bounding_box_mm"]["max"][2] == 30.0, lid["bounding_box_mm"])
-    check(f"{closure}: the lid and base share no volume",
-          "overlap 0.0" in run(PROBE)["stdout"])
-state = enclosed("plain")["state"]
-check("plain: the lid's underside is the base's rim",
-      body(state, "Lid")["bounding_box_mm"]["min"][2] == 28.0)
-
-state = enclosed("lip")["state"]
-check("lip: the lid reaches 1.5 below the rim, into the box",
-      body(state, "Lid")["bounding_box_mm"]["min"][2] == 26.5,
-      body(state, "Lid")["bounding_box_mm"])
-gap = run("lip = body('Lid').common(Part.makeBox(200, 200, 28, "
-          "V(-100, -100, 0)))\n"
-          "print('gap', round(lip.distToShape(body('Base'))[0], 3))")
-check("lip: the lip clears the wall by the 0.2 clearance",
-      "gap 0.2" in gap["stdout"], gap["stdout"])
-
-reply = enclosed("screws")
+reply = lidded_box()
 state = reply["state"]
-check("screws: the lid has four holes through it and the base none",
-      body(state, "Lid")["through_holes"] == 4
-      and body(state, "Base")["through_holes"] == 0, state["bodies"])
-_k = fusion_actions.enclosure_layout(
-    {**{sl.name: sl.default for sl in fusion_actions.get("enclosure").slots},
-     **_ENC, "closure": "screws"})
-probe = PROBE
-for x, y in _k["bosses"]:
-    probe += (
-        f"core = Part.makeCylinder(0.5, 1, V({x}, {y}, 27))\n"
-        f"ring = Part.makeCylinder({_k['boss_dia'] / 2 - 0.3}, 1, "
-        f"V({x}, {y}, 25)).cut(Part.makeCylinder({_k['pilot'] / 2 + 0.3}, 1, "
-        f"V({x}, {y}, 25)))\n"
-        f"over = Part.makeCylinder(0.5, 1, V({x}, {y}, 28.5))\n"
-        f"print('pilot', round(b.common(core).Volume, 4), "
-        f"'boss', round(b.common(ring).Volume / ring.Volume, 3), "
-        f"'lid', round(l.common(over).Volume, 4))\n")
-said = run(probe)["stdout"]
-check("screws: each pilot is open, ringed by solid boss, under a lid hole",
-      said.count("pilot 0.0 boss 1.0 lid 0.0") == 4, said)
+base, lid = body(state, "Base"), body(state, "Lid")
+check("a box and its lid: exactly a base and a lid",
+      reply["status"] == "success" and names(state) == ["Base", "Lid"],
+      names(state))
+check("the base is 93.5 x 65 x 28, hollow and open at the top",
+      base["bounding_box_mm"] == {"min": [-46.75, -32.5, 0.0],
+                                  "max": [46.75, 32.5, 28.0]}
+      and base["top_opening_mm2"] > 5000, base)
+check("the lid stands ON the base's rim, and its top is the closed box's 30",
+      lid["bounding_box_mm"]["min"][2] == 28.0
+      and lid["bounding_box_mm"]["max"][2] == 30.0, lid["bounding_box_mm"])
+check("the lid and base share no volume",
+      "overlap 0.0" in run(PROBE)["stdout"])
 
-reply = enclosed("screws", screw_head="counterbore", lid_mm=4)
-state = reply["state"]
-check("screws, heads sunk: it builds, and the lid still has four holes",
-      reply["status"] == "success"
-      and body(state, "Lid")["through_holes"] == 4, reply.get("error") or state)
-_k4 = fusion_actions.enclosure_layout(
-    {**{sl.name: sl.default for sl in fusion_actions.get("enclosure").slots},
-     **_ENC, "closure": "screws", "lid_mm": 4})
-probe = ""
-for x, y in _k4["bosses"]:
-    probe += (
-        f"recess = Part.makeCylinder(0.4, 0.5, V({x} + 2.3, {y}, 29))\n"
-        f"under = Part.makeCylinder(0.4, 0.5, V({x} + 2.3, {y}, 26.3))\n"
-        f"print('recess', round(body('Lid').common(recess).Volume, 4), "
-        f"'under', round(body('Lid').common(under).Volume / under.Volume, 3))\n")
-said = run(probe)["stdout"]
-check("screws, heads sunk: each hole has an open Ø6 recess at the top and "
-      "solid lid under it",
-      said.count("recess 0.0 under 1.0") == 4, said)
-
-reply = enclosed("plain")
+lidded_box()
 hinged_box = ok("ops.hinge(base_body='Base', lid_body='Lid', edge='max_y', "
                 "pin_dia_mm=4)")
-check("a plain enclosure takes a [hinge] as it stands",
+check("a box and lid built from the general operations take a [hinge] as "
+      "they stand",
       hinged_box["status"] == "success"
       and "HingePin" in names(hinged_box["state"]), names(hinged_box["state"]))
-check("an enclosure too small for its bosses is refused before it is sent",
-      "do not fit" in _refuse_enclosure(), _refuse_enclosure())
 
 section("A hinge: knuckles, one bore, a free pin")
 
@@ -2125,7 +2444,7 @@ check("a rectangular pocket over a hole is accepted too", ok(
     "ops.face_pocket(body_name='Boss', face='top', center_x_mm=0, "
     "center_y_mm=0, center_z_mm=7.5, length_mm=4.4, width_mm=4.4, "
     "depth_mm=1)")["status"] == "success")
-# 20261012_231545: [enclosure] with screws drilled the lid's Ø3.4 holes, and a
+# 20261012_231545: a lid with its Ø3.4 holes drilled, and a
 # counterbore centred on one added no NEW hole — so "the part must gain a
 # hole" refused it as having "clipped an edge" wherever it was put. The
 # builder, never told where the holes were, tried four centres and gave up.
@@ -2340,105 +2659,15 @@ if saved is None:
 else:
     os.environ["AI_CAD_KERNEL"] = saved
 
-section("a Raspberry Pi 5 case laid out from the board's drawing builds")
-# `plan_repair._board_case_layout` writes the posts, pilots, port openings and
-# header slot of a known board's case. Each step is an existing action; this
-# builds them all, in order, and probes the result against the board's
-# published geometry (Raspberry Pi Ltd's mechanical drawing).
-import plan_repair  # noqa: E402
-_os_saved = os.environ.get("AI_CAD_BACKEND")
-os.environ["AI_CAD_BACKEND"] = "kernel"
-_pi = {"design_intent": {"archetype": "A Raspberry Pi 5 case",
-                         "function": {"mode": "encloses", "holds": "a Raspberry Pi 5",
-                                      "access": "+Z", "article_mm": [85, 56, 1.6]}},
-       "parameters": [],
-       "steps": ["1. [enclosure] Build base and lid: length_mm=91, width_mm=62, "
-                 "height_mm=22, wall=2, lid=2, closure screws."]}
-_laid, _laid_notes = plan_repair.repair(_pi)
-_num = r"(-?\d+(?:\.\d+)?)"
-_box = next(st for st in _laid["steps"] if "[enclosure]" in st)
-_dims = {k: float(re.search(rf"{k}_mm={_num}", _box).group(1))
-         for k in ("length", "width", "height")}
-fresh()
-_built = [ok(fusion_actions.render(fusion_actions.get("enclosure"), {
-    "length_mm": _dims["length"], "width_mm": _dims["width"],
-    "height_mm": _dims["height"], "closure": "screws"}))]
-for _st in _laid["steps"]:
-    if "Board post" in _st:
-        x, y, z = map(float, re.search(rf"start at \({_num}, {_num}, {_num}\)", _st).groups())
-        _args = dict(body_name="Base", axis="z", start_x_mm=x, start_y_mm=y,
-                     start_z_mm=z, operation="join",
-                     length_mm=float(re.search(rf"length_mm={_num}", _st).group(1)),
-                     dia_mm=float(re.search(rf"dia_mm={_num}", _st).group(1)))
-        _built.append(ok(fusion_actions.render(fusion_actions.get("rod"), _args)))
-    elif "Pilot for the board" in _st:
-        x, y = map(float, re.search(rf"centre at \({_num}, {_num}\)", _st).groups())
-        _built.append(ok(fusion_actions.render(fusion_actions.get("hole"), dict(
-            body_name="Base", center_x_mm=x, center_y_mm=y,
-            dia_mm=float(re.search(rf"dia_mm={_num}", _st).group(1))))))
-    elif "[face_pocket]" in _st:
-        x, y, z = map(float, re.search(rf"centre at \({_num}, {_num}, {_num}\)", _st).groups())
-        _built.append(ok(fusion_actions.render(fusion_actions.get("face_pocket"), dict(
-            body_name=re.search(r"body_name='(\w+)'", _st).group(1),
-            face=re.search(r"face=(\w+)", _st).group(1), shape="rect", through="yes",
-            center_x_mm=x, center_y_mm=y, center_z_mm=z,
-            length_mm=float(re.search(rf"length_mm={_num}", _st).group(1)),
-            width_mm=float(re.search(rf"width_mm={_num}", _st).group(1)),
-            depth_mm=float(re.search(rf"depth_mm={_num}", _st).group(1))))))
-if _os_saved is None:
-    os.environ.pop("AI_CAD_BACKEND")
-else:
-    os.environ["AI_CAD_BACKEND"] = _os_saved
-check("every laid-out step builds: the box, 4 posts and pilots, 6 ports, the header",
-      len(_built) == 16 and all(r["status"] == "success" for r in _built),
-      [r.get("error") for r in _built if r["status"] != "success"])
-# Board corner at the box's centre less half the board; floor 2, posts 3.
-_bx, _by = -42.5, -28.0
-_probe = run(
-    "import Part\nfrom FreeCAD import Vector as V\n"
-    "b, l = body('Base'), body('Lid')\n"
-    "def open_(s, x, y, z):\n    return not s.isInside(V(x, y, z), 0.01, True)\n"
-    f"bx, by = {_bx}, {_by}\n"
-    "out = []\n"
-    "for hx, hy in ((3.5,3.5),(61.5,3.5),(3.5,52.5),(61.5,52.5)):\n"
-    "    out.append(not open_(b, bx+hx+2, by+hy, 4.7) and open_(b, bx+hx+2, by+hy, 5.3)"
-    " and open_(b, bx+hx, by+hy, 4.5))\n"
-    "xw, yw = b.BoundBox.XMax - 1, b.BoundBox.YMin + 1\n"
-    "for along, w, h, up in ((10.2,12.5,11.5,13.5),(29.1,13,15,16),(47,13,15,16)):\n"
-    "    zc = 6.6 + up/2\n"
-    "    out.append(all(open_(b, xw, by+along+du, zc+dz) for du in (-w/2+0.3,0,w/2-0.3)"
-    " for dz in (-h/2+0.3,0,h/2-0.3)))\n"
-    "for along, w, h, up in ((11.2,9.3,3.4,3.3),(25.8,6.9,3.2,3.5),(39.2,6.9,3.2,3.5)):\n"
-    "    zc = 6.6 + up/2\n"
-    "    out.append(all(open_(b, bx+along+du, yw, zc+dz) for du in (-w/2+0.3,0,w/2-0.3)"
-    " for dz in (-h/2+0.3,0,h/2-0.3)))\n"
-    "lz = (l.BoundBox.ZMin + l.BoundBox.ZMax)/2\n"
-    "out.append(all(open_(l, bx+32.5+du, by+52.5+dv, lz) for du in (-25,0,25) for dv in (-2,0,2)))\n"
-    "board = Part.makeBox(84.8, 55.8, 1.6, V(bx+0.1, by+0.1, 5.05))\n"
-    "out.append(board.common(b).Volume < 0.5)\n"
-    "print('LAYOUT', out)\n")
-_got = re.search(r"LAYOUT \[(.*)\]", _probe.get("stdout") or "")
-_flags = [w.strip() == "True" for w in _got.group(1).split(",")] if _got else []
-check("  ...the posts stand under the board's holes to the board, each with a pilot",
-      _flags[:4] == [True] * 4, _flags)
-check("  ...the Ethernet and both USB stacks are open where the drawing puts them",
-      _flags[4:7] == [True] * 3, _flags)
-check("  ...the USB-C and both micro-HDMI too",
-      _flags[7:10] == [True] * 3, _flags)
-check("  ...the header's pins are clear through the lid, and the board fits",
-      _flags[10:12] == [True, True], _flags)
-
 section("the seams of a round already there are not edges to fillet")
-# Every live run that asked an [enclosure] for "the outer vertical edges" was
+# Every live run that asked a rounded box for "the outer vertical edges" was
 # refused at every radius: those edges are the seams where the box's rounded
 # corners meet its sides, and FreeCAD cannot fillet a tangent seam. 38 of 80
-# finishing passes over an enclosure base and lid failed; 14 do now.
+# finishing passes over a box base and lid failed; 14 do now.
 _os_seam = os.environ.get("AI_CAD_BACKEND")
 os.environ["AI_CAD_BACKEND"] = "kernel"
 fresh()
-ok(fusion_actions.render(fusion_actions.get("enclosure"), {
-    "length_mm": 101, "width_mm": 69, "height_mm": 26, "closure": "screws",
-    "wall_mm": 1.8, "lid_mm": 1.8}))
+lidded_box(101, 69, 26, wall_mm=1.8, lid_mm=1.8, corner_r_mm=3)
 _before = body(K.request("get_state")["state"], "Base")
 _round = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
                                    dict(body_name="Base", radius_mm=2,
@@ -2468,9 +2697,7 @@ check("a box with SHARP corners is still filleted, not skipped",
 # builder guessed, failed again and the step was set aside with every edge
 # sharp. The kernel now finds the largest that takes, and says it.
 fresh()
-ok(fusion_actions.render(fusion_actions.get("enclosure"), {
-    "length_mm": 101, "width_mm": 69, "height_mm": 26, "closure": "screws",
-    "wall_mm": 1.8, "lid_mm": 1.8}))
+lidded_box(101, 69, 26, wall_mm=1.8, lid_mm=1.8, corner_r_mm=3)
 _big = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
                                  dict(body_name="Lid", radius_mm=2, where="top")))
 _fits = re.search(r"([\d.]+) mm DOES take", _big.get("error") or "")
@@ -2574,64 +2801,9 @@ if _os_pat is None:
 else:
     os.environ["AI_CAD_BACKEND"] = _os_pat
 
-section("a fitted case: round its article, an even wall, a lip, broken edges")
-# Every logged iPhone 16 case was square blocks: the outside stayed square
-# because rounding it round a square cavity thins the wall at the corner to
-# nothing. [fitted_case] is the case drawn round the article's own outline.
-import design_checks  # noqa: E402
-
-_os_fc = os.environ.get("AI_CAD_BACKEND")
-os.environ["AI_CAD_BACKEND"] = "kernel"
-fresh()
-_fc = ok(fusion_actions.render(fusion_actions.get("fitted_case"), {
-    "article_length_mm": 147.6, "article_width_mm": 71.6,
-    "article_thickness_mm": 7.8, "article_corner_r_mm": 10}))
-_fs = _fc["state"]
-check("a phone's fitted case builds as one body, 152 x 76 x 12, open at the top",
-      _fc["status"] == "success" and names(_fs) == ["Case"]
-      and body(_fs, "Case")["bounding_box_mm"] == {
-          "min": [-76.0, -38.0, 0.0], "max": [76.0, 38.0, 12.0]}
-      and body(_fs, "Case")["top_opening_mm2"] > 10000,
-      (names(_fs), body(_fs, "Case")))
-check("  ...with both of its edge breaks in the timeline",
-      sum("Fillet" in str(e.get("entity_type")) for e in _fs["timeline"]) == 2,
-      _fs["timeline"])
-_diag = 1 / math.sqrt(2)
-_probe = ""
-for _label, _r, _z in (("wall", 11.2, 6), ("cavity", 9.7, 6),
-                       ("outside", 12.6, 6)):
-    _x, _y = 63.8 + _r * _diag, 25.8 + _r * _diag
-    _probe += (f"print('{_label}', round(body('Case').common(Part.makeBox("
-               f"0.2, 0.2, 0.2, V({_x - 0.1}, {_y - 0.1}, {_z}))).Volume / "
-               f"0.008, 2))\n")
-for _label, _x, _z in (("rim", 73.2, 11.0), ("under", 73.2, 8.0)):
-    _probe += (f"print('{_label}', round(body('Case').common(Part.makeBox("
-               f"0.2, 0.2, 0.2, V({_x}, -0.1, {_z}))).Volume / 0.008, 2))\n")
-_said = run(_probe)["stdout"]
-check("the corner is concentric: solid mid-wall, cavity a wall in, air outside",
-      "wall 1.0" in _said and "cavity 0.0" in _said and "outside 0.0" in _said,
-      _said)
-check("the lip overhangs the article: solid rim over air under it",
-      "rim 1.0" in _said and "under 0.0" in _said, _said)
-_usb = design_checks.opening_pocket_args(
-    design_checks.spec_opening_place({"type": "opening", "for": "USB-C",
-                                      "face": "-X", "along_mm": 0, "z_mm": 6,
-                                      "width_mm": 12.5, "height_mm": 7}),
-    body(_fs, "Case")["bounding_box_mm"])[0]
-_cut = ok(fusion_actions.render(fusion_actions.get("face_pocket"), {
-    **_usb, "body_name": "Case", "depth_mm": 2, "through": "yes"}))
-check("a spec opening on its end goes through the wall into the cavity",
-      _cut["status"] == "success"
-      and body(_cut["state"], "Case")["through_holes"] == 1,
-      (_cut.get("error") or "")[-200:] or body(_cut["state"], "Case"))
-if _os_fc is None:
-    os.environ.pop("AI_CAD_BACKEND")
-else:
-    os.environ["AI_CAD_BACKEND"] = _os_fc
-
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=367))
+raise SystemExit(report(min_checks=460))

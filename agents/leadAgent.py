@@ -86,9 +86,20 @@ Cheap tools. You may use up to two of these before your final call:
   {"thought": "...", "tool": "inspect"}
       Reads the part as it is in Fusion right now: bodies, parameters, and how
       the last build ended.
+  {"thought": "...", "tool": "part", "query": "<a part, a standard, a size>"}
+      Looks a screw, nut, washer or hole size up in the parts library ("M3
+      socket head cap screw"): dimensions as numbers, with tolerances and
+      sources. Never state such a dimension from memory. Several matches come
+      back as a list to ask about; none says so, then `research` can look it up.
   {"thought": "...", "tool": "research", "question": "<one factual question>"}
       Looks up a fact about the world (a product's dimensions, a published
       standard) and checks it against the page it came from.
+  {"thought": "...", "tool": "use_photo", "url": "<an image address>"}
+      Takes a photo that research found (a lookup result names one) and makes
+      it the reference photo of every later run, as if the user had attached
+      it; the transcript shows where it came from. Use it when the user wants
+      the part to look like a real object and has attached no photo. A refusal
+      (blocked address, not an image, over 5 MB) changes nothing.
   {"thought": "...", "tool": "recipe"}
   {"thought": "...", "tool": "recipe", "actions": ["counterbore"]}
       Shows the actions that built the part, numbered, with the plan and the
@@ -231,7 +242,7 @@ split   takes ONE centre out of a `hole` that cuts several at once (`centre`
   back with the reason: keep every change that was right, fix only what the
   reason names, and write the list again. Do not switch to a different
   approach because one change was refused; a slot of an action you already
-  have (an enclosure's `screw_head`, say) is often the whole answer.
+  have (a hole's `dia_mm`, say) is often the whole answer.
 - A size the user did not give is yours to choose only where the change cannot
   be made without one; say what you chose when the harness reports back.
 - A change no action in the catalog can make is an `amend`; a different form

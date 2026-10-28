@@ -1,7 +1,7 @@
 # Frontier pivot — design note
 
 **Status: proposal, 2026-10-14; revised 2026-10-22 and 2026-10-23.
-Nothing is built.**
+Only §5 step 1 is built (the Anthropic provider and the one agent).**
 Written to be reviewed and answered before any code. Supersedes
 `ANTHROPIC_PROVIDER.md` (its provider work becomes Phase 1 below).
 
@@ -387,6 +387,13 @@ pipeline**:
   (§6.11) chooses from and what its served list fills in.
 - NVIDIA stays until the benchmark decides; it is deleted last (§8).
 
+**Built (step 1):** the provider is `anthropic_client.py` plus
+`providers.ANTHROPIC_MODELS`; the agent is `one_agent.py`, selected with
+`AI_CAD_AGENT=one` (ledger condition `B`, the model recorded). Its tools are
+`state`, one typed tool per catalog action, `check`, `rewind`, `ask_user` and
+`done`; `done` reports open findings and does not refuse (that is §6.2.1).
+**Not verified: no live Anthropic run has been made.**
+
 Then re-run the §4.1 briefs as condition B with only these tools. That
 measures what the existing harness is worth to a frontier model before
 anything new is built.
@@ -409,7 +416,7 @@ waits.
 | `action(id, slots)` | the 43 catalog actions today; the core API and its library after §6.7 | Guarded operations, and the fast path: a silent failure becomes a refusal |
 | `script(code)` | the kernel, transactional, preflighted | **Escape hatch.** The vase's ribs failed for lack of one. After §6.7, scripts call the core API, so the guards come with it. Postconditions below |
 | `state()` | the existing state dict | Measured facts, not a render |
-| `measure(a, b)` / `wall_thickness(region)` / `clearance(a, b)` / `interference()` / `section(plane)` / `mass()` | new, on the kernel's geometry | Numbers for the questions models misjudge from pictures |
+| `measure(a, b)` / `wall_thickness(region)` / `clearance(a, b)` / `interference()` / `section(plane)` / `mass()` | new, on the kernel's geometry. **Built (MAX-43):** all but `mass()`, as read-only kernel requests, `llm.measure` and a `measure` module in scripts; see `docs/notes/layout.md` | Numbers for the questions models misjudge from pictures |
 | `check(scope)` | `check_geometry`, `check_plan`, spec findings, the acceptance list | Measurement on demand, as findings with numbers |
 | `part(query)` / `place(part, at, mate)` | the parts library (§6.9) | Real parts as solids with interfaces and keep-outs, placed by mate |
 | `fit(reference)` | the parts placed from §6.9 | Clearance, interference, keep-outs and port access against real geometry |
@@ -430,6 +437,15 @@ or lost. The agent declares the expected change with the call. Every script
 is logged by shape, and a pattern that recurs becomes a candidate catalog
 action.
 
+**Built (MAX-45):** `script(code, expect)` for the one agent, as
+`guarded_script.py` and `kernel/athena_kernel/guard.py`. The postconditions are
+checked inside the kernel's transaction, so a miss really rolls back: validity of
+every touched body (always), the volume's direction and amount, the body count,
+extents, disjoint pieces and through-holes (what is not declared must not
+change). Scripts are logged by shape. A script is a replayable recipe entry.
+Not built: a script's postconditions are not read by `check` or the acceptance
+list, and a recurring shape is only listed, never turned into an action.
+
 ### 6.2 What makes it more than an MCP
 
 *Kind: grows, except that refusing `done` is a stopgap (§3.1).*
@@ -447,6 +463,15 @@ action.
    tables arrive with sources; `state`, `measure` and `check` return numbers.
    The model never has to read a size off a picture.
 
+**Built (MAX-44):** the contract above for the one agent, as `acceptance.py`
+and the `accept` tool. Nine kinds (`bodies`, `size`, `volume`, `faces`,
+`through_holes`, `clearance`, `interference`, `wall`, `stated`); the harness
+adds one item the agent cannot leave out, "no blocking finding from `check`".
+`done` is refused with the failing items and their numbers; `give_up` names an
+item and a reason and the run ends `not done`. Not built: the item kinds that
+need a feature count the state does not export (eight ribs is measured today
+as a face count, not as eight ribs), and the pipeline has no list.
+
 ### 6.3 Exposure
 
 *Kind: grows (§3.1).*
@@ -454,6 +479,37 @@ action.
 Build it as an **MCP server** over the same code, as well as inside the
 Athena app. Then condition B can be run from any MCP client, and Athena's
 toolset can be compared with a bare Fusion MCP on equal terms.
+
+**Built (MAX-46):** `athena_mcp.py`, a stdio MCP server over the one agent's
+own tools: the specs are `one_agent.tools()` and the handlers are
+`one_agent._Run`, so a catalog action or a harness guard reaches a client with
+no second edit. Kernel backend only. Over what the one agent has, `ask_user`
+is gone (the client asks the person), `begin` opens a run on a request
+(`new_design: true` starts an empty part; any other tool opens one by itself),
+and `render` returns the iso view. A run is `pipeline._metered_run`: it ends at
+an accepted `done`, or when the client disconnects (`not done` if it built
+without one), and writes the same log, `summary.txt`, ledger row (condition
+`B`) and saved design. `done` is refused while a measured acceptance item
+fails; `script` is rolled back on a missed declaration; `rewind` replays.
+
+Register it in a client (Claude Code `.mcp.json`, or `claude mcp add`):
+
+```json
+{"mcpServers": {"athena": {
+  "command": "python3",
+  "args": ["/path/to/athena/athena_mcp.py"]}}}
+```
+
+It needs the CAD kernel (`kernel_client.find_kernel`, or `AI_CAD_KERNEL`) and
+no API key: the model is the client's. The protocol is `mcp_stdio.py`, shared
+with condition K's `benchmark/kernel_mcp.py`; neither uses the `mcp` package.
+Tests: `test_athena_mcp` (the list is the one agent's, no kernel) and
+`test_kernel_athena_mcp` (a stdio client against the real kernel).
+
+**Not built:** the read-only `measure` queries as tools (the one agent has
+none either; the acceptance list uses them behind `done`); the client's model
+in the ledger row (the row names this process's configured model); a live run
+from a real MCP client with a real model.
 
 ### 6.4 Knowledge as data, not prompt text
 
@@ -564,6 +620,47 @@ time minus the time the workers actually took). **Lead tokens spent fixing
 worker output** is the number that decides it: if it eats the saving, B2
 loses to B.
 
+**What is built (`delegate.py`, MAX-30 steps 1 and 2; nothing run live).**
+
+- `AI_CAD_AGENT=one` plus `AI_CAD_DELEGATE=1` (or `AI_CAD_CONDITION=B2`) adds
+  the `delegate` tool and a paragraph to the lead's prompt, and the ledger
+  row's `condition` is `B2`. One function (`providers.delegate_selected`)
+  decides both, and an explicit `AI_CAD_CONDITION=B` withholds the tool, so a
+  B2 run cannot be recorded as B. The scorer reads a STEP file and has no
+  per-condition code, so B2 is scored exactly as B is.
+- Simpler than the sketch above: a task is `{kind, instruction, design?}` (no
+  snapshot ids, no per-task model). A build worker gets a FORK of the lead's
+  design by name (`kernel_pool`), and returns a recipe fragment (the catalog
+  actions it ran, with their arguments) plus what the harness measured on the
+  copy; the lead applies a fragment by running those steps itself. Worker
+  model: `providers.worker_model()`, the table's `low` (Haiku) unless
+  `AI_CAD_WORKER_MODEL`. A worker's tools: `report`, and per kind `fetch`
+  (research, extract), `state` and `check` (kernel kinds), `measure`
+  (diagnose), the action tools (variant, component). No `done`, `ask_user`,
+  `rewind`, `script` or `accept`.
+- Caps: tasks per call are the pool size (`AI_CAD_KERNEL_POOL`, default 3),
+  12 per run, 12 model calls and 240 s per worker. A crash, timeout, turn cap,
+  full pool or failed fork is a one-line failure that changes nothing; a build
+  worker that built nothing offers no fragment.
+- Metering: worker calls are in the same usage table as the lead's, under
+  `worker:<kind>`, so they count against the run's token and call ceilings. The
+  ledger row has `delegated`, `worker_model`, `worker_tokens`, `worker_calls`
+  (`tokens` and `calls` include the workers; the lead's are the difference).
+  Old rows read as 0 / "".
+- Proved: `tests/test_delegate.py` (scripted lead and workers at the SDK
+  boundary, fake pool) and `tests/test_kernel_delegate.py` (real kernel and
+  pool: two workers build different variants in two live kernel processes while
+  the lead's volume is unchanged, until the lead applies one).
+
+**Not built, and not claimed:** whether B2 is better or worse than B or A
+(needs the baseline, MAX-38, and an Anthropic key); the §6.6 per-run figures
+beyond the four above (tasks by kind, results the lead rejected, lead tokens
+spent fixing worker output, wall clock saved); a persisted snapshot a worker
+could return and the lead adopt (a fragment is replayed instead); delegating
+before anything is built (a fork needs a design the kernel holds); research
+facts are checked by quote against the fetched page, not by `research.verify`'s
+source ranking and cross-check.
+
 ### 6.7 A general core API, with part kinds as a library
 
 *Kind: the core API grows; the part-kind library is a stopgap (§3.1).*
@@ -574,10 +671,11 @@ right for those models. For a frontier model it is an odd, narrow
 vocabulary to think in.
 
 - **About 17 are named after one kind of part.** Vessels: `revolve_profile`
-  (rim and foot diameters), `revolve_curved_profile` (bulge), `clear_void`.
+  (rim and foot diameters), `revolve_curved_profile` (bulge), `clear_void`
+  (all three removed, OBJECT_TOOLS.md step 4).
   Mugs: `sweep_handle`. Bands on a round body: `flute_band`, `groove`,
-  `radial_ribs`, `perforate_surface`. Case macros: `enclosure`,
-  `fitted_case`, `hinge`, `pin_socket`. Gears: `spur_gear`, `stack_gear`,
+  `radial_ribs`, `perforate_surface`. Case macros: `enclosure`
+  (removed, OBJECT_TOOLS.md step 3), `hinge`, `pin_socket`. Gears: `spur_gear`, `stack_gear`,
   `gear_train`, `assemble_gears`.
 - **The general ones are narrower than they look.** Most shapes start on a
   horizontal plane at a `base_z`; only `face_pocket`, `rod` and `angled_cut`
@@ -608,11 +706,11 @@ failure):
 |---|---|
 | `profile(plane_or_face, segments)` — lines, arcs, circles, splines, rounded corners | the shape half of every extrude and revolve |
 | `extrude(profile, distance, operation)` | `extrude_rectangle`, `extrude_polygon`, `extrude_ellipse`, `extrude_outline`, `cut_pocket`, `slot_cut`, `face_pocket` |
-| `revolve(profile, axis, angle)` | `revolve_profile`, `revolve_curved_profile`, `revolve_outline` |
+| `revolve(profile, axis, angle)` | `revolve_outline` (and `revolve_section`; `revolve_profile` and `revolve_curved_profile` were removed) |
 | `sweep(profile, path)` | `sweep_handle`, `rod` |
 | `loft(profiles)` | `loft` |
 | `boolean(target, tool, operation)` | `combine` |
-| `shell(body, faces, wall)` | `shell_body`, `clear_void` |
+| `shell(body, faces, wall)` | `shell_body` (`clear_void` was removed) |
 | `fillet(edges, r)` / `chamfer(edges, d)` | `fillet_edges`, `chamfer_edges` |
 | `hole(face, centres, kind)` — simple, counterbore, countersink, thread | `hole`, `counterbore` |
 | `pattern(features, linear / circular / along a path)` | `pattern_rectangular`, `pattern_circular` |
@@ -647,7 +745,7 @@ which part of the surface did not fit and by how much, not a generic depth
 complaint. This is item 3 of `PROMPT_FRONTIER_PIVOT.md` (the vase), done
 once for every surface feature.
 
-**4. Part kinds as a library on the core.** Enclosures, fitted cases,
+**4. Part kinds as a library on the core.** Enclosures,
 hinges, pin sockets and gears hold real knowledge: lid fits, knuckle
 clearances, involute teeth. They become library functions written in core
 operations, which the agent can call, read or ignore. They are no longer
@@ -1224,12 +1322,12 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 1 Anthropic provider + one agent with existing tools; re-run the five as B | — (parallel to 0) | medium |
 | 2 Tools the 0c failure list points at, one per PR | 0c, 1 | large |
 | 2b Knowledge tables + research fix | 0c | medium |
-| 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large |
+| 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large. **Built, not run live**: `kernel_pool.py` (MAX-30, PR #380), `delegate.py` and the B2 condition (steps 1–2 of the remainder); see §6.6 |
 | 2d Core API and selectors; surface-following features; old ids re-implemented as a library (§6.7) | 0c, Q8 | large, several PRs |
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
 | 2e Outcome record format, the edit stream and ledger columns (§6.8) | Q13 | small |
 | 2f Parts library: entry format, `part` / `place`, the existing boards and connectors moved in, interface-driven openings (§6.9) | 2d, Q10 | large, several PRs |
-| 2g Editor: diff, accept, reject and revert on today's edits (§6.10 step 1) | — | medium |
+| 2g Editor: diff, accept, reject and revert on today's edits (§6.10 step 1) | — | medium. **Built 2026-10-27 (MAX-49)**: `edit_record.py`, `pipeline.decide_edit`, the bridge's `edit_decision`, `EditDiff.swift`; the Mac app part never run or looked at |
 | 2h Editor: inline edits from picked faces; parameter and dimension editing; move, rotate, place (§6.10 steps 2–3) | 2g, 2d, 2f | large |
 | 2i Editor: proposals on a fork; level 1 suggestions; the sketcher (§6.10 steps 4–6) | 2h, 2c, Q11 | large, several PRs |
 | 0e Edit briefs and latency budgets in the suite (§4.7) | 0d | small, needs you |

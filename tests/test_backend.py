@@ -88,16 +88,17 @@ check("it is read at call time, not at import", backend.name() == "fusion")
 # ═════════════════════════════════════════════════════════════════════════════
 section("The catalog: all of it on Fusion, the ported part on the kernel")
 
-ALL = [a.id for a in fusion_actions.ACTIONS]
+ALL = [a.id for a in fusion_actions.ACTIONS if not a.kernel_only]   # Fusion lists no kernel-only action
 check("on Fusion the catalog is every action", fusion_actions.ids() == ALL
-      and len(ALL) == 43, len(fusion_actions.ids()))
+      and len(ALL) == 37, len(fusion_actions.ids()))
 check("on Fusion an action renders its Fusion template",
       "root." in fusion_actions.render(
           fusion_actions.get("shell_body"),
           {"body_name": "Mug", "wall_mm": 3.5, "open_face": "top"}))
 check("every ported id is a real catalog action",
-      fusion_actions.KERNEL_PORTED <= set(ALL),
-      sorted(fusion_actions.KERNEL_PORTED - set(ALL)))
+      fusion_actions.KERNEL_PORTED <= {a.id for a in fusion_actions.ACTIONS},
+      sorted(fusion_actions.KERNEL_PORTED
+             - {a.id for a in fusion_actions.ACTIONS}))
 
 # The catalog and preflight sections below run against a FIXED small set of
 # ported actions rather than the real one. The real set grows as actions are
@@ -105,7 +106,7 @@ check("every ported id is a real catalog action",
 # id goes vacuous, or red, the day that action lands.
 REAL_PORTED = fusion_actions.KERNEL_PORTED
 fusion_actions.KERNEL_PORTED = frozenset({
-    "user_parameters", "revolve_profile", "shell_body", "sweep_handle",
+    "user_parameters", "extrude_rectangle", "shell_body", "hole",
     "fillet_edges", "combine"})
 
 with on_kernel():
@@ -122,11 +123,13 @@ with on_kernel():
     check("an action renders to ONE call of the kernel operation",
           fusion_actions.render(shell, {"body_name": "Mug", "wall_mm": 3.5,
                                         "open_face": "top"})
-          == "ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
+          == "ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top', "
+             "open_faces=None)")
     check("an optional slot left out is passed as its default",
           fusion_actions.render(fusion_actions.get("fillet_edges"),
                                 {"body_name": "Mug", "radius_mm": 1})
-          == "ops.fillet_edges(body_name='Mug', radius_mm=1.0, where='all')")
+          == "ops.fillet_edges(body_name='Mug', radius_mm=1.0, where='all', "
+             "edges=None)")
     check("a list slot renders as one string literal, array or not",
           fusion_actions.render(fusion_actions.get("user_parameters"),
                                 {"names": ["a", "b"], "values_mm": [1, 2.5]})
@@ -167,7 +170,7 @@ with on_kernel():
           and "[spur_gear]" not in planner)
     builder = fusion_actions.builder_view()
     check("the builder is shown only what the kernel can build",
-          "[sweep_handle]" in builder and "[gear_train]" not in builder)
+          "[hole]" in builder and "[gear_train]" not in builder)
     check("the reviewer is shown only what the kernel can build",
           "[combine]" in fusion_actions.reviewer_view()
           and "[joint_limit]" not in fusion_actions.reviewer_view())
@@ -207,9 +210,9 @@ try:
         check("it renders as one kernel call per piece, in order",
               fusion_actions.render(_MACRO, {"body_name": "Box"})
               == "ops.shell_body(body_name='Box', wall_mm=2.0, "
-                 "open_face='top')\n"
+                 "open_face='top', open_faces=None)\n"
                  "ops.fillet_edges(body_name='Box', radius_mm=1.0, "
-                 "where='all')")
+                 "where='all', edges=None)")
         check("every call is an operation the kernel preflight knows",
               llm.check_script(fusion_actions.render(
                   _MACRO, {"body_name": "Box"})) is None)
@@ -236,7 +239,7 @@ finally:
         fusion_actions._BY_ID.pop(_gone, None)
 
 check("back on Fusion the whole catalog is there again",
-      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 43)
+      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 37)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Preflight: a kernel script is checked as a kernel script")
@@ -499,12 +502,12 @@ with on_kernel():
           pipeline._instructions("designPlannerAgent")
           is agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)
     ctx = pipeline.PipelineContext(brief="a mug")
-    ctx.plan = {"steps": ["1. [revolve_profile] body", "2. [shell_body] it"],
+    ctx.plan = {"steps": ["1. [extrude_rectangle] body", "2. [shell_body] it"],
                 "parameters": [], "design_intent": {}}
     prompt = pipeline._builder_instructions("geometryAgent", ctx)
     check("the catalog is spliced into the kernel sheet",
           fusion_actions.CATALOG_MARK not in prompt
-          and "[revolve_profile]" in prompt and "wall_mm" in prompt)
+          and "[extrude_rectangle]" in prompt and "wall_mm" in prompt)
     check("the kernel sheet teaches no Fusion API",
           "adsk" not in prompt and "val_mm" not in prompt
           and "xYConstructionPlane" not in prompt)
@@ -742,10 +745,50 @@ check("  read fresh, so it follows a switch",
 check("  and dropped where it does not fit, like the line above it",
       "builds in" not in tui._banner_renderable(24).plain)
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("Measurements: asked of the kernel, refused on Fusion (MAX-43)")
+
+fake = FakeKernel(reply={"status": "success", "stdout": "", "error": None,
+                         "state": {}, "render_updated": False,
+                         "measurement": {"min_mm": 2.0, "summary": "ok"}})
+real = with_fake(fake)
+try:
+    with on_kernel():
+        got = llm.measure("wall_thickness", body="Case", min_mm=1.5)
+    kind, wait, _, fields = fake.requests[-1]
+    check("llm.measure sends ONE `measure` request naming the query and its arguments",
+          kind == "measure" and fields["query"] == "wall_thickness"
+          and fields["args"] == {"body": "Case", "min_mm": 1.5}, fake.requests[-1])
+    check("  ...and returns the kernel's measurement, not the whole reply",
+          got == {"min_mm": 2.0, "summary": "ok"}, got)
+    check("  ...with a wait that suits a measurement, not the default",
+          wait == llm.MEASURE_TIMEOUT_SECONDS, wait)
+    fake.requests.clear()
+    try:
+        llm.measure("distance", a="A", b="B")
+        said = ""
+    except llm.PipelineError as exc:
+        said = str(exc)
+    check("on Fusion it refuses, says what to switch to, and sends nothing",
+          "needs Athena's own CAD" in said and fake.requests == [], said)
+    fake.reply = {"status": "failure", "stdout": "", "state": {},
+                  "error": "Traceback...\nKernelError: no body named 'Nope'",
+                  "render_updated": False}
+    with on_kernel():
+        try:
+            llm.measure("wall_thickness", body="Nope")
+            said = ""
+        except llm.PipelineError as exc:
+            said = str(exc)
+    check("a refusal from the kernel arrives as its last sentence, without the class name",
+          said == "no body named 'Nope'", said)
+finally:
+    kernel_client.shared = real
+
 kernel_client.find_kernel = REAL_FIND
 os.environ.pop("AI_CAD_BACKEND", None)
 
 if SAVED is not None:
     os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=121))
+raise SystemExit(report(min_checks=150))

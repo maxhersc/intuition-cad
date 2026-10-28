@@ -708,8 +708,8 @@ never happened), and the void still the size the plan gave it.
 # The lever paragraph is the load-bearing half. That run's design gate did not
 # have ATTACHMENT in its rubric, reasoned about the join from scratch, and
 # rejected a correct Ø9 handle for a defect the harness had already made
-# impossible — `fusion_actions.sweep_handle` solves the embed against the cap
-# tilt and bounds it at wall/2, so a thick member cannot reach the cavity. Its
+# impossible — the removed `sweep_handle` action solved the embed against the
+# cap tilt and bounded it at wall/2, so a thick member could not reach the cavity. Its
 # prescription, "reduce handle diameter to ≤ wall thickness (e.g. Ø3 mm)", was
 # copied into the next plan parenthetical and all. A reviewer that pulls the
 # wrong lever writes the defect itself, so say which lever it is.
@@ -863,14 +863,11 @@ HOW PARTS ARE HELD TOGETHER — PICK ONE AND SIZE IT
                      body it is two [groove] rings; on a RECTANGULAR box it is
                      a lip standing down from the lid, inset inside the box's
                      opening by the clearance per side — [groove] turns a
-                     ring about Z and cannot follow a square edge, and
-                     [enclosure] with closure lip builds the box, the lid and
-                     that lip in one step.
+                     ring about Z and cannot follow a square edge.
     Screw boss       a pillar with a pilot hole, for a real fastener. Boss
                      outer Ø = 2-2.5 x the screw, wall >= the part's own. A
-                     lid screwed to a box is [enclosure] with closure
-                     screws: a boss in each inside corner, its pilot under a
-                     clearance hole through the lid.
+                     lid screwed to a box has a boss in each inside corner,
+                     its pilot under a clearance hole through the lid.
     Slot             the join that can be ADJUSTED after it is made. Width is
                      the fastener's clearance diameter; length is the travel.
 Two or more locators stop a part rotating; ONE pin is a pivot, not a fixing.
@@ -1583,8 +1580,7 @@ concluding a form cannot be built here:
    in, the pocket a component drops into: every one of them is easier to state
    as the shape of the void than as the shape of what is left around it. Build
    the void with [extrude_outline] or [revolve_outline] and take it off with
-   [combine]; where the void is a straight prismatic space, [clear_void] is
-   the same move in one step.
+   [combine].
 
 2. BUILD THE COMPLEMENT AND TAKE IT OFF. An inclined face is not made by an
    inclined cut — it is made by building the WEDGE that stands above it and
@@ -1611,9 +1607,9 @@ concluding a form cannot be built here:
 4. MAKE THE HARD FEATURE SEPARATELY AND PUT IT ON. A feature that will not cut
    into the finished body — because the face it needs is gone, or because the
    body is already hollow — is built as its own solid while the geometry is
-   still simple, and joined. [sweep_handle] is this move and it is not special
-   to handles: a boss, a rib, a lug, a spout, a foot, a bracket arm are all
-   the same thing.
+   still simple, and joined. A swept handle, carried along its path and
+   joined, is this move and it is not special to handles: a boss, a rib, a
+   lug, a spout, a foot, a bracket arm are all the same thing.
 
 5. MAKE ONE AND REPEAT IT. Anything that appears N times around an axis or
    along a line is one feature plus [pattern_circular], [pattern_rectangular]

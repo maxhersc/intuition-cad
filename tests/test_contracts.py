@@ -435,6 +435,24 @@ for name, module in agents.AGENTS.items():
     ghosts = sorted(referenced - set(agents.AGENTS))
     check(f"{name}: the agents it names all exist", not ghosts, f"unknown: {ghosts}")
 
+section("no prompt names a [marker] that is not a catalog action")
+# OBJECT_TOOLS.md removes catalog actions one at a time, and each removal must
+# take its prompt text with it. A prompt that still tells the planner to write
+# `[enclosure]` after the action is gone teaches it a marker the gate then
+# refuses. The agent-name check above does not see these. Derived from the
+# catalog, so a removed action is caught the day it goes.
+import fusion_actions as _marker_catalog  # noqa: E402
+
+_marker_ids = set(_marker_catalog.ids())
+_marker_seen = 0
+for name, module in agents.AGENTS.items():
+    markers = set(re.findall(r"\[([a-z][a-z_]*)\]", module.INSTRUCTIONS))
+    _marker_seen += len(markers)
+    check(f"{name}: every [marker] it names is a catalog action",
+          markers <= _marker_ids, f"not in the catalog: {sorted(markers - _marker_ids)}")
+check("  ...and the prompts do name some, so the scan is not reading nothing",
+      _marker_seen >= 10, _marker_seen)
+
 # The planner's batching figure is PINNED against the constant it states.
 # A number written into a prompt goes stale silently — this file already
 # records a builder told the catalog "covers six operations" after it had
@@ -516,11 +534,24 @@ FALSE_CLAIMS = {
     "There is nothing else this system can build":
         "run_script builds whatever the catalog lacks; the catalog is what is "
         "built RELIABLY, not the limit of what is buildable",
+    # OBJECT_TOOLS.md step 1 removed the harness's layout of a known board's
+    # case and its cutting of the spec's openings. These were the prompts' words
+    # for them; a prompt that says them again promises the planner something
+    # that no longer happens, and it would leave the openings out.
+    "THE HARNESS CUTS EVERY OPENING":
+        "the planner and builder cut the spec's openings; the harness does not",
+    "the harness cuts each such":
+        "same - no step is cut by the harness at the spec's place any more",
+    "the harness lays those out":
+        "the harness no longer lays out a board's posts and ports",
 }
 for name, module in agents.AGENTS.items():
     for claim, why in FALSE_CLAIMS.items():
         check(f"{name}: does not claim {claim!r}",
               claim not in module.INSTRUCTIONS, why)
+for claim, why in FALSE_CLAIMS.items():
+    check(f"the catalog the planner is shown does not claim {claim!r}",
+          claim not in _marker_catalog.planner_view(), why)
 
 section("the lead's prompt matches what the harness calls it for")
 # The orchestrator this replaced once claimed it relayed pauses, handled
@@ -1075,9 +1106,14 @@ REQS = {line.split(">=")[0].split("==")[0].strip().lower()
         for line in (ROOT / "requirements.txt").read_text().splitlines()
         if line.strip() and not line.startswith("#")}
 DIST_ALIAS = {"pil": "pillow", "dotenv": "python-dotenv", "webview": "pywebview"}
-LOCAL = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "tests"}
+LOCAL = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "tests", "benchmark"}
          | {p.stem for p in (ROOT / "tests").glob("_*.py")})
 import sys as _sys  # noqa: E402
+
+#: Modules FreeCAD's own Python provides. Only scripts that run INSIDE a
+#: `freecadcmd` import them (the benchmark's fixture builder); Athena's Python
+#: never can, so they are no requirement of Athena's.
+FREECAD_SIDE = {"FreeCAD", "Part", "Mesh"}
 
 unlisted = set()
 for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):
@@ -1087,6 +1123,7 @@ for py in list(ROOT.glob("*.py")) + list((ROOT / "tests").glob("*.py")):
         for name in names:
             top = name.split(".")[0]
             if (top and top not in _sys.stdlib_module_names and top not in LOCAL
+                    and top not in FREECAD_SIDE
                     and DIST_ALIAS.get(top.lower(), top.lower()) not in REQS):
                 unlisted.add(f"{top} ({py.name})")
 check("every third-party import is in requirements.txt", not unlisted,
@@ -1412,7 +1449,16 @@ check("  ...and the list itself names every action it holds",
 # with the reason, the way `expected is not bool` is exempted from the SWIG
 # identity sweep: a new one has to be added deliberately, and adding a real
 # action id here would be visible as exactly that.
-_NOT_ACTION_IDS = frozenset({"tangent_edges"})
+#
+# Two more kinds of name end in those suffixes and are not Fusion actions. The
+# KERNEL-ONLY actions (`extrude_profile`, `offset_body`) are real catalog
+# actions that the Fusion view does not list, and notes about them are right to
+# name them; and a SLOT can end in `_body` (`face_body`, which body a face
+# belongs to). Both are read from the catalog rather than written out, so a
+# new kernel-only action is covered the day it lands and a typo is not.
+_NOT_ACTION_IDS = (frozenset({"tangent_edges"})
+                   | {a.id for a in _catalog.ACTIONS if a.kernel_only}
+                   | {s.name for a in _catalog.ACTIONS for s in a.slots})
 _ghosts = sorted({m for m in re.findall(r"`([a-z][a-z_]{4,})`", _ROOT_DOC)
                   if m.endswith(("_profile", "_edges", "_body", "_handle",
                                  "_rectangle", "_pocket", "_parameters"))
@@ -1612,7 +1658,7 @@ _ctx_marked = pipeline.PipelineContext(brief="x")
 # A plan marks its own handful of actions, not the whole catalog: the saving
 # is the slot detail of the actions it does not name.
 _ctx_marked.plan = {"steps": [f"{i}. [{a}] x" for i, a in enumerate(
-    ["user_parameters", "revolve_profile", "shell_body", "sweep_handle",
+    ["user_parameters", "extrude_rectangle", "shell_body", "hole",
      "fillet_edges", "chamfer_edges"], 1)]}
 _prose_len = len(pipeline._builder_instructions("geometryAgent", _ctx_prose))
 _marked_len = len(pipeline._builder_instructions("geometryAgent", _ctx_marked))
@@ -1948,5 +1994,66 @@ import agents.designReviewAgent as _dra  # noqa: E402
 check("the reviewer grows an outer size too small for its cavities, never asks",
       "the user is not asked to do sums" in _dra.INSTRUCTIONS
       and "derived from the cavities and the walls" in _dra.INSTRUCTIONS)
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("the benchmark's scorer shares no code with Athena's judgement")
+# FRONTIER.md §4.4: if parts were scored by design_checks, Athena would win by
+# grading its own homework. So nothing under benchmark/ may import the checks,
+# the agents, the catalog, the plan repairs or the kernel's own code (whose
+# state export computes what the checks read), and the measuring script, which
+# runs inside FreeCAD, imports nothing of Athena's at all. The scorer may ask
+# `kernel_client` where FreeCAD is; that is all.
+_JUDGEMENT = {"design_checks", "agents", "pipeline", "fusion_actions",
+              "plan_repair", "athena_kernel", "kernel", "design_knowledge",
+              "revise", "rewind_edit", "plan_diff", "face_origin"}
+_ATHENA = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "kernel",
+                                                   "athena_kernel"})
+
+
+def _imports(path):
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            found |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            found.add(node.module.split(".")[0])
+    return found
+
+
+_bench = sorted((ROOT / "benchmark").glob("*.py"))
+check("the benchmark package has its scorer and measurer",
+      {"scorer", "measure"} <= {p.stem for p in _bench})
+for _path in _bench:
+    _used = _imports(_path)
+    check(f"benchmark/{_path.name} imports none of Athena's judgement",
+          not (_used & _JUDGEMENT), sorted(_used & _JUDGEMENT))
+check("the measuring script imports nothing of Athena's",
+      not (_imports(ROOT / "benchmark" / "measure.py") & _ATHENA),
+      sorted(_imports(ROOT / "benchmark" / "measure.py") & _ATHENA))
+check("the scorer takes only the FreeCAD binary's location from Athena",
+      _imports(ROOT / "benchmark" / "scorer.py") & _ATHENA == {"kernel_client"},
+      sorted(_imports(ROOT / "benchmark" / "scorer.py") & _ATHENA))
+check("the fixture parts are built without Athena too",
+      not (_imports(ROOT / "tests" / "_benchmark_fixtures.py") & _ATHENA))
+
+
+section("a worked example in a prompt is an action the catalog has, filled as it takes")
+# The geometry prompt's batch example named `revolve_profile` after it was
+# removed (OBJECT_TOOLS.md step 4) and nothing failed: the marker check reads
+# `[brackets]`, not `{"action": ...}` JSON. Every such example is held to the
+# catalog's ids, and `revolve_outline`'s to its own three-station minimum.
+import json as _json_ex  # noqa: E402
+
+for _name, _mod in agents.AGENTS.items():
+    for _m in re.finditer(r'\{"action": "(\w+)", "plan_step": \d+, "args": (\{.*?\})\}',
+                          _mod.INSTRUCTIONS, re.S):
+        _aid, _blob = _m.group(1), _m.group(2)
+        check(f"{_name}: the example action `{_aid}` is in the catalog",
+              _aid in _catalog.ids(), _aid)
+        if _aid == "revolve_outline":
+            _args = _json_ex.loads(_blob)
+            check(f"{_name}: the revolve_outline example states three stations",
+                  len([p for p in _args["stations_mm"].split(";") if p.strip()]) >= 3,
+                  _args)
 
 raise SystemExit(report(min_checks=462))

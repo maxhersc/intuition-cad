@@ -855,6 +855,15 @@ class Source:
     #: PDFs a Wikipedia article cites — a device's datasheet or drawing, which
     #: the maker's own site often refuses to serve this client. `cited_pdfs`.
     documents: list[str] = field(default_factory=list)
+    #: How well the page matches the thing asked about, set by `screen`:
+    #: "device" (it names this exact device), "family" (it names the product
+    #: line but not this model) or "" (not judged — nothing to judge against).
+    relevance: str = ""
+    #: Why the page was set aside, when `screen` did: it was read and is about
+    #: something else. A dropped page has no text and an `error` saying so, so
+    #: nothing downstream can quote it; this keeps the reason apart from a
+    #: page that simply could not be fetched.
+    dropped: str = ""
 
     @property
     def ok(self) -> bool:
@@ -1632,6 +1641,78 @@ def fetch_image(url: str, dest, page: str = "") -> Photo:
                  width=width, height=height)
 
 
+#: The most of one image an AGENT may adopt as the reference photo. Lower than
+#: `MAX_IMAGE_BYTES`, which bounds the one photo the harness picks off a page
+#: itself: this one is named by a model and goes to every stage.
+REFERENCE_MAX_BYTES = 5_000_000
+
+
+def _sniff_image(head: bytes) -> str:
+    """The file extension *head* is the start of, or "" when it is no image
+    this project sends to a model. The magic bytes, not the server's word."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    return ""
+
+
+def fetch_reference_photo(url: str, dest) -> Photo:
+    """Download a photo an agent found, to be adopted as the reference photo.
+
+    Never raises. On any failure the Photo carries a one-line `error` and
+    NOTHING has been written to *dest*: a refused fetch must not replace the
+    photo already attached. The address, redirect and content-type guards are
+    `_read`'s, the same as every other fetch here; the size is bounded at
+    `REFERENCE_MAX_BYTES`; and the bytes must prove they are an image — decoded
+    by Pillow and re-encoded as a PNG at *dest* when it is installed, else
+    checked by their magic bytes and saved as they are, with the extension of
+    what they are (the returned `path`, which can differ from *dest*).
+    """
+    got = _read(url, "image/*", IMAGE_TYPES, REFERENCE_MAX_BYTES)
+    if isinstance(got, str):
+        return Photo(url=url, error=got.replace("not the expected content type",
+                                                "not an image"))
+    where = got.final_url or url
+    if got.truncated:
+        return Photo(url=where, error=f"image larger than "
+                                      f"{REFERENCE_MAX_BYTES // 1_000_000} MB")
+    ext = _sniff_image(got.raw[:32])
+    if not ext:
+        return Photo(url=where, error="not an image (the bytes are not a "
+                                      "png, jpeg, gif or webp)")
+    from pathlib import Path
+    dest = Path(dest)
+    try:
+        from PIL import Image
+    except ImportError:
+        Image = None
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if Image is None:
+            dest = dest.with_suffix(ext)
+            tmp = dest.with_name(dest.name + ".part")
+            tmp.write_bytes(got.raw)
+            os.replace(tmp, dest)
+            return Photo(url=where, path=str(dest))
+        with Image.open(io.BytesIO(got.raw)) as img:
+            img.load()                      # decodes: the real check
+            img = img.convert("RGB")
+            img.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
+            width, height = img.size
+            tmp = dest.with_name(dest.name + ".part")
+            img.save(tmp, format="PNG")
+        os.replace(tmp, dest)               # only a whole image replaces the old one
+    except Exception as exc:                # noqa: BLE001 — a bad image is a reason
+        return Photo(url=where, error=f"could not decode the image "
+                                      f"({type(exc).__name__})")
+    return Photo(url=where, path=str(dest), width=width, height=height)
+
+
 #: Attributes whose image is the page's own statement of "this is the product",
 #: best first. `og:image` is what a page hands a link preview, which is exactly
 #: the question being asked here, so it beats guessing from the <img> tags.
@@ -2145,6 +2226,13 @@ OBSERVED    = "OBSERVED"      # seen in a photo we fetched — form, not numbers
 UNSUPPORTED = "UNSUPPORTED"   # the quote is real; the number is not in it
 MISQUOTED   = "MISQUOTED"     # nothing we fetched contains that quote
 RECALLED    = "RECALLED"      # no source or no quote — the model's own memory
+#: The three verdicts of `cross_check`, which runs after the quote check below.
+#: A quote found on a page is PROVENANCE; it says the page said so, not that
+#: the page was right or about this object. VERIFIED now also needs either two
+#: independent pages that agree or one manufacturer drawing.
+UNVERIFIED  = "UNVERIFIED"    # quoted correctly, from one page nobody backs up
+CONFLICTING = "CONFLICTING"   # two independent pages state different numbers
+REJECTED    = "REJECTED"      # a number that cannot be what the field names
 
 #: OBSERVED is the honest answer to "how do you verify a picture", and it is
 #: deliberately NOT a tier of VERIFIED. A quote can be checked character by
@@ -2199,6 +2287,11 @@ class Fact:
     profile_mm: list[tuple[float, float]] | None = None
     status: str = RECALLED
     note: str = ""
+    #: Set by `cross_check`: the best page that states this value, the kind of
+    #: page it is in words, and the other pages that state the same number.
+    best_source: str = ""
+    tier: str = ""
+    agreed_by: list[str] = field(default_factory=list)
 
     def verified(self) -> bool:
         return self.status == VERIFIED
@@ -2645,6 +2738,415 @@ def verify(raw_facts, sources: list[Source], photos=(),
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Is the page about the thing, and who stands behind it?
+# ═══════════════════════════════════════════════════════════════════════════
+# `verify` above proves a quote is on a page the harness fetched. It cannot say
+# the page was about this object or that anyone answerable stated the number,
+# and 20261013_212729 shows what that leaves: the iPhone 16 pass read "List of
+# Xbox 360 accessories", "Computer mouse" and "Dell Inspiron laptops" (a search
+# for "accessory design guidelines" had landed on them), and marked four button
+# positions VERIFIED at the same 0.45 mm. The three pages were never quoted —
+# the 0.45s were Apple's own drawing, a label's figure read as four positions —
+# but nothing in the result said so, and nothing asked for a second source.
+# These functions are that missing half: `screen` (relevance), `source_rank`
+# (who is answerable), `cross_check` (agreement, conflict, plausibility).
+
+#: Words in a product name that say nothing about which product it is.
+_TOPIC_STOP = frozenset(
+    "a an the for of and with to in on mm dimension dimensions size sizes "
+    "case cover holder mount stand bracket enclosure housing design make".split())
+
+
+def _name_tokens(name: str) -> list[str]:
+    return [t for t in re.findall(r"[a-z0-9]+", (name or "").lower())
+            if t not in _TOPIC_STOP]
+
+
+def _device_patterns(name: str) -> list["re.Pattern[str]"]:
+    """Patterns that mean THIS device: the name, then the name without its
+    leading words ("Apple iPhone 16" -> "iphone 16"), never a bare number or
+    a bare common word. Joined by anything a title puts between the words."""
+    tokens = _name_tokens(name)
+    patterns = []
+    for i in range(len(tokens)):
+        sub = tokens[i:]
+        mixed = len(sub) == 1 and re.search(r"\d", sub[0]) and re.search(r"[a-z]", sub[0])
+        if len(sub) < 2 and not mixed and sub != tokens:
+            break
+        if len(sub) == 1 and sub[0].isdigit():
+            break
+        patterns.append(re.compile(
+            r"(?<![a-z0-9])" + r"[\s\-_.]*".join(re.escape(t) for t in sub)
+            + r"(?![a-z0-9])"))
+    return patterns
+
+
+def _family_words(name: str) -> list[str]:
+    """The product line's own words: "iphone" in "Apple iPhone 16"."""
+    words = []
+    for token in _name_tokens(name):
+        word = re.sub(r"\d+$", "", token) if re.search(r"\d", token) else token
+        if word.isalpha() and len(word) >= (3 if word != token else 4):
+            words.append(word)
+    return words
+
+
+def judge_relevance(source: Source, names) -> tuple[str, str]:
+    """("device" | "family" | "off" | "", reason) for a fetched page.
+
+    "device": the title, URL or a heading names this exact device, or the body
+    does twice. "family": the title or a heading names the product line, or
+    the body does three times — an iPhone SE page for an iPhone 16. "off": it
+    does neither, so the page is about something else. "" when there is no
+    name to judge against, which is the cautious direction: a page is only
+    set aside when there is a subject to say it is not about.
+    """
+    names = [n for n in (names or []) if _name_tokens(n)]
+    if not names or not source.ok:
+        return "", ""
+    body = (source.text or "").lower()
+    heads = "\n".join([source.title or "", source.final_url or source.url or "",
+                       *[ln for ln in (source.text or "").splitlines()[:40]
+                         if ln.lstrip().startswith("#")]]).lower()
+    best = "off"
+    for name in names:
+        patterns = _device_patterns(name)
+        if any(p.search(heads) for p in patterns) \
+                or sum(len(p.findall(body)) for p in patterns[:1]) >= 2 \
+                or any(len(p.findall(body)) >= 2 for p in patterns):
+            return "device", ""
+        words = _family_words(name)
+        head_hit = any(re.search(rf"(?<![a-z]){re.escape(w)}", heads) for w in words)
+        count = sum(len(re.findall(rf"(?<![a-z]){re.escape(w)}", body)) for w in words)
+        if head_hit or count >= 3 or any(p.search(body) for p in patterns):
+            best = "family"
+    if best == "family":
+        return "family", ""
+    label = (source.title or source.final_url or source.url or "this page")[:60]
+    return "off", (f"\"{label}\" is about something else: its title, "
+                   f"headings and text do not name {names[0]!r}"
+                   + (f" or its family ({', '.join(_family_words(names[0])[:2])})"
+                      if _family_words(names[0]) else ""))
+
+
+def screen(source: Source, names, protected=()) -> str:
+    """Set aside a fetched page that is not about the subject.
+
+    Returns the reason, or "". A dropped page keeps its title and URL (so the
+    result can say what was dropped) and loses its text and photos, so no
+    later stage can quote it. *protected* are pages named on purpose — a link
+    the user gave, the maker's drawing — which are never second-guessed.
+    """
+    if source.dropped:
+        return source.dropped          # judged once; a dropped page stays so
+    source.relevance = ""
+    if not source.ok or not names:
+        return ""
+    if source.url in protected or source.final_url in protected:
+        source.relevance = "device"
+        return ""
+    level, why = judge_relevance(source, names)
+    source.relevance = level if level != "off" else ""
+    if level == "off":
+        source.dropped = why
+        source.error = "not used — " + why
+        source.text, source.images, source.documents = "", [], []
+    return source.dropped
+
+
+def topic_names(found: Targets, *known: str) -> list[str]:
+    """The NAMED things a pass is about: a product, never a class of object.
+
+    Only a name can be checked against a page without false drops. "Tape
+    dispenser" or "each card" would reject a page that says "tape holders" or
+    "SD cards", and a dropped good page costs more than a read bad one, so a
+    pass about a class of object screens nothing.
+    """
+    names, seen = [], set()
+    for name in [*found.subjects, found.device, *known]:
+        key = (name or "").strip().lower()
+        if key and key not in seen and _name_tokens(key):
+            seen.add(key)
+            names.append(name.strip())
+    return names
+
+
+#: Hosts that are references, not makers: encyclopaedias, standards bodies and
+#: spec databases. Reputable, and not answerable for one product's numbers.
+_REFERENCE_SITES = ("wikipedia.org", "wikimedia.org", "britannica.com",
+                    "gsmarena.com", "iso.org", "ieee.org", "ansi.org",
+                    "jedec.org", "nist.gov", "wikidata.org")
+#: A URL that is a drawing or datasheet rather than a product page.
+_DOCUMENT_URL = re.compile(
+    r"drawing|datasheet|data-sheet|dimension|mechanical|specification|\bspecs?\b|"
+    r"\bcad\b|guideline|technical|\.pdf(?:$|\?)", re.I)
+
+#: Whose product a name is, where the name does not carry its maker: nobody
+#: types "Apple" before "iPhone 16", and developer.apple.com is who answers for
+#: it. The maker's domain, by the product line's own words.
+_MAKER_OF = tuple((re.compile(p, re.I), d) for p, d in (
+    (r"\b(?:iphone|ipad|ipod|airpods|macbook|imac|apple\s+watch)\b", "apple.com"),
+    (r"\bjetson\b", "nvidia.com"),
+    (r"\besp(?:32|8266)\b", "espressif.com"),
+    (r"\bgalaxy\b", "samsung.com"),
+    (r"\bpixel\s*\d", "google.com"),
+))
+
+RANK_LABELS = {
+    0: "a manufacturer's drawing or datasheet",
+    1: "the manufacturer's own page",
+    2: "a reference site",
+    3: "a page nobody answerable stands behind",
+    4: "a marketplace or aggregator",
+}
+USER_LINK = "the page the user linked"
+
+
+def _site(url: str) -> str:
+    """The site a URL belongs to, so two pages of one site are not 'two sources'."""
+    host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    labels = [x for x in host.split(".") if x and x != "www"]
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in (
+            "co", "com", "org", "ac", "gov", "net"):
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+def source_rank(url: str, *, pdf: bool = False, names=(),
+                trusted=()) -> tuple[int, str]:
+    """(rank, words) for a page: lower is better, and 0 stands alone.
+
+    0 is what one source may VERIFY by itself: the maker's drawing or
+    datasheet, or the page the user pointed at. The maker is recognised by the
+    host carrying one of the product name's own words ("apple" in
+    developer.apple.com, "raspberry" in raspberrypi.com).
+    """
+    if url in trusted:
+        return 0, USER_LINK
+    host = (urllib.parse.urlsplit(url or "").hostname or "").lower()
+    squashed = host.replace("-", "").replace(".", "")
+    own_domains = {d for n in names for pattern, d in _MAKER_OF if pattern.search(n)}
+    if any(host.endswith(h) or ("." + h) in ("." + host) for h in _REFERENCE_SITES) \
+            or host.endswith((".edu", ".gov")):
+        return 2, RANK_LABELS[2]
+    if weak_source(url):
+        return 4, RANK_LABELS[4]
+    brands = {w for n in names for w in _name_tokens(n)
+              if w.isalpha() and len(w) >= 4}
+    if any(b in squashed for b in brands) or _site(url) in own_domains:
+        if pdf or _DOCUMENT_URL.search(urllib.parse.urlsplit(url).path):
+            return 0, RANK_LABELS[0]
+        return 1, RANK_LABELS[1]
+    return 3, RANK_LABELS[3]
+
+
+#: Two pages agree when their numbers are within this. A page rounds to a
+#: tenth of a millimetre or states a tolerance, and a 14.2 and a 14.5 mm cell
+#: are both the AA standard; so the larger of a fixed slack and a share.
+AGREE_ABS_MM = 0.2
+AGREE_REL = 0.01
+#: Dimensions outside this are not parts a printer makes or a case holds.
+SANE_MM = (0.01, 5000.0)
+#: Different features sharing one position this many times are not measurements.
+REPEAT_SUSPECT = 3
+
+
+def agree(a: float, b: float) -> bool:
+    return abs(a - b) <= max(AGREE_ABS_MM, AGREE_REL * max(abs(a), abs(b)))
+
+
+_MEASURE_NOISE = {"product", "overall", "total", "device", "mm", "the", "of",
+                  "and", "to", "approx", "approximately", "value", "size"}
+
+
+def _measure_key(field_name: str) -> frozenset:
+    """What a field measures, for matching one claim to another's."""
+    words = re.findall(r"[a-z]+", (field_name or "").lower().replace("_", " "))
+    return frozenset(w for w in words if w not in _MEASURE_NOISE and len(w) > 1)
+
+
+def _feature_key(field_name: str) -> frozenset:
+    """Which feature a field is about, with the kind of measurement removed."""
+    words = re.findall(r"[a-z]+", (field_name or "").lower().replace("_", " "))
+    return frozenset(w for w in words if w not in _FIELD_FILLER and len(w) > 1)
+
+
+#: A page says "100 mm wide" where a field says width; both are the same claim.
+_MEASURE_SYNONYMS = (
+    {"width", "wide", "across"}, {"length", "long"}, {"height", "high", "tall"},
+    {"thickness", "thick", "depth", "deep"}, {"diameter", "across"},
+)
+
+
+def _page_states(text: str, value_mm: float, field_name: str) -> bool:
+    """Whether a line of the page gives *value_mm* beside a word of the field."""
+    wanted = {w for w in re.findall(r"[a-z]+", (field_name or "").lower())
+              if w not in _MEASURE_NOISE and len(w) > 2}
+    if not wanted:
+        return False
+    for group in _MEASURE_SYNONYMS:
+        if wanted & group:
+            wanted |= group
+    for line in re.split(r"[\n.;]", text or ""):
+        low = line.lower()
+        if not any(w in low for w in wanted):
+            continue
+        if any(agree(n, value_mm) for n in _numbers_mm(line)):
+            return True
+    return False
+
+
+def _outline_mm(facts) -> float:
+    """The object's own largest overall size, from its own overall-size facts."""
+    sizes = [f.value_mm for f in facts
+             if f.value_mm and f.status == VERIFIED
+             and not _feature_key(f.field) - {"product", "overall", "total",
+                                              "device", "board", "external"}
+             and re.search(r"length|width|height|thickness|depth|size", f.field, re.I)]
+    return max(sizes) if sizes else 0.0
+
+
+def _implausible(fact: Fact, outline: float) -> str:
+    """Why this number cannot be what its field names, or ''."""
+    low, high = SANE_MM
+    place = bool(_PLACE_FIELD.search(fact.field or ""))
+    numbers = ([fact.value_mm] if fact.value_mm is not None else
+               [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", fact.value or "")]
+               if place else [])
+    for number in numbers:
+        if place:
+            if abs(number) > max(outline, 0.0) > 0:
+                return (f"{number:g} mm is outside the object's own outline "
+                        f"(its largest overall size is {outline:g} mm), so it "
+                        f"cannot be a position on it")
+            if abs(number) > high:
+                return f"{number:g} mm is not a position on any part"
+        elif not (low <= number <= high):
+            return (f"{number:g} mm is outside the sane range for a "
+                    f"dimension ({low:g}–{high:g} mm)")
+        elif outline and number > outline * 1.001 and _feature_key(fact.field) \
+                - {"product", "overall", "total", "device", "board", "external"}:
+            return (f"{number:g} mm is larger than the object it is a feature of "
+                    f"({outline:g} mm)")
+    return ""
+
+
+def cross_check(facts, sources, names=(), trusted=()) -> list[Fact]:
+    """Decide which quoted facts are VERIFIED, in place; return *facts*.
+
+    `verify` has already shown each quote is on a page the harness read. A
+    fact still VERIFIED after this is one of:
+      * stated by a manufacturer's drawing or datasheet, or a page the user
+        linked (rank 0), or
+      * stated by two independent sites (different sites, each about this
+        device and not only its product line) within `AGREE_ABS_MM`/`AGREE_REL`.
+    One other source is UNVERIFIED; independent sources that disagree are
+    CONFLICTING with both numbers; a number outside what its field can be is
+    REJECTED; and the same position repeated across `REPEAT_SUSPECT` different
+    features is UNVERIFIED as a label's figure read as measurements.
+    """
+    by_url: dict[str, Source] = {}
+    for src in sources:
+        for key in (src.url, src.final_url):
+            if key:
+                by_url[key] = src
+    pdfs = {url for url, src in by_url.items() if src.pdf}
+
+    def rank_of(fact: Fact) -> tuple[int, str]:
+        return source_rank(fact.source, pdf=fact.source in pdfs, names=names,
+                           trusted=trusted)
+
+    # 1. A number that cannot be what its field names.
+    outline = _outline_mm(facts)
+    for fact in facts:
+        if fact.status == VERIFIED:
+            problem = _implausible(fact, outline)
+            if problem:
+                fact.status, fact.note = REJECTED, f"implausible: {problem}"
+
+    # 2. The same position under different features is a label, not a layout.
+    groups: dict[float, list[Fact]] = {}
+    for fact in facts:
+        if (fact.status == VERIFIED and fact.value_mm
+                and _PLACE_FIELD.search(fact.field or "")):
+            groups.setdefault(round(fact.value_mm, 2), []).append(fact)
+    for value, group in groups.items():
+        features = {_feature_key(f.field) for f in group}
+        if len(features) >= REPEAT_SUSPECT:
+            names_ = ", ".join(sorted(f.field for f in group))[:160]
+            for fact in group:
+                fact.status = UNVERIFIED
+                fact.note = (f"suspect: the same {value:g} mm is given as the "
+                             f"position of {len(features)} different features "
+                             f"({names_}) — a repeated figure on a drawing, not "
+                             f"{len(features)} measurements")
+
+    # 3. Who else states it, who contradicts it, and who is answerable.
+    live = [f for f in facts if f.status == VERIFIED]
+    for at, fact in enumerate(live):
+        rank, words = rank_of(fact)
+        fact.tier, fact.best_source = words, fact.source
+        own_site = _site(fact.source)
+        sound = lambda src: src.relevance != "family"   # noqa: E731
+        agreeing: dict[str, tuple[int, str]] = {}
+        against: dict[str, float] = {}
+        if fact.value_mm is not None:
+            key = _measure_key(fact.field)
+            for beside, other in enumerate(live):
+                if beside == at or other.value_mm is None or not key:
+                    continue
+                if _site(other.source) == own_site or _measure_key(other.field) != key:
+                    continue
+                osrc = by_url.get(other.source)
+                if osrc is not None and not sound(osrc):
+                    continue
+                if agree(fact.value_mm, other.value_mm):
+                    agreeing[other.source] = rank_of(other)
+                else:
+                    against[other.source] = other.value_mm
+            for src in sources:
+                if (not src.ok or not sound(src)
+                        or _site(src.final_url or src.url) == own_site):
+                    continue
+                if _page_states(src.text, fact.value_mm, fact.field):
+                    url = src.final_url or src.url
+                    agreeing.setdefault(url, source_rank(
+                        url, pdf=src.pdf, names=names, trusted=trusted))
+        elif fact.value:
+            # A word fact (an edge, a count) agrees only when another site's
+            # fact of the same field says the same thing.
+            for beside, other in enumerate(live):
+                if (beside != at and other.value_mm is None
+                        and _site(other.source) != own_site
+                        and _measure_key(other.field) == _measure_key(fact.field)
+                        and _normalise(other.value) == _normalise(fact.value)):
+                    agreeing[other.source] = rank_of(other)
+        fact.agreed_by = sorted(agreeing)
+        if agreeing:
+            best = min([(rank, fact.source), *((r, u) for u, (r, _w) in agreeing.items())])
+            fact.best_source = best[1]
+            fact.tier = RANK_LABELS.get(best[0], words) if best[1] != fact.source \
+                else words
+        if against:
+            fact.status = CONFLICTING
+            fact.note = (f"{fact.value_mm:g} mm ({_site(fact.source)}, {words}) "
+                         "but " + "; ".join(f"{v:g} mm ({_site(u)})"
+                                            for u, v in sorted(against.items()))
+                         + " — independent sources disagree")
+        elif agreeing:
+            fact.note = (fact.note + "; " if fact.note else "") + (
+                "confirmed by " + ", ".join(_site(u) for u in sorted(agreeing)))
+        elif rank == 0:
+            pass
+        else:
+            fact.status = UNVERIFIED
+            fact.note = (fact.note + "; " if fact.note else "") + (
+                f"only one source states it, {words} ({_site(fact.source)}), "
+                "and no second independent page confirms it")
+    return facts
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # What the rest of the pipeline is shown
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -2744,6 +3246,10 @@ class Research:
     def read(self) -> list[Source]:
         return [s for s in self.sources if s.ok]
 
+    def dropped(self) -> list[Source]:
+        """Pages that were fetched and set aside as not about the subject."""
+        return [s for s in self.sources if s.dropped]
+
     def photo(self) -> Photo | None:
         """The photo to hand downstream, if one was fetched successfully."""
         for shot in self.photos:
@@ -2762,7 +3268,10 @@ _RANK = (
     "source for — it OUTRANKS the typical-dimensions table, which describes an "
     "object family rather than this object. It does NOT outrank a dimension "
     "the user stated themselves, or a constraint they gave: if the two "
-    "conflict, the user wins and the conflict is worth one clarifying question."
+    "conflict, the user wins and the conflict is worth one clarifying question. "
+    "VERIFIED means a manufacturer's drawing or datasheet (or a page the user "
+    "linked) states the number, or two independent sites agree on it; each line "
+    "below says which."
 )
 
 #: A size given as a range: "13.7–14.5 mm", "49.5 - 50.5 mm", "13.7 to 14.5".
@@ -2826,6 +3335,16 @@ UNTRUSTED_FRAME = (
 )
 
 
+def _provenance(fact) -> str:
+    """Why a VERIFIED line is verified, in words a planner cannot misread."""
+    others = [_site(u) for u in fact.agreed_by]
+    if others:
+        return (f"verified: {_site(fact.source)} and independent "
+                f"{', '.join(others)} state the same number "
+                f"(best source: {fact.tier})")
+    return f"verified: stated by {fact.tier} ({_site(fact.source)})"
+
+
 def _profile_line(fact) -> str:
     """One station table, in the form `revolve_outline` takes it.
 
@@ -2876,6 +3395,8 @@ def render(result: Research | None, audience: str = "maker") -> str:
             if fact.profile_mm:
                 lines.append(_profile_line(fact))
             lines.append(f"      “{fact.quote.strip()}”  — {fact.source}")
+            if fact.tier:
+                lines.append("      " + _provenance(fact))
         lines.extend(_tolerance_lines(good))
         lines.append("\n" + _RANK)
     elif not seen:
@@ -2896,6 +3417,15 @@ def render(result: Research | None, audience: str = "maker") -> str:
             if fact.profile_mm:
                 lines.append(_profile_line(fact))
 
+    clash = [f for f in bad if f.status == CONFLICTING]
+    bad = [f for f in bad if f.status != CONFLICTING]
+    if clash:
+        lines.append("\nCONFLICTING — independent sources give different numbers. "
+                     "Neither is confirmed: do not pick one silently. Use the "
+                     "larger for a cavity and the smaller for a peg, or ask.")
+        for fact in clash:
+            lines.append(f"  • [CONFLICTING] {fact.field}: {fact.value}"
+                         + (f"  ({fact.note})" if fact.note else ""))
     if bad:
         # The caveat goes ABOVE the list it applies to. Below it, "the lines
         # below are NOT evidence" is read after the numbers have already been
@@ -2925,10 +3455,14 @@ def render(result: Research | None, audience: str = "maker") -> str:
     read = result.read()
     if read:
         lines.append("\nPages read: " + "; ".join(s.label()[:70] for s in read))
-    failed = [s for s in result.sources if not s.ok]
+    failed = [s for s in result.sources if not s.ok and not s.dropped]
     if failed:
         lines.append("Could not read: "
                      + "; ".join(f"{s.url} ({s.error})" for s in failed[:4]))
+    if result.dropped():
+        lines.append("Pages set aside as not about the subject, and not used: "
+                     + "; ".join(f"{s.label()[:50]} ({s.dropped[:110]})"
+                                 for s in result.dropped()[:4]))
     if audience == "reviewer" and good:
         lines.append(
             "\nA VERIFIED line is a fact about the real object, so a part that "

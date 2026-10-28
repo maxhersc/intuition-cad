@@ -1,0 +1,748 @@
+"""
+one_agent.py — ONE agent with native tool use (FRONTIER.md section 5, condition B).
+
+The ten-agent pipeline decides the order of work: requirements, plan, gate,
+build, review. This is the other runtime. One frontier model has the tools that
+already exist and chooses its own order:
+
+    state       the part as measured, now
+    <action>    each catalog action, a typed tool (slots from `fusion_actions`)
+    check       `design_checks.check_geometry` on the part as it stands
+    rewind      a change as numbers on the recipe, replayed with no model
+    ask_user    a question to the person
+    done        end the run
+
+What the HARNESS keeps, and the agent does not decide: the budgets (checked
+before every model call, `pipeline._check_budget`), a transaction per call (an
+action is one bridge request; a failure rolls the document back), the run log,
+the ledger row (condition `B`, the model), cancellation, and the session — the
+design is saved at the end of the turn, so a later turn, `rewind` and the Mac
+app work on what this built exactly as on a pipeline build. It no longer
+decides ORDER: there is no plan stage, no gate, no review loop, and a stalled
+or repeated call is the model's to notice.
+
+THE PLAN IS DERIVED, NOT WRITTEN. `rewind_edit` and `amend_refusal` need a plan
+whose steps the recipe's entries point at. The agent writes none, so each
+action it runs adds one step (`[action] why`) and the entry carries that step's
+number. The recipe is the record; the plan is its index.
+
+`pipeline` is passed in (`turn(pl, ...)`), never imported: under
+`python pipeline.py` it is `__main__`, and importing it again would build a
+second copy whose event sink nothing reads (CLAUDE.md, tui hand-off).
+
+THE CONTRACT FOR "DONE" (FRONTIER.md 6.2, MAX-44, `acceptance.py`). Before it
+builds, the agent declares the acceptance list with `accept`: checkable items
+with the numbers from the brief. Every build step and `check` report how many
+pass; `done` is REFUSED while a measured item fails, naming the item and its
+number, unless the agent gives that item up by name with a reason. The summary
+the run ends with carries each item's result as the harness measured it, and a
+run that gave an item up (or built and never said `done`) ends `not done` in
+`summary.txt`, the ledger and the UI, not `completed`.
+
+THE GUARDED SCRIPT (FRONTIER.md 6.1, MAX-45, `guarded_script.py`). When no
+action fits, `script` runs kernel Python as one step, with the change it makes
+DECLARED (`expect`: the direction the volume moves, the body count, extents,
+pieces, openings). The kernel checks the declaration inside the script's own
+transaction (`kernel/athena_kernel/guard.py`), so a miss rolls the script back
+and the refusal carries the numbers. A script that holds is a recipe entry
+(action `script`), replayed, with its postconditions, by `rewind`, `undo` and a
+reopened design file; its shape is logged so a recurring one becomes a candidate
+catalog action.
+
+THE MCP SERVER (FRONTIER.md 6.3, MAX-46, `athena_mcp.py`) offers these same tools
+to any MCP client: it reuses `tools()`, `_Run` and `begin_turn`/`conclude` here.
+"""
+
+from __future__ import annotations
+
+import json
+
+import acceptance
+import anthropic_client as AC
+import backend
+import delegate
+import design_checks
+import fusion_actions
+import guarded_script
+import llm
+import parts_library
+import providers
+import rewind_edit
+
+AGENT = "oneAgent"
+
+#: Model calls in one turn. A ceiling for a run that is not converging, under
+#: the wall-clock and token budgets (`budget.py`), which are the real limits.
+MAX_AGENT_CALLS = 80
+
+#: Tool results are clipped: a Fusion traceback is long and its end is the part
+#: that matters (`llm._condense_error` keeps the end for the same reason).
+RESULT_CHARS = 1800
+
+HISTORY_TURNS = 8
+
+SYSTEM = """\
+You are Athena's design agent: you build parametric CAD parts in millimetres, in
+a CAD kernel you drive through tools. One person is talking to you; they want a
+real part, correct to the numbers they gave.
+
+HOW YOU WORK
+- Read before you build: `state` returns the part as measured (bodies, sizes,
+  volumes, faces, parameters). Numbers come from it, never from a picture.
+- Build with the action tools. Each one is a single guarded operation: it either
+  happens or it is refused and the part is unchanged, and a refusal says why.
+  Copy body names exactly. Every length is mm. Give `why` (one short line) so the
+  recipe reads as a plan.
+- A screw, nut, washer or hole size is read with `part`, which gives sourced
+  numbers; never write such a dimension from memory. If `part` finds nothing,
+  ask the person for the figure or say that yours is an assumption.
+- Before you build, call `accept` with the ACCEPTANCE LIST: 3 to 8 items that
+  turn the request into numbers the harness can measure (a size, a volume, a body
+  count, a gap, a wall). Use the person's numbers; where they gave none, choose
+  one and say so. A judgement no number settles ("looks like a vase") may be an
+  item of kind `stated`; it is reported as not measured, never as passed.
+- After a feature that matters, call `check`: it measures the part against the
+  acceptance list and lists the findings with numbers. A BLOCKING finding is a
+  defect to fix, not to explain. Every build step also reports how many items pass.
+- When NO action fits (a feature the catalog does not have), `script` runs
+  kernel Python as one step. Declare the change it makes in `expect`, at least
+  which way the volume moves: the kernel checks it, and a script that misses is
+  rolled back with the numbers. Prefer an action when one fits; their guards
+  are tuned to their operation.
+- To change a part that already exists, use `rewind` (numbers on the recipe, then
+  a replay) rather than building a second copy.
+- Ask the person (`ask_user`) only when a size you cannot choose is missing. A
+  size they did not give is yours to choose; say what you chose.
+- Call `done` when the part is finished, with a plain summary. `done` is REFUSED
+  while a measured item fails or a blocking finding is open: fix the part. Do not
+  re-declare an item to make it pass; a rewritten item is reported as revised.
+  If an item truly cannot be met, name it in `give_up` with the reason: the run
+  then ends as NOT DONE, and the report says which item and why.
+- Answer a question that needs no tool in plain text, with no tool call.
+"""
+
+
+def enabled() -> bool:
+    """True when `AI_CAD_AGENT=one`."""
+    return providers.agent_selected() == "one"
+
+
+def ensure_provider() -> None:
+    """Make the Anthropic provider the active one, and prove the client builds.
+
+    Raises `llm.PipelineError` (with the key hint) before a run is opened, so a
+    missing key is a message rather than a run that died on its first call.
+    """
+    if llm.ACTIVE.kind != "anthropic":
+        llm.use_provider(providers.anthropic_provider())
+    llm._get_client()
+
+
+# ─── the tools the model is shown ───────────────────────────────────────────
+
+_NUMERIC = ("mm", "coord", "deg", "num")
+_LISTS = ("namelist", "numlist", "toothlist")
+
+
+def _slot_schema(slot) -> dict:
+    """A JSON schema for one slot. Loose where the harness accepts more than one
+    shape: a number slot takes a parameter's NAME as well as a number (the
+    recipe keeps names so a replay re-reads them), and a list slot takes an
+    array or a comma-separated string."""
+    kind = slot.kind
+    if kind in _NUMERIC:
+        schema: dict = {"type": ["number", "string"]}
+    elif kind in _LISTS or kind == "points":
+        schema = {"type": ["array", "string"]}
+    elif kind == "enum" and slot.choices:
+        schema = {"type": "string", "enum": list(slot.choices)}
+    else:
+        schema = {"type": "string"}
+    unit = {"mm": " (mm)", "coord": " (mm, any sign)", "deg": " (degrees)"}.get(kind, "")
+    note = slot.describe + unit
+    if not slot.required and slot.default is not None:
+        note += f" [default {slot.default}]"
+    schema["description"] = note
+    return schema
+
+
+def action_tools() -> list[dict]:
+    """One tool per catalog action, in the catalog's own (stable) order."""
+    tools = []
+    for action in fusion_actions.available():
+        props = {s.name: _slot_schema(s) for s in action.slots}
+        props["why"] = {"type": "string",
+                        "description": "One short line: what this step is for."}
+        text = action.purpose + (f" AFTERWARDS: {action.expect}" if action.expect else "")
+        tools.append({"name": action.id, "description": text,
+                      "input_schema": {
+                          "type": "object", "properties": props,
+                          "required": [s.name for s in action.slots if s.required]}})
+    return tools
+
+
+def _object(**props) -> dict:
+    return {"type": "object", "properties": props}
+
+
+def core_tools() -> list[dict]:
+    from agents import leadAgent
+    return [
+        {"name": "state",
+         "description": "Read the part as measured right now: bodies with sizes "
+                        "and volumes, faces, parameters, the timeline.",
+         "input_schema": _object()},
+        {"name": "part",
+         "description": "Look a real part up in the parts library: a screw, nut, "
+                        "washer or hole size, by name and size (\"M3 socket head "
+                        "cap screw\", \"M4 hex nut\", \"M3 clearance hole\"). "
+                        "Returns its dimensions as numbers with tolerances, where "
+                        "each was read, and whether two kinds of source agree. "
+                        "Several matches come back as a list to choose from; no "
+                        "match says so. Read-only.",
+         "input_schema": {"type": "object", "properties": {
+             "query": {"type": "string",
+                       "description": "a part, a standard, a size"}},
+             "required": ["query"]}},
+        {"name": "accept",
+         "description": "Declare the ACCEPTANCE LIST: what the part must be, as "
+                        "items the harness measures. Call it before building, "
+                        "and again to add an item; an item with an id you "
+                        "already used replaces it (and is reported as revised). "
+                        "Items are never removed: an item that cannot be met is "
+                        "given up at `done`. Kinds:\n" + "\n".join(
+                            f"- {k}: {v}" for k, v in acceptance.KINDS.items()),
+         "input_schema": {"type": "object", "properties": {
+             "items": {"type": "array", "items": {
+                 "type": "object",
+                 "properties": {
+                     "id": {"type": "string",
+                            "description": "short name: lower-case, digits, - _"},
+                     "says": {"type": "string",
+                              "description": "what it asks for, one sentence, "
+                                             "in the person's words"},
+                     "kind": {"type": "string", "enum": list(acceptance.KINDS)}},
+                 "required": ["id", "says", "kind"]}}},
+             "required": ["items"]}},
+        {"name": "script",
+         "description": "Escape hatch: run kernel Python as ONE guarded step when "
+                        "no action fits. It runs in a transaction; afterwards "
+                        "the kernel checks what you declared in `expect`, and "
+                        "a miss rolls the whole script back with the numbers.\n"
+                        + guarded_script.EXPECT_HELP,
+         "input_schema": {"type": "object", "properties": {
+             "code": {"type": "string", "description": "Python, millimetres."},
+             "expect": {"type": "object",
+                        "description": "The change this script makes; see above. "
+                                       "`volume` is required."},
+             "why": {"type": "string",
+                     "description": "One short line: what this step is for."}},
+             "required": ["code", "expect"]}},
+        {"name": "check",
+         "description": "Measure the part as it stands and list the findings "
+                        "with numbers, then the acceptance list item by item. "
+                        "BLOCKING findings are defects.",
+         "input_schema": _object()},
+        {"name": "rewind",
+         "description": "Change the part built so far by changing its recipe "
+                        "(the numbered actions), then replay it with no model "
+                        "call. All or nothing: a change that does not build "
+                        "leaves the part as it was.\n" + leadAgent.REWIND_PROTOCOL,
+         "input_schema": {"type": "object", "properties": {
+             "changes": {"type": "array", "items": {"type": "object"},
+                         "description": "At most 6 changes; see the protocol."}},
+             "required": ["changes"]}},
+        {"name": "ask_user",
+         "description": "Ask the person one question and wait for the answer.",
+         "input_schema": {"type": "object", "properties": {
+             "question": {"type": "string"}}, "required": ["question"]}},
+        {"name": "done",
+         "description": "End the run. Refused while a measured acceptance item "
+                        "fails or a blocking finding is open. State plainly "
+                        "what was built and anything that is not as asked; the "
+                        "harness adds each item's measured result.",
+         "input_schema": {"type": "object", "properties": {
+             "summary": {"type": "string"},
+             "give_up": {"type": "array", "description":
+                         "Items you could not meet, each with the reason. The "
+                         "run then ends as not done.",
+                         "items": {"type": "object", "properties": {
+                             "id": {"type": "string"},
+                             "why": {"type": "string"}},
+                             "required": ["id", "why"]}}},
+             "required": ["summary"]}},
+    ]
+
+
+def tools() -> list[dict]:
+    """The whole tool list. Deterministic, so the cached prefix is stable."""
+    return core_tools() + action_tools()
+
+
+# ─── the run ────────────────────────────────────────────────────────────────
+
+def _clip(text, n: int = RESULT_CHARS) -> str:
+    text = str(text or "")
+    return text if len(text) <= n else "…" + text[-(n - 1):]
+
+
+def _pairs(args: dict) -> list[tuple[str, float]]:
+    """(name, value_mm) from a `user_parameters` call's slots."""
+    def items(v):
+        if isinstance(v, str):
+            return [x.strip() for x in v.split(",") if x.strip()]
+        return list(v) if isinstance(v, (list, tuple)) else []
+    out = []
+    for name, value in zip(items(args.get("names")), items(args.get("values_mm"))):
+        try:
+            out.append((str(name), float(value)))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+class _Run:
+    """What one turn holds: the pipeline module, the context and the counters."""
+
+    def __init__(self, pl, ctx, run, sess):
+        self.pl, self.ctx, self.run, self.sess = pl, ctx, run, sess
+        self.calls = self.actions = self.failures = 0
+        self.summary = ""
+        self.finished = False
+        self.refusals = 0
+        self.settled: list = []
+        #: The acceptance list, the same list object the context and the
+        #: session hold, so what is declared is what is saved.
+        self.items = ctx.acceptance
+        if ctx.plan is None:
+            ctx.plan = {"parameters": [], "steps": [], "design_intent": {}}
+        ctx.plan.setdefault("parameters", [])
+        ctx.plan.setdefault("steps", [])
+
+    # each handler returns (text, is_error)
+
+    def state(self, _args):
+        self.ctx.refresh_state()
+        return self.ctx.state_text, False
+
+    def part(self, args):
+        return parts_library.part(args.get("query"), self.pl._project_folder,
+                                  research=False), False
+
+    def findings(self):
+        return design_checks.check_geometry(self.ctx.plan, self.ctx.state,
+                                            self.ctx.requirements)
+
+    def results(self, deep: bool, found=None):
+        """The acceptance list against the part as it stands. *deep* also asks
+        the kernel the geometric questions (a gap, an overlap, a wall), which
+        take a moment; the cheap pass is arithmetic over the state."""
+        found = self.findings() if found is None else found
+        return acceptance.evaluate(
+            self.items, self.ctx.state, measure=_measure if deep else None,
+            blocking=[f"{f.code}: {f.text}" for f in found if f.blocking])
+
+    def acceptance_line(self) -> str:
+        """One line after an operation, once there is a list to report on."""
+        if not self.items:
+            return ""
+        return "\n" + acceptance.digest(self.results(deep=False))
+
+    def check(self, _args):
+        self.ctx.refresh_state()
+        found = self.findings()
+        lines = [f"{'BLOCKING' if f.blocking else 'note'} {f.code}: {f.text}"
+                 for f in found]
+        out = (llm.state_digest(self.ctx.state) + "\n"
+               + ("\n".join(lines) if lines else
+                  "No findings: nothing the checks can measure objects."))
+        if self.items:
+            out += "\n" + acceptance.report(
+                self.items, self.results(deep=True, found=found))
+        else:
+            out += ("\nThere is no acceptance list yet: declare it with "
+                    "`accept` before `done`.")
+        return out, False
+
+    def accept(self, args):
+        merged, problems, notes = acceptance.merge(self.items, args.get("items"))
+        if merged is None:
+            return ("REFUSED, and the list is as it was:\n- "
+                    + "\n- ".join(problems)), True
+        self.items[:] = merged
+        self.ctx.refresh_state()
+        out = (f"The acceptance list holds {len(self.items)} item(s)."
+               + ("".join(f"\n{n}" for n in notes)))
+        if all(i["kind"] == "stated" for i in self.items):
+            out += ("\nEvery item is a judgement, so nothing but `check`'s own "
+                    "findings can refuse `done`: add the numbers the request "
+                    "gave.")
+        return out + "\n" + acceptance.digest(self.results(deep=False)), False
+
+    def ask_user(self, args):
+        question = str(args.get("question") or "").strip()
+        if not question:
+            return "ask_user needs a `question`.", True
+        return self.pl.ask_user(question), False
+
+    def done(self, args):
+        said = str(args.get("summary") or "").strip() or "Done."
+        give_up, bad = acceptance.parse_give_up(args.get("give_up"))
+        if bad:
+            return "`done` REFUSED: " + "; ".join(bad) + ".", True
+        if self.actions and not self.items:
+            return ("`done` REFUSED: this turn built the part and declared no "
+                    "acceptance list. Call `accept` with the numbers the "
+                    "request asked for, check the part against them, then call "
+                    "`done` again."), True
+        self.ctx.refresh_state()
+        results = self.results(deep=True)
+        why = acceptance.refusal(results, give_up)
+        if why:
+            self.refusals += 1
+            return why, True
+        settled = acceptance.settle(results, give_up)
+        self.settled = settled
+        if not self.ctx.recipe:
+            said += " (Nothing was built.)"
+        block = acceptance.report(self.items, settled)
+        self.summary = said + ("\n" + block if block else "")
+        self.finished = True
+        return "Run ended.", False
+
+    def rewind(self, args):
+        pl, ctx = self.pl, self.ctx
+        changes = args.get("changes")
+        if not ctx.recipe:
+            return "There is nothing built to rewind: build with the actions.", True
+        rewound = rewind_edit.apply(ctx.recipe, ctx.plan, changes)
+        if isinstance(rewound, str):
+            return (f"REFUSED: {rewound} Keep every change that was right and "
+                    f"fix only what this names."), True
+        base_plan = json.loads(json.dumps(ctx.plan))
+        base_recipe = [dict(e) for e in ctx.recipe]
+        ok, why = pl.build_rewind(ctx, base_plan, base_recipe, rewound)
+        if not ok:
+            return f"DID NOT BUILD: {why}", True
+        self.actions += len(rewound.changed)
+        return ("Changed the part: " + "; ".join(rewound.lines[:6])
+                + ". " + llm.state_digest(ctx.state) + self.acceptance_line()), False
+
+    def action(self, action_id, args):
+        pl, ctx = self.pl, self.ctx
+        action = fusion_actions.get(action_id)
+        slots = {k: v for k, v in args.items() if k != "why"}
+        why = " ".join(str(args.get("why") or "").split())
+        args = pl._resolve_slot_names(
+            action, fusion_actions.normalise_args(action, dict(slots)), ctx)
+        try:
+            script = fusion_actions.render(action, args)
+        except fusion_actions.ActionError as exc:
+            return f"REFUSED: {exc}", True
+        script, _ = llm.normalise_script(script)
+        problem = llm.check_script(script)
+        if problem:
+            return f"REFUSED before the CAD: {problem}", True
+        pl.emit("tool", agent="geometryAgent", tool="run_action", step=self.calls)
+        pl.emit("script", agent="geometryAgent", code=script)
+        before_len = llm.timeline_len(ctx.state)
+        before_params = pl._param_names(ctx.state)
+        response = pl.run_script_in_fusion(script)
+        status = response.get("status", "failure")
+        ctx.state = response.get("state") or ctx.state
+        ctx.state_text = llm.format_state_for_prompt(ctx.state)
+        error = response.get("error")
+        pl.emit("script_result", ok=status == "success",
+                stdout=response.get("stdout", ""), error=error)
+        pl.emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            pl.emit("render")
+        self.run.log(AGENT, {"tool": "action", "action": action_id,
+                             "args": slots, "why": why},
+                     {**response, "script": script})
+        if status != "success":
+            self.failures += 1
+            return (f"FAILED, and the part is unchanged: {_clip(error)}"), True
+        self.actions += 1
+        steps = ctx.plan["steps"]
+        steps.append(f"[{action_id}] {why or action.purpose}")
+        number = len(steps)
+        seq = ctx.build_seq
+        ctx.build_seq += 1
+        ctx.recipe.append({"seq": seq, "action": action_id,
+                           "args": pl._recipe_args(action_id, slots),
+                           "timeline_before": before_len,
+                           "params_before": before_params, "plan_step": number})
+        if before_len is not None:
+            ctx.rewind_points[number] = (before_len, before_params, seq)
+        if action_id == "user_parameters":
+            known = {p.get("name"): p for p in ctx.plan["parameters"]}
+            for name, value in _pairs(slots):
+                if name in known:
+                    known[name]["value_mm"] = value
+                else:
+                    ctx.plan["parameters"].append(
+                        {"name": name, "value_mm": value, "description": ""})
+        out = _clip(response.get("stdout") or "ok", 600)
+        return (f"OK. {out}\n{llm.state_digest(ctx.state)}"
+                + self.acceptance_line()), False
+
+    def script(self, args):
+        """A free-form kernel script, guarded by what it declares (MAX-45)."""
+        pl, ctx = self.pl, self.ctx
+        code, expect = str(args.get("code") or ""), args.get("expect")
+        why = " ".join(str(args.get("why") or "").split())
+        problem = guarded_script.check_declaration(expect)
+        if problem:
+            return f"REFUSED: {problem}", True
+        if not backend.is_kernel():
+            return llm.SCRIPT_NEEDS_KERNEL, True
+        code, _ = llm.normalise_script(code)
+        problem = llm.check_script(code)
+        if problem:
+            return f"REFUSED before the CAD: {problem}", True
+        pl.emit("tool", agent="geometryAgent", tool="run_script", step=self.calls)
+        pl.emit("script", agent="geometryAgent", code=code)
+        before_len = llm.timeline_len(ctx.state)
+        before_params = pl._param_names(ctx.state)
+        response = pl.run_script_guarded(code, expect)
+        ok = response.get("status") == "success"
+        ctx.state = response.get("state") or ctx.state
+        ctx.state_text = llm.format_state_for_prompt(ctx.state)
+        pl.emit("script_result", ok=ok, stdout=response.get("stdout", ""),
+                error=response.get("error"))
+        pl.emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            pl.emit("render")
+        post = response.get("postconditions") or {}
+        self.run.log(AGENT, {"tool": "script", "why": why, "expect": expect,
+                             "shape": guarded_script.shape(code)},
+                     {**response, "script": code})
+        guarded_script.log(llm.LOG_DIR, run=self.run.run_dir.name, code=code,
+                           expect=expect, violated=post.get("violated"),
+                           outcome=("ok" if ok else "rolled_back" if post.get("violated")
+                                    else "error"))
+        text, bad = guarded_script.result_text(response)
+        if not ok:
+            self.failures += 1
+            return text, True
+        self.actions += 1
+        steps = ctx.plan["steps"]
+        steps.append(f"[{guarded_script.ACTION}] {why or 'a guarded script'}")
+        number = len(steps)
+        seq = ctx.build_seq
+        ctx.build_seq += 1
+        ctx.recipe.append({"seq": seq, "action": guarded_script.ACTION,
+                           "args": {"code": code, "expect": expect},
+                           "timeline_before": before_len,
+                           "params_before": before_params, "plan_step": number})
+        if before_len is not None:
+            ctx.rewind_points[number] = (before_len, before_params, seq)
+        return f"{text}\n{llm.state_digest(ctx.state)}" + self.acceptance_line(), False
+
+    def delegate(self, args):
+        """Condition B2: bounded jobs to cheap workers on copies (`delegate.py`)."""
+        return delegate.handle(self, args)
+
+    def dispatch(self, call):
+        handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
+                   "script": self.script, "delegate": self.delegate,
+                   "rewind": self.rewind, "ask_user": self.ask_user,
+                   "done": self.done}.get(call.name)
+        try:
+            if handler is not None:
+                return handler(call.input)
+            if fusion_actions.get(call.name) is not None:
+                return self.action(call.name, call.input)
+        except (llm.PipelineCancelled, llm.PipelineError):
+            raise
+        except Exception as exc:    # noqa: BLE001 — a tool's bug is the model's result
+            return f"{call.name} failed: {type(exc).__name__}: {exc}", True
+        return f"There is no tool `{call.name}`.", True
+
+
+def _measure(query: str, **args):
+    """`llm.measure` for the acceptance list: where the CAD has no such
+    measurement (Fusion) the item is NOT MEASURED, not failed."""
+    if not backend.is_kernel():
+        raise acceptance.Unavailable(llm.MEASURE_NEEDS_KERNEL)
+    return llm.measure(query, **args)
+
+
+def _context_text(pl, user_input, history, sess) -> str:
+    """The volatile part of the first message: the part now, and the words."""
+    parts = []
+    rules = pl._rules_block().strip()
+    if rules:
+        parts.append(rules)
+    if sess.recipe:
+        parts.append("THE PART SO FAR (the actions that built it; `rewind` "
+                     "names them by these numbers):\n" + rewind_edit.numbered(sess.recipe))
+    else:
+        parts.append("NOTHING IS BUILT YET.")
+    if sess.acceptance:
+        parts.append("THE ACCEPTANCE LIST SO FAR (`accept` adds or revises; "
+                     "`done` is held to it):\n" + "\n".join(
+                         f"- {i['id']}: {i['says']} [{acceptance.describe(i)}]"
+                         for i in sess.acceptance))
+    faces = pl._lead_faces_block(sess)
+    if faces:
+        parts.append(faces)
+    if history:
+        parts.append("CONVERSATION SO FAR:\n" + "\n".join(
+            f"User: {t.get('user', '')}\nAssistant: {t.get('assistant', '')}"
+            for t in history[-HISTORY_TURNS:]))
+    parts.append("USER:\n" + user_input)
+    return "\n\n".join(parts)
+
+
+def turn(pl, user_input: str, history: list, sess, reference_image=None):
+    """One user turn handled by the one agent. Returns a `pl.LeadResult`.
+
+    Every turn runs inside `_metered_run`: the add-in check, the log, the budget,
+    the outcome on every exit and the ledger row are the harness's, exactly as
+    for a pipeline run. A new design starts in a clean document; a change is
+    built onto the open part.
+    """
+    ensure_provider()
+    ctx, new_design = begin_turn(pl, user_input, sess, reference_image)
+
+    with pl._metered_run(ctx.brief, reference_image, session=sess, ctx=ctx,
+                         clean_document=new_design) as run:
+        state = _Run(pl, ctx, run, sess)
+        start_stage(pl, ctx)
+        reply = _loop(pl, state, user_input, history, sess, reference_image)
+        conclude(pl, state, ctx)
+        run.summary = state.summary or reply
+    if not state.actions and not state.finished:
+        return pl.LeadResult("chat", run.summary, tool="chat")
+    return pl.LeadResult("run", run.summary, tool="one_agent")
+
+
+def begin_turn(pl, user_input: str, sess, reference_image=None):
+    """The context for a turn, before the run opens: `(ctx, new_design)`.
+
+    Shared with the MCP server (`athena_mcp.py`), which opens the same run
+    around tool calls that arrive from a client instead of from this loop.
+    """
+    before = (sess.sync, sess.plan)
+    pl.sync_session(sess)
+    if (sess.sync, sess.plan) != before:
+        pl._save_between_runs(sess)
+    pl._heal_recipe_labels(sess)
+
+    new_design = not sess.recipe
+    if new_design:
+        kind = sess.image_kind
+        sess.start_new_design(user_input)
+        ctx = pl.PipelineContext(brief=user_input, reference_image=reference_image,
+                                 image_kind=kind, notes=sess.pending_notes())
+    else:
+        ctx = pl._context_from_session(sess, sess.brief or user_input,
+                                       reference_image)
+    ctx.entry, ctx.instruction = "geometry", "" if new_design else user_input
+    return ctx, new_design
+
+
+def start_stage(pl, ctx) -> None:
+    ctx.stage = pl.STAGES[4]
+    pl.emit("stage", label="Working on the part", agent="geometryAgent")
+
+
+def conclude(pl, state, ctx) -> None:
+    """What a turn records once its tools are done: how it ended, the outcome."""
+    _end_word(state, ctx)
+    ctx.stage = pl.STAGES[7]
+    ctx.attempts.append(pl.BuildOutcome(
+        phase="geometry", ended="done" if state.finished else "cap",
+        summary=state.summary, steps_used=state.calls,
+        scripts_run=state.actions + state.failures,
+        failures=state.failures, actions_run=state.actions))
+    ctx.build_outcome = ctx.attempts[-1]
+    ctx.refresh_state()
+
+
+def _end_word(state, ctx) -> None:
+    """Decide how the run ends, from the acceptance results.
+
+    `done` accepted: the settled results (an item given up reads as given up).
+    No `done` after building: the results as they stand, and the summary says
+    so, with every item's number, instead of "completed".
+    """
+    built = bool(state.actions)
+    if state.finished:
+        results = state.settled
+    elif built:
+        try:
+            ctx.refresh_state()
+            results = state.results(deep=True)
+        except (llm.PipelineCancelled, llm.PipelineError):
+            raise
+        except Exception:    # noqa: BLE001 — an epitaph never costs the run
+            results = []
+        block = acceptance.report(state.items, results)
+        if block:
+            state.summary += "\n" + block
+    else:
+        results = []
+    ctx.acceptance_tally = acceptance.tally(results) if results else {}
+    word = acceptance.ended_word(results, finished=state.finished, built=built)
+    ctx.ended_word = "" if word == "completed" else word
+
+
+def _loop(pl, state, user_input, history, sess, reference_image) -> str:
+    """The model/tool loop. Returns the last plain text the model said."""
+    client = llm._get_client()
+    content: list = []
+    block = AC.image_block(reference_image) if reference_image else None
+    if block is not None:
+        content.append(block)
+    content.append({"type": "text",
+                    "text": _context_text(pl, user_input, history, sess)})
+    messages: list = [{"role": "user", "content": content}]
+    # Condition B2 adds one tool and one paragraph; B is exactly as it was.
+    b2 = delegate.enabled()
+    tool_list = tools() + ([delegate.tool()] if b2 else [])
+    system = SYSTEM + (delegate.LEAD_NOTE if b2 else "")
+    said = ""
+    while state.calls < MAX_AGENT_CALLS and not state.finished:
+        llm.raise_if_cancelled()
+        pl._check_budget(AGENT)
+        state.calls += 1
+        with llm.usage_scope(AGENT):
+            message = llm.call_with_gateway_retry(
+                lambda: AC.create(client, llm.MODEL, system, tool_list, messages),
+                what="agent call")
+            llm.note_usage(message)
+        turn_ = AC.read(message)
+        state.run.log(AGENT, {"call": state.calls, "model": llm.MODEL},
+                      {"stop_reason": turn_.stop_reason,
+                       "content": AC.block_dicts(turn_.content),
+                       "tokens": {"in": turn_.input_tokens, "out": turn_.output_tokens,
+                                  "cache_read": turn_.cache_read,
+                                  "cache_write": turn_.cache_write}})
+        if turn_.text:
+            said = turn_.text
+            pl.emit("thought", text=turn_.text)
+        if turn_.stop_reason == "refusal":
+            raise llm.PipelineError(f"`{llm.MODEL}` declined the request")
+        # The assistant turn goes back WHOLE (thinking blocks included) and the
+        # list is only ever appended to.
+        messages.append({"role": "assistant", "content": turn_.content})
+        if not turn_.calls:
+            return said
+        results = []
+        for call in turn_.calls:
+            if turn_.stop_reason == "max_tokens":
+                text, bad = ("Your answer was cut off before this call finished; "
+                             "send it again, smaller.", True)
+            else:
+                text, bad = state.dispatch(call)
+            results.append(AC.tool_result(call.id, _clip(
+                text, delegate.RESULT_CHARS if call.name == "delegate"
+                else RESULT_CHARS), bad))
+        messages.append({"role": "user", "content": results})
+    if not state.finished:
+        state.summary = (f"Stopped after {state.calls} model call(s) without "
+                         f"`done`; the part is as it stands.")
+    return said

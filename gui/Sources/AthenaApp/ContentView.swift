@@ -63,6 +63,10 @@ struct ContentView: View {
                 DesignToolbar()
             }
         }
+        // A design is opened from its file when it is selected (once per
+        // launch), and again if the pipeline reports Athena's CAD late.
+        .onChange(of: model.selection) { model.openSelectedIfNeeded() }
+        .onChange(of: model.cad.backend) { model.openSelectedIfNeeded() }
         // THE ONE TOGGLE, on the split view itself rather than in either column.
         // It used to be two: one in the sidebar's toolbar while the sidebar was
         // open and one in the detail's once it was hidden, so closing the
@@ -139,6 +143,16 @@ struct DesignToolbar: ToolbarContent {
                         if let dir = design.exportDir {
                             Button("Show Saved Files in Finder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
+                            }
+                        }
+                        if let file = design.file {
+                            Button("Show Design File in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
+                            }
+                        }
+                        if let file = design.exportedFile {
+                            Button("Show Exported File in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
                             }
                         }
                         if let dir = design.runDir {

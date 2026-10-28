@@ -309,6 +309,9 @@ private struct ProjectRow: View {
         .padding(.vertical, 3)
         .contentShape(.rect)
         .onTapGesture(perform: toggle)
+        // A folder is not a selection: the list would otherwise draw its
+        // highlight on the row each time it is opened or shut.
+        .selectionDisabled()
         .onHover { hovering = $0 }
         // Drag a folder to reorder it. The line shows where it will land.
         .overlay(alignment: .top) {

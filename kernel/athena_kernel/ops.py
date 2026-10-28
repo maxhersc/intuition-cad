@@ -23,9 +23,13 @@ import re
 
 import Part
 
-from . import helpers, model
+from . import helpers, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
+from .core import (draft, drill, extrude_profile, loft_sections,  # noqa: F401
+                   mirror, offset_body, revolve_section, split, text_on_face,
+                   thicken, transform)
+from .core import sweep_path as _sweep_path
 from .gears import (assemble_gears, gear_train, motion_link,  # noqa: F401
                     spur_gear, stack_gear)
 from .helpers import V
@@ -44,25 +48,8 @@ def _split(value):
     return [p.strip() for p in str(value).split(",") if p.strip()]
 
 
-def _points(value, who):
-    """An outline given as a list of tuples, or as `x,y; x,y,bulge; ...`."""
-    if isinstance(value, str):
-        value = [[n.strip() for n in group.split(",")]
-                 for group in value.split(";") if group.strip()]
-    try:
-        return [tuple(float(n) for n in point) for point in value]
-    except (TypeError, ValueError):
-        raise KernelError(
-            f"{who}: give the points as `x,y; x,y; ...` in mm, or as a list "
-            f"of (x, y) pairs") from None
-
-
-def _need_solid(shape, what):
-    if shape is None or shape.isNull() or not shape.isValid():
-        raise KernelError(f"{what} produced an invalid solid")
-    if len(shape.Solids) < 1:
-        raise KernelError(f"{what} produced no solid")
-    return shape
+_points = helpers.points
+_need_solid = helpers.need_solid
 
 
 def _exts(shape):
@@ -99,33 +86,6 @@ def user_parameters(names, values_mm):
 
 
 # ── body makers ─────────────────────────────────────────────────────────────
-
-def revolve_profile(body_name, rim_dia_mm, foot_dia_mm, height_mm,
-                    base_z_mm=0.0):
-    """A tapered solid of revolution: foot at base_z, rim above it."""
-    lo, hi = float(base_z_mm), float(base_z_mm) + height_mm
-    r_foot, r_rim = foot_dia_mm / 2.0, rim_dia_mm / 2.0
-    face = helpers.face_xz([(0.0, lo), (r_foot, lo), (r_rim, hi), (0.0, hi)],
-                           "revolve_profile")
-    solid = _need_solid(face.revolve(V(0, 0, 0), V(0, 0, 1), 360),
-                        "the revolve")
-    want = math.pi / 3.0 * height_mm * (
-        r_foot * r_foot + r_foot * r_rim + r_rim * r_rim)
-    if abs(solid.Volume - want) > 1e-3 * want:
-        raise KernelError(
-            f"{body_name} weighs {solid.Volume:.1f} mm3 where a frustum "
-            f"Ø{foot_dia_mm:g} to Ø{rim_dia_mm:g} over {height_mm:g} mm weighs "
-            f"{want:.1f}: the revolve did not build the profile it was given")
-    z_lo, z_hi = _zr(solid)
-    if abs(z_lo - lo) > 0.05 or abs(z_hi - hi) > 0.05:
-        raise KernelError(
-            f"{body_name} was asked to stand z {lo:.1f}..{hi:.1f} mm and "
-            f"landed z {z_lo:.1f}..{z_hi:.1f} mm")
-    model.add_body(body_name, solid)
-    model.log("RevolveFeature", body=body_name)
-    print(f"{body_name} volume {solid.Volume:.1f} mm3, "
-          f"z {z_lo:.1f}..{z_hi:.1f} mm")
-
 
 def extrude_rectangle(body_name, length_mm, width_mm, height_mm,
                       corner_r_mm=0.0, base_z_mm=0.0, center_x_mm=0.0,
@@ -232,8 +192,10 @@ def _block_into(target, body_name, block, operation, b):
 # ── hollowing ───────────────────────────────────────────────────────────────
 
 def _shell_direct(shape, face, wall, up):
-    """The kernel's own shell: remove *face* and thicken inward."""
-    return shape.makeThickness([face], -wall, 1e-3)
+    """The kernel's own shell: remove *face* (or each of a list) and thicken
+    inward."""
+    return shape.makeThickness(face if isinstance(face, list) else [face],
+                               -wall, 1e-3)
 
 
 def _shell_resolved(shape, face, wall, up):
@@ -243,7 +205,8 @@ def _shell_resolved(shape, face, wall, up):
     foot fails the plain shell ("command not done") and builds a valid one
     this way. Slower, so it is the second thing tried rather than the first.
     """
-    return shape.makeThickness([face], -wall, 1e-3, True)
+    return shape.makeThickness(face if isinstance(face, list) else [face],
+                               -wall, 1e-3, True)
 
 
 def _shell_by_offset(shape, face, wall, up):
@@ -259,26 +222,47 @@ def _shell_by_offset(shape, face, wall, up):
     return shape.cut(cutter)
 
 
-def shell_body(body_name, wall_mm, open_face):
-    """Hollow a solid, removing one flat cap so the cavity is OPEN."""
+def shell_body(body_name, wall_mm, open_face=None, open_faces=None):
+    """Hollow a solid, removing a face so the cavity is OPEN: a flat `top` or
+    `bottom` cap, or any faces a selector picks (`open_faces`)."""
+    if (open_face is None) == (open_faces is None):
+        raise KernelError(
+            "give the face to remove either as open_face (top or bottom) or "
+            "as open_faces (a selector such as faces(normal=\"+x\")), and "
+            "not both")
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
     before = shape.Volume
     ext = _exts(shape)
-    if wall_mm >= ext[2] - 0.01 or 2.0 * wall_mm >= min(ext[0], ext[1]) - 0.01:
-        raise KernelError(
-            f"a {wall_mm} mm wall leaves no cavity in {body_name!r}: it is "
-            f"{ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm, and shelling "
-            f"it open at the {open_face} needs more than one wall of height "
-            f"and more than two walls of width. Make the body thicker than "
-            f"its wall, or use a thinner wall — resending this cannot succeed")
-    up = 1.0 if open_face == "top" else -1.0
-    face = helpers.cap_face(shape, open_face)
-    if face is None:
-        raise KernelError(
-            f"{body_name!r} has no flat {open_face} face to remove — it "
-            f"cannot be opened that way. Give it a flat cap first, or open "
-            f"the other end")
+    if open_faces is not None:
+        sel = pick.resolve(shape, open_faces, "faces", obj, "open_faces")
+        face = sel.items()
+        open_face = sel.describe()
+        up = 0.0
+        if 2.0 * wall_mm >= min(ext) - 0.01:
+            raise KernelError(
+                f"a {wall_mm} mm wall leaves no cavity in {body_name!r}: its "
+                f"thinnest side is {min(ext):.1f} mm and a shell needs more "
+                f"than two walls across it. Make the body thicker than two "
+                f"walls, or use a thinner wall — resending this cannot "
+                f"succeed")
+    else:
+        if (wall_mm >= ext[2] - 0.01
+                or 2.0 * wall_mm >= min(ext[0], ext[1]) - 0.01):
+            raise KernelError(
+                f"a {wall_mm} mm wall leaves no cavity in {body_name!r}: it "
+                f"is {ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm, and "
+                f"shelling it open at the {open_face} needs more than one "
+                f"wall of height and more than two walls of width. Make the "
+                f"body thicker than its wall, or use a thinner wall — "
+                f"resending this cannot succeed")
+        up = 1.0 if open_face == "top" else -1.0
+        face = helpers.cap_face(shape, open_face)
+        if face is None:
+            raise KernelError(
+                f"{body_name!r} has no flat {open_face} face to remove — it "
+                f"cannot be opened that way. Give it a flat cap first, or "
+                f"open the other end")
 
     def checked(result, how):
         """*result* if it is the hollowed body it should be, else the reason
@@ -306,9 +290,12 @@ def shell_body(body_name, wall_mm, open_face):
         return result, how
 
     result, why = None, ""
-    for how, attempt in (("shell", _shell_direct),
-                         ("shell, crossings resolved", _shell_resolved),
-                         ("offset cut", _shell_by_offset)):
+    attempts = (("shell", _shell_direct),
+                ("shell, crossings resolved", _shell_resolved),
+                ("offset cut", _shell_by_offset))
+    if open_faces is not None:
+        attempts = attempts[:2]       # the offset cut is for a flat cap only
+    for how, attempt in attempts:
         try:
             result, why = checked(attempt(shape, face, float(wall_mm), up), how)
         except Exception as exc:
@@ -316,7 +303,8 @@ def shell_body(body_name, wall_mm, open_face):
         if result is not None:
             break
         print(f"{how} did not work: {why}")
-    if result is None and helpers.open_cavity_at_cap(shape, face, up):
+    if (result is None and open_faces is None
+            and helpers.open_cavity_at_cap(shape, face, up)):
         raise KernelError(
             f"{body_name!r} is already hollow: its {open_face} is a rim round "
             f"an open cavity, so it has been shelled once and a second shell "
@@ -328,8 +316,8 @@ def shell_body(body_name, wall_mm, open_face):
             f"the kernel could not hollow {body_name!r} at a {wall_mm} mm "
             f"wall: {why}. Build the cavity as its own solid instead — the "
             f"same profile, one wall smaller, starting one wall above the "
-            f"base — and remove it with `combine` operation cut, or "
-            f"`clear_void` for a round cavity")
+            f"base (`revolve_outline` for a round one) — and remove it "
+            f"with `combine` operation cut")
     print(f"shelled {body_name!r} wall {wall_mm} mm, "
           f"volume {before:.1f} -> {result.Volume:.1f} mm3 ({why})")
     model.set_shape(obj, result)
@@ -371,7 +359,7 @@ def _largest_that_takes(shape, kind, size, picked):
     """The largest smaller size, to 0.1 mm, that breaks every picked edge.
 
     A refusal that only says "use a smaller radius" leaves the builder to
-    guess: on a 1.8 mm [enclosure] wall it guessed 0.9 after 1.0, failed
+    guess: on a 1.8 mm box wall it guessed 0.9 after 1.0, failed
     again, and the step was set aside with every edge sharp. The size that
     fits is a fact the kernel can find in a few tries, so it says it.
     """
@@ -401,6 +389,8 @@ def _corners_first(record, kind, size, where):
     """
     shape = record["base"]
     for kind_, size_, where_ in [(kind, size, where)] + record["passes"]:
+        if where_ not in helpers.EDGE_CHOICES:
+            return None          # a selector is read against ONE solid only
         picked, _ = helpers.pick_edges(shape, where_)
         if not picked:
             return None
@@ -458,17 +448,40 @@ def _loops_that_take(shape, kind, size, picked):
         return None
 
 
-def _finish(body_name, size, where, kind):
-    """Shared body of fillet_edges and chamfer_edges."""
+def _finish(body_name, size, where, kind, edges=None):
+    """Shared body of fillet_edges and chamfer_edges.
+
+    *edges* is a selector (pick.py) and replaces *where*: the edges are what
+    it matches NOW, and a selector that matches nothing is a refusal.
+    """
     word = "fillet" if kind == "fillet" else "chamfer"
     done = "filleted" if kind == "fillet" else "chamfered"
     label = "radius" if kind == "fillet" else "distance"
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
-    picked, desc = helpers.pick_edges(shape, where)
+    if edges is not None:
+        sel = pick.resolve(shape, edges, "edges", obj, "edges")
+        every = sel.items()
+        # An edge where two faces already meet smoothly is the seam of a round
+        # that is there: there is nothing to break, and it would fail the pass.
+        picked = [e for e in every
+                  if not helpers._smooth(e, shape.ancestorsOfType(e, Part.Face))]
+        desc = sel.describe()
+        where = edges
+        if not picked:
+            print(f"already round: the {len(every)} edge(s) {edges!r} selects "
+                  f"on {body_name!r} ({desc}) are seams where two faces "
+                  f"already meet smoothly — nothing was {done}, and there is "
+                  f"nothing to {word}. This step is done.")
+            return
+        if len(picked) < len(every):
+            desc += (f" ({len(every) - len(picked)} already round, left "
+                     f"alone)")
+    else:
+        picked, desc = helpers.pick_edges(shape, where)
     if not picked:
         # ALREADY ROUND IS NOT A FAILURE. When every edge the selection names
-        # is the seam of a round already there (an `[enclosure]` box's
+        # is the seam of a round already there (a rounded box's
         # corners), there is nothing to break and the step's intent stands
         # built: say so, change nothing, and let the build go on.
         smooth, smooth_desc = helpers.pick_edges(shape, where, include_smooth=True)
@@ -554,7 +567,7 @@ def _finish(body_name, size, where, kind):
                 f"Otherwise the {label} is too large for a face beside one of "
                 f"those edges — on a thin wall the two sides meet when it "
                 f"reaches half the wall.{fits} Otherwise use a smaller "
-                f"{label}, or narrow `where` (outer_vertical and bottom are "
+                f"{label}, or narrow `where` or the selector (outer_vertical and bottom are "
                 f"the safest on a shelled body). Resending it at {size} mm "
                 f"cannot succeed") from None
     ext_after = _exts(result)
@@ -568,7 +581,7 @@ def _finish(body_name, size, where, kind):
             raise KernelError(
                 f"the {word} CONSUMED the part: {body_name!r} went from "
                 f"{b:.1f} to {a:.1f} mm along {axis}. Use a {label} under "
-                f"half the thinnest wall, or narrow `where` to the outer "
+                f"half the thinnest wall, or narrow `where` or the selector to the outer "
                 f"edges — resending this cannot succeed")
     faces_after = len(result.Faces)
     print(f"{done} {len(picked)} edges at {size} mm — {desc}; "
@@ -589,14 +602,15 @@ def _finish(body_name, size, where, kind):
                   where=where)
 
 
-def fillet_edges(body_name, radius_mm, where="all"):
-    """Round edges of a body."""
-    _finish(body_name, radius_mm, where, "fillet")
+def fillet_edges(body_name, radius_mm, where="all", edges=None):
+    """Round edges of a body: `where` names a set, `edges` is a selector."""
+    _finish(body_name, radius_mm, where, "fillet", edges)
 
 
-def chamfer_edges(body_name, distance_mm, where="bottom"):
-    """Cut a 45 degree chamfer on edges of a body."""
-    _finish(body_name, distance_mm, where, "chamfer")
+def chamfer_edges(body_name, distance_mm, where="bottom", edges=None):
+    """Cut a 45 degree chamfer on edges of a body: `where` names a set,
+    `edges` is a selector."""
+    _finish(body_name, distance_mm, where, "chamfer", edges)
 
 
 # ── cuts ────────────────────────────────────────────────────────────────────
@@ -710,87 +724,6 @@ def cut_pocket(body_name, center_x_mm, center_y_mm, length_mm, width_mm,
             f"`hole` if what you want is round")
     model.set_shape(obj, result)
     model.log("PocketFeature", body=body_name)
-
-
-def clear_void(body_name, inner_dia_mm, from_z_mm, to_z_mm,
-               inner_dia_bottom_mm=None):
-    """Re-cut a round space that has to stay EMPTY."""
-    obj = model.get_body(body_name)
-    shape = model.shape_of(obj)
-    if to_z_mm <= from_z_mm:
-        raise KernelError(
-            f"to_z_mm {to_z_mm} must be above from_z_mm {from_z_mm}")
-    bb = model.bbox(shape)
-    r_top = inner_dia_mm / 2.0
-    r_bot = (inner_dia_bottom_mm / 2.0) if inner_dia_bottom_mm else r_top
-    r_outer = max(abs(bb.XMax), abs(bb.XMin), abs(bb.YMax), abs(bb.YMin))
-    if max(r_top, r_bot) >= r_outer:
-        raise KernelError(
-            f"a Ø{2 * max(r_top, r_bot):.1f} void is not narrower than "
-            f"{body_name!r}, which is Ø{2 * r_outer:.1f} at its widest — "
-            f"that would cut the part away rather than clear a space inside "
-            f"it")
-    before, genus_before = shape.Volume, model.genus(shape)
-    if from_z_mm <= bb.ZMin + 1e-6:
-        raise KernelError(
-            f"from_z_mm {from_z_mm} is at or below the bottom of "
-            f"{body_name!r} (z={bb.ZMin:.2f}), so this is not a void inside "
-            f"the part — it opens the underside and takes the floor with it. "
-            f"A vessel's cavity starts at the TOP of its floor: one wall "
-            f"thickness up from the base, not at zero. If a bore really is "
-            f"meant to go all the way through, `hole` is the action that "
-            f"does that")
-    print(f"floor left under the void: {from_z_mm - bb.ZMin:.2f} mm")
-    face = helpers.face_xz([(0.0, from_z_mm), (r_bot, from_z_mm),
-                            (r_top, to_z_mm), (0.0, to_z_mm)], "clear_void")
-    tool = face.revolve(V(0, 0, 0), V(0, 0, 1), 360)
-    result = _need_solid(helpers.one_solid(shape.cut(tool)), "clearing the void")
-    after = result.Volume
-    print(f"void Ø{2 * r_bot:.1f} at z={from_z_mm} to Ø{2 * r_top:.1f} at "
-          f"z={to_z_mm}: volume {before:.1f} -> {after:.1f} mm3 "
-          f"({before - after:.1f} mm3 was sticking into it)")
-    if len(result.Solids) != 1:
-        raise KernelError(
-            f"clearing the void left {body_name!r} in {len(result.Solids)} "
-            f"pieces — the void is cutting through material that was holding "
-            f"the part together. Check inner_dia_mm against the wall")
-    genus_after = model.genus(result)
-    print(f"holes through the part: {genus_before} -> {genus_after}")
-    if (isinstance(genus_before, int) and isinstance(genus_after, int)
-            and genus_after > genus_before):
-        # Say where the floor actually is. The usual cause is a void started
-        # below the top of the floor, and "check from_z_mm" does not say what
-        # to change it to: the solid on the axis does.
-        floor = ""
-        try:
-            core = shape.common(Part.makeCylinder(
-                0.5, bb.ZLength, V(0, 0, bb.ZMin)))
-            # The run of solid on the axis that the void's start lands in.
-            top = max(model.bbox(piece).ZMax for piece in core.Solids
-                      if model.bbox(piece).ZMin - 0.01 <= from_z_mm
-                      < model.bbox(piece).ZMax)
-            if top > from_z_mm + 0.01:
-                floor = (f" The floor under the cavity is solid up to "
-                         f"z={top:.2f} on the axis and the void starts at "
-                         f"z={from_z_mm:g}, so it takes "
-                         f"{top - from_z_mm:.2f} mm of floor with it: start "
-                         f"it at from_z_mm={top:.2f}.")
-        except Exception:
-            pass
-        raise KernelError(
-            f"clearing the void opened {genus_after - genus_before} new "
-            f"hole(s) through {body_name!r} ({genus_before} -> "
-            f"{genus_after}).{floor} A void re-cut can only take back what "
-            f"reached INTO it, so the part's topology must not change; a new "
-            f"hole means the cut broke out through a wall. Check from_z_mm, "
-            f"to_z_mm and inner_dia_mm against the space that is actually "
-            f"meant to be empty")
-    if before - after <= 1e-6:
-        print("nothing had intruded: the space was already empty, which is "
-              "what a correctly attached feature leaves behind")
-        return
-    model.set_shape(obj, result)
-    model.log("ClearVoidFeature", base="ClearVoid", body=body_name)
 
 
 # ── booleans and teardown ───────────────────────────────────────────────────
@@ -952,155 +885,6 @@ def delete_bodies(body_names):
     print(f"deleted {len(names)}: {names}; bodies {len(have)} -> {len(now)}")
 
 
-# ── attachments ─────────────────────────────────────────────────────────────
-
-def _circle_xz(p0, p1, p2):
-    try:
-        return helpers._circle_through(p0, p1, p2)
-    except KernelError:
-        raise KernelError(
-            "the three arc points are collinear, so there is no arc to sweep "
-            "— increase clear_depth_mm") from None
-
-
-def sweep_handle(body_name, attach_dia_mm, wall_mm, top_z_mm, bottom_z_mm,
-                 clear_depth_mm, section_dia_mm, attach_dia_bottom_mm=None,
-                 attach_mode="land"):
-    """Sweep a round bar along an arc and fuse it to the body as a handle.
-
-    The arithmetic is the Fusion action's, unchanged: the ends are sunk into
-    the wall by an embed solved against the lean of the swept end cap, so the
-    cap cannot reach the cavity (see "The handle went INTO the mug" and "A
-    warning is not a mechanism" in CLAUDE.md).
-    """
-    obj = model.get_body(body_name)
-    shape = model.shape_of(obj)
-    span = top_z_mm - bottom_z_mm
-    if span <= 0:
-        raise KernelError(
-            f"top_z_mm {top_z_mm} must be above bottom_z_mm {bottom_z_mm}")
-    r_top = attach_dia_mm / 2.0
-    r_bot = (attach_dia_bottom_mm / 2.0) if attach_dia_bottom_mm else r_top
-    rs = section_dia_mm / 2.0
-    bb0 = model.bbox(shape)
-    r_actual = max(abs(bb0.XMax), abs(bb0.XMin), abs(bb0.YMax), abs(bb0.YMin))
-    if max(r_top, r_bot) > r_actual + 0.05:
-        raise KernelError(
-            f"you gave the body Ø{2 * max(r_top, r_bot):.1f} where "
-            f"{body_name!r} is never wider than Ø{2 * r_actual:.1f}, so the "
-            f"handle's ends would start outside it and the join would fuse "
-            f"nothing. Read the diameter off the state, at each attachment "
-            f"height")
-    r_mid = (r_top + r_bot) / 2.0
-    z_mid = (top_z_mm + bottom_z_mm) / 2.0
-    x_mid = r_mid + clear_depth_mm + rs
-    slope = (r_top - r_bot) / span
-    sec = math.sqrt(1.0 + slope * slope)
-    n_x, n_z = 1.0 / sec, -slope / sec
-
-    def tilts(embed_bot, embed_top):
-        pb = (r_bot - embed_bot * sec, bottom_z_mm)
-        pt = (r_top - embed_top * sec, top_z_mm)
-        ccx, ccz, radius = _circle_xz(pb, (x_mid, z_mid), pt)
-        out = []
-        for px, pz in (pb, pt):
-            t_x, t_z = -(pz - ccz) / radius, (px - ccx) / radius
-            dot = abs(n_x * t_x + n_z * t_z)
-            out.append(rs * math.sqrt(max(0.0, 1.0 - dot * dot)))
-        return out, (pb, pt), (ccx, ccz, radius)
-
-    allow = 0.75 * wall_mm
-    floor = max(0.3, 0.15 * wall_mm)
-    start = min(rs, wall_mm / 2.0)
-    tilt, _, _ = tilts(start, start)
-    embed_bot = min(start, max(floor, allow - tilt[0]))
-    embed_top = min(start, max(floor, allow - tilt[1]))
-    tilt, (p_bot, p_top), (cx, cz, big_r) = tilts(embed_bot, embed_top)
-    want = 0.4 * wall_mm
-    if attach_mode == "overlap_trim":
-        embed_bot = embed_top = float(wall_mm)
-        tilt, (p_bot, p_top), (cx, cz, big_r) = tilts(embed_bot, embed_top)
-        print(f"OVERLAP-AND-TRIM: both ends driven {wall_mm} mm through the "
-              f"wall, so the join cannot miss whatever the arc looks like. "
-              f"THE INTERIOR IS BREACHED BY DESIGN — call `clear_void` on "
-              f"{body_name} next, or the part keeps two lumps inside it that "
-              f"no measurement of the outside can see.")
-    else:
-        for label, embed, extra in (("lower", embed_bot, tilt[0]),
-                                    ("upper", embed_top, tilt[1])):
-            print(f"{label} end: centreline buried {embed:.2f} mm, cap edge "
-                  f"{embed + extra:.2f} mm into a {wall_mm} mm wall")
-            square = 2.0 * (clear_depth_mm + rs + want)
-            if embed < want:
-                raise KernelError(
-                    f"the handle's {label} end can only bury {embed:.2f} mm "
-                    f"of centreline, where {want:.2f} mm (0.4 x wall, which "
-                    f"is what design_knowledge.ATTACHMENT asks of any "
-                    f"attachment) makes a joint. Its end cap leans "
-                    f"{extra:.2f} mm past the centreline and that comes out "
-                    f"of the same {wall_mm} mm of wall, so the handle would "
-                    f"meet the body along a CREASE rather than growing out "
-                    f"of it. THE ARC'S SHAPE decides this, not where the "
-                    f"ends are put, so moving them does not help. Three ways "
-                    f"out, and the last always works: widen the span to "
-                    f"about {square:.0f} mm (top_z_mm - bottom_z_mm), which "
-                    f"squares the caps up and makes the opening BIGGER, not "
-                    f"smaller; or reduce clear_depth_mm, which shortens the "
-                    f"span a semicircle needs; or pass "
-                    f"attach_mode='overlap_trim' to drive the ends through "
-                    f"the wall on purpose and call `clear_void` after it")
-    x_bot, x_top = p_bot[0], p_top[0]
-
-    start_pt = V(x_bot, 0.0, bottom_z_mm)
-    arc = Part.Arc(start_pt, V(x_mid, 0.0, z_mid),
-                   V(x_top, 0.0, top_z_mm)).toShape()
-    tangent = arc.tangentAt(arc.FirstParameter)
-    section = Part.Wire([Part.makeCircle(rs, start_pt, tangent)])
-    try:
-        tube = Part.Wire([arc]).makePipeShell([section], True, True)
-    except Exception as exc:
-        raise KernelError(
-            f"the kernel could not sweep the handle ({str(exc)[:100]}). The "
-            f"arc is probably tighter than the bar is thick: its radius is "
-            f"{big_r:.1f} mm for a Ø{section_dia_mm:g} bar") from None
-    _need_solid(tube, "the handle sweep")
-
-    before = shape.Volume
-    result = helpers.one_solid(shape.fuse(tube))
-    pieces = len(result.Solids)
-    print(f"connected pieces: {pieces} (1 means the handle is really attached)")
-    if result.isNull() or not result.isValid() or pieces != 1:
-        raise KernelError(
-            f"the handle did not fuse with {body_name!r}: the result is "
-            f"{pieces} separate pieces. Its ends are not inside the wall at "
-            f"the heights they land: check the diameter you gave for each "
-            f"attachment against the state")
-    a0 = math.atan2(p_bot[1] - cz, p_bot[0] - cx)
-    a1 = math.atan2(p_top[1] - cz, p_top[0] - cx)
-    am = math.atan2(z_mid - cz, x_mid - cx)
-    ccw = (a1 - a0) % (2.0 * math.pi)
-    theta = ccw if ((am - a0) % (2.0 * math.pi)) <= ccw else 2.0 * math.pi - ccw
-    tube_volume = math.pi * rs * rs * big_r * theta
-    gained = result.Volume - before
-    print(f"handle added {gained:.1f} mm3 against a free-standing tube of "
-          f"{tube_volume:.1f} mm3 (less means it is embedded in the wall)")
-    if gained >= 0.99 * tube_volume:
-        raise KernelError(
-            f"the handle added {gained:.1f} mm3, essentially the whole "
-            f"{tube_volume:.1f} mm3 of the tube, so it shares no volume with "
-            f"{body_name!r} — it is touching the wall, not joined to it")
-    print(f"opening {clear_depth_mm:.1f} deep x {span - section_dia_mm:.1f} "
-          f"tall; ends at r={x_bot:.2f} (z={bottom_z_mm}) and r={x_top:.2f} "
-          f"(z={top_z_mm}), against a wall at r={r_bot:.2f} and r={r_top:.2f}")
-    print(f"handle tops out at {model.bbox(result).ZMax:.1f} mm "
-          f"(the arc's upper end plus half the section is "
-          f"{top_z_mm + rs:.1f})")
-    genus = model.genus(result)
-    print(f"holes through the part: {genus} (a handle is a loop: at least 1)")
-    model.set_shape(obj, result)
-    model.log("SweepFeature", body=body_name)
-
-
 # ── more body makers ────────────────────────────────────────────────────────
 
 def _stand_check(body_name, solid, lo, hi):
@@ -1110,65 +894,6 @@ def _stand_check(body_name, solid, lo, hi):
             f"{body_name} was asked to stand z {lo:.1f}..{hi:.1f} mm and "
             f"landed z {z_lo:.1f}..{z_hi:.1f} mm")
     return z_lo, z_hi
-
-
-def revolve_curved_profile(body_name, rim_dia_mm, foot_dia_mm, height_mm,
-                           bulge_mm, profile_kind="arc"):
-    """A solid of revolution whose side is ONE curve from foot to rim."""
-    rim_r, foot_r = rim_dia_mm / 2.0, foot_dia_mm / 2.0
-    h, bulge = float(height_mm), float(bulge_mm)
-    if abs(bulge) < 0.1:
-        raise KernelError(
-            f"bulge {bulge} mm is too small to curve anything — three "
-            f"collinear points are not an arc. For a straight side use "
-            f"revolve_profile; to curve this one, state a bulge of at least "
-            f"0.1 mm either way")
-    mid_r = (rim_r + foot_r) / 2.0
-    if mid_r + bulge <= 0.0:
-        raise KernelError(
-            f"a bulge of {bulge} mm waists the middle to radius "
-            f"{mid_r + bulge:.2f} mm, which crosses the axis it is revolved "
-            f"about — there would be nothing left to turn")
-    if profile_kind == "arc":
-        side = Part.Arc(V(foot_r, 0, 0), V(mid_r + bulge, 0, h / 2.0),
-                        V(rim_r, 0, h)).toShape()
-    else:
-        stations = []
-        for i in range(9):
-            t = i / 8.0
-            r = foot_r + (rim_r - foot_r) * t + bulge * math.sin(math.pi * t)
-            if r <= 0.0:
-                raise KernelError(
-                    f"spline station {i} lands at radius {r:.2f} mm, on or "
-                    f"past the axis — reduce the bulge or widen the diameters")
-            stations.append(V(r, 0, h * t))
-        spline = Part.BSplineCurve()
-        spline.interpolate(stations)
-        side = spline.toShape()
-    wire = Part.Wire([Part.makeLine(V(0, 0, 0), V(foot_r, 0, 0)), side,
-                      Part.makeLine(V(rim_r, 0, h), V(0, 0, h)),
-                      Part.makeLine(V(0, 0, h), V(0, 0, 0))])
-    solid = _need_solid(Part.Face(wire).revolve(V(0, 0, 0), V(0, 0, 1), 360),
-                        "the revolve")
-    built = solid.Volume
-    frustum = math.pi * h / 3.0 * (rim_r ** 2 + rim_r * foot_r + foot_r ** 2)
-    delta = built - frustum
-    z_lo, z_hi = _zr(solid)
-    print(f"{body_name} volume {built:.1f} mm3 vs straight frustum "
-          f"{frustum:.1f} mm3 ({delta:+.1f}), z {z_lo:.1f}..{z_hi:.1f} mm")
-    if abs(delta) < 0.005 * frustum:
-        raise KernelError(
-            f"the silhouette came out straight: volume {built:.1f} mm3 is "
-            f"the frustum {frustum:.1f} mm3 to within 0.5%. The curve "
-            f"collapsed to its chord")
-    if (delta > 0) != (bulge > 0):
-        raise KernelError(
-            f"a bulge of {bulge} mm should have moved the volume "
-            f"{'up' if bulge > 0 else 'down'} from the frustum, and it went "
-            f"the other way ({delta:+.1f} mm3) — the profile is mirrored")
-    _stand_check(body_name, solid, 0.0, h)
-    model.add_body(body_name, solid)
-    model.log("RevolveFeature", body=body_name)
 
 
 def revolve_outline(body_name, stations_mm, corner_r_mm=0.0):
@@ -1331,7 +1056,7 @@ def extrude_polygon(body_name, sides, across_mm, height_mm,
     if n < 3 or n > 24:
         raise KernelError(
             f"a polygon has 3 to 24 sides here, not {n} — for a round body "
-            f"use revolve_profile or loft, which build a real circle rather "
+            f"use revolve_outline or loft, which build a real circle rather "
             f"than a 24-sided approximation of one")
     if measured_across == "flats" and n % 2:
         raise KernelError(
@@ -1408,23 +1133,14 @@ def extrude_ellipse(body_name, center_x_mm, center_y_mm, major_dia_mm,
 
 def loft(body_name, bottom_dia_mm, top_dia_mm, height_mm, base_z_mm=0.0):
     """A straight blend between two round sections: a frustum between two
-    heights."""
-    z0 = float(base_z_mm)
-    r_lo, r_hi = bottom_dia_mm / 2.0, top_dia_mm / 2.0
-    lower = Part.Wire([Part.makeCircle(r_lo, V(0, 0, z0))])
-    upper = Part.Wire([Part.makeCircle(r_hi, V(0, 0, z0 + height_mm))])
-    solid = _need_solid(Part.makeLoft([lower, upper], True, True), "the loft")
-    want = math.pi / 3.0 * height_mm * (r_lo * r_lo + r_lo * r_hi + r_hi * r_hi)
-    built = solid.Volume
-    print(f"{body_name} volume {built:.1f} mm3 (frustum expects {want:.1f})")
-    if abs(built - want) > 0.01 * want:
-        raise KernelError(
-            f"the loft weighs {built:.1f} mm3 where the frustum between "
-            f"{bottom_dia_mm} and {top_dia_mm} over {height_mm} mm is "
-            f"{want:.1f} — it is not the shape those numbers describe")
-    _stand_check(body_name, solid, z0, z0 + height_mm)
-    model.add_body(body_name, solid)
-    model.log("LoftFeature", body=body_name)
+    heights. Two circles on the xy plane, which is `loft_sections` and its
+    guards (the volume lies between the sections', the length is the height).
+    """
+    if height_mm <= 0:
+        raise KernelError(f"height_mm must be more than 0, got {height_mm}")
+    loft_sections(body_name, [0.0, float(height_mm)],
+                  [bottom_dia_mm, top_dia_mm], section="circle", ruled="yes",
+                  plane="xy", offset_mm=float(base_z_mm))
 
 
 def rod(body_name, axis, start_x_mm, start_y_mm, start_z_mm, length_mm,
@@ -1783,7 +1499,7 @@ def _broke_through(before, after, centre, normal, face, shape, length_mm,
 
 def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
                 length_mm, depth_mm, shape="rect", width_mm=None,
-                corner_r_mm=0.0, through="no"):
+                corner_r_mm=0.0, through="no", on_face=None):
     """A pocket cut into a picked flat face: blind, or THROUGH the wall there.
 
     `through='yes'` is a window: a port cut-out, a header slot, a vent. It
@@ -1803,9 +1519,39 @@ def face_pocket(body_name, face, center_x_mm, center_y_mm, center_z_mm,
             f"it ({length_mm} mm). Drop width_mm, or state shape='rect'")
     if shape == "round" and corner_r_mm:
         raise KernelError("a round pocket has no corners to round")
+    chosen = None
+    if on_face is not None:
+        # The face is the one a selector matches, and it must be ONE flat face
+        # that looks along an axis: the pocket's two sides are drawn along the
+        # axes square to it.
+        sel = pick.resolve(solid, on_face, "faces", obj, "on_face")
+        if len(sel) != 1:
+            raise KernelError(
+                f"on_face must pick ONE face and {on_face!r} picked "
+                f"{len(sel)}: {sel.describe()}. Narrow it with at=, nearest= "
+                f"or area=")
+        chosen = sel.items()[0]
+        if not model.is_planar(chosen):
+            raise KernelError(
+                f"on_face picked a {pick._surface(chosen)} face; a pocket "
+                f"is cut into a FLAT face")
+        look = model.outward(chosen)
+        face = next((w for w, d in _FACE_DIRS.items()
+                     if sum(a * b for a, b in zip(look, d)) > 0.999), None)
+        if face is None:
+            raise KernelError(
+                f"on_face picked a face looking along "
+                f"({look[0]:.2f}, {look[1]:.2f}, {look[2]:.2f}); a pocket "
+                f"needs a face square to x, y or z (use `angled_cut` for a "
+                f"slanted one)")
+    elif face is None:
+        raise KernelError("give the face as `face` (top, bottom, front, "
+                          "back, left, right) or as `on_face` (a selector)")
     n = _FACE_DIRS[face]
     flat = [f for f in solid.Faces if model.is_planar(f)
             and sum(a * b for a, b in zip(model.outward(f), n)) > 0.9]
+    if chosen is not None:
+        flat = [chosen]
     if not flat:
         raise KernelError(
             f"{body_name!r} has no flat {face} face to cut into. A round "
@@ -1968,8 +1714,8 @@ def counterbore(body_name, center_x_mm, center_y_mm, clearance_dia_mm,
                 head_dia_mm, head_depth_mm):
     """A through hole for a screw's shank with a recess for its head.
 
-    OR THE RECESS ALONE, OVER A HOLE ALREADY THERE. `[enclosure]` with screws
-    drills the lid's clearance holes itself, and a counterbore centred on one
+    OR THE RECESS ALONE, OVER A HOLE ALREADY THERE. A lid whose clearance holes
+    are already drilled, and a counterbore centred on one
     of them adds no new passage — so the old test, "the part must gain a
     hole", refused every correctly placed counterbore as having "clipped an
     edge". 20261012_231545's builder then moved the centre four times, never
@@ -2132,77 +1878,120 @@ def slot_cut(body_name, center_x_mm, center_y_mm, length_mm, width_mm,
 def groove(body_name, center_z_mm, width_mm, depth_mm, operation="cut",
            surface_dia_mm=None, surface_dia_bottom_mm=None,
            surface_dia_top_mm=None):
-    """A ring turned about Z at a stated height: cut in, or raised out."""
+    """A ring turned about Z at a stated height: cut in, or raised out.
+
+    Where the body is round across the ring, the ring follows the surface
+    read off it (see "reading the surface" in `surface.py`) and the three
+    surface diameters are NOT USED. Where it is not round, a fluted or a
+    square body, there is no one surface for a turned ring to follow, and the
+    stated diameter is used exactly as it always was.
+    """
     obj = model.get_body(body_name)
     shape = model.shape_of(obj)
     bb = model.bbox(shape)
-    r_widest = max(abs(bb.XMax), abs(bb.XMin), abs(bb.YMax), abs(bb.YMin))
-    edge_lo, edge_hi = surface_dia_bottom_mm, surface_dia_top_mm
-    if (edge_lo is None) != (edge_hi is None):
-        raise KernelError(
-            "surface_dia_bottom_mm and surface_dia_top_mm state the diameter "
-            "at the ring's two edges and only mean anything together — give "
-            "both, or give surface_dia_mm alone for a surface that does not "
-            "change across the ring")
-    if edge_lo is not None and surface_dia_mm:
-        raise KernelError(
-            f"surface_dia_mm Ø{surface_dia_mm} says the surface is one "
-            f"diameter across the ring and the edge pair Ø{edge_lo}/"
-            f"Ø{edge_hi} says it is not. State one or the other")
-    if edge_lo is not None:
-        r_lo, r_hi = edge_lo / 2.0, edge_hi / 2.0
-    else:
-        r_lo = r_hi = (surface_dia_mm / 2.0) if surface_dia_mm else r_widest
-    for which, r in (("lower edge", r_lo), ("upper edge", r_hi)):
-        if r > r_widest + 0.05:
-            raise KernelError(
-                f"you gave {body_name!r} Ø{2 * r:.1f} at its {which} where "
-                f"it is never wider than Ø{2 * r_widest:.1f} — read the "
-                f"diameter off the state at the height the ring actually "
-                f"lands")
     z_lo = center_z_mm - width_mm / 2.0
     z_hi = center_z_mm + width_mm / 2.0
     if z_hi <= bb.ZMin or z_lo >= bb.ZMax:
         raise KernelError(
             f"a ring spanning z {z_lo:.1f}..{z_hi:.1f} mm lies outside "
             f"{body_name!r}, which runs z {bb.ZMin:.1f}..{bb.ZMax:.1f} mm")
-
-    def edges(r):
-        if operation == "cut":
-            return r - depth_mm, r + 1.0
-        return r - 1.0, r + depth_mm
-
-    in_lo, out_lo = edges(r_lo)
-    in_hi, out_hi = edges(r_hi)
-    if min(in_lo, in_hi) <= 0.0:
+    cut = operation == "cut"
+    stated = surface._stated(("surface_dia_mm", surface_dia_mm),
+                             ("surface_dia_bottom_mm", surface_dia_bottom_mm),
+                             ("surface_dia_top_mm", surface_dia_top_mm))
+    read = surface.ring_profile(shape, z_lo, z_hi)
+    if read is not None:
+        prof, mer = read
+        surface._measured(body_name, stated, prof)
+        if cut:
+            offending = []
+            for r, z, at in prof:
+                # Past the body's end the ray meets no material, so the wall
+                # there reads infinite and a ring hanging off a rim passes.
+                wall = mer.material_along(r, at, -1.0, 0.0)
+                if depth_mm >= wall - 1e-6:
+                    offending.append((z, depth_mm, wall, r - wall < 1e-3))
+            if offending:
+                raise KernelError(
+                    surface._too_deep(body_name, "groove", 0.0, offending))
+        pts = [(r, z) for r, z, _at in prof]
+        _normals, _miters, kinks = surface._normals_and_kinks(pts)
+        sunk = surface.STANDOFF_MM
+        inner = [(r - (depth_mm if cut else sunk), z) for r, z in pts]
+        outer = [(r + (sunk if cut else depth_mm), z) for r, z in pts]
+        last = len(pts) - 1
+    else:
+        print("the body is not round across the ring, so the stated surface "
+              "diameter is used")
+        r_widest = max(abs(bb.XMax), abs(bb.XMin), abs(bb.YMax),
+                       abs(bb.YMin))
+        edge_lo, edge_hi = surface_dia_bottom_mm, surface_dia_top_mm
+        if (edge_lo is None) != (edge_hi is None):
+            raise KernelError(
+                "surface_dia_bottom_mm and surface_dia_top_mm state the "
+                "diameter at the ring's two edges and only mean anything "
+                "together — give both, or give surface_dia_mm alone for a "
+                "surface that does not change across the ring")
+        if edge_lo is not None and surface_dia_mm:
+            raise KernelError(
+                f"surface_dia_mm Ø{surface_dia_mm} says the surface is one "
+                f"diameter across the ring and the edge pair Ø{edge_lo}/"
+                f"Ø{edge_hi} says it is not. State one or the other")
+        if edge_lo is not None:
+            r_lo, r_hi = edge_lo / 2.0, edge_hi / 2.0
+        else:
+            r_lo = r_hi = ((surface_dia_mm / 2.0) if surface_dia_mm
+                           else r_widest)
+        for which, r in (("lower edge", r_lo), ("upper edge", r_hi)):
+            if r > r_widest + 0.05:
+                raise KernelError(
+                    f"you gave {body_name!r} Ø{2 * r:.1f} at its {which} "
+                    f"where it is never wider than Ø{2 * r_widest:.1f} — read "
+                    f"the diameter off the state at the height the ring "
+                    f"actually lands")
+        pts = [(r_lo, z_lo), (r_hi, z_hi)]
+        kinks = []
+        inner = [(r - (depth_mm if cut else 1.0), z) for r, z in pts]
+        outer = [(r + (1.0 if cut else depth_mm), z) for r, z in pts]
+        last = 1
+    if min(r for r, _z in inner) <= 0.0:
         raise KernelError(
             f"depth {depth_mm} mm is not less than the radius of "
-            f"{body_name!r} ({min(r_lo, r_hi):.1f} mm), so the ring would "
-            f"cross the axis it is turned about")
-    ring = helpers.face_xz([(in_lo, z_lo), (out_lo, z_lo), (out_hi, z_hi),
-                            (in_hi, z_hi)], "groove").revolve(
-        V(0, 0, 0), V(0, 0, 1), 360)
+            f"{body_name!r} ({min(r for r, _z in pts):.1f} mm), so the ring "
+            f"would cross the axis it is turned about")
+
+    def to3d(r, z):
+        return V(r, 0.0, z)
+
+    edges = (surface._chain(inner, kinks, to3d)
+             + [Part.makeLine(to3d(*inner[-1]), to3d(*outer[-1]))]
+             + surface._chain(outer[::-1], [last - k for k in reversed(kinks)],
+                              to3d)
+             + [Part.makeLine(to3d(*outer[0]), to3d(*inner[0]))])
+    ring = Part.Face(Part.Wire(edges)).revolve(V(0, 0, 0), V(0, 0, 1), 360)
     before = shape.Volume
-    result = helpers.one_solid(shape.cut(ring) if operation == "cut"
-                               else shape.fuse(ring))
+    result = helpers.one_solid(shape.cut(ring) if cut else shape.fuse(ring))
     _need_solid(result, "the ring")
     pieces = len(result.Solids)
+    radii = [r for r, _z in pts]
     print(f"{operation} ring on {body_name}: z {z_lo:.1f}..{z_hi:.1f} mm, "
-          f"depth {depth_mm} mm off r {(r_lo + r_hi) / 2.0:.1f} mm; "
+          f"depth {depth_mm} mm off r {min(radii):.1f}..{max(radii):.1f} mm; "
           f"pieces {pieces}; volume {before:.1f} -> {result.Volume:.1f} mm3")
     if pieces != 1:
         raise KernelError(
             f"the ring left {body_name!r} in {pieces} pieces. Cut deeper "
             f"than the wall it severs the body into loose rings; raised "
             f"clear of the surface it leaves a floating band. Reduce "
-            f"depth_mm below the wall thickness, or state the surface "
-            f"diameter at the ring's own height")
-    if operation == "cut" and result.Volume >= before - 1e-6:
+            f"depth_mm below the wall thickness"
+            + ("" if read is not None else
+               ", or state the surface diameter at the ring's own height"))
+    if cut and result.Volume >= before - 1e-6:
         raise KernelError(
             "the groove removed no material — at that height the ring sits "
-            "outside the surface. State the surface diameter at the ring's "
-            "own height")
-    if operation == "raise" and result.Volume <= before + 1e-6:
+            "outside the surface"
+            + ("" if read is not None else
+               ". State the surface diameter at the ring's own height"))
+    if not cut and result.Volume <= before + 1e-6:
         raise KernelError(
             "the raised band added no material — at that height it sits "
             "inside the surface, so nothing is standing proud of anything")
@@ -2300,6 +2089,66 @@ def pattern_rectangular(body_name, count_x, spacing_x_mm, count_y=1,
               count=nx * ny)
 
 
+def pattern_along(body_name, path_points_mm, count, path_style="polyline",
+                  align="no"):
+    """Copies of a body at equal spacing along a path. The body is the first;
+    the path starts where it sits."""
+    count = int(count)
+    if not 2 <= count <= 200:
+        raise KernelError(f"count is how many bodies there are afterwards, "
+                          f"between 2 and 200; got {count}")
+    if align not in ("no", "yes"):
+        raise KernelError(f"align is no or yes, not {align!r}")
+    pts = [tuple(float(c) for c in p) for p in path_points_mm]
+    if len(pts) < 2:
+        raise KernelError("a path needs at least two points")
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    wire, start, tangent0, _t, _b, _s, _e = _sweep_path(pts, path_style)
+    fine = 20
+    along = wire.discretize(Number=(count - 1) * fine + 1)
+    print(f"pattern_along {body_name}: {count} bodies along a "
+          f"{path_style} path of {wire.Length:.1f} mm, "
+          f"{wire.Length / (count - 1):.2f} mm apart")
+    t0 = V(tangent0.x, tangent0.y, tangent0.z)
+    t0.normalize()
+    made = []
+    for k in range(1, count):
+        here = along[k * fine]
+        copy = shape.copy()
+        if align == "yes":
+            ahead = along[min(k * fine + 1, len(along) - 1)]
+            back = along[k * fine - 1]
+            tk = ahead - back
+            tk.normalize()
+            axis = t0.cross(tk)
+            if axis.Length > 1e-9:
+                angle = math.degrees(math.acos(max(-1.0, min(1.0, t0.dot(tk)))))
+                copy.rotate(start, axis, angle)
+        copy.translate(here - along[0])
+        made.append(copy)
+    # a row of copies that overlap each other is not a pattern
+    previous = shape
+    for k, copy in enumerate(made, 2):
+        shared = previous.common(copy).Volume
+        if shared > 1e-3 * shape.Volume:
+            raise KernelError(
+                f"copies {k - 1} and {k} overlap by {shared:.1f} mm3: the "
+                f"copies are {wire.Length / (count - 1):.2f} mm apart along "
+                f"the path and the body is bigger than that there. Use "
+                f"fewer copies, a longer path, or join them on purpose with "
+                f"combine")
+        previous = copy
+    before = len(model.bodies())
+    names = _copies(body_name, made)
+    if len(model.bodies()) - before != count - 1:
+        raise KernelError(f"asked for {count} and the body count moved by "
+                          f"{len(model.bodies()) - before}")
+    print(f"the copies are {names}")
+    model.log("PathPatternFeature", base="Pattern", body=body_name,
+              count=count, via="pattern_along")
+
+
 # ── materials ───────────────────────────────────────────────────────────────
 
 #: name -> (density g/cm3, colour). What a material IS to this kernel: what a
@@ -2355,3 +2204,166 @@ def set_material(material, body_names=None):
         print(f"{name}: {material} ({key}, {density} g/cm3) — {grams:.1f} g")
     model.log("MaterialFeature", base="Material", material=str(material),
               bodies=names)
+
+
+# ── sweep ───────────────────────────────────────────────────────────────────
+#
+# A profile carried along a path: the one operation behind a handle, a cable,
+# a pipe, a rail, a spring's wire. It knows nothing about any of them.
+
+def sweep(body_name, path_points_mm, profile="circle", profile_dia_mm=None,
+          profile_width_mm=None, profile_height_mm=None,
+          profile_outline_mm=None, path_style="spline", operation="new"):
+    """Carry a profile along a path: a new body, or joined to / cut from one.
+
+    The profile sits at the path's first point, square to the path there.
+    `width` runs to the right of the direction of travel and `height` along
+    the path's up (world Z, or X when the path starts along Z); an outline's
+    points are (right, up, bulge) from the path point.
+    """
+    if operation not in ("new", "join", "cut"):
+        raise KernelError(f"operation is new, join or cut, not {operation!r}")
+    pts = [tuple(float(c) for c in p) for p in path_points_mm]
+    if len(pts) < 2:
+        raise KernelError("a path needs at least two points")
+    wire, start, tangent, turning, bend, segments, path_edges = \
+        _sweep_path(pts, path_style)
+    length = wire.Length
+    t0 = V(tangent.x, tangent.y, tangent.z)
+    t0.normalize()
+    ref = V(0, 0, 1) if abs(t0.z) < 0.999 else V(1, 0, 0)
+    up = ref - t0 * ref.dot(t0)
+    up.normalize()
+    right = t0.cross(up)
+
+    def to3d(a, b):
+        return start + right * a + up * b
+
+    if profile == "circle":
+        if not profile_dia_mm:
+            raise KernelError("a circle profile needs profile_dia_mm")
+        if profile_width_mm or profile_height_mm or profile_outline_mm:
+            raise KernelError("a circle profile is one diameter: leave out "
+                              "width, height and outline")
+        pwire = Part.Wire([Part.makeCircle(profile_dia_mm / 2.0, start, t0)])
+    elif profile == "rect":
+        if not (profile_width_mm and profile_height_mm):
+            raise KernelError("a rect profile needs profile_width_mm and "
+                              "profile_height_mm")
+        if profile_dia_mm or profile_outline_mm:
+            raise KernelError("a rect profile is a width and a height: leave "
+                              "out the diameter and the outline")
+        hw, hh = profile_width_mm / 2.0, profile_height_mm / 2.0
+        pwire = helpers.outline_wire(
+            [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)], to3d, "sweep")
+    elif profile == "outline":
+        if not profile_outline_mm:
+            raise KernelError("an outline profile needs profile_outline_mm")
+        if profile_dia_mm or profile_width_mm or profile_height_mm:
+            raise KernelError("an outline profile is its points: leave out "
+                              "the diameter, width and height")
+        pwire = helpers.outline_wire(_points(profile_outline_mm, "sweep"),
+                                     to3d, "sweep")
+    else:
+        raise KernelError(f"profile is circle, rect or outline, not {profile!r}")
+    pface = Part.Face(pwire)
+    area = pface.Area
+    if area < 1e-6:
+        raise KernelError("the profile has no area")
+    offset = (pface.CenterOfMass - start).Length
+
+    # the section must fit round every bend, or it crosses itself
+    reach = max((v - start).Length for v in pwire.discretize(96))
+    if reach >= bend * 0.999:
+        raise KernelError(
+            f"the profile reaches {reach:.1f} mm from the path and the path "
+            f"bends with a radius of {bend:.1f} mm: the section would cross "
+            f"itself. Use a smaller profile or a gentler path")
+    if len(path_edges) > 1:
+        # a mitred corner needs room along both segments
+        corners = []
+        for e1, e2 in zip(path_edges, path_edges[1:]):
+            t1, t2 = e1.tangentAt(e1.LastParameter), e2.tangentAt(e2.FirstParameter)
+            corners.append(math.tan(math.acos(max(-1.0, min(1.0, t1.dot(t2)))) / 2.0))
+        for i, seg in enumerate(segments):
+            need = reach * ((corners[i - 1] if i > 0 else 0.0)
+                            + (corners[i] if i < len(corners) else 0.0))
+            if need > seg + 1e-6:
+                raise KernelError(
+                    f"segment {i + 1} of the path is {seg:.1f} mm long and "
+                    f"the profile's {reach:.1f} mm reach needs {need:.1f} mm "
+                    f"of it to turn the corners at its ends. Lengthen the "
+                    f"segment or use a smaller profile")
+
+    target = model.find_body(body_name)
+    if operation == "new" and target is not None:
+        raise KernelError(
+            f"a body named {body_name!r} already exists: a new sweep needs a "
+            f"name of its own, or use operation join or cut on that body")
+    if operation != "new" and target is None:
+        raise KernelError(
+            f"no body named {body_name!r} to {operation} the sweep into. The "
+            f"design holds {model.body_names()}")
+
+    # Frenet framing is wrong on a spline (measured 2.5% light) and the
+    # default corner mode halves a polyline's volume; these are the settings
+    # that came out at the exact volume, and the check below keeps them honest.
+    solid = _need_solid(wire.makePipeShell([pwire], True, False, 1),
+                        "the sweep")
+    if solid.Volume < 0:
+        solid.reverse()
+    swept = abs(solid.Volume)
+    slack = area * offset * turning
+    want_lo, want_hi = area * length - slack, area * length + slack
+    if not (want_lo * 0.99 <= swept <= want_hi * 1.01):
+        raise KernelError(
+            f"the sweep weighs {swept:.1f} mm3 where a {area:.1f} mm2 profile "
+            f"carried {length:.1f} mm along its path is {area * length:.1f}: "
+            f"the kernel did not build the sweep it was given")
+    box = model.bbox(solid)
+    slackbox = reach + 0.05
+    for label, p in (("start", pts[0]), ("end", pts[-1])):
+        if not (box.XMin - slackbox <= p[0] <= box.XMax + slackbox
+                and box.YMin - slackbox <= p[1] <= box.YMax + slackbox
+                and box.ZMin - slackbox <= p[2] <= box.ZMax + slackbox):
+            raise KernelError(f"the sweep does not reach the path's {label} "
+                              f"point {p}")
+    print(f"sweep {body_name}: a {profile} profile of {area:.1f} mm2 along a "
+          f"{path_style} path of {length:.1f} mm, volume {swept:.1f} mm3, "
+          f"x {box.XMin:.1f}..{box.XMax:.1f} y {box.YMin:.1f}..{box.YMax:.1f} "
+          f"z {box.ZMin:.1f}..{box.ZMax:.1f} mm")
+    if operation == "new":
+        model.add_body(body_name, solid)
+        model.log("SweepFeature", body=body_name, operation=operation,
+                  length_mm=round(length, 3))
+        return
+    obj = target
+    base = model.shape_of(obj)
+    before = base.Volume
+    result = _need_solid(helpers.one_solid(
+        base.fuse(solid) if operation == "join" else base.cut(solid)),
+        f"the {operation}")
+    if len(result.Solids) != 1:
+        raise KernelError(
+            f"the {operation} left {body_name!r} in {len(result.Solids)} "
+            f"pieces: " + ("the sweep does not touch it. Start or end the "
+                           "path inside the body" if operation == "join" else
+                           "the sweep cut it in two"))
+    if operation == "join":
+        overlap = before + swept - result.Volume
+        if overlap < max(0.1, 1e-3 * swept):
+            raise KernelError(
+                f"the sweep touches {body_name!r} along a surface only "
+                f"({overlap:.2f} mm3 shared): nothing was joined. Sink the "
+                f"path's ends into the body")
+    else:
+        removed = before - result.Volume
+        if removed < max(0.01, 1e-4 * swept):
+            raise KernelError(
+                f"the sweep removed {removed:.2f} mm3 from {body_name!r}: it "
+                f"does not pass through it")
+    print(f"{operation}: {body_name} volume {before:.1f} -> "
+          f"{result.Volume:.1f} mm3")
+    model.set_shape(obj, result)
+    model.log("SweepFeature", body=body_name, operation=operation,
+              length_mm=round(length, 3))

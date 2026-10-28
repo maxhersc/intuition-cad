@@ -41,10 +41,64 @@ Commands (app -> bridge), one object per line:
                                              next run builds in. A refusal
                                              is a notice as well.
     {"cmd": "refresh"}                    -> ready, ledger again
+    {"cmd": "export", "session": id, "format": "step"|"stl"|"3mf",
+     "name": str, "project": path|null, "path": path|null}
+                                          -> exported: the part as a file,
+                                             named after the design in its
+                                             project folder, or at the path
+                                             a save panel chose. A refusal
+                                             is `exported` with ok false.
+    {"cmd": "save_design", "session": id, "name": str,
+     "project": path|null, "path": path|null}
+                                          -> design_saved: the design as its
+                                             `.athena` file (DESIGN_FILES.md).
+                                             A run also does this when it ends.
+    {"cmd": "open_design", "session": id|null, "file": path}
+                                          -> design_opening, mesh,
+                                             design_opened: replay the file's
+                                             recipe into the kernel. A step
+                                             that fails is named, and the file
+                                             is left as it was.
+    {"cmd": "edit_decision", "session": id, "edit": id,
+     "decision": "accept"|"reject"|"revert", "to": "after"|"before"
+     (revert only, default "after"), "project": path|null}
+                                          -> edit_decided, then edit_history
+                                             (and state, render and mesh when
+                                             the part went back). The user's
+                                             answer to an `edit` (FRONTIER.md
+                                             6.10): accept keeps it, reject
+                                             puts the part and the recipe back
+                                             as the edit found them, revert
+                                             goes to any earlier edit. The
+                                             part is put back by replaying a
+                                             recipe, no model. A decision that
+                                             cannot be carried out is not
+                                             recorded; `edit_decided` says why.
+    {"cmd": "edit_history", "session": id}
+                                          -> edit_history: every edit of the
+                                             design, oldest first.
+    {"cmd": "hand_edit", "session": id, "kind": "parameter"|"slot"|"move"|"rotate",
+     ...the kind's fields, "project": path|null}
+                                          -> hand_edited {edit_kind, ok, message,
+                                             edit}, then the pipeline's
+                                             `edit` (accept, reject and undo
+                                             work as for an agent's edit).
+                                             parameter: name, value. slot:
+                                             entry, slot, value. move: body,
+                                             dx, dy, dz. rotate: body, axis,
+                                             degrees, about [x, y, z]|null.
+                                             The person's edit of the same
+                                             recipe (hand_edit.py): no model.
+                                             A refusal is `ok` false with the
+                                             reason, and the part is unchanged.
 
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
-`run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `notice`. A `stage` event gains a
+`run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `exported`,
+`design_saved`, `design_opening`, `design_opened`, `edit_decided`, `hand_edited`,
+`notice`;
+the pipeline's `edit` (a change just made, with its diff) and `edit_history`
+(every edit and what the user did with it) travel as they are. A `stage` event gains a
 `display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
 `state` event is reduced to what a screen shows plus the `+N −M` feature delta,
 and a `render` event gains the image paths.
@@ -82,13 +136,18 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import backend  # noqa: E402 — must follow _claim_stdout
+import design_store  # noqa: E402
+import edit_record  # noqa: E402
+import exports  # noqa: E402
 import filepicker  # noqa: E402
+import hand_edit  # noqa: E402
 import install_action_runner_addin as installer  # noqa: E402
 import keepawake  # noqa: E402
 import kernel_client  # noqa: E402
 import ledger  # noqa: E402
 import llm  # noqa: E402
 import pipeline  # noqa: E402
+import session as design_session  # noqa: E402
 import mentions as mentions_mod  # noqa: E402
 import projects  # noqa: E402
 import tui  # noqa: E402 — for its stage names and the scripted demo
@@ -154,8 +213,11 @@ class Bridge:
         if kind == "state":
             self.send_mesh()
 
-    def send_mesh(self) -> None:
+    def send_mesh(self, design: str | None = None) -> None:
         """After a state: the triangles of the design as it now stands.
+
+        *design* is the one to tessellate; it defaults to the session this
+        turn is for. A design just opened from its file is not a turn's.
 
         Only on Athena's own kernel, which can tessellate; Fusion's part is
         seen in Fusion. The kernel writes the file under another name and it
@@ -168,14 +230,15 @@ class Bridge:
         try:
             scratch = MESH_PATH.with_suffix(".writing.json")
             reply = llm.send_request_to_fusion("mesh", path=str(scratch),
-                                               timeout=60)
+                                               timeout=60,
+                                               design=design or self.session)
             info = reply.get("mesh") or {}
             if reply.get("status") != "success" or not scratch.exists():
                 return
             os.replace(scratch, MESH_PATH)
             self._mesh_version += 1
-            self.send("mesh", session=self.session, path=str(MESH_PATH),
-                      bodies=int(info.get("bodies") or 0),
+            self.send("mesh", session=design or self.session,
+                      path=str(MESH_PATH), bodies=int(info.get("bodies") or 0),
                       version=self._mesh_version)
         except pipeline.PipelineCancelled:
             raise
@@ -307,6 +370,7 @@ class Bridge:
         self._timeline = None
         self._run_dirs = []
         self._project = project
+        pipeline.use_project(project)
         if self.keep_awake:
             result = self.keeper.start()
             if not result.active:
@@ -328,7 +392,8 @@ class Bridge:
                 else:
                     reference = Path(attached.path)
             if demo:
-                tui.run_demo(text, self.sink, pipeline)
+                tui.run_demo(text, self.sink, pipeline,
+                             session=pipeline.get_session(session))
                 reply = None
             else:
                 # Only a drawing says what it is; a photo is the default, and
@@ -357,6 +422,8 @@ class Bridge:
             # on an error must not leave the machine awake as its legacy.
             self.keeper.stop()
             self._export_to_project(session)
+            if not demo:
+                self._save_design(session, project)
             self.session = None
             self.worker = None
             self.send("run_state", state="idle", session=session)
@@ -392,6 +459,33 @@ class Bridge:
                           text=f"Could not save this run to the project folder: {exc}")
             else:
                 self.send("project_export", session=session, dir=str(saved))
+
+    def _save_design(self, session: str, project: str | None) -> None:
+        """Write the design's `.athena` file when the turn that just ended left
+        a part (DESIGN_FILES.md). Runs in `_run`'s `finally`, like the project
+        export beside it, which is where every turn's design state is saved
+        (a run, a fast-path edit, a rewind, an amend and an undo all go
+        through `handle_input`). A turn that changed nothing writes nothing
+        (`design_store.save` finds the file already holds this design); a
+        design with no recipe yet is not an error, so it is silent."""
+        sess = pipeline.get_session(session)
+        if not backend.is_kernel() or not sess.recipe:
+            return
+        try:
+            saved = design_store.save(sess, folder=project)
+        except Exception as exc:  # noqa: BLE001 — a save must not end the turn
+            self.send("notice", session=session,
+                      text=f"Could not save the design file: {exc}")
+            return
+        self._report_saved(session, saved)
+        if saved.wrote:
+            design_session.save_current(sess, llm.LOG_DIR)
+
+    def _report_saved(self, session: str, saved) -> None:
+        self.send("design_saved", session=session, ok=saved.ok,
+                  message=saved.message, path=saved.path, wrote=saved.wrote)
+        if not saved.ok:
+            self.send("notice", session=session, text=saved.message)
 
     # ── commands ─────────────────────────────────────────────────────────
 
@@ -430,6 +524,18 @@ class Bridge:
             self.install_addin()
         elif name == "backend":
             self.switch_backend(str(cmd.get("which", "")))
+        elif name == "export":
+            self.export(cmd)
+        elif name == "save_design":
+            self.save_design(cmd)
+        elif name == "open_design":
+            self.open_design(cmd)
+        elif name == "edit_decision":
+            self.edit_decision(cmd)
+        elif name == "edit_history":
+            self.edit_history(cmd)
+        elif name == "hand_edit":
+            self.hand_edit(cmd)
         else:
             self.send("notice", text=f"Unknown command {name!r}.")
 
@@ -474,6 +580,190 @@ class Bridge:
         # Answered with the status either way: the app redraws its picker
         # from `cad.backend`, so a refusal has to put the picker back.
         self.ready()
+
+    def export(self, cmd: dict) -> None:
+        """Write the session's part to a file, and say where it went.
+
+        `exports.export` decides, and the terminal's `/export` asks the same
+        function. Answered on this thread, not a worker's: an export takes a
+        second, and nothing the app could send meanwhile matters to it.
+        """
+        session = str(cmd.get("session") or "")
+
+        def text(key: str) -> str | None:
+            value = cmd.get(key)
+            return value if isinstance(value, str) and value else None
+
+        result = exports.export(
+            cmd.get("format"), sess=pipeline.get_session(session) if session else None,
+            folder=text("project"), path=text("path"), name=text("name"),
+            running=self.worker is not None)
+        self.send("exported", session=session, ok=result.ok,
+                  message=result.message, path=result.path,
+                  format=result.format, bytes=result.bytes)
+
+    def save_design(self, cmd: dict) -> None:
+        """Write the session's design to its `.athena` file, and say where.
+
+        On this thread, for `export`'s reason: it takes a second."""
+        session = str(cmd.get("session") or "")
+        if not session:
+            self.send("notice", text="Which design? save_design needs a session.")
+            return
+
+        def text(key: str) -> str | None:
+            value = cmd.get(key)
+            return value if isinstance(value, str) and value else None
+
+        saved = design_store.save(
+            pipeline.get_session(session), folder=text("project"),
+            path=text("path"), name=text("name"),
+            running=self.worker is not None)
+        self._report_saved(session, saved)
+
+    def open_design(self, cmd: dict) -> None:
+        """Open a design file: replay its recipe into the kernel.
+
+        On the bridge's one worker, reported as a run is (`run_state`), so the
+        app shows the design as busy and refuses a second message into it:
+        a recipe of a few dozen steps takes seconds, and a gear train longer.
+        """
+        session = str(cmd.get("session") or "")
+        file = cmd.get("file")
+        if not isinstance(file, str) or not file:
+            self.send("notice", text="open_design needs a file.")
+            return
+        if self.worker is not None:
+            self.send("notice", session=session or None,
+                      text="Another design is running. Stop it before opening this one.")
+            return
+        self.session = session or None
+        self.send("run_state", state="running", session=session)
+
+        def work() -> None:
+            try:
+                self.send("design_opening", session=session, file=file)
+                # `reuse`: selecting a design the kernel already holds is not
+                # a reason to replay it.
+                opened = design_store.open_file(file, reuse=True)
+                self.send("design_opened", session=opened.session or session,
+                          ok=opened.ok, message=opened.message, path=opened.path,
+                          name=opened.name, reused=opened.reused,
+                          seconds=opened.seconds)
+                if opened.ok and not opened.reused:
+                    self.send_mesh(design=opened.session)
+                if not opened.ok:
+                    self.send("notice", session=session or None,
+                              text=opened.message)
+            except Exception as exc:  # noqa: BLE001 — worker guard
+                traceback.print_exc()
+                self.send("notice", session=session or None,
+                          text=f"{type(exc).__name__}: {exc}")
+            finally:
+                self.session = None
+                self.worker = None
+                self.send("run_state", state="idle", session=session)
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
+    def edit_history(self, cmd: dict) -> None:
+        """Say every edit of a design and what became of it. Reads, never writes."""
+        session = str(cmd.get("session") or "")
+        if not session:
+            self.send("notice", text="Which design? edit_history needs a session.")
+            return
+        self.send("edit_history", session=session,
+                  edits=edit_record.history(pipeline.get_session(session).edits))
+
+    def edit_decision(self, cmd: dict) -> None:
+        """Carry out the user's answer to an edit, and say what became of it.
+
+        On the bridge's one worker, reported as a run is (`run_state`): putting
+        a part back replays its recipe, which takes seconds on a real part, and
+        nothing else may touch the document meanwhile. `pipeline.decide_edit`
+        decides what each answer means; this only carries it and tells the app.
+        """
+        session = str(cmd.get("session") or "")
+        edit = cmd.get("edit")
+        decision = cmd.get("decision")
+        if not session or not isinstance(edit, str) or not edit:
+            self.send("notice", text="edit_decision needs a session and an edit.")
+            return
+        if self.worker is not None:
+            self.send("edit_decided", session=session, edit=edit,
+                      decision=decision, ok=False,
+                      message="Another design is running. Stop it before changing this part.")
+            return
+        to = cmd.get("to") if cmd.get("to") in (edit_record.AFTER, edit_record.BEFORE) \
+            else edit_record.AFTER
+        project = cmd.get("project")
+        project = project if isinstance(project, str) and project else None
+        self.session = session
+        self.send("run_state", state="running", session=session)
+
+        def work() -> None:
+            try:
+                self._timeline = None
+                result = pipeline.decide_edit(session, edit, str(decision or ""), to)
+                self.send("edit_decided", session=session, edit=edit,
+                          decision=result.decision or decision, ok=result.ok,
+                          message=result.message)
+                # The part going back emitted its own `state`, which the sink
+                # follows with the mesh; the design file is rewritten here.
+                if result.ok and decision != edit_record.ACCEPT:
+                    self._save_design(session, project)
+            except Exception as exc:  # noqa: BLE001 — worker guard
+                traceback.print_exc()
+                self.send("edit_decided", session=session, edit=edit,
+                          decision=decision, ok=False,
+                          message=f"{type(exc).__name__}: {exc}")
+            finally:
+                self.session = None
+                self.worker = None
+                self.send("run_state", state="idle", session=session)
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
+    def hand_edit(self, cmd: dict) -> None:
+        """The person's edit of the recipe (`hand_edit.py`), on the one worker.
+
+        Reported as a run is (`run_state`): it rewinds and replays the part.
+        `hand_edit.serve` decides and carries it out; this only tells the app.
+        """
+        session, kind = str(cmd.get("session") or ""), str(cmd.get("kind") or "")
+        if not session:
+            self.send("notice", text="hand_edit needs a session.")
+            return
+        if self.worker is not None:
+            self.send("hand_edited", session=session, edit_kind=kind, ok=False,
+                      message="Another design is running. Stop it before changing this part.")
+            return
+        project = cmd.get("project")
+        project = project if isinstance(project, str) and project else None
+        self.session = session
+        self.send("run_state", state="running", session=session)
+
+        def work() -> None:
+            try:
+                self._timeline = None
+                result = hand_edit.serve(pipeline, pipeline.get_session(session), kind, cmd)
+                self.send("hand_edited", session=session, edit_kind=kind, ok=result.ok,
+                          message=result.message, edit=result.edit)
+                if result.ok:
+                    self._save_design(session, project)
+            except Exception as exc:  # noqa: BLE001 — worker guard
+                traceback.print_exc()
+                self.send("hand_edited", session=session, edit_kind=kind, ok=False,
+                          message=f"{type(exc).__name__}: {exc}")
+            finally:
+                self.session = None
+                self.worker = None
+                self.send("run_state", state="idle", session=session)
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
 
     def install_addin(self) -> None:
         import subprocess

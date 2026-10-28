@@ -92,6 +92,10 @@ class DesignSession:
     #: gated plan and is gated again before anything builds it.
     gated: str | None = None
     design_notes: list = field(default_factory=list)
+    #: The acceptance list (`acceptance.py`): the checkable items the one agent
+    #: declared for this design. It outlives a turn, so a change is held to
+    #: what the part was asked to be, and a re-declared item stays REVISED.
+    acceptance: list = field(default_factory=list)
     #: Decisions agreed with the user outside a run, as {"text", "after_run"}.
     #: `after_run` is the run that was latest when the note was made, so a new
     #: design carries only the notes made since its predecessor ran.
@@ -106,6 +110,13 @@ class DesignSession:
     #: `undo` puts back (CHANGES.md, section 3g). One level; None when there
     #: is nothing to undo.
     previous: dict | None = None
+    #: The edits made to the part this design, oldest first, each with the
+    #: diff it showed and what the user did with it (`edit_record`).
+    #: The editor's history: reject and revert put the part back from here.
+    edits: list = field(default_factory=list)
+    #: The design's `.athena` file (DESIGN_FILES.md), once it has one. Kept in
+    #: the app's own records and NOT in the file.
+    file: str | None = None
     #: The last verdict `compare` reached, and what it found, in words.
     sync: str = ""
     sync_detail: str = ""
@@ -196,8 +207,9 @@ _FIELD_KINDS: dict[str, tuple] = {
     "materials_plan": (dict, type(None)), "research": (dict, type(None)),
     "build_outcome": (dict, type(None)), "snapshot": (dict, type(None)),
     "gated": (str, type(None)), "research_requests": (list,),
-    "design_notes": (list,), "notes": (list,), "photo_is_researched": (bool,), "image_kind": (str,), "selected_faces": (list,),
-    "recipe": (list,), "previous": (dict, type(None)),
+    "design_notes": (list,), "acceptance": (list,), "notes": (list,), "photo_is_researched": (bool,), "image_kind": (str,), "selected_faces": (list,),
+    "recipe": (list,), "previous": (dict, type(None)), "edits": (list,),
+    "file": (str, type(None)),
     "sync": (str,), "sync_detail": (str,), "document": (str,),
     "last_run": (str,), "stage": (str,), "ended": (str,), "updated": (str,),
 }

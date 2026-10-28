@@ -728,44 +728,32 @@ check("  ...and the corrected plan is what the builder gets",
       and not ctx.design_notes)
 
 # ═══════════════════════════════════════════════════════════════════════════
-section("a box with a lid holds ALL of its article, lying flat")
-# 20261011_214700: a Pi 5 case (85 x 56 x 17.6) with a 6.6 mm cavity was told
-# "A workable cavity: 18 x 56.4 mm across ... 34 mm deep — the article's
-# longest side stood along the opening ... 40% of its length inside": the
-# holder's answer, standing the board on its edge in a box with a lid.
+section("a holder takes a share of its article, and is told the holder's way")
 import design_checks as _dc  # noqa: E402
 _PI_FN = {"holds": "Raspberry Pi 5 board", "mode": "encloses", "access": "+Z",
           "article_mm": [85, 56, 17.6]}
-_BOX = {"steps": ["1. [enclosure] length 95, width 66, height 30, wall 2, "
-                  "closure screws."]}
+
+
 def _mine(found):
     """The findings about the fit itself, not the cavity's bookkeeping."""
     return [f for f in found if "workable cavity" in f.text.lower()
-            or "under the lid" in f.text or "cannot go into" in f.text]
+            or "cannot go into" in f.text]
 
 
-_shallow = _dc._article_fit_findings({**_PI_FN, "cavity_mm": [85.4, 56.4, 6.6]},
-                                     {}, _BOX, "Raspberry Pi 5 board", "+Z", False)
-check("an enclosed article standing out of a lidded box is blocked",
-      any(f.blocking and "does not fit under the lid" in f.text
-          and "18 mm deep along Z" in f.text for f in _mine(_shallow)),
-      [f.text[:120] for f in _shallow])
-check("  ...and the hint lays it flat, all of it inside",
-      any("85.4 x 56.4 mm across" in f.text and "at least 18 mm deep" in f.text
-          for f in _shallow), [f.text for f in _shallow])
-_tight = _mine(_dc._article_fit_findings({**_PI_FN, "cavity_mm": [85, 56, 30]},
-                                         {}, _BOX, "Raspberry Pi 5 board", "+Z", False))
-check("  ...and a board that only goes in on its end is blocked, told to lie flat",
-      any(f.blocking and "lying flat" in f.text and "40%" not in f.text
-          for f in _tight), [f.text for f in _tight])
-check("a lidded box deep enough for all of it is silent",
-      _mine(_dc._article_fit_findings({**_PI_FN, "cavity_mm": [85.4, 56.4, 18]}, {},
-                                      _BOX, "Raspberry Pi 5 board", "+Z", False)) == [])
-check("a holder with no lid still takes a share, and is told the holder's way",
+check("a holder takes a share of its article, and is told the holder's way",
       not any(f.blocking for f in _mine(_dc._article_fit_findings(
           {**_PI_FN, "cavity_mm": [85.4, 56.4, 8]}, {}, {"steps": []},
           "Raspberry Pi 5 board", "+Z", False)))
       and "40% of its length" in _dc.cavity_hint([85, 56, 17.6], "+Z"))
+# Two ways round hold the article; the TIGHTEST is how the part holds it, and
+# the slack of the other must not be reported as the cavity being loose.
+_two_ways = _mine_all = _dc._article_fit_findings(
+    {"holds": "a flat key tag", "mode": "encloses", "access": "+Z",
+     "article_mm": [40, 20, 5], "cavity_mm": [41, 21, 5.5]}, {},
+    {"steps": []}, "a flat key tag", "+Z", False)
+check("an article that fits two ways round is judged by the tighter one",
+      not any("wider than" in f.text for f in _two_ways),
+      [f.text[:160] for f in _two_ways])
 
 
 
@@ -980,50 +968,16 @@ check("the requirements prompt defines the frame for every face",
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-section("a spec opening becomes a face_pocket call by arithmetic, not by model")
+section("a spec opening has a complete place in the part's own frame")
 # 20261013_154755 converted each opening's place three times, by model, in
-# three frames, and never got the volume buttons onto the part. The harness
-# now does the sum once, against the body as built.
-_box = {"min": [-37.8, -75.8, -6.0], "max": [37.8, 75.8, 6.5]}
+# three frames. The spec states it once, in the part's frame; the harness no
+# longer turns it into a call (`opening_pocket_args` is gone), the builder does.
 _place = {f["for"]: design_checks.spec_opening_place(f) for f in _FIXED["features"]}
 check("every opening of the centre-measured spec has a complete place",
       all(_place.values()), _place)
 check("  ...and one with a position missing has none",
       design_checks.spec_opening_place({"type": "opening", "face": "-Y",
                                         "width_mm": 5, "height_mm": 3}) is None)
-_vol, _why = design_checks.opening_pocket_args(_place["volume up"], _box)
-check("a -X wall opening lands ON that wall, 45 along +Y, 6 above the bottom",
-      _vol is not None and _vol["face"] == "left"
-      and (_vol["center_x_mm"], _vol["center_y_mm"], _vol["center_z_mm"])
-      == (-37.8, 45.0, 0.0), (_vol, _why))
-check("  ...its size along the wall first (face_pocket's first axis is Y there)",
-      _vol["length_mm"] == 8 and _vol["width_mm"] == 3 and _vol["shape"] == "rect")
-_usb = design_checks.opening_pocket_args(_place["USB-C"], _box)[0]
-check("a -Y wall opening is on the front face, centred on the line",
-      _usb["face"] == "front" and _usb["center_y_mm"] == -75.8
-      and _usb["center_x_mm"] == 0.0 and _usb["length_mm"] == 12.5, _usb)
-_cam = design_checks.opening_pocket_args(_place["camera"], _box)[0]
-check("a -Z opening takes along_mm in X and across_mm in Y from the centre",
-      _cam["face"] == "bottom" and (_cam["center_x_mm"], _cam["center_y_mm"])
-      == (-20.0, 60.0) and _cam["center_z_mm"] == -6.0, _cam)
-_shifted = {"min": [10.0, 20.0, 5.0], "max": [85.6, 171.6, 17.0]}
-_vol2 = design_checks.opening_pocket_args(_place["volume up"], _shifted)[0]
-check("a part NOT centred on the origin is placed from its own centre and bottom",
-      (_vol2["center_x_mm"], _vol2["center_y_mm"], _vol2["center_z_mm"])
-      == (10.0, 140.8, 11.0), _vol2)
-_off = dict(_place["volume up"], along=80.0)
-check("an opening that does not fit on its wall is refused, not moved",
-      design_checks.opening_pocket_args(_off, _box)[0] is None
-      and "151.6" in design_checks.opening_pocket_args(_off, _box)[1])
-_turned = {"min": [-75.8, -37.8, -6.0], "max": [75.8, 37.8, 6.5]}
-check("  ...and so is the spec's camera on a part turned the other way round",
-      design_checks.opening_pocket_args(_place["camera"], _turned)[0] is None)
-check("a round opening (dia_mm only) is cut round",
-      design_checks.opening_pocket_args(design_checks.spec_opening_place(
-          {"type": "opening", "for": "lanyard", "face": "+Y", "along_mm": 30,
-           "z_mm": 6, "dia_mm": 4}), _box)[0]["shape"] == "round")
-check("no bounding box, no placement",
-      design_checks.opening_pocket_args(_place["USB-C"], {})[0] is None)
 
 
 
@@ -1063,10 +1017,8 @@ check("the screen is left open: its footprint less the lip, on +Z, along the cas
           round(71.6 - 2 * design_checks.SCREEN_LIP_MM, 2)), _scr)
 check("  ...an earpiece hole inside it goes, the camera on the back stays",
       "front speaker" not in _feats and "rear camera" in _feats, list(_feats))
-check("  ...and the screen opening is one the harness can place",
-      design_checks.opening_pocket_args(
-          design_checks.spec_opening_place(_feats["screen"]),
-          {"min": [-76, -38, 0], "max": [76, 38, 12.2]})[0] is not None)
+check("  ...and the screen opening is a complete place on the case's +Z face",
+      (design_checks.spec_opening_place(_feats["screen"]) or {}).get("face") == "+Z")
 check("a spec that already opens the face is left alone",
       design_checks.screen_opening(_scr[0], "iPhone 16", _brief) is None)
 check("a device used through no face, or a part that is not a case, is left alone",
@@ -1212,4 +1164,4 @@ check("  ...and a plain 'camera' on the screen side goes to the back, not into t
       _pc and _pc[0]["features"])
 
 
-raise SystemExit(report(min_checks=158))
+raise SystemExit(report(min_checks=182))

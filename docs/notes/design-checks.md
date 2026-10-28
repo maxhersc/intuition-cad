@@ -2,6 +2,10 @@
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 
+> **Removed 2026-10-23 (OBJECT_TOOLS.md, step 1).** The sections below that describe `plan_repair._board_case_layout` (a known board's posts, pilots, port openings and header slot laid out by the harness), `plan_repair._spec_opening_layout` and `design_checks.opening_pocket_args` (the spec's openings cut by the harness), the pipeline's `harness_actions` path (`_run_harness_actions`, `_harness_owns`, `_harness_twin`), `design_checks.board_case_note`, `_board_case_box_findings` and `spec_openings_from_layout` describe code that no longer exists. They are left as written, as the history of why those were built; the planner and builder now write and cut those steps themselves.
+
+> **Removed 2026-10-27 (OBJECT_TOOLS.md, step 3).** `[enclosure]` (the box-and-lid action, `fusion_actions.enclosure_layout`, `_expand_enclosure`, `ENCLOSURE_SCREWS`, `ENCLOSURE_HEADS`), its `plan_repair` repairs (`_box_size_from_parameters`, `_cavity_from_pockets`, `_lid_is_on_top`, `_enclosure_closes_the_rest`, `_rounded_by_enclosure`, `_box_at_its_corner`, `_corner_over_wall`, `_bodies_named_as_slots`, `_closure_from_screw`, `_box_round_device`, `_box_rounding_said`) and every gate check that read an `[enclosure]` step (`_enclosure_findings`, `_enclosure_lip_promise_findings`, `_enclosure_hand_screws_findings`, `_enclosure_redrill_findings`, `_enclosure_head_findings`, `_asked_closure_findings`, `_unsized_box_findings`, `_boss_clearance_findings`, `_face_position_findings`, `_standoff_boss_findings`, `_device_fit_findings`, `_port_height_findings`, `_enclosure_box`, `box_size`, `spec_from_box`, `device_boss_clash`, `closure_said`, `_rounded_by_construction`, and the `[enclosure]` branches of `refuted_issues`) describe code that no longer exists. They are left as written below, as the history of why they were built. A box with a lid is two bodies from `extrude_rectangle`, `shell_body`, `combine`, `rod`, `hole` and `counterbore`, joined by `hinge`; `_board_hole_findings` and `_port_edge_findings` stay, and now read a board's posts alone (with no box size, a board turned end for end is not told apart from the right way round).
+
 Sections in this file:
 - Design quality (the thing this system is actually for)
 - Every check in this file asks whether the part is CORRECT. None of them ever asked whether it was worth making
@@ -1036,7 +1040,7 @@ belly has a size and a position. The plan is internally complete.
 
 ### What was actually wrong: the catalog told it to
 
-`revolve_curved_profile`'s planner note read, verbatim:
+revolve_curved_profile's planner note read, verbatim:
 
 > Reach for this whenever the side is not a straight line: a waist that narrows
 > to hand width and flares again, **a shoulder that swells before the neck, a
@@ -1086,12 +1090,12 @@ The one thing the note named as the reason to reach for it is the one thing it
 cannot do, and a planner that took the advice would get a straight taper
 silently, with the template confirming it.
 
-What `loft` actually has that `revolve_profile` does not is `base_z_mm`: it
+What `loft` actually has that revolve_profile does not is `base_z_mm`: it
 builds the frustum BETWEEN TWO HEIGHTS, so it is the action for a piece that
 stacks — a neck standing on a body, a flared foot under one. The note now says
 that, says the side is straight, carries `ATTACHMENT`'s overlap rule (a piece
 that merely touches leaves two bodies, at the action most likely to stack one),
-and routes a non-straight side to `revolve_curved_profile` or `revolve_outline`.
+and routes a non-straight side to revolve_curved_profile or `revolve_outline`.
 
 Pinned the same way: `test_actions` reads the frustum formula and the raise out
 of the rendered template, so the note cannot claim a shape the code denies. All
@@ -4209,6 +4213,8 @@ are still estimated and announced as such.
 
 
 ## Why a phone case came out a sharp brick with its holes in the wrong places — 2026-10-14
+
+**Removed 2026-10-24 (OBJECT_TOOLS.md step 2).** `[fitted_case]`, its `plan_repair` repairs (`_fitted_case_from_article`, `_mouth_of_fitted_case`, `_lip_is_the_retainer`, `_finished_by_fitted_case`) and its gate checks (`_fitted_case_findings`, the cavity and release-exemption branches that read it) no longer exist. The text below is the record of why they were written and what the live runs found; the faults under *Openings* and the corner-radius check are not specific to it and stay.
 
 Five logged iPhone 16 cases (20261013_154755 to 20261014_174328), one of them
 finished, all with the same two faults the user saw: the edges were not

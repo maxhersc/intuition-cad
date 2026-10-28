@@ -46,6 +46,9 @@ from rich.live import Live
 from rich.text import Text
 
 import backend
+import design_store
+import edit_record
+import exports
 import filepicker
 import keepawake
 import llm
@@ -586,7 +589,12 @@ class Renderer:
 
     def _on_pipeline_done(self, ev: dict) -> None:
         self._ended = time.monotonic()
-        self._settle("✓", NORM)
+        # A run that did not meet its acceptance list is not a finished one,
+        # and the row that closes it must not look like one (MAX-44).
+        ended = str(ev.get("ended") or "completed")
+        finished = ended == "completed"
+        self._settle("✓" if finished else "✗", NORM if finished else BRIGHT,
+                     "" if finished else ended)
         self._stop_live()
         self.running = False
         summary = _flat(ev.get("summary", ""))
@@ -761,6 +769,21 @@ class Renderer:
             self._v(str(ev.get("text", "")))
             return
         self._note(str(ev.get("text", "")), "·")
+
+    def _on_edit(self, ev: dict) -> None:
+        # The diff of the change just made (`edit_record`): what the recipe
+        # gained, lost and changed, and the part's size before and after. The
+        # app draws Accept / Reject under it; the terminal says it, and the
+        # edit stays in force until the user carries on or says "undo".
+        edit = ev.get("edit") or {}
+        diff = edit.get("diff") or {}
+        self._note(f"edit {edit.get('id', '')}: {diff.get('summary', '')}", "Δ")
+        for action in (diff.get("actions") or [])[:8]:
+            self._v(str(action.get("line", "")))
+
+    def _on_edit_history(self, ev: dict) -> None:
+        # The edit list after a decision. The terminal has nothing to redraw.
+        pass
 
     def _on_escalation(self, ev: dict) -> None:
         self._settle("!", BRIGHT, "needs your call")
@@ -1079,7 +1102,11 @@ def message_box(renderer: Renderer | None = None) -> str | None:
 # Retune that threshold and this has to move with it, or the demo teaches a
 # wrong one.
 
-def run_demo(text: str, sink, pipeline) -> None:
+def run_demo(text: str, sink, pipeline, session=None) -> None:
+    """The scripted run. *session*, when given, is the design the demo belongs
+    to: its edit is written into `session.edits` as a real one is, so the app's
+    Accept and Reject on it reach `pipeline.decide_edit` (which records the
+    decision and, for a demo edit, replays nothing: there is no part)."""
     def step(delay, event):
         time.sleep(delay)
         # The real checkpoint, not a hand-rolled copy of its cancel check —
@@ -1311,6 +1338,38 @@ def run_demo(text: str, sink, pipeline) -> None:
     step(0.6, {"kind": "script_result", "ok": True, "stdout": "Applied PLA Plastic to Bracket", "error": None})
     step(0.3, {"kind": "render"})
 
+    # A change to the finished part, shown as the diff it is (`edit_record`):
+    # a hole made wider and a fillet added, with the part measured before and
+    # after. This is what the app puts Accept and Reject under, and the one
+    # edit event --demo can reach without a CAD.
+    demo_args = {"names": ["length", "width", "thick"], "values_mm": [40, 20, 5]}
+    demo_hole = {"body_name": "Bracket", "center_x_mm": 15, "center_y_mm": 0,
+                 "dia_mm": 4, "more_centers_mm": [[-15, 0]]}
+    before_recipe = [
+        {"action": "user_parameters", "args": demo_args, "plan_step": 1},
+        {"action": "extrude_rectangle", "plan_step": 2,
+         "args": {"body_name": "Bracket", "length_mm": "length",
+                  "width_mm": "width", "height_mm": "thick"}},
+        {"action": "hole", "args": demo_hole, "plan_step": 3}]
+    after_recipe = [
+        before_recipe[0], before_recipe[1],
+        {"action": "hole", "args": {**demo_hole, "dia_mm": 5}, "plan_step": 3},
+        {"action": "fillet_edges", "plan_step": 4,
+         "args": {"body_name": "Bracket", "radius_mm": 2, "where": "top"}}]
+    wider = {**state2, "bodies": [{**state2["bodies"][0], "volume_cm3": 11.9,
+                                   "through_holes": 2}]}
+    record = edit_record.new_record(
+        n=len(getattr(session, "edits", None) or []) + 1, kind="rewind",
+        request="make the mounting holes 5 mm and round the top edges",
+        faces=[], before_recipe=before_recipe, before_plan=None,
+        after_recipe=after_recipe, before_state=state2, after_state=wider)
+    record["demo"] = True
+    if session is not None:
+        edit_record.begin(session.edits, record)
+    step(0.4, {"kind": "edit", "edit": edit_record.public(record),
+               "edits": edit_record.history(getattr(session, "edits", None)
+                                            or [record])})
+
     step(0.5, {"kind": "pipeline_done",
                "summary": "Built L-bracket in PLA Plastic. 1 body in the design."})
 
@@ -1363,6 +1422,9 @@ def run_demo(text: str, sink, pipeline) -> None:
 COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
     "/cad":   "build in Athena's own CAD or in Fusion — /cad athena, /cad fusion",
+    "/export": "save the part as a file — /export step, /export stl, /export 3mf",
+    "/save":  "save the design as a .athena file — /save, or /save <folder>",
+    "/open":  "open a .athena file and rebuild it — /open Mug.athena",
     "/awake": "keep the machine awake until the run ends",
     "/pause": "hold the current run — /pause again to resume",
     "/stop":  "stop the current run",
@@ -1589,6 +1651,74 @@ def run_cad(arg: str, running: bool) -> Text:
     return line
 
 
+# `/export` writes the part beside where the user is: there is no project
+# folder in the terminal, so that is the working directory. What a file is
+# called and when one is refused is `exports.export`, which the Mac app's
+# File > Export asks as well.
+
+def run_export(arg: str, running: bool, sess=None) -> Text:
+    """Apply `/export [step|stl|3mf]`, and return the lines that report it.
+
+    *sess* is the design the terminal's conversation is about
+    (`pipeline.get_session()`): its name names the file, and its snapshot is
+    what says the kernel still holds its part.
+    """
+    words = arg.split()
+    result = exports.export(words[0] if words else "", sess=sess,
+                            running=running)
+    if not result.ok:
+        return _line("not exported — " + result.message)
+    return _line(result.message, NORM)
+
+
+# `/save` and `/open` are the design file (DESIGN_FILES.md). A design the
+# terminal saves goes to the folder it names, else `~/Documents/Athena`: there
+# is no project folder here. What a file holds, when a save is refused and what
+# an open says are `design_store`, which the Mac app asks as well.
+
+def run_save(arg: str, running: bool, sess=None) -> Text:
+    """Apply `/save [folder]`, and return the lines that report it."""
+    if sess is None:
+        return _line("not saved — there is no design yet")
+    folder = arg.strip() or None
+    result = design_store.save(sess, folder=folder, running=running)
+    if not result.ok:
+        return _line("not saved — " + result.message)
+    return _line(result.message, NORM)
+
+
+def save_after_turn(pipeline_module) -> Text | None:
+    """The line to show after a turn that left a part, or None.
+
+    The design is written to its `.athena` file when a turn ends
+    (DESIGN_FILES.md). Silent when nothing was written because nothing
+    changed, and silent for a design with no recipe yet.
+    """
+    try:
+        sess = pipeline_module.get_session()
+        if not backend.is_kernel() or not sess.recipe:
+            return None
+        result = design_store.save(sess)
+    except Exception as exc:        # noqa: BLE001 — a save must not end the turn
+        return _line(f"not saved — {exc}")
+    if result.wrote:
+        return _line(result.message, NORM)
+    return None if result.ok else _line("not saved — " + result.message)
+
+
+def run_open(arg: str, running: bool) -> Text:
+    """Apply `/open <file>`, and return the lines that report it."""
+    path = arg.strip()
+    if not path:
+        return _line("open which file? /open Mug.athena")
+    if running:
+        return _line("not opened — wait for the run to finish, or /stop it")
+    result = design_store.open_file(path)
+    if not result.ok:
+        return _line("not opened — " + result.message)
+    return _line(result.message, NORM)
+
+
 def _slash_completer():
     """Completions for `/`-prefixed input, and nothing otherwise.
 
@@ -1621,8 +1751,13 @@ def _slash_completer():
 
 def run_command(name: str, renderer: Renderer,
                 attachment: Attachment | None = None,
-                keeper: keepawake.Keeper | None = None) -> bool:
-    """Handle a slash command. Returns False when the user wants to quit."""
+                keeper: keepawake.Keeper | None = None,
+                pipeline=None) -> bool:
+    """Handle a slash command. Returns False when the user wants to quit.
+
+    *pipeline* is the running pipeline module, passed in for the reason
+    `main` gives; `/export` reads the conversation's design from it.
+    """
     text = name
     name = text.split()[0].lower()
     if name in {"/exit", "/quit"}:
@@ -1645,6 +1780,14 @@ def run_command(name: str, renderer: Renderer,
             console.print(pick_and_attach(attachment))
     elif name == "/cad":
         console.print(run_cad(text[len(text.split()[0]):], renderer.running))
+    elif name == "/export":
+        console.print(run_export(text[len(text.split()[0]):], renderer.running,
+                                 pipeline.get_session() if pipeline else None))
+    elif name == "/save":
+        console.print(run_save(text[len(text.split()[0]):], renderer.running,
+                               pipeline.get_session() if pipeline else None))
+    elif name == "/open":
+        console.print(run_open(text[len(text.split()[0]):], renderer.running))
     elif name == "/awake":
         keeper = keeper if keeper is not None else keepawake.Keeper()
         console.print(run_awake(text[len(text.split()[0]):], keeper))
@@ -1875,6 +2018,10 @@ class Shell:
         except Exception as exc:        # noqa: BLE001 — top-level worker guard
             self._fail(str(exc), "✗")
         finally:
+            if not self.demo:
+                saved = save_after_turn(self.pipeline)
+                if saved is not None:
+                    self.say(saved)
             # In the `finally`, not on the success path: "until the design is
             # finished OR cancelled" is one condition, and a run that died on a
             # PipelineError must not leave the machine awake as its legacy.
@@ -1952,6 +2099,14 @@ class Shell:
             self._image(text)
         elif name == "/cad":
             self.say(run_cad(text[len(text.split()[0]):], self.renderer.running))
+        elif name == "/export":
+            self.say(run_export(text[len(text.split()[0]):], self.renderer.running,
+                                self.pipeline.get_session()))
+        elif name == "/save":
+            self.say(run_save(text[len(text.split()[0]):], self.renderer.running,
+                              self.pipeline.get_session()))
+        elif name == "/open":
+            self.say(run_open(text[len(text.split()[0]):], self.renderer.running))
         elif name == "/awake":
             self.say(run_awake(text[len(text.split()[0]):], self.awake))
         elif name == "/pause":
@@ -2146,7 +2301,7 @@ def _plain_main(pipeline, args) -> None:
             if not text:
                 continue
             if text.startswith("/"):
-                if not run_command(text, renderer, attachment, keeper):
+                if not run_command(text, renderer, attachment, keeper, pipeline):
                     break
                 continue
             renderer.reset()
@@ -2175,6 +2330,10 @@ def _plain_main(pipeline, args) -> None:
                 renderer.fail(exc)
             finally:
                 renderer.close()
+                if not args.demo:
+                    saved = save_after_turn(pipeline)
+                    if saved is not None:
+                        console.print(saved)
                 # The run is over however it ended, which is exactly the
                 # condition `/awake` was armed against.
                 note = release_awake(keeper)
