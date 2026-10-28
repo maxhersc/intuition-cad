@@ -15,6 +15,11 @@ Athena's checks, Athena would win by grading its own homework
 reference number (a board's holes, a phone's size, a connector's opening)
 comes from the sheet. `test_contracts` pins both.
 
+A BLOCKED ITEM is one whose reference value is blank or disputed
+(`BASELINE_BRIEFS.md` section 12): it carries `"blocked": "<why>"`, is never
+sent to the measurer, and is reported `could_not_measure` with that reason, so
+a sheet with one cannot pass and nothing is ever guessed to fill it.
+
 A RESULT IS ONE OF THREE WORDS: `pass`, `fail`, or `could_not_measure`. The
 third is never folded into the second (the D0 rule: a check that could not
 run is reported as such). A sheet passes only when every measured item
@@ -127,7 +132,7 @@ SPEC: dict[str, tuple[dict, dict]] = {
 }
 
 #: Fields every item may carry whatever its kind.
-COMMON = {"id", "says", "kind", "of", "note"}
+COMMON = {"id", "says", "kind", "of", "note", "blocked"}
 
 
 class SheetError(ValueError):
@@ -364,6 +369,9 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
             problems.append(f"{where}: kind must be one of {list(KINDS)}")
             continue
         if kind == "visual":
+            if "blocked" in item:
+                problems.append(f"{where}: a visual item is not scored here, "
+                                f"so it cannot be blocked")
             continue
         if kind == "edit" and sheet.get("kind") != "edit":
             problems.append(f"{where}: an edit item belongs on an edit sheet")
@@ -373,9 +381,15 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
             problems.append(f"{where}: a {kind} item's 'of' is one of {ofs}")
             continue
         required, optional = SPEC[key]
+        blocked = "blocked" in item
+        if blocked and not (isinstance(item["blocked"], str)
+                            and item["blocked"].strip()):
+            problems.append(f"{where}: blocked must say why, in words")
         for field, ftype in required.items():
             if field not in item:
-                problems.append(f"{where} ({key}) needs {field!r}")
+                # A blocked item is missing its blank value on purpose.
+                if not blocked:
+                    problems.append(f"{where} ({key}) needs {field!r}")
             elif why := _check_value(ftype, item[field], sheet):
                 problems.append(f"{where}: {field} {why}")
         for field, ftype in optional.items():
@@ -388,8 +402,8 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
         if key == "size/hole" and "at_mm" in item and "ref" not in item:
             problems.append(f"{where}: at_mm is read in a reference's frame, "
                             f"so it needs 'ref'")
-        if key.startswith("count/") and key != "count/ribs" and not (
-                {"equals", "min", "max"} & set(item)):
+        if key.startswith("count/") and key != "count/ribs" and not blocked \
+                and not ({"equals", "min", "max"} & set(item)):
             problems.append(f"{where} ({key}) needs equals, min or max")
     return problems
 
@@ -474,6 +488,28 @@ def _visual(item: dict) -> dict:
             "why": "scored by a person blind to condition, not here"}
 
 
+def _blocked(item: dict) -> dict:
+    return {"id": item["id"], "kind": item["kind"], "of": item.get("of"),
+            "says": item["says"], "result": "could_not_measure",
+            "measured": {},
+            "why": "blocked, not measured: " + item["blocked"]}
+
+
+def _in_order(part: dict, measured: list[dict], prefix: str = "") -> list[dict]:
+    """One result per item of *part*, in the sheet's order."""
+    by_id = {r["id"]: r for r in measured}
+    out = []
+    for i in part["items"]:
+        if i.get("kind") == "visual":
+            r = _visual(i)
+        elif "blocked" in i:
+            r = _blocked(i)
+        else:
+            r = by_id[i["id"]]
+        out.append(dict(r, id=prefix + r["id"]) if prefix else r)
+    return out
+
+
 def score_many(pairs: list[tuple[dict, str, str | None]], *,
                sheets_dir: Path | None = None) -> list[dict]:
     """Score several (sheet, step, before) in one measuring process.
@@ -498,7 +534,8 @@ def score_many(pairs: list[tuple[dict, str, str | None]], *,
         for part in parts:
             measured = dict(part)
             measured["items"] = [i for i in part["items"]
-                                 if i.get("kind") != "visual"]
+                                 if i.get("kind") != "visual"
+                                 and "blocked" not in i]
             jobs.append({"sheet": measured, "step": str(step),
                          "before": str(before) if before else None})
     raw = measure(jobs) if jobs else []
@@ -506,12 +543,11 @@ def score_many(pairs: list[tuple[dict, str, str | None]], *,
     for sheet, n in layout:
         chunks = raw[cursor:cursor + n]
         cursor += n
-        by_id = {r["id"]: r for r in chunks[0]}
-        results = [by_id[i["id"]] if i.get("kind") != "visual" else _visual(i)
-                   for i in sheet["items"]]
+        results = _in_order(sheet, chunks[0])
         if n > 1:
-            for r in chunks[1]:
-                results.append(dict(r, id="base:" + r["id"]))
+            results += [r for r in _in_order(
+                _base_sheet(sheet, sheets_dir), chunks[1], "base:")
+                if r["result"] != "for_a_person"]
         out.append(_summarise(sheet, results))
     return out
 
