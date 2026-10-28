@@ -29,7 +29,7 @@ is the same kernel with a far smaller surface, pip-installable, and trivially
 testable. It loses on two things this product has: it is a library, so there is
 nothing to fork and no application for the user to open the part in, and it
 has no assembly solver, so hinges, joint limits and gear trains (9 assembly
-and 8 mechanism actions of the catalog's 41) would have to be built from
+and 8 mechanism actions of the catalog's 40) would have to be built from
 nothing.
 
 ## 2. What "fork" should mean
@@ -167,7 +167,7 @@ them.**
    `top_opening_mm2`, `through_holes`, `max_overhang_deg`, `disjoint_lumps`,
    `tangent_edges`, `fillet_radii_mm`, `open_ends`, ...). All of them are
    arithmetic over faces, edges, loops and shells, which OpenCASCADE exposes.
-3. **The action catalog's public face**: the 41 ids, their slots, their planner
+3. **The action catalog's public face**: the 40 ids, their slots, their planner
    notes and their outcome guards. Plans, the gate, `run_actions` batching and
    the recipe trim all key on these.
 
@@ -432,7 +432,7 @@ that Athena starts itself. Fusion is still the default and is untouched.
 | 0 spike | done (section 9) |
 | 1 the seam | done differently: `backend.py` is the switch and `llm.py` routes each bridge function. Nothing was extracted into a new module |
 | 2 the bridge and the state | done: `kernel_client.py`, `kernel/athena_kernel/server.py`, `model.py`, `state.py` |
-| 3 to 6 the catalog | done: all 42 actions (41 now: `sweep_handle` was removed, MAX-26) run on the kernel (`enclosure` as the kernel operations it expands into) |
+| 3 to 6 the catalog | done: all 42 actions (41 now: `sweep_handle` was removed, MAX-26) run on the kernel (`enclosure` was removed in OBJECT_TOOLS.md step 3: 40 now) |
 | 7 preflight and prompts | partly: a kernel preflight, and kernel sheets for the geometry builder, the materials builder and the materials planner. The planner, the gate and the reviewers read the same text as on Fusion |
 | 8 display | mostly: the kernel tessellates and draws the four review views; the bridge sends the mesh after every change; the Mac app draws it in the conversation, has a CAD picker in Settings, and its onboarding no longer asks for Fusion when Athena's own CAD is chosen. The app has not been looked at on a screen |
 | 9 the fork | not started |
@@ -688,7 +688,7 @@ Each step is its own commit or PR, suite green per commit.
    **Done 2026-10-27 (MAX-57).** `Action.kernel_only` marks an action that
    exists only as a kernel operation: Fusion's `ids()`, `get()` and
    `available()` leave it out and `render` refuses it with a message saying
-   Fusion is frozen. `tests/test_fusion_freeze.py` holds the set of 41 actions
+   Fusion is frozen. `tests/test_fusion_freeze.py` holds the set of 40 actions
    that have a Fusion template and fails by name when a new id gains one
    (shown failing on a catalog entry added on purpose, with the refusal
    removed, and with the Fusion listing unfiltered). A kernel-only action must

@@ -17,7 +17,7 @@ file, and the file is OPENED. What is asserted is what a user depends on:
   * A STEP THAT FAILS TO REPLAY IS NAMED, and the file is left byte for byte as
     it was; a file that cannot be read at all is refused; neither touches a
     design that is open.
-  * THE LONGEST RECIPE (the Pi 5 case, 22 entries) reopens as the same part.
+  * THE LONGEST RECIPE (the Pi 5 case, 28 entries) reopens as the same part.
 
 SKIPS when no kernel is installed.
 """
@@ -446,7 +446,7 @@ case = S.DesignSession(id="pi5-case", brief=pi5["brief"],
                        requirements=pi5["requirements"], plan=pi5["plan"],
                        materials_plan=pi5["materials_plan"], recipe=pi5["recipe"])
 error, entries, built_state = pipeline.replay_recipe(case)
-check("the Pi 5 case's recipe (22 entries) builds", not error and len(entries) == 22,
+check("the Pi 5 case's recipe (28 entries) builds", not error and len(entries) == 28,
       error)
 case.recipe = entries
 saved = design_store.save(case, folder=PROJECT)
@@ -454,7 +454,7 @@ check("it is saved", saved.ok and saved.wrote, saved.message)
 PI5_STATE = state_now("pi5-case")
 quit_app()
 opened = design_store.open_file(saved.path)
-check("it reopens", opened.ok and "22 steps replayed" in opened.message, opened.message)
+check("it reopens", opened.ok and "28 steps replayed" in opened.message, opened.message)
 check("...as exactly the part that was saved, every body",
       same_part(PI5_STATE, state_now("pi5-case"))[0]
       and len(PI5_STATE["bodies"]) >= 2, same_part(PI5_STATE, state_now("pi5-case")))
@@ -466,7 +466,7 @@ check("...with the material the plan chose, which a replay has to give the "
       == [b.get("material") for b in PI5_STATE["bodies"]],
       ([b.get("material") for b in PI5_STATE["bodies"]],
        [b.get("material") for b in after_pi5["bodies"]]))
-print(f"      Pi 5 case, 22 entries: editable {opened.seconds} s after opening")
+print(f"      Pi 5 case, 28 entries: editable {opened.seconds} s after opening")
 check("the replay of the real case was a few seconds, not minutes",
       opened.seconds < 120, opened.seconds)
 

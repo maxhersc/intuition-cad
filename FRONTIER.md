@@ -632,8 +632,8 @@ vocabulary to think in.
 - **About 17 are named after one kind of part.** Vessels: `revolve_profile`
   (rim and foot diameters), `revolve_curved_profile` (bulge), `clear_void`.
   Mugs: `sweep_handle`. Bands on a round body: `flute_band`, `groove`,
-  `radial_ribs`, `perforate_surface`. Case macros: `enclosure`,
-  `hinge`, `pin_socket`. Gears: `spur_gear`, `stack_gear`,
+  `radial_ribs`, `perforate_surface`. Case macros: `enclosure`
+  (removed, OBJECT_TOOLS.md step 3), `hinge`, `pin_socket`. Gears: `spur_gear`, `stack_gear`,
   `gear_train`, `assemble_gears`.
 - **The general ones are narrower than they look.** Most shapes start on a
   horizontal plane at a `base_z`; only `face_pocket`, `rod` and `angled_cut`

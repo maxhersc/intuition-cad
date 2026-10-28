@@ -353,12 +353,79 @@ and still belong to question 2 of section 8.
 
 ## 14. Still not done (2026-10-27)
 
-Steps 3 (`enclosure`) and 4 (`revolve_profile`, `revolve_curved_profile`,
-`clear_void`) are not done here: they do not wait for the core operations, they
-wait for their own live checks. Step 6 and questions 1-6 of section 8 are
+Step 3 (`enclosure`) is done, section 15. Step 4 (`revolve_profile`,
+`revolve_curved_profile`, `clear_void`) is not done here: it does not wait for the core operations, it
+waits for its own live check. Step 6 and questions 1-6 of section 8 are
 unanswered. `emboss_text`, `rod`, `extrude_ellipse`, `extrude_polygon`,
 `extrude_outline` and the revolves were not re-implemented on the core:
 `extrude_ellipse` has a `rotate_deg` the profile does not, and each of the
 others carries guards and refusal texts that tests, recipes and
 `face_origin` read; moving them would change those messages for no new
 capability.
+
+## 15. Step 3 done: `enclosure` removed (2026-10-28)
+
+Removed: the `enclosure` catalog action and its Fusion expansion (Fusion's
+frozen set is 40), `fusion_actions.enclosure_layout`,
+`enclosure_head_problem` and the screw and head tables; eleven `plan_repair`
+repairs; `design_checks`' enclosure checks and every check that could only read a
+box through an `[enclosure]` step (`_enclosure_box` and the nine or so checks
+built on it); the planner's "ONE [enclosure] step" paragraph and two sentences
+of `design_knowledge`; the live-Fusion self-test cases; and their tests. The
+full reference list, with counts per file, is in the commit message.
+`ops.py` had no operation to remove: `enclosure` was an `expand=` action over
+`extrude_rectangle`, `shell_body`, `combine`, `rod`, `hole` and `counterbore`.
+
+Differences from section 3 worth knowing. The note counted eight repairs and
+"five or six" checks; there were eleven repairs and about twenty checks, because
+three repairs the note filed under "general hygiene" (`_box_at_its_corner`,
+`_corner_over_wall`, `_bodies_named_as_slots`) act on an `enclosure` step only,
+and the checks on a screwed box's bosses, openings, device fit and port heights
+read the box size through the one `[enclosure]` reader. All gone with it.
+Two checks that are not about an `enclosure` lost what they got from it:
+`_board_hole_findings` and `_port_edge_findings` now read a board's posts alone.
+Without a box size they cannot tell a board from the same board turned end for
+end, so a port in a wall that is right for only one of the two turns is no
+longer flagged. `_article_fit_findings` lost its "a box with a lid holds ALL of
+its article" case, which only an `[enclosure]` step switched on.
+
+**Saved designs.** One checked-in recipe names `enclosure`:
+`tests/fixtures/pi5_case_20261014_000458.json`. It is recorded as the seven
+general operations the step expanded into (22 entries become 28, same sizes).
+No hidden replay-only shim (section 8, question 1): a saved recipe that names
+it fails on open with the step named.
+
+**Live check, the hinged box brief** (`BASELINE_BRIEFS.md` brief 4 in commit
+dd57626: "A small hinged box for earrings and jewellery, 80 mm long x 60 mm wide
+x 45 mm tall outside, with 2 mm walls and a pin hinge along the back edge. 3D
+printed in PETG."), kernel backend, `nvidia/nemotron-3.5-super-vl-120b-a12b`,
+one run each, `AI_CAD_MODEL_TIMEOUT=1200`:
+
+| | before (bfd4a34, `enclosure`) | after (2f19a11) |
+|---|---|---|
+| plan | `[enclosure]` (lid 4) + detent `[extrude_profile]` + 3 `[fillet_edges]` + `[hinge]` + 3 `[make_component]` + `[joint]` + `[joint_limit]` | `[extrude_rectangle]` base + `[shell_body]` + `[extrude_rectangle]` lid + `[fillet_edges]` / `[chamfer_edges]` + `[hinge]` + 2 `[make_component]` + `[joint]` + `[joint_limit]` |
+| gate | rejected once, passed on round 2 | rejected once, passed on round 2 |
+| build | 19 steps, 18 scripts, 2 failures | 18 steps, 17 scripts, 1 failure (an R2 fillet refused, set aside) |
+| bodies | 3: Base, Lid, Pin (all filed) | 3: Base, Lid, HingePin (the pin is not filed as a part) |
+| size, with knuckles | 80 x 69.8 x 45.7 | 80 x 67.8 x 45.7 |
+| joint | `LidHinge`, revolute | `LidHinge`, revolute |
+| geometry review | 2 issues (a "handle" read off the knuckles, fillet radii), accepted as it stood | passed |
+| working time, tokens | 3,829 s, 548,687 | 1,568 s, 424,825 |
+
+With `enclosure` gone the agent builds the base block, shells it open at the top,
+stands the lid plate on the rim and calls `hinge` on the pair: the hinged box is
+buildable from the general operations. It did not build a lip or screw bosses,
+which the brief does not ask for. Where it differs from the `enclosure` run is the
+parts it was never given: it did not file the pin as a part, and the lid is 3 mm
+where the earlier run chose 4. One run each on a gateway that returned
+connection errors and took 15 to 60 minutes for a planner call, so the time and
+token rows say little. A first "after" attempt (a second run) spent its 90
+minute budget in planning, with planner calls of 1,000 s, and built nothing; it
+was repeated with `AI_CAD_MAX_RUN_SECONDS=14400`, which is the run in the table.
+No acceptance sheet exists for this brief, so none of this was scored: the sizes
+above are read from the replayed `.athena` files.
+
+## 16. Still not done (2026-10-28)
+
+Step 4 (the vessel makers), step 6 and questions 1-6 of section 8 remain.
+`gear_train` is still a frame plate and a mechanism in one action (question 4).

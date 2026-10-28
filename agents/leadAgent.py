@@ -237,7 +237,7 @@ split   takes ONE centre out of a `hole` that cuts several at once (`centre`
   back with the reason: keep every change that was right, fix only what the
   reason names, and write the list again. Do not switch to a different
   approach because one change was refused; a slot of an action you already
-  have (an enclosure's `screw_head`, say) is often the whole answer.
+  have (a hole's `dia_mm`, say) is often the whole answer.
 - A size the user did not give is yours to choose only where the change cannot
   be made without one; say what you chose when the harness reports back.
 - A change no action in the catalog can make is an `amend`; a different form

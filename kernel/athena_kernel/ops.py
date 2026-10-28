@@ -386,7 +386,7 @@ def _largest_that_takes(shape, kind, size, picked):
     """The largest smaller size, to 0.1 mm, that breaks every picked edge.
 
     A refusal that only says "use a smaller radius" leaves the builder to
-    guess: on a 1.8 mm [enclosure] wall it guessed 0.9 after 1.0, failed
+    guess: on a 1.8 mm box wall it guessed 0.9 after 1.0, failed
     again, and the step was set aside with every edge sharp. The size that
     fits is a fact the kernel can find in a few tries, so it says it.
     """
@@ -508,7 +508,7 @@ def _finish(body_name, size, where, kind, edges=None):
         picked, desc = helpers.pick_edges(shape, where)
     if not picked:
         # ALREADY ROUND IS NOT A FAILURE. When every edge the selection names
-        # is the seam of a round already there (an `[enclosure]` box's
+        # is the seam of a round already there (a rounded box's
         # corners), there is nothing to break and the step's intent stands
         # built: say so, change nothing, and let the build go on.
         smooth, smooth_desc = helpers.pick_edges(shape, where, include_smooth=True)
@@ -1881,8 +1881,8 @@ def counterbore(body_name, center_x_mm, center_y_mm, clearance_dia_mm,
                 head_dia_mm, head_depth_mm):
     """A through hole for a screw's shank with a recess for its head.
 
-    OR THE RECESS ALONE, OVER A HOLE ALREADY THERE. `[enclosure]` with screws
-    drills the lid's clearance holes itself, and a counterbore centred on one
+    OR THE RECESS ALONE, OVER A HOLE ALREADY THERE. A lid whose clearance holes
+    are already drilled, and a counterbore centred on one
     of them adds no new passage — so the old test, "the part must gain a
     hole", refused every correctly placed counterbore as having "clipped an
     edge". 20261012_231545's builder then moved the centre four times, never

@@ -721,23 +721,6 @@ CATALOG_GROUPS = [
         ("joint_limit", {"joint_name": "LidHinge", "min_angle_deg": 0,
                          "max_angle_deg": 110}),
     ], {"components": 2, "joints": 1, "component_bodies": 2}),
-    # THE ENCLOSURE MACRO, both ways it is used. Screws is the closure with
-    # the most pieces — a shelled base, a lid on its rim, four bosses fused
-    # into the corners, four pilots and four lid holes — so a piece that
-    # fused nothing or split a body shows here as a count other than two.
-    ("an enclosure: a base, a lid on its rim, corner bosses and lid holes", 2, [
-        ("enclosure", {"length_mm": 93.5, "width_mm": 65, "height_mm": 30,
-                       "closure": "screws", "corner_r_mm": 5}),
-    ]),
-    # PLAIN, then the [hinge] it exists for: the hinge refuses a lid that is
-    # not standing on its base and flush on the hinge side, so this is the
-    # proof that the enclosure leaves both parts where a hinge can find them.
-    ("an enclosure with a hinged lid: plain closure, then knuckles and pin", 3, [
-        ("enclosure", {"length_mm": 80, "width_mm": 60, "height_mm": 40,
-                       "closure": "plain", "base_body": "Box"}),
-        ("hinge", {"base_body": "Box", "lid_body": "Lid", "edge": "max_y",
-                   "pin_dia_mm": 4}),
-    ]),
     # A SECOND joint kind, because `joint_limit` reads a different Fusion
     # object for a slider than for a revolute (`slideLimits` vs
     # `rotationLimits`) and converts a different unit (mm vs degrees) — the
