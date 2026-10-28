@@ -75,8 +75,8 @@ default. On the kernel there is no CAD window, so the Mac app draws the part
 itself, and the review pictures are drawn by the kernel and written to the same
 `latest_render*.png` files.
 
-All 41 catalog actions have a kernel implementation; `enclosure`
-expands into kernel operations. The kernel test modules (`tests/test_kernel*.py`)
+All 40 catalog actions that have a Fusion template have a kernel implementation;
+`gear_train` and `assemble_gears` expand into kernel operations. The kernel test modules (`tests/test_kernel*.py`)
 drive a real kernel and skip when none is installed.
 
 ---
@@ -581,14 +581,14 @@ The design and the reasoning come from [Meta-Harness](https://arxiv.org/abs/2603
 
 ## Supported Operations
 
-The pipeline builds through `fusion_actions.py`'s **catalog** of 42 typed,
+The pipeline builds through `fusion_actions.py`'s **catalog** of 40 typed,
 self-verifying operations. The builder names an action and fills its slots, and
 each action checks its own outcome and raises rather than reporting success on a
 shell that shelled nothing or a join that left two bodies.
 
 - **Bodies**: revolve (straight, stepped and curved profiles, and outlines),
   extrude (rectangle, polygon, ellipse, arbitrary outline), loft, sweep a handle,
-  rods, shelled bodies and enclosures
+  rods and shelled bodies
 - **Cuts & features**: hole, pocket (cut and face), slot, groove, flute band,
   counterbore, void clearing, angled cut, perforated surfaces, radial ribs, chamfer,
   fillet, engraved or raised text

@@ -3882,24 +3882,12 @@ def stage_plan(ctx: PipelineContext, feedback: list[str] | None = None,
     # Steps in an order that cannot run, fixed here rather than paid for with
     # a gate round each: see `plan_repair`. The reviewer reads the repaired
     # plan, and a replan starts from it as YOUR PREVIOUS PLAN.
-    before = design_checks.box_size(ctx.plan)
     copied = design_checks.article_into_plan(ctx.plan, ctx.requirements)
     ctx.plan, repairs = plan_repair.repair(ctx.plan, ctx.requirements)
     if copied:
         repairs = [copied] + repairs
     for note in repairs:
         emit("note", text=f"fixed in the plan: {note}")
-    # A BOX THE HARNESS RESIZED IS THE SPEC'S SIZE FROM HERE ON. The gate's
-    # reviewer reads the spec, and rejected a Pi 4 case the repair had grown
-    # to 101x69x28 for not being the spec's 93x64x24 (20261012_142145). Only
-    # the repair's own change: a size the planner chose itself is the
-    # reviewer's to judge against the spec.
-    after = design_checks.box_size(ctx.plan)
-    if after is not None and after != before:
-        resized = design_checks.spec_from_box(ctx.requirements, ctx.plan, ctx.brief)
-        if resized:
-            ctx.requirements, note = resized
-            emit("note", text="Spec corrected: " + note)
     if repairs:
         _trail(ctx, f"plan repaired without a model call: {len(repairs)} fix(es)")
     emit("plan", parameters=ctx.plan["parameters"], steps=ctx.plan["steps"],
@@ -4040,12 +4028,6 @@ def stage_design_gate(ctx: PipelineContext, log, light: bool = False) -> dict:
     """
     verdict = _light_gate(ctx, log) if light else _design_gate_rounds(ctx, log)
     ctx.gated = _plan_substance(ctx.plan)
-    # The approved box is the case's size: the inspector reads the spec, and
-    # held a Pi 4 case the harness had grown to 101x69 to the spec's 93x64.
-    resized = design_checks.spec_from_box(ctx.requirements, ctx.plan, ctx.brief)
-    if resized:
-        ctx.requirements, note = resized
-        emit("note", text="Spec corrected: " + note)
     return verdict
 
 
@@ -5723,7 +5705,7 @@ def _finishing_to_skip(steps: list[dict], window: int) -> int | None:
     six openings cut in it, each refused with "resending this cannot
     succeed", then rewinds and a stall before the step was set aside. Edge
     breaks are the most-failed actions on a shelled box (about a third of
-    their attempts on an `[enclosure]` base or lid fail), and a part without
+    their attempts on a shelled box fail), and a part without
     one is still the part. So a fillet or chamfer step refused twice is set
     aside without waiting for a stall, and even when it is the plan's last
     step — the builder is told so and finishes.

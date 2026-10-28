@@ -106,12 +106,6 @@ SAMPLE = {
     # Between two gears the values are DERIVED, so the sample leaves them out.
     "motion_link": {"link_name": "Mesh12", "joint_one": "J1",
                     "joint_two": "J2"},
-    # Off the default on every slot a sample can reach, screws so every
-    # piece renders, and an off-centre box so the bosses follow the centre.
-    "enclosure": {"length_mm": 93.5, "width_mm": 65, "height_mm": 30,
-                  "closure": "screws", "wall_mm": 2.4, "lid_mm": 2.5,
-                  "corner_r_mm": 5, "center_x_mm": 10, "center_y_mm": -4,
-                  "screw": "M2.5", "base_body": "Case", "lid_body": "Cover"},
     "hinge": {"base_body": "Box", "lid_body": "Lid", "edge": "max_x",
               "pin_dia_mm": 4, "knuckles": 3, "span_mm": 40,
               "clearance_mm": 0.3, "gap_mm": 0.5, "wall_mm": 2.4,
@@ -8669,12 +8663,6 @@ check("  ...and every action with a note has it",
 # 33,000 on 2026-10-14 for the seventh, fitted_case: every logged phone case
 # composed its case from square blocks, and a reviewer that cannot see the
 # action keeps prescribing the blocks, the cavity cut and the lip piecemeal.
-# 20261012: three of three Pi 4 case plans built their own box, so the board
-# layout (which read [enclosure]) never ran. The layout is gone (OBJECT_TOOLS.md
-# step 1), so the note no longer makes a board's case [enclosure]'s ALWAYS.
-check("the box action no longer tells the planner a board's case is ALWAYS it",
-      "for a board's case" not in fusion_actions.get("enclosure").planner_note
-      and "lays those out" not in fusion_actions.get("enclosure").planner_note)
 check("  ...and it stays within the gate's budget", len(_RV) < 33_000,
       f"{len(_RV):,}")
 
@@ -10081,137 +10069,4 @@ check("  ...while a plan with neither still blocks on D1", any(
 check("the note tells the planner to write no fillet after it",
       "write no fillet step" in fusion_actions.get("gear_train").planner_note)
 
-# ═══════════════════════════════════════════════════════════════════════════
-section("[enclosure]: the box and its lid, every number derived once")
-
-_enc = fusion_actions.get("enclosure")
-_enc_defaults = {sl.name: sl.default for sl in _enc.slots}
-
-
-def _enc_layout(**args):
-    return fusion_actions.enclosure_layout({**_enc_defaults, **args})
-
-
-def _enc_refused(**args) -> str:
-    try:
-        fusion_actions.enclosure_layout({**_enc_defaults, **args})
-    except fusion_actions.ActionError as exc:
-        return str(exc)
-    return ""
-
-
-# 20261008_181909's case: a Pi 5, 85 x 56 x 17, in 93.5 x 65 x 30.
-_pi = dict(length_mm=93.5, width_mm=65, height_mm=30, corner_r_mm=5)
-_k = _enc_layout(closure="screws", **_pi)
-check("height is the CLOSED box: the base stops a lid below it",
-      _k["base_h"] == 28.0 and _k["height"] == 30.0, _k)
-check("the cavity is length/width less two walls, depth less lid and floor",
-      _k["cavity"] == (89.5, 61.0, 26.0), _k["cavity"])
-check("an M3 is a Ø2.5 pilot under a Ø3.4 clearance hole",
-      (_k["pilot"], _k["clearance"]) == (2.5, 3.4), _k)
-check("four bosses, one per corner, symmetric about the centre",
-      len(_k["bosses"]) == 4
-      and sorted(abs(x) for x, _ in _k["bosses"]) == [42.22] * 4
-      and sorted(abs(y) for _, y in _k["bosses"]) == [27.97] * 4,
-      _k["bosses"])
-# The fault the Pi case was rejected for: holes over open cavity. Each boss
-# reaches into both walls, and the pilot stays inside the boss.
-for _x, _y in _k["bosses"]:
-    _wall_x = 89.5 / 2 - abs(_x)          # boss centre to the inner X wall
-    _wall_y = 61.0 / 2 - abs(_y)
-    check(f"the boss at ({_x}, {_y}) bites both walls",
-          _wall_x < _k["boss_dia"] / 2 and _wall_y < _k["boss_dia"] / 2,
-          (_wall_x, _wall_y, _k["boss_dia"]))
-check("the pilot leaves boss round it on every side",
-      _k["boss_dia"] - _k["pilot"] >= 2 * 2.0, _k)
-_big = _enc_layout(closure="screws", **{**_pi, "corner_r_mm": 12})
-check("a big corner radius moves the boss along the diagonal, out of the "
-      "wall and into the cavity's own rounded corner",
-      _big["inset"] > _k["inset"], (_big["inset"], _k["inset"]))
-check("the bosses follow the box's centre",
-      _enc_layout(closure="screws", center_x_mm=10, **_pi)["bosses"][0][0]
-      == round(10 - 42.22, 2))
-
-_lip = _enc_layout(closure="lip", **_pi)["lip"]
-check("the lip sits inside the walls by the clearance on each side",
-      _lip["outer"] == (93.5 - 2 * 2.2, 65 - 2 * 2.2), _lip)
-check("...and is a ring a wall thick", _lip["inner"] == (85.1, 56.6), _lip)
-
-check("a box with no room for a cavity is refused",
-      "no cavity" in _enc_refused(closure="plain", length_mm=50, width_mm=40,
-                                  height_mm=4), _enc_refused(
-          closure="plain", length_mm=50, width_mm=40, height_mm=4))
-check("a lip deeper than the box is refused",
-      "does not fit" in _enc_refused(closure="lip", lip_mm=30, **_pi))
-check("bosses that would collide are refused",
-      "do not fit" in _enc_refused(closure="screws", length_mm=16,
-                                   width_mm=16, height_mm=20, screw="M4",
-                                   corner_r_mm=0))
-check("a base and lid of one name are refused",
-      "TWO parts" in _enc_refused(closure="plain", lid_body="Base", **_pi))
-
-
-def _pieces(closure, **more):
-    return [sid for sid, _ in fusion_actions._expand_enclosure(
-        {**_enc_defaults, "closure": closure, **_pi, **more})]
-
-
-check("plain is the base, its shell and the lid",
-      _pieces("plain") == ["extrude_rectangle", "shell_body",
-                           "extrude_rectangle"], _pieces("plain"))
-check("lip adds a ring cut from a block and joined to the lid",
-      _pieces("lip")[3:] == ["extrude_rectangle", "extrude_rectangle",
-                             "combine", "combine"], _pieces("lip"))
-check("screws add four bosses, four pilots and four lid holes",
-      _pieces("screws")[3:] == ["rod"] * 8 + ["hole"] * 4, _pieces("screws"))
-check("every piece is one the macro declares it uses",
-      {p for c in ("plain", "lip", "screws") for p in _pieces(c)}
-      | set(_pieces("screws", screw_head="counterbore", lid_mm=4))
-      == set(_enc.uses))
-
-# 20261012_231545: the lid's own holes were drilled by the enclosure, and a
-# later [counterbore] step at the builder's guess of the corners never landed
-# on them. The screw heads are the enclosure's to sink, at its own bosses.
-_sunk = fusion_actions._expand_enclosure(
-    {**_enc_defaults, "closure": "screws", "screw_head": "counterbore",
-     "lid_mm": 4, **_pi})
-check("screw_head counterbore sinks the heads in the lid holes, not beside them",
-      [sid for sid, _ in _sunk][3:] == ["rod"] * 8 + ["counterbore"] * 4
-      and [(a["center_x_mm"], a["center_y_mm"]) for sid, a in _sunk
-           if sid == "counterbore"]
-      == _enc_layout(closure="screws", **_pi)["bosses"]
-      and all(a["body_name"] == "Lid" and a["clearance_dia_mm"] == 3.4
-              and (a["head_dia_mm"], a["head_depth_mm"]) == (6.0, 3.0)
-              for sid, a in _sunk if sid == "counterbore"), _sunk)
-check("plain screw heads are still clearance holes",
-      _pieces("screws", screw_head="plain")[-4:] == ["hole"] * 4)
-_thin = _enc_refused(closure="screws", screw_head="counterbore", lid_mm=3,
-                     **_pi)
-check("a lid too thin to sink an M3 head flush is refused with the thickness "
-      "to use", "at least 4 mm thick" in _thin and "lid_mm is 3" in _thin,
-      _thin)
-check("...and the same lid with plain heads is fine",
-      _enc_refused(closure="screws", lid_mm=3, **_pi) == "")
-check("an M4 head wants a 5 mm lid",
-      "at least 5 mm" in _enc_refused(closure="screws", screw="M4",
-                                      screw_head="counterbore", lid_mm=4.5,
-                                      **_pi))
-check("the planner is told the slot exists and what lid it needs",
-      "screw_head `counterbore`" in _enc.planner_note
-      and "lid 4 for M3" in _enc.planner_note
-      and "screw_head counterbore" in fusion_actions.get(
-          "counterbore").planner_note)
-_lid = fusion_actions._expand_enclosure(
-    {**_enc_defaults, "closure": "plain", **_pi})[2][1]
-check("the lid stands ON the base's rim — never extruded from z=0",
-      _lid["base_z_mm"] == 28.0, _lid)
-check("the planner is told height includes the lid, and not to list the lid "
-      "as closing the access",
-      "lid included" in _enc.planner_note
-      and "NOT listed under closed_by" in _enc.planner_note)
-
-# 1560 -> 1520: the recipe and topic trimming checks were removed with the
-# machinery (the builder is actions-only, so there is no script sheet to trim).
-
-
-raise SystemExit(report(min_checks=1608))
+raise SystemExit(report(min_checks=1563))

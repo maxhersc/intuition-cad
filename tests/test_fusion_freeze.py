@@ -31,10 +31,11 @@ SAVED = os.environ.pop("AI_CAD_BACKEND", None)
 
 #: Every action that has a Fusion template or expansion, as of 2026-10-27.
 #: This list does not grow. (`fitted_case` left it when OBJECT_TOOLS.md step 2
-#: deleted it: 43 became 42.)
+#: deleted it: 43 became 42; `sweep_handle` left with step 5: 41; `enclosure`
+#: left with step 3: 40.)
 FROZEN = frozenset({
     "angled_cut", "assemble_gears", "chamfer_edges", "clear_void", "combine",
-    "counterbore", "cut_pocket", "delete_bodies", "emboss_text", "enclosure",
+    "counterbore", "cut_pocket", "delete_bodies", "emboss_text",
     "extrude_ellipse", "extrude_outline", "extrude_polygon",
     "extrude_rectangle", "face_pocket", "fillet_edges",
     "flute_band", "gear_train", "groove", "hinge", "hole", "joint",
@@ -50,8 +51,8 @@ section("The set of actions with a Fusion template is pinned")
 
 catalog = fusion_actions.ACTIONS
 ids = [a.id for a in catalog]
-check("the frozen list is the 41 actions that have a Fusion template",
-      len(FROZEN) == 41)
+check("the frozen list is the 40 actions that have a Fusion template",
+      len(FROZEN) == 40)
 check("every catalog id is unique", len(ids) == len(set(ids)))
 
 templated = {a.id for a in catalog if not a.kernel_only}

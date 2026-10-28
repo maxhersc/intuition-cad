@@ -2077,121 +2077,52 @@ check("a part that does not exist cannot be unfiled",
           "ops.unfile_component(component_name='Nope')"))
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("An enclosure: base, lid on its rim, and how they are held")
+section("A box and its lid from the general operations, and the hinge on it")
 
 import fusion_actions  # noqa: E402
 
-_ENC = dict(length_mm=93.5, width_mm=65, height_mm=30, corner_r_mm=5)
 
-
-def _refuse_enclosure():
-    try:
-        enclosed("screws", length_mm=16, width_mm=16, height_mm=20,
-                 corner_r_mm=0, screw="M4")
-    except fusion_actions.ActionError as exc:
-        return str(exc)
-    return ""
-
-
-def enclosed(closure, **more):
-    """`[enclosure]` as the kernel runs it: the catalog's own expansion,
-    rendered on the kernel backend, one call per piece."""
-    saved = os.environ.get("AI_CAD_BACKEND")
-    os.environ["AI_CAD_BACKEND"] = "kernel"
-    try:
-        script = fusion_actions.render(fusion_actions.get("enclosure"),
-                                       {**_ENC, "closure": closure, **more})
-    finally:
-        if saved is None:
-            os.environ.pop("AI_CAD_BACKEND")
-        else:
-            os.environ["AI_CAD_BACKEND"] = saved
+def lidded_box(length_mm=93.5, width_mm=65, height_mm=30, wall_mm=2,
+               lid_mm=2, corner_r_mm=5):
+    """What `enclosure` used to be one step for (OBJECT_TOOLS.md step 3): the
+    base shelled open at the top, and the lid standing on its rim, each made
+    with the operation that makes any shape."""
     fresh()
-    return ok(script)
+    base_h = height_mm - lid_mm
+    box = (f"length_mm={length_mm}, width_mm={width_mm}, "
+           f"corner_r_mm={corner_r_mm}")
+    ok(f"ops.extrude_rectangle(body_name='Base', {box}, height_mm={base_h}, "
+       f"base_z_mm=0)")
+    ok(f"ops.shell_body(body_name='Base', wall_mm={wall_mm}, open_face='top')")
+    return ok(f"ops.extrude_rectangle(body_name='Lid', {box}, "
+              f"height_mm={lid_mm}, base_z_mm={base_h})")
 
 
 PROBE = ("b, l = body('Base'), body('Lid')\n"
          "print('overlap', round(b.common(l).Volume, 4))\n")
-for closure in ("plain", "lip", "screws"):
-    reply = enclosed(closure)
-    state = reply["state"]
-    base, lid = body(state, "Base"), body(state, "Lid")
-    check(f"{closure}: it builds, as exactly a base and a lid",
-          reply["status"] == "success" and names(state) == ["Base", "Lid"],
-          names(state))
-    check(f"{closure}: the base is 93.5 x 65 x 28, hollow and open at the top",
-          base["bounding_box_mm"] == {"min": [-46.75, -32.5, 0.0],
-                                      "max": [46.75, 32.5, 28.0]}
-          and base["top_opening_mm2"] > 5000, base)
-    check(f"{closure}: the lid's top is the closed box's 30",
-          lid["bounding_box_mm"]["max"][2] == 30.0, lid["bounding_box_mm"])
-    check(f"{closure}: the lid and base share no volume",
-          "overlap 0.0" in run(PROBE)["stdout"])
-state = enclosed("plain")["state"]
-check("plain: the lid's underside is the base's rim",
-      body(state, "Lid")["bounding_box_mm"]["min"][2] == 28.0)
-
-state = enclosed("lip")["state"]
-check("lip: the lid reaches 1.5 below the rim, into the box",
-      body(state, "Lid")["bounding_box_mm"]["min"][2] == 26.5,
-      body(state, "Lid")["bounding_box_mm"])
-gap = run("lip = body('Lid').common(Part.makeBox(200, 200, 28, "
-          "V(-100, -100, 0)))\n"
-          "print('gap', round(lip.distToShape(body('Base'))[0], 3))")
-check("lip: the lip clears the wall by the 0.2 clearance",
-      "gap 0.2" in gap["stdout"], gap["stdout"])
-
-reply = enclosed("screws")
+reply = lidded_box()
 state = reply["state"]
-check("screws: the lid has four holes through it and the base none",
-      body(state, "Lid")["through_holes"] == 4
-      and body(state, "Base")["through_holes"] == 0, state["bodies"])
-_k = fusion_actions.enclosure_layout(
-    {**{sl.name: sl.default for sl in fusion_actions.get("enclosure").slots},
-     **_ENC, "closure": "screws"})
-probe = PROBE
-for x, y in _k["bosses"]:
-    probe += (
-        f"core = Part.makeCylinder(0.5, 1, V({x}, {y}, 27))\n"
-        f"ring = Part.makeCylinder({_k['boss_dia'] / 2 - 0.3}, 1, "
-        f"V({x}, {y}, 25)).cut(Part.makeCylinder({_k['pilot'] / 2 + 0.3}, 1, "
-        f"V({x}, {y}, 25)))\n"
-        f"over = Part.makeCylinder(0.5, 1, V({x}, {y}, 28.5))\n"
-        f"print('pilot', round(b.common(core).Volume, 4), "
-        f"'boss', round(b.common(ring).Volume / ring.Volume, 3), "
-        f"'lid', round(l.common(over).Volume, 4))\n")
-said = run(probe)["stdout"]
-check("screws: each pilot is open, ringed by solid boss, under a lid hole",
-      said.count("pilot 0.0 boss 1.0 lid 0.0") == 4, said)
+base, lid = body(state, "Base"), body(state, "Lid")
+check("a box and its lid: exactly a base and a lid",
+      reply["status"] == "success" and names(state) == ["Base", "Lid"],
+      names(state))
+check("the base is 93.5 x 65 x 28, hollow and open at the top",
+      base["bounding_box_mm"] == {"min": [-46.75, -32.5, 0.0],
+                                  "max": [46.75, 32.5, 28.0]}
+      and base["top_opening_mm2"] > 5000, base)
+check("the lid stands ON the base's rim, and its top is the closed box's 30",
+      lid["bounding_box_mm"]["min"][2] == 28.0
+      and lid["bounding_box_mm"]["max"][2] == 30.0, lid["bounding_box_mm"])
+check("the lid and base share no volume",
+      "overlap 0.0" in run(PROBE)["stdout"])
 
-reply = enclosed("screws", screw_head="counterbore", lid_mm=4)
-state = reply["state"]
-check("screws, heads sunk: it builds, and the lid still has four holes",
-      reply["status"] == "success"
-      and body(state, "Lid")["through_holes"] == 4, reply.get("error") or state)
-_k4 = fusion_actions.enclosure_layout(
-    {**{sl.name: sl.default for sl in fusion_actions.get("enclosure").slots},
-     **_ENC, "closure": "screws", "lid_mm": 4})
-probe = ""
-for x, y in _k4["bosses"]:
-    probe += (
-        f"recess = Part.makeCylinder(0.4, 0.5, V({x} + 2.3, {y}, 29))\n"
-        f"under = Part.makeCylinder(0.4, 0.5, V({x} + 2.3, {y}, 26.3))\n"
-        f"print('recess', round(body('Lid').common(recess).Volume, 4), "
-        f"'under', round(body('Lid').common(under).Volume / under.Volume, 3))\n")
-said = run(probe)["stdout"]
-check("screws, heads sunk: each hole has an open Ø6 recess at the top and "
-      "solid lid under it",
-      said.count("recess 0.0 under 1.0") == 4, said)
-
-reply = enclosed("plain")
+lidded_box()
 hinged_box = ok("ops.hinge(base_body='Base', lid_body='Lid', edge='max_y', "
                 "pin_dia_mm=4)")
-check("a plain enclosure takes a [hinge] as it stands",
+check("a box and lid built from the general operations take a [hinge] as "
+      "they stand",
       hinged_box["status"] == "success"
       and "HingePin" in names(hinged_box["state"]), names(hinged_box["state"]))
-check("an enclosure too small for its bosses is refused before it is sent",
-      "do not fit" in _refuse_enclosure(), _refuse_enclosure())
 
 section("A hinge: knuckles, one bore, a free pin")
 
@@ -2584,7 +2515,7 @@ check("a rectangular pocket over a hole is accepted too", ok(
     "ops.face_pocket(body_name='Boss', face='top', center_x_mm=0, "
     "center_y_mm=0, center_z_mm=7.5, length_mm=4.4, width_mm=4.4, "
     "depth_mm=1)")["status"] == "success")
-# 20261012_231545: [enclosure] with screws drilled the lid's Ø3.4 holes, and a
+# 20261012_231545: a lid with its Ø3.4 holes drilled, and a
 # counterbore centred on one added no NEW hole — so "the part must gain a
 # hole" refused it as having "clipped an edge" wherever it was put. The
 # builder, never told where the holes were, tried four centres and gave up.
@@ -2800,16 +2731,14 @@ else:
     os.environ["AI_CAD_KERNEL"] = saved
 
 section("the seams of a round already there are not edges to fillet")
-# Every live run that asked an [enclosure] for "the outer vertical edges" was
+# Every live run that asked a rounded box for "the outer vertical edges" was
 # refused at every radius: those edges are the seams where the box's rounded
 # corners meet its sides, and FreeCAD cannot fillet a tangent seam. 38 of 80
-# finishing passes over an enclosure base and lid failed; 14 do now.
+# finishing passes over a box base and lid failed; 14 do now.
 _os_seam = os.environ.get("AI_CAD_BACKEND")
 os.environ["AI_CAD_BACKEND"] = "kernel"
 fresh()
-ok(fusion_actions.render(fusion_actions.get("enclosure"), {
-    "length_mm": 101, "width_mm": 69, "height_mm": 26, "closure": "screws",
-    "wall_mm": 1.8, "lid_mm": 1.8}))
+lidded_box(101, 69, 26, wall_mm=1.8, lid_mm=1.8, corner_r_mm=3)
 _before = body(K.request("get_state")["state"], "Base")
 _round = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
                                    dict(body_name="Base", radius_mm=2,
@@ -2839,9 +2768,7 @@ check("a box with SHARP corners is still filleted, not skipped",
 # builder guessed, failed again and the step was set aside with every edge
 # sharp. The kernel now finds the largest that takes, and says it.
 fresh()
-ok(fusion_actions.render(fusion_actions.get("enclosure"), {
-    "length_mm": 101, "width_mm": 69, "height_mm": 26, "closure": "screws",
-    "wall_mm": 1.8, "lid_mm": 1.8}))
+lidded_box(101, 69, 26, wall_mm=1.8, lid_mm=1.8, corner_r_mm=3)
 _big = run(fusion_actions.render(fusion_actions.get("fillet_edges"),
                                  dict(body_name="Lid", radius_mm=2, where="top")))
 _fits = re.search(r"([\d.]+) mm DOES take", _big.get("error") or "")
@@ -2950,4 +2877,4 @@ for took, script in SLOW:
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=367))
+raise SystemExit(report(min_checks=470))

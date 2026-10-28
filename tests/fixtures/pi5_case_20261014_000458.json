@@ -94,13 +94,13 @@
   "assumptions": [
    "wall thickness assumed 2 mm for 3D printing",
    "standoff height assumed 2 mm to raise board above base",
-   "case outer dimensions assumed 92\u00d762\u00d722 mm to accommodate connectors with clearance",
+   "case outer dimensions assumed 92×62×22 mm to accommodate connectors with clearance",
    "board assumed centred within internal cavity",
    "clearance of 2 mm assumed between board edges and internal cavity walls",
    "This case is built as ONE [enclosure] step (base and lid, closure as asked) with no posts or port openings of its own: the harness lays the board's posts, every port and the header out from the Raspberry Pi 5's published drawing",
    "the Raspberry Pi 5 raised from 1.6 to 17.6 mm tall by the harness: its USB-A stacked pair stands 16 above a 1.6 board, and a case is sized by the device, never by its bare board",
    "the case's 7 openings made the ones the harness laid out from the board's drawing (the header, pins up, through the lid)",
-   "the case's size made the approved box's by the harness: height 28 (was 22) \u2014 the plan grew it to fit what it holds, and the gate approved it",
+   "the case's size made the approved box's by the harness: height 28 (was 22) — the plan grew it to fit what it holds, and the gate approved it",
    "the case's 7 openings made the ones the harness laid out from the board's drawing (the header, pins up, through the lid)",
    "the case's 7 openings made the ones the harness laid out from the board's drawing (the header, pins up, through the lid)"
   ]
@@ -108,10 +108,10 @@
  "plan": {
   "design_intent": {
    "archetype": "Raspberry Pi 5 case: a two-part enclosure that holds the board, exposes its ports via cutouts, and closes with a snap-fit lid.",
-   "stance": "Stands on XY, outer envelope 92 mm \u00d7 62 mm \u00d7 28 mm, wall thickness 2 mm, lid thickness 2 mm, internal cavity 88 mm \u00d7 58 mm \u00d7 24 mm.",
+   "stance": "Stands on XY, outer envelope 92 mm × 62 mm × 28 mm, wall thickness 2 mm, lid thickness 2 mm, internal cavity 88 mm × 58 mm × 24 mm.",
    "key_move": "A single [enclosure] step creates the base and lid with a lip closure; the harness then adds the port cutouts from the board drawing.",
    "signature": "A 1.5 mm deep lid lip all around, providing a snap-fit closure without screws and giving a clean edge.",
-   "finishing": "Fillet all outer vertical corners with R1 mm; fillet the lid-to-base inner edge where fingers lift with R0.5 mm (applied to the lid\u2019s bottom face); all other edges left sharp. The box step rounds its own upright corners at 3.5 mm.",
+   "finishing": "Fillet all outer vertical corners with R1 mm; fillet the lid-to-base inner edge where fingers lift with R0.5 mm (applied to the lid’s bottom face); all other edges left sharp. The box step rounds its own upright corners at 3.5 mm.",
    "function": {
     "job": "Holds a Raspberry Pi 5 board and protects it while exposing its connectors.",
     "holds": "Raspberry Pi 5, 85 x 56 x 17.6 mm with its connectors",
@@ -123,7 +123,7 @@
      "-Z": "the base floor, one wall thickness left under the cavity (step 2)",
      "sides": "the surrounding wall all around (step 2)"
     },
-    "retainer": "none \u2014 the opening faces straight up, so gravity keeps the board in place",
+    "retainer": "none — the opening faces straight up, so gravity keeps the board in place",
     "article_mm": [
      85.0,
      56.0,
@@ -194,12 +194,12 @@
    "8. [hole] Pilot for the board's M2.5 screw in post 3: body_name='Base', centre at (-39, 24.5), dia_mm=2. (The harness builds this step once the box exists.)",
    "9. [rod] Board post 4 under the Raspberry Pi 5's mounting hole 4: body_name='Base', axis=z, start at (19, 24.5, 1), length_mm=4, dia_mm=6, operation=join. (The harness builds this step once the box exists.)",
    "10. [hole] Pilot for the board's M2.5 screw in post 4: body_name='Base', centre at (19, 24.5), dia_mm=2. (The harness builds this step once the box exists.)",
-   "11. [face_pocket] RJ45 Ethernet opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, -17.8, 13.35), length_mm=17, width_mm=14.5, depth_mm=2, through=yes \u2014 the drawing's 10.2 along its X = 85 edge. (The harness builds this step once the box exists.)",
-   "12. [face_pocket] USB-A stacked pair opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, 1.1, 14.6), length_mm=15.5, width_mm=17.5, depth_mm=2, through=yes \u2014 the drawing's 29.1 along its X = 85 edge. (The harness builds this step once the box exists.)",
-   "13. [face_pocket] USB-A stacked pair opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, 19, 14.6), length_mm=15.5, width_mm=17.5, depth_mm=2, through=yes \u2014 the drawing's 47 along its X = 85 edge. (The harness builds this step once the box exists.)",
-   "14. [face_pocket] USB-C opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-31.3, -31, 8.25), length_mm=13, width_mm=7.5, depth_mm=2, through=yes \u2014 the drawing's 11.2 along its Y = 0 edge. (The harness builds this step once the box exists.)",
-   "15. [face_pocket] micro-HDMI opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-16.7, -31, 8.35), length_mm=10.5, width_mm=7.5, depth_mm=2, through=yes \u2014 the drawing's 25.8 along its Y = 0 edge. (The harness builds this step once the box exists.)",
-   "16. [face_pocket] micro-HDMI opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-3.3, -31, 8.35), length_mm=10.5, width_mm=7.5, depth_mm=2, through=yes \u2014 the drawing's 39.2 along its Y = 0 edge. (The harness builds this step once the box exists.)",
+   "11. [face_pocket] RJ45 Ethernet opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, -17.8, 13.35), length_mm=17, width_mm=14.5, depth_mm=2, through=yes — the drawing's 10.2 along its X = 85 edge. (The harness builds this step once the box exists.)",
+   "12. [face_pocket] USB-A stacked pair opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, 1.1, 14.6), length_mm=15.5, width_mm=17.5, depth_mm=2, through=yes — the drawing's 29.1 along its X = 85 edge. (The harness builds this step once the box exists.)",
+   "13. [face_pocket] USB-A stacked pair opening for the Raspberry Pi 5: body_name='Base', face=right (+X), centre at (46, 19, 14.6), length_mm=15.5, width_mm=17.5, depth_mm=2, through=yes — the drawing's 47 along its X = 85 edge. (The harness builds this step once the box exists.)",
+   "14. [face_pocket] USB-C opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-31.3, -31, 8.25), length_mm=13, width_mm=7.5, depth_mm=2, through=yes — the drawing's 11.2 along its Y = 0 edge. (The harness builds this step once the box exists.)",
+   "15. [face_pocket] micro-HDMI opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-16.7, -31, 8.35), length_mm=10.5, width_mm=7.5, depth_mm=2, through=yes — the drawing's 25.8 along its Y = 0 edge. (The harness builds this step once the box exists.)",
+   "16. [face_pocket] micro-HDMI opening for the Raspberry Pi 5: body_name='Base', face=front (-Y), centre at (-3.3, -31, 8.35), length_mm=10.5, width_mm=7.5, depth_mm=2, through=yes — the drawing's 39.2 along its Y = 0 edge. (The harness builds this step once the box exists.)",
    "17. [face_pocket] 40-pin GPIO header slot through the lid: body_name='length', face=top (+Z), centre at (-10, 24.5, 28), length_mm=51.8, width_mm=6, depth_mm=2, through=yes. (The harness builds this step once the box exists.)",
    "18. [fillet_edges] Fillet the bottom edges of the lid at radius 0.5 mm, body_name='Lid', where=bottom.",
    "19. [make_component] File base_body as component 'Base' (grounded).",
@@ -443,17 +443,14 @@
   },
   {
    "seq": 75,
-   "action": "enclosure",
+   "action": "extrude_rectangle",
    "args": {
+    "body_name": "Base",
     "length_mm": "outer_length",
     "width_mm": "outer_width",
-    "height_mm": "outer_height",
-    "wall_mm": "wall_thickness",
-    "lid_mm": "lid_thickness",
-    "closure": "lip",
-    "base_body": "Base",
-    "lid_body": "Lid",
-    "corner_r_mm": 0
+    "height_mm": 26.0,
+    "corner_r_mm": 0,
+    "base_z_mm": 0.0
    },
    "timeline_before": 0,
    "params_before": [
@@ -467,6 +464,123 @@
   },
   {
    "seq": 76,
+   "action": "shell_body",
+   "args": {
+    "body_name": "Base",
+    "wall_mm": "wall_thickness",
+    "open_face": "top"
+   },
+   "timeline_before": 1,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 2
+  },
+  {
+   "seq": 77,
+   "action": "extrude_rectangle",
+   "args": {
+    "body_name": "Lid",
+    "length_mm": "outer_length",
+    "width_mm": "outer_width",
+    "height_mm": "lid_thickness",
+    "corner_r_mm": 0,
+    "base_z_mm": 26.0
+   },
+   "timeline_before": 2,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 2
+  },
+  {
+   "seq": 78,
+   "action": "extrude_rectangle",
+   "args": {
+    "body_name": "LidLip",
+    "length_mm": 87.6,
+    "width_mm": 57.6,
+    "height_mm": 2.5,
+    "corner_r_mm": 0.0,
+    "base_z_mm": 24.5
+   },
+   "timeline_before": 3,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 2
+  },
+  {
+   "seq": 79,
+   "action": "extrude_rectangle",
+   "args": {
+    "body_name": "LidLipVoid",
+    "length_mm": 83.6,
+    "width_mm": 53.6,
+    "height_mm": 4.5,
+    "corner_r_mm": 0.0,
+    "base_z_mm": 23.5
+   },
+   "timeline_before": 4,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 2
+  },
+  {
+   "seq": 80,
+   "action": "combine",
+   "args": {
+    "target_body": "LidLip",
+    "tool_body": "LidLipVoid",
+    "operation": "cut"
+   },
+   "timeline_before": 5,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 2
+  },
+  {
+   "seq": 81,
+   "action": "combine",
+   "args": {
+    "target_body": "Lid",
+    "tool_body": "LidLip",
+    "operation": "join"
+   },
+   "timeline_before": 6,
+   "params_before": [
+    "outer_length",
+    "outer_width",
+    "outer_height",
+    "wall_thickness",
+    "lid_thickness"
+   ],
+   "plan_step": 2
+  },
+  {
+   "seq": 82,
    "action": "rod",
    "args": {
     "body_name": "Base",
@@ -489,7 +603,7 @@
    "plan_step": 3
   },
   {
-   "seq": 77,
+   "seq": 83,
    "action": "hole",
    "args": {
     "body_name": "Base",
@@ -508,7 +622,7 @@
    "plan_step": 4
   },
   {
-   "seq": 78,
+   "seq": 84,
    "action": "rod",
    "args": {
     "body_name": "Base",
@@ -531,7 +645,7 @@
    "plan_step": 5
   },
   {
-   "seq": 79,
+   "seq": 85,
    "action": "hole",
    "args": {
     "body_name": "Base",
@@ -550,7 +664,7 @@
    "plan_step": 6
   },
   {
-   "seq": 80,
+   "seq": 86,
    "action": "rod",
    "args": {
     "body_name": "Base",
@@ -573,7 +687,7 @@
    "plan_step": 7
   },
   {
-   "seq": 81,
+   "seq": 87,
    "action": "hole",
    "args": {
     "body_name": "Base",
@@ -592,7 +706,7 @@
    "plan_step": 8
   },
   {
-   "seq": 82,
+   "seq": 88,
    "action": "rod",
    "args": {
     "body_name": "Base",
@@ -615,7 +729,7 @@
    "plan_step": 9
   },
   {
-   "seq": 83,
+   "seq": 89,
    "action": "hole",
    "args": {
     "body_name": "Base",
@@ -634,7 +748,7 @@
    "plan_step": 10
   },
   {
-   "seq": 84,
+   "seq": 90,
    "action": "face_pocket",
    "args": {
     "body_name": "Base",
@@ -659,7 +773,7 @@
    "plan_step": 11
   },
   {
-   "seq": 85,
+   "seq": 91,
    "action": "face_pocket",
    "args": {
     "body_name": "Base",
@@ -684,7 +798,7 @@
    "plan_step": 12
   },
   {
-   "seq": 86,
+   "seq": 92,
    "action": "face_pocket",
    "args": {
     "body_name": "Base",
@@ -709,7 +823,7 @@
    "plan_step": 13
   },
   {
-   "seq": 87,
+   "seq": 93,
    "action": "face_pocket",
    "args": {
     "body_name": "Base",
@@ -734,7 +848,7 @@
    "plan_step": 14
   },
   {
-   "seq": 88,
+   "seq": 94,
    "action": "face_pocket",
    "args": {
     "body_name": "Base",
@@ -759,7 +873,7 @@
    "plan_step": 15
   },
   {
-   "seq": 89,
+   "seq": 95,
    "action": "face_pocket",
    "args": {
     "body_name": "Base",
@@ -784,7 +898,7 @@
    "plan_step": 16
   },
   {
-   "seq": 90,
+   "seq": 96,
    "action": "face_pocket",
    "args": {
     "body_name": "Lid",
@@ -810,7 +924,7 @@
    "plan_step": 17
   },
   {
-   "seq": 91,
+   "seq": 97,
    "action": "fillet_edges",
    "args": {
     "body_name": "Base",
@@ -829,7 +943,7 @@
    "plan_step_inferred": true
   },
   {
-   "seq": 92,
+   "seq": 98,
    "action": "fillet_edges",
    "args": {
     "body_name": "Lid",
@@ -847,7 +961,7 @@
    "plan_step": 18
   },
   {
-   "seq": 93,
+   "seq": 99,
    "action": "fillet_edges",
    "args": {
     "body_name": "Lid",
@@ -865,7 +979,7 @@
    "plan_step": 18
   },
   {
-   "seq": 94,
+   "seq": 100,
    "action": "make_component",
    "args": {
     "body_names": "Base",
@@ -883,7 +997,7 @@
    "plan_step": 19
   },
   {
-   "seq": 95,
+   "seq": 101,
    "action": "make_component",
    "args": {
     "body_names": "Lid",
@@ -907,5 +1021,5 @@
   "rationale": "2 mm walls are well within PETG's printable range; PETG provides adequate impact resistance and temperature tolerance for a Raspberry Pi case."
  },
  "build_outcome": null,
- "_source": "run 20261014_000458: a Pi 5 case built live on the kernel backend (nemotron-3-super), review accepted as it stood. One fillet was sent without a plan step."
+ "_source": "run 20261014_000458: a Pi 5 case built live on the kernel backend (nemotron-3-super), review accepted as it stood. One fillet was sent without a plan step. The plan's second step was one `enclosure` action; it is recorded here as the seven general operations it expanded into (OBJECT_TOOLS.md step 3 removed the action), with the same sizes."
 }

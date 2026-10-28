@@ -1252,10 +1252,6 @@ def _loose_bodies(steps) -> int:
     for action_id, args in steps:
         if action_id in _MAKES_A_BODY:
             total += 1
-        elif action_id == "enclosure":
-            # A macro whose temporaries (the lip ring and its void) are
-            # consumed inside it: what is left is the base and the lid.
-            total += 2
         elif action_id in _BY_OPERATION:
             total += args.get("operation") == "new"
         elif action_id in _CONSUMES_ONE:

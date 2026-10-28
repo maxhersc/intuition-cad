@@ -110,7 +110,7 @@ check("no state on either side does not raise",
 # ── the recipe ───────────────────────────────────────────────────────────
 section("diff_recipes: added, removed and changed, and nothing that only moved")
 
-check("the fixture is a real recipe", len(RECIPE) == 22
+check("the fixture is a real recipe", len(RECIPE) == 28
       and RECIPE[0]["action"] == "user_parameters")
 check("the same recipe differs in nothing", er.diff_recipes(RECIPE, RECIPE) == [])
 check("a recipe with only seq and timeline bookkeeping changed differs in nothing",
@@ -179,7 +179,7 @@ check("a slot that appears is a change from nothing",
       c[0]["slots"][0] == {"slot": "more_centers_mm", "from": None, "to": [[1, 2]]}, c)
 check("the diff did not touch its inputs", RECIPE == PI["recipe"] and split is not RECIPE)
 check("no recipe on either side does not raise",
-      er.diff_recipes(None, None) == [] and len(er.diff_recipes(None, RECIPE)) == 22)
+      er.diff_recipes(None, None) == [] and len(er.diff_recipes(None, RECIPE)) == 28)
 
 section("parameters: the dimension that moved, found in the recipe")
 

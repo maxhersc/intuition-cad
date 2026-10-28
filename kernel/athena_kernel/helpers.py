@@ -313,10 +313,10 @@ def _smooth(edge, faces):
 def _real_edges(shape, include_smooth=False):
     """Edges that bound two different faces: no seams, no degenerate edges,
     and — unless *include_smooth* — no edge where the faces already meet
-    tangentially. The vertical edges of an `[enclosure]` box are the seams of
+    tangentially. The vertical edges of a rounded box are the seams of
     its rounded corners; a fillet across one has nothing to round and always
-    fails, and every live run that asked for "the outer vertical edges" of an
-    enclosure hit exactly that (FreeCAD 1.1.4, every radius tried)."""
+    fails, and every live run that asked for "the outer vertical edges" of a
+    rounded box hit exactly that (FreeCAD 1.1.4, every radius tried)."""
     out = []
     for edge in shape.Edges:
         if edge.Degenerated:

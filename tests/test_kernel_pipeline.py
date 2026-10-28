@@ -104,7 +104,7 @@ check("the ported actions are exactly the operations the kernel has",
       set(described["ops"]) - extra == set(fusion_actions.KERNEL_PORTED),
       sorted((set(described["ops"]) - extra)
              ^ set(fusion_actions.KERNEL_PORTED)))
-# A MACRO HAS NO OPERATION OF ITS OWN. `enclosure` is offered on the kernel
+# A MACRO HAS NO OPERATION OF ITS OWN. `gear_train` is offered on the kernel
 # because every piece it expands into is ported (`fusion_actions.kernel_has`),
 # so it is in `available()` and has no signature to compare against; its pieces
 # are each compared here in their own right.

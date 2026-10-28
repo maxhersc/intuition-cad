@@ -4,6 +4,8 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 
 > **Removed 2026-10-23 (OBJECT_TOOLS.md, step 1).** The sections below that describe `plan_repair._board_case_layout` (a known board's posts, pilots, port openings and header slot laid out by the harness), `plan_repair._spec_opening_layout` and `design_checks.opening_pocket_args` (the spec's openings cut by the harness), the pipeline's `harness_actions` path (`_run_harness_actions`, `_harness_owns`, `_harness_twin`), `design_checks.board_case_note`, `_board_case_box_findings` and `spec_openings_from_layout` describe code that no longer exists. They are left as written, as the history of why those were built; the planner and builder now write and cut those steps themselves.
 
+> **Removed 2026-10-27 (OBJECT_TOOLS.md, step 3).** `[enclosure]` (the box-and-lid action, `fusion_actions.enclosure_layout`, `_expand_enclosure`, `ENCLOSURE_SCREWS`, `ENCLOSURE_HEADS`), its `plan_repair` repairs (`_box_size_from_parameters`, `_cavity_from_pockets`, `_lid_is_on_top`, `_enclosure_closes_the_rest`, `_rounded_by_enclosure`, `_box_at_its_corner`, `_corner_over_wall`, `_bodies_named_as_slots`, `_closure_from_screw`, `_box_round_device`, `_box_rounding_said`) and every gate check that read an `[enclosure]` step (`_enclosure_findings`, `_enclosure_lip_promise_findings`, `_enclosure_hand_screws_findings`, `_enclosure_redrill_findings`, `_enclosure_head_findings`, `_asked_closure_findings`, `_unsized_box_findings`, `_boss_clearance_findings`, `_face_position_findings`, `_standoff_boss_findings`, `_device_fit_findings`, `_port_height_findings`, `_enclosure_box`, `box_size`, `spec_from_box`, `device_boss_clash`, `closure_said`, `_rounded_by_construction`, and the `[enclosure]` branches of `refuted_issues`) describe code that no longer exists. They are left as written below, as the history of why they were built. A box with a lid is two bodies from `extrude_rectangle`, `shell_body`, `combine`, `rod`, `hole` and `counterbore`, joined by `hinge`; `_board_hole_findings` and `_port_edge_findings` stay, and now read a board's posts alone (with no box size, a board turned end for end is not told apart from the right way round).
+
 Sections in this file:
 - The core operations (MAX-26, second slice, written 2026-10-27)
 - Selectors and the general sweep (MAX-26, written 2026-10-27)
@@ -95,7 +97,7 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds forty-one: `user_parameters`, `revolve_profile`,
+  holds forty: `user_parameters`, `revolve_profile`,
   `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `fillet_edges`, `chamfer_edges`, `hole`,
   `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
@@ -104,15 +106,15 @@ be true and so "succeeded" having done nothing.
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
   `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
   `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`,
-  `gear_train`, `stack_gear`, `assemble_gears`, `enclosure`.
+  `gear_train`, `stack_gear`, `assemble_gears`.
   **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
-  **Fusion is frozen (MAX-57):** the forty-three above are the last actions
+  **Fusion is frozen (MAX-57):** the forty above are the last actions
   that get a Fusion template. A later one is `kernel_only` and appears only
   when the backend is the kernel, so `fusion_actions.ids()` on Fusion stays at
-  forty-three; `tests/test_fusion_freeze.py` pins the set.
+  forty; `tests/test_fusion_freeze.py` pins the set.
 - **`revolve_curved_profile` is the only action that can build a CURVE.**
   Until it landed the whole buildable vocabulary was straight-sided —
   `revolve_profile` renders a four-point frustum and `loft` blends two circles

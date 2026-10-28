@@ -19,14 +19,14 @@ from _harness import check, report, section
 import plan_diff
 
 PI = {
-    "design_intent": {"key_move": "One [enclosure] step (step 2) makes the "
+    "design_intent": {"key_move": "One [extrude_rectangle] step (step 2) makes the "
                                   "base and the lid; steps 3-8 cut the ports."},
     "parameters": [{"name": "lid_thickness", "value_mm": 3, "description":
                     "lid, sized for step 2"},
                    {"name": "wall_thickness", "value_mm": 2, "description": ""}],
     "steps": [
         "1. [user_parameters] Create user parameters wall_thickness, lid_thickness.",
-        "2. [enclosure] Base and lid, closure=screws, screw=M3, lid_mm=lid_thickness.",
+        "2. [extrude_rectangle] Base and lid, closure=screws, screw=M3, lid_mm=lid_thickness.",
         "3. [face_pocket] RJ45 opening on the +X wall, through=yes.",
         "4. [face_pocket] USB-A opening on the +X wall, through=yes.",
         "5. [face_pocket] USB-A opening on the +X wall, through=yes.",
@@ -71,7 +71,7 @@ check("the old step 9's text is unchanged but for its number",
       a.plan["steps"][9] == PI["steps"][8].replace("9.", "10.", 1), a.plan["steps"][9])
 check("'steps 3-8' in the intent becomes 'steps 4-9', and 'step 2' stays",
       a.plan["design_intent"]["key_move"]
-      == "One [enclosure] step (step 2) makes the base and the lid; steps 4-9 cut the ports.",
+      == "One [extrude_rectangle] step (step 2) makes the base and the lid; steps 4-9 cut the ports.",
       a.plan["design_intent"])
 check("the map says where every old step went",
       a.step_map == {1: 1, 2: 2, 3: 4, 4: 5, 5: 6, 6: 7, 7: 8, 8: 9, 9: 10}, a.step_map)
@@ -91,10 +91,10 @@ check("removing step 4: the build restarts at 4, with the old 5-9 replayed as 4-
       and a.step_map[4] is None and a.step_map[5] == 4, (a.origin, a.step_map))
 
 section("a replaced step is the builder's; the rest replay")
-a = applied([{"op": "replace", "step": 2, "with": "[enclosure] Base and lid, "
+a = applied([{"op": "replace", "step": 2, "with": "[extrude_rectangle] Base and lid, "
               "closure=screws, screw=M3, screw_head=counterbore, lid_mm=4."}])
 check("step 2 is the new text, numbered 2",
-      a.plan["steps"][1] == "2. [enclosure] Base and lid, closure=screws, screw=M3, "
+      a.plan["steps"][1] == "2. [extrude_rectangle] Base and lid, closure=screws, screw=M3, "
                             "screw_head=counterbore, lid_mm=4.", a.plan["steps"][1])
 check("...and only step 2 goes to the builder; 3-9 are unchanged",
       a.changed() == [2] and a.origin[2:] == [3, 4, 5, 6, 7, 8, 9] and a.first_touched() == 2)
@@ -200,7 +200,7 @@ section("every changed step counts toward the cap, whatever an old plan says abo
 OLD = {"parameters": [], "steps": [f"{n}. [face_pocket] step {n}" for n in range(1, 11)],
        "harness_actions": [{"plan_step": n, "action": "face_pocket"} for n in range(3, 10)]}
 NEW = copy.deepcopy(OLD)
-NEW["steps"] = [OLD["steps"][0], "2. [enclosure] now with screws"] + [
+NEW["steps"] = [OLD["steps"][0], "2. [extrude_rectangle] now with screws"] + [
     f"{n}. [face_pocket] step {n} moved" for n in range(3, 10)] + [OLD["steps"][9]]
 check("eight changed steps are a replan, whatever the old plan lists as laid out",
       "replan instead" in str(plan_diff.compare(OLD, NEW)))
