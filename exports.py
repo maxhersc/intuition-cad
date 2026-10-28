@@ -49,6 +49,8 @@ ALIASES = {"stp": "step", ".step": "step", ".stp": "step",
 
 #: The name a design no run has named yet is saved under (DESIGN_FILES.md).
 UNTITLED = "Untitled"
+#: Longer names make file names the file system refuses.
+MAX_STEM = 100
 
 #: Characters a file name cannot hold on macOS (and the ones Finder shows
 #: oddly). Replaced, not dropped, so "M3/M4 bracket" stays readable.
@@ -93,7 +95,7 @@ def design_name(sess: "design_session.DesignSession | None") -> str:
 
 def filename(name: str, fmt: str) -> str:
     """`Mug.step` from the design's name and a format word."""
-    stem = _UNSAFE.sub("-", str(name or "")).strip().strip(".").strip()
+    stem = _UNSAFE.sub("-", str(name or ""))[:MAX_STEM].strip().strip(".").strip()
     return (stem or UNTITLED) + FORMATS[fmt]
 
 

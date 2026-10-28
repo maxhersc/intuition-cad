@@ -187,6 +187,11 @@ check("slashes and colons are replaced, not dropped",
       df.file_name("M3/M4: bracket") == "M3-M4- bracket.athena")
 check("an empty name is Untitled", df.file_name("") == "Untitled.athena"
       and df.file_name("  ..  ") == "Untitled.athena")
+long_name = "A very long part name " * 20
+check("a very long name is cut so the file system accepts it",
+      len(df.file_name(long_name).encode()) <= 255
+      and df.file_name(long_name).endswith(".athena")
+      and df.file_name(long_name).startswith("A very long part name"))
 folder = TMP / "names"
 folder.mkdir()
 check("a free name is used as it is",
@@ -199,4 +204,4 @@ check("asking where a file would go creates nothing",
       df.default_folder() == Path.home() / "Documents" / "Athena"
       and sorted(p.name for p in folder.iterdir()) == ["Mug 2.athena", "Mug.athena"])
 
-raise SystemExit(report(min_checks=41))
+raise SystemExit(report(min_checks=43))

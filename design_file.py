@@ -43,6 +43,9 @@ FIELDS = ("brief", "requirements", "plan", "materials_plan", "recipe")
 
 #: The name a design no run has named yet is saved under.
 UNTITLED = "Untitled"
+#: A long part name made a file name the file system refused ("File name too
+#: long"); room is left for " 2" and the extension.
+MAX_STEM = 100
 
 #: Characters a file name cannot hold on macOS. Replaced, not dropped, so
 #: "M3/M4 bracket" stays readable.
@@ -67,7 +70,7 @@ class TooNew(DesignFileError):
 
 def file_name(name: str) -> str:
     """`Mug.athena` from a design's name."""
-    stem = _UNSAFE.sub("-", str(name or "")).strip().strip(".").strip()
+    stem = _UNSAFE.sub("-", str(name or ""))[:MAX_STEM].strip().strip(".").strip()
     return (stem or UNTITLED) + EXTENSION
 
 
