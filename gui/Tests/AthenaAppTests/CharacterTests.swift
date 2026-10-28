@@ -119,11 +119,15 @@ struct CharacterTests {
         #expect(CharacterPhases.pose(at: -0.5) == CharacterPhases.pose(at: 0.5))
         let phases = CharacterPhases.keyframes.map(\.phase)
         #expect(phases == phases.sorted() && phases.first == 0 && phases.last == 1)
+        // Two blows a loop: the hammer comes down hard (past 15 degrees) twice.
+        let poses = (0..<400).map { CharacterPhases.pose(at: Double($0) / 400).hammer }
+        let blows = zip(poses, poses.dropFirst()).filter { $0 < 15 && $1 >= 15 }.count
+        #expect(blows == 2, "\(blows) blows to a loop")
     }
 
     @Test func theTapSwingsBothWaysAndTheBlinkShutsTheEyes() {
         let poses = (0..<200).map { CharacterPhases.pose(at: Double($0) / 200) }
-        #expect(poses.map(\.hammer).min()! < -10 && poses.map(\.hammer).max()! > 10, "up, then down")
+        #expect(poses.map(\.hammer).min()! < -20 && poses.map(\.hammer).max()! > 15, "up, then down")
         #expect(poses.map(\.squash).min()! < -0.05, "the body squats as the hammer lands")
         #expect(poses.map(\.eyes).min()! < 0.2, "the eyes shut")
         #expect(poses.map(\.eyes).max()! <= 1)
@@ -164,7 +168,7 @@ struct CharacterTests {
             let rep = try #require(Self.render(.rest, points: CGFloat(points), scheme: scheme))
             #expect(rep.pixelsWide == points && rep.pixelsHigh == points)
             let share = Double(Self.inkedPixels(rep)) / Double(points * points)
-            #expect(share > 0.25 && share < 0.75, "\(scheme): \(share) of a \(points) pt frame is ink")
+            #expect(share > 0.2 && share < 0.75, "\(scheme): \(share) of a \(points) pt frame is ink")
             // Ink takes the foreground colour: dark on light, light on dark.
             let eyes = Self.eyeCentres(in: frame)
             let belly = CGPoint(x: (eyes[0].x + eyes[1].x) / 2, y: max(eyes[0].y, eyes[1].y) + Double(points) * 0.18)
@@ -207,6 +211,12 @@ struct CharacterTests {
         Self.save(VStack(spacing: 0) { row(64, .light); row(64, .dark) }, named: "athena-character-sheet.png")
         Self.save(VStack(spacing: 0) { row(16, .light); row(16, .dark) }, named: "athena-character-16.png")
         Self.save(row(128, .light), named: "athena-character-128.png")
+        let dense = CharacterPhases.frames(24)
+        Self.save(VStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { r in
+                HStack(spacing: 0) { ForEach(0..<8, id: \.self) { CharacterFigure(pose: dense[r * 8 + $0]).frame(width: 96, height: 96) } }
+            }
+        }.foregroundStyle(.primary).background(Color(white: 0.97)).environment(\.colorScheme, .light), named: "athena-character-loop.png")
         let big = try #require(Self.render(.rest, points: 512, scale: 1))
         #expect(Self.inkedPixels(big) > 60_000)
         if let png = big.representation(using: .png, properties: [:]) {

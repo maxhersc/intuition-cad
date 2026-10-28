@@ -26,21 +26,27 @@ nonisolated struct CharacterPose: Equatable {
     static let rest = CharacterPose(hammer: 0, squash: 0, eyes: 1)
 }
 
-/// The loop: one tap of the hammer and one blink, as keyframes over a phase of 0...1.
+/// The loop: two hammer blows and a blink, as keyframes over a phase of 0...1.
 nonisolated enum CharacterPhases {
     /// Seconds for one trip round the table.
-    static let period = 1.5
+    static let period = 1.8
 
-    /// Wind up, strike (the body squats as it lands), rebound, settle, blink.
-    static let keyframes: [(phase: Double, pose: CharacterPose)] = [
-        (0.00, CharacterPose(hammer: 0, squash: 0, eyes: 1)),
-        (0.30, CharacterPose(hammer: -17, squash: 0.04, eyes: 1)),
-        (0.46, CharacterPose(hammer: 15, squash: -0.08, eyes: 1)),
-        (0.56, CharacterPose(hammer: -4, squash: 0.03, eyes: 1)),
-        (0.70, CharacterPose(hammer: 0, squash: 0, eyes: 1)),
-        (0.80, CharacterPose(hammer: 0, squash: 0, eyes: 0.1)),
-        (0.90, CharacterPose(hammer: 0, squash: 0, eyes: 1)),
-        (1.00, CharacterPose(hammer: 0, squash: 0, eyes: 1)),
+    /// Each keyframe is where the pose is at its phase; `snap` makes the move
+    /// INTO it fast at the end (a blow lands, it does not drift). The hammer
+    /// is raised and held back a moment, comes down hard with the body
+    /// squatting under it, and bounces; then again; then a blink.
+    static let keyframes: [(phase: Double, pose: CharacterPose, snap: Bool)] = [
+        (0.00, CharacterPose(hammer: 0, squash: 0, eyes: 1), false),
+        (0.12, CharacterPose(hammer: -26, squash: 0.05, eyes: 1), false),
+        (0.20, CharacterPose(hammer: 20, squash: -0.09, eyes: 1), true),
+        (0.27, CharacterPose(hammer: -6, squash: 0.03, eyes: 1), false),
+        (0.40, CharacterPose(hammer: -26, squash: 0.05, eyes: 1), false),
+        (0.48, CharacterPose(hammer: 20, squash: -0.09, eyes: 1), true),
+        (0.55, CharacterPose(hammer: -6, squash: 0.03, eyes: 1), false),
+        (0.78, CharacterPose(hammer: 0, squash: 0, eyes: 1), false),
+        (0.84, CharacterPose(hammer: 0, squash: 0, eyes: 0.1), false),
+        (0.92, CharacterPose(hammer: 0, squash: 0, eyes: 1), false),
+        (1.00, CharacterPose(hammer: 0, squash: 0, eyes: 1), false),
     ]
 
     /// The pose at *phase* (any real; only the fraction counts), eased between keyframes.
@@ -51,7 +57,7 @@ nonisolated enum CharacterPhases {
         }
         let a = keyframes[after - 1], b = keyframes[after]
         let t = (p - a.phase) / (b.phase - a.phase)
-        let e = t * t * (3 - 2 * t)
+        let e = b.snap ? t * t * t : t * t * (3 - 2 * t)
         func mix(_ x: Double, _ y: Double) -> Double { x + (y - x) * e }
         return CharacterPose(hammer: mix(a.pose.hammer, b.pose.hammer),
                              squash: mix(a.pose.squash, b.pose.squash),
@@ -77,7 +83,7 @@ nonisolated enum CharacterRender {
 
     /// Margin round the figure, as a fraction of the rect, so the hammer's
     /// swing and the stretch of the body stay inside the frame.
-    static let margin = 0.08
+    static let margin = 0.10
 
     static func paths(_ pose: CharacterPose, in rect: CGRect) -> Paths {
         let aspect = CharacterGeometry.aspect
@@ -164,8 +170,8 @@ struct CharacterFigure: View {
     }
 }
 
-/// "Athena is working on it": the mascot taps its hammer, squashes as it lands
-/// and blinks, once every `CharacterPhases.period`. Takes the foreground colour,
+/// "Athena is working on it": the mascot hammers away, squashing as each blow
+/// lands, with two blows and a blink every `CharacterPhases.period`. Takes the foreground colour,
 /// so it follows light and dark. With Reduce Motion on it stands still and
 /// fades slowly in and out instead.
 struct ThinkingCharacter: View {
