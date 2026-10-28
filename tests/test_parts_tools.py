@@ -245,7 +245,7 @@ check("a call with no query says what it needs", "needs a `query`" in out)
 call = types.SimpleNamespace(name="part", input={"query": "M5 washer"})
 dispatched = types.SimpleNamespace(pl=pipeline, part=lambda a: one_agent._Run.part(fake, a))
 dispatched.state = dispatched.check = dispatched.accept = dispatched.script = None
-dispatched.rewind = dispatched.ask_user = dispatched.done = None
+dispatched.rewind = dispatched.ask_user = dispatched.done = dispatched.delegate = None
 out, is_error = one_agent._Run.dispatch(dispatched, call)
 check("`dispatch` routes a `part` call to the handler",
       not is_error and "ISO 7089 M5 plain washer" in out, out[:120])
