@@ -354,6 +354,7 @@ class Bridge:
         self._timeline = None
         self._run_dirs = []
         self._project = project
+        pipeline.use_project(project)
         if self.keep_awake:
             result = self.keeper.start()
             if not result.active:

@@ -409,6 +409,8 @@ user. A user with a Bambu A1, a 0.4 mm nozzle, a no-supports rule, and a
 preference for 3 mm walls has nowhere to put any of it, and re-types it into
 every brief or silently gets parts they cannot print.
 
+**Built (MAX-55):** `ATHENA.md` and `ATHENA-answers.md` in the *project folder* (not the working directory), see `project_rules.py`. Answers are remembered from now on, not mined from old logs, and only for standing-preference questions.
+
 **What to build — a `ATHENA.md` in the working directory**, read at startup and
 composed into `_brief_block` (`pipeline.py:779`), which already reaches every
 stage. Free-form markdown, no schema. That is deliberately the low-tech end of
@@ -464,14 +466,14 @@ this system's binding problem — 17 of 17 pipeline runs that reached
 |---|---|---|---|
 | 1 | ~~**Parametric fast path** (3.5)~~ — **BUILT**, see `revise.py` and CLAUDE.md | M | Turns an hour into a second for the commonest edit. Only possible because the artifact is parametric. |
 | 2 | **Carry the design forward on a revision** (3.1) | M | Without it there is no second iteration, so nothing converges. Prerequisite for #1's fallback. |
-| 3 | **`ATHENA.md`** (3.6) | S | Days of work; removes a whole class of unbuildable output. |
+| 3 | ~~**`ATHENA.md`** (3.6)~~ — **BUILT** (MAX-55), see `project_rules.py` | S | Days of work; removes a whole class of unbuildable output. |
 | 4 | **`/revert` to the run baseline** (3.4) | S | The baseline already exists. Cheapest trust mechanism available. |
 | 5 | **Plan approval at the design gate** (3.4) | S | Adds the only reviewer that does not share the planner's weights. Reuses `ask_user`. |
 | 6 | **Parameter → feature dependency export** (3.2) | M | Enabling data for #1; makes "make it taller" resolvable rather than re-planned. |
 | 7 | **`@`-mentions over design entities** (3.2) | M | Kills ambiguity that currently costs a 60–1000 s pause round-trip. |
 | 8 | **Scratch-document shadow workspace** (3.3) | L | Catches the silent-no-op class nothing else can. No extra LLM calls. |
 | 9 | **Mandate parametric expressions for planned dimensions** (3.5) | M | Revisit the documented trade — it changes once #1 exists. |
-| 10 | **Answer memory from the logs** (3.6) | M | Removes repeated questions. Lowest urgency. |
+| 10 | ~~**Answer memory from the logs** (3.6)~~ — **BUILT** in `ATHENA-answers.md`, not mined from the logs | M | Removes repeated questions. Lowest urgency. |
 
 Items 1, 2, 4 and 5 together change the shape of a session from *"describe a
 part, wait an hour, get something, start over"* to *"describe a part, approve

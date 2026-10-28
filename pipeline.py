@@ -101,6 +101,7 @@ import lessons
 import llm
 import plan_diff
 import plan_repair
+import project_rules
 import research
 import revise
 import rewind_edit
@@ -1670,6 +1671,43 @@ def _thought(thought: str):
         emit("thought", text=thought)
 
 
+#: The folder of the project the current turn belongs to, or None: where
+#: `ATHENA.md` and the remembered answers are read from (`project_rules.py`).
+#: Set by the front end at the start of every turn (`use_project`); a caller
+#: that never sets it, as the terminal UI does not, has no rules and no
+#: remembered answers, which is today's behaviour.
+_project_folder: str | None = None
+#: Rules lines already reported as ignored this turn, so the several prompts
+#: a turn builds report each once.
+_rules_reported: set[str] = set()
+
+
+def use_project(folder: str | None) -> None:
+    """Point the rules and remembered answers at *folder* (None for none)."""
+    global _project_folder
+    _project_folder = folder or None
+    _rules_reported.clear()
+
+
+def _rules_block() -> str:
+    """The user's project preferences as a prompt block; "" when there are none.
+
+    Read from the file on every call, so an edit is live on the next step.
+    A line the harness will not apply (it contradicts a table, or asks to
+    switch a check off) is left out of the block and reported once to the
+    user, as a note, with the reason. See `project_rules`.
+    """
+    if not _project_folder:
+        return ""
+    text, ignored = project_rules.block(_project_folder)
+    for line, why in ignored:
+        if line not in _rules_reported:
+            _rules_reported.add(line)
+            emit("note", text=f"Ignored a line of {project_rules.RULES_FILE}: "
+                              f"\u201c{line}\u201d \u2014 {why}.")
+    return text
+
+
 def ask_user(question: str) -> str:
     """Surface an agent's question to the user, verbatim.
 
@@ -1688,6 +1726,12 @@ def ask_user(question: str) -> str:
     treats as the failure that matters most.
     """
     _raise_if_abandoned()
+    earlier = project_rules.remembered(_project_folder, question) if _project_folder else None
+    if earlier is not None:
+        emit("note", text=f"Not asking again: you answered this before in this "
+                          f"project ({earlier}). Change it in "
+                          f"{project_rules.ANSWERS_FILE}.", _now=True)
+        return earlier
     task = getattr(_bg_local, "task", None)
     with _ask_lock:
         # A worker asks in its own voice: what it has done so far goes out
@@ -1704,8 +1748,11 @@ def ask_user(question: str) -> str:
                     answer = console.input("  [bold bright_white]›[/] ").strip()
                 except (EOFError, KeyboardInterrupt):
                     answer = ""
+        given = bool(answer)
         answer = answer or "(no answer given — use your best engineering judgement)"
         emit("pause_answered", answer=answer, _now=True)
+        if given and _project_folder:
+            project_rules.remember(_project_folder, question, answer)
     return answer
 
 
@@ -1936,7 +1983,7 @@ def _brief_block(ctx: PipelineContext) -> str:
     """
     if not (ctx.brief or "").strip():
         return ""
-    return _notes_block(ctx) + (
+    return _rules_block() + _notes_block(ctx) + (
         _hr("WHAT THE USER ACTUALLY ASKED FOR (their own words)")
         + "\n" + ctx.brief.strip()
         + "\n\nThe requirements spec is the resolved, authoritative statement "
@@ -10749,6 +10796,7 @@ def _lead_prompt(user_input: str, history: list[dict],
                if last else
                "Use a cheap tool if you need one, then chat or start one run."))
     return (_instructions("leadAgent")
+            + _rules_block()
             + _lead_design_block(sess, reference_image)
             + _lead_faces_block(sess)
             + hist_text
