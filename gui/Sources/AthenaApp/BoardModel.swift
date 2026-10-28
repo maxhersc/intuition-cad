@@ -2,37 +2,85 @@ import Foundation
 
 // MARK: - The board, in the app
 //
-// What the model does with the board: which is current, how the sheet is opened
-// and closed, and how it travels with a message. The data is `Board.swift`, the
-// pixels `BoardRender.swift`, the pointer rules `BoardEditor.swift` and the sheet
-// `BoardView.swift`; the picture's place among the other pictures a message can
-// carry is `reference(forDesignAt:)` in `CanvasModel.swift`.
+// What the model does with the board: which is current, how its window is
+// asked for, how sketches made before the board joined it, and how it travels
+// with a message. The data is `Board.swift`, the pixels `BoardRender.swift`,
+// the pointer rules `BoardEditor.swift` and the window `BoardView.swift`; the
+// picture's place among the other pictures a message can carry is
+// `reference(forDesignAt:)` in `CanvasModel.swift`.
 
-/// The sheet's working copy. It reaches the design only through
-/// `AppModel.finishBoardEditing`, so closing the sheet any other way changes
-/// nothing (CANVAS.md's cancel rule).
-struct BoardEditing: Identifiable {
+/// Whose board a board window shows: a design's, or the one being drafted on
+/// the new-design screen. A window's value, so it is Codable and survives a
+/// relaunch.
+enum BoardTarget: Codable, Hashable {
+    case design(UUID)
+    case draft
+}
+
+/// A board window asked for. `addView` is Draw a Sketch: the window opens with
+/// a fresh view selected and the pen up, unless the board already has a view
+/// with nothing in it.
+struct BoardRequest: Identifiable, Equatable {
     let id = UUID()
-    var board: Board
+    var target: BoardTarget
+    var addView: Bool
 }
 
 extension Board {
     /// The board as `gui_bridge.py` takes it (`input.board`, the JSON of
-    /// CANVAS_BOARD.md section 3): exactly the keys `Board` encodes, with no
-    /// photo bytes and no history. Nil for a blank board, which sends nothing.
+    /// CANVAS_BOARD.md section 3): the keys `Board` encodes, without a view's
+    /// strokes (they are in the picture; the words say only which view it is),
+    /// no photo bytes and no history. Nil for a blank board, which sends nothing.
     var wire: [String: Any]? {
         guard !isBlank, let data = try? JSONEncoder().encode(self),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
+        if let items = object["items"] as? [[String: Any]] {
+            object["items"] = items.map { item in
+                var item = item
+                item["sketch"] = nil
+                return item
+            }
+        }
         return object
     }
 
-    /// What the composer's chip says.
+    /// What the composer's chip says: "2 views, 3 notes".
     var summary: String {
-        let notes = items.filter { $0.kind == .note }.count
-        var parts = [notes == 1 ? "1 note" : "\(notes) notes"]
-        if !links.isEmpty { parts.append(links.count == 1 ? "1 line" : "\(links.count) lines") }
-        return parts.joined(separator: ", ")
+        func count(_ n: Int, _ one: String) -> String? {
+            n == 0 ? nil : "\(n) \(one)\(n == 1 ? "" : "s")"
+        }
+        let parts = [count(items.filter(\.isView).count, "view"),
+                     count(items.filter { $0.kind == .note }.count, "note"),
+                     count(links.count, "line")].compactMap { $0 }
+        return parts.isEmpty ? "Empty" : parts.joined(separator: ", ")
+    }
+
+    /// *canvases*' sketches taken onto the board as views, in a row to the right
+    /// of what is there (or from the origin), in their order. The canvases left
+    /// over (annotations, which are spent by being sent) come back separately.
+    /// A sketch the board has no room for stays a canvas, so nothing is lost.
+    static func absorbing(_ canvases: [CanvasDocument], into board: Board?)
+        -> (board: Board?, canvases: [CanvasDocument]) {
+        let sketches = canvases.filter { $0.mode == .sketch && !$0.isBlank }
+        guard !sketches.isEmpty else { return (board, canvases) }
+        var next = board ?? Board()
+        var x = next.clip.map { $0.maxX + BoardEditor.viewGap - Board.margin } ?? 0
+        let y = next.items.filter(\.isView).map(\.y).min() ?? next.clip.map { $0.minY + Board.margin } ?? 0
+        var kept: Set<UUID> = []
+        for (n, sketch) in sketches.enumerated() {
+            // Half the page's size: a canvas page is 800 wide, a view 400.
+            let size = CGSize(width: sketch.width / 2, height: sketch.height / 2)
+            let title = sketch.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            var view = BoardItem.view(title.isEmpty ? "View \(n + 1)" : title,
+                                      at: CGPoint(x: x, y: y), size: size)
+            view.sketch = sketch
+            view.canvas = sketch.id.uuidString
+            guard next.add(view) else { continue }
+            kept.insert(sketch.id)
+            x += size.width + BoardEditor.viewGap
+        }
+        return (next, canvases.filter { !kept.contains($0.id) })
     }
 }
 
@@ -42,37 +90,74 @@ extension AppModel {
         selected?.board ?? (selection == nil ? draftBoard : nil)
     }
 
-    private func store(board: Board?) {
-        if let id = selection, let i = index(of: id) {
-            designs[i].board = board
-            scheduleSave()
-        } else if selection == nil {
-            draftBoard = board
+    /// Which board the composer on screen is about.
+    var currentBoardTarget: BoardTarget? {
+        if let design = selected { return design.imported ? nil : .design(design.id) }
+        return selection == nil ? .draft : nil
+    }
+
+    func board(for target: BoardTarget) -> Board? {
+        switch target {
+        case .draft: draftBoard
+        case .design(let id): index(of: id).flatMap { designs[$0].board }
         }
     }
 
-    /// Open the sheet on this design's board (a blank one if it has none).
-    func openBoard() {
+    /// Keep *board* as *target*'s: without the views nobody drew in, and as
+    /// nothing at all when nothing is left (so opening a board and closing it
+    /// again changes nothing).
+    func store(_ board: Board, for target: BoardTarget) {
+        let kept = board.withoutEmptyViews
+        let value = kept.isBlank ? nil : kept
+        switch target {
+        case .draft:
+            guard draftBoard != value else { return }
+            draftBoard = value
+        case .design(let id):
+            guard let i = index(of: id), designs[i].board != value else { return }
+            designs[i].board = value
+            scheduleSave()
+        }
+    }
+
+    /// Bring the sketches made before the board (`canvases`) onto *target*'s
+    /// board, once, so there is one surface to draw on.
+    func absorbSketches(for target: BoardTarget) {
+        switch target {
+        case .draft:
+            let (board, rest) = Board.absorbing(draftCanvases, into: draftBoard)
+            draftBoard = board
+            draftCanvases = rest
+        case .design(let id):
+            guard let i = index(of: id) else { return }
+            let (board, rest) = Board.absorbing(designs[i].canvases ?? [], into: designs[i].board)
+            guard rest.count != (designs[i].canvases ?? []).count else { return }
+            designs[i].board = board
+            designs[i].canvases = rest.isEmpty ? nil : rest
+            scheduleSave()
+        }
+    }
+
+    /// Draw a Sketch (the + menu, ⇧⌘D): the board's window, with a view to
+    /// draw in. One reference at a time: not while a photo is attached.
+    func openSketch() {
+        openBoard(addingView: true)
+    }
+
+    /// The board's window as it is (the composer's chip).
+    func openBoard(addingView: Bool = false) {
+        guard let target = currentBoardTarget else { return }
         if currentAttachment != nil {
             composerNotice = "Remove the reference photo first — a design takes one reference at a time."
             return
         }
-        if !currentCanvases.isEmpty {
-            composerNotice = "Remove the sketch first — a sketch can't go with the board yet."
-            return
-        }
         composerNotice = nil
-        boardEditing = BoardEditing(board: currentBoard ?? Board())
-    }
-
-    /// Done: keep what was put on the board. A board with nothing on it is not
-    /// kept, so opening the sheet and closing it again leaves the design as it was.
-    func finishBoardEditing(_ board: Board) {
-        store(board: board.isBlank ? nil : board)
-        boardEditing = nil
+        absorbSketches(for: target)
+        boardRequest = BoardRequest(target: target, addView: addingView)
     }
 
     func removeBoard() {
-        store(board: nil)
+        guard let target = currentBoardTarget else { return }
+        store(Board(), for: target)
     }
 }

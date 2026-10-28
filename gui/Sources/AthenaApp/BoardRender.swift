@@ -10,9 +10,10 @@ import Foundation
 // arranged. The words go to the pipeline as text; this picture says how they
 // are laid out (CANVAS_BOARD.md section 6.3).
 //
-// Only notes are drawn as themselves in this slice. Any other kind is a plain
-// labelled box, so it has somewhere for a line to land and the layout is not
-// lost; photos, part stills and sketches are slice 4.
+// Notes and views (sketches of the design, drawn by `CanvasRender.draw`) are
+// drawn as themselves. Any other kind is a plain labelled box, so it has
+// somewhere for a line to land and the layout is not lost; photos, part stills
+// and library parts are later slices.
 
 enum BoardRender {
     static let paper = CanvasRender.paper
@@ -20,10 +21,17 @@ enum BoardRender {
     static let lineColour = CGColor(gray: 0.30, alpha: 1)
     static let lineWidth = 2.0
     static let noteTextSize = 16.0
-    static let notePadding = 10.0
+    static let notePadding = 12.0
+    static let noteCorner = 6.0
+    static let viewCorner = 8.0
+    /// A view's name sits above its card, this tall.
+    static let viewTitleSize = 13.0
+    static let viewTitleGap = 6.0
     /// A box standing in for an item kind not drawn yet.
     static let placeholderFill = CGColor(gray: 0.93, alpha: 1)
     static let placeholderStroke = CGColor(gray: 0.55, alpha: 1)
+    static let shadow = CGColor(gray: 0, alpha: 0.16)
+    static let hairline = CGColor(gray: 0, alpha: 0.14)
 
     /// Pale, so dark ink on top reads at any size.
     static func fill(_ colour: BoardItem.Colour) -> CGColor {
@@ -44,9 +52,14 @@ enum BoardRender {
         context.setFillColor(paper)
         context.fill(CGRect(origin: .zero, size: clip.size))
         context.translateBy(x: -clip.minX, y: -clip.minY)
+        drawContents(board, in: context)
+        context.restoreGState()
+    }
+
+    /// The lines, then the items: what both the screen and the PNG draw.
+    static func drawContents(_ board: Board, in context: CGContext) {
         for link in board.links { draw(link, on: board, in: context) }
         for item in board.items { draw(item, in: context) }
-        context.restoreGState()
     }
 
     static func draw(_ link: BoardLink, on board: Board, in context: CGContext) {
@@ -81,19 +94,101 @@ enum BoardRender {
     }
 
     static func draw(_ item: BoardItem, in context: CGContext) {
+        if item.isView {
+            drawView(item, in: context)
+        } else if item.kind == .note {
+            drawNote(item, in: context)
+        } else {
+            drawPlaceholder(item, in: context)
+        }
+    }
+
+    /// A card with a soft shadow under it, the way a sticky note sits on a page.
+    private static func card(_ frame: CGRect, corner: Double, fill: CGColor, in context: CGContext) {
+        let shape = CGPath(roundedRect: frame, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 5, color: shadow)
+        context.addPath(shape)
+        context.setFillColor(fill)
+        context.fillPath()
+        context.restoreGState()
+        context.addPath(CGPath(roundedRect: frame.insetBy(dx: 0.25, dy: 0.25), cornerWidth: corner,
+                               cornerHeight: corner, transform: nil))
+        context.setStrokeColor(hairline)
+        context.setLineWidth(0.5)
+        context.strokePath()
+    }
+
+    private static func drawNote(_ item: BoardItem, in context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
         let frame = item.frame
-        let isNote = item.kind == .note
-        context.setFillColor(isNote ? fill(item.colour ?? .yellow) : placeholderFill)
+        card(frame, corner: noteCorner, fill: fill(item.colour ?? .yellow), in: context)
+        let words = item.title
+        guard !words.isEmpty else { return }
+        // Wrapped, and clipped to the note: long text is cut off, not spilled.
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: noteTextSize, weight: .medium),
+            .foregroundColor: NSColor(cgColor: ink) ?? .black,
+        ]
+        context.clip(to: frame)
+        CanvasRender.withAppKit(context) {
+            NSAttributedString(string: words, attributes: attributes)
+                .draw(with: frame.insetBy(dx: notePadding, dy: notePadding),
+                      options: [.usesLineFragmentOrigin], context: nil)
+        }
+    }
+
+    /// A view of the design: its sketch on a paper card, scaled (never
+    /// stretched) into the item, with the view's name above it.
+    private static func drawView(_ item: BoardItem, in context: CGContext) {
+        guard let sketch = item.sketch else { return }
+        let frame = item.frame
+        context.saveGState()
+        defer { context.restoreGState() }
+        card(frame, corner: viewCorner, fill: paper, in: context)
+        context.saveGState()
+        context.addPath(CGPath(roundedRect: frame, cornerWidth: viewCorner, cornerHeight: viewCorner,
+                               transform: nil))
+        context.clip()
+        let scale = min(frame.width / sketch.width, frame.height / sketch.height)
+        context.translateBy(x: frame.midX - sketch.width * scale / 2, y: frame.midY - sketch.height * scale / 2)
+        context.scaleBy(x: scale, y: scale)
+        CanvasRender.draw(sketch, in: context)
+        context.restoreGState()
+        // The page's edge again, over the drawing, so the card reads as a card.
+        context.addPath(CGPath(roundedRect: frame.insetBy(dx: 0.25, dy: 0.25), cornerWidth: viewCorner,
+                               cornerHeight: viewCorner, transform: nil))
+        context.setStrokeColor(hairline)
+        context.setLineWidth(0.5)
+        context.strokePath()
+
+        let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: viewTitleSize, weight: .semibold),
+            .foregroundColor: NSColor(white: 0.38, alpha: 1),
+            .kern: 0.6,
+        ]
+        let text = NSAttributedString(string: name.uppercased(), attributes: attributes)
+        let height = text.size().height
+        CanvasRender.withAppKit(context) {
+            text.draw(with: CGRect(x: frame.minX + 2, y: frame.minY - viewTitleGap - height,
+                                   width: frame.width - 4, height: height),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        }
+    }
+
+    private static func drawPlaceholder(_ item: BoardItem, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        let frame = item.frame
+        context.setFillColor(placeholderFill)
         context.fill(frame)
-        context.setStrokeColor(isNote ? CGColor(gray: 0.0, alpha: 0.25) : placeholderStroke)
+        context.setStrokeColor(placeholderStroke)
         context.setLineWidth(1)
         context.stroke(frame.insetBy(dx: 0.5, dy: 0.5))
-        // Wrapped, and clipped to the note: long text is cut off, not spilled.
-        let words = isNote ? item.title : [item.kind.rawValue.uppercased(), item.title]
-            .filter { !$0.isEmpty }.joined(separator: " ")
-        guard !words.isEmpty else { return }
+        let words = [item.kind.rawValue.uppercased(), item.title].filter { !$0.isEmpty }.joined(separator: " ")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: noteTextSize, weight: .regular),
             .foregroundColor: NSColor(cgColor: ink) ?? .black,

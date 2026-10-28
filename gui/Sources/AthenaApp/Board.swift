@@ -15,8 +15,9 @@ import Foundation
 // the canvas. Array order is stacking order.
 
 struct BoardItem: Identifiable, Codable, Hashable {
-    /// Only `note` is drawn and edited in this slice; the others decode and
-    /// round-trip so a board that holds them is not damaged by saving it.
+    /// `note` and `drawing` (a view of the design, sketched on the board) are
+    /// drawn and edited; the others decode and round-trip so a board that holds
+    /// them is not damaged by saving it.
     enum Kind: String, Codable, CaseIterable {
         case note, photo, part, library, drawing
     }
@@ -28,6 +29,9 @@ struct BoardItem: Identifiable, Codable, Hashable {
     }
 
     static let noteSize = CGSize(width: 200, height: 120)
+    /// A new view of the design: the size of a canvas page at half scale, so a
+    /// stroke is as thick on the board as it was on the old sketch sheet.
+    static let viewSize = CGSize(width: 400, height: 300)
     /// Smaller than this is not an item anyone can find again on the board.
     static let minimumSide = 24.0
 
@@ -53,11 +57,20 @@ struct BoardItem: Identifiable, Codable, Hashable {
     var partID: String?
     /// A `drawing` item: the `CanvasDocument` id.
     var canvas: String?
+    /// A `drawing` item: which view of the design it is ("Top", "Front"). It is
+    /// what the agent is told the sketch is (`board.py` reads `title`).
+    var viewTitle: String?
+    /// A `drawing` item: the strokes themselves. Kept in the app's store with the
+    /// board so ONE undo history covers notes and strokes; never sent as words
+    /// (`Board.wire` takes it out), only drawn into the picture.
+    var sketch: CanvasDocument?
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, x, y, w, h, text, colour, file, caption, source, researched, name
         case partID = "part_id"
         case canvas
+        case viewTitle = "title"
+        case sketch
     }
 
     init(id: String = UUID().uuidString, kind: Kind, x: Double, y: Double, w: Double, h: Double) {
@@ -77,6 +90,27 @@ struct BoardItem: Identifiable, Codable, Hashable {
         return item
     }
 
+    /// A view of the design to sketch in, *size* board points, with *background*
+    /// (a render of the part, to draw over) underneath when given.
+    static func view(_ title: String, at origin: CGPoint, size: CGSize = viewSize,
+                     background: String? = nil) -> BoardItem {
+        let sketch = CanvasDocument(mode: .sketch, title: title, width: size.width,
+                                    height: size.height, backgroundImage: background)
+        var item = BoardItem(kind: .drawing, x: origin.x, y: origin.y, w: size.width, h: size.height)
+        item.canvas = sketch.id.uuidString
+        item.viewTitle = title
+        item.sketch = sketch
+        return item
+    }
+
+    var isView: Bool { kind == .drawing && sketch != nil }
+
+    /// A view with nothing drawn in it and nothing underneath says nothing.
+    var isEmptyView: Bool {
+        guard kind == .drawing, let sketch else { return false }
+        return sketch.isBlank && sketch.backgroundImage == nil
+    }
+
     var frame: CGRect { CGRect(x: x, y: y, width: w, height: h) }
     var centre: CGPoint { CGPoint(x: x + w / 2, y: y + h / 2) }
 
@@ -88,7 +122,7 @@ struct BoardItem: Identifiable, Codable, Hashable {
         case .photo: return caption ?? ""
         case .part: return name ?? ""
         case .library: return partID ?? ""
-        case .drawing: return ""
+        case .drawing: return viewTitle ?? ""
         }
     }
 }
@@ -244,6 +278,56 @@ struct Board: Codable, Hashable {
             $0.items[i].h = frame.height
         }
         return true
+    }
+
+    /// Add a view of the design whose top-left corner is at *origin*.
+    @discardableResult
+    mutating func addView(_ title: String, at origin: CGPoint, size: CGSize = BoardItem.viewSize,
+                          background: String? = nil) -> BoardItem? {
+        let view = BoardItem.view(title, at: origin, size: size, background: background)
+        return add(view) ? view : nil
+    }
+
+    /// Change the strokes of view *id*: ONE undo step of the board's, or none
+    /// when *change* changed nothing (a click that drew nothing, an eraser that
+    /// touched nothing).
+    @discardableResult
+    mutating func sketch(_ id: String, _ change: (inout CanvasDocument) -> Bool) -> Bool {
+        guard let i = items.firstIndex(where: { $0.id == id }), var document = items[i].sketch,
+              change(&document) else { return false }
+        commit { $0.items[i].sketch = document }
+        return true
+    }
+
+    /// Say which view of the design *id* is.
+    @discardableResult
+    mutating func setViewTitle(_ id: String, _ title: String) -> Bool {
+        let kept = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].isView,
+              items[i].viewTitle != kept else { return false }
+        commit {
+            $0.items[i].viewTitle = kept
+            $0.items[i].sketch?.title = kept
+        }
+        return true
+    }
+
+    /// Whether line *id* points from its first item to its second.
+    @discardableResult
+    mutating func setArrow(_ id: String, _ arrow: Bool) -> Bool {
+        guard let i = links.firstIndex(where: { $0.id == id }), links[i].arrow != arrow else { return false }
+        commit { $0.links[i].arrow = arrow }
+        return true
+    }
+
+    /// The board as it is kept: without the views nobody drew in (and their
+    /// lines), as a sketch page with nothing on it was never kept. No history.
+    var withoutEmptyViews: Board {
+        var kept = Board()
+        let empty = Set(items.filter(\.isEmptyView).map(\.id))
+        kept.items = items.filter { !empty.contains($0.id) }
+        kept.links = links.filter { !empty.contains($0.from) && !empty.contains($0.to) }
+        return kept
     }
 
     @discardableResult

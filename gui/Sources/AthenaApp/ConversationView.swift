@@ -764,18 +764,19 @@ struct Composer: View {
             if let photo = model.currentAttachment, !editor.hasPhotoPill {
                 AttachmentChip(path: photo) { model.setAttachment(nil) }
             }
-            if !model.currentCanvases.isEmpty {
+            if !model.currentCanvases.isEmpty || model.currentBoard != nil {
                 HStack(spacing: 6) {
+                    // The sketch: views of the design and notes, one board.
+                    if let board = model.currentBoard {
+                        BoardChip(board: board, open: { model.openBoard() },
+                                  remove: { model.removeBoard() })
+                    }
                     ForEach(model.currentCanvases) { document in
                         CanvasChip(document: document,
                                    open: { model.editCanvas(document.id) },
                                    remove: { model.removeCanvas(document.id) })
                     }
                 }
-            }
-            if let board = model.currentBoard {
-                BoardChip(board: board, open: { model.openBoard() },
-                          remove: { model.removeBoard() })
             }
             // In the box's own layout, above the text, rather than floating:
             // the box sits at the bottom of the window, so the window makes
@@ -802,8 +803,7 @@ struct Composer: View {
             HStack(spacing: 14) {
                 Menu {
                     Button("Attach a Reference Photo…") { choosingPhoto = true }
-                    Button("Draw a Sketch…") { model.openCanvas() }
-                    Button("Open the Board…") { model.openBoard() }
+                    Button("Draw a Sketch…") { model.openSketch() }
                 } label: {
                     // Drawn like the send button when the box is empty, in the
                     // same pale grey as the context ring at 0: send is then the
@@ -819,20 +819,6 @@ struct Composer: View {
                 .fixedSize()
                 .help("Attach a reference photo (⇧⌘A) or draw a sketch (⇧⌘D)")
                 .accessibilityLabel("Attach a photo or draw a sketch")
-
-                // The whiteboard of notes and lines, beside the + that holds the
-                // sketch: drawn in the same pale grey, and lit when the design
-                // has a board.
-                Button { model.openBoard() } label: {
-                    Image(systemName: "square.on.square.dashed")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color(nsColor: .textBackgroundColor))
-                        .frame(width: 28, height: 28)
-                        .background(model.currentBoard == nil ? ContextRing.restingFill : Color.accentColor,
-                                    in: .circle)
-                }
-                .help("Open the board: sticky notes and lines the agent reads with your message (⇧⌘B)")
-                .accessibilityLabel("Open the board")
 
                 Spacer()
 

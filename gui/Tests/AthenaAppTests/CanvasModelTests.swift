@@ -27,40 +27,24 @@ struct CanvasModelTests {
 
     // MARK: opening and closing
 
-    @Test func openingTheEditorAddsAFreshSketchToWhatWasAlreadyDrawn() {
+    @Test func drawASketchOpensTheBoardNotTheOldSheet() {
         let (model, i) = Self.modelWithDesign()
         model.designs[i].canvases = [Self.drawn(title: "Top")]
-        model.openCanvas()
-        let editing = try! #require(model.canvasEditing)
-        #expect(editing.documents.count == 2, "the existing view and a new one")
-        #expect(editing.documents[0].title == "Top")
-        #expect(editing.documents[1].isBlank && editing.active == editing.documents[1].id)
-        #expect(model.designs[i].canvases?.count == 1, "nothing is written until Done")
-    }
-
-    @Test func doneKeepsWhatWasDrawnAndDropsWhatWasNot() {
-        let (model, i) = Self.modelWithDesign()
-        model.openCanvas()
-        var documents = try! #require(model.canvasEditing).documents
-        documents.append(Self.drawn(title: "Side"))      // a second view, drawn on
-        model.finishCanvasEditing(documents)             // the first stayed blank
-        #expect(model.canvasEditing == nil)
-        #expect(model.designs[i].canvases?.map(\.title) == ["Side"])
-        model.openCanvas()
-        model.finishCanvasEditing(try! #require(model.canvasEditing).documents)
-        #expect(model.designs[i].canvases?.map(\.title) == ["Side"],
-                "opening it and pressing Done with nothing drawn adds nothing")
+        model.openSketch()
+        #expect(model.canvasEditing == nil, "sketches are drawn on the board now")
+        #expect(model.boardRequest?.addView == true)
+        #expect(model.designs[i].canvases == nil && model.designs[i].board?.items.first?.viewTitle == "Top",
+                "the sketch already drawn is a view on it")
     }
 
     @Test func aSketchMadeBeforeTheDesignExistsGoesIntoIt() {
         let model = AppModel(live: false)
         #expect(model.selection == nil)
-        model.openCanvas()
-        model.finishCanvasEditing([Self.drawn()])
-        #expect(model.draftCanvases.count == 1 && model.currentCanvases.count == 1)
+        model.draftCanvases = [Self.drawn(title: "Top")]
         model.send("a bracket like this", demo: true)
         #expect(model.draftCanvases.isEmpty)
-        #expect(model.designs.first?.canvases?.count == 1, "it moved onto the new design")
+        #expect(model.designs.first?.board?.items.first?.viewTitle == "Top",
+                "it moved onto the new design, as a view on its board")
     }
 
     @Test func removingADrawingTakesItOutOfTheDesign() {
@@ -78,8 +62,8 @@ struct CanvasModelTests {
     @Test func aPhotoAndADrawingAreNeverBothAttached() {
         let (model, i) = Self.modelWithDesign()
         model.setAttachment("/tmp/photo.png")
-        model.openCanvas()
-        #expect(model.canvasEditing == nil)
+        model.openSketch()
+        #expect(model.canvasEditing == nil && model.boardRequest == nil)
         #expect(model.composerNotice?.contains("Remove the reference photo") == true)
 
         model.setAttachment(nil)
@@ -121,15 +105,15 @@ struct CanvasModelTests {
 
     // MARK: what a message carries
 
-    @Test func aSketchIsSentAsASketchAndStaysForTheNextMessage() throws {
+    @Test func aSketchIsSentAsAViewOnTheBoardAndStaysForTheNextMessage() throws {
         let (model, i) = Self.modelWithDesign()
         model.designs[i].canvases = [Self.drawn(title: "Top")]
         let sent = try #require(model.reference(forDesignAt: i))
-        #expect(sent.kind == "sketch")
+        #expect(sent.kind == "board", "the board is the one picture of the sketch")
         #expect(FileManager.default.fileExists(atPath: sent.path))
         #expect(sent.path.hasPrefix(model.rendersFolder.path), "a file of the app's own")
         #expect(NSImage(contentsOfFile: sent.path) != nil)
-        #expect(model.designs[i].canvases?.count == 1, "a sketch is still what the user wants")
+        #expect(model.designs[i].board?.items.count == 1, "a sketch is still what the user wants")
         let again = try #require(model.reference(forDesignAt: i))
         #expect(again.path != sent.path, "each message keeps the picture that was sent with it")
     }
@@ -141,11 +125,12 @@ struct CanvasModelTests {
         let sketch = Self.drawn(title: "Top")
         model.designs[i].canvases = [sketch, marked]
         let sent = try #require(model.reference(forDesignAt: i))
-        #expect(sent.kind == "annotation", "the stricter wording wins on a mixed sheet")
-        #expect(model.designs[i].canvases?.map(\.id) == [sketch.id],
+        #expect(sent.kind == "annotation", "marks on the render win the picture")
+        #expect(model.designs[i].canvases == nil,
                 "the marks said where ONE change goes, and it has been made")
+        #expect(model.designs[i].board?.items.first?.sketch?.id == sketch.id, "the sketch is kept, on the board")
         let next = try #require(model.reference(forDesignAt: i))
-        #expect(next.kind == "sketch")
+        #expect(next.kind == "board")
     }
 
     @Test func aDrawingBeatsAPhotoAndABlankDrawingIsNeither() throws {
@@ -157,7 +142,7 @@ struct CanvasModelTests {
         #expect(model.reference(forDesignAt: i)?.kind == "photo",
                 "a blank canvas says nothing, so the photo still goes")
         model.designs[i].canvases = [Self.drawn()]
-        #expect(model.reference(forDesignAt: i)?.kind == "sketch")
+        #expect(model.reference(forDesignAt: i)?.kind == "board")
     }
 
     // MARK: saving
