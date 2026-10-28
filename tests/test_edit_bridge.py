@@ -155,6 +155,22 @@ s.send({"cmd": "edit_history", "session": "e1"})
 other = s.wait_for("edit_history", timeout=10, session="e1")
 check("  (the first design still says rejected)", [e.get("status") for e in (other or {}).get("edits") or []]
       == ["rejected"], other)
+
+section("a hand edit (hand_edit.py): answered, and a part that is not there is words")
+s.send({"cmd": "hand_edit", "kind": "move"})
+check("a hand edit with no session is a notice, not a hang", s.wait_for("notice", timeout=10) is not None)
+s.send({"cmd": "hand_edit", "session": "e2", "kind": "move", "body": "Plate", "dx": 5})
+got = s.collect_until("run_state", timeout=30, state="idle")
+edited = next((e for e in got if e.get("kind") == "hand_edited"), None)
+check("a demo design has no built part behind it: answered ok false, with the reason",
+      (edited or {}).get("ok") is False and "no built part" in (edited or {}).get("message", "")
+      and edited.get("edit_kind") == "move" and edited.get("session") == "e2", edited)
+check("  ...the bridge was busy, and is idle again", any(
+    e.get("kind") == "run_state" and e.get("state") == "running" for e in got))
+s.send({"cmd": "edit_history", "session": "e2"})
+hist = s.wait_for("edit_history", timeout=10, session="e2")
+check("  ...and the edit history is unchanged", [e.get("status") for e in (hist or {}).get("edits") or []]
+      == ["accepted"], hist)
 s.close()
 
-raise SystemExit(report(min_checks=17))
+raise SystemExit(report(min_checks=21))
