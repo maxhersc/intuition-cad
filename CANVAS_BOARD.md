@@ -393,7 +393,7 @@ item, marking a note as done.
   read the note beside the user's words).
 - **`PartView` showing one body of a multi-body mesh** was not checked; the
   `part` item's picture is the whole design's render until it is.
-- **Pi 5 / library reality:** the library has 33 fasteners and no boards or
+- **The library is small:** it has 33 fasteners and no boards or
   connectors, so a library picker has little to show yet.
 - **Collaboration beyond a shared file** is not designed, on purpose.
 - **Privacy of boards sent through a future gateway** (photos, notes) is not
