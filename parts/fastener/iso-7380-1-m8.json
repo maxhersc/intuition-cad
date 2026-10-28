@@ -1,0 +1,93 @@
+{
+  "id": "iso-7380-1-m8",
+  "name": "ISO 7380-1 M8 hexagon socket button head screw",
+  "aliases": [
+    "M8 button head screw",
+    "M8 button head socket screw",
+    "M8 button head cap screw",
+    "M8 BHCS",
+    "ISO 7380-1 M8",
+    "ISO 7380 M8"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7380-1 (DIN EN ISO 7380-1, 2011 edition as dated by fasten.it); without flange",
+  "variants": [],
+  "frame": "Screw axis is Z; the underside of the head is Z=0 and the shank runs to -Z. Length is chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7380-1",
+        "tdm-iso7380"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 1.25,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7380-1"
+      ],
+      "status": "single-source"
+    },
+    "head_dia": {
+      "value": 14.0,
+      "unit": "mm",
+      "tol": [
+        -0.43,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso7380-1",
+        "tdm-iso7380"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fastenit-iso7380-1"
+      ]
+    },
+    "head_height": {
+      "value": 4.4,
+      "unit": "mm",
+      "tol": [
+        -0.3,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso7380-1",
+        "tdm-iso7380"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fastenit-iso7380-1"
+      ]
+    },
+    "hex_socket_size": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7380-1",
+        "tdm-iso7380"
+      ],
+      "status": "verified"
+    },
+    "socket_depth_min": {
+      "value": 2.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7380-1",
+        "tdm-iso7380"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "The tdm-iso7380 catalogue page gives dk, k max, s and t only, so tolerances and pitch come from fasten.it alone. M2 and M2.5 are not in the table."
+}

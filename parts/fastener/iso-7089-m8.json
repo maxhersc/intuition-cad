@@ -1,0 +1,68 @@
+{
+  "id": "iso-7089-m8",
+  "name": "ISO 7089 M8 plain washer",
+  "aliases": [
+    "M8 washer",
+    "M8 flat washer",
+    "M8 plain washer",
+    "ISO 7089 M8"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7089 normal series, product grade A (DIN EN ISO 7089, 11/2000 as dated by fasten.it)",
+  "variants": [],
+  "frame": "Washer axis is Z; one face is Z=0 and the washer extends to +Z.",
+  "params": {
+    "inner_dia": {
+      "value": 8.4,
+      "unit": "mm",
+      "tol": [
+        0.0,
+        0.22
+      ],
+      "source": [
+        "fastenit-iso7089",
+        "torqbolt-iso7089"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso7089"
+      ]
+    },
+    "outer_dia": {
+      "value": 16.0,
+      "unit": "mm",
+      "tol": [
+        -0.43,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso7089",
+        "torqbolt-iso7089"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso7089"
+      ]
+    },
+    "thickness": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "fastenit-iso7089",
+        "torqbolt-iso7089"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso7089"
+      ]
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "fasten.it labels the bore 'd' and the outside diameter 'd1'; torqbolt follows the standard's d1 (bore) and d2 (outside). Here they are inner_dia and outer_dia."
+}

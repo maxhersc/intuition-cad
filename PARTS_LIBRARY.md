@@ -1,8 +1,9 @@
 # Parts library — design note
 
-Status: **proposal, nothing built.** Specifies `FRONTIER.md` §6.9 (Linear
-MAX-22). Read §6.9 and `CAD_BACKEND.md` first. This note stops for answers
-(section 9) before any code.
+Status: **first slice built** (see "Step 2 done" at the end); the rest is
+proposal. Specifies `FRONTIER.md` §6.9 (Linear MAX-22). Read §6.9 and
+`CAD_BACKEND.md` first. Section 9 was answered with this note's own
+recommended defaults.
 
 No dimension in this note comes from memory. Where a part is named, its
 values are to be **read from the source listed and recorded with that
@@ -217,3 +218,111 @@ the entry is not committed.
    solids are built on demand and cached. OK?
 8. **`Board`/`Connector` dataclasses**: keep as views (recommended) or retire at
    the end of migration?
+
+## Step 2 done: the loader, the validator, `part(query)` and the first entries
+
+What exists (MAX-22 is not finished; `place`, `fit`, mates, solids, boards,
+phones, the `BOARDS` / `CONNECTORS` migration and any UI are not built):
+
+- `parts_library.py`: the entry schema of section 2 as JSON (params with
+  `tol`, per-value `source` and `status`, aliases, revision, variants;
+  `interfaces` and `keepouts` are in the schema and checked when present, no
+  entry uses them yet), the loader for `parts/**/*.json` with a project's own
+  `parts/` merged over it, the validator, and the lookup. No kernel, no model,
+  no network: it imports only the standard library.
+- `parts/sources.json` (10 sources, each with kind, publisher, URL, retrieval
+  date, page and a redistribution note) and `parts/fastener/` (33 entries).
+  `parts/README.md` is the contributor's page.
+- `part(query)`: tokens of the query against each entry's id, name and
+  aliases; a name the query equals scores highest, then a name the query
+  contains in full, then word overlap. A word with a digit in it (a size, a
+  standard number, a revision) must appear in the entry, so an M7 nut is not
+  answered with an M6. One match returns its numbers with tolerance, status,
+  source ids, then each source's kind, URL and retrieval date; several return
+  the candidates and ask; none says so, names the nearest parts as *not*
+  matches, and offers `research` (the one agent, which has none, is told to ask
+  the user or state an assumption). `python3 parts_library.py "M3 hex nut"`
+  prints the reply; with no argument it validates the library.
+- The tool, read-only, in two places: the lead's cheap tool `part`
+  (`AGENT_TOOL_SPECS`, `LEAD_CHEAP_TOOLS`, the prompt, one branch in the lead
+  loop), and the one agent's `part` tool (`one_agent.tools()`, `_Run.part`, one
+  line in its system prompt). Both call `parts_library.part`, with the project
+  folder the app set, so a project's own parts answer for that project only.
+- `tests/test_parts_schema.py` (every rule has a fixture that breaks only that
+  rule; the shipped numbers checked against themselves) and
+  `tests/test_parts_tools.py` (the lookup, the reply, the lead and the one
+  agent). Each rule was broken on purpose in a scratch copy: 30 mutations, all
+  failed a test.
+
+### The entries (section 7, rows 1 to 4)
+
+Every number was parsed from a page fetched on 2026-10-28 and, where two
+sources of different kinds were read, cross-checked by a script before it was
+written; a mismatch stopped the script.
+
+| Row | Entries | Sources read |
+|---|---|---|
+| 1 ISO 4762, M2 to M8 | 7: thread, pitch, head diameter and height, socket size and depth, with tolerances | fasten.it (reference table) and TorqBolt (manufacturer catalogue); `verified` |
+| 2 ISO 4032, M2 to M8 | 7: thread, pitch, across flats, across corners, thickness | the same two kinds; `verified` |
+| 3 ISO 7089 washers, M2 to M8 | 7: bore, outside diameter, thickness | the same two kinds; `verified` |
+| 3 ISO 7380-1 button head, M3 to M8 | 5 (the table starts at M3) | fasten.it and a distributor's catalogue page (TDM), read off the rendered PDF; `verified` except pitch and tolerances, which only fasten.it gives |
+| 4 ISO 273 clearance holes and tap drills, M2 to M8 | 7: fine, medium and coarse clearance, tap drill | the standard itself, as the identical Indian Standard IS 1821:1987 (law.resource.org), read off the rendered page, and Optimas's table; the tap drill is `thread_dia - pitch` and matches Optimas's printed value |
+
+What the sources disagreed on, kept rather than smoothed:
+
+- **ISO 4032 M6 thickness is not recorded.** fasten.it (2013 edition) prints
+  5 max / 4.7 min and TorqBolt 5.2 max / 4.9 min; the entry's note carries both
+  and says no third source was read. The M5 maximum agrees (4.7) and is kept
+  without a tolerance, because the minima differ (4.4 and 4.5).
+- **ISO 4762 M2.5 head height:** fasten.it prints a minimum of 2.66 above the
+  2.5 maximum, plainly a typo; the tolerance comes from TorqBolt alone
+  (`tol_source`).
+- Engineers Edge also lists ISO 4762. It answered 403 "banned" to the next
+  request and its site terms forbid copying, so none of it is used or cited.
+- Optimas and Accu Components answered a browser-like fetch with 403; those
+  pages were not retried with a disguised client. Optimas was read through the
+  project's own `research.fetch`. Accu was not used.
+
+### The defaults taken for section 9
+
+1. **First categories:** fasteners first (done here), connectors next, boards
+   after. No connector or board entry yet.
+2. **Format:** JSON files in `parts/`.
+3. **Phones and devices:** none.
+4. **Licences:** a source whose terms say nothing about redistribution
+   (`unstated`) or forbid it cannot be cited: the validator refuses the value,
+   so that entry waits. The built-in sources are tables of standard dimensions,
+   recorded as facts with the citation, none of the page's text reproduced
+   (the note's row 1). Whether that reading is right for each site is the
+   owner's to confirm; the heat-set insert (row 5) and every other
+   manufacturer-drawing row stay unbuilt.
+5. **User parts:** private. A project's own `parts/` folder is read for that
+   project only, from inside the folder (symlinks resolved), size-bounded.
+6. **`verified`:** two source kinds **and** two publishers (two websites
+   reproducing one standard are one kind), or `measured`. A purchased part is
+   not required to be measured.
+7. **No kernel:** the library loads without it; no solid is built.
+8. **`Board` / `Connector`:** untouched.
+
+Added to section 2 by this slice: `formula` on a derived value, `tol_source`
+for a tolerance read from fewer sources than its value, and the source fields
+`publisher` and `redistribution` (the validator needs both for the two rules
+above).
+
+### Not done / not verified
+
+- No solid, `place`, `fit`, mates, `opening_for`, interface or keep-out entry,
+  connector, board, phone, motion or power entry, and no migration of `BOARDS`
+  / `CONNECTORS`; `DESIGN_FILES.md` does not record which library entries a
+  design used.
+- ISO 7380-1 M2 and M2.5, the heat-set insert (row 5) and ISO 4033, 4017 and
+  other standards are not entered.
+- The standards' text was not read for rows 1 to 3 (the standards are
+  paywalled): the values are two secondary reproductions that agree, and the
+  edition is as dated by fasten.it. Only ISO 273 was read in a standard's own
+  words (through its identical national adoption).
+- DIN 912 is not an alias of ISO 4762: no page read here states they are
+  identical.
+- The lookup has not been run by a live model. Whether the lead chooses
+  `part` over `research` for a screw is untested; the tests script the lead.
+- The licence reading in default 4 is mine, not a lawyer's.

@@ -86,6 +86,14 @@ Cheap tools. You may use up to two of these before your final call:
   {"thought": "...", "tool": "inspect"}
       Reads the part as it is in Fusion right now: bodies, parameters, and how
       the last build ended.
+  {"thought": "...", "tool": "part", "query": "<a part, a standard, a size>"}
+      Looks a real part up in the parts library ("M3 socket head cap screw",
+      "M4 hex nut", "M3 clearance hole"): its dimensions as numbers with their
+      tolerances, where each was read and whether two kinds of source agree.
+      Use it for a screw, nut, washer or hole size before a brief or a rewind
+      states one; never write such a dimension from memory. Several matches
+      come back as a list to ask the user about; no match says so, and then
+      `research` can look the part up (what it finds is not in the library).
   {"thought": "...", "tool": "research", "question": "<one factual question>"}
       Looks up a fact about the world (a product's dimensions, a published
       standard) and checks it against the page it came from.

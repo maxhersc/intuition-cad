@@ -1,0 +1,83 @@
+{
+  "id": "iso-4032-m2",
+  "name": "ISO 4032 M2 hexagon nut",
+  "aliases": [
+    "M2 hex nut",
+    "M2 nut",
+    "M2 hexagon nut",
+    "ISO 4032 M2"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 4032 style 1 (DIN EN ISO 4032, 2013 edition as dated by fasten.it)",
+  "variants": [],
+  "frame": "Nut axis is Z; the bearing face is Z=0 and the nut extends to +Z.",
+  "params": {
+    "thread_dia": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4032",
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "across_flats": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": [
+        -0.18,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso4032"
+      ]
+    },
+    "across_corners_min": {
+      "value": 4.32,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ],
+      "status": "verified"
+    },
+    "thickness": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": [
+        -0.25,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso4032"
+      ]
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Style 1, product grades A and B. Thickness is the maximum, with the minimum as the tolerance."
+}
