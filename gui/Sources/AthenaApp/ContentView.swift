@@ -40,6 +40,11 @@ struct ContentView: View {
                                      set: { model.canvasEditing = $0 })) { editing in
                     CanvasEditorView(editing: editing) { model.finishCanvasEditing($0) }
                 }
+                // The board, the same way: a copy until Done.
+                .sheet(item: Binding(get: { model.boardEditing },
+                                     set: { model.boardEditing = $0 })) { editing in
+                    BoardEditorView(editing: editing) { model.finishBoardEditing($0) }
+                }
         }
     }
 
