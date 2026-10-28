@@ -14,7 +14,7 @@ import math
 
 import Part
 
-from . import model
+from . import model, parts
 
 #: Coplanarity slack in mm, the same 0.1 mm the Fusion export used.
 _TOL = 0.1
@@ -168,6 +168,7 @@ def body_info(obj):
     box_volume = dims[0] * dims[1] * dims[2]
     part = model.part_of(obj)
     material = model.stamp_of(obj, "material") or {}
+    placed = parts.placed(obj)
     try:
         planar = _planar_faces(shape)        # read once, used four times
     except Exception:
@@ -195,6 +196,8 @@ def body_info(obj):
             "max": [round(bb.XMax, 3), round(bb.YMax, 3), round(bb.ZMax, 3)],
         },
         "component": part.Label if part is not None else None,
+        **({"placed": {k: placed[k] for k in ("id", "revision", "role")}}
+           if placed else {}),
     }
 
 

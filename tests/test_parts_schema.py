@@ -43,8 +43,12 @@ check("  seven ISO 4762 sizes M2 to M8", len(by("iso-4762-")) == 7, by("iso-4762
 check("  five ISO 7380-1 sizes, M3 to M8 (the table starts at M3)",
       by("iso-7380-1-") == [f"iso-7380-1-m{n}" for n in ("3", "4", "5", "6", "8")], by("iso-7380-1-"))
 check("  every entry is a fastener", {e["category"] for e in LIB.entries.values()} == {"fastener"})
-check("  no entry carries a solid yet: the body is built on demand, later",
-      not any(e.get("body") for e in LIB.entries.values()))
+solid = sorted(i for i, e in LIB.entries.items() if e.get("body"))
+check("  20 entries carry a solid: screws, nuts and washers with every number they need",
+      len(solid) == 20 and all(i.startswith(("iso-4762-", "iso-4032-", "iso-7089-")) for i in solid),
+      solid)
+check("    not the M6 nut (no thickness recorded), the button heads or the hole sheets",
+      "iso-4032-m6" not in solid and not any(i.startswith(("iso-7380-1-", "iso-273-")) for i in solid))
 cited = {s for e in LIB.entries.values() for p in e["params"].values()
          for s in (p.get("source") or []) + (p.get("tol_source") or [])}
 check("every source in the table is cited by something", cited == set(LIB.sources),
@@ -275,6 +279,77 @@ broken("a keep-out that does not say why", lambda e, t: e.update(keepouts=[{k: v
 broken("an interface with no name", lambda e, t: e.update(interfaces=[{**IF, "name": ""}]), "needs a name")
 
 # ═══════════════════════════════════════════════════════════════════════════
+section("interface frames and a solid, as data (MAX-22 step 3)")
+SCREW = LIB.entries["iso-4762-m3"]
+NUT = LIB.entries["iso-4032-m3"]
+check("the shipped screw and nut validate with their frames and bodies",
+      not pl.validate_entry(SCREW, TABLE) and not pl.validate_entry(NUT, TABLE))
+ifs = lambda e, name: next(i for i in e["interfaces"] if i["name"] == name)
+check("a screw has a shank axis and a head seat; a nut a bore and two seats",
+      [i["name"] for i in SCREW["interfaces"]] == ["shank", "head_seat"]
+      and [i["name"] for i in NUT["interfaces"]] == ["bore", "seat", "seat_top"])
+check("  every frame number is 0, 1, -1 or a parameter's name: none is a new number",
+      all(v in (0, 1, -1) or v in e["params"]
+          for e in LIB.entries.values() for i in e["interfaces"]
+          for v in i["frame"]["origin"] + i["frame"]["axis"]))
+check("  and an interface's status is no stronger than the values it is made of",
+      all(ifs(e, i["name"])["status"] in ("verified", "single-source")
+          for e in LIB.entries.values() for i in e["interfaces"]))
+broken("a frame with a two-value origin", lambda e, t: ifs(e, "shank")["frame"].update(origin=[0, 0]),
+       "three values", SCREW)
+broken("a frame whose axis is zero", lambda e, t: ifs(e, "shank")["frame"].update(axis=[0, 0, 0]),
+       "zero vector", SCREW)
+broken("a frame number that names no parameter", lambda e, t: ifs(e, "seat_top")["frame"].update(origin=[0, 0, "height"]),
+       "not a parameter", NUT)
+broken("an interface listing a parameter the entry lacks", lambda e, t: ifs(e, "shank").update(params=["bolt_dia"]),
+       "not a parameter", SCREW)
+broken("an interface size over a parameter the entry lacks", lambda e, t: ifs(e, "shank").update(dia="bolt_dia"),
+       ": dia: ", SCREW)
+broken("two interfaces with one name", lambda e, t: e["interfaces"].append(copy.deepcopy(e["interfaces"][0])),
+       "used twice", SCREW)
+broken("a body with no steps", lambda e, t: e.update(body=[]), "list of steps", SCREW)
+broken("a body whose first step cuts", lambda e, t: e["body"][0].update(op="cut"), "first step adds", SCREW)
+broken("a body step of a shape nobody builds", lambda e, t: e["body"][0].update(shape="sphere"), "op: add", SCREW)
+broken("a body step with a size the entry does not hold", lambda e, t: e["body"][0].update(dia="bolt_dia"),
+       "not a parameter", SCREW)
+broken("a body step with a size it should not have", lambda e, t: e["body"][0].update(across_flats=5),
+       "exactly", SCREW)
+broken("a body step that ends below where it starts", lambda e, t: e["body"][0].update(z1="-head_height"),
+       "z1 must be above z0", SCREW)
+broken("a body step of zero size", lambda e, t: e["body"][0].update(dia=0), "0 or less", SCREW)
+
+spec = pl.solid_spec("iso-4762-m3", SCREW["revision"], 8)
+check("an entry at its revision resolves to plain numbers: the steps and the frames",
+      spec["length_mm"] == 8.0 and spec["steps"][1] == {"op": "add", "shape": "cylinder", "dia": 3.0, "z0": -8.0, "z1": 0.0}
+      and spec["steps"][2]["z0"] == 3.0 - 1.3 and spec["interfaces"][0]["axis"] == [0.0, 0.0, -1.0], spec["steps"])
+check("  a nut's far seat is at its thickness, read from the entry",
+      pl.solid_spec("iso-4032-m3", NUT["revision"])["interfaces"][2]["origin"] == [0.0, 0.0, 2.4])
+
+
+def refused(what, *args):
+    try:
+        pl.solid_spec(*args)
+    except pl.PartError as exc:
+        return str(exc)
+    return ""
+
+
+check("a revision the library no longer has is refused, naming the one it has",
+      "is not at revision 'Rev 0'" in refused("rev", "iso-4762-m3", "Rev 0", 8)
+      and SCREW["revision"] in refused("rev", "iso-4762-m3", "Rev 0", 8))
+check("  the revision is compared as words, so a re-wrapped line still matches",
+      not refused("rev", "iso-4762-m3", "  " + SCREW["revision"].replace(" ", "  ") + " ", 8))
+check("an unknown id is refused, with the ones that look like it",
+      "no entry 'iso-4762-m9'" in refused("id", "iso-4762-m9", "x", 8) and "iso-4762-m3" in refused("id", "iso-4762-m9", "x", 8))
+check("a screw with no length is refused; a nut with one is refused",
+      "takes a length" in refused("len", "iso-4762-m3", SCREW["revision"])
+      and "has no length" in refused("len", "iso-4032-m3", NUT["revision"], 5))
+check("a length that is not above 0 is refused", "above 0" in refused("len", "iso-4762-m3", SCREW["revision"], -2))
+check("an entry with no solid says so: the M6 nut and a button head",
+      all("no solid defined" in refused("body", i, LIB.entries[i]["revision"], 8)
+          for i in ("iso-4032-m6", "iso-7380-1-m3")))
+
+# ═══════════════════════════════════════════════════════════════════════════
 section("aliases: a name two entries share answers neither")
 a = copy.deepcopy(GOOD)
 b = copy.deepcopy(GOOD)
@@ -401,4 +476,4 @@ check("parts_library imports only the standard library",
 check("  none of the kernel, the pipeline, the checks or the models",
       not ({"kernel_client", "backend", "pipeline", "llm", "design_checks", "research", "openai"} & imports))
 
-raise SystemExit(report(min_checks=175))
+raise SystemExit(report(min_checks=200))

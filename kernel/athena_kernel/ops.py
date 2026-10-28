@@ -34,6 +34,7 @@ from .gears import (assemble_gears, gear_train, motion_link,  # noqa: F401
                     spur_gear, stack_gear)
 from .helpers import V
 from .model import KernelError
+from .parts import place_part  # noqa: F401
 from .surface import (angled_cut, emboss_text, flute_band,  # noqa: F401
                       perforate_surface, radial_ribs)
 

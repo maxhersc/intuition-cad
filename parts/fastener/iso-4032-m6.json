@@ -61,7 +61,60 @@
       "status": "verified"
     }
   },
-  "interfaces": [],
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the nut's axis",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the bearing face; the axis points out of the nut, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ]
+    }
+  ],
   "keepouts": [],
   "notes": "Style 1, product grades A and B. Thickness is the maximum, with the minimum as the tolerance. THICKNESS NOT RECORDED: fasten.it (2013 edition) prints 5 max / 4.7 min and torqbolt prints 5.2 max / 4.9 min for this size; the two disagree and no third source was read, so no value is committed."
 }

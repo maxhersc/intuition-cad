@@ -1,7 +1,7 @@
 # Parts library — design note
 
-Status: **first slice built** (see "Step 2 done" at the end); the rest is
-proposal. Specifies `FRONTIER.md` §6.9 (Linear MAX-22). Read §6.9 and
+Status: **second slice built** (see "Step 2 done" and "Step 3 done" at the end); the
+rest is proposal. Specifies `FRONTIER.md` §6.9 (Linear MAX-22). Read §6.9 and
 `CAD_BACKEND.md` first. Section 9 was answered with this note's own
 recommended defaults.
 
@@ -326,3 +326,105 @@ above).
 - The lookup has not been run by a live model. Whether the lead chooses
   `part` over `research` for a screw is untested; the tests script the lead.
 - The licence reading in default 4 is mine, not a lawyer's.
+
+
+## Step 3 done: `place_part` and `fit`, for the fasteners
+
+What exists (MAX-22 is still not finished; boards, connectors, phones, keep-outs,
+`opening_for`, heat-set inserts, project-private parts in `place_part` and any UI
+are not built):
+
+- **Interfaces and a solid, as data, on 20 fastener entries.** ISO 4762 screws (7),
+  ISO 4032 nuts (6 of 7) and ISO 7089 washers (7) carry `interfaces` (section 2.1)
+  and a `body` (section 4): a short list of `add` / `cut` steps of a cylinder or a
+  hex prism along the part's Z. A screw has a `shaft` (`shank`) and a `seat`
+  (`head_seat`); a nut and a washer a `bore` and two `seat`s (`seat`, `seat_top`).
+  A frame's origin and axis are 0, 1, -1 or the NAME of a parameter, and a size is a
+  parameter or a formula over parameters, so an interface or a body holds no number
+  of its own: `parts_library.solid_spec` evaluates them. An interface's `status` and
+  `source` are those of the values it is made of (the weakest, and their union).
+  Where an entry lacks a number the interface or body needs, it is left out: the
+  M6 nut (its thickness is not recorded, above) has interfaces but no solid, and
+  the ISO 7380-1 button heads have interfaces but no solid, because their domed
+  head is not a cylinder and no exact form was read. `validate_entry` checks frames
+  (three values, a non-zero axis, names that exist) and bodies (known shapes, sizes
+  that resolve, `z1` above `z0`, the first step adds).
+- **`place_part`**, a kernel-only catalog action (`kernel/athena_kernel/parts.py`,
+  slots `part_id`, `revision`, `result_name`, `mates`, `role`, `length_mm`,
+  `spin_deg`). The id and the REVISION are resolved on Athena's side
+  (`fusion_actions._part_spec` -> `parts_library.solid_spec`) into plain numbers and
+  handed to the kernel, which holds no library: so a recipe step naming a revision
+  the library no longer has fails its replay at render, as `place_part (recipe step
+  N): 'iso-4762-m3' is not at revision ...`, with the revision it has. The solid is
+  built from those numbers in the part's own frame (cached by its steps; its box is
+  checked against the arithmetic of the steps) and kept as the body's `Placement`,
+  so a later move of the body keeps the frames right. A mate is
+  `interface=Body:selector` (a new slot kind, `line`): a `seat` goes against ONE
+  planar face, a `shaft` or `bore` against ONE cylindrical face (a hole, a pin, a
+  placed screw's shank), by any selector of `pick.py`. The placement is a rigid
+  transform solved from the frames (the seat's outward normal opposite the face's,
+  the part's axis onto the cylinder's, the seat's plane onto the face) and checked
+  after: every mated frame is measured where its mate says. One seat and one axis fix
+  it; what is left is a spin about the axis (`spin_deg`). Refused, with the reason and
+  nothing changed: a seat alone (where on the face?), an axis alone (how far, which
+  way?), two seats, two axes, an axis that is not square to the seat's face (the
+  angle is named), a selector that matches none or several faces, a seat on a round
+  face, an axis against a flat one, a name in use, an interface the part lacks.
+  `role` is `reference` (for fit; left out of an export unless asked for by name) or
+  `component`. The body carries a `placed` stamp (id, revision, role, the interface
+  frames, the mates), and the state lists `placed` on such a body.
+- **`fit`**, a kernel measurement beside the other five (`measure.fit`, so
+  `llm.measure("fit", body=...)`; reads and writes nothing): the volume the part
+  shares with every other body (each a finding, with the volume), the gap to the
+  bodies it does not touch and the bodies it rests against, for an axis mate the gap
+  all round (`axis_gap_mm`, the hole's radius less the shank's; negative is an
+  overlap) and, for a screw, `engagement_mm`: the length of its shank that lies
+  inside the face it was mated to, read AGAIN from the design as it is now, against
+  `min_engagement_mm`; `min_clearance_mm` is held against both gaps. It returns
+  `fits`, `findings` and a sentence.
+- **The one agent** reaches `fit` the way it reaches `clearance`: as an acceptance
+  item (`kind: fit`, fields `body`, `min_engagement_mm`, `min_clearance_mm`), so
+  `done` is refused while a placed part does not fit. The lead and the one agent get
+  `place_part` through the catalog like any action. Nothing else in the prompts.
+- Tests: `tests/test_kernel_parts.py` (real kernel; volumes and boxes against
+  arithmetic; an M3 screw, washer and nut on a plate with a Ø3.4 hole fit with 5 mm
+  of engagement and 0.2 mm all round; a Ø2.5 hole overlaps by 10.80 mm3 and `fit`
+  says so; 14 bad mates each refused with the design's fingerprint and log
+  unchanged; reference not exported; a hand-changed parameter moves the screw with
+  its plate through `rewind`, undo puts it back; a missing revision and a missing
+  entry fail the replay naming step 4), `test_parts_schema` (the frame and body
+  rules, each broken on purpose, and `solid_spec`), `test_acceptance` (`fit` item).
+  Each new check was broken on purpose; see the PR for the mutations and which
+  caught.
+
+### Not done / not verified (step 3)
+
+- **A screw in a tapped hole reads as an overlap.** The helix is not modelled, so a
+  M3 screw in the 2.5 tap drill overlaps by the thread's volume, as it should not.
+  `fit` has no thread-aware mode; it says what it measures.
+- **The solids are simple.** A thread is a plain cylinder of the major diameter, a
+  hex nut is a hexagon with a plain bore, a socket is a hexagonal prism of the
+  minimum depth; no chamfer, no under-head fillet, no domed button head. Heads and
+  nuts are the standards' MAXIMA (the entries' `value`); a part at its minimum size
+  is smaller.
+- **Project-private parts cannot be placed** (the render resolves against the
+  built-in library; the project folder is not known there). The lookup `part`
+  reads them.
+- **A placed part is a body.** The checks that count bodies or read each body's
+  shape (`design_checks`, `bodies` acceptance items) see a reference screw as
+  another body; `bodies` items should name what they count.
+- **Mates are fasteners' mates**: a seat and one axis, parallel in the part. A
+  `hole`, `port`, `face` or `button` interface cannot be mated; a part whose seat
+  and axis are not parallel is refused. No `at` position without a mate; no mate to
+  a point or an edge; the spin of a hex nut is `spin_deg` only, never a flat
+  aligned to a neighbour.
+- A body filed in a part (`make_component`) is placed in the world frame by its
+  mates, which the kernel reads in the world; not exercised.
+- A `transform` of a placed body keeps the placement (tested only by reading the
+  frames, not by a test that moves a placed part and fits it again); a boolean on a
+  placed body (a cut in a screw) resets its placement and `fit` would read the
+  frames wrong. Neither is guarded.
+- **Not live-tested with a model**: the tests script the catalog calls. Whether the
+  lead or the one agent writes a correct `mates` line (the grammar is two selectors
+  in one string) is untested.
+- The Fusion backend has none of this (frozen, `kernel_only`).

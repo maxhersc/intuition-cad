@@ -223,7 +223,57 @@ def _check_derived(entry_id: str, params: dict) -> list[str]:
     return out
 
 
-def _check_listed(entry_id: str, what: str, items, sources: dict, kinds=None) -> list[str]:
+def _quantity(value, names) -> float:
+    """A number, or an expression over the entry's parameters (`names`):
+    what a frame's origin and a body step's size may be."""
+    if _number(value):
+        return float(value)
+    if not isinstance(value, str):
+        raise ValueError("a number or an expression over the parameters")
+    for n in _formula_names(value):
+        if n not in names:
+            raise ValueError(f"{n!r} is not a parameter of this entry")
+    return _evaluate(value, names)
+
+
+def _check_frame(where: str, item: dict, params: dict) -> list[str]:
+    """An interface's `frame`: where it is in the part's own frame and which
+    way it points. Every number is a literal or a formula over the entry's own
+    parameters, so a frame holds no number of its own."""
+    frame = item.get("frame")
+    if frame is None:
+        return []
+    if not (isinstance(frame, dict) and set(frame) <= {"origin", "axis"}):
+        return [f"{where}: frame is {{origin: [x, y, z], axis: [x, y, z]}}"]
+    out = []
+    values = {n: float(p["value"]) for n, p in params.items()
+              if isinstance(p, dict) and _number(p.get("value"))}
+    for key in ("origin", "axis"):
+        triple = frame.get(key)
+        if not (isinstance(triple, list) and len(triple) == 3):
+            out.append(f"{where}: frame.{key} is three values [x, y, z]")
+            continue
+        try:
+            nums = [_quantity(v, values) for v in triple]
+        except (ValueError, SyntaxError) as exc:
+            out.append(f"{where}: frame.{key}: {exc}")
+            continue
+        if key == "axis" and math.sqrt(sum(v * v for v in nums)) < 1e-9:
+            out.append(f"{where}: frame.axis is the zero vector")
+    for name in item.get("params") or []:
+        if name not in params:
+            out.append(f"{where}: params names {name!r}, which is not a parameter of this entry")
+    for key in ("dia", "outer_dia"):
+        if key in item:
+            try:
+                _quantity(item[key], values)
+            except (ValueError, SyntaxError) as exc:
+                out.append(f"{where}: {key}: {exc}")
+    return out
+
+
+def _check_listed(entry_id: str, what: str, items, sources: dict, kinds=None,
+                  params: dict | None = None) -> list[str]:
     """Interfaces and keep-outs: named, sourced, and (keep-outs) explained."""
     if not isinstance(items, list):
         return [f"{entry_id}: {what} is not a list"]
@@ -240,6 +290,52 @@ def _check_listed(entry_id: str, what: str, items, sources: dict, kinds=None) ->
         if item.get("status") not in STATUSES:
             out.append(f"{where}: status {item.get('status')!r} is not one of {', '.join(STATUSES)}")
         out += _check_sources(where, item.get("source"), sources)
+        if what == "interfaces":
+            out += _check_frame(where, item, params or {})
+    if what == "interfaces":
+        names = [it.get("name") for it in items if isinstance(it, dict)]
+        out += [f"{entry_id}.interfaces: the name {n!r} is used twice"
+                for n in sorted({n for n in names if names.count(n) > 1}, key=str)]
+    return out
+
+
+#: A solid is built from these steps, each `add`ed to or `cut` from what is
+#: there. Along the part's Z axis from `z0` to `z1`. The name `length` is the
+#: one number an entry does not hold: a screw's length is chosen per use.
+BODY_SHAPES = {"cylinder": ("dia",), "hex_prism": ("across_flats",)}
+BODY_OPS = ("add", "cut")
+BODY_USE = "length"
+
+
+def _check_body(entry_id: str, body, params: dict) -> list[str]:
+    where = f"{entry_id}.body"
+    if not isinstance(body, list) or not body:
+        return [f"{where}: a list of steps"]
+    values = {n: float(p["value"]) for n, p in params.items()
+              if isinstance(p, dict) and _number(p.get("value"))}
+    values[BODY_USE] = 1.0
+    out = []
+    for i, step in enumerate(body):
+        label = f"{where}[{i}]"
+        if not isinstance(step, dict) or step.get("op") not in BODY_OPS \
+                or step.get("shape") not in BODY_SHAPES:
+            out.append(f"{label}: {{op: add|cut, shape: {'|'.join(BODY_SHAPES)}, ...}}")
+            continue
+        if i == 0 and step["op"] != "add":
+            out.append(f"{label}: the first step adds")
+        want = set(BODY_SHAPES[step["shape"]]) | {"op", "shape", "z0", "z1"}
+        if set(step) != want:
+            out.append(f"{label}: a {step['shape']} has exactly {', '.join(sorted(want))}")
+            continue
+        try:
+            nums = {k: _quantity(step[k], values) for k in want - {"op", "shape"}}
+        except (ValueError, SyntaxError) as exc:
+            out.append(f"{label}: {exc}")
+            continue
+        if nums["z1"] <= nums["z0"]:
+            out.append(f"{label}: z1 must be above z0")
+        if any(nums[k] <= 0 for k in BODY_SHAPES[step["shape"]]):
+            out.append(f"{label}: a size of 0 or less")
     return out
 
 
@@ -287,8 +383,11 @@ def validate_entry(entry, sources: dict) -> list[str]:
     for name, p in params.items():
         out += _check_param(eid, str(name), p, table)
     out += _check_derived(eid, params)
-    out += _check_listed(eid, "interfaces", entry.get("interfaces", []), table, INTERFACE_KINDS)
+    out += _check_listed(eid, "interfaces", entry.get("interfaces", []), table, INTERFACE_KINDS,
+                         params)
     out += _check_listed(eid, "keepouts", entry.get("keepouts", []), table)
+    if "body" in entry:
+        out += _check_body(eid, entry["body"], params)
     return out
 
 
@@ -539,6 +638,9 @@ def render_entry(lib: Library, eid: str) -> str:
             lines.append(f"{what[:-1].capitalize()} {item['name']} ({item.get('kind', 'keep-out')}): "
                          + json.dumps({k: v for k, v in item.items() if k not in ("name", "kind")},
                                       ensure_ascii=False))
+    if e.get("body"):
+        lines.append("Solid: yes, `place_part` can place it (id " + eid + ", revision as above)"
+                     + (", with a length_mm chosen per use." if uses_length(e) else "."))
     used = []
     for p in e.get("params", {}).values():
         for key in ("source", "tol_source"):
@@ -608,6 +710,85 @@ def part(query: str, project_dir: str | Path | None = None, research: bool = Tru
         return "part needs a `query`: a part name, a standard and a size, e.g. \"M3 socket head cap screw\"."
     lib = library(project_dir)
     return render(lib, search(lib, query), research=research)
+
+
+# ─── the solid and its frames, as numbers ───────────────────────────────────
+
+class PartError(ValueError):
+    """A part cannot be placed: unknown id, a revision the library no longer
+    has, no solid defined for it. The message says what to do about it."""
+
+
+def uses_length(entry: dict) -> bool:
+    """True when the entry's solid takes a length chosen per use (a screw)."""
+    return any(BODY_USE in re.findall(r"[a-z_][a-z0-9_]*", str(v))
+               for step in entry.get("body") or []
+               for k, v in step.items() if k not in ("op", "shape"))
+
+
+def solid_spec(part_id: str, revision: str, length_mm: float | None = None,
+               lib: Library | None = None) -> dict:
+    """The entry *part_id* at *revision* as plain numbers a solid is built from.
+
+    `{"id", "revision", "name", "steps": [{op, shape, <sizes>, z0, z1}],
+    "interfaces": [{name, kind, origin, axis, ...}], "length_mm"}`: every
+    formula already evaluated, so the CAD kernel, which holds no library, is
+    given only numbers. The id AND the revision must exist: a recipe step that
+    names a revision the library no longer has fails with the revision it has
+    now, instead of building a different part under the old name.
+    """
+    lib = lib or library()
+    entry = lib.entries.get(str(part_id))
+    if entry is None:
+        like = sorted(e for e in lib.entries if str(part_id)[:6] and e.startswith(str(part_id)[:6]))
+        raise PartError(
+            f"the parts library has no entry {part_id!r}"
+            + (f" (similar: {', '.join(like[:6])})" if like else "")
+            + ". Look the part up with `part` and use its id")
+    have = " ".join(str(entry["revision"]).split())
+    if " ".join(str(revision or "").split()) != have:
+        raise PartError(
+            f"{part_id!r} is not at revision {str(revision)!r} in the library. "
+            f"Its revision is {entry['revision']!r}: the recipe was written "
+            f"against another revision, so the part is not rebuilt silently "
+            f"as a different one. Use the revision above, and check the "
+            f"dimensions with `part`")
+    if entry.get("status") == "proposed" or not entry.get("body"):
+        raise PartError(
+            f"{part_id!r} has no solid defined in the library (it has "
+            f"numbers"
+            + (" and interfaces" if entry.get("interfaces") else "")
+            + " but no `body`), so it cannot be placed yet")
+    needs = uses_length(entry)
+    if needs and length_mm is None:
+        raise PartError(f"{part_id!r} takes a length: give length_mm (chosen per use, "
+                        f"it is no part of the entry)")
+    if not needs and length_mm is not None:
+        raise PartError(f"{part_id!r} has no length: leave length_mm out")
+    if needs and not (_number(length_mm) and length_mm > 0):
+        raise PartError(f"length_mm must be a number above 0, got {length_mm!r}")
+    values = {n: float(p["value"]) for n, p in entry["params"].items()}
+    if needs:
+        values[BODY_USE] = float(length_mm)
+    steps = []
+    for step in entry["body"]:
+        steps.append({k: (v if k in ("op", "shape") else _quantity(v, values))
+                      for k, v in step.items()})
+    interfaces = []
+    for item in entry.get("interfaces") or []:
+        frame = item.get("frame")
+        if not frame:
+            continue
+        row = {"name": item["name"], "kind": item["kind"],
+               "origin": [_quantity(v, values) for v in frame["origin"]],
+               "axis": [_quantity(v, values) for v in frame["axis"]]}
+        for key in ("dia", "outer_dia"):
+            if key in item:
+                row[key] = _quantity(item[key], values)
+        interfaces.append(row)
+    return {"id": entry["id"], "revision": entry["revision"], "name": entry["name"],
+            "steps": steps, "interfaces": interfaces,
+            "length_mm": float(length_mm) if needs else None}
 
 
 def main(argv: list[str]) -> int:

@@ -87,7 +87,60 @@
       "status": "verified"
     }
   },
-  "interfaces": [],
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7380-1",
+        "tdm-iso7380"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia",
+      "note": "the underside of the head; the axis points out of the screw, toward the face it rests on",
+      "params": [
+        "head_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7380-1",
+        "tdm-iso7380"
+      ]
+    }
+  ],
   "keepouts": [],
   "notes": "The tdm-iso7380 catalogue page gives dk, k max, s and t only, so tolerances and pitch come from fasten.it alone. M2 and M2.5 are not in the table."
 }

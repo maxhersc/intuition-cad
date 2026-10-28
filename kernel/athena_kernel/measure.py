@@ -1,11 +1,14 @@
 """Measurements: numbers on demand, read from the body's own geometry.
 
-Five questions models misjudge from a picture, answered from the exact solids
+Six questions models misjudge from a picture, answered from the exact solids
 and changing nothing:
 
     distance(a, b)          how far apart two bodies, faces or points are
     clearance(a, b)         the gap between two bodies, with a verdict
     interference(a, b)      the volume two bodies share
+    fit(body)               a placed library part against the design: what it
+                            overlaps, the gap to the walls, how deep a screw
+                            goes into its hole
     wall_thickness(body)    the thinnest wall, and where it is
     section(plane)          the cross-section at a plane: area and outline
 
@@ -14,7 +17,8 @@ transaction is opened, nothing is logged and nothing is remembered, so a
 measurement cannot show up in the timeline or in a revert. The tests compare
 the design's fingerprint before and after.
 
-THEY ARE NOT ABOUT ANY KIND OF PART. A target is a body's name, a face of one,
+THEY ARE NOT ABOUT ANY KIND OF PART (but `fit`, which is about the bodies
+`place_part` made and reads what they were mated to). A target is a body's name, a face of one,
 or a point; a wall is whatever lies between a face and the material behind it.
 Nothing here knows what a case, a mug or a gear is.
 
@@ -862,10 +866,151 @@ def section(plane, bodies=None, deflection_mm=0.1):
 
 # ── the entry point ─────────────────────────────────────────────────────────
 
+# ── fit: a placed library part against the design ───────────────────────────
+
+def _axis_mate(record, placement):
+    """The face a placed part's axis (shank or bore) is mated to, read AGAIN
+    against the design as it is now, so a hole that has since moved, closed or
+    gone is seen: (interface, mate, face, where the axis starts, the way it
+    runs), or None when the part has no axis mate."""
+    from . import pick
+    item = next((i for i in record["interfaces"]
+                 if i["kind"] in ("shaft", "bore")
+                 and any(m["interface"] == i["name"] for m in record["mates"])), None)
+    if item is None:
+        return None
+    mate = next(m for m in record["mates"] if m["interface"] == item["name"])
+    origin = placement.multVec(V(*item["origin"]))
+    run = placement.Rotation.multVec(V(*item["axis"]))
+    run.normalize()
+    obj = model.get_body(mate["body"])
+    sel = pick.resolve(model.shape_of(obj), mate["selector"], "faces", obj,
+                       f"the mate for {mate['interface']!r}")
+    if len(sel) != 1:
+        raise model.KernelError(
+            f"the mate {mate['body']}:{mate['selector']} now matches {len(sel)} "
+            f"faces, not one: the design has changed under the placed part")
+    return item, mate, sel.items()[0], origin, run
+
+
+def fit(body, min_engagement_mm=None, min_clearance_mm=None):
+    """A placed library part against the rest of the design.
+
+    Three things, each from the exact solids: the volume it shares with every
+    other body (any is a finding); the gap to each body it does not touch and
+    the bodies it rests against; and, for a screw, how much of its shank lies
+    inside the hole it was mated to (`engagement_mm`) against a stated minimum.
+    `fits` is true when none of those is a finding. A screw in a tapped hole
+    reads as interference: the thread's helix is not modelled, so the shank's
+    full diameter overlaps the tap drill's.
+    """
+    from . import parts
+    if min_engagement_mm is not None:
+        min_engagement_mm = _number(min_engagement_mm, "min_engagement_mm")
+    if min_clearance_mm is not None:
+        min_clearance_mm = _number(min_clearance_mm, "min_clearance_mm")
+    obj = model.get_body(body)
+    record = parts.placed(obj)
+    if record is None:
+        raise model.KernelError(
+            f"{body!r} is not a placed library part. fit is for a body "
+            f"`place_part` made; for other bodies use clearance and "
+            f"interference")
+    shape = model.shape_of(obj)
+    placement = shape.Placement
+    box = model.bbox(shape)
+    findings, shared, apart, resting = [], [], [], []
+    for other in model.bodies():
+        if other.Label == body:
+            continue
+        theirs = model.shape_of(other)
+        if not _boxes_meet(box, model.bbox(theirs), 1e-6):
+            dist = shape.distToShape(theirs)[0]
+            apart.append((dist, other.Label))
+            continue
+        common, volume = _shared_volume(shape, theirs)
+        if volume > OVERLAP_MM3:
+            shared.append({"with": other.Label, "volume_mm3": _r(volume, 3),
+                           "bbox_mm": _box(common)})
+            continue
+        dist = shape.distToShape(theirs)[0]
+        (resting if dist <= TOUCH_MM else apart).append(
+            other.Label if dist <= TOUCH_MM else (dist, other.Label))
+    apart.sort()
+    shared.sort(key=lambda e: -e["volume_mm3"])
+    total = sum(e["volume_mm3"] for e in shared)
+    for e in shared:
+        findings.append(f"{body} overlaps {e['with']} by {e['volume_mm3']:.3f} mm3")
+    out = {"body": body, "part": record["id"], "revision": record["revision"],
+           "role": record["role"],
+           "interference": {"interfering": bool(shared), "total_volume_mm3": _r(total, 3),
+                            "with": shared},
+           "resting_on": sorted(resting)}
+    gap = apart[0][0] if apart else None
+    out["clearance"] = {"gap_mm": None if gap is None else _r(gap),
+                        "nearest": None if gap is None else apart[0][1],
+                        "others": [{"body": n, "gap_mm": _r(d)} for d, n in apart[:5]]}
+    if min_clearance_mm is not None:
+        out["clearance"]["required_mm"] = _r(min_clearance_mm)
+        out["clearance"]["meets"] = bool(not shared and (gap is None or gap >= min_clearance_mm - 1e-9))
+        if gap is not None and gap < min_clearance_mm - 1e-9:
+            findings.append(f"{body} is {gap:.3f} mm from {apart[0][1]}, short of "
+                            f"{min_clearance_mm:g} mm")
+    mated = _axis_mate(record, placement)
+    if mated is not None:
+        item, mate, face, origin, run = mated
+        # the gap all round between the part's axis and the face it lines up
+        # with: a hole's radius less a shank's. Negative is an overlap.
+        try:
+            across = 2.0 * float(face.Surface.Radius)
+            if item.get("dia") is not None:
+                axis_gap = (across - float(item["dia"])) / 2.0
+                out["clearance"]["axis_gap_mm"] = _r(axis_gap)
+                out["clearance"]["axis_face_dia_mm"] = _r(across)
+                if min_clearance_mm is not None:
+                    out["clearance"]["meets"] = bool(
+                        out["clearance"]["meets"] and axis_gap >= min_clearance_mm - 1e-9)
+                    if axis_gap < min_clearance_mm - 1e-9:
+                        findings.append(
+                            f"{body}'s {item['name']} is {axis_gap:.3f} mm clear all round of "
+                            f"{mate['body']}:{mate['selector']}, short of {min_clearance_mm:g} mm")
+        except Exception:
+            pass
+    if mated is not None and mated[0]["kind"] == "shaft":
+        shaft, mate, face, origin, run = mated
+        along = [(v.Point - origin).dot(run) for v in face.Vertexes]
+        lo, hi = min(along), max(along)
+        length = float(record.get("length_mm") or 0.0)
+        engaged = max(0.0, min(length, hi) - max(0.0, lo))
+        engagement = {"mated_to": f"{mate['body']}:{mate['selector']}",
+                      "shank_length_mm": _r(length), "engagement_mm": _r(engaged),
+                      "hole_from_mm": _r(lo), "hole_to_mm": _r(hi),
+                      "beyond_hole_mm": _r(max(0.0, length - max(hi, 0.0)))}
+        if min_engagement_mm is not None:
+            engagement["required_mm"] = _r(min_engagement_mm)
+            engagement["meets"] = engaged >= min_engagement_mm - 1e-9
+            if not engagement["meets"]:
+                findings.append(f"{body} goes {engaged:.3f} mm into its hole, short "
+                                f"of {min_engagement_mm:g} mm")
+        out["engagement"] = engagement
+    elif min_engagement_mm is not None:
+        raise model.KernelError(
+            f"{body!r} has no shank mated to a hole, so it has no engagement "
+            f"to compare with min_engagement_mm")
+    out["findings"] = findings
+    out["fits"] = not findings
+    out["summary"] = (
+        f"{body} ({record['id']}) fits" if not findings else
+        f"{body} ({record['id']}) does not fit: " + "; ".join(findings))
+    if "engagement" in out:
+        out["summary"] += f"; {out['engagement']['engagement_mm']:.3f} mm in its hole"
+    return out
+
+
 QUERIES = {
     "distance": distance, "measure": distance, "clearance": clearance,
     "interference": interference, "wall_thickness": wall_thickness,
-    "section": section,
+    "section": section, "fit": fit,
 }
 
 
