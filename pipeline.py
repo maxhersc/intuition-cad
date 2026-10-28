@@ -93,6 +93,7 @@ import convergence
 import design_checks
 import edit_record
 import edit_stream
+import face_edit
 import face_origin
 import faces as face_picks
 import fusion_actions
@@ -11210,6 +11211,15 @@ def handle_input(user_input: str, history: list[dict],
     if edited is not None:
         history.append({"user": user_input, "assistant": f"[edit] {edited}"})
         return None
+    # Picked faces and an instruction that is a number on the action that made
+    # them: a rewind with no model, else one call to choose the numbers (face_edit.py).
+    import sys as _sys
+    served = face_edit.serve(_sys.modules[__name__], user_input, sess)
+    if served.handled:
+        history.append({"user": user_input, "assistant":
+                        ("[face edit] " if served.ran else "") + served.text})
+        return None if served.ran else served.text
+    user_input = served.words or user_input
 
     try:
         # AI_CAD_AGENT=one: the one agent (one_agent.py, FRONTIER.md section 5)
