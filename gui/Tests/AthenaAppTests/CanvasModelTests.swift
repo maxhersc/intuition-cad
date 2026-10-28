@@ -27,12 +27,12 @@ struct CanvasModelTests {
 
     // MARK: opening and closing
 
-    @Test func drawASketchOpensTheBoardNotTheOldSheet() {
+    @Test func openingTheBoardTakesTheSketchesOnAndNotTheOldSheet() {
         let (model, i) = Self.modelWithDesign()
         model.designs[i].canvases = [Self.drawn(title: "Top")]
-        model.openSketch()
+        model.openBoard()
         #expect(model.canvasEditing == nil, "sketches are drawn on the board now")
-        #expect(model.boardRequest?.addView == true)
+        #expect(model.boardRequest != nil)
         #expect(model.designs[i].canvases == nil && model.designs[i].board?.items.first?.viewTitle == "Top",
                 "the sketch already drawn is a view on it")
     }
@@ -62,7 +62,7 @@ struct CanvasModelTests {
     @Test func aPhotoAndADrawingAreNeverBothAttached() {
         let (model, i) = Self.modelWithDesign()
         model.setAttachment("/tmp/photo.png")
-        model.openSketch()
+        model.openBoard()
         #expect(model.canvasEditing == nil && model.boardRequest == nil)
         #expect(model.composerNotice?.contains("Remove the reference photo") == true)
 

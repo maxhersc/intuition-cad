@@ -389,6 +389,7 @@ final class AppModel {
         self.live = live
         if live {
             rendersFolder = Store.rendersFolder
+            BoardPhotos.folder = Store.rendersFolder.appendingPathComponent("board-photos", isDirectory: true)
         } else {
             rendersFolder = FileManager.default.temporaryDirectory
                 .appendingPathComponent("athena-tests-\(UUID().uuidString)", isDirectory: true)
@@ -603,7 +604,7 @@ final class AppModel {
             return
         }
         if path != nil, currentBoard != nil {
-            composerNotice = "Remove the sketch first — a design takes one reference at a time."
+            composerNotice = "Remove the board first — a design takes one reference at a time."
             return
         }
         if let id = selection, let i = index(of: id) {

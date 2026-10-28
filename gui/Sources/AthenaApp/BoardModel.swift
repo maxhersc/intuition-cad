@@ -17,13 +17,11 @@ enum BoardTarget: Codable, Hashable {
     case draft
 }
 
-/// A board window asked for. `addView` is Draw a Sketch: the window opens with
-/// a fresh view selected and the pen up, unless the board already has a view
-/// with nothing in it.
+/// A board window asked for. It opens with the cursor as the tool and nothing
+/// added: what goes on the board is the user's choice.
 struct BoardRequest: Identifiable, Equatable {
     let id = UUID()
     var target: BoardTarget
-    var addView: Bool
 }
 
 extension Board {
@@ -45,13 +43,14 @@ extension Board {
         return object
     }
 
-    /// What the composer's chip says: "2 views, 3 notes".
+    /// What the composer's chip says: "2 views, 3 notes, 1 photo".
     var summary: String {
         func count(_ n: Int, _ one: String) -> String? {
             n == 0 ? nil : "\(n) \(one)\(n == 1 ? "" : "s")"
         }
         let parts = [count(items.filter(\.isView).count, "view"),
                      count(items.filter { $0.kind == .note }.count, "note"),
+                     count(items.filter { $0.kind == .photo }.count, "photo"),
                      count(links.count, "line")].compactMap { $0 }
         return parts.isEmpty ? "Empty" : parts.joined(separator: ", ")
     }
@@ -138,14 +137,9 @@ extension AppModel {
         }
     }
 
-    /// Draw a Sketch (the + menu, ⇧⌘D): the board's window, with a view to
-    /// draw in. One reference at a time: not while a photo is attached.
-    func openSketch() {
-        openBoard(addingView: true)
-    }
-
-    /// The board's window as it is (the composer's chip).
-    func openBoard(addingView: Bool = false) {
+    /// The board's window (the composer's board button, its chip, Design >
+    /// Open Board). One reference at a time: not while a photo is attached.
+    func openBoard() {
         guard let target = currentBoardTarget else { return }
         if currentAttachment != nil {
             composerNotice = "Remove the reference photo first — a design takes one reference at a time."
@@ -153,11 +147,39 @@ extension AppModel {
         }
         composerNotice = nil
         absorbSketches(for: target)
-        boardRequest = BoardRequest(target: target, addView: addingView)
+        boardRequest = BoardRequest(target: target)
     }
 
     func removeBoard() {
         guard let target = currentBoardTarget else { return }
         store(Board(), for: target)
     }
+
+    /// What a file picked with the composer's + is: a picture becomes the
+    /// reference photo; a file or folder inside the design's project goes into
+    /// the sentence as a pill (`mentions.py` reads project files only, and only
+    /// from inside the project); anything else is refused with a sentence.
+    func picked(_ url: URL) -> PickedAttachment {
+        if BoardPhotos.isImage(url) { return .photo(url.path) }
+        guard let project = composerProject, project.exists else {
+            return .refused("Athena can read a file only from the design's project folder, and this design "
+                            + "has none. Add the folder as a project, then attach the file from it.")
+        }
+        let root = project.url.standardizedFileURL.resolvingSymlinksInPath().path
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard path.hasPrefix(root + "/") else {
+            return .refused("Athena can read a file only from the design's project folder (\(project.name)). "
+                            + "Move the file into it, then attach it.")
+        }
+        var folder: ObjCBool = false
+        FileManager.default.fileExists(atPath: path, isDirectory: &folder)
+        return .mention(Mention(kind: folder.boolValue ? .folder : .file, name: String(path.dropFirst(root.count + 1))))
+    }
+}
+
+/// What the composer's + did with a picked file.
+enum PickedAttachment: Equatable {
+    case photo(String)
+    case mention(Mention)
+    case refused(String)
 }

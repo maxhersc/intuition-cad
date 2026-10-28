@@ -228,15 +228,17 @@ struct BoardEditorTests {
         #expect(editor.editingNote == nil && editor.board.item(id)?.text == "Pi 5 inside")
     }
 
-    @Test func aNoteNeverTypedInIsTakenBackAndLeavesNoHistory() {
+    @Test func aNoteNeverTypedInStaysOnTheBoard() {
         var (editor, _, _) = Self.editor()
         let steps = Self.steps(editor.board)
         Self.click(&editor, 400, 500, count: 2)
-        #expect(editor.board.items.count == 3)
+        let id = try! #require(editor.editingNote)
         Self.click(&editor, 700, 700)                          // click away without typing
-        #expect(editor.editingNote == nil && editor.board.items.count == 2, "blank note dropped")
-        #expect(Self.steps(editor.board) == steps, "its add was undone, not stacked under a delete")
-        #expect(editor.selection == nil)
+        #expect(editor.editingNote == nil && editor.board.items.count == 3, "the blank note is kept")
+        #expect(editor.board.item(id)?.text == "")
+        #expect(Self.steps(editor.board) == steps + 1, "the add, and nothing for the words never typed")
+        editor.undo()
+        #expect(editor.board.item(id) == nil, "undo takes it away, like any add")
     }
 
     @Test func doubleClickingANoteEditsItAndOneEditIsOneStep() {
@@ -258,10 +260,11 @@ struct BoardEditorTests {
         editor.escape()
         #expect(editor.editingNote == nil && editor.board.item(a.id)?.text == "Lid snaps on")
         var fresh = BoardEditor()
-        fresh.addNote(at: .zero)
+        let note = fresh.addNote(at: .zero)!
         fresh.editText = "typed"
         fresh.escape()
-        #expect(fresh.board.isBlank && !fresh.board.canUndo, "a new note escaped from is not kept")
+        #expect(fresh.board.item(note.id)?.text == "" && fresh.editingNote == nil,
+                "a new note escaped from stays, blank")
     }
 
     @Test func aNotesWordsAreWhatTheAgentIsSent() {
@@ -458,23 +461,6 @@ struct BoardDrawingTests {
         #expect(BoardEditorTests.steps(editor.board) == before + 1)
     }
 
-    @Test func aLabelIsTypedWhereItWasClickedAndABlankOneIsNotDrawn() throws {
-        var (editor, view) = Self.editor()
-        editor.setTool(.text)
-        editor.press(at: CGPoint(x: 140, y: 130))
-        editor.release()
-        #expect(editor.editing == .label(view: view.id, at: CanvasPoint(40, 30)))
-        editor.editText = "USB-C"
-        editor.commitEditing()
-        let label = try #require(editor.board.item(view.id)?.sketch?.elements.first)
-        #expect(label.kind == .text && label.text == "USB-C" && label.points == [CanvasPoint(40, 30)])
-        let steps = BoardEditorTests.steps(editor.board)
-        editor.press(at: CGPoint(x: 200, y: 200))
-        editor.release()
-        editor.commitEditing()
-        #expect(BoardEditorTests.steps(editor.board) == steps, "nothing typed, nothing drawn")
-    }
-
     @Test func aViewKeepsItsProportionsWhenResizedFromAnyCorner() {
         var (editor, view) = Self.editor()
         BoardEditorTests.click(&editor, 300, 250)                     // select it
@@ -500,13 +486,13 @@ struct BoardDrawingTests {
         #expect(editor.board.item(note.id)?.frame == CGRect(x: 650, y: 100, width: 250, height: 120))
     }
 
-    @Test func addViewPutsViewsInARowAndTakesUpThePen() throws {
+    @Test func addViewPutsViewsInARowAndKeepsTheCursor() throws {
         var editor = BoardEditor()
         editor.fit(in: CGSize(width: 1000, height: 700))
         let addedTop = editor.addView("Top", visible: CGSize(width: 1000, height: 700))
         let top = try #require(addedTop)
         #expect(top.centre == CGPoint(x: 0, y: 0), "the first in the middle of the screen")
-        #expect(editor.tool == .pen && editor.selection == .item(top.id))
+        #expect(editor.tool == .select && editor.selection == .item(top.id), "the cursor stays the tool")
         let addedFront = editor.addView("Front", visible: CGSize(width: 1000, height: 700))
         let front = try #require(addedFront)
         #expect(front.x == top.frame.maxX + BoardEditor.viewGap && front.y == top.y, "beside the last")
@@ -591,8 +577,106 @@ struct BoardDrawingTests {
     @Test func everyToolHasItsOwnKey() {
         let keys = BoardTool.allCases.map(\.key)
         #expect(Set(keys).count == keys.count)
-        #expect(BoardTool.allCases.filter(\.draws).map(\.rawValue) == CanvasTool.allCases.map(\.rawValue),
-                "every canvas tool is on the board")
+        #expect(BoardTool.allCases.filter(\.draws).map(\.rawValue)
+                    == CanvasTool.allCases.filter { $0 != .text }.map(\.rawValue),
+                "every canvas tool but the label is on the board: notes are the words")
+    }
+}
+
+// MARK: - Photos on the board, and the composer's +
+
+@MainActor
+struct BoardPhotoTests {
+    /// A grey picture, 400 x 200, imported: its name and size on the board.
+    static func imported() throws -> (file: String, size: CGSize) {
+        let path = try CanvasTests.greyRender(width: 400, height: 200)
+        return try #require(BoardPhotos.importImage(at: URL(fileURLWithPath: path)))
+    }
+
+    @Test func aPhotoIsCopiedInAsAFileNameAtTheBoardsWidthAndItsOwnShape() throws {
+        let (file, size) = try Self.imported()
+        #expect(!file.contains("/"), "a name, never a path")
+        #expect(FileManager.default.fileExists(atPath: BoardPhotos.folder.appendingPathComponent(file).path))
+        #expect(size == CGSize(width: BoardPhotos.width, height: 140), "400 x 200 is 2:1")
+        #expect(BoardPhotos.importImage(at: URL(fileURLWithPath: "/no/such.png")) == nil)
+        #expect(BoardPhotos.isImage(URL(fileURLWithPath: "/x/ref.JPG")) && !BoardPhotos.isImage(URL(fileURLWithPath: "/x/spec.md")))
+    }
+
+    @Test func aPhotoGoesOnTheBoardSelectedAndKeepsItsShapeWhenResized() throws {
+        let (file, size) = try Self.imported()
+        var editor = BoardEditor()
+        let added = editor.addPhoto(file, size: size, at: CGPoint(x: 300, y: 200),
+                                    visible: CGSize(width: 1000, height: 700))
+        let photo = try #require(added)
+        #expect(photo.centre == CGPoint(x: 300, y: 200) && photo.kind == .photo && photo.file == file)
+        #expect(editor.selection == .item(photo.id) && editor.tool == .select)
+        editor.press(at: CGPoint(x: photo.frame.maxX, y: photo.frame.maxY))     // its corner
+        editor.drag(to: CGPoint(x: photo.frame.maxX + 140, y: photo.frame.maxY))
+        editor.release()
+        let resized = try #require(editor.board.item(photo.id))
+        #expect(resized.w == 420 && resized.h == 210, "never stretched")
+        let deleted = editor.deleteSelection()
+        #expect(deleted && editor.board.item(photo.id) == nil)
+    }
+
+    @Test func aPhotoIsInThePictureAndTheWordsSayOnlyThatItIsTheUsersOwn() throws {
+        let (file, size) = try Self.imported()
+        var board = Board()
+        let photo = BoardItem.photo(file, at: CGPoint(x: 0, y: 0), size: size)
+        board.add(photo)
+        board.addNote("Like this one, but taller", at: CGPoint(x: 340, y: 0))
+        let pixels = try #require(CanvasTests.Pixels(BoardRender.png(board, maxEdge: 700)))
+        let scale = Double(pixels.width) / board.clip!.width
+        let centre = pixels.rgb(Int((photo.centre.x + Board.margin) * scale), Int((photo.centre.y + Board.margin) * scale))
+        #expect(abs(centre.r - centre.g) < 0.02 && centre.r > 0.5 && centre.r < 0.85, "the grey photo, drawn: \(centre)")
+
+        let wire = try BoardSendTests.sent(board)
+        let item = try #require((wire["items"] as? [[String: Any]])?.first)
+        #expect(item["kind"] as? String == "photo" && item["file"] as? String == file)
+        let result = try BoardSendTests.python(wire)
+        let digest = try #require(result["digest"] as? String)
+        #expect(digest.contains("the user's own photo"), "board.py says whose it is: \(digest)")
+        #expect(!digest.contains(BoardPhotos.folder.path), "no place on this Mac is sent")
+    }
+
+    @Test func thePlusTakesAPictureAsThePhotoAndAProjectFileAsAPill() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("athena-project-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("notes"), withIntermediateDirectories: true)
+        try "Pi 5".write(to: root.appendingPathComponent("notes/spec.md"), atomically: true, encoding: .utf8)
+        let model = AppModel(live: false)
+        let project = Project(name: "Kitchen", path: root.path)
+        var design = Design(name: "Case")
+        design.projectID = project.id
+        model.projects = [project]
+        model.designs = [design]
+        model.selection = design.id
+
+        #expect(model.picked(URL(fileURLWithPath: "/somewhere/ref.png")) == .photo("/somewhere/ref.png"))
+        #expect(model.picked(root.appendingPathComponent("notes/spec.md"))
+                == .mention(Mention(kind: .file, name: "notes/spec.md")))
+        #expect(model.picked(root.appendingPathComponent("notes")) == .mention(Mention(kind: .folder, name: "notes")))
+        guard case .refused(let outside) = model.picked(URL(fileURLWithPath: "/etc/hosts")) else {
+            Issue.record("a file outside the project was taken")
+            return
+        }
+        #expect(outside.contains("Kitchen"))
+        model.selection = nil
+        model.draftProject = nil
+        guard case .refused = model.picked(root.appendingPathComponent("notes/spec.md")) else {
+            Issue.record("a file was taken with no project to read it from")
+            return
+        }
+    }
+
+    @Test func theBoardsKeysAreDeleteEscapeAndALetterWithNoCommand() {
+        #expect(BoardKey.from(keyCode: 51, characters: "\u{7f}", modifiers: []) == .delete)
+        #expect(BoardKey.from(keyCode: 117, characters: nil, modifiers: []) == .delete, "forward delete too")
+        #expect(BoardKey.from(keyCode: 53, characters: "\u{1b}", modifiers: []) == .escape)
+        #expect(BoardKey.from(keyCode: 35, characters: "P", modifiers: .shift) == .character("p"))
+        #expect(BoardKey.from(keyCode: 35, characters: "p", modifiers: .command) == nil, "⌘P is the menu's")
+        #expect(BoardKey.from(keyCode: 51, characters: nil, modifiers: .command) == nil, "⌘⌫ is the menu's")
+        #expect(BoardKey.from(keyCode: 18, characters: "1", modifiers: []) == nil)
+        #expect(!BoardTool.allCases.contains { $0.key == "t" }, "no label tool: notes are the words")
     }
 }
 
@@ -663,30 +747,27 @@ struct BoardSendTests {
 
     // MARK: one reference at a time
 
-    @Test func aPhotoAndTheSketchAreNeverBothAttached() {
+    @Test func aPhotoAndTheBoardAreNeverBothAttached() {
         let (model, i) = Self.modelWithDesign()
         model.designs[i].attachment = "/tmp/photo.png"
-        model.openSketch()
+        model.openBoard()
         #expect(model.boardRequest == nil && model.composerNotice?.contains("reference photo") == true)
 
         model.designs[i].attachment = nil
         model.designs[i].board = Self.board()
         model.setAttachment("/tmp/photo.png")
-        #expect(model.designs[i].attachment == nil && model.composerNotice?.contains("Remove the sketch") == true)
+        #expect(model.designs[i].attachment == nil && model.composerNotice?.contains("Remove the board") == true)
     }
 
     // MARK: the window, and what it keeps
 
-    @Test func drawASketchAsksForTheWindowWithAViewAndTheChipForTheWindowAsItIs() {
+    @Test func theBoardButtonAsksForTheWindowAndAddsNothing() {
         let (model, i) = Self.modelWithDesign()
-        model.openSketch()
-        #expect(model.boardRequest?.target == .design(model.designs[i].id))
-        #expect(model.boardRequest?.addView == true)
-        model.boardRequest = nil
         model.openBoard()
-        #expect(model.boardRequest?.addView == false)
+        #expect(model.boardRequest?.target == .design(model.designs[i].id))
+        #expect(model.designs[i].board == nil, "opening it puts nothing on it")
         let draft = AppModel(live: false)
-        draft.openSketch()
+        draft.openBoard()
         #expect(draft.boardRequest?.target == .draft, "the new-design screen has a board too")
     }
 
@@ -899,6 +980,10 @@ struct BoardWindowRenderTests {
         board.addNote("Pi 5 inside, 85 x 56 mm", at: CGPoint(x: 580, y: 440), colour: .green)
         board.connect(usb.id, front.id)
         board.connect(lid.id, top.id, arrow: false)
+        if let (file, size) = try? BoardPhotoTests.imported() {
+            board.add(BoardItem.photo(file, at: CGPoint(x: 980, y: 120), size: size))
+        }
+        board.addNote("", at: CGPoint(x: 840, y: 440), colour: .pink)
         return (board, [top, front, usb, lid])
     }
 
@@ -969,9 +1054,9 @@ struct BoardWindowRenderTests {
     @Test func theWindowDrawsTheBoardWithItsViewsAndNotes() throws {
         let (board, notes) = Self.board()
         let light = try #require(Self.render(BoardEditor(board: board), as: "sketch-window"))
-        #expect(Self.colours(in: light) == ["yellow", "blue", "green"])
+        #expect(Self.colours(in: light) == ["yellow", "blue", "green", "pink"])
         let dark = try #require(Self.render(BoardEditor(board: board), as: "sketch-window-dark", dark: true))
-        #expect(Self.colours(in: dark) == ["yellow", "blue", "green"])
+        #expect(Self.colours(in: dark) == ["yellow", "blue", "green", "pink"])
 
         var selected = BoardEditor(board: board)
         selected.fit(in: CGSize(width: 1180, height: 780))

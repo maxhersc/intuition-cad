@@ -486,6 +486,20 @@ the design, and make full screen work. What changed, against the sections above:
   shapes follow what a press will do; every corner of a note or view resizes it. Nothing is
   fitted, revealed or placed under the controls (`BoardInsets`).
 
+**Second review (2026-10-28).** The composer's + is a plain button again, for a photo or a
+file: a picture becomes the reference photo; a file or folder inside the design's project
+goes into the sentence as a pill, as `@` puts it (`AppModel.picked`; anything outside the
+project is refused with a sentence, since `mentions.py` reads only from inside it). The board
+has its own button to the right of the +, and Design > Open Board (⇧⌘B). The board opens with
+the cursor as the tool and nothing added; Add View no longer takes up the pen. Delete is the
+Delete key's, caught for the whole window (`EventCatcher`, not while text is being typed), and
+the trash buttons are gone. Photos go on the board from the palette's Photo button or by
+dropping them on it: copied into the app's own folder (`BoardPhotos`, a file name on the
+item, downscaled to 1,600 px), drawn whole in the picture, sent as words only as "the user's
+own photo". The label tool (Aa) and the toolbar's Add View and Add Note are gone; View is in
+the palette beside Note. A note left blank stays on the board ("Empty note" on screen only;
+`board.py` does not send it).
+
 **Not verified by eye.** Liquid Glass is composited by the window server, so the offscreen
 renders the tests write leave it out (in light mode most of the palette's icons are missing
 from the bitmap; the dark render shows them), and screen capture was not available. How the

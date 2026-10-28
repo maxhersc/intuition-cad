@@ -1,21 +1,22 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-// MARK: - The sketch window
+// MARK: - The board window
 //
 // One design's board in a window of its own: views of the design drawn with
-// the canvas's tools, sticky notes beside them, lines between. A real window
-// rather than a sheet, so it can be resized, go full screen, and sit beside the
-// conversation while the part is built. It edits the design's board LIVE
-// (there is no Done-or-lose-it copy): every change is stored as it is made, one
-// undo history covers the whole board, and a board left with nothing on it is
-// kept as nothing.
+// the canvas's tools, sticky notes and photos beside them, lines between. A
+// real window rather than a sheet, so it can be resized, go full screen, and
+// sit beside the conversation while the part is built. It edits the design's
+// board LIVE (there is no Done-or-lose-it copy): every change is stored as it
+// is made, one undo history covers the whole board, and a board left with
+// nothing on it is kept as nothing.
 //
 // `BoardSurface` draws through `BoardRender`, the routine that also writes the
-// PNG the pipeline receives, so a note or a view looks the same here and in the
-// picture. The rules of what a press does are `BoardEditor`'s (tested without a
-// window); this file only turns SwiftUI and AppKit events into those calls and
-// lays the controls out in Liquid Glass over the board.
+// PNG the pipeline receives, so a note, a view or a photo looks the same here
+// and in the picture. The rules of what a press does are `BoardEditor`'s
+// (tested without a window); this file only turns SwiftUI and AppKit events
+// into those calls and lays the controls out in Liquid Glass over the board.
 
 struct BoardWindow: View {
     @Binding var target: BoardTarget
@@ -28,6 +29,7 @@ struct BoardWindow: View {
     @State private var fitRequest = 0
     @State private var naming = false
     @State private var customName = ""
+    @State private var choosingPhotos = false
 
     /// Built with an editor already part-way through something (a test looks
     /// at the window mid-edit); otherwise the board is read from the model.
@@ -51,16 +53,24 @@ struct BoardWindow: View {
         return path
     }
 
+    /// The window's toolbar and the inspector above, the tool palette below:
+    /// the board runs under them, but is fitted and added to clear of them.
+    static let controlInsets = BoardInsets(top: 108, left: 24, bottom: 92, right: 24)
+
     var body: some View {
         ZStack {
-            BoardSurface(editor: $editor, size: $size, fitRequest: fitRequest)
+            BoardSurface(editor: $editor, size: $size, fitRequest: fitRequest, dropPhotos: addPhotos)
                 .ignoresSafeArea()
             overlays
         }
         .frame(minWidth: 640, minHeight: 460)
         .navigationTitle(design?.name ?? "New Design")
-        .navigationSubtitle("Sketch")
+        .navigationSubtitle("Board")
         .toolbar { toolbar }
+        .fileImporter(isPresented: $choosingPhotos, allowedContentTypes: [.image],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { addPhotos(urls, at: nil) }
+        }
         .onAppear(perform: load)
         .onChange(of: target) { load() }
         .onChange(of: model.boardRequest) { takeRequest() }
@@ -81,10 +91,6 @@ struct BoardWindow: View {
         }
     }
 
-    /// The window's toolbar and the inspector above, the tool palette below:
-    /// the board runs under them, but is fitted and added to clear of them.
-    static let controlInsets = BoardInsets(top: 108, left: 24, bottom: 92, right: 24)
-
     private func load() {
         defer { takeRequest() }
         if loaded != target {
@@ -96,17 +102,30 @@ struct BoardWindow: View {
         fitRequest += 1
     }
 
-    /// Draw a Sketch asked for a view to draw in: one, unless an empty one is
-    /// already waiting.
+    /// The request that opened this window has been answered.
     private func takeRequest() {
         guard let request = model.boardRequest, request.target == target else { return }
         model.boardRequest = nil
-        guard request.addView else { return }
-        if let empty = editor.views.first(where: \.isEmptyView) {
-            editor.setTool(.pen)
-            editor.reveal(empty.frame, in: size)
+    }
+
+    /// Copy each picture into the board's folder and put it on the board, at
+    /// *point* (a drop, in board points) or in the middle of the screen.
+    private func addPhotos(_ urls: [URL], at point: CGPoint?) {
+        var at = point
+        for url in urls where BoardPhotos.isImage(url) {
+            let reading = url.startAccessingSecurityScopedResource()
+            defer { if reading { url.stopAccessingSecurityScopedResource() } }
+            guard let (file, photoSize) = BoardPhotos.importImage(at: url),
+                  editor.addPhoto(file, size: photoSize, at: at, visible: size) != nil else { continue }
+            if let p = at { at = CGPoint(x: p.x + BoardEditor.stagger, y: p.y + BoardEditor.stagger) }
+        }
+    }
+
+    private func addView(_ name: String, over render: String? = nil) {
+        if let render {
+            editor.addView(name, background: render, size: Self.viewSize(over: render), visible: size)
         } else {
-            editor.addView("", visible: size)
+            editor.addView(name, visible: size)
         }
     }
 
@@ -126,33 +145,6 @@ struct BoardWindow: View {
                     .help("Redo (⇧⌘Z)")
             }
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                Section("A View of the Design") {
-                    ForEach(DesignView.names, id: \.self) { name in
-                        Button(name) { editor.addView(name, visible: size) }
-                    }
-                }
-                if let render = latestRender {
-                    Section {
-                        Button("Over the Current Part") {
-                            editor.addView(DesignView.overPart, background: render,
-                                           size: Self.viewSize(over: render), visible: size)
-                        }
-                    }
-                }
-            } label: {
-                Label("Add View", systemImage: "rectangle.badge.plus")
-            }
-            .help("Add a view of the design to sketch in")
-            .disabled(editor.board.items.count >= Board.maxItems)
-            Button { editor.addNoteAtCentre(of: size) } label: {
-                Label("Add Note", systemImage: "note.text.badge.plus")
-            }
-            .help("Add a sticky note (or double-click the board)")
-            .disabled(editor.board.items.count >= Board.maxItems)
-        }
-        ToolbarSpacer(.fixed)
         ToolbarItem(placement: .primaryAction) {
             Button("Done") {
                 editor.commitEditing()
@@ -160,7 +152,7 @@ struct BoardWindow: View {
                 dismiss()
             }
             .buttonStyle(.glassProminent)
-            .help("Close the sketch. It goes with your next message.")
+            .help("Close the board. It goes with your next message.")
         }
     }
 
@@ -195,14 +187,17 @@ struct BoardWindow: View {
                             .frame(maxWidth: 360, alignment: .trailing)
                     }
                 }
-                ToolPalette(editor: $editor)
+                ToolPalette(editor: $editor, latestRender: latestRender,
+                            addView: { addView($0, over: $1) },
+                            addPhoto: { choosingPhotos = true })
             }
             .padding(16)
         }
         .overlay {
             if editor.board.isBlank && editor.editing == nil && !editor.isDragging {
-                EmptyBoard(addView: { editor.addView("", visible: size) },
-                           addNote: { editor.addNoteAtCentre(of: size) })
+                EmptyBoard(addView: { addView("") },
+                           addNote: { editor.addNoteAtCentre(of: size) },
+                           addPhoto: { choosingPhotos = true })
                     .transition(.opacity.combined(with: .scale(0.96)))
             }
         }
@@ -213,42 +208,87 @@ struct BoardWindow: View {
 // MARK: - Controls over the board
 
 /// The tools, in floating glass capsules at the bottom of the window: the
-/// board's own (select, note, connect), then the canvas's (pen to eraser).
+/// board's own (select, note, a view of the design, a photo, connect), then the
+/// canvas's (pen to eraser), which draw inside a view.
 struct ToolPalette: View {
     @Binding var editor: BoardEditor
+    let latestRender: String?
+    let addView: (String, String?) -> Void
+    let addPhoto: () -> Void
 
-    private static let groups: [[BoardTool]] = [[.select, .note, .connect],
-                                                [.pen, .line, .rectangle, .ellipse, .arrow, .text, .eraser]]
+    private static let drawing: [BoardTool] = [.pen, .line, .rectangle, .ellipse, .arrow, .eraser]
 
     var body: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
-                ForEach(Self.groups.indices, id: \.self) { g in
-                    HStack(spacing: 2) {
-                        ForEach(Self.groups[g]) { tool in button(tool) }
-                    }
-                    .padding(5)
-                    .glassEffect(.regular, in: .capsule)
+                HStack(spacing: 2) {
+                    button(.select)
+                    button(.note)
+                    viewMenu
+                    action("Photo", symbol: "photo", help: "Add a photo (or drop one on the board)",
+                           run: addPhoto)
+                    button(.connect)
                 }
+                .padding(5)
+                .glassEffect(.regular, in: .capsule)
+                HStack(spacing: 2) {
+                    ForEach(Self.drawing) { tool in button(tool) }
+                }
+                .padding(5)
+                .glassEffect(.regular, in: .capsule)
             }
         }
     }
 
+    private func icon(_ symbol: String, chosen: Bool = false) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: chosen ? .semibold : .regular))
+            .frame(width: 34, height: 34)
+            .foregroundStyle(chosen ? Color(nsColor: .textBackgroundColor) : .primary)
+            .background(chosen ? Color.primary : .clear, in: .circle)
+            .contentShape(.circle)
+    }
+
     private func button(_ tool: BoardTool) -> some View {
         let chosen = editor.tool == tool
-        return Button { editor.setTool(tool) } label: {
-            Image(systemName: tool.symbol)
-                .font(.system(size: 15, weight: chosen ? .semibold : .regular))
-                .frame(width: 34, height: 34)
-                .foregroundStyle(chosen ? Color(nsColor: .textBackgroundColor) : .primary)
-                .background(chosen ? Color.primary : .clear, in: .circle)
-                .contentShape(.circle)
+        return Button { editor.setTool(tool) } label: { icon(tool.symbol, chosen: chosen) }
+            .buttonStyle(.plain)
+            .help("\(tool.title) (\(String(tool.key).uppercased()))")
+            .accessibilityLabel(tool.title)
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+            .animation(.smooth(duration: 0.15), value: chosen)
+    }
+
+    private func action(_ title: String, symbol: String, help: String, run: @escaping () -> Void) -> some View {
+        Button(action: run) { icon(symbol) }
+            .buttonStyle(.plain)
+            .help(help)
+            .accessibilityLabel(title)
+    }
+
+    /// Add a view of the design: which one it is, chosen as it is added.
+    private var viewMenu: some View {
+        Menu {
+            Section("A View of the Design") {
+                ForEach(DesignView.names, id: \.self) { name in
+                    Button(name) { addView(name, nil) }
+                }
+            }
+            if let latestRender {
+                Section {
+                    Button("Over the Current Part") { addView(DesignView.overPart, latestRender) }
+                }
+            }
+        } label: {
+            icon("rectangle.badge.plus")
         }
+        .menuStyle(.button)
         .buttonStyle(.plain)
-        .help("\(tool.title) (\(String(tool.key).uppercased()))")
-        .accessibilityLabel(tool.title)
-        .accessibilityAddTraits(chosen ? .isSelected : [])
-        .animation(.smooth(duration: 0.15), value: chosen)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Add a view of the design to sketch in")
+        .accessibilityLabel("Add a view")
+        .disabled(editor.board.items.count >= Board.maxItems)
     }
 }
 
@@ -291,7 +331,7 @@ struct ZoomControl: View {
 
 /// What can be done to what is selected, or what the tool in hand wants next,
 /// in a glass capsule at the top of the board. Nothing when there is nothing
-/// to say.
+/// to say. Deleting is the Delete key's, not a button's.
 struct BoardInspector: View {
     @Binding var editor: BoardEditor
     @Binding var naming: Bool
@@ -321,12 +361,9 @@ struct BoardInspector: View {
             return AnyView(Text("\(editor.editText.count) of \(Board.maxNoteCharacters) characters · "
                                 + "Return to finish, Esc to discard").foregroundStyle(.secondary))
         }
-        if case .label = editor.editing {
-            return AnyView(Text("Type a label · Return to place it, Esc to discard").foregroundStyle(.secondary))
-        }
         if editor.tool == .connect {
             return AnyView(Text(editor.connectFrom == nil
-                                ? "Click a note or view, then the one it goes to"
+                                ? "Click a note, view or photo, then the one it goes to"
                                 : "Now click the one it goes to · Esc to stop").foregroundStyle(.secondary))
         }
         if let link = editor.selectedLink { return AnyView(linkControls(link)) }
@@ -357,7 +394,6 @@ struct BoardInspector: View {
             Divider().frame(height: 18)
             Button("Edit") { editor.beginEditing(note.id) }
                 .buttonStyle(.plain)
-            deleteButton
         }
     }
 
@@ -392,54 +428,44 @@ struct BoardInspector: View {
             Divider().frame(height: 18)
             Button("Draw") { editor.setTool(.pen) }
                 .buttonStyle(.plain)
-            deleteButton
         }
     }
 
     private func linkControls(_ link: BoardLink) -> some View {
-        HStack(spacing: 10) {
-            Picker("Line", selection: Binding(get: { link.arrow }, set: { editor.setArrow($0) })) {
-                Image(systemName: "arrow.right").tag(true).help("From the first to the second")
-                Image(systemName: "minus").tag(false).help("These two go together")
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 90)
-            deleteButton
+        Picker("Line", selection: Binding(get: { link.arrow }, set: { editor.setArrow($0) })) {
+            Image(systemName: "arrow.right").tag(true).help("From the first to the second")
+            Image(systemName: "minus").tag(false).help("These two go together")
         }
-    }
-
-    private var deleteButton: some View {
-        Button(role: .destructive) { editor.deleteSelection() } label: {
-            Image(systemName: "trash")
-        }
-        .buttonStyle(.plain)
-        .help("Delete (⌫)")
-        .accessibilityLabel("Delete")
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 90)
     }
 }
 
-/// A blank board says what it is for, with the two ways to start.
+/// A blank board says what it is for, with the ways to start.
 struct EmptyBoard: View {
     let addView: () -> Void
     let addNote: () -> Void
+    let addPhoto: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "pencil.and.scribble")
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(.secondary)
-            Text("Sketch your design")
+            Text("Your board")
                 .font(.title2.weight(.semibold))
-            Text("Draw views of it — top, front, side — and put notes beside them. "
-                 + "Athena reads your notes word for word and looks at the picture.")
+            Text("Sketch views of the design — top, front, side — and put notes and photos "
+                 + "beside them. Athena reads your notes word for word and looks at the picture.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: 340)
+                .frame(maxWidth: 360)
             HStack(spacing: 10) {
-                Button("Add a View", action: addView)
-                    .buttonStyle(.glassProminent)
                 Button("Add a Note", action: addNote)
+                    .buttonStyle(.glassProminent)
+                Button("Add a View", action: addView)
+                    .buttonStyle(.glass)
+                Button("Add a Photo", action: addPhoto)
                     .buttonStyle(.glass)
             }
             .controlSize(.large)
@@ -452,16 +478,17 @@ struct EmptyBoard: View {
 
 // MARK: - The board itself
 
-/// The open space: notes, views and lines, selection, and the one text field
-/// for what is being typed.
+/// The open space: notes, views, photos and lines, selection, and the one text
+/// field for the note being typed in.
 struct BoardSurface: View {
     @Binding var editor: BoardEditor
     /// How much of the board is on screen, for Add, Fit and zoom.
     @Binding var size: CGSize
     /// Bumped to show the whole board again.
     var fitRequest = 0
-    private enum Focus { case surface, text }
-    @FocusState private var focus: Focus?
+    /// Picture files dropped on the board, and where (in board points).
+    var dropPhotos: ([URL], CGPoint?) -> Void = { _, _ in }
+    @FocusState private var typing: Bool
     @State private var pressed = false
     @State private var lastMagnification = 1.0
     @State private var fitted = false
@@ -483,41 +510,29 @@ struct BoardSurface: View {
                     if case .active(let at) = phase { pointer = at } else { pointer = nil }
                 }
                 .pointerStyle(pointerStyle)
-                .accessibilityLabel("Sketch board")
+                .accessibilityLabel("Board")
                 .accessibilityHint("Double-click for a note. Choose the pen to draw a view of the design.")
 
-                editorField
+                if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
             }
-            .background(ScrollCatcher { delta, location, zooms in
+            .dropDestination(for: URL.self) { urls, location in
+                dropPhotos(urls, editor.viewport.toBoard(location))
+                return urls.contains(where: BoardPhotos.isImage)
+            }
+            .background(EventCatcher(onScroll: { delta, location, zooms in
                 if zooms {
                     editor.zoom(by: exp(delta.height * 0.01), about: location)
                 } else {
                     editor.pan(by: delta)
                 }
-            })
+            }, onKey: key))
             .clipped()
-            .focusable()
-            .focused($focus, equals: .surface)
-            .focusEffectDisabled()
-            .onKeyPress(.delete) { editor.deleteSelection() ? .handled : .ignored }
-            .onKeyPress(.deleteForward) { editor.deleteSelection() ? .handled : .ignored }
-            .onKeyPress(.escape) { editor.escape(); return .handled }
-            .onKeyPress(characters: .letters, phases: .down) { press in
-                guard press.modifiers.isEmpty || press.modifiers == .shift, editor.editing == nil,
-                      let tool = BoardTool.allCases.first(where: { String($0.key) == press.characters.lowercased() })
-                else { return .ignored }
-                editor.setTool(tool)
-                return .handled
-            }
-            .onAppear {
-                place(proxy.size)
-                focus = .surface
-            }
+            .onAppear { place(proxy.size) }
             .onChange(of: proxy.size) { _, now in place(now) }
             .onChange(of: fitRequest) {
                 withAnimation(.smooth(duration: 0.25)) { editor.fit(in: proxy.size) }
             }
-            .onChange(of: editor.editing) { _, now in focus = now == nil ? .surface : .text }
+            .onChange(of: editor.editing) { _, now in typing = now != nil }
         }
     }
 
@@ -526,6 +541,22 @@ struct BoardSurface: View {
         guard !fitted, now.width > 0 else { return }
         fitted = true
         editor.fit(in: now)
+    }
+
+    /// A key pressed in the window while no text is being typed: Delete takes
+    /// what is selected, Escape steps back, a letter picks a tool. True when it
+    /// was used.
+    private func key(_ press: BoardKey) -> Bool {
+        switch press {
+        case .delete: return editor.deleteSelection()
+        case .escape:
+            editor.escape()
+            return true
+        case .character(let c):
+            guard let tool = BoardTool.allCases.first(where: { $0.key == c }) else { return false }
+            editor.setTool(tool)
+            return true
+        }
     }
 
     private var pointerStyle: PointerStyle? {
@@ -567,23 +598,7 @@ struct BoardSurface: View {
             .onEnded { _ in lastMagnification = 1 }
     }
 
-    // MARK: what is being typed
-
-    @ViewBuilder
-    private var editorField: some View {
-        switch editor.editing {
-        case .note(let id):
-            if let note = editor.shown.item(id) { noteField(for: note) }
-        case .label(let viewID, let at):
-            if let view = editor.shown.item(viewID) { labelField(in: view, at: at) }
-        case nil:
-            EmptyView()
-        }
-    }
-
-    private var text: Binding<String> {
-        Binding(get: { editor.editText }, set: { editor.editText = Board.oneLine($0) })
-    }
+    // MARK: the note being typed in
 
     /// A real text field laid exactly over the note it edits, at the note's
     /// scale, so the words do not jump when it opens or closes.
@@ -591,43 +606,26 @@ struct BoardSurface: View {
         let scale = editor.viewport.scale
         let origin = editor.viewport.toScreen(CGPoint(x: note.x, y: note.y))
         let pad = BoardRender.notePadding * scale
-        return TextField("Type a note", text: text, axis: .vertical)
+        return TextField("Type a note", text: Binding(get: { editor.editText },
+                                                      set: { editor.editText = Board.oneLine($0) }),
+                         axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(size: BoardRender.noteTextSize * scale, weight: .medium))
             .foregroundStyle(Color(cgColor: BoardRender.ink))
-            .focused($focus, equals: .text)
+            .focused($typing)
             .onSubmit { editor.commitEditing() }
             .onExitCommand { editor.cancelEditing() }
             .frame(width: max(note.w * scale - 2 * pad, 20), height: max(note.h * scale - 2 * pad, 20),
                    alignment: .topLeading)
             .offset(x: origin.x + pad, y: origin.y + pad)
-            .onAppear { focus = .text }
-    }
-
-    /// A label typed where it was clicked inside a view, in the view's ink at
-    /// the view's scale.
-    private func labelField(in view: BoardItem, at point: CanvasPoint) -> some View {
-        let sketch = view.sketch
-        let pageScale = sketch.map { min(view.w / $0.width, view.h / $0.height) } ?? 1
-        let size = CanvasStyle.textSize * pageScale * editor.viewport.scale
-        let origin = editor.viewport.toScreen(BoardEditor.boardPoint(point, in: view))
-        return TextField("Label", text: text)
-            .textFieldStyle(.plain)
-            .font(.system(size: size, weight: .medium))
-            .foregroundStyle(Color(cgColor: CanvasRender.ink))
-            .focused($focus, equals: .text)
-            .onSubmit { editor.commitEditing() }
-            .onExitCommand { editor.cancelEditing() }
-            .frame(width: 260, alignment: .leading)
-            .offset(x: origin.x, y: origin.y)
-            .onAppear { focus = .text }
+            .onAppear { typing = true }
     }
 
     // MARK: drawing
 
     /// The board as it is on screen: background and dots, then the lines,
-    /// notes and views through `BoardRender` (the same routines as the PNG),
-    /// then what only the screen shows: unnamed views, hover and selection.
+    /// notes, views and photos through `BoardRender` (the same routines as the
+    /// PNG), then what only the screen shows: placeholders, hover and selection.
     static func paint(_ editor: BoardEditor, size: CGSize, hover: CGPoint? = nil, in cg: CGContext) {
         let viewport = editor.viewport
         cg.setFillColor(NSColor.textBackgroundColor.cgColor)
@@ -645,7 +643,7 @@ struct BoardSurface: View {
         // The note being typed in is drawn empty: the text field is the words.
         if let id = editor.editingNote { board.setText(id, "") }
         BoardRender.drawContents(board, in: cg)
-        drawUnnamedViews(board, in: cg)
+        drawPlaceholders(board, editing: editor.editingNote, in: cg)
 
         if let hover, !editor.isDragging, editor.tool == .select || editor.tool == .connect,
            let item = board.item(at: viewport.toBoard(hover)), editor.selectedItem?.id != item.id {
@@ -675,18 +673,31 @@ struct BoardSurface: View {
         }
     }
 
-    /// A view with no name yet says so above it, on screen only: the picture
-    /// never shows a word the user did not choose.
-    private static func drawUnnamedViews(_ board: Board, in cg: CGContext) {
-        let attributes: [NSAttributedString.Key: Any] = [
+    /// On screen only, never in the picture (which shows no word the user did
+    /// not choose): "Unnamed view" above a view with no name, and "Empty note"
+    /// faintly in a note with nothing in it.
+    private static func drawPlaceholders(_ board: Board, editing: String?, in cg: CGContext) {
+        let faint: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: BoardRender.viewTitleSize, weight: .regular),
             .foregroundColor: NSColor.tertiaryLabelColor,
         ]
-        for view in board.items where view.isView && view.title.trimmingCharacters(in: .whitespaces).isEmpty {
-            let text = NSAttributedString(string: "Unnamed view", attributes: attributes)
-            let height = text.size().height
-            CanvasRender.withAppKit(cg) {
-                text.draw(at: CGPoint(x: view.x + 2, y: view.y - BoardRender.viewTitleGap - height))
+        let noteFaint: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: BoardRender.noteTextSize, weight: .medium),
+            .foregroundColor: NSColor(cgColor: BoardRender.ink)?.withAlphaComponent(0.3) ?? .gray,
+        ]
+        for item in board.items {
+            if item.isView, item.title.trimmingCharacters(in: .whitespaces).isEmpty {
+                let text = NSAttributedString(string: "Unnamed view", attributes: faint)
+                let height = text.size().height
+                CanvasRender.withAppKit(cg) {
+                    text.draw(at: CGPoint(x: item.x + 2, y: item.y - BoardRender.viewTitleGap - height))
+                }
+            } else if item.kind == .note, item.id != editing,
+                      (item.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+                let text = NSAttributedString(string: "Empty note", attributes: noteFaint)
+                CanvasRender.withAppKit(cg) {
+                    text.draw(at: CGPoint(x: item.x + BoardRender.notePadding, y: item.y + BoardRender.notePadding))
+                }
             }
         }
     }
@@ -717,7 +728,7 @@ struct BoardSurface: View {
         cg.addPath(CGPath(roundedRect: item.frame.insetBy(dx: -2 / scale, dy: -2 / scale),
                           cornerWidth: corner + 2, cornerHeight: corner + 2, transform: nil))
         cg.strokePath()
-        guard editor.tool == .select, item.kind == .note || item.isView else { return }
+        guard editor.tool == .select, item.kind == .note || item.keepsProportions else { return }
         let side = 9 / scale
         for c in BoardEditor.Corner.allCases {
             let p = c.point(of: item.frame)
@@ -741,37 +752,65 @@ extension BoardEditor.Corner {
     }
 }
 
-/// Two-finger scroll pans the board; scroll with Command held zooms about the
-/// pointer. SwiftUI has no scroll-wheel event, so a local AppKit monitor
-/// listens, answers only for events inside this view, and leaves the rest alone.
-struct ScrollCatcher: NSViewRepresentable {
+/// A key the board acts on.
+enum BoardKey: Equatable {
+    case delete, escape
+    case character(Character)
+
+    /// The key an event is, when it is one the board acts on: Delete or Forward
+    /// Delete, Escape, or one letter with no modifier but Shift. A key with
+    /// Command, Control or Option belongs to the menus.
+    static func from(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> BoardKey? {
+        guard modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
+        switch keyCode {
+        case 51, 117: return .delete
+        case 53: return .escape
+        default:
+            guard let text = characters?.lowercased(), text.count == 1, let c = text.first, c.isLetter
+            else { return nil }
+            return .character(c)
+        }
+    }
+}
+
+/// What SwiftUI cannot give the board directly. Two-finger scroll pans it and
+/// scroll with Command held zooms about the pointer; and the board's keys
+/// (Delete, Escape, the tools' letters) work wherever the focus is in the
+/// window, as long as no text is being typed. Local AppKit monitors listen,
+/// answer only for events in this view's window, and leave the rest alone.
+struct EventCatcher: NSViewRepresentable {
     /// The scroll's delta (the way the content should move), where in the view,
     /// and whether it is a zoom.
     var onScroll: (CGSize, CGPoint, Bool) -> Void
+    /// A key; true when it was used.
+    var onKey: (BoardKey) -> Bool
 
     func makeNSView(context: Context) -> CatcherView {
         let view = CatcherView()
         view.onScroll = onScroll
+        view.onKey = onKey
         return view
     }
 
     func updateNSView(_ view: CatcherView, context: Context) {
         view.onScroll = onScroll
+        view.onKey = onKey
     }
 
     final class CatcherView: NSView {
         var onScroll: ((CGSize, CGPoint, Bool) -> Void)?
-        private var monitor: Any?
+        var onKey: ((BoardKey) -> Bool)?
+        private var monitors: [Any] = []
 
         override var isFlipped: Bool { true }
         /// Never takes a click: the board's own gestures get them.
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
+            monitors.forEach(NSEvent.removeMonitor)
+            monitors = []
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            if let scroll = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
                 // Only plain numbers cross into the main actor; the event stays here.
                 let window = event.window.map(ObjectIdentifier.init)
                 let location = event.locationInWindow
@@ -779,14 +818,23 @@ struct ScrollCatcher: NSViewRepresentable {
                 let delta = CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY)
                 let zooms = event.modifierFlags.contains(.command)
                 let handled = MainActor.assumeIsolated {
-                    self?.handle(window: window, location: location, precise: precise,
+                    self?.scroll(window: window, location: location, precise: precise,
                                  delta: delta, zooms: zooms) ?? false
                 }
                 return handled ? nil : event
-            }
+            }) { monitors.append(scroll) }
+            if let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+                let window = event.window.map(ObjectIdentifier.init)
+                let key = BoardKey.from(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
+                                        modifiers: event.modifierFlags)
+                let handled = MainActor.assumeIsolated {
+                    self?.key(key, window: window) ?? false
+                }
+                return handled ? nil : event
+            }) { monitors.append(keys) }
         }
 
-        private func handle(window id: ObjectIdentifier?, location: CGPoint, precise: Bool,
+        private func scroll(window id: ObjectIdentifier?, location: CGPoint, precise: Bool,
                             delta: CGSize, zooms: Bool) -> Bool {
             guard let window, id == ObjectIdentifier(window) else { return false }
             let point = convert(location, from: nil)
@@ -796,14 +844,22 @@ struct ScrollCatcher: NSViewRepresentable {
             return true
         }
 
+        /// Not while text is being typed anywhere in the window (a note, a
+        /// view's name): the key is that text's.
+        private func key(_ key: BoardKey?, window id: ObjectIdentifier?) -> Bool {
+            guard let key, let window, id == ObjectIdentifier(window), window.isKeyWindow,
+                  !(window.firstResponder is NSText) else { return false }
+            return onKey?(key) ?? false
+        }
+
         isolated deinit {
-            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitors.forEach(NSEvent.removeMonitor)
         }
     }
 }
 
-/// The sketch in the composer: a small picture of the board, what is on it,
-/// open and remove.
+/// The board in the composer: a small picture of it, what is on it, open and
+/// remove.
 struct BoardChip: View {
     let board: Board
     let open: () -> Void
@@ -820,17 +876,17 @@ struct BoardChip: View {
                             .frame(width: 28, height: 28)
                             .clipShape(.rect(cornerRadius: 6))
                     }
-                    Text("Sketch · \(board.summary)").lineLimit(1)
+                    Text("Board · \(board.summary)").lineLimit(1)
                 }
             }
             .buttonStyle(.plain)
-            .help("Open the sketch")
+            .help("Open the board")
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
             }
             .buttonStyle(.plain)
-            .help("Remove the sketch from this design")
-            .accessibilityLabel("Remove sketch")
+            .help("Remove the board from this design")
+            .accessibilityLabel("Remove board")
         }
         .font(.system(size: 14.5))
         .padding(.vertical, 4)
