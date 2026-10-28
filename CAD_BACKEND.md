@@ -586,6 +586,9 @@ nothing else:
   refused (it would otherwise create an empty one in the source). Naming a
   design activates it in the source, so the source's previously active design is
   re-touched afterwards; its least-recently-used order is otherwise as it was.
+- **Used by** `delegate.py` (B2, `FRONTIER.md` §6.6), which forks the lead's
+  design per build/diagnose worker and releases it when the worker ends,
+  whether it reported, failed or timed out.
 - **Default path.** Unchanged: `kernel_client.py` was not edited, the pool is
   never created by it, and a process that never calls `fork` starts nothing.
 - **Measured** (`tests/test_kernel_pool.py`, this Mac, 10 cores, 2026-10-28):
@@ -636,7 +639,9 @@ nothing else:
 - **The pool under load.** One timing on one 10-core laptop, two workers.
   Memory per member (each is a full FreeCAD) and three or more in parallel
   are not measured; nothing in the app or pipeline uses the pool yet, and
-  no `delegate` tool, worker or B2 run exists (§6.6 waits for the baseline).
+  `delegate.py` (FRONTIER.md §6.6) is the only user of the pool: two members
+  are tested, no run with a live model has used it, and B2 waits for the
+  baseline.
   A fork copies a design as saved, so a design the source is part-way through
   changing is copied at its last finished script, never mid-script.
 - **Sessions.** The kernel can save and open a design file, and the session

@@ -620,6 +620,47 @@ time minus the time the workers actually took). **Lead tokens spent fixing
 worker output** is the number that decides it: if it eats the saving, B2
 loses to B.
 
+**What is built (`delegate.py`, MAX-30 steps 1 and 2; nothing run live).**
+
+- `AI_CAD_AGENT=one` plus `AI_CAD_DELEGATE=1` (or `AI_CAD_CONDITION=B2`) adds
+  the `delegate` tool and a paragraph to the lead's prompt, and the ledger
+  row's `condition` is `B2`. One function (`providers.delegate_selected`)
+  decides both, and an explicit `AI_CAD_CONDITION=B` withholds the tool, so a
+  B2 run cannot be recorded as B. The scorer reads a STEP file and has no
+  per-condition code, so B2 is scored exactly as B is.
+- Simpler than the sketch above: a task is `{kind, instruction, design?}` (no
+  snapshot ids, no per-task model). A build worker gets a FORK of the lead's
+  design by name (`kernel_pool`), and returns a recipe fragment (the catalog
+  actions it ran, with their arguments) plus what the harness measured on the
+  copy; the lead applies a fragment by running those steps itself. Worker
+  model: `providers.worker_model()`, the table's `low` (Haiku) unless
+  `AI_CAD_WORKER_MODEL`. A worker's tools: `report`, and per kind `fetch`
+  (research, extract), `state` and `check` (kernel kinds), `measure`
+  (diagnose), the action tools (variant, component). No `done`, `ask_user`,
+  `rewind`, `script` or `accept`.
+- Caps: tasks per call are the pool size (`AI_CAD_KERNEL_POOL`, default 3),
+  12 per run, 12 model calls and 240 s per worker. A crash, timeout, turn cap,
+  full pool or failed fork is a one-line failure that changes nothing; a build
+  worker that built nothing offers no fragment.
+- Metering: worker calls are in the same usage table as the lead's, under
+  `worker:<kind>`, so they count against the run's token and call ceilings. The
+  ledger row has `delegated`, `worker_model`, `worker_tokens`, `worker_calls`
+  (`tokens` and `calls` include the workers; the lead's are the difference).
+  Old rows read as 0 / "".
+- Proved: `tests/test_delegate.py` (scripted lead and workers at the SDK
+  boundary, fake pool) and `tests/test_kernel_delegate.py` (real kernel and
+  pool: two workers build different variants in two live kernel processes while
+  the lead's volume is unchanged, until the lead applies one).
+
+**Not built, and not claimed:** whether B2 is better or worse than B or A
+(needs the baseline, MAX-38, and an Anthropic key); the §6.6 per-run figures
+beyond the four above (tasks by kind, results the lead rejected, lead tokens
+spent fixing worker output, wall clock saved); a persisted snapshot a worker
+could return and the lead adopt (a fragment is replayed instead); delegating
+before anything is built (a fork needs a design the kernel holds); research
+facts are checked by quote against the fetched page, not by `research.verify`'s
+source ranking and cross-check.
+
 ### 6.7 A general core API, with part kinds as a library
 
 *Kind: the core API grows; the part-kind library is a stopgap (§3.1).*
@@ -1281,7 +1322,7 @@ Only after Phase 3, as its own commits, after listing every reference:
 | 1 Anthropic provider + one agent with existing tools; re-run the five as B | — (parallel to 0) | medium |
 | 2 Tools the 0c failure list points at, one per PR | 0c, 1 | large |
 | 2b Knowledge tables + research fix | 0c | medium |
-| 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large |
+| 2c Kernel pool, snapshot fork, `delegate` and worker briefs (B2) | 1 | medium–large. **Built, not run live**: `kernel_pool.py` (MAX-30, PR #380), `delegate.py` and the B2 condition (steps 1–2 of the remainder); see §6.6 |
 | 2d Core API and selectors; surface-following features; old ids re-implemented as a library (§6.7) | 0c, Q8 | large, several PRs |
 | 0d Grow to twelve briefs, freeze, split | 0c | small, needs you |
 | 2e Outcome record format, the edit stream and ledger columns (§6.8) | Q13 | small |

@@ -50,7 +50,7 @@ class PoolFull(KernelError):
 def pool_size() -> int:
     """The cap on members: AI_CAD_KERNEL_POOL, else 3; never below 1."""
     try:
-        return max(1, int(os.environ.get(SIZE_ENV, "") or DEFAULT_SIZE))
+        return max(1, int(os.environ.get("AI_CAD_KERNEL_POOL", "") or DEFAULT_SIZE))
     except ValueError:
         return DEFAULT_SIZE
 

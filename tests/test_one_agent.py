@@ -31,6 +31,7 @@ import providers
 CLOUD = llm.CLOUD
 os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
 os.environ["AI_CAD_AGENT"] = "one"
+os.environ.pop("AI_CAD_DELEGATE", None)     # B, not B2
 
 
 STATE0 = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],

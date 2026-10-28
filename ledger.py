@@ -151,6 +151,11 @@ MAX_ROWS_READ = 500
 
 
 #: The benchmark's conditions (`FRONTIER.md` §4.3), and today's pipeline.
+#: The usage-table agent name every `delegate` worker is metered under
+#: (`worker:research`, `worker:variant`...), so its tokens are in the run's
+#: budget and in `tokens`, and a row can still say which part was the workers'.
+WORKER_AGENT_PREFIX = "worker:"
+
 CONDITIONS = ("A", "K", "B", "B2", "D", "pipeline")
 
 #: What a row with no condition, or one outside the set, reads as.
@@ -247,6 +252,15 @@ class Row:
     items: int = 0
     items_passed: int = 0
     items_given_up: int = 0
+    #: DELEGATION (condition B2, FRONTIER.md 6.6, `delegate.py`): how many worker
+    #: jobs the lead handed out, the model they ran on, and the tokens and calls
+    #: they spent. `tokens` and `calls` above INCLUDE the workers (one budget,
+    #: one table); `tokens - worker_tokens` is the lead's. 0 / "" on every run
+    #: that delegated nothing and on every row written before these fields.
+    delegated: int = 0
+    worker_model: str = ""
+    worker_tokens: int = 0
+    worker_calls: int = 0
     #: The models and switches THIS run used. See the module docstring: this is
     #: filled at record time and never at read time.
     config: dict = field(default_factory=dict)
@@ -311,8 +325,12 @@ def condition_now() -> str:
     """
     # The one agent is condition B (FRONTIER.md 4.3: Athena's tools, one agent),
     # so a run that selected it is recorded as B without being told twice.
+    # With delegation on it is B2 (FRONTIER.md 6.6): the same agent plus the
+    # `delegate` tool. `providers.delegate_selected` also decides whether the
+    # tool is offered, so the label and the toolset cannot disagree.
     value = (os.environ.get("AI_CAD_CONDITION", "").strip()
-             or ("B" if providers.agent_selected() == "one" else "pipeline"))
+             or ("B2" if providers.delegate_selected() else
+                 "B" if providers.agent_selected() == "one" else "pipeline"))
     return value if value in CONDITIONS else UNKNOWN_CONDITION
 
 
@@ -437,7 +455,8 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         seconds: float = 0.0, usage: dict | None = None,
         config: dict | None = None, entry: str = "",
         instruction: str = "", commit: str | None = None,
-        items: int = 0, items_passed: int = 0, items_given_up: int = 0) -> Row:
+        items: int = 0, items_passed: int = 0, items_given_up: int = 0,
+        delegated: int = 0, worker_model: str = "") -> Row:
     """Build one row. Pure: reads the clock and the usage table, writes nothing.
 
     *usage* defaults to `llm.usage_by_agent()` and is summed here rather than
@@ -473,6 +492,11 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         commit=commit_now() if commit is None else str(commit),
         items=int(items), items_passed=int(items_passed),
         items_given_up=int(items_given_up),
+        delegated=int(delegated), worker_model=str(worker_model or ""),
+        worker_tokens=int(sum(r.get("tokens", 0) for a, r in usage.items()
+                              if a.startswith(WORKER_AGENT_PREFIX))),
+        worker_calls=int(sum(r.get("calls", 0) for a, r in usage.items()
+                             if a.startswith(WORKER_AGENT_PREFIX))),
     )
 
 
