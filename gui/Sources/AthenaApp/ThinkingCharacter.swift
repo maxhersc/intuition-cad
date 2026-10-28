@@ -15,28 +15,38 @@ import SwiftUI
 
 /// Where the moving parts are. `rest` is the logo exactly.
 nonisolated struct CharacterPose: Equatable {
+    /// What it is doing, which says which prop is drawn and whether it holds the hammer.
+    var activity: CharacterActivity = .building
+    /// How far round the activity's loop this is, 0...1: what the props animate by.
+    var phase: Double = 0
     /// The hammer's turn about the fist, in degrees; positive is clockwise on screen.
-    var hammer: Double
+    var hammer: Double = 0
     /// Squash and stretch of the body about the soles of its feet: negative is
     /// squat and wide, positive is tall and narrow.
-    var squash: Double
+    var squash: Double = 0
     /// 1 is eyes as drawn, 0 is shut.
-    var eyes: Double
+    var eyes: Double = 1
+    /// The body leaning about its soles, in degrees; positive is clockwise.
+    var lean: Double = 0
+    /// Where the eyes look, as a shift in the figure's own unit (its width is 1).
+    var lookX: Double = 0
+    var lookY: Double = 0
 
-    static let rest = CharacterPose(hammer: 0, squash: 0, eyes: 1)
+    static let rest = CharacterPose()
 }
 
-/// The loop: two hammer blows and a blink, as keyframes over a phase of 0...1.
+/// The loops. Building is a keyframe table (two hammer blows and a blink); the
+/// other activities are waves, in `CharacterMotion`.
 nonisolated enum CharacterPhases {
-    /// Seconds for one trip round the table.
-    static let period = 1.8
+    /// Seconds for one trip round the building loop.
+    static let period = CharacterActivity.building.period
 
     /// Each keyframe is where the pose is at its phase; `snap` makes the move
     /// INTO it fast at the end (a blow lands, it does not drift). The hammer
     /// is raised and held back a moment, comes down hard with the body
     /// squatting under it, and bounces; then again; then a blink.
     static let keyframes: [(phase: Double, pose: CharacterPose, snap: Bool)] = [
-        (0.00, CharacterPose(hammer: 0, squash: 0, eyes: 1), false),
+        (0.00, CharacterPose(), false),
         (0.12, CharacterPose(hammer: -26, squash: 0.05, eyes: 1), false),
         (0.20, CharacterPose(hammer: 20, squash: -0.09, eyes: 1), true),
         (0.27, CharacterPose(hammer: -6, squash: 0.03, eyes: 1), false),
@@ -49,36 +59,51 @@ nonisolated enum CharacterPhases {
         (1.00, CharacterPose(hammer: 0, squash: 0, eyes: 1), false),
     ]
 
-    /// The pose at *phase* (any real; only the fraction counts), eased between keyframes.
-    static func pose(at phase: Double) -> CharacterPose {
+    /// The pose at *phase* (any real; only the fraction counts) of *activity*'s loop.
+    static func pose(at phase: Double, activity: CharacterActivity = .building) -> CharacterPose {
         let p = phase - phase.rounded(.down)
+        guard activity == .building else { return CharacterMotion.pose(activity, at: p) }
+        var pose = CharacterPose.rest
+        pose.phase = p
         guard let after = keyframes.firstIndex(where: { $0.phase >= p }), after > 0 else {
-            return keyframes[0].pose
+            return pose
         }
         let a = keyframes[after - 1], b = keyframes[after]
         let t = (p - a.phase) / (b.phase - a.phase)
         let e = b.snap ? t * t * t : t * t * (3 - 2 * t)
         func mix(_ x: Double, _ y: Double) -> Double { x + (y - x) * e }
-        return CharacterPose(hammer: mix(a.pose.hammer, b.pose.hammer),
-                             squash: mix(a.pose.squash, b.pose.squash),
-                             eyes: mix(a.pose.eyes, b.pose.eyes))
+        pose.hammer = mix(a.pose.hammer, b.pose.hammer)
+        pose.squash = mix(a.pose.squash, b.pose.squash)
+        pose.eyes = mix(a.pose.eyes, b.pose.eyes)
+        return pose
     }
 
     /// *count* poses spread round the loop, for the tests and for looking at.
-    static func frames(_ count: Int) -> [CharacterPose] {
-        (0..<count).map { pose(at: Double($0) / Double(count)) }
+    static func frames(_ count: Int, activity: CharacterActivity = .building) -> [CharacterPose] {
+        (0..<count).map { pose(at: Double($0) / Double(count), activity: activity) }
     }
 
-    /// What Reduce Motion shows: the logo, standing still.
-    static let still = CharacterPose.rest
+    /// What Reduce Motion shows: the logo standing still for building, and for
+    /// the others the moment in the loop where the prop says the most.
+    static func still(for activity: CharacterActivity = .building) -> CharacterPose {
+        activity == .building ? .rest : pose(at: 0.7, activity: activity)
+    }
 }
 
-/// The figure's three paths for a pose, in a rect.
+/// The figure's paths for a pose, in a rect.
 nonisolated enum CharacterRender {
     struct Paths {
         var body: Path
+        /// Empty unless the pose is building: the other activities put it down.
         var hammer: Path
         var eyes: Path
+        /// What it holds for its activity, in the order it is laid on; none for building.
+        var layers: [CharacterProps.Layer]
+
+        /// Everything it holds, as one path, for measuring.
+        var props: Path {
+            layers.reduce(into: Path()) { $0.addPath($1.solid) }
+        }
     }
 
     /// Margin round the figure, as a fraction of the rect, so the hammer's
@@ -89,10 +114,11 @@ nonisolated enum CharacterRender {
         let aspect = CharacterGeometry.aspect
         let scale = min(rect.width, rect.height / aspect) * (1 - 2 * margin)
         let origin = CGPoint(x: rect.midX - scale / 2, y: rect.midY - scale * aspect / 2)
-        // Unit coordinates to the rect, then the squash about the soles.
+        // Unit coordinates to the rect, then the squash and lean about the soles.
         let place = CGAffineTransform(translationX: origin.x, y: origin.y).scaledBy(x: scale, y: scale)
         let sole = CGPoint(x: origin.x + scale * 0.5, y: origin.y + scale * aspect)
         let squash = CGAffineTransform(translationX: sole.x, y: sole.y)
+            .rotated(by: pose.lean * .pi / 180)
             .scaledBy(x: 1 - 0.5 * pose.squash, y: 1 + pose.squash)
             .translatedBy(x: -sole.x, y: -sole.y)
         let whole = place.concatenating(squash)
@@ -106,15 +132,21 @@ nonisolated enum CharacterRender {
         for loop in CharacterGeometry.eyes {
             let shape = path(loop)
             let box = shape.boundingRect
-            // Shut by flattening about the eye's own middle.
-            let blink = CGAffineTransform(translationX: box.midX, y: box.midY)
+            // Shut by flattening about the eye's own middle, after looking.
+            let blink = CGAffineTransform(translationX: box.midX + pose.lookX, y: box.midY + pose.lookY)
                 .scaledBy(x: 1, y: max(pose.eyes, 0.02))
                 .translatedBy(x: -box.midX, y: -box.midY)
             eyes.addPath(shape.applying(blink).applying(whole))
         }
+        let holds = pose.activity == .building
+        let held = CharacterProps.layers(pose).map { layer in
+            CharacterProps.Layer(solid: layer.solid.applying(place), halo: layer.halo.applying(place),
+                                 cuts: layer.cuts.applying(place))
+        }
         return Paths(body: path(CharacterGeometry.body[0]).applying(whole),
-                     hammer: path(CharacterGeometry.hammer[0]).applying(turn.concatenating(whole)),
-                     eyes: eyes)
+                     hammer: holds ? path(CharacterGeometry.hammer[0]).applying(turn.concatenating(whole)) : Path(),
+                     eyes: eyes,
+                     layers: held)
     }
 
     /// One closed loop of cubic segments (eight numbers each) as a Path.
@@ -142,6 +174,15 @@ nonisolated enum CharacterRender {
             layer.fill(figure, with: .foreground)
             layer.blendMode = .destinationOut
             layer.fill(p.eyes, with: .color(.black))
+            // What it holds, one thing at a time: a gap round it, the thing, what is cut from it.
+            for held in p.layers {
+                layer.blendMode = .destinationOut
+                layer.fill(held.halo, with: .color(.black))
+                layer.blendMode = .normal
+                layer.fill(held.solid, with: .foreground)
+                layer.blendMode = .destinationOut
+                layer.fill(held.cuts, with: .color(.black))
+            }
         }
     }
 }
@@ -153,7 +194,11 @@ nonisolated struct CharacterSilhouette: Shape {
 
     func path(in rect: CGRect) -> Path {
         let p = CharacterRender.paths(pose, in: rect)
-        return p.body.union(p.hammer).subtracting(p.eyes)
+        var shape = p.body.union(p.hammer).subtracting(p.eyes)
+        for held in p.layers {
+            shape = shape.subtracting(held.halo).union(held.solid).subtracting(held.cuts)
+        }
+        return shape
     }
 }
 
@@ -170,12 +215,15 @@ struct CharacterFigure: View {
     }
 }
 
-/// "Athena is working on it": the mascot hammers away, squashing as each blow
-/// lands, with two blows and a blink every `CharacterPhases.period`. Takes the foreground colour,
-/// so it follows light and dark. With Reduce Motion on it stands still and
-/// fades slowly in and out instead.
+/// "Athena is working on it", as the thing it is doing: hammering away while it
+/// builds (two blows and a blink a loop), typing on a laptop while it researches,
+/// writing on a pad while it plans, sweeping a magnifier while it inspects,
+/// and thinking (dots, a sway, eyes up) otherwise. Takes the foreground colour,
+/// so it follows light and dark. With Reduce Motion on it stands still, the
+/// activity's prop in view, and fades slowly in and out instead.
 struct ThinkingCharacter: View {
     var size: CGFloat = 28
+    var activity: CharacterActivity = .thinking
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
@@ -183,13 +231,14 @@ struct ThinkingCharacter: View {
         Group {
             if reduceMotion {
                 TimelineView(.animation(minimumInterval: 0.1, paused: scenePhase == .background)) { context in
-                    CharacterFigure(pose: CharacterPhases.still)
+                    CharacterFigure(pose: CharacterPhases.still(for: activity))
                         .opacity(Self.fade(at: context.date.timeIntervalSinceReferenceDate))
                 }
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: scenePhase == .background)) { context in
                     CharacterFigure(pose: CharacterPhases.pose(
-                        at: context.date.timeIntervalSinceReferenceDate / CharacterPhases.period))
+                        at: context.date.timeIntervalSinceReferenceDate / activity.period,
+                        activity: activity))
                 }
             }
         }

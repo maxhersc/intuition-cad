@@ -134,12 +134,12 @@ struct CharacterTests {
     }
 
     @Test func reduceMotionHasAStaticFrameAndAGentleFade() {
-        #expect(CharacterPhases.still == .rest)
+        #expect(CharacterPhases.still() == .rest)
         let fades = (0..<240).map { ThinkingCharacter.fade(at: Double($0) / 10) }
         #expect(fades.min()! > 0.4 && fades.max()! <= 1.0, "a fade, never out of sight")
         #expect(fades.max()! - fades.min()! > 0.3, "and one that can be seen")
-        let a = Self.render(CharacterPhases.still, points: 64)
-        let b = Self.render(CharacterPhases.still, points: 64)
+        let a = Self.render(CharacterPhases.still(), points: 64)
+        let b = Self.render(CharacterPhases.still(), points: 64)
         #expect(a != nil && b != nil)
         #expect(Self.differing(Self.alphas(a!), Self.alphas(b!)) == 0, "still means still")
     }
@@ -195,6 +195,143 @@ struct CharacterTests {
         }
     }
 
+    // MARK: what it is doing
+
+    /// The stage names and agents the pipeline really emits (demo-run.jsonl is
+    /// a recorded bridge session), each to the activity it should show.
+    @Test func eachStageShowsWhatItDoes() {
+        let expected: [(name: String, agent: String, activity: CharacterActivity)] = [
+            ("Research", "researchAgent", .researching),
+            ("Look up", "researchAgent", .researching),
+            ("Requirements", "requirementsAgent", .planning),
+            ("Design", "designPlannerAgent", .planning),
+            ("Redesign", "designPlannerAgent", .planning),
+            ("Material", "materialsPlanningAgent", .planning),
+            ("Design check", "designReviewAgent", .inspecting),
+            ("Design check", "design checks", .inspecting),
+            ("Inspect", "analysisAgent", .inspecting),
+            ("Inspect finish", "analysisAgent", .inspecting),
+            ("Critique", "critiqueAgent", .thinking),
+            ("Build", "geometryAgent", .building),
+            ("Rebuild", "geometryAgent", .building),
+            ("Finish", "materialsPlanningAgent", .building),
+            ("Refinish", "materialsPlanningAgent", .building),
+            ("Edit", "harness", .building),
+            ("Amend", "designPlannerAgent", .planning),
+            ("Something new", "someFutureAgent", .thinking),
+        ]
+        for e in expected {
+            #expect(CharacterActivity.of(stage: e.name, agent: e.agent) == e.activity,
+                    "\(e.name) / \(e.agent) is not \(e.activity)")
+        }
+    }
+
+    @Test func theRecordedRunShowsEveryActivityButOnlyRealOnes() throws {
+        let url = try #require(Bundle.module.url(forResource: "demo-run", withExtension: "jsonl"))
+        var seen = Set<CharacterActivity>()
+        var stages = 0
+        for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+            guard let e = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  e["kind"] as? String == "stage" else { continue }
+            stages += 1
+            seen.insert(.of(stage: e["display"] as? String ?? e["label"] as? String ?? "", agent: e["agent"] as? String ?? ""))
+        }
+        #expect(stages >= 8, "the recording has stages in it")
+        #expect(seen == [.researching, .planning, .inspecting, .thinking, .building],
+                "the demo run goes through \(seen.map(\.rawValue).sorted())")
+    }
+
+    @Test func aRunShowsItsLiveStageAndThinksBetweenStages() {
+        var run = Run()
+        #expect(CharacterActivity.of(run: run) == .thinking, "a run with no stage yet")
+        run.stages = [Stage(name: "Research", agent: "researchAgent")]
+        #expect(CharacterActivity.of(run: run) == .researching)
+        run.stages[0].status = .done
+        run.stages.append(Stage(name: "Build", agent: "geometryAgent"))
+        #expect(CharacterActivity.of(run: run) == .building, "the live one, not the first")
+        run.stages[1].status = .done
+        #expect(CharacterActivity.of(run: run) == .thinking, "nothing running")
+        #expect(CharacterActivity.of(run: nil) == .thinking)
+    }
+
+    @Test(arguments: CharacterActivity.allCases)
+    func eachActivityHoldsItsOwnThingAndMoves(_ activity: CharacterActivity) throws {
+        let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let poses = (0..<40).map { CharacterPhases.pose(at: Double($0) / 40, activity: activity) }
+        #expect(poses.allSatisfy { $0.activity == activity })
+        #expect(Set(poses.map(\.squash)).count > 8, "\(activity): the body moves while it works")
+        let prop = poses.map { CharacterRender.paths($0, in: frame).props.boundingRect }
+        if activity == .building {
+            #expect(prop.allSatisfy { $0.isEmpty }, "building has the hammer, not a prop")
+        } else {
+            #expect(prop.allSatisfy { !$0.isEmpty }, "\(activity) has something in hand")
+            #expect(poses.allSatisfy { CharacterRender.paths($0, in: frame).hammer.boundingRect.isEmpty },
+                    "the hammer is put down for \(activity)")
+        }
+        // It moves: of eight frames round the loop, at least five look different
+        // from every earlier one (a loop passes through its own start twice).
+        let drawn = try (0..<8).map {
+            try #require(Self.render(CharacterPhases.pose(at: Double($0) / 8, activity: activity), points: 64))
+        }.map(Self.alphas)
+        var distinct: [[UInt8]] = []
+        for frame in drawn where !distinct.contains(where: { Self.differing($0, frame) < 8 }) { distinct.append(frame) }
+        #expect(distinct.count >= 5, "\(activity): only \(distinct.count) of 8 frames differ")
+        // And everything it draws stays inside the frame.
+        for pose in poses {
+            let p = CharacterRender.paths(pose, in: frame)
+            let box = p.body.boundingRect.union(p.hammer.boundingRect).union(p.props.boundingRect)
+            #expect(frame.insetBy(dx: 1, dy: 1).contains(box), "\(activity) at \(pose.phase) reaches \(box)")
+        }
+        // Reduce Motion shows the same thing standing still.
+        let still = CharacterPhases.still(for: activity)
+        #expect(still.activity == activity)
+        #expect(still == CharacterPhases.still(for: activity))
+    }
+
+    /// The tools are used BY the character and face it: the fist is on the
+    /// laptop's keys, the pencil is in the fist and its tip on the sheet, the
+    /// lens is held up over the eyes with its handle in the fist.
+    @Test(arguments: [0.0, 0.3, 0.6, 0.9]) func eachToolIsInTheCharactersHandAndFacesIt(_ phase: Double) {
+        let fist = CharacterProps.fist
+        func layers(_ a: CharacterActivity) -> [CharacterProps.Layer] {
+            CharacterProps.layers(CharacterPhases.pose(at: phase, activity: a))
+        }
+        // Laptop: the keyboard is under the fist, and the lid stands at its far
+        // end, away from the character (screen toward it).
+        let laptop = layers(.researching)[0].solid
+        #expect(laptop.contains(CGPoint(x: fist.x, y: 0.52)), "the fist rests on the keys")
+        #expect(laptop.boundingRect.maxX > 0.95 && laptop.boundingRect.minY < 0.2, "the lid stands at the far end")
+        #expect(laptop.boundingRect.minX > 0.5, "and none of it is behind the character")
+        // Pencil: in the fist, its tip on the sheet.
+        let writing = layers(.planning)
+        #expect(writing[1].solid.contains(fist), "the pencil is in the fist")
+        #expect(writing[0].solid.boundingRect.insetBy(dx: -0.02, dy: -0.02)
+            .contains(CGPoint(x: writing[1].solid.boundingRect.minX + 0.01, y: writing[1].solid.boundingRect.maxY - 0.01)),
+                "its tip is on the sheet")
+        // Lens: over the eyes, handle in the fist.
+        let glass = layers(.inspecting)[0].solid
+        let ring = glass.boundingRect
+        for eye in CharacterGeometry.eyes {
+            let c = CharacterRender.path(eye).boundingRect
+            #expect(ring.contains(CGPoint(x: c.midX, y: c.midY)), "the lens is over an eye at \(c.midX),\(c.midY)")
+        }
+        #expect(glass.contains(fist), "held in the fist")
+        // Thought: up and to the right, clear of the eyes.
+        #expect(layers(.thinking)[0].solid.boundingRect.minX > 0.6)
+    }
+
+    @Test func theActivitiesLookDifferentFromEachOther() throws {
+        let drawn = try CharacterActivity.allCases.map {
+            try #require(Self.render(CharacterPhases.still(for: $0), points: 64))
+        }.map(Self.alphas)
+        for i in drawn.indices {
+            for j in drawn.indices where j > i {
+                let n = Self.differing(drawn[i], drawn[j])
+                #expect(n >= 60, "\(CharacterActivity.allCases[i]) and \(CharacterActivity.allCases[j]) differ in \(n) pixels")
+            }
+        }
+    }
+
     // MARK: the pictures
 
     @Test func leavesTheSheetsToBeLookedAt() throws {
@@ -211,12 +348,25 @@ struct CharacterTests {
         Self.save(VStack(spacing: 0) { row(64, .light); row(64, .dark) }, named: "athena-character-sheet.png")
         Self.save(VStack(spacing: 0) { row(16, .light); row(16, .dark) }, named: "athena-character-16.png")
         Self.save(row(128, .light), named: "athena-character-128.png")
-        let dense = CharacterPhases.frames(24)
-        Self.save(VStack(spacing: 0) {
-            ForEach(0..<3, id: \.self) { r in
-                HStack(spacing: 0) { ForEach(0..<8, id: \.self) { CharacterFigure(pose: dense[r * 8 + $0]).frame(width: 96, height: 96) } }
+        // Every activity: one row each, eight frames of its loop.
+        func activities(_ points: CGFloat, _ scheme: ColorScheme) -> some View {
+            VStack(spacing: 0) {
+                ForEach(CharacterActivity.allCases, id: \.self) { activity in
+                    HStack(spacing: 0) {
+                        ForEach(CharacterPhases.frames(8, activity: activity).indices, id: \.self) { i in
+                            CharacterFigure(pose: CharacterPhases.frames(8, activity: activity)[i])
+                                .frame(width: points, height: points)
+                        }
+                    }
+                }
             }
-        }.foregroundStyle(.primary).background(Color(white: 0.97)).environment(\.colorScheme, .light), named: "athena-character-loop.png")
+            .foregroundStyle(.primary)
+            .background(scheme == .light ? Color(white: 0.97) : Color(white: 0.13))
+            .environment(\.colorScheme, scheme)
+        }
+        Self.save(activities(96, .light), named: "athena-character-activities.png")
+        Self.save(activities(26, .light), named: "athena-character-activities-26.png", scale: 2)
+        Self.save(activities(26, .dark), named: "athena-character-activities-26-dark.png", scale: 2)
         let big = try #require(Self.render(.rest, points: 512, scale: 1))
         #expect(Self.inkedPixels(big) > 60_000)
         if let png = big.representation(using: .png, properties: [:]) {

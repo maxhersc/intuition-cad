@@ -105,7 +105,7 @@ struct ConversationView: View {
 struct ThinkingRow: View {
     var body: some View {
         HStack(spacing: 8) {
-            ThinkingCharacter(size: 26)
+            ThinkingCharacter(size: 32, activity: .thinking)
             Text("Thinking")
         }
         .foregroundStyle(.secondary)
@@ -415,9 +415,9 @@ struct StageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                // The mascot while the run is live; the rows below say which
-                // stage, so this takes nothing from them.
-                if ticking { ThinkingCharacter(size: 22).foregroundStyle(.secondary) }
+                // The mascot while the run is live, doing what the live stage does;
+                // the rows below name the stage, so this takes nothing from them.
+                if ticking { ThinkingCharacter(size: 28, activity: .of(run: run)).foregroundStyle(.secondary) }
                 Text(headline).fontWeight(.medium)
                 GeometryCounts(added: run.added, removed: run.removed)
                 Spacer()
