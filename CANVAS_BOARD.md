@@ -2,7 +2,8 @@
 
 Status: **proposal; slice 1 (the Python half, `board.py`) and slice 2 (the Swift `Board` model and
 `BoardRender`, no UI, in `gui/Sources/AthenaApp/Board.swift`, `BoardRender.swift` and
-`gui/Tests/AthenaAppTests/BoardTests.swift`) are built**; the rest is not. For Linear MAX-70 (a sub-issue of
+`gui/Tests/AthenaAppTests/BoardTests.swift`) and slice 3 (the sheet, the composer button and
+the send; **Slice 3, as built** below) are built**; the rest is not. For Linear MAX-70 (a sub-issue of
 MAX-10, Canvas). Read `CANVAS.md` first: this note builds on it and does not
 repeat it. I worked from the ticket as it was described to me, not its text.
 
@@ -399,6 +400,55 @@ Each is one commit or a small group, shippable alone, tests green at each.
 
 Not scheduled: a sync layer, comments, a permanent pane, face picks on a `part`
 item, marking a note as done.
+
+## Slice 3, as built
+
+The board sheet and its send. Notes and lines only; photos, drawings, part stills and
+library links are slices 4-5.
+
+- **Where.** `BoardEditor.swift` is every pointer rule as a pure value (what a press hits,
+  a drag as ONE undo step where the pointer is let go, resize by the selected note's
+  corner handle, connect mode, a note made and never typed in is taken back with its
+  add undone, Escape unwinds typing, then a half-made line, then connect mode, then the
+  selection); it is tested without a window. `BoardView.swift` is the sheet over it:
+  one `Canvas` that draws through `BoardRender` (so a note is the same pixels on screen
+  and in the PNG), one `TextField` laid over the note being typed in, drag, pinch,
+  and two-finger scroll to pan (Command-scroll zooms), via `ScrollCatcher`, a local AppKit
+  monitor. `BoardModel.swift` is the model side: `boardEditing` (a copy, written back only
+  by Done), `openBoard`, `removeBoard`, `Board.wire`. The composer has a button beside the
+  `+` (lit when the design has a board), a chip above the text, a `+` menu item and
+  Design > Open the Board… (Shift-Command-B).
+- **Saved** on `Design.board` (a `draftBoard` before the design exists, moved onto it by the
+  first send), as section 4 recommends.
+- **The one picture** (`reference(forDesignAt:)`, `CanvasModel.swift`): annotation, else a
+  non-blank board (`image_kind: board`), else the sketch sheet, else the photo. The
+  board's words go in `input.board` whichever picture holds the slot. Because sketches
+  are not yet items on the board, opening the board while a photo or a sketch is attached
+  is refused with the existing "one reference at a time" notice, and so is attaching a
+  photo or starting a sketch while the board exists; otherwise a sketch would be dropped
+  from the message without a word. Slice 4 removes the sketch half of that.
+- **A note is what `board.normalize` keeps**: one line, 160 characters
+  (`Board.maxNoteCharacters`), so the user cannot type words that are not sent. The caps
+  (40 items, 60 lines) are refused in the app as `board.py` would drop them.
+- **The wire is checked against the real `board.py`**: `BoardSendTests` feeds the
+  Swift-encoded JSON to `board.normalize`, `problem`, `not_shown_note` and `digest` from
+  this checkout and reads back every note, id, colour, link and arrow.
+
+**The live probe** (one run, kernel backend, real key, through the real `gui_bridge.py`,
+the board as the Swift app encoded it and the PNG `BoardRender` wrote, the message
+"Design a case for a Raspberry Pi 5." with the constraints only on the board): the board
+reached every stage that ran (requirements, planner, design review) and shaped the plan. It
+is not in the brief of record, which is the message verbatim, as designed ("The brief itself is not changed"), so the
+carriage is the stages reading the board block, not the lead's rewrite. The probe's own
+note ("USB-C on the short side") contradicted the real Pi 5, whose USB-C is on the long
+edge; research said so, the requirements agent first wrote `on: "short side"` (refused by
+the spec check), then overrode the note with the researched "bottom edge", the planner
+called the notes "confirm" that, and later plans say "short side (Y=0 long edge)", which
+is self-contradictory; the design reviewer objected to the conflict twice and nobody asked
+the user. The part was never built: the geometry stage's model call timed out. So whether
+a board note reaches the part is **not answered**; that a note reaches the plan is. The
+conflict-between-a-note-and-a-researched-fact handling is a Python-side finding, not
+touched here.
 
 ## 9. Questions for the owner
 
