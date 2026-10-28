@@ -415,6 +415,7 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_MAX_RUN_CALLS` | off | Agent-call ceiling for one run. |
 | `AI_CAD_LESSONS` | `1` | Carry failures that happened in **more than one** previous run into the builder's prompt, read out of `self_correction_logs/`. No model is asked what was learned. |
 | `AI_CAD_LEDGER` | `1` | Append one row per run to `self_correction_logs/runs.jsonl`. `python ledger.py` groups the rows by configuration. |
+| `AI_CAD_EDIT_STREAM` | `1` | Append one row per edit event (proposed, accepted, rejected, undone, reverted) to `self_correction_logs/edits.jsonl`. Local only, nothing is sent. `python edit_stream.py` summarises it, `--rows` shows it, `--delete` removes it. |
 | `AI_CAD_CONDITION` | `pipeline` | The benchmark condition a run is recorded as in the ledger (`FRONTIER.md` §4.3): `A`, `K`, `B`, `B2`, `D` or `pipeline`. Anything else is recorded as `unknown`. Unset with `AI_CAD_AGENT=one`, it is `B`. |
 | `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | Seconds the harness waits before each of its own retries of a call refused for a transient reason (429/502/503/504, no connection), on top of the SDK's. `off` turns it off. |
 | `AI_CAD_MODEL_RETRIES` | `2` | The model client's own retries of a call, before the harness layer above. |

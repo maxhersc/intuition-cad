@@ -49,7 +49,8 @@ and the refusal carries the numbers. A script that holds is a recipe entry
 reopened design file; its shape is logged so a recurring one becomes a candidate
 catalog action.
 
-NOT BUILT HERE, on purpose (FRONTIER.md 6.1 / 6.2): the MCP server.
+THE MCP SERVER (FRONTIER.md 6.3, MAX-46, `athena_mcp.py`) offers these same tools
+to any MCP client: it reuses `tools()`, `_Run` and `begin_turn`/`conclude` here.
 """
 
 from __future__ import annotations
@@ -579,6 +580,26 @@ def turn(pl, user_input: str, history: list, sess, reference_image=None):
     built onto the open part.
     """
     ensure_provider()
+    ctx, new_design = begin_turn(pl, user_input, sess, reference_image)
+
+    with pl._metered_run(ctx.brief, reference_image, session=sess, ctx=ctx,
+                         clean_document=new_design) as run:
+        state = _Run(pl, ctx, run, sess)
+        start_stage(pl, ctx)
+        reply = _loop(pl, state, user_input, history, sess, reference_image)
+        conclude(pl, state, ctx)
+        run.summary = state.summary or reply
+    if not state.actions and not state.finished:
+        return pl.LeadResult("chat", run.summary, tool="chat")
+    return pl.LeadResult("run", run.summary, tool="one_agent")
+
+
+def begin_turn(pl, user_input: str, sess, reference_image=None):
+    """The context for a turn, before the run opens: `(ctx, new_design)`.
+
+    Shared with the MCP server (`athena_mcp.py`), which opens the same run
+    around tool calls that arrive from a client instead of from this loop.
+    """
     before = (sess.sync, sess.plan)
     pl.sync_session(sess)
     if (sess.sync, sess.plan) != before:
@@ -595,26 +616,25 @@ def turn(pl, user_input: str, history: list, sess, reference_image=None):
         ctx = pl._context_from_session(sess, sess.brief or user_input,
                                        reference_image)
     ctx.entry, ctx.instruction = "geometry", "" if new_design else user_input
+    return ctx, new_design
 
-    with pl._metered_run(ctx.brief, reference_image, session=sess, ctx=ctx,
-                         clean_document=new_design) as run:
-        state = _Run(pl, ctx, run, sess)
-        ctx.stage = pl.STAGES[4]
-        pl.emit("stage", label="Working on the part", agent="geometryAgent")
-        reply = _loop(pl, state, user_input, history, sess, reference_image)
-        _end_word(state, ctx)
-        ctx.stage = pl.STAGES[7]
-        ctx.attempts.append(pl.BuildOutcome(
-            phase="geometry", ended="done" if state.finished else "cap",
-            summary=state.summary, steps_used=state.calls,
-            scripts_run=state.actions + state.failures,
-            failures=state.failures, actions_run=state.actions))
-        ctx.build_outcome = ctx.attempts[-1]
-        ctx.refresh_state()
-        run.summary = state.summary or reply
-    if not state.actions and not state.finished:
-        return pl.LeadResult("chat", run.summary, tool="chat")
-    return pl.LeadResult("run", run.summary, tool="one_agent")
+
+def start_stage(pl, ctx) -> None:
+    ctx.stage = pl.STAGES[4]
+    pl.emit("stage", label="Working on the part", agent="geometryAgent")
+
+
+def conclude(pl, state, ctx) -> None:
+    """What a turn records once its tools are done: how it ended, the outcome."""
+    _end_word(state, ctx)
+    ctx.stage = pl.STAGES[7]
+    ctx.attempts.append(pl.BuildOutcome(
+        phase="geometry", ended="done" if state.finished else "cap",
+        summary=state.summary, steps_used=state.calls,
+        scripts_run=state.actions + state.failures,
+        failures=state.failures, actions_run=state.actions))
+    ctx.build_outcome = ctx.attempts[-1]
+    ctx.refresh_state()
 
 
 def _end_word(state, ctx) -> None:
