@@ -615,6 +615,15 @@ final class AppModel {
         bridge.send(command)
     }
 
+    /// The person sets a parameter's value (`hand_edit.py`): the part is rebuilt
+    /// with no model and the change arrives as an `edit`; a refusal as `hand_edited`.
+    func setParameter(in design: Design, name: String, value: Double) {
+        var command: [String: Any] = ["cmd": "hand_edit", "session": design.id.uuidString,
+                                      "kind": "parameter", "name": name, "value": value]
+        if let project = project(of: design) { command["project"] = project.path }
+        bridge.send(command)
+    }
+
     func refreshStatus() {
         bridge.send(["cmd": "refresh"])
     }
@@ -975,7 +984,7 @@ final class AppModel {
         case "edit_history":
             designs[i].edits = EditEntry.list(e["edits"])
             scheduleSave()
-        case "edit_decided":
+        case "edit_decided", "hand_edited":
             // Said in the conversation either way: what was done, or why not.
             if let text = e["message"] as? String, !text.isEmpty {
                 designs[i].items.append(Item(kind: .notice, text: text))

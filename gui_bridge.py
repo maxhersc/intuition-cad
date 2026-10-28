@@ -77,11 +77,26 @@ Commands (app -> bridge), one object per line:
     {"cmd": "edit_history", "session": id}
                                           -> edit_history: every edit of the
                                              design, oldest first.
+    {"cmd": "hand_edit", "session": id, "kind": "parameter"|"slot"|"move"|"rotate",
+     ...the kind's fields, "project": path|null}
+                                          -> hand_edited {edit_kind, ok, message,
+                                             edit}, then the pipeline's
+                                             `edit` (accept, reject and undo
+                                             work as for an agent's edit).
+                                             parameter: name, value. slot:
+                                             entry, slot, value. move: body,
+                                             dx, dy, dz. rotate: body, axis,
+                                             degrees, about [x, y, z]|null.
+                                             The person's edit of the same
+                                             recipe (hand_edit.py): no model.
+                                             A refusal is `ok` false with the
+                                             reason, and the part is unchanged.
 
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
 `run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `exported`,
-`design_saved`, `design_opening`, `design_opened`, `edit_decided`, `notice`;
+`design_saved`, `design_opening`, `design_opened`, `edit_decided`, `hand_edited`,
+`notice`;
 the pipeline's `edit` (a change just made, with its diff) and `edit_history`
 (every edit and what the user did with it) travel as they are. A `stage` event gains a
 `display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
@@ -125,6 +140,7 @@ import design_store  # noqa: E402
 import edit_record  # noqa: E402
 import exports  # noqa: E402
 import filepicker  # noqa: E402
+import hand_edit  # noqa: E402
 import install_action_runner_addin as installer  # noqa: E402
 import keepawake  # noqa: E402
 import kernel_client  # noqa: E402
@@ -518,6 +534,8 @@ class Bridge:
             self.edit_decision(cmd)
         elif name == "edit_history":
             self.edit_history(cmd)
+        elif name == "hand_edit":
+            self.hand_edit(cmd)
         else:
             self.send("notice", text=f"Unknown command {name!r}.")
 
@@ -699,6 +717,45 @@ class Bridge:
                 traceback.print_exc()
                 self.send("edit_decided", session=session, edit=edit,
                           decision=decision, ok=False,
+                          message=f"{type(exc).__name__}: {exc}")
+            finally:
+                self.session = None
+                self.worker = None
+                self.send("run_state", state="idle", session=session)
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
+    def hand_edit(self, cmd: dict) -> None:
+        """The person's edit of the recipe (`hand_edit.py`), on the one worker.
+
+        Reported as a run is (`run_state`): it rewinds and replays the part.
+        `hand_edit.serve` decides and carries it out; this only tells the app.
+        """
+        session, kind = str(cmd.get("session") or ""), str(cmd.get("kind") or "")
+        if not session:
+            self.send("notice", text="hand_edit needs a session.")
+            return
+        if self.worker is not None:
+            self.send("hand_edited", session=session, edit_kind=kind, ok=False,
+                      message="Another design is running. Stop it before changing this part.")
+            return
+        project = cmd.get("project")
+        project = project if isinstance(project, str) and project else None
+        self.session = session
+        self.send("run_state", state="running", session=session)
+
+        def work() -> None:
+            try:
+                self._timeline = None
+                result = hand_edit.serve(pipeline, pipeline.get_session(session), kind, cmd)
+                self.send("hand_edited", session=session, edit_kind=kind, ok=result.ok,
+                          message=result.message, edit=result.edit)
+                if result.ok:
+                    self._save_design(session, project)
+            except Exception as exc:  # noqa: BLE001 — worker guard
+                traceback.print_exc()
+                self.send("hand_edited", session=session, edit_kind=kind, ok=False,
                           message=f"{type(exc).__name__}: {exc}")
             finally:
                 self.session = None
