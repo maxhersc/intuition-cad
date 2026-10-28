@@ -562,6 +562,42 @@ linear; it is now under 2. A cold start is about a second.
 - **Text** is drawn in the DejaVu Sans that FreeCAD ships. The fork should
   carry its own font file; `kernel/fonts/` is looked in first.
 
+### Kernel pool (MAX-30, `kernel_pool.py`)
+
+`FRONTIER.md` §6.6 needs more than one kernel: independent work (variants of a
+feature, a proposal built on a copy while the user keeps editing) cannot queue
+behind `kernel_client.shared()`'s lock. `kernel_pool.KernelPool` is that, and
+nothing else:
+
+- **Members.** Up to `AI_CAD_KERNEL_POOL` (default 3) `Kernel` processes,
+  started on the first `fork` that needs one. Each has its own folder under the
+  pool's root: `FREECAD_USER_HOME`, autosave path, store, log, and a set of
+  render paths (`member.render_paths()`, passed as `render=` so pictures never
+  land in another kernel's files). `release(member)` closes its forked designs
+  and hands it out again, same process; `shutdown()` (also at exit) stops every
+  member and removes the folder. A full pool raises `PoolFull`, or waits when
+  `fork(..., wait=seconds)`.
+- **Fork.** `pool.fork(design)` has the source (`kernel_client.shared()` unless
+  the pool was given one) `save_document` the design into the member's folder
+  and the member `open_document` it under the same design id. The recipe's
+  operation log travels in the file, so the checks read the fork as they read
+  the original. The copy is also the member's crash-recovery file until its
+  first script succeeds. A fork of a design the source does not hold is
+  refused (it would otherwise create an empty one in the source). Naming a
+  design activates it in the source, so the source's previously active design is
+  re-touched afterwards; its least-recently-used order is otherwise as it was.
+- **Default path.** Unchanged: `kernel_client.py` was not edited, the pool is
+  never created by it, and a process that never calls `fork` starts nothing.
+- **Measured** (`tests/test_kernel_pool.py`, this Mac, 10 cores, 2026-10-28):
+  two forks built different things in parallel threads and ended different,
+  the original untouched; a fork killed by `os._exit` came back in a new
+  process holding its last good step (or, if it had built nothing, the copy)
+  with the original and the other fork unaffected; shutdown left none of the
+  five pids alive (`ps`). Two 100-hole plates (about 1 s of boolean work each):
+  2.05 to 2.11 s in series on one kernel, 1.09 to 1.18 s in parallel on two,
+  1.8x on average over three rounds. A fork took 0.7 s with a process to start
+  and 0.01 s into one already running.
+
 ### Not verified
 
 - **Any machine but this Mac.** One Apple-silicon laptop, FreeCAD 1.1.4 from
@@ -597,6 +633,12 @@ linear; it is now under 2. A cold start is about a second.
   the part to follow. On the kernel a parameter drives nothing, so the fast
   path reports that nothing moved and the full pipeline runs. The replay in
   decision 5 is not built.
+- **The pool under load.** One timing on one 10-core laptop, two workers.
+  Memory per member (each is a full FreeCAD) and three or more in parallel
+  are not measured; nothing in the app or pipeline uses the pool yet, and
+  no `delegate` tool, worker or B2 run exists (§6.6 waits for the baseline).
+  A fork copies a design as saved, so a design the source is part-way through
+  changing is copied at its last finished script, never mid-script.
 - **Sessions.** The kernel can save and open a design file, and the session
   code does not use that yet: a new process starts from an empty design.
 - **The Mac app on a screen.** The app compiles, its reducer is tested, and
