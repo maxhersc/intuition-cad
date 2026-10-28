@@ -10,10 +10,10 @@ import Foundation
 // arranged. The words go to the pipeline as text; this picture says how they
 // are laid out (CANVAS_BOARD.md section 6.3).
 //
-// Notes and views (sketches of the design, drawn by `CanvasRender.draw`) are
-// drawn as themselves. Any other kind is a plain labelled box, so it has
-// somewhere for a line to land and the layout is not lost; photos, part stills
-// and library parts are later slices.
+// Notes, views (sketches of the design, drawn by `CanvasRender.draw`) and
+// photos are drawn as themselves. Any other kind is a plain labelled box, so it
+// has somewhere for a line to land and the layout is not lost; part stills and
+// library parts are later slices.
 
 enum BoardRender {
     static let paper = CanvasRender.paper
@@ -98,6 +98,8 @@ enum BoardRender {
             drawView(item, in: context)
         } else if item.kind == .note {
             drawNote(item, in: context)
+        } else if item.kind == .photo, let file = item.file, let image = BoardPhotos.image(named: file) {
+            drawPhoto(image, in: item.frame, context: context)
         } else {
             drawPlaceholder(item, in: context)
         }
@@ -176,6 +178,24 @@ enum BoardRender {
             text.draw(with: CGRect(x: frame.minX + 2, y: frame.minY - viewTitleGap - height,
                                    width: frame.width - 4, height: height),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        }
+    }
+
+    /// A photo, whole and never stretched, on a card the shape of the item.
+    private static func drawPhoto(_ image: NSImage, in frame: CGRect, context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        card(frame, corner: noteCorner, fill: paper, in: context)
+        context.addPath(CGPath(roundedRect: frame, cornerWidth: noteCorner, cornerHeight: noteCorner, transform: nil))
+        context.clip()
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return }
+        let fit = min(frame.width / size.width, frame.height / size.height)
+        let rect = CGRect(x: frame.midX - size.width * fit / 2, y: frame.midY - size.height * fit / 2,
+                          width: size.width * fit, height: size.height * fit)
+        CanvasRender.withAppKit(context) {
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                       respectFlipped: true, hints: nil)
         }
     }
 

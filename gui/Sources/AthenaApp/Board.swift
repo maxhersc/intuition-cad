@@ -105,6 +105,18 @@ struct BoardItem: Identifiable, Codable, Hashable {
 
     var isView: Bool { kind == .drawing && sketch != nil }
 
+    /// A photo the user put on the board: a file NAME in the board's photo
+    /// folder (`BoardPhotos`), never a path, shown *size* board points.
+    static func photo(_ file: String, at origin: CGPoint, size: CGSize) -> BoardItem {
+        var item = BoardItem(kind: .photo, x: origin.x, y: origin.y, w: size.width, h: size.height)
+        item.file = file
+        return item
+    }
+
+    /// Resized by its corner, it keeps its proportions: a view's sketch and a
+    /// photo are never stretched.
+    var keepsProportions: Bool { isView || kind == .photo }
+
     /// A view with nothing drawn in it and nothing underneath says nothing.
     var isEmptyView: Bool {
         guard kind == .drawing, let sketch else { return false }

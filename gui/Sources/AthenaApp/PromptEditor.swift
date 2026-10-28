@@ -402,6 +402,15 @@ final class PromptController {
         refresh()
     }
 
+    /// A pill for *mention* where the caret is (at the end when there is none).
+    func insertAtCaret(_ mention: Mention, label: String) {
+        guard let view = textView else { return }
+        let end = view.string.utf16.count
+        let at = caret.flatMap { MentionText.utf16Range(characters: $0, $0, in: view.string)?.location } ?? end
+        view.insertPill(mention, label: label, replacing: NSRange(location: min(at, end), length: 0))
+        refresh()
+    }
+
     /// A pill for the photo at *offset* (UTF-16) in the text.
     func insertPhoto(named name: String, at offset: Int) {
         guard let view = textView else { return }

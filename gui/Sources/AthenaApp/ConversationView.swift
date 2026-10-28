@@ -801,9 +801,8 @@ struct Composer: View {
                 .onChange(of: query) { _, now in if now != nil { loadFiles() } }
 
             HStack(spacing: 14) {
-                Menu {
-                    Button("Attach a Reference Photo…") { choosingPhoto = true }
-                    Button("Draw a Sketch…") { model.openSketch() }
+                Button {
+                    choosingPhoto = true
                 } label: {
                     // Drawn like the send button when the box is empty, in the
                     // same pale grey as the context ring at 0: send is then the
@@ -814,11 +813,23 @@ struct Composer: View {
                         .frame(width: 28, height: 28)
                         .background(ContextRing.restingFill, in: .circle)
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Attach a reference photo (⇧⌘A) or draw a sketch (⇧⌘D)")
-                .accessibilityLabel("Attach a photo or draw a sketch")
+                .help("Attach a photo or a file (⇧⌘A)")
+                .accessibilityLabel("Attach a photo or file")
+
+                // The board, right of the +, drawn the same way: views of the
+                // design, notes and photos, in a window of its own.
+                Button {
+                    model.openBoard()
+                } label: {
+                    Image(systemName: "pencil.and.scribble")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color(nsColor: .textBackgroundColor))
+                        .frame(width: 28, height: 28)
+                        .background(ContextRing.restingFill, in: .circle)
+                }
+                .padding(.leading, -6)
+                .help("Open the board: views of the design, notes and photos (⇧⌘B)")
+                .accessibilityLabel("Open the board")
 
                 Spacer()
 
@@ -866,8 +877,17 @@ struct Composer: View {
         .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.separator, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
-        .fileImporter(isPresented: $choosingPhoto, allowedContentTypes: [.image]) { result in
-            if case .success(let url) = result { model.setAttachment(url.path) }
+        .fileImporter(isPresented: $choosingPhoto, allowedContentTypes: [.item, .folder]) { result in
+            guard case .success(let url) = result else { return }
+            // A picture is the reference photo; a file or folder of the project
+            // goes into the sentence as a pill, where the caret is, as `@` puts it.
+            switch model.picked(url) {
+            case .photo(let path): model.setAttachment(path)
+            case .mention(let mention):
+                editor.insertAtCaret(mention, label: mention.label(among: candidates))
+                editor.focus()
+            case .refused(let why): model.composerNotice = why
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .attachPhoto)) { _ in choosingPhoto = true }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in

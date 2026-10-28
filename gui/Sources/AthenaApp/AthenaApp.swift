@@ -85,14 +85,14 @@ struct DesignCommands: Commands {
                 .keyboardShortcut("n")
         }
         CommandGroup(after: .newItem) {
-            Button("Attach Reference Photo…") {
+            Button("Attach a Photo or File…") {
                 NotificationCenter.default.post(name: .attachPhoto, object: nil)
             }
             .keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Remove Reference Photo") { model.setAttachment(nil) }
                 .disabled(model.currentAttachment == nil)
-            Button("Draw a Sketch…") { model.openSketch() }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Open Board") { model.openBoard() }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
             Divider()
             Button("Show Run Folder in Finder") {
                 if let dir = model.selected?.runDir {
