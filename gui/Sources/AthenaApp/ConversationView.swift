@@ -100,21 +100,12 @@ struct ConversationView: View {
     }
 }
 
-/// "Thinking…" with three dots that pulse in turn, in the conversation's
+/// "Thinking" beside the mascot tapping its hammer, in the conversation's
 /// secondary colour: the sign that a message was received and is being worked on.
 struct ThinkingRow: View {
     var body: some View {
         HStack(spacing: 8) {
-            TimelineView(.animation(minimumInterval: 0.2)) { context in
-                let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 3
-                HStack(spacing: 4) {
-                    ForEach(0..<3, id: \.self) { dot in
-                        Circle()
-                            .frame(width: 6, height: 6)
-                            .opacity(dot == phase ? 0.9 : 0.3)
-                    }
-                }
-            }
+            ThinkingCharacter(size: 26)
             Text("Thinking")
         }
         .foregroundStyle(.secondary)
@@ -424,6 +415,9 @@ struct StageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
+                // The mascot while the run is live; the rows below say which
+                // stage, so this takes nothing from them.
+                if ticking { ThinkingCharacter(size: 22).foregroundStyle(.secondary) }
                 Text(headline).fontWeight(.medium)
                 GeometryCounts(added: run.added, removed: run.removed)
                 Spacer()
