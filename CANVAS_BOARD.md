@@ -1,6 +1,8 @@
 # Canvas board — design note
 
-Status: **proposal; slice 1 (the Python half, `board.py`) is built.** For Linear MAX-70 (a sub-issue of
+Status: **proposal; slice 1 (the Python half, `board.py`) and slice 2 (the Swift `Board` model and
+`BoardRender`, no UI, in `gui/Sources/AthenaApp/Board.swift`, `BoardRender.swift` and
+`gui/Tests/AthenaAppTests/BoardTests.swift`) are built**; the rest is not. For Linear MAX-70 (a sub-issue of
 MAX-10, Canvas). Read `CANVAS.md` first: this note builds on it and does not
 repeat it. I worked from the ticket as it was described to me, not its text.
 
@@ -356,6 +358,10 @@ asking. It is section 3's JSON, read as follows where the note was open:
 - **Every link**: `from`, `to` (item ids), optional `id`, `label` (40), `arrow`
   (true only for the JSON `true`). A link to a missing item, or from an item to
   itself, is dropped.
+- **Checked against slice 2's `Board.swift`**: the keys agree. Two gaps, neither
+  changed on either side: the app should always SEND `arrow` (Swift reads a missing
+  one as `true`, Python as no arrow), and the Swift `drawing` item has no `title`
+  yet, so the digest says only "sketch" until slice 3 adds one.
 - **Caps**: 40 items and 60 links, in the order sent. What they remove is counted
   by kind (`not_shown`), the digest ends with `(+4 notes not shown)`, and the
   bridge sends a `notice` saying how many were not sent, so the app need not.

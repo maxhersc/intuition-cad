@@ -181,6 +181,10 @@ struct Design: Identifiable, Codable, Hashable {
     /// saved as strokes, not pixels: the picture sent to the pipeline is drawn
     /// again from them on every send (`reference(forDesignAt:)`).
     var canvases: [CanvasDocument]?
+    /// The whiteboard of notes and lines for this design (CANVAS_BOARD.md),
+    /// saved here with the rest of the store and nowhere else: not in the
+    /// `.athena` file. Optional so designs saved before the board still decode.
+    var board: Board?
     var parameters: [Parameter] = []
     var tokens = 0
     var imported = false

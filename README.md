@@ -428,6 +428,7 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_DELEGATE` | — | `1` with `AI_CAD_AGENT=one` is condition B2 (`FRONTIER.md` §6.6): the agent gets a `delegate` tool that hands bounded jobs to cheap workers on copies of the part, and the ledger row is `B2`. Kernel only. |
 | `AI_CAD_WORKER_MODEL` | `claude-haiku-5-5` | The model `delegate` workers run on. |
 | `AI_CAD_KERNEL_POOL` | `3` | Kernel processes the pool holds: the most `delegate` workers that run at once. |
+| `AI_CAD_FUSION_MCP_URL` | `http://127.0.0.1:27182/mcp` | Where Autodesk's local Fusion MCP server answers, for `baseline_run.py` (condition A, `BASELINE_BRIEFS.md`). Fusion must be running with Preferences > General > API > Fusion MCP Server checked. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
 | `AI_CAD_BACKEND` | `fusion` | Which CAD a run builds in. `kernel` builds in Athena's own kernel, which Athena starts itself. See `CAD_BACKEND.md`. |
