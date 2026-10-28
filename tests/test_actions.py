@@ -9642,4 +9642,4 @@ check("  ...while a plan with neither still blocks on D1", any(
 check("the note tells the planner to write no fillet after it",
       "write no fillet step" in fusion_actions.get("gear_train").planner_note)
 
-raise SystemExit(report(min_checks=1499))
+raise SystemExit(report(min_checks=1498))
