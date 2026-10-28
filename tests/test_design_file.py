@@ -192,6 +192,8 @@ check("a very long name is cut so the file system accepts it",
       len(df.file_name(long_name).encode()) <= 255
       and df.file_name(long_name).endswith(".athena")
       and df.file_name(long_name).startswith("A very long part name"))
+check("a long name of wide characters is cut by bytes too",
+      len(df.file_name("設計" * 100).encode()) <= 255)
 folder = TMP / "names"
 folder.mkdir()
 check("a free name is used as it is",
@@ -204,4 +206,4 @@ check("asking where a file would go creates nothing",
       df.default_folder() == Path.home() / "Documents" / "Athena"
       and sorted(p.name for p in folder.iterdir()) == ["Mug 2.athena", "Mug.athena"])
 
-raise SystemExit(report(min_checks=43))
+raise SystemExit(report(min_checks=44))

@@ -193,6 +193,8 @@ check("a slash cannot make a folder of the name",
       exports.filename("M3/M4 bracket", "stl") == "M3-M4 bracket.stl")
 check("a very long name is cut so the file system accepts it",
       len(exports.filename("A very long part name " * 20, "step").encode()) <= 255)
+check("a long name of wide characters is cut by bytes too",
+      len(exports.filename("設計" * 100, "step").encode()) <= 255)
 check("a name of nothing is Untitled", exports.filename(" . ", "3mf")
       == "Untitled.3mf")
 check("the terminal names a design after the part its spec names, as the app does",

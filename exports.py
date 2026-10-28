@@ -95,7 +95,8 @@ def design_name(sess: "design_session.DesignSession | None") -> str:
 
 def filename(name: str, fmt: str) -> str:
     """`Mug.step` from the design's name and a format word."""
-    stem = _UNSAFE.sub("-", str(name or ""))[:MAX_STEM].strip().strip(".").strip()
+    stem = _UNSAFE.sub("-", str(name or ""))[:MAX_STEM]
+    stem = stem.encode()[:200].decode(errors="ignore").strip().strip(".").strip()
     return (stem or UNTITLED) + FORMATS[fmt]
 
 

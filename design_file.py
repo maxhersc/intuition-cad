@@ -70,7 +70,8 @@ class TooNew(DesignFileError):
 
 def file_name(name: str) -> str:
     """`Mug.athena` from a design's name."""
-    stem = _UNSAFE.sub("-", str(name or ""))[:MAX_STEM].strip().strip(".").strip()
+    stem = _UNSAFE.sub("-", str(name or ""))[:MAX_STEM]
+    stem = stem.encode()[:200].decode(errors="ignore").strip().strip(".").strip()
     return (stem or UNTITLED) + EXTENSION
 
 
