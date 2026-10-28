@@ -546,6 +546,9 @@ def _measure(query: str, **args):
 def _context_text(pl, user_input, history, sess) -> str:
     """The volatile part of the first message: the part now, and the words."""
     parts = []
+    rules = pl._rules_block().strip()
+    if rules:
+        parts.append(rules)
     if sess.recipe:
         parts.append("THE PART SO FAR (the actions that built it; `rewind` "
                      "names them by these numbers):\n" + rewind_edit.numbered(sess.recipe))
