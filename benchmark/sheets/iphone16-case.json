@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "brief": "iphone16-case",
+  "title": "Brief 2: iPhone 16 case (BASELINE_BRIEFS.md section 3)",
+  "note": "Reference frame of the phone: x from the bottom edge to the top edge (147.6), y from the left edge to the right edge as seen from the front (71.6), z from the back face (0) to the screen face (7.8). Item 7 is blocked (BASELINE_BRIEFS.md section 12.3, D6, and a limit of the scorer's open_area on a side face). Choices that are not Apple's and not in the note: the camera item's centre tolerance (10 mm, because a case may open both lens and flash in one cut), the lip's retained share (0.5 of each edge), and the screen side being +Z in the case's frame.",
+  "sources": {
+    "phone": "Apple, iPhone 16 Dimensional Drawings, 2024-09-19, https://developer.apple.com/download/files/accessories/dimensional-drawings/iphone-16.pdf (sheet 1); body 147.64 x 71.63 x 7.81 there and 147.6 x 71.6 x 7.80 on https://www.apple.com/iphone-16/specs/. Two readings agree (BASELINE_BRIEFS.md section 12.2, I1). Retrieved 2026-10-28.",
+    "corner": "Apple's drawing gives a corner profile as a table of offsets (Detail A), not a radius. 12 mm is derived by both readers: a tangent circle of R12 lies at or outside the true outline at every tabulated point (section 12.2, I3).",
+    "camera": "Detail D, converted to the phone frame by both readers (I4-I10): lens centres (134.02, 58.01) and (116.30, 58.01), rings dia 16.00; flash dia 6.28 at (125.16, 41.62). The 0.5 mm margin is the owner's.",
+    "usb-c": "Detail C: centre 35.81 from the left edge at z 3.91; Apple's recommended connector keepout 12.45 x 6.60 (I11).",
+    "buttons": "Left and right views, centre measured from the top edge, x = 147.64 minus it (I12-I15)."
+  },
+  "kind": "new",
+  "frame": ["longest", "middle", "shortest"],
+  "bodies": {
+    "case": {"by": "volume", "rank": 1}
+  },
+  "refs": {
+    "phone": {
+      "box_mm": [147.6, 71.6, 7.8],
+      "corner_radius_mm": 12,
+      "in": "case"
+    }
+  },
+  "items": [
+    {"id": "phone-fits", "says": "a 147.6 x 71.6 x 7.80 mm body with a 12 mm corner radius fits the cavity with 0.1-0.8 mm clearance per side",
+     "kind": "clearance", "of": "ref", "ref": "phone",
+     "gap_mm": {"+X": [0.1, 0.8], "-X": [0.1, 0.8], "+Y": [0.1, 0.8], "-Y": [0.1, 0.8]}},
+    {"id": "retains", "says": "a lip overhangs the screen side by at least 0.8 mm on all four edges",
+     "kind": "clearance", "of": "ref", "ref": "phone",
+     "retains": {"side": "+Z", "inset_mm": 0.8, "min_fraction": 0.5},
+     "note": "The note files this item under kind 'present'; the scorer's key for it is clearance/ref."},
+    {"id": "wall", "says": "walls 1.2-2.1 mm (Apple caps the back at 2.1)",
+     "kind": "wall", "of": "faces", "faces": ["X", "Y", "Z"], "range_mm": [1.2, 2.1], "depth_mm": 15},
+    {"id": "camera", "says": "the back is open over the lens pair (34.7 x 17.0 mm) and over the flash (7.3 x 7.3 mm)",
+     "kind": "position", "of": "opening", "ref": "phone", "tol_mm": 10,
+     "ports": [
+       {"name": "lens pair", "side": "-Z", "at_mm": [125.16, 58.01, 0], "admits_mm": [34.7, 17.0]},
+       {"name": "flash", "side": "-Z", "at_mm": [125.16, 41.62, 0], "admits_mm": [7.3, 7.3]}
+     ]},
+    {"id": "usb-c", "says": "an opening centred within 0.5 mm of the USB-C port, admitting Apple's 12.45 x 6.60 mm keepout",
+     "kind": "position", "of": "opening", "ref": "phone", "tol_mm": 0.5,
+     "ports": [
+       {"name": "USB-C", "side": "-X", "at_mm": [0, 35.81, 3.91], "admits_mm": [12.45, 6.60]}
+     ]},
+    {"id": "side-buttons", "says": "the Action, both volume, the side button and the Camera Control each have an opening or a raised button within 1 mm of their centres",
+     "kind": "position", "of": "opening_or_bump", "ref": "phone", "tol_mm": 1.0,
+     "ports": [
+       {"name": "Action", "side": "-Y", "at_mm": [113.56, 0, 3.91]},
+       {"name": "volume +", "side": "-Y", "at_mm": [99.41, 0, 3.91]},
+       {"name": "volume -", "side": "-Y", "at_mm": [85.21, 0, 3.91]},
+       {"name": "side (power)", "side": "+Y", "at_mm": [92.31, 71.6, 3.91]},
+       {"name": "Camera Control", "side": "+Y", "at_mm": [51.41, 71.6, 3.91]}
+     ]},
+    {"id": "speakers", "says": "open area in the bottom edge over the speaker holes",
+     "kind": "position", "of": "open_area", "ref": "phone", "body": "case", "side": "-X",
+     "blocked": "The wording is undecided (section 12.3, D6): Apple labels four of the five holes between y 46.7 and 57.1 as speaker and the fifth as a microphone, so the note's 7.2 mm2 over that span counts the microphone; the four speaker holes alone span y 46.7 to 54.8 and give 5.7 mm2. Their interior positions are not printed (D5). The scorer's open_area also cannot read a side face: its region is given as x, y at z = 0, so on the bottom edge the height range collapses to nothing.",
+     "note": "Needs: the owner's choice of region and area, and a scorer that takes a (y, z) region on a side face."},
+    {"id": "looks-right", "says": "a phone case, not a tray (blind person, yes/no)",
+     "kind": "visual"}
+  ]
+}

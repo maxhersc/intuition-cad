@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "brief": "pi5-case",
+  "title": "Brief 3: Raspberry Pi 5 case (BASELINE_BRIEFS.md section 4)",
+  "note": "Frame of the board: origin at the corner where the USB-C edge (Y = 0) meets the left edge (X = 0), X along the 85 mm edge. Items 4 and 5 are blocked (BASELINE_BRIEFS.md section 12.3, D2-D4). The board reference's thickness (1.4) is a placeholder the format needs; it was scaled from the drawing's side view by one reader and no item's result depends on it while 4 and 5 are blocked. The base is the larger body, the lid the smaller.",
+  "sources": {
+    "board": "Raspberry Pi Ltd, Raspberry Pi 5 mechanical drawing RP-008347-DS, https://pip.raspberrypi.com/documents/RP-008347-DS-raspberry-pi-5-mechanical-drawing.pdf, 1:1 on A4, retrieved 2026-10-28. Board 85 x 56, mounting holes dia 2.7 at x 3.5 and 61.5, y 3.5 and 52.5: two readings agree (BASELINE_BRIEFS.md section 12.2, P1-P7). The y positions 3.5 and 52.5 are not printed; both readers derived them from 56 - 49 = 7 and the second also measured them.",
+    "ports": "USB-C x 11.2, micro-HDMI x 25.8 and 39.2 (Y = 0 edge); Ethernet y 10.2, USB-A stacks y 29.1 and 47 (X = 85 edge); widths USB-C 8.9, micro-HDMI 6.5, Ethernet 16.0, USB-A 13.1 (scaled off the drawing, two readings agree, but of one drawing that calls its dimensions approximate); heights USB-C 3.2, micro-HDMI 3.4 (printed). Kept in the note of the blocked item 4 until the owner decides."
+  },
+  "kind": "new",
+  "frame": ["longest", "middle", "shortest"],
+  "bodies": {
+    "case": {"by": "volume", "rank": 1},
+    "lid": {"by": "volume", "rank": 2}
+  },
+  "refs": {
+    "board": {
+      "box_mm": [85, 56, 1.4],
+      "in": "case",
+      "register": {
+        "holes_at_mm": [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]],
+        "diameter_mm": [1.8, 4.5]
+      }
+    }
+  },
+  "items": [
+    {"id": "standoffs", "says": "four standoffs, each centred within 0.3 mm of a mounting hole",
+     "kind": "position", "of": "hole", "ref": "board",
+     "at_mm": [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]], "tol_mm": 0.3},
+    {"id": "screw-holes", "says": "each standoff takes an M2.5 screw: a 2.0-2.2 mm pilot hole, or a heat-set insert bore of 3.2-4.2 mm",
+     "kind": "size", "of": "hole", "ref": "board",
+     "at_mm": [[3.5, 3.5], [61.5, 3.5], [3.5, 52.5], [61.5, 52.5]], "tol_mm": 1.0,
+     "diameter_mm": [[2.0, 2.2], [3.2, 4.2]]},
+    {"id": "board-fits", "says": "the 85 x 56 mm board outline sits with at least 0.5 mm to every inside wall",
+     "kind": "clearance", "of": "ref", "ref": "board",
+     "gap_mm": {"+X": [0.5, null], "-X": [0.5, null], "+Y": [0.5, null], "-Y": [0.5, null]}},
+    {"id": "edge-ports", "says": "an opening for each of the six ports, centred within 0.5 mm along the edge and admitting at least the connector's width",
+     "kind": "position", "of": "opening", "ref": "board", "tol_mm": 0.5,
+     "blocked": "Each port needs its centre height above the board, which needs the board's thickness (not printed on the drawing: D3), and its height for admits_mm: USB-C 3.2 and micro-HDMI 3.4 are printed, but the Ethernet (13.5 vs 13.9) and USB-A (15.5 vs 15.8) housing heights are scaled and the two readings differ by more than 0.2 mm (D2). The widths agree (D1).",
+     "note": "Known, for the owner to confirm: x/y/width, USB-C (11.2, 0) 8.9; micro-HDMI (25.8, 0) and (39.2, 0) 6.5, side -Y; Ethernet (85, 10.2) 16.0; USB-A (85, 29.1) and (85, 47) 13.1, side +X. Missing: z of every port centre; heights of Ethernet and USB-A."},
+    {"id": "ventilation", "says": "at least 100 mm2 open in the lid over the processor",
+     "kind": "position", "of": "open_area", "ref": "board", "body": "lid", "side": "+Z",
+     "min_area_mm2": 100,
+     "blocked": "The processor's position is blank in both readings (D4): the drawing labels no components. The note's candidate outline (about x 24.7-41.6, y 14.2-31.3) is a rectangle nothing names as the processor.",
+     "note": "Needs: region_mm [x0, y0, x1, y1] in the board's frame, from a physical board or a datasheet."},
+    {"id": "lid-seats", "says": "two separate bodies, base and lid, mate with no overlap and no gap over 0.5 mm along the joint",
+     "kind": "interference", "of": "overlap", "a": "case", "b": "lid", "max_gap_mm": 0.5},
+    {"id": "wall", "says": "no wall thinner than 1.6 mm",
+     "kind": "wall", "of": "min", "body": "all", "min_mm": 1.6},
+    {"id": "looks-right", "says": "a Pi case with its ports reachable (blind person, yes/no)",
+     "kind": "visual"}
+  ]
+}
