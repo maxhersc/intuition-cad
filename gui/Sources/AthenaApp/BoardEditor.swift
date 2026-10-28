@@ -7,8 +7,8 @@ import Foundation
 // viewport ... is a small pure struct with unit tests; the gestures on top of
 // it I cannot test"). The window only turns pointer events into these calls,
 // so the rules that matter are tested without a window: what a press hits, how
-// a drag becomes ONE undo step, how connect mode pairs two clicks, when a note
-// that was never typed in is taken back, and how a stroke lands in a view.
+// a drag becomes ONE undo step, how connect mode pairs two clicks, what a
+// selection box takes, where an arrow lands, and how a stroke lands in a view.
 //
 // The board and the sketch are one surface: a VIEW of the design ("Top",
 // "Front") is an item on the board with its strokes inside it, drawn with the
@@ -89,7 +89,18 @@ struct BoardInsets: Equatable {
 struct BoardEditor {
     enum Selection: Equatable {
         case item(String)
+        /// Two or more items, in the order they were taken.
+        case items([String])
         case link(String)
+
+        /// Nothing, one item, or several.
+        static func of(_ ids: [String]) -> Selection? {
+            switch ids.count {
+            case 0: nil
+            case 1: .item(ids[0])
+            default: .items(ids)
+            }
+        }
     }
 
     /// What is being typed: a note's words.
@@ -145,18 +156,31 @@ struct BoardEditor {
     /// `commitEditing`, so a whole edit is ONE undo step.
     private(set) var editing: Editing?
     var editText = ""
+    /// The space bar is held: a drag anywhere moves the board, whatever the
+    /// tool (a drag on the background draws a selection box).
+    var holdingSpace = false
 
     private enum Gesture {
         case pan(startOrigin: CGPoint, startScreen: CGPoint)
-        case move(id: String, grab: CGSize, moved: Bool)
+        /// *ids* dragged from *start*; *delta* once it is a move, not a click.
+        case move(ids: [String], start: CGPoint, delta: CGSize?)
         case resize(id: String, frame: CGRect, corner: Corner, moved: Bool)
         case stroke(view: String, element: CanvasElement)
         case erase(view: String, path: [CGPoint])
+        /// A selection box from *start*, adding to *base* (Shift held).
+        case marquee(start: CGPoint, base: [String])
+        /// The arrow tool, from *start*.
+        case point(start: CGPoint)
     }
     private var gesture: Gesture?
     /// The board with the drag in progress applied: what is drawn while the
     /// pointer is down. It joins `board` (as one step) only where it is let go.
     private var preview: Board?
+    /// The selection box being dragged, in board points.
+    private(set) var marquee: CGRect?
+    /// The arrow being drawn, in board points: it becomes a line, a note or a
+    /// mark when it is let go (`finishArrow`).
+    private(set) var pendingArrow: (from: CGPoint, to: CGPoint)?
 
     init(board: Board = Board()) {
         self.board = board
@@ -179,6 +203,15 @@ struct BoardEditor {
     var selectedLink: BoardLink? {
         if case .link(let id) = selection { return board.links.first { $0.id == id } }
         return nil
+    }
+
+    /// The items selected: one, several, or none (a line, or nothing).
+    var selectedIDs: [String] {
+        switch selection {
+        case .item(let id): [id]
+        case .items(let ids): ids
+        default: []
+        }
     }
 
     var views: [BoardItem] { board.items.filter(\.isView) }
@@ -210,10 +243,14 @@ struct BoardEditor {
 
     /// What the pointer at *screen* is over, for the shape it takes.
     func hover(at screen: CGPoint) -> Hover {
+        if holdingSpace { return .background }
         if tool.draws { return .draw }
         if tool == .select, let item = selectedItem,
            let corner = handle(of: item, near: screen) { return .handle(corner) }
         let point = viewport.toBoard(screen)
+        if tool == .select, board.link(near: point, reach: Board.linkReach / viewport.scale, pointed: true) != nil {
+            return .link
+        }
         if board.item(at: point) != nil { return .item }
         if tool == .select, board.link(near: point, reach: Board.linkReach / viewport.scale) != nil {
             return .link
@@ -222,24 +259,32 @@ struct BoardEditor {
     }
 
     /// A press at *screen*. `clickCount` 2 on a note edits it, on a view takes
-    /// up the pen, and on the background makes a note there.
-    mutating func press(at screen: CGPoint, clickCount: Int = 1) {
+    /// up the pen, and on the background makes a note there. *extend* (Shift
+    /// held) adds to the selection, or takes an item out of it.
+    mutating func press(at screen: CGPoint, clickCount: Int = 1, extend: Bool = false) {
         commitEditing()
         let point = viewport.toBoard(screen)
+        if holdingSpace {
+            gesture = .pan(startOrigin: viewport.origin, startScreen: screen)
+            return
+        }
         switch tool {
         case .connect:
             pressToConnect(at: point)
         case .select:
-            pressToSelect(at: point, screen: screen, clickCount: clickCount)
+            pressToSelect(at: point, screen: screen, clickCount: clickCount, extend: extend)
         case .note:
             if board.item(at: point) == nil {
                 addNote(at: CGPoint(x: point.x - BoardItem.noteSize.width / 2,
                                     y: point.y - BoardItem.noteSize.height / 2))
                 tool = .select
             } else {
-                pressToSelect(at: point, screen: screen, clickCount: clickCount)
+                pressToSelect(at: point, screen: screen, clickCount: clickCount, extend: extend)
             }
-        case .pen, .line, .rectangle, .ellipse, .arrow, .eraser:
+        case .arrow:
+            gesture = .point(start: point)
+            pendingArrow = (point, point)
+        case .pen, .line, .rectangle, .ellipse, .eraser:
             pressToDraw(at: point)
         }
     }
@@ -266,35 +311,47 @@ struct BoardEditor {
         }
     }
 
-    private mutating func pressToSelect(at point: CGPoint, screen: CGPoint, clickCount: Int) {
-        if let item = selectedItem, let corner = handle(of: item, near: screen) {
+    private mutating func pressToSelect(at point: CGPoint, screen: CGPoint, clickCount: Int, extend: Bool) {
+        if !extend, let item = selectedItem, let corner = handle(of: item, near: screen) {
             gesture = .resize(id: item.id, frame: item.frame, corner: corner, moved: false)
             return
         }
-        if let item = board.item(at: point) {
-            selection = .item(item.id)
-            if clickCount >= 2, item.kind == .note {
-                beginEditing(item.id)
-            } else if clickCount >= 2, item.isView {
-                tool = .pen
-            } else {
-                gesture = .move(id: item.id,
-                                grab: CGSize(width: point.x - item.x, height: point.y - item.y),
-                                moved: false)
-            }
-            return
-        }
-        if let link = board.link(near: point, reach: Board.linkReach / viewport.scale) {
+        let reach = Board.linkReach / viewport.scale
+        // A pointed arrow lies over the items, so it is under the pointer first.
+        if !extend, let link = board.link(near: point, reach: reach, pointed: true) {
             selection = .link(link.id)
             return
         }
-        selection = nil
-        if clickCount >= 2 {
+        if let item = board.item(at: point) {
+            let taken = selectedIDs
+            if extend {
+                selection = .of(taken.contains(item.id) ? taken.filter { $0 != item.id } : taken + [item.id])
+            } else if clickCount >= 2, item.kind == .note {
+                beginEditing(item.id)
+            } else if clickCount >= 2, item.isView {
+                selection = .item(item.id)
+                tool = .pen
+            } else {
+                // Grabbing one of several selected moves them all.
+                if !taken.contains(item.id) { selection = .item(item.id) }
+                gesture = .move(ids: taken.contains(item.id) ? taken : [item.id], start: point, delta: nil)
+            }
+            return
+        }
+        if !extend, let link = board.link(near: point, reach: reach, pointed: false) {
+            selection = .link(link.id)
+            return
+        }
+        if clickCount >= 2, !extend {
+            selection = nil
             addNote(at: CGPoint(x: point.x - BoardItem.noteSize.width / 2,
                                 y: point.y - BoardItem.noteSize.height / 2))
-        } else {
-            gesture = .pan(startOrigin: viewport.origin, startScreen: screen)
+            return
         }
+        // The background: a selection box (the space bar, or two fingers, pan).
+        let base = extend ? selectedIDs : []
+        selection = .of(base)
+        gesture = .marquee(start: point, base: base)
     }
 
     /// A drawing tool pressed on the board: into the view under the pointer, or
@@ -360,15 +417,23 @@ struct BoardEditor {
         case .pan(let startOrigin, let startScreen):
             viewport.origin = CGPoint(x: startOrigin.x - (screen.x - startScreen.x) / viewport.scale,
                                       y: startOrigin.y - (screen.y - startScreen.y) / viewport.scale)
-        case .move(let id, let grab, let moved):
-            guard let item = board.item(id) else { return }
-            let origin = CGPoint(x: point.x - grab.width, y: point.y - grab.height)
-            let travelled = hypot(origin.x - item.x, origin.y - item.y) * viewport.scale
-            guard moved || travelled > Self.clickSlop else { return }
-            self.gesture = .move(id: id, grab: grab, moved: true)
+        case .move(let ids, let start, let delta):
+            let now = CGSize(width: point.x - start.x, height: point.y - start.y)
+            guard delta != nil || hypot(now.width, now.height) * viewport.scale > Self.clickSlop else { return }
+            self.gesture = .move(ids: ids, start: start, delta: now)
             var next = board
-            next.move(id, to: origin)
+            next.move(ids, by: now)
             preview = next
+        case .marquee(let start, let base):
+            guard marquee != nil || hypot(point.x - start.x, point.y - start.y) * viewport.scale > Self.clickSlop
+            else { return }
+            let box = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
+                             width: abs(point.x - start.x), height: abs(point.y - start.y))
+            marquee = box
+            let touched = board.items(touching: box).map(\.id).filter { !base.contains($0) }
+            selection = .of(base + touched)
+        case .point(let start):
+            pendingArrow = (start, point)
         case .resize(let id, let frame, let corner, let moved):
             guard let item = board.item(id) else { return }
             let resized = Self.resize(frame, corner: corner, to: point, keepingAspect: item.keepsProportions)
@@ -425,14 +490,19 @@ struct BoardEditor {
     /// The pointer lifted. A move, a resize or a stroke that really happened
     /// becomes ONE undo step, as it was where it was let go.
     mutating func release() {
+        let arrow = pendingArrow
         defer {
             gesture = nil
             preview = nil
+            marquee = nil
+            pendingArrow = nil
         }
         guard let gesture else { return }
         switch gesture {
-        case .move(let id, _, true):
-            if let item = preview?.item(id) { board.move(id, to: CGPoint(x: item.x, y: item.y)) }
+        case .move(let ids, _, let delta?):
+            board.move(ids, by: delta)
+        case .point(let start):
+            if let arrow { finishArrow(from: start, to: arrow.to) }
         case .resize(let id, _, _, true):
             if let item = preview?.item(id) { board.resize(id, to: item.frame) }
         case .stroke(let view, let element):
@@ -442,6 +512,98 @@ struct BoardEditor {
         default:
             break
         }
+    }
+
+    // MARK: arrows
+
+    /// The arrow tool let go. An arrow says THIS points at THAT, so where its
+    /// ends are decides what it becomes:
+    /// - from one item to another: a pointed line, on top of both, whose end on
+    ///   a view or a photo is pinned to the spot it was let go on (a detail of
+    ///   the view), and whose end on a note starts at the note's edge;
+    /// - from the open board to an item: a new note at the tail, pointing
+    ///   there, ready to be typed in (a note about that detail); from an item
+    ///   to the open board, a note at the head;
+    /// - within one view: a mark in it, as the pen draws;
+    /// - between two empty places: a new view with the arrow in it, as any
+    ///   drawing tool starts one off every view.
+    /// A drag too short to point anywhere is nothing.
+    private mutating func finishArrow(from start: CGPoint, to end: CGPoint) {
+        guard CanvasElement.gap(start, end) * viewport.scale > Self.clickSlop * 2 else { return }
+        let tail = board.item(at: start), head = board.item(at: end)
+        func pin(_ item: BoardItem, _ point: CGPoint) -> CGPoint? {
+            item.takesPin ? BoardLink.spot(point, in: item.frame) : nil
+        }
+        func mark(in view: BoardItem, from a: CGPoint, to b: CGPoint) -> CanvasElement {
+            CanvasElement(kind: .arrow, points: [Self.canvasPoint(a, in: view), Self.canvasPoint(b, in: view)])
+        }
+        switch (tail, head) {
+        case let (tail?, head?) where tail.id == head.id:
+            guard tail.isView else { return }
+            selection = .item(tail.id)
+            board.sketch(tail.id) { $0.add(mark(in: tail, from: start, to: end)) }
+        case let (tail?, head?):
+            if let link = board.connect(tail.id, head.id, fromAt: pin(tail, start), toAt: pin(head, end)) {
+                selection = .link(link.id)
+            }
+        case (nil, let head?):
+            note(pointing: head, at: end, from: start)
+        case (let tail?, nil):
+            note(pointedAtBy: tail, at: start, toward: end)
+        case (nil, nil):
+            let size = BoardItem.viewSize
+            let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+            var made: String?
+            board.together { b in
+                guard let view = b.addView("", at: CGPoint(x: middle.x - size.width / 2,
+                                                           y: middle.y - size.height / 2)) else { return }
+                made = view.id
+                b.sketch(view.id) { $0.add(mark(in: view, from: start, to: end)) }
+            }
+            if let made { selection = .item(made) }
+        }
+    }
+
+    /// A note at *tail* with an arrow from it to *spot* on *target*: ONE step,
+    /// and the note is opened to be typed in.
+    private mutating func note(pointing target: BoardItem, at spot: CGPoint, from tail: CGPoint) {
+        var made: String?
+        board.together { b in
+            guard let note = b.addNote("", at: Self.noteOrigin(touching: tail, awayFrom: spot)) else { return }
+            made = note.id
+            if b.connect(note.id, target.id,
+                         toAt: target.takesPin ? BoardLink.spot(spot, in: target.frame) : nil) == nil {
+                made = nil
+            }
+        }
+        if let made { beginEditing(made) }
+    }
+
+    /// An arrow from *spot* on *source* to a new note at *head*: ONE step.
+    private mutating func note(pointedAtBy source: BoardItem, at spot: CGPoint, toward head: CGPoint) {
+        var made: String?
+        board.together { b in
+            guard let note = b.addNote("", at: Self.noteOrigin(touching: head, awayFrom: spot)) else { return }
+            made = note.id
+            if b.connect(source.id, note.id,
+                         fromAt: source.takesPin ? BoardLink.spot(spot, in: source.frame) : nil) == nil {
+                made = nil
+            }
+        }
+        if let made { beginEditing(made) }
+    }
+
+    /// Where a new note goes so that *tip* is on its edge, the note lying on the
+    /// far side from *other*: the arrow meets the note where it was let go, and
+    /// the note never covers what the arrow points at.
+    static func noteOrigin(touching tip: CGPoint, awayFrom other: CGPoint) -> CGPoint {
+        let size = BoardItem.noteSize
+        let length = hypot(tip.x - other.x, tip.y - other.y)
+        guard length > 0 else { return CGPoint(x: tip.x - size.width / 2, y: tip.y - size.height / 2) }
+        let dx = (tip.x - other.x) / length, dy = (tip.y - other.y) / length
+        let reach = min(dx == 0 ? .infinity : size.width / 2 / abs(dx),
+                        dy == 0 ? .infinity : size.height / 2 / abs(dy))
+        return CGPoint(x: tip.x + dx * reach - size.width / 2, y: tip.y + dy * reach - size.height / 2)
     }
 
     // MARK: viewport
@@ -551,7 +713,7 @@ struct BoardEditor {
     /// screen for the first; selected and on screen. The cursor stays the tool:
     /// double-click the view, or choose the pen, to draw in it.
     @discardableResult
-    mutating func addView(_ title: String, background: String? = nil,
+    mutating func addView(_ title: String, background: String? = nil, part: BoardPartRef? = nil,
                           size: CGSize = BoardItem.viewSize, visible: CGSize) -> BoardItem? {
         commitEditing()
         let origin: CGPoint
@@ -561,7 +723,8 @@ struct BoardEditor {
             let centre = openCentre(of: visible)
             origin = CGPoint(x: centre.x - size.width / 2, y: centre.y - size.height / 2)
         }
-        guard let view = board.addView(title, at: origin, size: size, background: background) else { return nil }
+        guard let view = board.addView(title, at: origin, size: size, background: background, part: part)
+        else { return nil }
         selection = .item(view.id)
         tool = .select
         reveal(view.frame, in: visible)
@@ -599,15 +762,16 @@ struct BoardEditor {
         editText = board.item(id)?.text ?? ""
     }
 
-    /// Delete: the selected item and its lines, or the selected line.
+    /// Delete: the selected items and their lines (ONE step), or the selected line.
     @discardableResult
     mutating func deleteSelection() -> Bool {
         guard editing == nil, let selection else { return false }
         let done: Bool
         switch selection {
-        case .item(let id):
-            done = board.delete(id)
-            if connectFrom == id { connectFrom = nil }
+        case .item, .items:
+            let ids = selectedIDs
+            done = board.delete(ids)
+            if let from = connectFrom, ids.contains(from) { connectFrom = nil }
         case .link(let id):
             done = board.disconnect(id)
         }
@@ -632,17 +796,26 @@ struct BoardEditor {
     private mutating func repairSelection() {
         switch selection {
         case .item(let id) where board.item(id) == nil: selection = nil
+        case .items(let ids): selection = .of(ids.filter { board.item($0) != nil })
         case .link(let id) where !board.links.contains { $0.id == id }: selection = nil
         default: break
         }
         if let from = connectFrom, board.item(from) == nil { connectFrom = nil }
     }
 
-    /// Paint the selected note.
+    /// Paint the selected notes: ONE step however many.
     @discardableResult
     mutating func setColour(_ colour: BoardItem.Colour) -> Bool {
-        guard case .item(let id) = selection else { return false }
-        return board.setColour(id, colour)
+        let ids = selectedIDs
+        return board.together { b in
+            for id in ids { b.setColour(id, colour) }
+        }
+    }
+
+    /// Every item, selected: what ⌘A does.
+    mutating func selectAll() {
+        commitEditing()
+        selection = .of(board.items.map(\.id))
     }
 
     /// Point the selected line one way, or neither.

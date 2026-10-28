@@ -43,6 +43,9 @@ MAX_ITEMS = 40
 MAX_LINKS = 60
 
 KINDS = ("note", "photo", "part", "library", "drawing")
+#: What a drawing's `source` may say: it is a picture of this design's part, or
+#: of another design's in the same project, and not a sketch.
+PART_SOURCES = ("session", "project")
 #: The four colours of a note. Colour is for the user; it carries no meaning for
 #: the agent, and the agent is not told it does.
 COLOURS = ("yellow", "pink", "blue", "green")
@@ -117,7 +120,34 @@ def _item(entry) -> dict | None:
     else:
         item["canvas"] = _text(entry.get("canvas"), ID_CHARS)
         item["title"] = _text(entry.get("title"), TITLE_CHARS)
+        # A view drawn over a picture of the real part, not a sketch: this
+        # design's ("session", `name` one body or none) or another design's in
+        # the project ("project", `caption` its name). Kept only when it says
+        # one of the two, so a plain sketch normalizes as it always did.
+        if entry.get("source") in PART_SOURCES:
+            item["source"] = entry["source"]
+            item["name"] = _text(entry.get("name"), NAME_CHARS)
+            item["caption"] = _text(entry.get("caption"), NAME_CHARS)
     return item
+
+
+def _spot(value) -> list[float] | None:
+    """A spot inside an item, as the app sends it (`[x, y]`, each 0..1 of the
+    item's width and height), or None for anything else."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+               for v in value):
+        return None
+    return [round(min(max(float(v), 0.0), 1.0), 3) for v in value]
+
+
+def _where(spot: list[float]) -> str:
+    """A spot in words, by thirds: "top left", "bottom", "middle"."""
+    x, y = spot
+    row = "top" if y < 1 / 3 else "bottom" if y > 2 / 3 else ""
+    column = "left" if x < 1 / 3 else "right" if x > 2 / 3 else ""
+    return f"{row} {column}".strip() or "middle"
 
 
 def _count(value) -> int:
@@ -166,9 +196,15 @@ def normalize(raw) -> dict:
         if len(links) >= MAX_LINKS:
             shown["link"] = shown.get("link", 0) + 1
             continue
-        links.append({"id": ident, "from": a, "to": b,
-                      "label": _text(entry.get("label"), LABEL_CHARS),
-                      "arrow": entry.get("arrow") is True})
+        link = {"id": ident, "from": a, "to": b,
+                "label": _text(entry.get("label"), LABEL_CHARS),
+                "arrow": entry.get("arrow") is True}
+        # A pointed arrow says WHERE on the item it lands (a detail of a view).
+        for key in ("from_at", "to_at"):
+            spot = _spot(entry.get(key))
+            if spot is not None:
+                link[key] = spot
+        links.append(link)
     if not items:
         return {}
     board = {"format": FORMAT, "items": items, "links": links}
@@ -211,8 +247,9 @@ _HEADER = ("The user's notes and what they pointed at, as they arranged them on 
            "different, the message wins; where two notes disagree with each other, say so "
            "instead of choosing silently.")
 _LINES = ("A line joins two things: they go together. An arrow means from-to, and the "
-          "label says how. A line is not an order and not a build sequence; do not "
-          "infer one.")
+          "label says how; one that points at a spot on a view or photo is about the "
+          "detail there, which the picture shows. A line is not an order and not a build "
+          "sequence; do not infer one.")
 _LIBRARY = ("Library parts the user pointed at (a pointer only: nothing is placed in "
             "the design, and there is no tool that places a library part)")
 
@@ -312,11 +349,22 @@ def digest(board, project_dir=None, limit: int | None = None) -> str:
         if item["kind"] == "library":
             return _library_line(label, item["part_id"], project_dir)
         title = f'"{item["title"]}" ' if item["title"] else ""
+        if item.get("source") == "session":
+            body = f', only the body "{item["name"]}"' if item["name"] else ""
+            return (f"{label}  {title}view of this design's part as built{body}: a picture "
+                    "of the real part, and any marks on it are the user's")
+        if item.get("source") == "project":
+            other = f'"{item["caption"]}", ' if item["caption"] else ""
+            return (f"{label}  {title}view of {other}another design in this project, as "
+                    "built: a picture of that part, and any marks on it are the user's")
         return f"{label}  {title}sketch the user drew (intent, not measurements)"
 
     def link_text(link: dict) -> str:
         a, b = labels[link["from"]], labels[link["to"]]
         text = f"{a} {'→' if link['arrow'] else '—'} {b}"
+        spots = ([f"from the {_where(link['from_at'])} of {a}"] if "from_at" in link else []) \
+            + ([f"pointing at the {_where(link['to_at'])} of {b}"] if "to_at" in link else [])
+        text += f", {', '.join(spots)}" if spots else ""
         return text + (f' ("{link["label"]}")' if link["label"] else "")
 
     body: list[str] = []

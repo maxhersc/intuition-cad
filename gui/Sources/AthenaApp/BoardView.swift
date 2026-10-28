@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 // MARK: - The board window
 //
-// One design's board in a window of its own: views of the design drawn with
-// the canvas's tools, sticky notes and photos beside them, lines between. A
+// One design's board in a window of its own: views of the design (sketched, or
+// pictures of the real part to mark up) drawn on with the canvas's tools,
+// sticky notes and photos beside them, lines and arrows between. A
 // real window rather than a sheet, so it can be resized, go full screen, and
 // sit beside the conversation while the part is built. It edits the design's
 // board LIVE (there is no Done-or-lose-it copy): every change is stored as it
@@ -46,11 +47,22 @@ struct BoardWindow: View {
         return nil
     }
 
-    /// The part's latest picture, to draw a view over.
+    /// The part's latest picture, to draw a view over when there is no mesh
+    /// to draw it from (Fusion).
     private var latestRender: String? {
         guard let path = design?.items.last(where: { $0.kind == .render && $0.image != nil })?.image,
               FileManager.default.fileExists(atPath: path) else { return nil }
         return path
+    }
+
+    /// The parts a view can be drawn of: this design's, then its project's.
+    private var parts: [BoardPartSource] { model.partSources(for: target) }
+
+    /// This design's bodies, when it has more than one: a view can show one.
+    private var bodies: [String] {
+        guard let mine = parts.first(where: \.current), let loaded = PartMesh.cached(path: mine.mesh),
+              loaded.count > 1 else { return [] }
+        return loaded.map(\.name)
     }
 
     /// The window's toolbar and the inspector above, the tool palette below:
@@ -123,10 +135,24 @@ struct BoardWindow: View {
 
     private func addView(_ name: String, over render: String? = nil) {
         if let render {
-            editor.addView(name, background: render, size: Self.viewSize(over: render), visible: size)
+            editor.addView(name, background: render, part: BoardPartRef(),
+                           size: Self.viewSize(over: render), visible: size)
         } else {
             editor.addView(name, visible: size)
         }
+    }
+
+    /// A view of *source*'s part (only *body*, when named) from *direction*,
+    /// drawn from its mesh now.
+    private func addPartView(_ source: BoardPartSource, body: String?, from direction: PartDirection) {
+        guard let loaded = PartMesh.cached(path: source.mesh),
+              let (path, viewSize) = BoardParts.importPicture(loaded, body: body, from: direction) else {
+            NSSound.beep()
+            return
+        }
+        editor.addView(direction.title, background: path,
+                       part: BoardPartRef(design: source.current ? nil : source.name, body: body),
+                       size: viewSize, visible: size)
     }
 
     // MARK: toolbar
@@ -187,8 +213,10 @@ struct BoardWindow: View {
                             .frame(maxWidth: 360, alignment: .trailing)
                     }
                 }
-                ToolPalette(editor: $editor, latestRender: latestRender,
+                ToolPalette(editor: $editor, latestRender: parts.contains(where: \.current) ? nil : latestRender,
+                            parts: parts, bodies: bodies,
                             addView: { addView($0, over: $1) },
+                            addPartView: addPartView,
                             addPhoto: { choosingPhotos = true })
             }
             .padding(16)
@@ -213,7 +241,11 @@ struct BoardWindow: View {
 struct ToolPalette: View {
     @Binding var editor: BoardEditor
     let latestRender: String?
+    var parts: [BoardPartSource] = []
+    /// The current design's bodies, when it has several.
+    var bodies: [String] = []
     let addView: (String, String?) -> Void
+    var addPartView: (BoardPartSource, String?, PartDirection) -> Void = { _, _, _ in }
     let addPhoto: () -> Void
 
     private static let drawing: [BoardTool] = [.pen, .line, .rectangle, .ellipse, .arrow, .eraser]
@@ -266,17 +298,34 @@ struct ToolPalette: View {
             .accessibilityLabel(title)
     }
 
-    /// Add a view of the design: which one it is, chosen as it is added.
+    /// Add a view of the design: a page to sketch on, or the real part (this
+    /// design's or another in the project) seen from one side, to mark up.
     private var viewMenu: some View {
         Menu {
-            Section("A View of the Design") {
+            Section("Sketch a View") {
                 ForEach(DesignView.names, id: \.self) { name in
                     Button(name) { addView(name, nil) }
                 }
             }
-            if let latestRender {
-                Section {
-                    Button("Over the Current Part") { addView(DesignView.overPart, latestRender) }
+            let mine = parts.filter(\.current), others = parts.filter { !$0.current }
+            if !mine.isEmpty || latestRender != nil {
+                Section("The Part, as Built") {
+                    ForEach(mine) { source in
+                        directions(source, body: nil)
+                        ForEach(bodies, id: \.self) { body in
+                            Menu(body) { directions(source, body: body) }
+                        }
+                    }
+                    if let latestRender {
+                        Button("Over the Latest Picture") { addView(DesignView.overPart, latestRender) }
+                    }
+                }
+            }
+            if !others.isEmpty {
+                Section("Other Designs in the Project") {
+                    ForEach(others) { source in
+                        Menu(source.name) { directions(source, body: nil) }
+                    }
                 }
             }
         } label: {
@@ -286,9 +335,18 @@ struct ToolPalette: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Add a view of the design to sketch in")
+        .help("Add a view: a page to sketch on, or the real part to mark up")
         .accessibilityLabel("Add a view")
         .disabled(editor.board.items.count >= Board.maxItems)
+    }
+}
+
+extension ToolPalette {
+    @ViewBuilder
+    fileprivate func directions(_ source: BoardPartSource, body: String?) -> some View {
+        ForEach(PartDirection.allCases) { direction in
+            Button(direction.title) { addPartView(source, body, direction) }
+        }
     }
 }
 
@@ -367,9 +425,23 @@ struct BoardInspector: View {
                                 : "Now click the one it goes to · Esc to stop").foregroundStyle(.secondary))
         }
         if let link = editor.selectedLink { return AnyView(linkControls(link)) }
+        if case .items(let ids) = editor.selection {
+            let notes = ids.compactMap { editor.board.item($0) }.filter { $0.kind == .note }
+            return AnyView(HStack(spacing: 10) {
+                Text("\(ids.count) selected").foregroundStyle(.secondary)
+                if notes.count == ids.count {
+                    Divider().frame(height: 18)
+                    colours(chosen: Set(notes.compactMap(\.colour)).count == 1 ? notes.first?.colour : nil)
+                }
+            })
+        }
         if let item = editor.selectedItem {
             if item.isView { return AnyView(viewControls(item)) }
-            if item.kind == .note { return AnyView(noteControls(item)) }
+            if item.kind == .note { return AnyView(colours(chosen: item.colour)) }
+        }
+        if editor.tool == .arrow {
+            return AnyView(Text("Drag from a note to a spot on a view, or from a spot to an empty place for a new note")
+                .foregroundStyle(.secondary))
         }
         if editor.tool.draws, editor.views.isEmpty {
             return AnyView(Text("Draw anywhere to start a view of your design").foregroundStyle(.secondary))
@@ -377,27 +449,40 @@ struct BoardInspector: View {
         return nil
     }
 
-    private func noteControls(_ note: BoardItem) -> some View {
+    /// A note's colours. Double-click a note to type in it.
+    private func colours(chosen: BoardItem.Colour?) -> some View {
         HStack(spacing: 10) {
             ForEach(BoardItem.Colour.allCases, id: \.self) { colour in
                 Button { editor.setColour(colour) } label: {
                     Circle()
                         .fill(Color(cgColor: BoardRender.fill(colour)))
-                        .overlay(Circle().strokeBorder(.primary.opacity(note.colour == colour ? 0.75 : 0.15),
-                                                       lineWidth: note.colour == colour ? 2 : 1))
+                        .overlay(Circle().strokeBorder(.primary.opacity(chosen == colour ? 0.75 : 0.15),
+                                                       lineWidth: chosen == colour ? 2 : 1))
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
                 .help("\(colour.rawValue.capitalized). Only for you: the agent is not told what a colour means.")
                 .accessibilityLabel("\(colour.rawValue) note")
             }
-            Divider().frame(height: 18)
-            Button("Edit") { editor.beginEditing(note.id) }
-                .buttonStyle(.plain)
         }
     }
 
+    @ViewBuilder
     private func viewControls(_ view: BoardItem) -> some View {
+        if view.showsPart {
+            HStack(spacing: 10) {
+                Text(view.heading).fontWeight(.semibold)
+                Text("as built · mark it up").foregroundStyle(.secondary)
+                Divider().frame(height: 18)
+                Button("Draw") { editor.setTool(.pen) }
+                    .buttonStyle(.plain)
+            }
+        } else {
+            sketchControls(view)
+        }
+    }
+
+    private func sketchControls(_ view: BoardItem) -> some View {
         let title = view.title.trimmingCharacters(in: .whitespaces)
         return HStack(spacing: 10) {
             Text("View of the design:").foregroundStyle(.secondary)
@@ -490,6 +575,8 @@ struct BoardSurface: View {
     var dropPhotos: ([URL], CGPoint?) -> Void = { _, _ in }
     @FocusState private var typing: Bool
     @State private var pressed = false
+    /// The latest mouse-down in this window, as AppKit saw it.
+    @State private var lastDown = EventCatcher.Down()
     @State private var lastMagnification = 1.0
     @State private var fitted = false
     @State private var pointer: CGPoint?
@@ -511,7 +598,7 @@ struct BoardSurface: View {
                 }
                 .pointerStyle(pointerStyle)
                 .accessibilityLabel("Board")
-                .accessibilityHint("Double-click for a note. Choose the pen to draw a view of the design.")
+                .accessibilityHint("Double-click for a note, or on a note to type in it. Drag to select; hold Space to move the board.")
 
                 if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
             }
@@ -525,7 +612,7 @@ struct BoardSurface: View {
                 } else {
                     editor.pan(by: delta)
                 }
-            }, onKey: key))
+            }, onKey: key, onSpace: { editor.holdingSpace = $0 }, down: lastDown))
             .clipped()
             .onAppear { place(proxy.size) }
             .onChange(of: proxy.size) { _, now in place(now) }
@@ -548,6 +635,9 @@ struct BoardSurface: View {
     /// was used.
     private func key(_ press: BoardKey) -> Bool {
         switch press {
+        case .selectAll:
+            editor.selectAll()
+            return true
         case .delete: return editor.deleteSelection()
         case .escape:
             editor.escape()
@@ -561,12 +651,11 @@ struct BoardSurface: View {
 
     private var pointerStyle: PointerStyle? {
         guard let pointer else { return nil }
-        if pressed, editor.isDragging, editor.tool == .select { return .grabActive }
+        if editor.holdingSpace { return pressed ? .grabActive : .grabIdle }
         switch editor.hover(at: pointer) {
         case .draw: return .rectSelection
         case .handle(let corner): return .frameResize(position: corner.position)
-        case .background: return editor.tool == .select ? .grabIdle : nil
-        case .item, .link: return nil
+        case .background, .item, .link: return nil
         }
     }
 
@@ -577,8 +666,10 @@ struct BoardSurface: View {
             .onChanged { value in
                 if !pressed {
                     pressed = true
-                    editor.press(at: value.startLocation,
-                                 clickCount: NSApp.currentEvent?.clickCount ?? 1)
+                    // The click count and Shift of the mouse-down this drag
+                    // began with, as AppKit counted them.
+                    editor.press(at: value.startLocation, clickCount: lastDown.clickCount,
+                                 extend: lastDown.shift)
                 }
                 editor.drag(to: value.location)
             }
@@ -654,6 +745,21 @@ struct BoardSurface: View {
             cg.strokePath()
         }
         drawSelection(editor, board: board, in: cg)
+        if let arrow = editor.pendingArrow, CanvasElement.gap(arrow.from, arrow.to) > 1 {
+            cg.setStrokeColor(accent)
+            cg.setLineWidth(BoardRender.lineWidth)
+            cg.setLineCap(.round)
+            cg.addLines(between: [arrow.from, arrow.to])
+            cg.addLines(between: CanvasRender.arrowHead(from: arrow.from, to: arrow.to))
+            cg.strokePath()
+        }
+        if let box = editor.marquee {
+            cg.setFillColor(accent.copy(alpha: 0.08) ?? accent)
+            cg.fill(box)
+            cg.setStrokeColor(accent.copy(alpha: 0.7) ?? accent)
+            cg.setLineWidth(1 / viewport.scale)
+            cg.stroke(box)
+        }
         cg.restoreGState()
     }
 
@@ -706,6 +812,15 @@ struct BoardSurface: View {
     /// the same size on screen.
     private static func drawSelection(_ editor: BoardEditor, board: Board, in cg: CGContext) {
         let scale = editor.viewport.scale
+        for id in editor.selectedIDs where editor.selectedIDs.count > 1 {
+            guard let item = board.item(id) else { continue }
+            let corner = item.isView ? BoardRender.viewCorner : BoardRender.noteCorner
+            cg.setStrokeColor(accent)
+            cg.setLineWidth(2 / scale)
+            cg.addPath(CGPath(roundedRect: item.frame.insetBy(dx: -2 / scale, dy: -2 / scale),
+                              cornerWidth: corner + 2, cornerHeight: corner + 2, transform: nil))
+            cg.strokePath()
+        }
         if let link = editor.selectedLink, let (a, b) = board.ends(of: link) {
             cg.setLineWidth(6 / scale)
             cg.setLineCap(.round)
@@ -754,13 +869,17 @@ extension BoardEditor.Corner {
 
 /// A key the board acts on.
 enum BoardKey: Equatable {
-    case delete, escape
+    case delete, escape, selectAll
     case character(Character)
 
+    static let space: UInt16 = 49
+
     /// The key an event is, when it is one the board acts on: Delete or Forward
-    /// Delete, Escape, or one letter with no modifier but Shift. A key with
-    /// Command, Control or Option belongs to the menus.
+    /// Delete, Escape, ⌘A, or one letter with no modifier but Shift. Any other
+    /// key with Command, Control or Option belongs to the menus.
     static func from(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> BoardKey? {
+        let held = modifiers.intersection([.command, .control, .option, .shift])
+        if held == .command, characters?.lowercased() == "a" { return .selectAll }
         guard modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
         switch keyCode {
         case 51, 117: return .delete
@@ -774,33 +893,50 @@ enum BoardKey: Equatable {
 }
 
 /// What SwiftUI cannot give the board directly. Two-finger scroll pans it and
-/// scroll with Command held zooms about the pointer; and the board's keys
-/// (Delete, Escape, the tools' letters) work wherever the focus is in the
-/// window, as long as no text is being typed. Local AppKit monitors listen,
-/// answer only for events in this view's window, and leave the rest alone.
+/// scroll with Command held zooms about the pointer; the board's keys (Delete,
+/// Escape, ⌘A, the tools' letters, the space bar held to pan) work wherever the
+/// focus is in the window, as long as no text is being typed; and each
+/// mouse-down's click count and Shift are kept for the drag that follows (a
+/// double-click is AppKit's to count, not a guess from the gesture). Local
+/// AppKit monitors listen, answer only for events in this view's window, and
+/// leave the rest alone.
 struct EventCatcher: NSViewRepresentable {
+    /// A mouse-down, as AppKit saw it. A reference, so the monitor's write is
+    /// read by the gesture that the same click starts, without a redraw.
+    final class Down {
+        var clickCount = 1
+        var shift = false
+    }
+
     /// The scroll's delta (the way the content should move), where in the view,
     /// and whether it is a zoom.
     var onScroll: (CGSize, CGPoint, Bool) -> Void
     /// A key; true when it was used.
     var onKey: (BoardKey) -> Bool
+    /// The space bar went down (true) or up.
+    var onSpace: (Bool) -> Void = { _ in }
+    var down = Down()
 
     func makeNSView(context: Context) -> CatcherView {
         let view = CatcherView()
-        view.onScroll = onScroll
-        view.onKey = onKey
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: CatcherView, context: Context) {
         view.onScroll = onScroll
         view.onKey = onKey
+        view.onSpace = onSpace
+        view.down = down
     }
 
     final class CatcherView: NSView {
         var onScroll: ((CGSize, CGPoint, Bool) -> Void)?
         var onKey: ((BoardKey) -> Bool)?
+        var onSpace: ((Bool) -> Void)?
+        var down = Down()
         private var monitors: [Any] = []
+        private var spaceHeld = false
 
         override var isFlipped: Bool { true }
         /// Never takes a click: the board's own gestures get them.
@@ -825,13 +961,53 @@ struct EventCatcher: NSViewRepresentable {
             }) { monitors.append(scroll) }
             if let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
                 let window = event.window.map(ObjectIdentifier.init)
-                let key = BoardKey.from(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers,
+                let code = event.keyCode, repeated = event.isARepeat
+                let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+                let key = BoardKey.from(keyCode: code, characters: event.charactersIgnoringModifiers,
                                         modifiers: event.modifierFlags)
                 let handled = MainActor.assumeIsolated {
-                    self?.key(key, window: window) ?? false
+                    guard let self else { return false }
+                    if code == BoardKey.space, plain { return self.space(true, repeated: repeated, window: window) }
+                    return self.key(key, window: window)
                 }
                 return handled ? nil : event
             }) { monitors.append(keys) }
+            if let ups = NSEvent.addLocalMonitorForEvents(matching: .keyUp, handler: { [weak self] event in
+                guard event.keyCode == BoardKey.space else { return event }
+                let window = event.window.map(ObjectIdentifier.init)
+                let handled = MainActor.assumeIsolated {
+                    self?.space(false, repeated: false, window: window) ?? false
+                }
+                return handled ? nil : event
+            }) { monitors.append(ups) }
+            if let downs = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
+                let window = event.window.map(ObjectIdentifier.init)
+                let count = event.clickCount, shift = event.modifierFlags.contains(.shift)
+                MainActor.assumeIsolated {
+                    guard let self, let mine = self.window, window == ObjectIdentifier(mine) else { return }
+                    self.down.clickCount = max(count, 1)
+                    self.down.shift = shift
+                }
+                return event
+            }) { monitors.append(downs) }
+        }
+
+        /// The space bar, held while no text is typed, pans; let go, it stops
+        /// (even if typing began meanwhile, so it is never left held).
+        private func space(_ isDown: Bool, repeated: Bool, window id: ObjectIdentifier?) -> Bool {
+            guard let window, id == ObjectIdentifier(window) else { return false }
+            if !isDown {
+                guard spaceHeld else { return false }
+                spaceHeld = false
+                onSpace?(false)
+                return true
+            }
+            guard window.isKeyWindow, !(window.firstResponder is NSText) else { return false }
+            if !repeated, !spaceHeld {
+                spaceHeld = true
+                onSpace?(true)
+            }
+            return true
         }
 
         private func scroll(window id: ObjectIdentifier?, location: CGPoint, precise: Bool,

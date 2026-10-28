@@ -360,7 +360,15 @@ asking. It is section 3's JSON, read as follows where the note was open:
   the title is what the agent is told, e.g. `TOP`).
 - **Every link**: `from`, `to` (item ids), optional `id`, `label` (40), `arrow`
   (true only for the JSON `true`). A link to a missing item, or from an item to
-  itself, is dropped.
+  itself, is dropped. A POINTED link (drawn with the arrow tool) also has
+  `from_at` and/or `to_at`, `[x, y]`, a spot as a fraction of that item's frame
+  (clamped to 0..1; anything else is dropped and the link kept); the digest says
+  it in words by thirds ("pointing at the top left of D1"), never as numbers.
+- **A view of the real part**: a `drawing` whose `source` is `session` (this
+  design's part; `name` is one body, or empty for all) or `project` (another
+  design in the project; `caption` is its name). The digest calls it a picture
+  of the real part with the user's marks on it, not a sketch. Any other
+  `source` on a drawing is dropped, and the drawing is a sketch as before.
 - **Checked against slice 2's `Board.swift`**: the keys agree. Two gaps, neither
   changed on either side: the app should always SEND `arrow` (Swift reads a missing
   one as `true`, Python as no arrow), and the Swift `drawing` item has no `title`
@@ -499,6 +507,39 @@ item, downscaled to 1,600 px), drawn whole in the picture, sent as words only as
 own photo". The label tool (Aa) and the toolbar's Add View and Add Note are gone; View is in
 the palette beside Note. A note left blank stays on the board ("Empty note" on screen only;
 `board.py` does not send it).
+
+**Third review (2026-10-28).** Four changes:
+
+- **A drag on the open board draws a selection box**, which takes every item it touches;
+  Shift adds to the selection (a box or a click; Shift-click on a selected item lets go of
+  it), ⌘A takes everything. Grabbing one of several selected moves them all (ONE undo
+  step); Delete removes them all and their lines (ONE step); the colours paint every
+  selected note (ONE step, `Board.together`). Panning is two-finger scroll, as before, or
+  the space bar held while dragging (`BoardEditor.holdingSpace`, from `EventCatcher`).
+- **Arrows point at a spot.** The arrow tool's drag becomes a POINTED line (`BoardLink.fromAt`
+  / `toAt`) from one item to another, drawn OVER the items (with a band of paper under it so
+  it reads on a picture) and picked before them. An end on a view or a photo is pinned to the
+  spot it was let go on, as a fraction of the item, so it follows the view when it moves or
+  grows; an end on a note leaves the note's edge. From the open board to a spot, the arrow
+  brings a new note at its tail, ready to type in (the note and arrow are ONE step, and the
+  note is placed so it never covers the spot); from a spot to the open board, the note is at
+  the head. Within one view the arrow is a mark in it, as before; between two empty places
+  it starts a view. One note may point at several spots of one view; plain lines stay one per
+  pair. `board.py` keeps the spots and says them in words.
+- **Views of the real part** (`BoardParts.swift`). The View menu offers, beside the sketch
+  pages, this design's part as built from Top, Front, Side, Back, Bottom or Isometric (each
+  body alone too, when there are several), and every other design in the project that has a
+  part. The picture is drawn from the design's mesh (`PartMesh.scene`, with the camera square
+  to the axis and fitted to what it sees), written as a PNG beside the board's photos, and
+  is the view's background. Every drawing tool works on it, in the mark's red
+  (`CanvasMode.annotate`). It is a picture taken when the view is added; a part rebuilt
+  later does not redraw it. Its name is the direction and is not renamed; the heading adds
+  the body or the other design ("Side · Bracket"). On Fusion, where there is no mesh, the
+  part's latest render is offered instead ("Over the Latest Picture"). `board.py` tells the
+  agent it is a picture of the real part, with the user's marks, not a sketch.
+- **Double-click a note to type in it**; the inspector's Edit button is gone. The click count
+  is AppKit's own, read from the mouse-down (`EventCatcher.Down`), not the gesture's current
+  event.
 
 **Not verified by eye.** Liquid Glass is composited by the window server, so the offscreen
 renders the tests write leave it out (in light mode most of the palette's icons are missing

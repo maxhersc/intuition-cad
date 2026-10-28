@@ -179,6 +179,48 @@ swapped["items"][0]["y"], swapped["items"][1]["y"] = 900, 10
 check("reading order follows position, so moving a note renumbers it",
       'N1  "USB-C on the short side"' in board.digest(swapped))
 
+section("digest: a view of the real part, and an arrow pointed at a spot")
+PART_VIEWS = {"items": [
+    note("n1", "chamfer this edge", 0, 0),
+    {"id": "v1", "kind": "drawing", "x": 300, "y": 0, "w": 400, "h": 300, "canvas": "C-2",
+     "title": "Top", "source": "session", "name": "", "caption": ""},
+    {"id": "v2", "kind": "drawing", "x": 800, "y": 0, "w": 400, "h": 300, "canvas": "C-3",
+     "title": "Front", "source": "session", "name": "Lid", "caption": ""},
+    {"id": "v3", "kind": "drawing", "x": 0, "y": 400, "w": 400, "h": 300, "canvas": "C-4",
+     "title": "Side", "source": "project", "name": "", "caption": "Bracket"},
+    {"id": "v4", "kind": "drawing", "x": 500, "y": 400, "w": 400, "h": 300, "canvas": "C-5",
+     "title": "Back", "source": "C:/Users/someone/part.png"}],
+    "links": [link("n1", "v1", arrow=True, to_at=[0.1, 0.05]),
+              link("v1", "v2", arrow=True, from_at=[0.5, 0.95], to_at=[0.9, 0.5]),
+              link("n1", "v3", arrow=True, to_at=["x", 0.5])]}
+pv = board.normalize(PART_VIEWS)
+check("a view of the part keeps where it is from; any other `source` on a drawing is dropped",
+      pv["items"][1]["source"] == "session" and pv["items"][3]["caption"] == "Bracket"
+      and "source" not in pv["items"][4], pv["items"])
+check("a spot is kept as two numbers in 0..1; a spot that is not one is dropped",
+      pv["links"][0]["to_at"] == [0.1, 0.05] and "from_at" not in pv["links"][0]
+      and "to_at" not in pv["links"][2], pv["links"])
+check("clamped into the item: a spot outside it is its edge",
+      board.normalize({"items": PART_VIEWS["items"],
+                       "links": [link("n1", "v1", to_at=[1.4, -2])]})["links"][0]["to_at"] == [1.0, 0.0])
+check("normalize is idempotent with views and spots", board.normalize(pv) == pv)
+pt = board.digest(PART_VIEWS)
+check("a view of this design's part is a picture of the real part, not a sketch",
+      'D1  "Top" view of this design\'s part as built: a picture of the real part' in pt
+      and "any marks on it are the user's" in pt, pt)
+check("  ...one body of it is named",
+      '"Front" view of this design\'s part as built, only the body "Lid"' in pt, pt)
+check("  ...and another design's says whose",
+      '"Side" view of "Bracket", another design in this project, as built' in pt, pt)
+check("  ...and a drawing with no part source is still a sketch",
+      '"Back" sketch the user drew (intent, not measurements)' in pt, pt)
+check("an arrow says where on the view it points, in words",
+      "N1 → D1, pointing at the top left of D1" in pt
+      and "D1 → D2, from the bottom of D1, pointing at the right of D2" in pt, pt)
+check("  ...and the agent is told what such an arrow is about",
+      "points at a spot on a view or photo is about the detail there" in pt)
+check("a spot is never told as numbers", "0.05" not in pt and "0.95" not in pt)
+
 section("digest: a library item is a pointer, and the numbers are the library's")
 check("a known id is expanded with the library's own name, revision, numbers and sources",
       "L1  ISO 4762 M3 hexagon socket head cap screw [iso-4762-m3]" in text

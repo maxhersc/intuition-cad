@@ -50,7 +50,8 @@ struct BoardItem: Identifiable, Codable, Hashable {
     var caption: String?
     var source: String?
     var researched: Bool?
-    /// A `part` item: a body of the design, by the name the app keeps.
+    /// A `part` item: a body of the design, by the name the app keeps. A view
+    /// of the part as built: the one body it shows, nil for the whole part.
     var name: String?
     /// A `library` item: the library id and nothing else (no dimension is stored
     /// on the board).
@@ -91,19 +92,44 @@ struct BoardItem: Identifiable, Codable, Hashable {
     }
 
     /// A view of the design to sketch in, *size* board points, with *background*
-    /// (a render of the part, to draw over) underneath when given.
+    /// (a picture of the part, to draw over) underneath when given. Over a
+    /// picture the strokes are marks, in the mark's red, as on a render marked
+    /// up; *part* says which part the picture is of.
     static func view(_ title: String, at origin: CGPoint, size: CGSize = viewSize,
-                     background: String? = nil) -> BoardItem {
-        let sketch = CanvasDocument(mode: .sketch, title: title, width: size.width,
-                                    height: size.height, backgroundImage: background)
+                     background: String? = nil, part: BoardPartRef? = nil) -> BoardItem {
+        let sketch = CanvasDocument(mode: background == nil ? .sketch : .annotate, title: title,
+                                    width: size.width, height: size.height, backgroundImage: background)
         var item = BoardItem(kind: .drawing, x: origin.x, y: origin.y, w: size.width, h: size.height)
         item.canvas = sketch.id.uuidString
         item.viewTitle = title
         item.sketch = sketch
+        if let part {
+            item.source = part.design == nil ? BoardPartRef.session : BoardPartRef.project
+            item.caption = part.design
+            item.name = part.body
+        }
         return item
     }
 
     var isView: Bool { kind == .drawing && sketch != nil }
+
+    /// A view whose picture is the real part (this design's, or another
+    /// design's in the project), not a sketch: its name is the direction it
+    /// was drawn from, so it is not renamed.
+    var showsPart: Bool {
+        kind == .drawing && (source == BoardPartRef.session || source == BoardPartRef.project)
+    }
+
+    /// What is written above a view: its name, then the body or the other
+    /// design it shows ("Top · Lid", "Front · Bracket").
+    var heading: String {
+        guard showsPart else { return title }
+        return ([title] + [name, caption].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ")
+    }
+
+    /// Where a pointed arrow lands on this item can be pinned: a spot on a view
+    /// or a photo. A note is pointed at as a whole, from its edge.
+    var takesPin: Bool { isView || kind == .photo }
 
     /// A photo the user put on the board: a file NAME in the board's photo
     /// folder (`BoardPhotos`), never a path, shown *size* board points.
@@ -139,21 +165,49 @@ struct BoardItem: Identifiable, Codable, Hashable {
     }
 }
 
+/// Which real part a view's picture shows: this design's (`design` nil) or
+/// another design's in the project, whole or one body. Said to the agent as the
+/// item's `source`, `caption` and `name` (`board.py`).
+struct BoardPartRef: Equatable, Hashable {
+    static let session = "session"
+    static let project = "project"
+
+    /// Another design's name; nil for this design.
+    var design: String?
+    /// One body; nil for the whole part.
+    var body: String?
+}
+
 /// A line between two items. `arrow` says direction (from to to); `label` is
-/// optional text on the line.
+/// optional text on the line. A POINTED line (drawn with the arrow tool) also
+/// says where on an item it lands: `fromAt` and `toAt` are a spot as a
+/// fraction of the item's frame (0...1 across and down), so the arrow keeps
+/// pointing at the same detail of a view when the view is moved or resized.
+/// A pointed line is drawn over the items, never under them.
 struct BoardLink: Identifiable, Codable, Hashable {
     var id: String
     var from: String
     var to: String
     var label: String
     var arrow: Bool
+    var fromAt: CGPoint?
+    var toAt: CGPoint?
 
-    init(id: String = UUID().uuidString, from: String, to: String, label: String = "", arrow: Bool = true) {
+    private enum CodingKeys: String, CodingKey {
+        case id, from, to, label, arrow
+        case fromAt = "from_at"
+        case toAt = "to_at"
+    }
+
+    init(id: String = UUID().uuidString, from: String, to: String, label: String = "", arrow: Bool = true,
+         fromAt: CGPoint? = nil, toAt: CGPoint? = nil) {
         self.id = id
         self.from = from
         self.to = to
         self.label = label
         self.arrow = arrow
+        self.fromAt = fromAt.flatMap(Self.spot)
+        self.toAt = toAt.flatMap(Self.spot)
     }
 
     init(from decoder: Decoder) throws {
@@ -163,6 +217,27 @@ struct BoardLink: Identifiable, Codable, Hashable {
         to = try c.decode(String.self, forKey: .to)
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
         arrow = try c.decodeIfPresent(Bool.self, forKey: .arrow) ?? true
+        fromAt = (try? c.decodeIfPresent(CGPoint.self, forKey: .fromAt)).flatMap { $0 }.flatMap(Self.spot)
+        toAt = (try? c.decodeIfPresent(CGPoint.self, forKey: .toAt)).flatMap { $0 }.flatMap(Self.spot)
+    }
+
+    var isPointed: Bool { fromAt != nil || toAt != nil }
+
+    /// A spot inside an item, or nil for one that is not a number.
+    static func spot(_ p: CGPoint) -> CGPoint? {
+        guard p.x.isFinite, p.y.isFinite else { return nil }
+        return CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1))
+    }
+
+    /// *point* on the board as a spot of *frame*.
+    static func spot(_ point: CGPoint, in frame: CGRect) -> CGPoint? {
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        return spot(CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height))
+    }
+
+    /// Where spot *s* of *frame* is on the board.
+    static func point(_ s: CGPoint, in frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX + s.x * frame.width, y: frame.minY + s.y * frame.height)
     }
 }
 
@@ -202,9 +277,10 @@ struct Board: Codable, Hashable {
     init() {}
 
     /// A saved board is repaired rather than refused: a link to an item that is
-    /// not there, a link from an item to itself, a second link joining the same
-    /// pair, and an item whose id is already taken are dropped, as `board.py`
-    /// drops them on its side.
+    /// not there, a link from an item to itself, a second plain link joining the
+    /// same pair, and an item whose id is already taken are dropped, as `board.py`
+    /// drops them on its side. Pointed lines may join one pair more than once:
+    /// a note can point at two holes in the same view.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         format = try c.decodeIfPresent(Int.self, forKey: .format) ?? Board.currentFormat
@@ -212,9 +288,11 @@ struct Board: Codable, Hashable {
         items = (try c.decodeIfPresent([BoardItem].self, forKey: .items) ?? [])
             .filter { seen.insert($0.id).inserted }
         var joined = Set<Set<String>>()
+        var ids = Set<String>()
         links = (try c.decodeIfPresent([BoardLink].self, forKey: .links) ?? []).filter {
             seen.contains($0.from) && seen.contains($0.to) && $0.from != $0.to
-                && joined.insert([$0.from, $0.to]).inserted
+                && ids.insert($0.id).inserted
+                && ($0.isPointed || joined.insert([$0.from, $0.to]).inserted)
         }
     }
 
@@ -257,6 +335,21 @@ struct Board: Codable, Hashable {
         return true
     }
 
+    /// Move every item in *ids* by *delta* together: ONE step, as one drag.
+    @discardableResult
+    mutating func move(_ ids: [String], by delta: CGSize) -> Bool {
+        let moving = Set(ids)
+        guard delta.width.isFinite, delta.height.isFinite, delta != .zero,
+              items.contains(where: { moving.contains($0.id) }) else { return false }
+        commit {
+            for i in $0.items.indices where moving.contains($0.items[i].id) {
+                $0.items[i].x += delta.width
+                $0.items[i].y += delta.height
+            }
+        }
+        return true
+    }
+
     /// Change a note's words; false for an item that is not a note or says the
     /// same already. The words are what the agent reads: one line (a newline is
     /// a space) and at most `maxNoteCharacters`, as `board.normalize` keeps them.
@@ -295,8 +388,8 @@ struct Board: Codable, Hashable {
     /// Add a view of the design whose top-left corner is at *origin*.
     @discardableResult
     mutating func addView(_ title: String, at origin: CGPoint, size: CGSize = BoardItem.viewSize,
-                          background: String? = nil) -> BoardItem? {
-        let view = BoardItem.view(title, at: origin, size: size, background: background)
+                          background: String? = nil, part: BoardPartRef? = nil) -> BoardItem? {
+        let view = BoardItem.view(title, at: origin, size: size, background: background, part: part)
         return add(view) ? view : nil
     }
 
@@ -315,7 +408,7 @@ struct Board: Codable, Hashable {
     @discardableResult
     mutating func setViewTitle(_ id: String, _ title: String) -> Bool {
         let kept = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-        guard let i = items.firstIndex(where: { $0.id == id }), items[i].isView,
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].isView, !items[i].showsPart,
               items[i].viewTitle != kept else { return false }
         commit {
             $0.items[i].viewTitle = kept
@@ -353,23 +446,33 @@ struct Board: Codable, Hashable {
     /// Take *id* off the board, and every line that joined it.
     @discardableResult
     mutating func delete(_ id: String) -> Bool {
-        guard item(id) != nil else { return false }
+        delete([id])
+    }
+
+    /// Take every item in *ids* off the board, with their lines: ONE step.
+    @discardableResult
+    mutating func delete(_ ids: [String]) -> Bool {
+        let gone = Set(ids)
+        guard items.contains(where: { gone.contains($0.id) }) else { return false }
         commit {
-            $0.items.removeAll { $0.id == id }
-            $0.links.removeAll { $0.from == id || $0.to == id }
+            $0.items.removeAll { gone.contains($0.id) }
+            $0.links.removeAll { gone.contains($0.from) || gone.contains($0.to) }
         }
         return true
     }
 
     /// Join two items. Refused (nil, no undo step) for an item to itself, an
-    /// item that is not there, a pair already joined (in either direction: a
-    /// link says THESE TWO go together), and a full board.
+    /// item that is not there, a full board, and a plain line between a pair
+    /// already joined plainly (in either direction: a link says THESE TWO go
+    /// together). A pointed line (*fromAt* or *toAt*, spots of the items' frames)
+    /// says WHERE, so two of them may join one pair.
     @discardableResult
-    mutating func connect(_ from: String, _ to: String, label: String = "",
-                          arrow: Bool = true) -> BoardLink? {
+    mutating func connect(_ from: String, _ to: String, label: String = "", arrow: Bool = true,
+                          fromAt: CGPoint? = nil, toAt: CGPoint? = nil) -> BoardLink? {
+        let link = BoardLink(from: from, to: to, label: label, arrow: arrow, fromAt: fromAt, toAt: toAt)
         guard from != to, item(from) != nil, item(to) != nil, links.count < Board.maxLinks,
-              !links.contains(where: { Set([$0.from, $0.to]) == [from, to] }) else { return nil }
-        let link = BoardLink(from: from, to: to, label: label, arrow: arrow)
+              link.isPointed || !links.contains(where: { !$0.isPointed && Set([$0.from, $0.to]) == [from, to] })
+        else { return nil }
         commit { $0.links.append(link) }
         return link
     }
@@ -378,6 +481,18 @@ struct Board: Codable, Hashable {
     mutating func disconnect(_ id: String) -> Bool {
         guard links.contains(where: { $0.id == id }) else { return false }
         commit { $0.links.removeAll { $0.id == id } }
+        return true
+    }
+
+    /// Several changes as ONE undo step: *body* changes a copy, and what it
+    /// made of the items and lines is taken in one commit. False, and no step,
+    /// when it changed nothing.
+    @discardableResult
+    mutating func together(_ body: (inout Board) -> Void) -> Bool {
+        var copy = self
+        body(&copy)
+        guard copy.items != items || copy.links != links else { return false }
+        commit { $0 = Snapshot(items: copy.items, links: copy.links) }
         return true
     }
 
@@ -419,12 +534,18 @@ struct Board: Codable, Hashable {
         items.last { $0.frame.contains(point) }
     }
 
-    /// The line nearest *point* within `linkReach`, or nil. An item is picked
-    /// before a line by whoever calls both, so a line drawn under a note does not
-    /// take the click.
-    func link(near point: CGPoint, reach: Double = Board.linkReach) -> BoardLink? {
+    /// Every item *rect* touches, in stacking order: what a selection box takes.
+    func items(touching rect: CGRect) -> [BoardItem] {
+        items.filter { $0.frame.intersects(rect) }
+    }
+
+    /// The line nearest *point* within `linkReach`, or nil; with *pointed*, only
+    /// the lines of that kind. A pointed line is drawn over the items and is
+    /// picked before them; a plain one is drawn under them and an item is picked
+    /// first, so a line under a note does not take the click.
+    func link(near point: CGPoint, reach: Double = Board.linkReach, pointed: Bool? = nil) -> BoardLink? {
         links.compactMap { link -> (BoardLink, Double)? in
-            guard let (a, b) = ends(of: link) else { return nil }
+            guard pointed == nil || link.isPointed == pointed, let (a, b) = ends(of: link) else { return nil }
             let d = BoardGeometry.distance(from: point, toSegment: a, b)
             return d <= reach ? (link, d) : nil
         }.min { $0.1 < $1.1 }?.0
@@ -434,10 +555,21 @@ struct Board: Codable, Hashable {
     /// the first item to where it enters the second. Computed from the items as
     /// they are NOW, so a line follows its notes when they move. Nil when an end
     /// is missing, or the two overlap (or all but touch): there is no line to draw.
+    /// A pinned end is the spot itself, and an end that is not pinned is where
+    /// the line toward the other end leaves its item; the two may overlap, as an
+    /// arrow lies over the view it points into.
     func ends(of link: BoardLink) -> (CGPoint, CGPoint)? {
-        guard let a = item(link.from), let b = item(link.to), !a.frame.intersects(b.frame) else { return nil }
-        let start = BoardGeometry.edge(of: a.frame, toward: b.centre)
-        let end = BoardGeometry.edge(of: b.frame, toward: a.centre)
+        guard let a = item(link.from), let b = item(link.to) else { return nil }
+        guard link.isPointed else {
+            guard !a.frame.intersects(b.frame) else { return nil }
+            let start = BoardGeometry.edge(of: a.frame, toward: b.centre)
+            let end = BoardGeometry.edge(of: b.frame, toward: a.centre)
+            return CanvasElement.gap(start, end) >= CanvasElement.minimumExtent ? (start, end) : nil
+        }
+        let pinA = link.fromAt.map { BoardLink.point($0, in: a.frame) }
+        let pinB = link.toAt.map { BoardLink.point($0, in: b.frame) }
+        let start = pinA ?? BoardGeometry.edge(of: a.frame, toward: pinB ?? b.centre)
+        let end = pinB ?? BoardGeometry.edge(of: b.frame, toward: pinA ?? a.centre)
         return CanvasElement.gap(start, end) >= CanvasElement.minimumExtent ? (start, end) : nil
     }
 
