@@ -589,8 +589,15 @@ nothing else:
 - **Used by** `delegate.py` (B2, `FRONTIER.md` §6.6), which forks the lead's
   design per build/diagnose worker and releases it when the worker ends,
   whether it reported, failed or timed out.
-- **Default path.** Unchanged: `kernel_client.py` was not edited, the pool is
-  never created by it, and a process that never calls `fork` starts nothing.
+- **Also used by** `shadow.py` (MAX-52): a one-member pool whose copy the no-model
+  recipe edits are built and checked on before the real part is touched. A fork
+  has no undo history (it does not travel in the saved file), so a change in the
+  middle of a recipe is rebuilt from a fresh document of the copy. Design and
+  measurements: CURSOR.md, "Shadow workspace on the kernel".
+- **Default path.** Unchanged: the one addition to `kernel_client.py` is
+  `active()` / `using()`, a per-thread override that `llm` reads (with none set
+  it is `shared()`), the pool is never created by it, and a process that never
+  calls `fork` starts nothing.
 - **Measured** (`tests/test_kernel_pool.py`, this Mac, 10 cores, 2026-10-28):
   two forks built different things in parallel threads and ended different,
   the original untouched; a fork killed by `os._exit` came back in a new

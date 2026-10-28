@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import atexit
 import collections
+import contextlib
 import json
 import os
 import queue
@@ -367,6 +368,28 @@ def shared() -> Kernel:
                          store=_design_store())
         atexit.register(stop_shared)
     return _shared
+
+
+_local = threading.local()
+
+
+def active() -> Kernel:
+    """The kernel THIS THREAD's requests go to: the one it was pointed at with
+    `using`, else `shared()`. Every bridge call in `llm.py` asks here, which is
+    how a run of the real replay code can be aimed at a fork (`shadow.py`)
+    without a global changing under anyone else's turn."""
+    return getattr(_local, "kernel", None) or shared()
+
+
+@contextlib.contextmanager
+def using(kernel: Kernel):
+    """Send this thread's bridge requests to *kernel* inside the block."""
+    before = getattr(_local, "kernel", None)
+    _local.kernel = kernel
+    try:
+        yield kernel
+    finally:
+        _local.kernel = before
 
 
 def stop_shared() -> None:

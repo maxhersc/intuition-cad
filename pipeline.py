@@ -108,6 +108,7 @@ import project_rules
 import research
 import revise
 import rewind_edit
+import shadow
 import session as design_session
 # Imported by name as well as by module, because `PipelineContext.research`
 # shadows the module inside its own annotation: in a class body the ASSIGNMENT
@@ -10093,6 +10094,14 @@ def _run_rewind(sess, instruction: str, rewound: "rewind_edit.Rewound",
         standing = set(design_checks.blocking_texts(design_checks.check_geometry(
             None, ctx.state, ctx.requirements)))
         plan_notes = _new_findings(ctx, base_plan, rewound.plan)[1]
+        # BUILT AND CHECKED ON A COPY FIRST (shadow.py, MAX-52): a change that
+        # would not build, or would fail a blocking check, never reaches the part.
+        import sys as _sys
+        blocked = shadow.preview(_sys.modules[__name__], sess, ctx, base_recipe, rewound)
+        if blocked:
+            ctx.stage = STAGES[7]
+            run.summary = f"{REWIND_FAILED} {blocked}"
+            return run.summary
         ok, why = build_rewind(ctx, base_plan, base_recipe, rewound,
                                material=material)
         ctx.stage = STAGES[7]
