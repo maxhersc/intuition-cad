@@ -480,6 +480,37 @@ Build it as an **MCP server** over the same code, as well as inside the
 Athena app. Then condition B can be run from any MCP client, and Athena's
 toolset can be compared with a bare Fusion MCP on equal terms.
 
+**Built (MAX-46):** `athena_mcp.py`, a stdio MCP server over the one agent's
+own tools: the specs are `one_agent.tools()` and the handlers are
+`one_agent._Run`, so a catalog action or a harness guard reaches a client with
+no second edit. Kernel backend only. Over what the one agent has, `ask_user`
+is gone (the client asks the person), `begin` opens a run on a request
+(`new_design: true` starts an empty part; any other tool opens one by itself),
+and `render` returns the iso view. A run is `pipeline._metered_run`: it ends at
+an accepted `done`, or when the client disconnects (`not done` if it built
+without one), and writes the same log, `summary.txt`, ledger row (condition
+`B`) and saved design. `done` is refused while a measured acceptance item
+fails; `script` is rolled back on a missed declaration; `rewind` replays.
+
+Register it in a client (Claude Code `.mcp.json`, or `claude mcp add`):
+
+```json
+{"mcpServers": {"athena": {
+  "command": "python3",
+  "args": ["/path/to/athena/athena_mcp.py"]}}}
+```
+
+It needs the CAD kernel (`kernel_client.find_kernel`, or `AI_CAD_KERNEL`) and
+no API key: the model is the client's. The protocol is `mcp_stdio.py`, shared
+with condition K's `benchmark/kernel_mcp.py`; neither uses the `mcp` package.
+Tests: `test_athena_mcp` (the list is the one agent's, no kernel) and
+`test_kernel_athena_mcp` (a stdio client against the real kernel).
+
+**Not built:** the read-only `measure` queries as tools (the one agent has
+none either; the acceptance list uses them behind `done`); the client's model
+in the ledger row (the row names this process's configured model); a live run
+from a real MCP client with a real model.
+
 ### 6.4 Knowledge as data, not prompt text
 
 *Kind: the tables grow; the research fix is a stopgap (§3.1).*
