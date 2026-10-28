@@ -26,7 +26,6 @@ from _harness import check, report, section
 import llm
 import pipeline
 import research
-import session as S
 
 try:
     from PIL import Image
