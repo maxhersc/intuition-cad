@@ -100,6 +100,7 @@ import fusion_actions
 import ledger
 import lessons
 import llm
+import parts_library
 import plan_diff
 import plan_repair
 import project_rules
@@ -363,6 +364,9 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         "chat":         {"message": str},
         "note":         {"text": str},
         "inspect":      {},
+        # A real part's dimensions from the parts library: sourced numbers,
+        # read-only, no model (PARTS_LIBRARY.md).
+        "part":         {"query": str},
         "research":     {"question": str},
         # A photo the research found, adopted as the reference photo.
         "use_photo":    {"url": str},
@@ -10420,7 +10424,7 @@ def run_from(sess: "design_session.DesignSession", start: str,
 
 #: Tools that cost at most a lookup and change no geometry. They may chain,
 #: within `MAX_LEAD_STEPS`, before the turn's final call.
-LEAD_CHEAP_TOOLS = ("note", "inspect", "research", "recipe", "use_photo")
+LEAD_CHEAP_TOOLS = ("note", "inspect", "part", "research", "recipe", "use_photo")
 #: Tools that start ONE pipeline run and end the turn, and the stage each
 #: enters at. `start_design` is `run_pipeline`, unchanged.
 LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
@@ -11101,6 +11105,8 @@ def lead_turn(user_input: str, history: list[dict],
                 result = f"noted: {decision['text']}"
             elif tool == "inspect":
                 result = _lead_inspect(sess)
+            elif tool == "part":
+                result = parts_library.part(decision["query"], _project_folder)
             elif tool == "recipe":
                 result = _lead_recipe(sess, decision.get("actions"))
                 looked = looked or not result.startswith("REFUSED")

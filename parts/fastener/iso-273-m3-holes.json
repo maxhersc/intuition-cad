@@ -1,0 +1,82 @@
+{
+  "id": "iso-273-m3-holes",
+  "name": "M3 clearance and tap hole sizes (ISO 273)",
+  "aliases": [
+    "M3 clearance hole",
+    "M3 tap drill",
+    "M3 tapping drill",
+    "M3 hole sizes",
+    "M3 clearance and tap hole",
+    "ISO 273 M3"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 273:1979 (read as the identical Indian Standard IS 1821:1987); coarse thread",
+  "variants": [],
+  "frame": "Not a solid: the diameters of the holes for one thread size.",
+  "params": {
+    "thread_dia": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "clearance_fine": {
+      "value": 3.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "clearance_medium": {
+      "value": 3.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "clearance_coarse": {
+      "value": 3.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "tap_drill": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "optimas-tapping"
+      ],
+      "status": "verified",
+      "formula": "thread_dia - pitch"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Series are the standard's: fine (H12), medium (H13), coarse (H14); the standard gives the tolerance fields for information only. Optimas labels the same three columns close, medium and free fit; all 21 values agree. tap_drill is the major diameter minus the pitch, and matches the tapping drill size Optimas prints for this thread."
+}

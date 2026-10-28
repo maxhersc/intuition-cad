@@ -1,0 +1,102 @@
+{
+  "fastenit-iso4762": {
+    "kind": "reference-table",
+    "publisher": "fasten.it",
+    "title": "DIN EN ISO 4762 Standard Dimensions for Hexagon socket head cap screws (Key Dimensions and Technical Parameters; publication date 06-2004)",
+    "url": "https://fasten.it/norms/norm/din_en_iso_4762",
+    "retrieved": "2026-10-28",
+    "pages": "table 'Key Dimensions and Technical Parameters'",
+    "redistribution": "facts",
+    "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+  },
+  "torqbolt-iso4762": {
+    "kind": "manufacturer-catalogue",
+    "publisher": "TorqBolt",
+    "title": "ISO 4762 Socket Head Cap Screws (Dimensions table), TorqBolt, manufacturer and supplier",
+    "url": "https://torqbolt.com/iso-4762-socket-head-cap-screws-dimensions-standards-specifications",
+    "retrieved": "2026-10-28",
+    "pages": "table 'ISO 4762 Socket Head Cap Screws Dimensions'",
+    "redistribution": "facts",
+    "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+  },
+  "fastenit-iso7380-1": {
+    "kind": "reference-table",
+    "publisher": "fasten.it",
+    "title": "DIN EN ISO 7380-1 Standard Dimensions for Hexagon socket button head screws without flange or with flange (publication date 11/2011)",
+    "url": "https://fasten.it/norms/norm/din_en_iso_7380-1",
+    "retrieved": "2026-10-28",
+    "pages": "table 'Key Dimensions and Technical Parameters'",
+    "redistribution": "facts",
+    "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+  },
+  "tdm-iso7380": {
+    "kind": "distributor-table",
+    "publisher": "TDM (tdm-neva.ru)",
+    "title": "ISO 7380 Hexagon socket button head screws (supplier catalogue page 217)",
+    "url": "https://tdm-neva.ru/upload/screws/din-iso-7380-1.pdf",
+    "retrieved": "2026-10-28",
+    "pages": "p. 1 of the PDF (catalogue p. 217), rows dk, k max, s, t; read from the page rendered as an image",
+    "redistribution": "facts",
+    "licence": "A distributor's catalogue page of a standard's dimensions. The numbers are recorded as facts with this citation; the page is not reproduced."
+  },
+  "fastenit-iso4032": {
+    "kind": "reference-table",
+    "publisher": "fasten.it",
+    "title": "DIN EN ISO 4032 Standard Dimensions for Hexagon nuts (Style 1, product grades A and B; publication date 04-2013)",
+    "url": "https://fasten.it/norms/norm/din_en_iso_4032",
+    "retrieved": "2026-10-28",
+    "pages": "table 'Key Dimensions and Technical Parameters'",
+    "redistribution": "facts",
+    "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+  },
+  "torqbolt-iso4032": {
+    "kind": "manufacturer-catalogue",
+    "publisher": "TorqBolt",
+    "title": "ISO 4032 Hexagon Nuts (Dimensions table), TorqBolt, manufacturer and supplier",
+    "url": "https://torqbolt.com/iso-4032-hexagon-nuts-dimensions-standards-specifications",
+    "retrieved": "2026-10-28",
+    "pages": "table 'ISO 4032 Hexagon Nuts Dimensions'",
+    "redistribution": "facts",
+    "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+  },
+  "fastenit-iso7089": {
+    "kind": "reference-table",
+    "publisher": "fasten.it",
+    "title": "DIN EN ISO 7089 Standard Dimensions for Flat washers (Grade A; publication date 11/2000)",
+    "url": "https://fasten.it/norms/norm/din_en_iso_7089",
+    "retrieved": "2026-10-28",
+    "pages": "table 'Key Dimensions and Technical Parameters'",
+    "redistribution": "facts",
+    "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+  },
+  "torqbolt-iso7089": {
+    "kind": "manufacturer-catalogue",
+    "publisher": "TorqBolt",
+    "title": "ISO 7089 Flat Washers 200hv (Dimensions table), TorqBolt, manufacturer and supplier",
+    "url": "https://torqbolt.com/iso-7089-flat-washers-200hv-dimensions-standards-specifications",
+    "retrieved": "2026-10-28",
+    "pages": "table 'ISO 7089 Flat Washers 200hv Dimensions'",
+    "redistribution": "facts",
+    "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+  },
+  "is1821-iso273": {
+    "kind": "standard",
+    "publisher": "Bureau of Indian Standards (IS 1821:1987, identical with ISO 273-1979)",
+    "title": "IS 1821 (1987): Dimensions for clearance holes for bolts and screws, published on law.resource.org",
+    "url": "https://law.resource.org/pub/in/bis/S01/is.1821.1987.pdf",
+    "retrieved": "2026-10-28",
+    "pages": "p. 6 of the PDF, table 2 'Dimensions', fine / medium / coarse series; read from the page rendered as an image",
+    "redistribution": "facts",
+    "licence": "A national standard identical with ISO 273-1979, published for public reading. The numbers are recorded as facts with this citation; the standard's text is not reproduced."
+  },
+  "optimas-tapping": {
+    "kind": "distributor-table",
+    "publisher": "Optimas Solutions",
+    "title": "Tapping Drill & Clearance Hole Sizes, Optimas Solutions (coarse thread table)",
+    "url": "https://optimas.com/technical-resources/tapping-sizes/",
+    "retrieved": "2026-10-28",
+    "pages": "table 'Coarse Thread': Thread Pitch, Tapping Drill Size, Close / Medium / Free Fit",
+    "redistribution": "facts",
+    "licence": "A distributor's table of drill sizes. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+  }
+}

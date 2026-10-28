@@ -1,0 +1,82 @@
+{
+  "id": "iso-273-m8-holes",
+  "name": "M8 clearance and tap hole sizes (ISO 273)",
+  "aliases": [
+    "M8 clearance hole",
+    "M8 tap drill",
+    "M8 tapping drill",
+    "M8 hole sizes",
+    "M8 clearance and tap hole",
+    "ISO 273 M8"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 273:1979 (read as the identical Indian Standard IS 1821:1987); coarse thread",
+  "variants": [],
+  "frame": "Not a solid: the diameters of the holes for one thread size.",
+  "params": {
+    "thread_dia": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 1.25,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "clearance_fine": {
+      "value": 8.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "clearance_medium": {
+      "value": 9.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "clearance_coarse": {
+      "value": 10.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "tap_drill": {
+      "value": 6.75,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "optimas-tapping"
+      ],
+      "status": "verified",
+      "formula": "thread_dia - pitch"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Series are the standard's: fine (H12), medium (H13), coarse (H14); the standard gives the tolerance fields for information only. Optimas labels the same three columns close, medium and free fit; all 21 values agree. tap_drill is the major diameter minus the pitch, and matches the tapping drill size Optimas prints for this thread."
+}
