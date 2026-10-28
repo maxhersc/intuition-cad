@@ -354,8 +354,7 @@ and still belong to question 2 of section 8.
 ## 14. Still not done (2026-10-27)
 
 Step 3 (`enclosure`) is done, section 15. Step 4 (`revolve_profile`,
-`revolve_curved_profile`, `clear_void`) is not done here: it does not wait for the core operations, it
-waits for its own live check. Step 6 and questions 1-6 of section 8 are
+`revolve_curved_profile`, `clear_void`) is done in section 16. Step 6 and questions 1-6 of section 8 are
 unanswered. `emboss_text`, `rod`, `extrude_ellipse`, `extrude_polygon`,
 `extrude_outline` and the revolves were not re-implemented on the core:
 `extrude_ellipse` has a `rotate_deg` the profile does not, and each of the
@@ -425,7 +424,73 @@ was repeated with `AI_CAD_MAX_RUN_SECONDS=14400`, which is the run in the table.
 No acceptance sheet exists for this brief, so none of this was scored: the sizes
 above are read from the replayed `.athena` files.
 
-## 16. Still not done (2026-10-28)
+## 16. Step 4 done: the vessel makers removed (2026-10-28)
 
-Step 4 (the vessel makers), step 6 and questions 1-6 of section 8 remain.
-`gear_train` is still a frame plate and a mechanism in one action (question 4).
+Removed: the `revolve_profile`, `revolve_curved_profile` and `clear_void`
+catalog actions with their Fusion templates (Fusion's frozen set is 37) and their
+kernel operations in `ops.py`; the planner-note text and error strings that routed
+to them (`loft`, `extrude_polygon`, `revolve_outline`, `shell_body`'s refusal, the
+knowledge's "SUBTRACT THE NEGATIVE" move, the builder prompt's batch example, now a
+three-station `revolve_outline`); `design_checks._POCKET_STEP`'s `clear_void`
+alternative; the live-Fusion self-test fixtures (every `revolve_profile` and
+`revolve_curved_profile` fixture is now a `revolve_outline`, the one `clear_void`
+step is gone); and their tests (four whole sections of `test_actions`, the swept
+loop's `clear_void` checks, the curved-profile weighing checks). There was no
+`plan_repair` or gate check written for them: the vessel family checks that read a
+mug's or vase's profile belong to question 2 of section 8 and were not touched.
+`revolve_outline` already had the `body` and `vessel` tags, so the catalog's derived
+lists (`_stands_at_actions`, the body-makers) needed nothing.
+
+**What is weaker.** (1) A plain straight taper is a three-station outline now
+(`revolve_outline` needs at least three stations as an action; the kernel
+operation takes two), so a planner that used to state a rim and a foot diameter
+states a middle station too. (2) `clear_void` carried guards no other action has:
+the void must start above the floor, a blind cut must not add a hole through the
+part, and what intruded into the cavity is reported. A cavity is now `shell_body`
+or a second `revolve_outline` taken off with `combine` cut, and `combine` does
+not check any of those. (3) The finding that names the body-makers that take a
+start height (`_stands_at_actions`) lists one fewer. (4) The kernel `shell_body`
+refusal text now names `revolve_outline`; no test provokes that failure, so the
+wording is untested. (5) `revolve_outline` has no spline option: the
+spline variant of the curved profile is gone.
+
+**Saved designs.** `self_correction_logs/sessions` was not searched again; the
+checked-in recipes (`tests/fixtures`) name none of the three. No hidden
+replay-only shim (section 8, question 1): a saved recipe that names one fails on
+open with the step named.
+
+**Live check, the vase brief** (BASELINE_BRIEFS.md brief 1: "A flower vase about
+200 mm tall that bulges out in the middle and narrows towards the neck, with 12
+vertical ribs on the outside running most of its height. It must hold water. 3D
+printed in PLA."), kernel backend, `nvidia/nemotron-3.5-super-vl-120b-a12b`, one
+run each, `AI_CAD_MODEL_TIMEOUT=1200`, `AI_CAD_MAX_RUN_SECONDS=14400`:
+
+| | before (89e438b) | after |
+|---|---|---|
+| silhouette | `revolve_curved_profile`, one arc from a Ø70 foot to a Ø45 rim | `revolve_outline` `30,0; 45,100; 24.5,200`: three stations, straight runs, a kink at the belly |
+| cavity | `shell_body` open at the top | `shell_body` open at the top |
+| ribs | one `flute_band` raised, 12 ribs z 20 to 170 | two `radial_ribs` bands, 12 ribs each, z 20 to 100 and 100 to 180 |
+| finishing | two `fillet_edges` (rim, base) | one `fillet_edges` (rim and base together) |
+| gate | rejected once, passed round 2 | rejected once, passed round 2 |
+| build | 9 steps, 9 scripts, 1 failure | 6 steps, 6 scripts, 0 failures |
+| bodies | 1; 91.2 x 91.2 x 200 mm, 107.2 cm3, no hole through it | 1; 93.0 x 93.0 x 200 mm, 106.2 cm3, no hole through it |
+| geometry review | passed | passed |
+| working time, tokens | 1,330 s, 380,689 | 2,484 s, 277,072 |
+
+The vase is buildable without the three actions, and both runs pass the checks
+they were given. The after silhouette is a polyline: the agent did not use the
+station bulge that `revolve_outline` offers, so the "bulge" is a corner at the
+middle station where the before run had an arc. One run each on a slow gateway
+(planner calls of 760 s and 210 s): the time and token rows say little. No
+acceptance sheet exists for this brief, so none of this was scored; sizes are read
+from the replayed recipes (the before recipe replayed with the code before this
+step, the after recipe with this step's). Both runs also hit a separate fault: the
+`.athena` file name is built from the plan's long part name, and the first run's
+was too long for the file system (`File name too long`), so that design was not
+saved. Not fixed here.
+
+## 17. Still not done (2026-10-28)
+
+Step 6 and questions 1-6 of section 8 remain. `gear_train` is still a frame plate
+and a mechanism in one action (question 4). The vessel family knowledge
+(`FAMILIES`, the foot, handle and capacity checks) is untouched.

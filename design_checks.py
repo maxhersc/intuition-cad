@@ -1155,7 +1155,7 @@ def cavity_hint(article: list[float], access: str) -> str:
             f"wall round that for the envelope.")
 
 
-_POCKET_STEP = re.compile(r"\[(?:cut_pocket|clear_void)\]")
+_POCKET_STEP = re.compile(r"\[cut_pocket\]")
 _SIDE_BODY = re.compile(r"\[extrude_rectangle\]")
 
 
@@ -4236,7 +4236,7 @@ def _body_order_findings(plan: dict | None) -> list[Finding]:
       which is a fault raised against a correct plan; the cost of reading the
       whole plan is that a step ordered before the one that makes its body is
       missed, and that is the right way round.
-    * A STEP THAT MAKES A BODY IS NEVER JUDGED AS A CONSUMER. `revolve_profile`
+    * A STEP THAT MAKES A BODY IS NEVER JUDGED AS A CONSUMER. `revolve_outline`
       and its siblings take a name slot too — the name of the solid they are
       about to create — so reading them as consumers would report the first
       step of every marked plan.
@@ -5406,8 +5406,8 @@ class Silhouette(NamedTuple):
     def radius_at(self, z: float) -> float:
         """The outer radius of the wall at height *z*.
 
-        Linear between foot and rim, which is what `revolve_profile` builds
-        and what every logged vessel plan describes. Clamped at both ends: an
+        Linear between foot and rim, which is what a two-station
+        `revolve_outline` builds and what every logged vessel plan describes. Clamped at both ends: an
         attachment above the rim or below the foot is a different defect
         (`_handle_reach_findings` owns the first) and extrapolating the taper
         past the body would report a wall where there is none.
@@ -9589,7 +9589,7 @@ def _neck_orientation_findings(bodies, plan, intent, fam) -> list[Finding]:
     stands on a real, non-trivial face AND opens through a real, non-trivial
     hole — just the WRONG ones. `20260818_183101` built a water bottle with
     exactly that: a wide 60 mm body and a narrow 28 mm neck, stacked with the
-    neck's sketch-y sign backwards (see `fusion_actions.revolve_profile` and
+    neck's sketch-y sign backwards (see the former `revolve_profile` and
     the REVOLVE cheatsheet recipe). The shell opened the body's own cap — a
     2463 mm^2 hole, close to the 60 mm body's own bore — while the neck ended
     up a closed nub at the base, footprint 530.9 mm^2, close to the 28 mm

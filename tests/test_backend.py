@@ -90,7 +90,7 @@ section("The catalog: all of it on Fusion, the ported part on the kernel")
 
 ALL = [a.id for a in fusion_actions.ACTIONS if not a.kernel_only]   # Fusion lists no kernel-only action
 check("on Fusion the catalog is every action", fusion_actions.ids() == ALL
-      and len(ALL) == 40, len(fusion_actions.ids()))
+      and len(ALL) == 37, len(fusion_actions.ids()))
 check("on Fusion an action renders its Fusion template",
       "root." in fusion_actions.render(
           fusion_actions.get("shell_body"),
@@ -106,7 +106,7 @@ check("every ported id is a real catalog action",
 # id goes vacuous, or red, the day that action lands.
 REAL_PORTED = fusion_actions.KERNEL_PORTED
 fusion_actions.KERNEL_PORTED = frozenset({
-    "user_parameters", "revolve_profile", "shell_body", "hole",
+    "user_parameters", "extrude_rectangle", "shell_body", "hole",
     "fillet_edges", "combine"})
 
 with on_kernel():
@@ -239,7 +239,7 @@ finally:
         fusion_actions._BY_ID.pop(_gone, None)
 
 check("back on Fusion the whole catalog is there again",
-      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 40)
+      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 37)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Preflight: a kernel script is checked as a kernel script")
@@ -502,12 +502,12 @@ with on_kernel():
           pipeline._instructions("designPlannerAgent")
           is agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)
     ctx = pipeline.PipelineContext(brief="a mug")
-    ctx.plan = {"steps": ["1. [revolve_profile] body", "2. [shell_body] it"],
+    ctx.plan = {"steps": ["1. [extrude_rectangle] body", "2. [shell_body] it"],
                 "parameters": [], "design_intent": {}}
     prompt = pipeline._builder_instructions("geometryAgent", ctx)
     check("the catalog is spliced into the kernel sheet",
           fusion_actions.CATALOG_MARK not in prompt
-          and "[revolve_profile]" in prompt and "wall_mm" in prompt)
+          and "[extrude_rectangle]" in prompt and "wall_mm" in prompt)
     check("the kernel sheet teaches no Fusion API",
           "adsk" not in prompt and "val_mm" not in prompt
           and "xYConstructionPlane" not in prompt)

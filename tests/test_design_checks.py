@@ -1337,7 +1337,7 @@ PARAM_PATH = plan(
     stance="Stands on XY, height 100 mm, outer diameter 90 mm, straight "
            "sides (no taper).",
     steps=["1. [user_parameters] Create user parameters.",
-           "2. [revolve_profile] Sketch a half-profile through (0,0,0), "
+           "2. [revolve_outline] Sketch a half-profile through (0,0,0), "
            "(body_dia/2,0,0), (body_dia/2,0,body_height) and "
            "(0,0,body_height); revolve that circle of diameter body_dia "
            "360 deg about Z -> 'MugBody'.",
@@ -2773,7 +2773,7 @@ for _join in ("3. [combine] Join 'LidKnuckle' into 'Lid' → body 'LidWithKnuckl
 # record besides run 20260910_151335's real phantom knuckles.
 check("  ...nor is a result named after a description — the record's 'Bottle'",
       not [f for f in check_plan(plan(steps=[
-          "1. [revolve_profile] the body -> body 'Outer'",
+          "1. [revolve_outline] the body -> body 'Outer'",
           "2. [shell_body] Shell 'Outer' removing the top face -> hollow "
           "bottle 'Bottle'."])) if _NOBODY in f.text])
 
@@ -3474,7 +3474,7 @@ def _bodies(steps):
 
 
 _missing = _bodies([
-    "1. [revolve_profile] Revolve the half-profile Ø60 rim to Ø52 foot over 90 "
+    "1. [revolve_outline] Revolve the half-profile Ø60 rim to Ø52 foot over 90 "
     "-> body 'BodyShell'.",
     "2. [extrude_rectangle] Extrude a 40 x 20 plate 6 tall from z=90 -> body 'Arm'.",
     "3. [fillet_edges] Fillet R2 on 'BracketArm'.",
@@ -3493,7 +3493,7 @@ check("a plan whose steps carry no markers says nothing at all",
                "2. Shell 'MugBody', top face removed, wall 3.5."]) == [],
       "scoped to marked steps, the discipline _action_findings already follows")
 check("a body introduced UNQUOTED is still introduced",
-      _bodies(["1. [revolve_profile] Revolve 360 deg about Z -> body MugBody.",
+      _bodies(["1. [revolve_outline] Revolve 360 deg about Z -> body MugBody.",
                "2. [shell_body] Shell 'MugBody', top face removed, wall 3.5."]) == [],
       "a plan writes `-> body MugBody` as often as it quotes it")
 check("a body made in an UNMARKED step is introduced too",
@@ -3502,7 +3502,7 @@ check("a body made in an UNMARKED step is introduced too",
       "an unmarked step could have made anything")
 check("a rename mid-plan is not a missing body",
       _bodies([
-          "1. [revolve_profile] Revolve -> body 'BodyShell'.",
+          "1. [revolve_outline] Revolve -> body 'BodyShell'.",
           "2. [extrude_rectangle] Extrude a plate -> body 'Arm'.",
           "3. [combine] Join 'Arm' to 'BodyShell', renaming the result 'Bracket'.",
           "4. [fillet_edges] Fillet R2 on 'Bracket'.",
@@ -3530,7 +3530,7 @@ check("an engraved label is not read as a body",
           "2. [emboss_text] Engrave 'Athena' 0.6 deep on the top face of 'Block'.",
       ]) == [])
 check("a body-MAKING step is never judged as a consumer",
-      _bodies(["1. [revolve_profile] Revolve the half-profile -> body 'MugBody'."]) == [],
+      _bodies(["1. [revolve_outline] Revolve the half-profile -> body 'MugBody'."]) == [],
       "makers take a name slot too — the name of the solid they create")
 # ...and the clause that does that is only load-bearing on a step naming BOTH,
 # which is exactly what batching a marked plan encourages. Written with a lone
@@ -3549,7 +3549,7 @@ check("  ...including a batched step that makes a body and then uses it",
 # swept handle's own name is not reported as a body the plan never made.
 check("a swept handle names the solid it makes, not one it is missing",
       _bodies([
-          "1. [revolve_profile] Revolve the half-profile -> body 'MugBody'.",
+          "1. [revolve_outline] Revolve the half-profile -> body 'MugBody'.",
           "2. [sweep] Sweep a Ø11 section along the arc onto 'MugBody' "
           "-> body 'Grip'.",
       ]) == [],
@@ -3570,7 +3570,7 @@ check("the worked example the planner shows comes back silent",
 
 # ── the call site, which every check above passes without ────────────────────
 _via = [f for f in design_checks.check_plan(
-            plan(steps=["1. [revolve_profile] Revolve -> body 'BodyShell'.",
+            plan(steps=["1. [revolve_outline] Revolve -> body 'BodyShell'.",
                         "2. [fillet_edges] Fillet R2 on 'BracketArm'."]))
         if "BracketArm" in f.text]
 check("check_plan runs it", len(_via) == 1,
@@ -3784,7 +3784,7 @@ check("  ...ADVISORY — a move is expensive, not impossible",
 check("  ...and it names the lever: a start height on the step that makes it",
       _mv and "base_z_mm" in _mv[0].text and "[extrude_rectangle]" in _mv[0].text)
 check("  ...naming every body-maker the CATALOG says takes one",
-      _mv and "revolve_profile" in design_checks._stands_at_actions()
+      _mv and "extrude_rectangle" in design_checks._stands_at_actions()
       and all(f"[{a}]" in _mv[0].text
               for a in design_checks._stands_at_actions()))
 for _verb in ("Move 'LidBlank' up by 45 mm.",
@@ -3854,18 +3854,18 @@ check("  ...so a [flute_band] on a box is reported too",
 # doing its job. 20260827_133857's bottle carries exactly this.
 check("silent on a groove round a REVOLVED body",
       design_checks._ring_on_square_findings({"steps": [
-          "1. [revolve_profile] the bottle, rim Ø45 foot Ø60 over 200 -> solid "
+          "1. [revolve_outline] the bottle, rim Ø45 foot Ø60 over 200 -> solid "
           "'Bottle'",
           "2. [groove] cut a label band round 'Bottle' at 100 mm"]}) == [])
 check("silent when a square foot is JOINED to a round body (mixed lineage)",
       design_checks._ring_on_square_findings({"steps": [
-          "1. [revolve_profile] the cup, Ø80 over 90 -> solid 'Cup'",
+          "1. [revolve_outline] the cup, Ø80 over 90 -> solid 'Cup'",
           "2. [extrude_rectangle] a 90 x 90 x 5 foot -> solid 'Foot'",
           "3. [combine] join 'Foot' into 'Cup' as 'Mug'",
           "4. [groove] a grip band round 'Mug' at 50 mm"]}) == [])
 check("silent on a maker that quotes a neighbour without naming a result",
       design_checks._ring_on_square_findings({"steps": [
-          "1. [revolve_profile] the mug, Ø85 over 95 -> solid 'Mug'",
+          "1. [revolve_outline] the mug, Ø85 over 95 -> solid 'Mug'",
           "2. [extrude_rectangle] a 20 x 20 x 3 foot block under 'Mug'",
           "3. [groove] a grip band round 'Mug' at 50 mm"]}) == [])
 check("silent on a many-sided polygon, which is round enough for a band",
@@ -4616,7 +4616,7 @@ check("a negative position means the plan is not in the corner frame — silent"
 check("one stray position is not a frame — silent",
       _frame(_CORNER[:2] + ["3. boss at (10, 10)", "4. boss at (84, 10)"]) == [])
 check("a plan with no centred-default body step is not judged",
-      _frame(["1. [revolve_profile] mug", "2. handle at (84, 10)",
+      _frame(["1. [revolve_outline] mug", "2. handle at (84, 10)",
               "3. foot at (84, 51)"]) == [])
 check("the check is reached from check_plan",
       any("CENTRED on the origin" in x.text for x in design_checks.check_plan(
@@ -5213,7 +5213,7 @@ _pi4_plan = {"design_intent": {"archetype": "protective enclosure",
              "parameters": [],
              "steps": ["1. [extrude_rectangle] Base block 90 x 61 x 19 mm -> 'Base'.",
                        "2. [shell_body] Shell 'Base', top removed, wall 2 mm.",
-                       "3. [revolve_profile] Standoff at (-29, -24.5), diameter 6.",
+                       "3. [revolve_outline] Standoff at (-29, -24.5), diameter 6.",
                        "4. [extrude_rectangle] Lid 90 x 61 x 2 mm -> 'Lid'."]}
 _PI4_BRIEF = "make a case for a raspberry pi 4 with every port reachable"
 check("a Pi 4 case planned without [enclosure] is not asked to use it",

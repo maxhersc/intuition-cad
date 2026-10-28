@@ -647,13 +647,13 @@ def render(action: Action, args: dict) -> str:
 #: shown a slot list it cannot use. It grows as the actions are ported, and
 #: `tests/test_kernel.py` holds it equal to what the running kernel reports.
 KERNEL_PORTED = frozenset({
-    "user_parameters", "revolve_profile", "extrude_rectangle", "shell_body",
+    "user_parameters", "extrude_rectangle", "shell_body",
     "sweep", "extrude_profile", "revolve_section", "loft_sections", "drill",
     "mirror", "transform", "split", "pattern_along", "offset_body", "thicken",
     "draft", "text_on_face",
     "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
-    "clear_void", "combine", "delete_bodies",
-    "revolve_curved_profile", "revolve_outline", "extrude_outline",
+    "combine", "delete_bodies",
+    "revolve_outline", "extrude_outline",
     "extrude_polygon", "extrude_ellipse", "loft", "rod", "face_pocket",
     "counterbore", "slot_cut", "groove", "pattern_circular",
     "pattern_rectangular",
@@ -2095,213 +2095,6 @@ for name, value in zip(wanted, values):
 ''',
     ),
     Action(
-        id="revolve_profile",
-        purpose="Revolve a tapered half-profile into a solid of revolution — "
-                "the body of any vessel.",
-        planner_note="State the rim diameter, the foot diameter and the "
-                     "height. A straight side is rim == foot, and saying so "
-                     "is how the taper survives into the build.",
-        expect="one new solid body, standing from base_z_mm to "
-               "base_z_mm + height_mm; bbox_fill below 0.785 whenever "
-               "foot < rim",
-        tags=("body", "vessel"),
-        slots=(
-            Slot("body_name", "name", "name to give the new body"),
-            Slot("rim_dia_mm", "mm", "outer diameter at the top"),
-            Slot("foot_dia_mm", "mm", "outer diameter at the base"),
-            Slot("height_mm", "mm", "overall height"),
-            # THE SLOT WHOSE ABSENCE BUILT A WATER BOTTLE INSIDE OUT.
-            # `20260818_183101` needed a neck stacked on a body and this action
-            # could only ever stand a piece on z=0, so the builder hand-wrote
-            # the second revolve — and hand-writing it is where the sign
-            # convention gets lost. It counted the plan's numbers UP, which is
-            # how they read, while sketch-Y on xZ runs DOWN; the neck landed on
-            # the wrong side of the body's rim and the bottle came out as a
-            # uniform cylinder with a sealed nub at one end and its mouth at
-            # the other. `coord` rather than `mm`, like `loft`'s own base_z_mm:
-            # the first piece of every vessel sits at 0, and `mm` refuses it.
-            Slot("base_z_mm", "coord",
-                 "height the FOOT of this piece sits at. 0 for the first piece "
-                 "of a part; for a second piece stacked on the first, the top "
-                 "of the one below — a neck on a 199.3 tall body starts at "
-                 "199.3, not at 0",
-                 required=False, default=0.0),
-        ),
-        template='''\
-sk = root.sketches.add(root.xZConstructionPlane)
-# Half-profile, rim at the top. poly() chains and CLOSES the loop — an open
-# loop leaves profiles.count at 0 and the revolve dies on "Bad index parameter".
-# On xZ, sketch-Y runs DOWNWARD in the model, so the rim sits at NEGATIVE
-# sketch-Y: this is what makes the body stand from base_z_mm (foot) up to
-# base_z_mm + height_mm (rim) instead of hanging below the origin. Getting this
-# backwards is invisible on a plain cylinder (both caps read the same) and
-# destructive the moment a second body stacks on top of this one.
-_lo, _hi = float({base_z_mm}), float({base_z_mm}) + {height_mm}
-poly(sk, [(0.0, -_lo),
-          ({foot_dia_mm} / 2.0, -_lo),
-          ({rim_dia_mm} / 2.0, -_hi),
-          (0.0, -_hi)])
-prof = profile_of(sk)
-inp = root.features.revolveFeatures.createInput(
-    prof, root.zConstructionAxis,
-    adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
-inp.setAngleExtent(False, val_deg(360))
-feat = root.features.revolveFeatures.add(inp)
-body = feat.bodies.item(0)
-body.name = {body_name}
-bb = body.boundingBox
-z_lo, z_hi = bb.minPoint.z * 10.0, bb.maxPoint.z * 10.0
-print(f"{{body.name}} volume {{body.physicalProperties.volume * 1000:.1f}} mm3, "
-      f"z {{z_lo:.1f}}..{{z_hi:.1f}} mm")
-# AND THE Z-RANGE IS CHECKED, not merely printed. Printing it was already the
-# cheatsheet's advice for the single-piece case and it is not enforcement: the
-# run that built the bottle inside out printed a bounding box the whole way and
-# nothing compared it with anything. A revolve is exact, so the piece either
-# landed where it was asked to or the sketch-Y sign is wrong — and that is the
-# one mistake here that builds cleanly, reports success, and is invisible on
-# any single untapered piece.
-if abs(z_lo - _lo) > 0.05 or abs(z_hi - _hi) > 0.05:
-    raise ValueError(
-        f"{body_name} was asked to stand z {{_lo:.1f}}..{{_hi:.1f}} mm and "
-        f"landed z {{z_lo:.1f}}..{{z_hi:.1f}} mm. A piece that came out "
-        f"mirrored about z=0 means the profile's sketch-Y sign is wrong: on "
-        f"xZ, sketch-Y runs DOWNWARD, so a height of z is sketch-y of MINUS z")
-''',
-    ),
-    Action(
-        id="revolve_curved_profile",
-        purpose="Revolve a CURVED silhouette into a solid of revolution — a "
-                "body whose side swells or waists instead of running straight.",
-        planner_note="ONE BOW, AND ITS WIDEST POINT IS AT EXACTLY MID-HEIGHT. "
-                     "That is not a style, it is what this action builds: the "
-                     "arc runs through three points and the middle one sits at "
-                     "half the height, so the swell or the waist lands there "
-                     "and nowhere else. Reach for it when the side is a single "
-                     "curve between the foot and the rim and you want its "
-                     "fullest point halfway up. State the rim and foot "
-                     "diameters, the height, and the BULGE — how far the "
-                     "middle stands out from the straight line joining rim to "
-                     "foot. Bulge is signed: positive swells outward, NEGATIVE "
-                     "waists inward. A straight side is `revolve_profile`, not "
-                     "a bulge of zero. "
-                     "ANYTHING ELSE IS `revolve_outline`, and most real "
-                     "vessels are anything else: a belly AND a neck is two "
-                     "bows, a shoulder that swells before the neck is two, and "
-                     "a belly that sits low — which is where a vase's belly "
-                     "actually sits — is one bow this action cannot place. "
-                     "Asking for those here does not fail; it quietly builds "
-                     "the one symmetric arc it can, and a vase planned that "
-                     "way came out a lens on a stem that passed every measured "
-                     "check downstream.",
-        expect="one new solid body standing z=0..height_mm, whose volume "
-               "differs from the equivalent straight frustum in the same "
-               "direction as the bulge",
-        tags=("body", "vessel"),
-        slots=(
-            Slot("body_name", "name", "name to give the new body"),
-            Slot("rim_dia_mm", "mm", "outer diameter at the top"),
-            Slot("foot_dia_mm", "mm", "outer diameter at the base"),
-            Slot("height_mm", "mm", "overall height"),
-            # `coord`, never `mm`: a waist is a NEGATIVE bulge, and kind `mm`
-            # refuses anything <= 0. Half the shapes this action exists for
-            # would be unexpressible under `mm`.
-            Slot("bulge_mm", "coord",
-                 "how far the middle stands out from the straight rim-to-foot "
-                 "line; negative waists inward"),
-            Slot("profile_kind", "enum",
-                 "arc: one circular arc, the verified path. spline: a fitted "
-                 "curve through several stations, for a softer swell",
-                 choices=("arc", "spline"), required=False, default="arc"),
-        ),
-        template='''\
-import math
-kind = {profile_kind}
-rim_r = {rim_dia_mm} / 2.0
-foot_r = {foot_dia_mm} / 2.0
-h = {height_mm}
-bulge = {bulge_mm}
-# A BULGE OF ~ZERO IS THREE COLLINEAR POINTS, which is a degenerate arc: Fusion
-# either refuses it or silently builds the straight frustum `revolve_profile`
-# already builds. Refusing here means the plan says which shape it wanted.
-if abs(bulge) < 0.1:
-    raise ValueError(
-        f"bulge {{bulge}} mm is too small to curve anything — three collinear "
-        f"points are not an arc. For a straight side use revolve_profile; to "
-        f"curve this one, state a bulge of at least 0.1 mm either way")
-mid_r = (rim_r + foot_r) / 2.0
-if mid_r + bulge <= 0.0:
-    raise ValueError(
-        f"a bulge of {{bulge}} mm waists the middle to radius "
-        f"{{mid_r + bulge:.2f}} mm, which crosses the axis it is revolved "
-        f"about — there would be nothing left to turn")
-sk = root.sketches.add(root.xZConstructionPlane)
-# ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL. The rim therefore sits at
-# NEGATIVE sketch-Y, which is what makes the body stand from z=0 (foot) up to
-# z=+height_mm (rim) instead of hanging below the origin. Getting this backwards
-# is invisible on a plain cylinder and destructive the moment a second body
-# stacks on top — the same sign that hung every revolve_profile body for months.
-lines = sk.sketchCurves.sketchLines
-if kind == "arc":
-    # poly() CANNOT build this: it chains straight lines only. The arc carries
-    # the curve and the three closing lines return through the axis.
-    sk.sketchCurves.sketchArcs.addByThreePoints(
-        p3d(foot_r, 0.0), p3d(mid_r + bulge, -h / 2.0), p3d(rim_r, -h))
-else:
-    # A fitted spline through several stations: the deviation follows a half
-    # sine, so it is 0 at both ends and `bulge` at mid-height. NOT verified
-    # against real Fusion the way the arc branch is.
-    pts = adsk.core.ObjectCollection.create()
-    for i in range(9):
-        t = i / 8.0
-        r = foot_r + (rim_r - foot_r) * t + bulge * math.sin(math.pi * t)
-        # A FITTED SPLINE OVERSHOOTS ITS FIT POINTS. A station at or past the
-        # axis revolves into a self-intersecting solid, which Fusion may build
-        # and report as a success, so refuse before drawing anything.
-        if r <= 0.0:
-            raise ValueError(
-                f"spline station {{i}} lands at radius {{r:.2f}} mm, on or "
-                f"past the axis — reduce the bulge or widen the diameters")
-        pts.add(p3d(r, -h * t))
-    sk.sketchCurves.sketchFittedSplines.add(pts)
-lines.addByTwoPoints(p3d(rim_r, -h), p3d(0.0, -h))
-lines.addByTwoPoints(p3d(0.0, -h), p3d(0.0, 0.0))
-lines.addByTwoPoints(p3d(0.0, 0.0), p3d(foot_r, 0.0))
-prof = profile_of(sk)
-inp = root.features.revolveFeatures.createInput(
-    prof, root.zConstructionAxis,
-    adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
-inp.setAngleExtent(False, val_deg(360))
-feat = root.features.revolveFeatures.add(inp)
-body = feat.bodies.item(0)
-body.name = {body_name}
-bb = body.boundingBox
-built = body.physicalProperties.volume * 1000
-# The straight frustum with the SAME rim, foot and height — the shape
-# revolve_profile would have built. The difference between them is exactly the
-# curve, and its SIGN is the whole assertion.
-frustum = math.pi * h / 3.0 * (rim_r ** 2 + rim_r * foot_r + foot_r ** 2)
-delta = built - frustum
-print(f"{{body.name}} volume {{built:.1f}} mm3 vs straight frustum "
-      f"{{frustum:.1f}} mm3 ({{delta:+.1f}}), "
-      f"z {{bb.minPoint.z*10:.1f}}..{{bb.maxPoint.z*10:.1f}} mm")
-# A CURVE THAT CAME OUT STRAIGHT IS THIS ACTION'S WHOLE FAILURE, and it is
-# silent: the body builds, the bounding box is right, bbox_fill lands on the
-# frustum value and every downstream check passes it. Compare against the
-# frustum rather than against zero, and demand the sign MATCH the bulge — an
-# outward bulge that removed volume means the profile was mirrored.
-if abs(delta) < 0.005 * frustum:
-    raise ValueError(
-        f"the silhouette came out straight: volume {{built:.1f}} mm3 is the "
-        f"frustum {{frustum:.1f}} mm3 to within 0.5%. The arc collapsed to its "
-        f"chord — check bulge_mm actually reached the sketch")
-if (delta > 0) != (bulge > 0):
-    raise ValueError(
-        f"a bulge of {{bulge}} mm should have moved the volume "
-        f"{{'up' if bulge > 0 else 'down'}} from the frustum, and it went the "
-        f"other way ({{delta:+.1f}} mm3) — the profile is mirrored")
-''',
-    ),
-    Action(
         id="extrude_rectangle",
         purpose="Extrude a rectangular footprint into a solid block.",
         planner_note="For plates, enclosures and brackets. State length, "
@@ -2568,7 +2361,7 @@ n = int({sides})
 if n < 3 or n > 24:
     raise ValueError(
         f"a polygon has 3 to 24 sides here, not {{n}} — for a round body use "
-        f"revolve_profile or loft, which build a real circle rather than a "
+        f"revolve_outline or loft, which build a real circle rather than a "
         f"24-sided approximation of one")
 across = {across_mm}
 # ACROSS THE FLATS IS NOT A DISTANCE ON AN ODD POLYGON. A pentagon has a vertex
@@ -4402,157 +4195,6 @@ if (isinstance(genus_before, int) and isinstance(genus_after, int)
 ''',
     ),
     Action(
-        id="clear_void",
-        purpose="Re-cut a round space that has to stay EMPTY — a vessel's "
-                "cavity, a bore, a clearance — so anything that has since "
-                "poked into it is removed.",
-        planner_note="The general answer to \"will this feature reach into "
-                     "the space that must stay clear?\", and the reason a "
-                     "plan does not have to derive the answer. Put it AFTER "
-                     "the step that could intrude — a handle join, a boss, a "
-                     "rib, a lug — naming the void's diameter and the two "
-                     "heights it runs between. On geometry that landed "
-                     "correctly it removes nothing and says so, so it is "
-                     "safe to include either way: that is what makes "
-                     "\"overlap deliberately, then trim\" a strategy a plan "
-                     "can commit to in advance.",
-        expect="the body COUNT is unchanged; the volume either drops by "
-               "exactly what had intruded or does not move at all, and BOTH "
-               "are a pass",
-        tags=("cut",),
-        slots=(
-            Slot("body_name", "name", "the body whose void is being cleared"),
-            Slot("inner_dia_mm", "mm",
-                 "diameter of the space that must stay empty. For a shelled "
-                 "vessel with a STRAIGHT side that is outer_dia - 2 x wall; "
-                 "on a TAPERED side the shell offsets along the surface "
-                 "NORMAL, so the interior is outer_dia - 2 x wall / cos(a) "
-                 "where a is the taper's own lean — verified against Fusion, "
-                 "where the naive subtraction shaved 168.77 mm3 off the wall "
-                 "of an ordinary mug and reported it as an intrusion"),
-            Slot("from_z_mm", "coord",
-                 "height the void starts at — for a vessel, the top of the "
-                 "floor, i.e. one wall thickness"),
-            Slot("to_z_mm", "coord",
-                 "height it ends at. Set this AT or ABOVE the rim for an open "
-                 "vessel: past the rim there is only air, so overshooting "
-                 "costs nothing and guarantees the cut breaks the surface"),
-            # The void of a tapered vessel tapers with it — the SAME mistake
-            # this action exists to clean up after, one level down. A single
-            # diameter cut into a tapered mug is wider than the wall low down
-            # and severs it, which the body-count guard below would catch, but
-            # catching it is not the same as being able to express the shape.
-            Slot("inner_dia_bottom_mm", "mm",
-                 "diameter of the void at from_z_mm. State it whenever the "
-                 "body tapers — omit it only for a void with parallel sides",
-                 required=False, default=None),
-        ),
-        template='''\
-''' + GENUS_FN + '''\
-body = None
-for b in root.bRepBodies:
-    if b.name == {body_name}:
-        body = b
-        break
-if body is None:
-    raise ValueError(f"no body named {body_name}")
-if {to_z_mm} <= {from_z_mm}:
-    raise ValueError(
-        f"to_z_mm {to_z_mm} must be above from_z_mm {from_z_mm}")
-bb = body.boundingBox
-r_top = {inner_dia_mm} / 2.0
-_dia_bot = {inner_dia_bottom_mm}
-r_bot = (_dia_bot / 2.0) if _dia_bot else r_top
-r_outer = max(abs(bb.maxPoint.x), abs(bb.minPoint.x),
-              abs(bb.maxPoint.y), abs(bb.minPoint.y)) * 10.0
-# A void as wide as the body is not a void, it is the body. Caught here rather
-# than by the body count below, because "I turned the whole mug into air" is
-# not a message anyone can act on.
-if max(r_top, r_bot) >= r_outer:
-    raise ValueError(
-        f"a Ø{{2 * max(r_top, r_bot):.1f}} void is not narrower than "
-        f"{body_name}, which is Ø{{2 * r_outer:.1f}} at its widest — that "
-        f"would cut the part away rather than clear a space inside it")
-before = body.physicalProperties.volume * 1000
-bodies_before = root.bRepBodies.count
-genus_before = _genus_of(body)
-# A VOID IS A SPACE INSIDE THE PART, SO SOMETHING HAS TO BE UNDER IT. Nothing
-# here used to say so, and the whole floor of a mug went in one call: a run
-# passed from_z_mm=0 on a shelled Ø85 x 95 body, this action cut from the very
-# bottom, and the 4 mm floor came away with the handle's overshoot. It printed
-# "19882.7 mm3 was sticking into it" — the floor, described as an intrusion —
-# and reported success. The body count could not see it (a mug with no bottom
-# is still one body) and neither could the volume (a cut is meant to remove
-# material). Checked against the body's OWN lowest point rather than a stated
-# thickness, so it needs nothing from the caller it could get wrong.
-z_bottom = bb.minPoint.z * 10.0
-if {from_z_mm} <= z_bottom + 1e-6:
-    raise ValueError(
-        f"from_z_mm {from_z_mm} is at or below the bottom of {body_name} "
-        f"(z={{z_bottom:.2f}}), so this is not a void inside the part — it "
-        f"opens the underside and takes the floor with it. A vessel's cavity "
-        f"starts at the TOP of its floor: one wall thickness up from the "
-        f"base, not at zero. If a bore really is meant to go all the way "
-        f"through, `hole` is the action that does that")
-print(f"floor left under the void: {{{from_z_mm} - z_bottom:.2f}} mm")
-# ON xZ, SKETCH-Y RUNS DOWNWARD IN THE MODEL, so a height of z is sketch-y of
-# MINUS z. The profile runs from the AXIS out to the void's radius, which is
-# what makes the revolve a solid cylinder of space rather than a ring.
-sk = root.sketches.add(root.xZConstructionPlane)
-poly(sk, [(0.0, -{from_z_mm}), (r_bot, -{from_z_mm}),
-          (r_top, -{to_z_mm}), (0.0, -{to_z_mm})])
-revs = root.features.revolveFeatures
-# REMOVING NOTHING IS A LEGITIMATE OUTCOME HERE, and it is the outcome on a
-# part that was built correctly — which is the whole point of being able to
-# run this unconditionally. Fusion may answer a cut that meets no material by
-# raising, so that is caught and REPORTED as the good news it is rather than
-# failing the step.
-_cut = True
-try:
-    inp = revs.createInput(profile_of(sk), root.zConstructionAxis,
-                           adsk.fusion.FeatureOperations.CutFeatureOperation)
-    inp.setAngleExtent(False, val_deg(360))
-    revs.add(inp)
-except Exception as exc:
-    _cut = False
-    print(f"the void was already clear — Fusion found nothing to cut "
-          f"({{type(exc).__name__}})")
-bodies_after = root.bRepBodies.count
-after = body.physicalProperties.volume * 1000 if _cut else before
-print(f"void Ø{{2 * r_bot:.1f}} at z={from_z_mm} to Ø{{2 * r_top:.1f}} at "
-      f"z={to_z_mm}: "
-      f"volume {{before:.1f}} -> {{after:.1f}} mm3 "
-      f"({{before - after:.1f}} mm3 was sticking into it)")
-# THE BODY COUNT FIRST, for the reason `groove` gives: a cut that severs the
-# part leaves a healthy-looking volume drop behind it, and after that `body`
-# no longer names the thing that was measured.
-if bodies_after != bodies_before:
-    raise ValueError(
-        f"clearing the void changed the body count from {{bodies_before}} to "
-        f"{{bodies_after}} — the void is cutting through material that was "
-        f"holding the part together. Check inner_dia_mm against the wall")
-# AND THE PART MUST NOT HAVE GAINED A HOLE. This is the general form of the
-# floor check above: re-cutting a void can only ever remove what intruded INTO
-# it, so the part's topology cannot change. A genus that went up means the cut
-# broke out of the void and through a wall somewhere — the underside, the
-# side, anywhere — and that is invisible to both the body count and the volume.
-genus_after = _genus_of(root.bRepBodies.itemByName({body_name}))
-print(f"holes through the part: {{genus_before}} -> {{genus_after}}")
-if (isinstance(genus_before, int) and isinstance(genus_after, int)
-        and genus_after > genus_before):
-    raise ValueError(
-        f"clearing the void opened {{genus_after - genus_before}} new hole(s) "
-        f"through {body_name} ({{genus_before}} -> {{genus_after}}). A void "
-        f"re-cut can only take back what reached INTO it, so the part's "
-        f"topology must not change; a new hole means the cut broke out "
-        f"through a wall. Check from_z_mm, to_z_mm and inner_dia_mm against "
-        f"the space that is actually meant to be empty")
-if before - after <= 1e-6:
-    print("nothing had intruded: the space was already empty, which is what "
-          "a correctly attached feature leaves behind")
-''',
-    ),
-    Action(
         id="counterbore",
         purpose="Cut a screw hole with a recess at the top for the head to "
                 "sit in.",
@@ -4977,19 +4619,16 @@ if after != expected:
                      "circles on parallel planes blend with a RULED side — "
                      "this template asserts its own volume against "
                      "pi/3 x h x (r1^2 + r1 r2 + r2^2) and raises when the "
-                     "body is not that shape — so it makes exactly what "
-                     "`revolve_profile` makes. The note here used to say to "
-                     "reach for it when 'a straight taper is not enough', "
-                     "which is the one thing it cannot do. What it has that "
-                     "`revolve_profile` does not is `base_z_mm`: it builds "
-                     "the frustum BETWEEN TWO HEIGHTS, so it is the action "
-                     "for a piece that stacks — a neck standing on a body, a "
-                     "flared foot under one. Overlap what it sits on rather "
-                     "than merely touching it, or the join leaves two bodies. "
-                     "If the side must not be straight, that is "
-                     "`revolve_curved_profile` for one bow or "
-                     "`revolve_outline` for any number. State both diameters "
-                     "and the height between them.",
+                     "body is not that shape — so it makes exactly what a "
+                     "two-station `revolve_outline` makes. It builds the "
+                     "frustum BETWEEN TWO HEIGHTS (`base_z_mm`), so it is the "
+                     "action for a piece that stacks — a neck standing on a "
+                     "body, a flared foot under one. Overlap what it sits on "
+                     "rather than merely touching it, or the join leaves two "
+                     "bodies. If the side must not be straight, that is "
+                     "`revolve_outline`, which curves any run between its "
+                     "stations. State both diameters and the height between "
+                     "them.",
         expect="one new solid body of that height",
         tags=("body",),
         slots=(
@@ -6688,11 +6327,10 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
                 "solid of revolution.",
         planner_note="THE ACTION FOR A SILHOUETTE THAT IS BOTH STEPPED AND "
                      "CURVED, which is most real vessels and was until now "
-                     "not expressible at all: `revolve_profile` is one "
-                     "straight frustum and `revolve_curved_profile` is a "
-                     "single curve from foot to rim, so a contour bottle — "
-                     "heel, swelling belly, waist, shoulder, neck, lip — fell "
-                     "between the two. State the stations as "
+                     "not expressible with a single frustum or a single "
+                     "curve from foot to rim: a contour bottle — "
+                     "heel, swelling belly, waist, shoulder, neck, lip — is "
+                     "one run of stations. State the stations as "
                      "`radius,height; radius,height; ...` in mm, from the "
                      "FOOT upward, with the height as the real height above "
                      "the table: the action puts them the right way up, which "
@@ -6701,8 +6339,7 @@ if abs(_z_lo - {base_z_mm}) > 0.05 or abs(_z_hi - ({base_z_mm} + {height_mm})) >
                      "between it and the next one — that number is the bulge "
                      "in mm, how far the middle of the run stands off the "
                      "straight line joining the two, POSITIVE swelling "
-                     "outward and NEGATIVE waisting in, the same word and the "
-                     "same sign `revolve_curved_profile` uses. State "
+                     "outward and NEGATIVE waisting in. State "
                      "corner_r_mm instead to round every corner of the "
                      "silhouette by one radius — a heel that is not a sharp "
                      "ring, a shoulder that flows into the neck. Give the "

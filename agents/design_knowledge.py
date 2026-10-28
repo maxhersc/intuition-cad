@@ -1580,8 +1580,7 @@ concluding a form cannot be built here:
    in, the pocket a component drops into: every one of them is easier to state
    as the shape of the void than as the shape of what is left around it. Build
    the void with [extrude_outline] or [revolve_outline] and take it off with
-   [combine]; where the void is a straight prismatic space, [clear_void] is
-   the same move in one step.
+   [combine].
 
 2. BUILD THE COMPLEMENT AND TAKE IT OFF. An inclined face is not made by an
    inclined cut — it is made by building the WEDGE that stands above it and

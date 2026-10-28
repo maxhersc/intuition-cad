@@ -6,6 +6,8 @@ Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. 
 
 > **Removed 2026-10-27 (OBJECT_TOOLS.md, step 3).** `[enclosure]` (the box-and-lid action, `fusion_actions.enclosure_layout`, `_expand_enclosure`, `ENCLOSURE_SCREWS`, `ENCLOSURE_HEADS`), its `plan_repair` repairs (`_box_size_from_parameters`, `_cavity_from_pockets`, `_lid_is_on_top`, `_enclosure_closes_the_rest`, `_rounded_by_enclosure`, `_box_at_its_corner`, `_corner_over_wall`, `_bodies_named_as_slots`, `_closure_from_screw`, `_box_round_device`, `_box_rounding_said`) and every gate check that read an `[enclosure]` step (`_enclosure_findings`, `_enclosure_lip_promise_findings`, `_enclosure_hand_screws_findings`, `_enclosure_redrill_findings`, `_enclosure_head_findings`, `_asked_closure_findings`, `_unsized_box_findings`, `_boss_clearance_findings`, `_face_position_findings`, `_standoff_boss_findings`, `_device_fit_findings`, `_port_height_findings`, `_enclosure_box`, `box_size`, `spec_from_box`, `device_boss_clash`, `closure_said`, `_rounded_by_construction`, and the `[enclosure]` branches of `refuted_issues`) describe code that no longer exists. They are left as written below, as the history of why they were built. A box with a lid is two bodies from `extrude_rectangle`, `shell_body`, `combine`, `rod`, `hole` and `counterbore`, joined by `hinge`; `_board_hole_findings` and `_port_edge_findings` stay, and now read a board's posts alone (with no box size, a board turned end for end is not told apart from the right way round).
 
+> **Removed 2026-10-28 (OBJECT_TOOLS.md, step 4).** revolve_profile (a frustum from rim and foot diameters), revolve_curved_profile (one bow from foot to rim) and clear_void (a round cavity re-cut to stay empty) no longer exist, in the catalog, the kernel (`ops.py`) or the Fusion templates. The sections below that describe them, and the sign, genus and floor guards they carried, are left as written as the history of why those guards exist. A vessel body is `revolve_outline` (radius and height stations, three at least; a third number on a station bows the run), its cavity is `shell_body` with an open face or a second `revolve_outline` taken off with `combine`.
+
 Sections in this file:
 - The core operations (MAX-26, second slice, written 2026-10-27)
 - Selectors and the general sweep (MAX-26, written 2026-10-27)
@@ -22,7 +24,7 @@ Sections in this file:
 - Nothing anywhere told the planner how to TAKE A SHAPE APART
 - The handle went INTO the mug, because the action knew the bar and not the wall
 - The shell action removed the SIDE of every vessel, and said "success"
-- `revolve_profile` hung every body it built below the origin, and stacking a second one on top turned a water bottle inside out
+- revolve_profile hung every body it built below the origin, and stacking a second one on top turned a water bottle inside out
 - The pull path could not answer the question that killed a run
 - The largest error class still reaching Fusion was a helper in the wrong slot
 - The geometry builder kept failing the harness's own checks, and two of the three causes were the harness — 20260905_205055
@@ -97,10 +99,9 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds forty: `user_parameters`, `revolve_profile`,
-  `revolve_curved_profile`, `extrude_rectangle`, `extrude_polygon`,
+  holds thirty-seven: `user_parameters`, `extrude_rectangle`, `extrude_polygon`,
   `shell_body`, `fillet_edges`, `chamfer_edges`, `hole`,
-  `cut_pocket`, `slot_cut`, `groove`, `flute_band`, `clear_void`,
+  `cut_pocket`, `slot_cut`, `groove`, `flute_band`,
   `counterbore`, `combine`, `pattern_rectangular`, `loft`,
   `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
   `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
@@ -111,13 +112,13 @@ be true and so "succeeded" having done nothing.
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
-  **Fusion is frozen (MAX-57):** the forty above are the last actions
+  **Fusion is frozen (MAX-57):** the thirty-seven above are the last actions
   that get a Fusion template. A later one is `kernel_only` and appears only
   when the backend is the kernel, so `fusion_actions.ids()` on Fusion stays at
-  forty; `tests/test_fusion_freeze.py` pins the set.
-- **`revolve_curved_profile` is the only action that can build a CURVE.**
+  thirty-seven; `tests/test_fusion_freeze.py` pins the set.
+- **revolve_curved_profile is the only action that can build a CURVE.**
   Until it landed the whole buildable vocabulary was straight-sided —
-  `revolve_profile` renders a four-point frustum and `loft` blends two circles
+  revolve_profile renders a four-point frustum and `loft` blends two circles
   into a straight cone — while `SIGNATURE_MOVES` asked every plan for a waist,
   a shoulder or a swell. It revolves an arc silhouette, or a fitted spline
   through nine stations. `bulge_mm` is `coord` rather than `mm` because a waist
@@ -148,7 +149,7 @@ be true and so "succeeded" having done nothing.
   the signature could ask every plan to commit to a considered detail while the
   detail it uses as its own worked example was unbuildable through an action.
   It cuts flutes in or raises ribs out between two heights, and it takes
-  `surface_dia_mm` for the reason `groove`, the old sweep_handle and `clear_void` all
+  `surface_dia_mm` for the reason `groove`, the old sweep_handle and clear_void all
   do: a tapered body has a different diameter at every height, and reading the
   bounding box gives the widest.
   **It places its own flutes rather than asking Fusion to pattern them**, and
@@ -161,7 +162,7 @@ be true and so "succeeded" having done nothing.
   see — the shape this file keeps meeting. A cut is *supposed* to remove
   material, so "it removed some" says nothing about whether it removed the
   right thing: a band cut past the wall severs the body (**count**) or opens
-  the cavity to the outside (**genus**, the rule `cut_pocket` and `clear_void`
+  the cavity to the outside (**genus**, the rule `cut_pocket` and clear_void
   already carry — a blind cut must not change the topology), and both read
   perfectly healthy as a volume drop. The third is upstream of the solve and is
   the one with no downstream detector at all: **overlapping flutes MERGE into
@@ -497,8 +498,8 @@ went stale is the point:
 | | when `_trim_recipes` landed | actions-only, 2026-10-07 |
 |---|---|---|
 | the cheatsheet | 42,405 | **10,911** |
-| the whole builder prompt, prose plan | 42,405 | **46,046** (was 48,973 until the old sweep_handle left the catalog on 2026-10-27; 103,176 on 2026-10-02) |
-| fully marked | 27,879 (**34%** off) | 46,046 (was 48,973 before the old sweep_handle was removed, 82,856 on 2026-10-02; every slot of every action is shown) |
+| the whole builder prompt, prose plan | 42,405 | **41,709** (was 46,046 until the vessel makers left on 2026-10-28, 48,973 before the old sweep_handle left on 2026-10-27; 103,176 on 2026-10-02) |
+| fully marked | 27,879 (**34%** off) | 41,709 (was 46,046 before the vessel makers were removed, 48,973 before the old sweep_handle was, 82,856 on 2026-10-02; every slot of every action is shown) |
 | the share no rule could cut | about a third | no longer applies — nothing is trimmed |
 
 The actions-only column was 9,885 / 43,568 / 43,568 until 2026-10-09, when
@@ -838,7 +839,7 @@ says which:
   along the wall's normal rather than straight in (`dx = embed / cos α`).
 - **B. OVERLAP AND TRIM** — run the piece deliberately too far in, join it, and
   **re-cut the space that had to stay clear**. This is the general answer and
-  needs no taper arithmetic at all. `clear_void` is that operation, and what
+  needs no taper arithmetic at all. clear_void is that operation, and what
   makes it something a plan can commit to **in advance** is that on geometry
   which landed correctly it removes **nothing**: measured, Fusion raises on a
   cut that meets no material, the template catches it and reports *"the void
@@ -857,7 +858,7 @@ see **The two cheatsheets had drifted** below.
 **A shell offsets along the surface NORMAL, so a tapered vessel's interior is
 `r(z) - wall / cos α`, not `r(z) - wall`.** On the example mug that is 3.5082
 against 3.5, and the 0.008 mm is not academic: cutting the cavity at the naive
-figure shaved **168.77 mm³** off the wall and `clear_void` reported it as an
+figure shaved **168.77 mm³** off the wall and clear_void reported it as an
 intrusion, while the normal-offset figure found nothing to cut. Any code that
 derives an interior radius from a tapered exterior needs the `sec α`.
 
@@ -868,7 +869,7 @@ a raise: on a Ø70-rim / Ø62-foot tumbler the box reads r=35 while the surface
 at z=12 is at r=31.4, so the raised band landed 2.6 mm clear of the material
 and left a floating ring (**bodies 1 → 2**, caught by its own guard). It now
 takes `surface_dia_mm` — the diameter at the ring's own height — exactly as
-the old sweep_handle and `clear_void` do. That is the same concept found in a third
+the old sweep_handle and clear_void do. That is the same concept found in a third
 place by running it, and it is the reason to believe the concept generalises
 rather than the handle being a special case.
 
@@ -935,7 +936,7 @@ nothing said so. Measured on Fusion 2704.1.53, contact patch per end:
 Half the contact, for a handle that met every other check. The action now
 reports it and names the span that squares the cap up — `2 × (depth +
 section/2 + 0.4 × wall)`, which is where sagitta equals half-chord — and the
-`clear_void` alternative, which has no tilt term at all. Taking the advice was
+clear_void alternative, which has no tilt term at all. Taking the advice was
 verified end to end: span 76 doubles the shared volume, **235.6 → 432.7 mm³**
 over both ends, and silences the report.
 
@@ -955,7 +956,7 @@ system had already worked it out. The action printed, twice, in these words:
     SHALLOW JOIN: 1.13 mm of overlap where 1.60 mm (0.4 x wall) is what a join
     wants ... The handle will meet the body along a crease rather than growing
     out of it. Either widen the span to about 85 mm ... or run the ends
-    deliberately deep and call `clear_void` afterwards.
+    deliberately deep and call clear_void afterwards.
 
 and the builder went straight on to the next step. **The diagnosis was right,
 the remedy was right, and nothing was obliged to act on either.** That is the
@@ -989,9 +990,9 @@ Three things changed, and the order matters:
   "refuse", and the first is what shipped three times. It drives both ends a
   whole wall THROUGH the surface — the join cannot miss, the lean stops
   mattering because the leaning cut face finishes inside the material and is
-  removed — and says outright that `clear_void` must follow. Measured on the
+  removed — and says outright that clear_void must follow. Measured on the
   failing run's own geometry: **821 mm³ of shared material against `land`'s
-  246**, with `clear_void` taking back the 63 mm³ that reached into the cavity.
+  246**, with clear_void taking back the 63 mm³ that reached into the cavity.
 - **The gate blocks it too**, on the same arithmetic (`_reachable_embed`), so
   it is caught before any build spends a step on it.
 
@@ -1084,7 +1085,7 @@ A part becomes a part *afterwards*, by being moved — which is why
 | `extrude_polygon` | a regular N-gon prism — the catalog had no faceted body at all |
 | `slot_cut` | an obround slot, the join that can be ADJUSTED after it is made |
 
-`extrude_rectangle` also gained `base_z_mm`, which `revolve_profile` and `loft`
+`extrude_rectangle` also gained `base_z_mm`, which revolve_profile and `loft`
 already had. Without it two rectangular parts both extruded from the origin and
 occupied each other, so an assembly of blocks — a box and its lid — could not
 be expressed at all. At `base_z_mm == 0` the template sketches on
@@ -1448,7 +1449,7 @@ which is the order the cheatsheets now teach, and the reason they teach it.
 ## A cut has to leave something behind — 20260826_161310
 
 Reported as the handle finally being right and *"the base of the mug removed as
-a result"*. `clear_void` was called with `from_z_mm: 0` on a shelled Ø85 × 95
+a result"*. clear_void was called with `from_z_mm: 0` on a shelled Ø85 × 95
 mug, cut from the very bottom, and took the 4 mm floor away with the handle's
 overshoot. It printed **"19882.7 mm3 was sticking into it"** — the floor,
 described as an intrusion — and reported success.
@@ -1467,7 +1468,7 @@ turned out not to be one action's bug at all:
 
 | | what it did | what it reported |
 |---|---|---|
-| `clear_void` `from_z_mm=0` on a shelled mug | genus **1 → 2**, floor gone, `base_footprint` 5674 → 1018 mm² | "19882.7 mm3 was sticking into it" |
+| clear_void `from_z_mm=0` on a shelled mug | genus **1 → 2**, floor gone, `base_footprint` 5674 → 1018 mm² | "19882.7 mm3 was sticking into it" |
 | `cut_pocket` depth 13 into a 12 mm plate | genus **0 → 1**, cut clean through | "92% of the pocket removed" |
 
 The second was found by looking for the same shape elsewhere, not by a report.
@@ -1479,11 +1480,11 @@ threshold to argue over, and it says the one thing the volume cannot: whether
 the part gained a hole nobody asked for. `fusion_actions.GENUS_FN` inlines the
 add-in's own Euler–Poincaré arithmetic (the templates are standalone and have
 nowhere to import from), and `test_actions` compares the two formulas as ASTs
-so they cannot drift. `clear_void` and `cut_pocket` now refuse an increase;
+so they cannot drift. clear_void and `cut_pocket` now refuse an increase;
 `hole` refuses the absence of one, which catches a drill that stopped short or
 clipped an edge and took a notch.
 
-`clear_void` also gets the specific guard, because the general one fires after
+clear_void also gets the specific guard, because the general one fires after
 the damage: **`from_z_mm` at or below the body's own lowest point is refused**
 before anything is cut, read off the bounding box rather than taken from the
 caller, and the floor left under the void is printed either way. All four
@@ -1524,7 +1525,7 @@ catalog's and are left here only as the shape of the earlier run.)
 
 **Both of the groups that had never run have now run and both pass** — `a
 fluted band` (the `flute_band` action) and `a stacked vessel`
-(`revolve_profile`'s `base_z_mm`), on Fusion 2704.1.53, 2026-09-03. See **The
+(revolve_profile's `base_z_mm`), on Fusion 2704.1.53, 2026-09-03. See **The
 catalog was finally run against real Fusion** above for the whole run.
 
 **`flute_band` HAS now been executed**, on both its straight and its tapered
@@ -1613,7 +1614,7 @@ CURVES the edge leaving it; `round_poly` rounds every corner into the profile;
 things are load-bearing:
 
 - **The bulge is the SAGITTA in mm, positive to the LEFT of travel** — the same
-  word and the same sign convention `revolve_curved_profile` already uses for a
+  word and the same sign convention revolve_curved_profile already uses for a
   silhouette. A point with no bulge joins to the next with a line, so a list of
   plain pairs draws exactly what `poly()` draws and the helper is a superset
   rather than an alternative.
@@ -1952,7 +1953,7 @@ in, which is also the order of leverage.
 
 ### `revolve_outline` refused a bulge in its own first line
 
-`revolve_profile` is one straight frustum, `revolve_curved_profile` is one
+revolve_profile is one straight frustum, revolve_curved_profile is one
 single curve from foot to rim, and `loft` is two circles with a ruled side. So
 the buildable silhouette vocabulary was: straight, ONE curve, or a faceted
 polyline. **A silhouette that is both stepped AND curved — heel, swelling
@@ -1992,7 +1993,7 @@ Five things are load-bearing, and all 18 mutations of them fail the suite:
   the axis. "Left of travel" and "outward" are the same direction for every run
   this action draws, so negating the bulge to correct for the mirror is what
   would put every curve on the wrong side. Same word and same sign as
-  `revolve_curved_profile`, deliberately.
+  revolve_curved_profile, deliberately.
 - **Three refusals for cases the plan's own numbers cannot show.** A bulge on a
   horizontal step, where the run is purely radial and there is no outward for
   the sign to mean. A bulge on the LAST station, where what leaves is the axis
@@ -2393,7 +2394,7 @@ Seven things are load-bearing, and all **50 mutations** of them fail
   axes.** `sk.modelToSketchSpace(...)` is `face_pocket`'s move and it is right
   whatever axes Fusion chose — which matters most on `xZ`, where sketch-Y runs
   DOWNWARD in the model and the obvious spelling builds the feature under the
-  body. `revolve_profile` and the old sweep_handle each shipped with exactly that
+  body. revolve_profile and the old sweep_handle each shipped with exactly that
   defect.
 - **THE FEET OF A RAISED RIB ARE BURIED.** `ATTACHMENT`'s rule, applied one
   action further on: two solids that merely touch along a face are two solids,
@@ -2465,12 +2466,12 @@ checkout rather than a worktree, per the installer's own warning. All three
 self-test groups passed on the first run, no template changed:
 
 - **`perforate_surface`** — *"a perforated bowl: holes drilled through a round
-  side"*: `revolve_profile` -> `shell_body` -> `perforate_surface` (16 holes,
+  side"*: revolve_profile -> `shell_body` -> `perforate_surface` (16 holes,
   2 rings, through the wall on a 16.7° taper). Left 1 body, and the genus
   check the action stands on — every hole actually broke into the cavity
   rather than stopping short or missing the wall — held.
 - **`radial_ribs`** — *"a ribbed boss: fins that fade out, then a band of
-  grooves"*: `revolve_profile` -> `radial_ribs` (raise, 6 ribs fading to
+  grooves"*: revolve_profile -> `radial_ribs` (raise, 6 ribs fading to
   nothing at the top) -> `radial_ribs` (cut, 8 grooves on the plain shoulder
   above them). Left 1 body: every raised rib's foot fused rather than merely
   touching, and the grooves opened no passage into the boss.
@@ -2634,7 +2635,7 @@ actions that exist:
 
 | | |
 |---|---|
-| SUBTRACT THE NEGATIVE | model the void as a solid and cut it — `extrude_outline`/`revolve_outline` + `combine`, or `clear_void` |
+| SUBTRACT THE NEGATIVE | model the void as a solid and cut it — `extrude_outline`/`revolve_outline` + `combine`, or clear_void |
 | BUILD THE COMPLEMENT | nothing cuts on a slant, so an inclined face is a WEDGE you subtract |
 | DECOMPOSE AND UNION | two overlapping primitives joined beat one clever profile |
 | MAKE THE HARD FEATURE SEPARATELY | the old sweep_handle's move, and it is not special to handles |
@@ -3119,7 +3120,7 @@ signatures plus the `made by` line that names what returns the type. See **The
 pull path could not answer the question that killed a run** below for both.
 
 
-## `revolve_profile` hung every body it built below the origin, and stacking a second one on top turned a water bottle inside out
+## revolve_profile hung every body it built below the origin, and stacking a second one on top turned a water bottle inside out
 
 `20260818_183101` ("Design a usable water bottle") is the furthest a NEW run
 has reached since `20260813_233134` — through the whole geometry phase to
@@ -3149,7 +3150,7 @@ moment a second body stacks on top, which this run was the first to do.
 
 The stacking made it visible in a way a solid render still passed inspection
 on. The neck's own hand-written revolve (step 09/10, `run_script`, because at
-the time `revolve_profile` could only ever stand a piece on z=0 and the catalog
+the time revolve_profile could only ever stand a piece on z=0 and the catalog
 had no way to express a second one) continued the SAME wrong
 sign the catalog action modeled — `(0, body_height)` to
 `(neck_dia/2, body_height+neck_height)`, POSITIVE, "counting up" the way the
@@ -3195,7 +3196,7 @@ landed the right way up" advice the cheatsheet already gave for the
 single-piece case, made free.
 
 **And the stacked piece is now an ACTION rather than advice.**
-`revolve_profile` takes `base_z_mm` — `coord` rather than `mm`, like `loft`'s
+revolve_profile takes `base_z_mm` — `coord` rather than `mm`, like `loft`'s
 own, because the first piece of every vessel sits at 0 and `mm` refuses it — so
 the second revolve no longer has to be hand-written at all. That matters more
 than the convenience: hand-writing it is precisely where the sign convention
@@ -4116,7 +4117,7 @@ for, `outer_vertical` is the safe value and `vertical` is the dangerous one.
 That guard's own message has been telling builders to *"narrow `where` to the
 outer edges"* since PR #179, **naming a value that did not exist** — the
 note-promises-what-the-template-cannot-build defect this file records for
-`revolve_curved_profile` and `loft`, arriving in an error string.
+revolve_curved_profile and `loft`, arriving in an error string.
 
 Four things are load-bearing:
 
@@ -4151,7 +4152,7 @@ executed against real Fusion.
 **Its placement guard now covers x and y, and that is not symmetry with z.** A
 CENTRED rectangle is symmetric about both axes, so a sketch plane whose axes
 were swapped or reversed drew the IDENTICAL loop and nothing could tell —
-the old sweep_handle and `revolve_profile` each shipped exactly that defect on a
+the old sweep_handle and revolve_profile each shipped exactly that defect on a
 plane that had "worked" for a symmetric case. The moment a centre is off-origin
 the mistake has somewhere to show. A rounded corner is tangent to both sides
 and so moves no extent, which makes the check an identity rather than a
@@ -4624,7 +4625,7 @@ before it costs a Fusion round-trip, which is what that check is for.
 
 ## A closed loop is not a SIMPLE loop, and profile_of() used to guess
 
-Every profile-based action in the catalog — every `revolve_profile`,
+Every profile-based action in the catalog — every revolve_profile,
 `extrude_rectangle`, `hole`, `cut_pocket`, `counterbore`, `loft` section,
 `pin_socket` shank and socket — rests on the same two helpers: `poly()` draws
 a closed loop from mm points, `profile_of(sketch)` hands back the region to
@@ -4676,7 +4677,7 @@ SWIG object, nothing that could differ across a Fusion version. Driven every
 existing catalog template's actual point lists by hand rather than assumed:
 every `poly()` call in `fusion_actions.py` builds a straight-sided quad or a
 regular N-gon from slots that are already individually validated (a `mm` slot
-refuses `<= 0`, `to_z_mm > from_z_mm` is checked before `clear_void` ever
+refuses `<= 0`, `to_z_mm > from_z_mm` is checked before clear_void ever
 sketches), so none of them can trip either new guard — confirmed by running
 the full suite, `test_actions.py` included, unchanged. `tests/test_addin_helpers.py`
 execs the real helper source (as it already did for the 0-profile case) and

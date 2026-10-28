@@ -141,7 +141,7 @@ MUG_PLAN = {
                    {"name": "wall", "value_mm": 3.5}],
     "steps": [
         "1. [user_parameters] body_dia 85, foot_dia 72, height 95, wall 3.5",
-        "2. [revolve_profile] Revolve Ø85 at the rim tapering to Ø72 at the "
+        "2. [revolve_outline] Revolve Ø85 at the rim tapering to Ø72 at the "
         "foot, 95 tall -> solid 'Mug'",
         "3. [shell_body] Shell 'Mug', wall 3.5, open at the top; the cavity "
         "runs 91.5 deep",
@@ -155,9 +155,9 @@ BUILD = [
         {"action": "user_parameters",
          "args": {"names": ["body_dia", "foot_dia", "height", "wall"],
                   "values_mm": [85, 72, 95, 3.5]}},
-        {"action": "revolve_profile",
-         "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
-                  "height_mm": 95}},
+        {"action": "revolve_outline",
+         "args": {"body_name": "Mug",
+                  "stations_mm": "36,0; 39.25,47.5; 42.5,95"}},
         {"action": "shell_body",
          "args": {"body_name": "Mug", "wall_mm": 3.5, "open_face": "top"}}]},
     {"tool": "run_action", "plan_step": 4, "action": "sweep",
@@ -219,9 +219,9 @@ section("A batch that fails is rolled back whole, by the kernel's own revert")
 # cannot, and the design must end as the mug stood BEFORE the batch: the
 # fillet undone by a real revert, not merely never shown.
 outcome, ctx = drive("geometryAgent", "geometry", MUG_PLAN, [
-    {"tool": "run_action", "action": "revolve_profile",
-     "args": {"body_name": "Mug", "rim_dia_mm": 85, "foot_dia_mm": 72,
-              "height_mm": 95}},
+    {"tool": "run_action", "action": "revolve_outline",
+     "args": {"body_name": "Mug",
+              "stations_mm": "36,0; 39.25,47.5; 42.5,95"}},
     {"tool": "run_actions", "actions": [
         {"action": "fillet_edges",
          "args": {"body_name": "Mug", "radius_mm": 1, "where": "top"}},

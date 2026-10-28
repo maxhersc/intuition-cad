@@ -37,9 +37,19 @@ check("it keeps its settings in its OWN folder, not a FreeCAD the user has",
       or str(INFO.get("settings", "")).startswith(str(TMP / "home")), INFO)
 check("it names its own Python, which is not Athena's",
       str(INFO.get("python", "")).startswith("3.") and INFO.get("pid"), INFO)
+
+
+def frustum(name, rim_dia, foot_dia, height, base_z=0.0):
+    """`revolve_profile`'s shape, which left the catalog (OBJECT_TOOLS.md step
+    4): the straight run is `revolve_outline` with its middle station stated."""
+    return (f"ops.revolve_outline(body_name='{name}', stations_mm='"
+            f"{foot_dia / 2:g},{base_z:g}; {(foot_dia + rim_dia) / 4:g},"
+            f"{base_z + height / 2:g}; {rim_dia / 2:g},{base_z + height:g}')")
+
+
 described = K.request("describe")
 check("it lists the operations it has",
-      {"revolve_profile", "shell_body", "fillet_edges", "sweep",
+      {"revolve_outline", "shell_body", "fillet_edges", "sweep",
        "combine", "delete_bodies"} <= set(described.get("ops", [])),
       described.get("ops"))
 check("a fresh design is empty",
@@ -148,8 +158,7 @@ check("a name that is nothing at all is still reported as such",
 section("Body makers")
 
 fresh()
-reply = ok("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, "
-           "foot_dia_mm=72.0, height_mm=95.0)")
+reply = ok(frustum("Mug", 85.0, 72.0, 95.0))
 mug = body(reply["state"], "Mug")
 check("a tapered revolve weighs its frustum: 460.83 cm3",
       mug["volume_cm3"] == 460.8337, mug["volume_cm3"])
@@ -166,10 +175,8 @@ check("a hand-written script cannot make a second 'Mug' either",
       "already exists" in refused("add_body('Mug', Part.makeBox(1, 1, 1))"))
 check("a second body under the same name is REFUSED, never renamed",
       "already exists" in refused(
-          "ops.revolve_profile(body_name='Mug', rim_dia_mm=60.0, "
-          "foot_dia_mm=60.0, height_mm=20.0)"))
-state = ok("ops.revolve_profile(body_name='Neck', rim_dia_mm=28.0, "
-           "foot_dia_mm=28.0, height_mm=20.0, base_z_mm=91.0)")["state"]
+          frustum("Mug", 60.0, 60.0, 20.0)))
+state = ok(frustum("Neck", 28.0, 28.0, 20.0, 91.0))["state"]
 check("a second piece stands at the height it was given",
       body(state, "Neck")["bounding_box_mm"]["min"][2] == 91.0
       and body(state, "Neck")["bounding_box_mm"]["max"][2] == 111.0,
@@ -200,8 +207,7 @@ check("a corner radius of half the short side is refused",
 section("Shell: a vessel is hollow AND open")
 
 fresh()
-ok("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, foot_dia_mm=72.0, "
-   "height_mm=95.0)")
+ok(frustum("Mug", 85.0, 72.0, 95.0))
 reply = ok("ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
 mug = body(reply["state"], "Mug")
 check("the shell removes the inside: 460.8 -> 90.2 cm3",
@@ -277,8 +283,8 @@ check("a body that does not exist is named, with what does exist",
 # 20261012_204700: a builder re-ran a finished shell three times on a hollow
 # vase and was told, each time, to build the cavity as a separate solid.
 fresh()
-ok("ops.revolve_curved_profile(body_name='Vase', rim_dia_mm=38, "
-   "foot_dia_mm=46, height_mm=200, bulge_mm=18, profile_kind='arc')")
+ok("ops.revolve_outline(body_name='Vase', stations_mm="
+   "'23,0,18; 19,200')")
 ok("ops.shell_body(body_name='Vase', wall_mm=4, open_face='top')")
 why = refused("ops.shell_body(body_name='Vase', wall_mm=4, open_face='top')")
 check("a second shell of a hollow body says it is ALREADY HOLLOW, and not to "
@@ -287,8 +293,8 @@ check("a second shell of a hollow body says it is ALREADY HOLLOW, and not to "
 check("...and does not send the builder to build the cavity as its own solid",
       "its own solid" not in why, why)
 fresh()
-ok("ops.revolve_curved_profile(body_name='Solid', rim_dia_mm=38, "
-   "foot_dia_mm=46, height_mm=200, bulge_mm=18, profile_kind='arc')")
+ok("ops.revolve_outline(body_name='Solid', stations_mm="
+   "'23,0,18; 19,200')")
 check("a SOLID body's cap is not taken for a rim (the check cannot fire on a "
       "shell that works)",
       refused("_s = model.shape_of(model.get_body('Solid'))\n"
@@ -492,10 +498,9 @@ check("a named body is deleted and the other is untouched",
       names(reply["state"]) == ["Post"], names(reply["state"]))
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("A swept loop meets the body, and clear_void takes back what reached the cavity")
+section("A swept loop meets the body")
 
-MUG = ("ops.revolve_profile(body_name='Mug', rim_dia_mm=85.0, "
-       "foot_dia_mm=72.0, height_mm=95.0)\n"
+MUG = (frustum("Mug", 85.0, 72.0, 95.0) + "\n"
        "ops.shell_body(body_name='Mug', wall_mm=3.5, open_face='top')")
 # a Ø11 loop whose two ends are driven in through the wall, into the cavity
 LOOP = ("ops.sweep(body_name='Mug', path_points_mm=[(30, 0, 80), (75, 0, 50), "
@@ -514,41 +519,6 @@ check("it shares volume with the wall rather than touching it",
       reply["stdout"])
 check("the cavity is still open",
       mug["top_opening_mm2"] > 4000, mug["top_opening_mm2"])
-breached = mug["volume_cm3"]
-# The void is stated a hair INSIDE the true cavity (Ø78.12 at the rim,
-# Ø65.46 at the floor), so it cannot shave the wall: whatever it removes is
-# the loop. That matters: stated a hundredth too wide it shaved 10 mm3 of wall
-# and this check passed with the ends never driven through at all.
-reply = ok("ops.clear_void(body_name='Mug', inner_dia_mm=78.0, "
-           "from_z_mm=3.5, to_z_mm=96.0, inner_dia_bottom_mm=65.4)")
-removed = round((breached - body(reply["state"], "Mug")["volume_cm3"]) * 1000)
-check("clear_void takes back the loop's ends that reached into the cavity",
-      "was sticking into it" in reply["stdout"] and removed > 100,
-      (removed, reply["stdout"]))
-check("and the loop is still a loop on one lump",
-      body(reply["state"], "Mug")["through_holes"] == 1
-      and body(reply["state"], "Mug")["disjoint_lumps"] == 1)
-reply = ok("ops.clear_void(body_name='Mug', inner_dia_mm=78.0, "
-           "from_z_mm=3.5, to_z_mm=96.0, inner_dia_bottom_mm=65.4)")
-check("run again on a clear cavity it removes nothing and PASSES",
-      "nothing had intruded" in reply["stdout"], reply["stdout"])
-check("a void starting at the floor's underside is refused: it takes the floor",
-      "takes the floor with it" in refused(
-          "ops.clear_void(body_name='Mug', inner_dia_mm=78.0, from_z_mm=0.0, "
-          "to_z_mm=96.0)"))
-fresh()
-ok(MUG)
-# The live run that first met this: a mug with a 1.5 mm foot recess under a
-# 3 mm floor, and a void stated from z=1.5. That is above the body's lowest
-# point, so the bottom check cannot see it; the hole count does.
-ok("ops.revolve_profile(body_name='Plug', rim_dia_mm=55, foot_dia_mm=55, "
-   "height_mm=1.5)\n"
-   "ops.combine(target_body='Mug', tool_body='Plug', operation='cut')")
-why = refused("ops.clear_void(body_name='Mug', inner_dia_mm=60.0, "
-              "from_z_mm=1.5, to_z_mm=96.0)")
-check("a void started inside the floor is refused, and told where the floor is",
-      "opened 1 new hole" in why and "solid up to z=3.50 on the axis" in why
-      and "start it at from_z_mm=3.50" in why, why)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Curved and stepped revolves weigh what their outline says")
@@ -615,28 +585,6 @@ check("a negative radius is refused",
       "wrong side of the axis" in refused(
           "ops.revolve_outline(body_name='X', "
           "stations_mm=[(10, 0), (-5, 20)])"))
-
-fresh()
-reply = ok("ops.revolve_curved_profile(body_name='Vase', rim_dia_mm=60, "
-           "foot_dia_mm=60, height_mm=100, bulge_mm=10)")
-vase = body(reply["state"], "Vase")
-check("a positive bulge swells: wider than its rim, heavier than a cylinder",
-      vase["bounding_box_mm"]["max"][0] == 40.0 and vase["volume_cm3"] == 426.3521,
-      vase)
-reply = ok("ops.revolve_curved_profile(body_name='Waist', rim_dia_mm=60, "
-           "foot_dia_mm=60, height_mm=100, bulge_mm=-10, profile_kind='spline')")
-waist = body(reply["state"], "Waist")
-check("a negative bulge waists: no wider than its rim, lighter than a cylinder",
-      waist["bounding_box_mm"]["max"][0] == 30.0 and waist["volume_cm3"] < 282.7,
-      waist)
-check("a bulge too small to curve anything is refused",
-      "too small to curve" in refused(
-          "ops.revolve_curved_profile(body_name='X', rim_dia_mm=60, "
-          "foot_dia_mm=60, height_mm=100, bulge_mm=0.01)"))
-check("a waist that crosses the axis is refused",
-      "crosses the axis" in refused(
-          "ops.revolve_curved_profile(body_name='X', rim_dia_mm=20, "
-          "foot_dia_mm=20, height_mm=100, bulge_mm=-12)"))
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Outlines, polygons, ovals and lofts")
@@ -1451,7 +1399,7 @@ section("On the surface the body has, not a cone through two diameters")
 # the plan stated, so they ran up through the cavity and were refused eight
 # times. Every body here is a `revolve_outline` turned and then shelled, so
 # nothing depends on which action made the surface: the bulge is the same arc
-# the run's `revolve_curved_profile` made, through (23, 0), (39, 100) and
+# the run's `revolve_curved_profile` (since removed) made, through (23, 0), (39, 100) and
 # (19, 200), and a `revolve_outline` bulge is the sagitta at the chord's
 # midpoint. Each body's radius at any height is known here by arithmetic,
 # without asking the kernel anything.
@@ -1512,25 +1460,6 @@ def inside(name, points):
 def grown(reply, name, before):
     return body(reply["state"], name)["volume_cm3"] * 1000 - before
 
-
-# ── the run itself ──
-# This one case builds the vase with `revolve_curved_profile`, as run
-# 20261012_204700 did, and sends the builder's own call. It goes with that
-# action: when the action is removed, delete this case; the ones below build
-# the same arc with `revolve_outline`.
-fresh()
-ok("ops.revolve_curved_profile(body_name='VaseShellOuter', rim_dia_mm=38, "
-   "foot_dia_mm=46, height_mm=200, bulge_mm=18, profile_kind='arc')")
-ok("ops.shell_body(body_name='VaseShellOuter', wall_mm=4, open_face='top')")
-reply = ok("ops.radial_ribs(body_name='VaseShellOuter', count=8.0, "
-           "from_z_mm=4.0, to_z_mm=196.0, surface_dia_bottom_mm=46.0, "
-           "surface_dia_top_mm=38.0, thickness_mm=1.0, height_bottom_mm=1.0, "
-           "height_top_mm=1.0, operation='raise')")
-check("the run's own call, refused there because the ribs went 0 -> 8 "
-      "holes, builds and opens none",
-      reply["status"] == "success"
-      and body(reply["state"], "VaseShellOuter")["through_holes"] == 0,
-      reply.get("error") or reply["stdout"])
 
 # ── the vase: ribs ──
 before = vase()
@@ -2877,4 +2806,4 @@ for took, script in SLOW:
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=470))
+raise SystemExit(report(min_checks=460))

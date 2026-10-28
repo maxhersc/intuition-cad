@@ -1040,7 +1040,7 @@ belly has a size and a position. The plan is internally complete.
 
 ### What was actually wrong: the catalog told it to
 
-`revolve_curved_profile`'s planner note read, verbatim:
+revolve_curved_profile's planner note read, verbatim:
 
 > Reach for this whenever the side is not a straight line: a waist that narrows
 > to hand width and flares again, **a shoulder that swells before the neck, a
@@ -1090,12 +1090,12 @@ The one thing the note named as the reason to reach for it is the one thing it
 cannot do, and a planner that took the advice would get a straight taper
 silently, with the template confirming it.
 
-What `loft` actually has that `revolve_profile` does not is `base_z_mm`: it
+What `loft` actually has that revolve_profile does not is `base_z_mm`: it
 builds the frustum BETWEEN TWO HEIGHTS, so it is the action for a piece that
 stacks — a neck standing on a body, a flared foot under one. The note now says
 that, says the side is straight, carries `ATTACHMENT`'s overlap rule (a piece
 that merely touches leaves two bodies, at the action most likely to stack one),
-and routes a non-straight side to `revolve_curved_profile` or `revolve_outline`.
+and routes a non-straight side to revolve_curved_profile or `revolve_outline`.
 
 Pinned the same way: `test_actions` reads the frustum formula and the raise out
 of the rendered template, so the note cannot claim a shape the code denies. All

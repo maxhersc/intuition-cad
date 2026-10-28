@@ -1658,7 +1658,7 @@ _ctx_marked = pipeline.PipelineContext(brief="x")
 # A plan marks its own handful of actions, not the whole catalog: the saving
 # is the slot detail of the actions it does not name.
 _ctx_marked.plan = {"steps": [f"{i}. [{a}] x" for i, a in enumerate(
-    ["user_parameters", "revolve_profile", "shell_body", "hole",
+    ["user_parameters", "extrude_rectangle", "shell_body", "hole",
      "fillet_edges", "chamfer_edges"], 1)]}
 _prose_len = len(pipeline._builder_instructions("geometryAgent", _ctx_prose))
 _marked_len = len(pipeline._builder_instructions("geometryAgent", _ctx_marked))
@@ -2035,5 +2035,25 @@ check("the scorer takes only the FreeCAD binary's location from Athena",
       sorted(_imports(ROOT / "benchmark" / "scorer.py") & _ATHENA))
 check("the fixture parts are built without Athena too",
       not (_imports(ROOT / "tests" / "_benchmark_fixtures.py") & _ATHENA))
+
+
+section("a worked example in a prompt is an action the catalog has, filled as it takes")
+# The geometry prompt's batch example named `revolve_profile` after it was
+# removed (OBJECT_TOOLS.md step 4) and nothing failed: the marker check reads
+# `[brackets]`, not `{"action": ...}` JSON. Every such example is held to the
+# catalog's ids, and `revolve_outline`'s to its own three-station minimum.
+import json as _json_ex  # noqa: E402
+
+for _name, _mod in agents.AGENTS.items():
+    for _m in re.finditer(r'\{"action": "(\w+)", "plan_step": \d+, "args": (\{.*?\})\}',
+                          _mod.INSTRUCTIONS, re.S):
+        _aid, _blob = _m.group(1), _m.group(2)
+        check(f"{_name}: the example action `{_aid}` is in the catalog",
+              _aid in _catalog.ids(), _aid)
+        if _aid == "revolve_outline":
+            _args = _json_ex.loads(_blob)
+            check(f"{_name}: the revolve_outline example states three stations",
+                  len([p for p in _args["stations_mm"].split(";") if p.strip()]) >= 3,
+                  _args)
 
 raise SystemExit(report(min_checks=462))

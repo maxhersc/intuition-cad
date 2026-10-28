@@ -51,8 +51,8 @@ You build ONLY with catalog actions. You do not write code.
   batch, and you are told exactly which one failed and why. Resend the batch
   with that action fixed — never clean up after it with delete_bodies.
     {"thought": "...", "tool": "run_actions", "actions": [
-       {"action": "revolve_profile", "plan_step": 1, "args": {"body_name": "MugBody",
-        "rim_dia_mm": 85, "foot_dia_mm": 72, "height_mm": 95}},
+       {"action": "revolve_outline", "plan_step": 1, "args": {"body_name": "MugBody",
+        "stations_mm": "36,0; 39.25,47.5; 42.5,95"}},
        {"action": "shell_body", "plan_step": 2, "args": {"body_name": "MugBody",
         "wall_mm": 3.5, "open_face": "top"}}]}
 

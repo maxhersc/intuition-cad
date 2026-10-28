@@ -139,7 +139,7 @@ sufficient (see above).
 backend, so nothing new gets a Fusion template: not an action, the core API,
 the editor or the parts library. A new catalog action is a kernel operation
 (`kernel/athena_kernel/ops.py`) marked `Action.kernel_only=True`; Fusion
-neither lists nor renders it. `tests/test_fusion_freeze.py` pins the 40
+neither lists nor renders it. `tests/test_fusion_freeze.py` pins the 37
 actions that still have a template and fails when another gains one. A Fusion
 bug is fixed only if it blocks the fillet measurement (§11, step 3).
 
