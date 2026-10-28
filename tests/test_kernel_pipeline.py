@@ -117,8 +117,9 @@ for action in operations:
     # contract, so those are compared as optional on both sides
     skip = {s.name for s in action.slots if s.kernel_optional}
     slots = {s.name: s.required and s.name not in skip for s in action.slots}
+    injected = set(fusion_actions.KERNEL_INJECTED.get(action.id, ()))
     params = {p["name"]: p["required"] and p["name"] not in skip
-              for p in described["signatures"][action.id]}
+              for p in described["signatures"][action.id] if p["name"] not in injected}
     check(f"`{action.id}`: the action's slots are the operation's arguments",
           slots == params, (slots, params))
 check("and that loop ran over every ported action",

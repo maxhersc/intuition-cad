@@ -25,7 +25,7 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
 from . import (PROTOCOL, assembly, guard, helpers, measure, mesh,  # noqa: E402
-               model, ops, pick, render, state)
+               model, ops, parts, pick, render, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
@@ -320,7 +320,10 @@ def handle_export(request):
     """Write the bodies to STEP, STL or 3MF, chosen by the path's extension."""
     path = str(request.get("path") or "")
     names = request.get("bodies")
-    objs = [o for o in model.bodies() if not names or o.Label in names]
+    # a placed `reference` is there to check a fit, not to be made: left out
+    # unless it is asked for by name
+    objs = [o for o in model.bodies()
+            if (o.Label in names if names else not parts.is_reference(o))]
     if not objs:
         raise model.KernelError("there is nothing to export")
     ext = os.path.splitext(path)[1].lower()

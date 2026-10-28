@@ -102,6 +102,9 @@ class Slot:
                 checked where it runs, against the body it selects on.
       ``points3``   a PATH in 3-D: ``x,y,z; x,y,z; ...`` in mm, or a list of
                 (x, y, z) triples. Rendered as a list of tuples.
+      ``line``  one line of structured text a kernel operation reads itself
+                (a revision, a list of mates): up to 400 characters, rendered
+                as a repr'd string and never code, refused with a newline.
       ``text``  a LABEL a person reads — spaces and punctuation and all. Still
                 rendered as a repr'd string, so it is a literal and never
                 code, and still refused if it carries a newline or a control
@@ -300,6 +303,19 @@ def _render_value(slot: Slot, value: object) -> str:
                     f"`{slot.name}` point {index} is not finite.")
             cleaned3.append(numbers)
         return repr(cleaned3)
+
+    if slot.kind == "line":
+        text = " ".join(str(value).split())
+        if not text:
+            raise ActionError(f"`{slot.name}` is empty ({slot.describe}).")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in str(value).strip()
+               if ch not in "\t"):
+            raise ActionError(f"`{slot.name}` contains a newline or a control "
+                              f"character. It is one line.")
+        if len(text) > 400:
+            raise ActionError(f"`{slot.name}` is {len(text)} characters; one "
+                              f"line of 400 at most.")
+        return repr(text)
 
     if slot.kind == "text":
         label = str(value).strip()
@@ -662,7 +678,13 @@ KERNEL_PORTED = frozenset({
     "make_component", "unfile_component", "joint", "joint_limit",
     "pin_socket", "hinge",
     "spur_gear", "stack_gear", "motion_link", "gear_train", "assemble_gears",
+    "place_part",
 })
+
+
+#: Arguments the harness fills in itself when it renders an action for the
+#: kernel, so the operation has them and the action has no slot for them.
+KERNEL_INJECTED = {"place_part": ("spec",)}
 
 
 def _kernel_call(action: Action, values: dict[str, str]) -> str:
@@ -678,7 +700,24 @@ def _kernel_call(action: Action, values: dict[str, str]) -> str:
             f"`{action.id}` is not available on the CAD kernel yet. The "
             f"actions it has are: {', '.join(sorted(KERNEL_PORTED))}.")
     args = ", ".join(f"{name}={literal}" for name, literal in values.items())
+    if action.id == "place_part":
+        args += ", spec=" + repr(_part_spec(values))
     return f"ops.{action.id}({args})"
+
+
+def _part_spec(values: dict[str, str]) -> dict:
+    """`place_part`'s entry as numbers: the kernel holds no parts library, so
+    the id and revision are resolved HERE, and a recipe step that names a
+    revision the library no longer has fails at render, by name."""
+    import ast as _ast
+
+    import parts_library
+    raw = {k: _ast.literal_eval(v) for k, v in values.items()}
+    try:
+        return parts_library.solid_spec(raw["part_id"], raw["revision"],
+                                        raw.get("length_mm"))
+    except parts_library.PartError as exc:
+        raise ActionError(str(exc)) from None
 
 
 def _kernel_macro(action: Action, values: dict[str, str]) -> str:
@@ -3069,6 +3108,53 @@ if root.bRepBodies.count > bodies_before:
                  default="engrave"),
             Slot("rotate_deg", "deg", "turn the text on the face",
                  required=False, default=0.0),
+        ),
+        template="",
+    ),
+    Action(
+        id="place_part",
+        purpose="Put a real part from the parts library (a screw, nut or "
+                "washer) in the design, positioned by what it goes against: "
+                "its solid is built from the library's sourced numbers.",
+        planner_note="Look the part up with `part` first and copy its id and "
+                     "its revision EXACTLY. mates is one line: interface="
+                     "Body:selector pairs separated by ';'. A screw or nut "
+                     "needs TWO: a seat (the flat face it rests on) and an "
+                     "axis (the hole or cylinder it lines up with), e.g. "
+                     "`head_seat=Plate:faces(normal=\"+z\", at=\"max z\"); "
+                     "shank=Plate:faces(kind=\"cylinder\", dia=3.4)`. Each "
+                     "selector must match exactly ONE face. Interfaces: a "
+                     "screw has head_seat and shank; a nut has bore, seat "
+                     "and seat_top; a washer the same. A screw takes "
+                     "length_mm (chosen per use). role reference is for "
+                     "checking the fit and is not exported; component is a "
+                     "part of the product. The mates that do not fix the "
+                     "part, or that disagree, are refused and nothing "
+                     "changes. A placed part is checked with the `fit` "
+                     "measurement (overlap with the design, clearance, "
+                     "depth in the hole).",
+        expect="a PlaceFeature; a new body named result_name, the library "
+               "part with its seat on the face and its axis on the hole's",
+        tags=("part", "library", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("part_id", "name", "the library entry's id, as `part` gives "
+                 "it (\"iso-4762-m3\")"),
+            Slot("revision", "line", "that entry's revision, copied exactly "
+                 "from `part`; a recipe step names the revision it was built "
+                 "against"),
+            Slot("result_name", "name", "the placed part's body name"),
+            Slot("mates", "line", "interface=Body:selector; interface="
+                 "Body:selector (a seat and an axis)"),
+            Slot("role", "enum", "reference (for fit, not exported) or "
+                 "component (a part of the product)",
+                 choices=("reference", "component"), required=False,
+                 default="reference"),
+            Slot("length_mm", "mm", "a screw's length, from under the head "
+                 "to the tip; leave out for a nut or washer",
+                 required=False, default=None),
+            Slot("spin_deg", "deg", "turn the part about its own axis "
+                 "(a hex nut's orientation)", required=False, default=0.0),
         ),
         template="",
     ),

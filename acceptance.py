@@ -75,12 +75,16 @@ KINDS: dict[str, str] = {
                     "max_mm3 (default 0).",
     "wall": "the thinnest wall, sampled by the kernel. Fields: body "
             "(optional), min_mm.",
+    "fit": "a part placed with `place_part`, measured against the design: no "
+           "overlap with anything. Fields: body (the placed part), "
+           "min_engagement_mm (a screw's depth in its hole) and/or "
+           "min_clearance_mm (optional).",
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
 
 #: Kinds answered by the kernel's measurements, not by the state.
-DEEP = ("clearance", "interference", "wall")
+DEEP = ("clearance", "interference", "wall", "fit")
 
 
 class Unavailable(Exception):
@@ -209,6 +213,16 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
                 problems.append(f"{label}: `max_mm3` is a volume, 0 or more")
                 top = 0.0
             item.update(lo=None, hi=top)
+    elif kind == "fit":
+        if "body" not in item:
+            problems.append(f"{label}: a fit is about a placed part: give its `body`")
+        for key in ("min_engagement_mm", "min_clearance_mm"):
+            if raw.get(key) is not None:
+                if _num(raw.get(key)) is None or _num(raw.get(key)) <= 0:
+                    problems.append(f"{label}: `{key}` is a length above 0")
+                else:
+                    item[key] = _num(raw.get(key))
+        item.update(lo=None, hi=None)
     elif kind == "wall":
         lo = _num(raw.get("min_mm"))
         if lo is None or lo <= 0:
@@ -272,7 +286,8 @@ def merge(current: list[dict], declared) -> tuple[list[dict] | None, list[str], 
 
 def _signature(item: dict) -> tuple:
     return tuple(item.get(k) for k in (
-        "kind", "body", "axis", "a", "b", "lo", "hi", "min_volume_mm3"))
+        "kind", "body", "axis", "a", "b", "lo", "hi", "min_volume_mm3",
+        "min_engagement_mm", "min_clearance_mm"))
 
 
 def _fmt(value) -> str:
@@ -302,6 +317,12 @@ def describe(item: dict) -> str:
         return f"overlap {item.get('a')} with {item.get('b')}: {span} mm3"
     if kind == "wall":
         return f"thinnest wall{on}: {span} mm"
+    if kind == "fit":
+        return (f"fit{on or ' of the placed part'}: no overlap"
+                + (f", {item['min_engagement_mm']:g} mm in its hole"
+                   if item.get("min_engagement_mm") else "")
+                + (f", {item['min_clearance_mm']:g} mm clear"
+                   if item.get("min_clearance_mm") else ""))
     return "a judgement"
 
 
@@ -403,6 +424,11 @@ def _deep_item(item, state, measure) -> Result:
             vol = float(got.get("total_volume_mm3", got.get("volume_mm3", 0.0)) or 0.0)
             return out(PASS if vol <= item["hi"] + _EPS["mm3"] else FAIL,
                        f"{vol:.3f} mm3 shared")
+        if kind == "fit":
+            got = measure("fit", body=item["body"],
+                          **{k: item[k] for k in ("min_engagement_mm", "min_clearance_mm")
+                             if item.get(k)})
+            return out(PASS if got.get("fits") else FAIL, str(got.get("summary", "")))
         args = {"body": item["body"]} if item.get("body") else {}
         got = measure("wall_thickness", **args)
         thin = got.get("min_mm")

@@ -12,6 +12,22 @@
   "revision": "ISO 4032 style 1 (DIN EN ISO 4032, 2013 edition as dated by fasten.it)",
   "variants": [],
   "frame": "Nut axis is Z; the bearing face is Z=0 and the nut extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
   "params": {
     "thread_dia": {
       "value": 3.0,
@@ -77,7 +93,87 @@
       ]
     }
   },
-  "interfaces": [],
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the nut's axis",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the bearing face; the axis points out of the nut, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the far face, if it is the one that rests on something",
+      "params": [
+        "across_flats",
+        "thickness"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ]
+    }
+  ],
   "keepouts": [],
   "notes": "Style 1, product grades A and B. Thickness is the maximum, with the minimum as the tolerance."
 }

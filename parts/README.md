@@ -44,3 +44,27 @@ prints every problem. `python3 parts_library.py "M3 hex nut"` shows what the
 agents are shown. A project's own `parts/` folder (same format, its own
 `sources.json` or an inline `sources` object) is merged over this set for that
 project only, and never leaves it.
+
+## Interfaces and a solid
+
+An entry may say where it mates (`interfaces`) and how to build it (`body`), and
+`place_part` then puts it in a design. Neither holds a number of its own.
+
+```json
+"interfaces": [{"name": "shank", "kind": "shaft",
+                "frame": {"origin": [0, 0, 0], "axis": [0, 0, -1]},
+                "dia": "thread_dia", "params": ["thread_dia"],
+                "status": "verified", "source": ["fastenit-iso4762", "torqbolt-iso4762"]}],
+"body": [{"op": "add", "shape": "cylinder", "dia": "thread_dia", "z0": "-length", "z1": 0},
+         {"op": "cut", "shape": "hex_prism", "across_flats": "hex_socket_size",
+          "z0": "head_height - socket_depth_min", "z1": "head_height"}]
+```
+
+- A frame's `origin` and `axis` are in the part's own frame; each value is 0, 1, -1,
+  a parameter's name or a formula over parameters (`+ - * /`). A `seat`'s axis points
+  OUT of the part, toward what it rests on; a `shaft` runs along its axis into a hole.
+- A `body` step adds or cuts a `cylinder` (`dia`) or a `hex_prism` (`across_flats`)
+  between `z0` and `z1` along Z. `length` is the one name that is not a parameter: a
+  screw's length is chosen per use (`length_mm` of `place_part`).
+- An interface's `status` and `source` are those of the parameters it is made of. If
+  the entry lacks a number an interface or the body needs, leave that out.

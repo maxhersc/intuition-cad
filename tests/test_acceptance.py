@@ -150,6 +150,53 @@ if True:
               state(body(), {"name": "Bad", "error": "x"}))["n"].status == A.PASS)
 
     # ═══════════════════════════════════════════════════════════════════════
+    section("fit: a placed library part, measured by the kernel's `fit`")
+    # ═══════════════════════════════════════════════════════════════════════
+    for what, raw in {
+        "a fit naming no body": {"id": "f", "says": "s", "kind": "fit"},
+        "an engagement of zero": {"id": "f", "says": "s", "kind": "fit", "body": "Base",
+                                  "min_engagement_mm": 0},
+        "a clearance that is not a number": {"id": "f", "says": "s", "kind": "fit", "body": "Base",
+                                             "min_clearance_mm": "some"},
+    }.items():
+        got, problems = A.normalise_item(raw)
+        check(f"refused: {what}", got is None and problems)
+    fit_item = item(id="f", says="the screw seats", kind="fit", body="Base",
+                    min_engagement_mm=4, min_clearance_mm=0.2)
+    check("a fit keeps its two minimums", fit_item["min_engagement_mm"] == 4.0
+          and fit_item["min_clearance_mm"] == 0.2 and A.describe(fit_item) ==
+          "fit of Base: no overlap, 4 mm in its hole, 0.2 mm clear", A.describe(fit_item))
+    fit_asked = []
+
+    def fitter(query, **args):
+        fit_asked.append((query, args))
+        return {"fits": False, "summary": "Base overlaps Lid by 3.000 mm3"}
+
+    r = one([fit_item], two, measure=fitter)
+    check("a fit the kernel says does not fit FAILS, with the kernel's own sentence",
+          r["f"].status == A.FAIL and "overlaps Lid by 3.000 mm3" in r["f"].measured, r["f"].measured)
+    check("  the body and both minimums are what the kernel is asked",
+          fit_asked == [("fit", {"body": "Base", "min_engagement_mm": 4.0, "min_clearance_mm": 0.2})], fit_asked)
+    check("a fit the kernel says holds PASSES",
+          one([fit_item], two, measure=lambda q, **a: {"fits": True, "summary": "ok"})["f"].status == A.PASS)
+    fit_asked.clear()
+    one([item(id="g", says="s", kind="fit", body="Base")], two,
+        measure=lambda q, **a: fit_asked.append(a) or {"fits": True, "summary": ""})
+    check("a fit asked for no minimums sends none", fit_asked == [{"body": "Base"}], fit_asked)
+    check("a fit on a body the part does not have fails before the kernel is asked",
+          one([item(id="g", says="s", kind="fit", body="Ghost")], two, measure=fitter)["g"].status == A.FAIL)
+    check("without a measure a fit is NOT CHECKED, the cheap pass",
+          one([fit_item], two)["f"].status == A.UNCHECKED)
+
+    def cannot(q, **a):
+        raise A.Unavailable("Athena's own CAD is needed to measure this")
+    check("on Fusion, which has no `fit`, it is NOT MEASURED, never a pass",
+          one([fit_item], two, measure=cannot)["f"].status == A.UNMEASURED)
+    merged, _, notes = A.merge([fit_item], [{**fit_item, "min_engagement_mm": 2}])
+    check("loosening the engagement is a revision, reported with what it first said",
+          merged[0].get("revised") == 1 and notes, merged)
+
+    # ═══════════════════════════════════════════════════════════════════════
     section("geometry kinds ask the kernel, and say so when they cannot")
     # ═══════════════════════════════════════════════════════════════════════
     asked = []
@@ -272,4 +319,4 @@ if True:
     check("the digest names the failing item and what is not measured yet",
           "failing: ribs (12 faces)" in A.digest(res) and "pretty" in A.digest(res))
     check("an empty list reports nothing", A.report([], []) == "" and A.digest([]) == "")
-raise SystemExit(report(min_checks=80))
+raise SystemExit(report(min_checks=92))

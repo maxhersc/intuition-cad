@@ -12,6 +12,22 @@
   "revision": "ISO 7089 normal series, product grade A (DIN EN ISO 7089, 11/2000 as dated by fasten.it)",
   "variants": [],
   "frame": "Washer axis is Z; one face is Z=0 and the washer extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "outer_dia",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "inner_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
   "params": {
     "inner_dia": {
       "value": 6.4,
@@ -62,7 +78,87 @@
       ]
     }
   },
-  "interfaces": [],
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "inner_dia",
+      "note": "the washer's axis",
+      "params": [
+        "inner_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7089",
+        "torqbolt-iso7089"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "one face; the axis points out of the washer, toward what it rests on",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7089",
+        "torqbolt-iso7089"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "the other face",
+      "params": [
+        "outer_dia",
+        "thickness"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7089",
+        "torqbolt-iso7089"
+      ]
+    }
+  ],
   "keepouts": [],
   "notes": "fasten.it labels the bore 'd' and the outside diameter 'd1'; torqbolt follows the standard's d1 (bore) and d2 (outside). Here they are inner_dia and outer_dia."
 }

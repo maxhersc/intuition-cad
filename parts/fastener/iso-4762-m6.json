@@ -14,6 +14,29 @@
   "revision": "ISO 4762 (DIN EN ISO 4762, 2004 edition as dated by fasten.it); product grade A, coarse pitch",
   "variants": [],
   "frame": "Screw axis is Z; the underside of the head is Z=0 and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "head_dia",
+      "z0": 0,
+      "z1": "head_height"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-length",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "hex_prism",
+      "across_flats": "hex_socket_size",
+      "z0": "head_height - socket_depth_min",
+      "z1": "head_height"
+    }
+  ],
   "params": {
     "thread_dia": {
       "value": 6.0,
@@ -88,7 +111,60 @@
       "status": "verified"
     }
   },
-  "interfaces": [],
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia",
+      "note": "the underside of the head; the axis points out of the screw, toward the face it rests on",
+      "params": [
+        "head_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ]
+    }
+  ],
   "keepouts": [],
   "notes": "Dimensions are the standard's maxima for the head and nominal for the socket, with the stated tolerance as deviations from that value."
 }
