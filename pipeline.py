@@ -363,6 +363,8 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         "note":         {"text": str},
         "inspect":      {},
         "research":     {"question": str},
+        # A photo the research found, adopted as the reference photo.
+        "use_photo":    {"url": str},
         "start_design": {"brief": str},
         "revise_spec":  {"instruction": str},
         "replan":       {"instruction": str},
@@ -2029,9 +2031,9 @@ def _photo_origin(ctx: PipelineContext) -> str:
     """
     if ctx.photo_is_researched:
         return ("The photo shown to you as an image was fetched by the "
-                "research stage from the product page in the brief — it is a "
-                "picture OF the linked object, not one the user chose. Treat "
-                "it as strong evidence of what that object looks like, and not "
+                "research stage from the web (a product page in the brief, or "
+                "a photo chosen while researching) — it is a picture OF the "
+                "object, not one the user chose. Treat it as strong evidence of what that object looks like, and not "
                 "as a preference the user has stated.")
     if ctx.image_kind == "sketch":
         return ("The user drew the sketch shown to you as an image: a rough "
@@ -8291,7 +8293,9 @@ def _context_from_session(sess: "design_session.DesignSession",
                            if isinstance(r, (list, tuple)) and len(r) == 2],
         reference_image=photo,
         photo_is_researched=(sess.photo_is_researched
-                             if reference_image is None else False),
+                             if reference_image is None
+                             or str(reference_image) == str(sess.reference_image)
+                             else False),
         image_kind=sess.image_kind,
         design_notes=list(sess.design_notes or []),
         acceptance=[dict(i) for i in (sess.acceptance or []) if isinstance(i, dict)],
@@ -9119,9 +9123,14 @@ def run_pipeline(brief: str, reference_image: Path | None = None,
         # Read BEFORE `start_new_design`, which builds a fresh session and
         # would hand every run the default kind.
         kind = session.image_kind
+        # The lead's `use_photo` puts a found photo on the session; it is still
+        # a found one when the lead passes it on.
+        found = (session.photo_is_researched and reference_image is not None
+                 and str(reference_image) == str(session.reference_image))
         session.start_new_design(brief)
         ctx = PipelineContext(brief=brief, reference_image=reference_image,
-                              image_kind=kind, notes=session.pending_notes())
+                              image_kind=kind, notes=session.pending_notes(),
+                              photo_is_researched=found)
     with _metered_run(brief, reference_image, session=session, ctx=ctx) as run:
         ctx, log = run.ctx, run.log
         try:
@@ -10428,7 +10437,7 @@ def run_from(sess: "design_session.DesignSession", start: str,
 
 #: Tools that cost at most a lookup and change no geometry. They may chain,
 #: within `MAX_LEAD_STEPS`, before the turn's final call.
-LEAD_CHEAP_TOOLS = ("note", "inspect", "research", "recipe")
+LEAD_CHEAP_TOOLS = ("note", "inspect", "research", "recipe", "use_photo")
 #: Tools that start ONE pipeline run and end the turn, and the stage each
 #: enters at. `start_design` is `run_pipeline`, unchanged.
 LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
@@ -10997,6 +11006,45 @@ def _heal_recipe_labels(sess: "design_session.DesignSession") -> None:
         _save_between_runs(sess)
 
 
+def _lead_photo_offer(sess: "design_session.DesignSession") -> str:
+    """The photo a lookup found, offered to the lead for `use_photo`. "" if none."""
+    found = sess.research if isinstance(sess.research, dict) else {}
+    for shot in found.get("photos") or []:
+        if isinstance(shot, dict) and shot.get("url") and not shot.get("error"):
+            return (f" — A photo of it was found: {shot['url']} (use_photo adopts "
+                    f"it as the reference photo)")
+    return ""
+
+
+def _lead_use_photo(sess: "design_session.DesignSession", url: str) -> str:
+    """What `use_photo` returns: adopt a photo found on the web as the reference.
+
+    It becomes the session's reference photo for this turn's run and every
+    later one, saved where `/image` keeps its copy (`llm.REFERENCE_PATH`), and
+    flagged `photo_is_researched`: the prompts then say it is a picture of the
+    object found by research, not one the user chose. The source is written
+    beside the file (`reference_photo.png.source`) and shown in the transcript.
+    A refusal returns one line and changes nothing.
+    """
+    url = str(url or "").strip()
+    shot = research.fetch_reference_photo(url, llm.REFERENCE_PATH)
+    if not shot.ok:
+        return f"REFUSED: {shot.error or 'no photo was read'}"
+    try:
+        Path(shot.path + ".source").write_text(shot.url + "\n", encoding="utf-8")
+    except OSError:
+        pass                        # the attribution is also in the transcript
+    replaced = bool(sess.reference_image) and not sess.photo_is_researched
+    sess.reference_image = shot.path
+    sess.photo_is_researched = True
+    sess.image_kind = "photo"
+    _save_between_runs(sess)
+    emit("note", text=f"Using the photo from {shot.url} as the reference photo.")
+    return (f"using {shot.url} as the reference photo for every run of this "
+            f"design" + (" (it replaced the photo the user attached)"
+                         if replaced else ""))
+
+
 def lead_turn(user_input: str, history: list[dict],
               sess: "design_session.DesignSession",
               reference_image: Path | None = None) -> LeadResult:
@@ -11073,11 +11121,16 @@ def lead_turn(user_input: str, history: list[dict],
             elif tool == "recipe":
                 result = _lead_recipe(sess, decision.get("actions"))
                 looked = looked or not result.startswith("REFUSED")
+            elif tool == "use_photo":
+                result = _lead_use_photo(sess, decision["url"])
+                if not result.startswith("REFUSED"):
+                    reference_image = Path(sess.reference_image)   # replaces the user's
             else:
                 try:
                     result = run_from(sess, "research", decision["question"])
                 except EntryRefused as exc:
                     result = f"REFUSED: {exc}"
+                result += _lead_photo_offer(sess)
                 if not result.startswith("VERIFIED"):
                     # Said where the decision is made: 20261002_145703's lead
                     # read "nothing found" and asked the user for the
