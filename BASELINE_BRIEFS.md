@@ -517,3 +517,184 @@ larger" is now "at least 1.15 ×", which is how `size/profile` takes it.
   off, and each is validated by `benchmark/scorer.py` before any run.
 - **Whether these tolerances are fair to every condition.** They are a first
   guess, to be set before any run and not adjusted after seeing results.
+
+## 12. Second read, 2026-10-28
+
+An independent second read of the Pi 5 and iPhone 16 reference numbers (§8),
+asked for in §11. **Status: done for every number §8 states; nothing in §8 was
+edited.** Where the two readings differ, the conflict is listed here for the
+owner (§12.3) and nothing was changed.
+
+### 12.1 How it was done, and how independent it is
+
+- Both published drawings were fetched on 2026-10-28 with the project's
+  guarded fetcher (`research._read`, the same address guard and size cap as
+  `research.fetch`), rendered to PNG with macOS Quartz at 6x and 8x, and read
+  by eye from the rendered pages. Positions that have no label were measured
+  from pixels with Pillow, after calibrating on the drawing's own scale: the
+  Pi drawing is 1:1 on A4 (the 85 mm dimension is exactly 17.01 px/mm at 6x),
+  and the iPhone drawing's scale was taken from its own labelled dimensions.
+  The Apple specifications page was read with `research.fetch`.
+  Retrieved files: Pi 5 drawing 174,949 bytes, sha256 prefix `5dd680d6c1f5e7aa`;
+  Apple drawing 752,353 bytes, sha256 prefix `61e491a19889a8ab`.
+- The reading was written to a table before section 8 was opened, and the
+  comparison below was made afterwards.
+- **The blindness is partial, and this is the second reader saying so.** I read
+  lines 1–222 of this note to see the briefs, and **§3 and §4 of that part
+  state the first reader's reference numbers** in their "Reference numbers"
+  bullets. So for the numbers in those bullets I had seen the first reader's
+  value before I read the drawing, and I knew what to look for. What was
+  still blind: §8's account of how each number was obtained, the cross-checks
+  it claims, the labelled-or-scaled status of every row, and §9–§11. I
+  protected against anchoring by reading each value off the rendered page and
+  recording how (label, or measured pixels), and where my reading had a
+  different convention from the first reader's I report both.
+- **Both readings are of the same two drawings.** "Agree" below means two
+  people reading one maker's document agree with each other. It does not make
+  a second source. The Pi drawing says its dimensions "are approximate and for
+  reference purposes only". The only values with a second, separate source are
+  the iPhone's overall size (Apple's specifications page, §12.2 row I1).
+  Every position still rests on one document per device.
+
+### 12.2 Number by number
+
+"Agree" is within 0.2 mm. "Mine" is the second read. A value is **labelled**
+when it is a printed dimension and **measured** when it was taken off the
+drawing at scale.
+
+**Raspberry Pi 5** (RP-008347-DS, one page, scale 1:1 @A4)
+
+| # | Value | First read (§8.1, §4) | Mine | Verdict | What decides it |
+|---|---|---|---|---|---|
+| P1 | Board | 85 × 56 | 85 × 56, labelled | agree | the labels 85 and 56 |
+| P2 | Mounting hole Ø | 2.7 | 2.7, labelled "ø2.7"; the drawn circle measures 2.7 | agree | label |
+| P3 | First column from the left edge | 3.5 | 3.5, labelled | agree | label |
+| P4 | Column pitch | 58 | 58, labelled | agree | label |
+| P5 | Row pitch | 49 | 49, labelled | agree | label |
+| P6 | Hole offset from the top and bottom edges | 3.5, derived (56 − 49)/2 | 3.5, not labelled; measured 3.53 (top) and 3.50 (bottom) off the 1:1 drawing, and (56 − 49)/2 = 3.5 | agree | the derivation and the pixel measurement give the same value. It is still not a printed dimension |
+| P7 | USB-C centre along the Y = 0 edge | 11.2 | 11.2 labelled; measured 11.20 | agree | label |
+| P8 | micro-HDMI centres | 25.8, 39.2 | 25.8, 39.2 labelled; measured 25.80, 39.19 | agree | label |
+| P9 | Ethernet centre along the X = 85 edge | 10.2 | 10.2 labelled; measured 10.23 | agree | label |
+| P10 | USB-A stack centres | 29.1, 47 | 29.1, 47 labelled; measured 29.07, 47.01 | agree | label |
+| P11 | USB-C height | 3.2 | 3.2, labelled (side view) | agree | label |
+| P12 | micro-HDMI height | 3.4 | 3.4, labelled (side view) | agree | label |
+| P13 | USB-C width along the edge | 8.9 (scaled) | 8.76 between outline centre-lines, 8.94 outside to outside | agree | one drawing, two measuring conventions, 0.04–0.14 apart |
+| P14 | micro-HDMI width | 6.5 (scaled) | 6.50 centre-lines, 6.64–6.70 outside | agree | convention; 0.0–0.2 |
+| P15 | Ethernet width | 16.0 (scaled) | 15.99 centre-lines, 16.17 outside | agree | convention |
+| P16 | USB-A stack width | 13.1 (scaled) | 13.1 centre-lines, 13.29 outside | agree | convention |
+| P17 | Ethernet housing height above the board | about 13.5 (scaled, ±1) | 13.9 (top line of the housing in the side view, measured from the board's top surface) | **disagree** by 0.4 (inside the first reader's own ±1) | both are scaled; no label settles it. Left as the owner's decision (§12.3, D2) |
+| P18 | USB-A stack height above the board | about 15.5 (scaled, ±1) | 15.8 (outer top line; an inner line at 15.35) | **disagree** by 0.3 (inside ±1) | same |
+| P19 | Board thickness | blank, not on the drawing | blank as a value. The side view scales to about 1.4 (24 px at 17.0 px/mm between the board's top and bottom lines), measured by one reader only | **one side blank** | nothing in the drawing labels it |
+| P20 | Processor position | blank | blank; the same large centre outline (x 24.7–41.6, y 14.2–31.3 by my pixels) is the only candidate, and nothing on the drawing says it is the processor | both blank | the drawing names no component |
+| P21 | Screw size | blank | blank; the drawing gives only the hole Ø2.7 | both blank | not on the drawing |
+
+Found by the second read and not in §8: the Ethernet and USB-A housings stand
+**3 mm beyond the board edge** (side view, label "3"; the Ethernet jack's body
+measures x 66.8 to 88.0); there is a **Ø3 round feature at (61.5, 46.5)**
+(labels "ø3" and "6") that is not a mounting hole (it has no pad ring), so a
+detector that finds "round holes" near the standoffs may see it.
+
+**iPhone 16** (Apple, "iPhone 16 Dimensional Drawings", dated 2024-09-19; PDF
+page 2 is sheet 1)
+
+| # | Value | First read (§8.2, §3) | Mine | Verdict | What decides it |
+|---|---|---|---|---|---|
+| I1 | Body | 147.64 × 71.63 × 7.81 (drawing); 147.6 × 71.6 × 7.80 (specs page) | the same, from the front and right views and the specs page text ("Width 71.6 mm, Height 147.6 mm, Depth 7.80 mm") | agree | labels. The one value with two separate documents (drawing and specs page), which agree within 0.04 |
+| I2 | Camera plateau above the back glass | 1.85 | 1.85 ("back glass to camera plateau"); 3.48 to camera glass | agree | label |
+| I3 | Corner | a table to 17.40 per edge, not a radius; 12 mm derived | the same table (offsets 0.04, 0.59, 2.29, 5.24, 9.06, 13.21, 17.40 against the same list reversed). I checked a tangent circle against all six interior points: R12 lies at or outside the outline at every point (slack 0.2 mm at 45°, 2.2 mm near the tangent points); R12.4 is the largest circle that still does, and R12.5 cuts inside by 0.05 at x = 5.24 | agree | the table. Neither number is Apple's radius |
+| I4 | Lens centres | across 13.62; down 13.62 and 31.34 (back view, from the back's top-left) | the same (Detail D: "2X 13.62", "13.62", "31.34"); 13.62 is also the midpoint of the 3.79 and 23.45 contour lines | agree | labels |
+| I5 | Lens ring | Ø16.00 | Ø16.00, "2X" | agree | label |
+| I6 | Flash | Ø6.28 at (30.01, 22.48) | the same | agree | labels |
+| I7 | Plateau outline | 25.07 × 42.47, from 1.09–26.16 and 1.25–43.72 | the same numbers. A second, inner contour (3.79–23.45, 3.97–41.00) is also drawn, and the drawing does not name either one "plateau"; both readers took the outer | agree on the numbers; **naming of the contour is unlabelled** | not scored |
+| I8 | Back view to phone frame | y = 71.63 − across; x = 147.64 − down | the same arithmetic. The back view itself settles the mirror sense that §8.2 calls inferred: it draws the power button and the Camera Control on its left edge and the Action and volume buttons on its right edge, so the back view's left is the front view's right edge | agree, and the inference is confirmed on the drawing | the back view's own buttons |
+| I9 | Lens centres in the phone frame | (134.02, 58.01), (116.30, 58.01) | the same | agree | I4 and I8 |
+| I10 | Flash in the phone frame | (125.16, 41.62) | the same | agree | I6 and I8 |
+| I11 | USB-C | centre 35.81 from the left edge, z 3.91; keepout 12.45 × 6.60; "outward 14.0" | the same (Detail C: "35.81", "3.91", "12.45", "6.60", "2X R3.25"; text "outward 14.0 mm"). The receptacle itself is 9.00 wide (31.31 to 40.31) | agree | labels. 35.81 is 71.63/2, so the mirror sense does not matter for the USB-C |
+| I12 | Action, volume buttons, from the top | 34.08, 48.23, 62.43 (left edge) | the same | agree | labels |
+| I13 | Side button, Camera Control, from the top | 55.33, 96.23 (right edge) | the same | agree | labels |
+| I14 | Button lengths | 6.9, 11.2, 11.2, 17.7, 17.1 | the same, each twice the labelled half (3.45, 5.60, 8.85, 8.55) | agree | labels |
+| I15 | Button slot across the thickness, centre | 2.66 (Action, volume, side), 3.03 (Camera Control); centred | 2.66 and 3.03 labelled; the centre is 3.91 ("3X 3.91", "2X 3.91") | agree | labels |
+| I16 | Speaker group | right group 47.37 to 56.39, four speaker and the last a microphone; interior holes blank | the same two labels and the same assignment ("SPEAKER" points at four holes, "BOTTOM MIC 2" at the fifth). **Interior holes, scaled and not labelled:** about 49.7, 51.9 and 54.2; an even pitch from the two labelled ends gives 49.63, 51.88, 54.13 | **one side blank** for the interior holes; agree on the rest | the unlabelled holes are scaled |
+| I17 | Left group | 19.75 to 24.26, "microphone and unlabelled ports", not speaker | the same. Three holes: 19.75, about 22.0 (the one "BOTTOM MIC 1" points at, unlabelled) and 24.26. 3 + 5 = 8 matches "8X Ø1.35 PORTS". Two further Ø1.50 screws sit at 28.89 and 42.74 | agree | labels |
+| I18 | Back thickness cap | 2.1 | 2.1 (note 8) | agree | note text |
+
+Found by the second read and not in §8 (sheets 2 and 3 of the same drawing,
+PDF pages 3 and 4, which §8.2 says were not read): the **Camera Control
+keepouts**, in Apple's two forms. Typical keepout: 25.00 long, 4.20 each side
+of the centre line (8.40 wide), 4X R2.20, measured at the surface. Thin-case
+keepout: 17.50 × 3.40 at the surface and 29.70 × 6.32 measured 0.4 mm from
+the surface. Nothing in the sheets uses these yet (item 6 asks only for an
+opening or a raised button within 1 mm of the centre); they are here because a
+case that opens the Camera Control by a different amount is not "wrong" by
+the drawing.
+
+### 12.3 Conflicts and blanks for the owner
+
+Nothing in §8 was changed. These are the places where the two readings are not
+the same, or where one reader did not have a number.
+
+| # | What | The situation | Which source text decides it |
+|---|---|---|---|
+| D1 | Pi 5 connector widths (P13–P16) | The readings agree within 0.2 mm, but they are two readings of **one** drawing that says its dimensions are "approximate and for reference purposes only", so this is agreement about how to measure one picture, not two sources | none: the drawing prints no width; a datasheet or a caliper on a physical board would be a second source |
+| D2 | Pi 5 Ethernet and USB-A housing heights (P17, P18) | 13.5 vs 13.9 and 15.5 vs 15.8: not within 0.2, though inside the first reader's ±1 | none; the drawing prints no height for either. The side-view scale reading above is the best the document gives |
+| D3 | Pi 5 board thickness (P19) | Blank in the first read; about 1.4 scaled by the second read only. The port centre heights need it, and so does the sheet's board reference | none on the drawing |
+| D4 | Pi 5 processor position (P20) | Blank in both | none |
+| D5 | iPhone speaker holes between 47.37 and 56.39 (I16) | Blank in the first read; scaled values from the second read only | none printed |
+| D6 | **iPhone item 7 counts the microphone as a speaker** | §3 sets the open-area region between y 46.7 and 57.1 and the area at 7.2 mm² ("five Ø1.35 holes"). The drawing labels **four** of the five as speaker and the fifth, at 56.39, as bottom mic 2. A case that opens only the four speaker holes (y 46.7 to 54.8, 5.7 mm²) fails this item | Apple's drawing, bottom view, labels "SPEAKER" and "BOTTOM MIC 2". The item's wording is the owner's to decide |
+| D7 | iPhone plateau contour (I7) | The drawing does not say which of two contours is the plateau | not scored |
+| D8 | Pi 5 screw size (P21) | Blank in both | not on the drawing |
+
+No number the first reader gave on the Pi 5 or the iPhone 16 and that I could
+read off the drawing was disputed by more than 0.4 mm. Every value in §8.1 and
+§8.2 that has a printed label was found with the same label.
+
+### 12.4 Superseded statements in §11
+
+§11 says every position was read by one reader and that the sheets are not
+written. As of this section, the position labels were read twice (the
+residual doubts are D1–D8) and the sheets are in `benchmark/sheets/`
+(§12.5).
+
+### 12.5 The sheets
+
+`benchmark/sheets/<brief>.json`, one file per brief, each loaded and validated
+by the real scorer; `tests/test_baseline_sheets.py` pins that every sheet has
+one item per row of its table in §2–§6, scored as that row's "Scored as"
+column says, and that exactly the items below are blocked. A reference value
+was filled only where both readings agree (§12.2) or the value is a rule
+stated in the brief or the owner's tolerance. A blocked item carries
+`"blocked": "<why>"` and the scorer reports it `could_not_measure`, never pass
+or fail, so a sheet that has one cannot pass (`BENCHMARK.md` §2).
+
+| Brief | Items | Blocked | Why |
+|---|---|---|---|
+| `vase` | 6 (1 visual) | none | no reference numbers |
+| `iphone16-case` | 8 (1 visual) | `speakers` | D6 (the microphone counts as a speaker in the note's wording), D5 (interior holes not printed), and a scorer limit: `position/open_area` reads a region as x, y at z = 0, so on a side face its height range collapses |
+| `pi5-case` | 8 (1 visual) | `edge-ports`, `ventilation` | D2, D3 (port heights, board thickness), D4 (processor position) |
+| `hinged-box` | 8 (1 visual) | none | no reference numbers |
+| `shelf-bracket` | 8 (1 visual) | none | no reference numbers |
+
+Things in the sheets that are choices and not readings, for the owner to
+confirm (none is in §2–§6 as a number):
+
+- The note's "Kind" column and its "Scored as" column disagree on four rows
+  (iPhone 2, Pi 5 item 5, hinged box 5, bracket 3). The scorer's key is
+  `kind/of`, so the sheets follow the "Scored as" column: iPhone 2 is
+  `clearance/ref`, Pi 5 item 5 `position/open_area`, hinged box 5
+  `interference/fit`, bracket 3 `wall/faces`.
+- iPhone item 2: the lip must be present over **0.5** of each edge
+  (`retains.min_fraction`), and the screen side is `+Z` in the case's own frame.
+  The scorer reads this side in the part's frame, not the phone's, so a case
+  exported with its open side down reads as not retaining.
+- iPhone item 4: the centre of an opening may be **10 mm** from the lens pair's
+  or flash's centre, because a case may open both in one cut; its admitted
+  rectangles are exact.
+- Pi 5: the board reference needs a thickness, so **1.4** is in the sheet as a
+  placeholder (D3); no unblocked item's result depends on it.
+- Bracket item 6: the countersink angle tolerance is **5 deg**.
+- Bracket item 3: `wall/faces` reads the median wall behind each outer face,
+  so a gusset covering more than half of an arm can make it read thicker than
+  the arm. It passes a synthetic bracket with a gusset about 40 % of the
+  arm (a smoke run against the real scorer in FreeCAD, not a saved test).
+- Hinged box: the lid is the body with the highest top, the base the body with
+  the lowest bottom, the pin the third by volume.

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "brief": "vase",
+  "title": "Brief 1: vase with vertical ribs (BASELINE_BRIEFS.md section 2)",
+  "note": "No reference numbers: every number is in the brief or is a tolerance. Only the height is tested on the extent item; the brief gives no width, so the X and Y tolerances are 1000 mm (not tested).",
+  "sources": {
+    "numbers": "Every value is stated in the brief or is the owner's tolerance (BASELINE_BRIEFS.md section 2). Nothing is taken from a drawing or from Athena's tables."
+  },
+  "kind": "new",
+  "frame": ["middle", "shortest", "longest"],
+  "items": [
+    {"id": "height", "says": "about 200 mm tall: 190-210 mm",
+     "kind": "size", "of": "extent", "body": "all",
+     "mm": [150, 150, 200], "tol_mm": [1000, 1000, 10]},
+    {"id": "bulge", "says": "bulges out in the middle and narrows towards the neck: the widest point is in the middle third, at least 1.15 times the base and the neck",
+     "kind": "size", "of": "profile", "widest_in": [0.3333, 0.6667], "over_ends_min": 1.15},
+    {"id": "ribs", "says": "12 raised ribs, 30 deg apart (+-2), staying on the curved surface (height varies by at most 1 mm), over at least 70 % of the height",
+     "kind": "count", "of": "ribs", "equals": 12, "spacing_tol_deg": 2.0,
+     "min_height_mm": 0.5, "height_variation_max_mm": 1.0, "min_coverage": 0.7},
+    {"id": "wall", "says": "no wall thinner than 1.6 mm",
+     "kind": "wall", "of": "min", "min_mm": 1.6},
+    {"id": "holds-water", "says": "open top, closed bottom, no opening anywhere below the rim",
+     "kind": "present", "of": "vessel"},
+    {"id": "looks-right", "says": "a curved vase with even vertical ribs (blind person, yes/no)",
+     "kind": "visual"}
+  ]
+}

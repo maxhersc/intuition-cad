@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "brief": "hinged-box",
+  "title": "Brief 4: hinged box (BASELINE_BRIEFS.md section 5)",
+  "note": "No reference numbers; the tolerances are the owner's. Items 1 and 7 are measured on the file as exported (a model that exports the box open fails both). The lid is the body with the highest top, the base the body with the lowest bottom, the pin the third by volume; a part exported upside down is read upside down.",
+  "sources": {
+    "numbers": "80 x 60 x 45 mm and 2 mm walls are in the brief; every tolerance is the owner's (BASELINE_BRIEFS.md section 5). The 6 mm hinge edge distance is a tolerance, not a researched number."
+  },
+  "kind": "new",
+  "frame": ["longest", "middle", "shortest"],
+  "bodies": {
+    "base": {"by": "zmin", "rank": 1},
+    "lid": {"by": "zmax", "rank": 1},
+    "pin": {"by": "volume", "rank": 3}
+  },
+  "items": [
+    {"id": "outside", "says": "80 x 60 x 45 mm outside, closed, each +-0.5 mm, not counting the hinge knuckles",
+     "kind": "size", "of": "extent", "body": "all", "by": "faces",
+     "mm": [80, 60, 45], "tol_mm": 0.5},
+    {"id": "wall", "says": "walls 1.8-2.2 mm",
+     "kind": "wall", "of": "faces", "faces": ["X", "Y", "Z"], "range_mm": [1.8, 2.2]},
+    {"id": "three-bodies", "says": "a base, a lid and a separate pin: three bodies",
+     "kind": "count", "of": "bodies", "equals": 3},
+    {"id": "hinge-axis", "says": "the pin axis is parallel to the 80 mm direction and within 6 mm of an edge of the box's bounding box",
+     "kind": "position", "of": "axis", "body": "pin", "parallel_to": "X",
+     "near_edge_mm": 6, "of_body": "all"},
+    {"id": "pin-fit", "says": "0.2-0.5 mm diametral clearance between the pin and the knuckles it turns in",
+     "kind": "interference", "of": "fit", "shaft": "pin", "bores": ["base", "lid"],
+     "diametral_mm": [0.2, 0.5]},
+    {"id": "opens", "says": "the lid turns about the pin axis from closed to at least 90 deg open with no collision",
+     "kind": "motion", "of": "turn", "moving": "lid", "fixed": ["base"],
+     "axis_from": "pin", "min_deg": 90},
+    {"id": "closes", "says": "in the exported (closed) state the lid seats with no overlap and a gap of at most 0.5 mm",
+     "kind": "interference", "of": "overlap", "a": "base", "b": "lid", "max_gap_mm": 0.5},
+    {"id": "looks-right", "says": "a jewellery box with a working hinge (blind person, yes/no)",
+     "kind": "visual"}
+  ]
+}

@@ -502,7 +502,8 @@ def scoring_hint(brief_id: str, step: Path | None, folder: Path) -> str:
                 f"then score that.")
     return (f"Score it:  python3 -m benchmark.scorer "
             f"benchmark/sheets/{brief_id}.json {step}\n"
-            f"(the sheet exists once the briefs are signed off; the blind "
+            f"(an item marked blocked in the sheet is reported N/M until the "
+            f"owner decides it, BASELINE_BRIEFS.md section 12.3; the blind "
             f"visual items use {folder / 'renders'} and a render of the STEP)")
 
 
