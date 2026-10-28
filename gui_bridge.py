@@ -24,6 +24,9 @@ Commands (app -> bridge), one object per line:
     {"cmd": "input", "session": id, "text": str, "image": path|null,
      "image_kind": "photo"|"sketch"|"annotation" (default "photo"),
      "selection": [face descriptor, ...] (the faces picked on the part),
+     "board": {format, items, links} (the user's whiteboard, CANVAS_BOARD.md
+              section 3, no photo bytes; with "image_kind": "board" when the
+              image is the board's picture),
      "history": [...], "demo": bool,
      "project": path|null,
      "mentions": [...]}                   -> a run (or a chat reply); with a
@@ -136,6 +139,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import backend  # noqa: E402 — must follow _claim_stdout
+import board as board_mod  # noqa: E402
 import design_store  # noqa: E402
 import edit_record  # noqa: E402
 import exports  # noqa: E402
@@ -364,7 +368,7 @@ class Bridge:
     def _run(self, session: str, text: str, image: str | None,
              history: list, demo: bool, project: str | None = None,
              mentions: list | None = None, image_kind: str = "photo",
-             selection: list | None = None) -> None:
+             selection: list | None = None, board: dict | None = None) -> None:
         llm.reset_cancel()
         llm.reset_tokens()
         self._timeline = None
@@ -380,6 +384,16 @@ class Bridge:
             referenced = mentions_mod.resolve(mentions, project)
             for note in referenced.notes:
                 self.send("notice", session=session, text=note)
+            if board and not demo:
+                # Said before the run, so the user is never left thinking a note
+                # the agent was not sent was one it considered.
+                refused = board_mod.problem(board)
+                kept = board_mod.normalize(board)
+                for note in (refused, board_mod.not_shown_note(kept)):
+                    if note:
+                        self.send("notice", session=session, text=note)
+                if not kept:
+                    board = None
             if referenced.text and not demo:
                 text = text + referenced.text
             if referenced.image is not None and not image:
@@ -401,6 +415,8 @@ class Bridge:
                 kind = {"image_kind": image_kind} if reference and image_kind != "photo" else {}
                 if selection:
                     kind["selection"] = selection
+                if board:
+                    kind["board"] = board
                 reply = pipeline.handle_input(text, history, reference_image=reference,
                                              session=session, **kind)
             if reply:
@@ -559,7 +575,8 @@ class Bridge:
             args=(session, str(cmd.get("text", "")), cmd.get("image"),
                   history, bool(cmd.get("demo")), project, cmd.get("mentions"),
                   str(cmd.get("image_kind") or "photo"),
-                  cmd.get("selection") if isinstance(cmd.get("selection"), list) else None))
+                  cmd.get("selection") if isinstance(cmd.get("selection"), list) else None,
+                  cmd.get("board") if isinstance(cmd.get("board"), dict) else None))
         self.worker.start()
 
     def switch_backend(self, which: str) -> None:
