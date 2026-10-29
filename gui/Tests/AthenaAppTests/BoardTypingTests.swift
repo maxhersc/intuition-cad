@@ -25,45 +25,56 @@ struct BoardTypingTests {
         editor.drag(to: b)
     }
 
-    // MARK: selecting a note types in it
+    // MARK: as in Freeform: click selects, then type, double-click or Return
 
-    @Test func aNoteSelectedAnyWayIsTypedIn() {
-        // A click.
+    @Test func aClickSelectsANoteAndASecondClickADoubleClickOrReturnTypesInIt() {
+        // One click selects.
         var (editor, a, b) = Self.editor()
+        BoardEditorTests.click(&editor, 150, 140)
+        #expect(editor.selection == .item(a.id) && editor.editing == nil, "a click only selects")
+        // A second click, let go without a drag, types in it.
         BoardEditorTests.click(&editor, 150, 140)
         #expect(editor.editingNote == a.id)
 
-        // A selection box that takes only it.
+        // A double-click.
         (editor, a, b) = Self.editor()
-        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 400, y: 150))
-        #expect(editor.editing == nil, "not while the box is being dragged")
-        editor.release()
+        BoardEditorTests.click(&editor, 150, 140, count: 2)
         #expect(editor.editingNote == a.id)
 
-        // A box that takes both: nobody types in two.
+        // Return on a selected note.
         (editor, a, b) = Self.editor()
-        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 800, y: 150))
-        editor.release()
-        #expect(editor.editing == nil && editor.selectedIDs == [a.id, b.id])
+        BoardEditorTests.click(&editor, 150, 140)
+        let returned = editor.editSelectedNote()
+        #expect(returned && editor.editingNote == a.id)
 
-        // A drag of the note, once let go.
+        // A drag moves it and selects it; it does not type, and a drag on one already selected does not either.
         (editor, a, b) = Self.editor()
+        BoardEditorTests.click(&editor, 150, 140)
         editor.press(at: CGPoint(x: 150, y: 140))
         editor.drag(to: CGPoint(x: 200, y: 160))
         editor.drag(to: CGPoint(x: 250, y: 180))
-        #expect(editor.editing == nil)
         editor.release()
-        #expect(editor.editingNote == a.id)
+        #expect(editor.editing == nil && editor.selection == .item(a.id) && editor.board.item(a.id)?.x == 200)
 
-        // A paste or a copy beside it.
+        // Shift-click and a selection box do not type in anything.
+        (editor, a, b) = Self.editor()
+        Self.box(&editor, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 400, y: 150))
+        editor.release()
+        #expect(editor.selection == .item(a.id) && editor.editing == nil, "a box that takes one note selects it")
+        editor.press(at: CGPoint(x: 150, y: 140), extend: true)
+        editor.release()
+        #expect(editor.editing == nil)
+        BoardEditorTests.click(&editor, 640, 140)
+        #expect(editor.selection == .item(b.id) && editor.editing == nil, "another note: selected, not typed in")
+
+        // A paste or a duplicate selects the copy and does not type in it.
         (editor, a, b) = Self.editor()
         BoardEditorTests.select(&editor, 150, 140)
         let clip = editor.copySelection()
         let pasted = editor.paste(clip!)
-        #expect(pasted && editor.editingNote == editor.selectedItem?.id && editor.editingNote != a.id)
-        editor.commitEditing()
+        #expect(pasted && editor.editing == nil && editor.selectedItem?.id != a.id)
         let duplicated = editor.duplicate()
-        #expect(duplicated && editor.editingNote == editor.selectedItem?.id)
+        #expect(duplicated && editor.editing == nil)
     }
 
     @Test func aNoteIsNotTypedInWhileAToolOrAConnectionIsUsingTheClick() {
@@ -103,27 +114,39 @@ struct BoardTypingTests {
         #expect(!onAView, "a view is not typed in")
     }
 
-    @Test func backspaceTakesTheLastCharacterAndOnAnEmptyNoteTheNote() {
+    @Test func deleteTakesTheSelectedNoteBackspaceOnlyEditsWhileTypingAndUndoBringsItBack() {
         var (editor, a, _) = Self.editor()
         BoardEditorTests.select(&editor, 150, 140)
+        let notTyping = editor.backspace()
+        #expect(!notTyping, "not being typed in: Delete is the board's, and takes the note")
+        let deleted = editor.deleteSelection()
+        #expect(deleted && editor.board.item(a.id) == nil && editor.selection == nil)
+        editor.undo()
+        #expect(editor.board.item(a.id)?.text == "Lid snaps on")
+
+        // While typing it is the text's: the last character goes, and an empty note stays.
+        editor.beginEditing(a.id)
         let one = editor.backspace()
-        #expect(one && editor.editText == "Lid snaps o" && editor.board.item(a.id) != nil)
+        #expect(one && editor.editText == "Lid snaps o")
         editor.editText = ""
         let two = editor.backspace()
-        #expect(two && editor.board.item(a.id) == nil && editor.editing == nil && editor.selection == nil,
-                "backspace on an empty note takes the note")
-        editor.undo()
-        #expect(editor.board.item(a.id)?.text == "Lid snaps on", "and is one undo step")
+        #expect(two && editor.editText == "" && editor.board.item(a.id) != nil, "an empty note is not deleted by Backspace")
     }
 
-    @Test func escapeLeavesTheNoteSoTheToolKeysWorkAgain() {
+    @Test func escapeEndsTypingKeepsTheWordsAndTheNoteSelectedThenLetsItGo() {
         var (editor, a, _) = Self.editor()
-        BoardEditorTests.click(&editor, 150, 140)
+        BoardEditorTests.click(&editor, 150, 140, count: 2)
         editor.editText = "Lid snaps on tight"
         editor.escape()
-        #expect(editor.typingNote == nil && editor.board.item(a.id)?.text == "Lid snaps on tight")
-        let typed = editor.type("r")
-        #expect(!typed, "nothing selected: r is the rectangle's key again")
+        #expect(editor.editing == nil && editor.selection == .item(a.id), "done typing, still selected")
+        #expect(editor.board.item(a.id)?.text == "Lid snaps on tight")
+        let typed = editor.type("!")
+        #expect(typed, "typing on the selected note opens it again, not the tools")
+        editor.escape()
+        editor.escape()
+        #expect(editor.selection == nil && editor.board.item(a.id)?.text == "Lid snaps on tight!")
+        let tool = editor.type("r")
+        #expect(!tool, "nothing selected: r is the rectangle's key again")
     }
 
     @Test func theKeysThatTypeAreTheOnesThatAreText() {

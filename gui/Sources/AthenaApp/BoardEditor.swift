@@ -222,6 +222,9 @@ struct BoardEditor {
         case point(start: CGPoint)
     }
     private var gesture: Gesture?
+    /// The note a press began on when it was already the only thing selected:
+    /// let go without a drag, it is typed in.
+    private var editOnClick: String?
     /// The board with the drag in progress applied: what is drawn while the
     /// pointer is down. It joins `board` (as one step) only where it is let go.
     private var preview: Board?
@@ -321,10 +324,9 @@ struct BoardEditor {
         if cropping != nil {
             cropping = nil                 // the crop as it was
         } else if editingNote != nil {
-            // Done with the note: the words stay, and it is let go of (a
-            // selected note is a note being typed in, so it cannot stay selected).
+            // Done typing: the words stay, and the note stays selected (a
+            // second Escape lets it go).
             commitEditing()
-            selection = nil
         } else if editing != nil {
             cancelEditing()
         } else if connectFrom != nil {
@@ -545,6 +547,7 @@ struct BoardEditor {
             } else {
                 // Grabbing one of several selected moves them all; with Option
                 // held, copies of them, leaving them where they were.
+                editOnClick = item.kind == .note && taken == [item.id] && !duplicate ? item.id : nil
                 if !taken.contains(item.id) { selection = .item(item.id) }
                 gesture = .move(ids: taken.contains(item.id) ? taken : [item.id], start: point, delta: nil,
                                 duplicate: duplicate)
@@ -929,9 +932,8 @@ struct BoardEditor {
     /// becomes ONE undo step, as it was where it was let go.
     mutating func release() {
         let arrow = pendingArrow
-        // Runs last, once the gesture is cleared: a note left selected is typed in.
-        defer { settleTyping() }
         defer {
+            editOnClick = nil
             gesture = nil
             preview = nil
             marquee = nil
@@ -948,6 +950,10 @@ struct BoardEditor {
             } else {
                 board.move(ids, by: delta)
             }
+        case .move(let ids, _, nil, false):
+            // A second click on a note that was already selected, let go
+            // without a drag: type in it (the first click only selects).
+            if ids.count == 1, ids[0] == editOnClick { beginEditing(ids[0]) }
         case .point(let start):
             if let arrow { finishArrow(from: start, to: arrow.to) }
         case .resize(let id, _, _, true):
@@ -1245,26 +1251,17 @@ struct BoardEditor {
         return true
     }
 
-    // MARK: a selected note is a note being typed in
+    // MARK: typing on a selected note
 
     /// The note that typing goes to: the one being typed in, else the one
-    /// selected on its own. Keys are its words, never the tools'.
+    /// selected on its own (typing on it opens it). Keys are its words, never
+    /// the tools' letters.
     var typingNote: BoardItem? {
         if case .note(let id) = editing { return shown.item(id) }
         if editing == nil, case .item(let id) = selection, let note = shown.item(id), note.kind == .note {
             return note
         }
         return nil
-    }
-
-    /// A note selected on its own is opened to type in, once the pointer is
-    /// up: the pointer let go on it, a selection box that took only
-    /// it, a paste. (The Select tool only; a connection or a crop is under way
-    /// otherwise.)
-    mutating func settleTyping() {
-        guard editing == nil, cropping == nil, tool == .select, connectFrom == nil,
-              case .item(let id) = selection, board.item(id)?.kind == .note else { return }
-        beginEditing(id)
     }
 
     /// *text* typed into the note that typing goes to, opening it first. For a
@@ -1278,18 +1275,13 @@ struct BoardEditor {
         return true
     }
 
-    /// Backspace in the note that typing goes to: the last character goes; on
-    /// an empty note, the note does. False when no note is selected.
+    /// Backspace in a note being typed in, for a key the field did not get: the
+    /// last character goes. False when no note is being typed in (then Delete
+    /// is the board's: it takes what is selected).
     @discardableResult
     mutating func backspace() -> Bool {
-        guard let note = typingNote else { return false }
-        if editingNote == nil { beginEditing(note.id) }
-        if editText.isEmpty {
-            editing = nil
-            selection = .item(note.id)
-            return deleteSelection()
-        }
-        editText.removeLast()
+        guard editingNote != nil else { return false }
+        if !editText.isEmpty { editText.removeLast() }
         return true
     }
 
@@ -1449,7 +1441,6 @@ struct BoardEditor {
         guard let copies = board.paste(clip, offset: CGSize(width: step, height: step)) else { return false }
         tool = .select
         selection = .of(copies)
-        settleTyping()
         return true
     }
 
@@ -1461,7 +1452,6 @@ struct BoardEditor {
               let copies = board.paste(board.clip(ids), offset: CGSize(width: Self.stagger, height: Self.stagger))
         else { return false }
         selection = .of(copies)
-        settleTyping()
         return true
     }
 
