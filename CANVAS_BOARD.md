@@ -665,6 +665,9 @@ judge.
   Typing begins when the button comes up, so the field is not opened under a button still
   down. To delete or colour a note without typing: Escape (the words typed so far are thrown
   away, the note stays selected), then Delete; or select it with the selection box.
+- **⌘N in a board window makes a new view** (blank, beside the last; a view that fills the
+  window is put back first). The board window offers it to the menu bar as a focused value,
+  so the File menu's New command reads "New View" there and "New Design" everywhere else.
 
 ## 9. Questions for the owner
 

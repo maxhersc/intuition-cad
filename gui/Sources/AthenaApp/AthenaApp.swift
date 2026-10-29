@@ -78,11 +78,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct DesignCommands: Commands {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
+    /// Set while a board window is in front: ⌘N is a new view there.
+    @FocusedValue(\.newBoardView) private var newBoardView
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Design") { model.newDesign() }
-                .keyboardShortcut("n")
+            Button(newBoardView == nil ? "New Design" : "New View") {
+                if let newBoardView { newBoardView() } else { model.newDesign() }
+            }
+            .keyboardShortcut("n")
         }
         CommandGroup(after: .newItem) {
             Button("Attach a Photo or File…") {

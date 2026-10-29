@@ -3,6 +3,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // MARK: - The board window
+
+/// What ⌘N does in a board window, offered to the menu bar: the New command
+/// adds a view there instead of starting a design.
+struct NewBoardViewKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+extension FocusedValues {
+    var newBoardView: (() -> Void)? {
+        get { self[NewBoardViewKey.self] }
+        set { self[NewBoardViewKey.self] = newValue }
+    }
+}
 //
 // One design's board in a window of its own: views of the design (sketched, or
 // pictures of the real part to mark up) drawn on with the canvas's tools,
@@ -83,6 +96,7 @@ struct BoardWindow: View {
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { addPhotos(urls, at: nil) }
         }
+        .focusedSceneValue(\.newBoardView, { editor.newView(visible: size) })
         .onAppear(perform: load)
         .onChange(of: target) { load() }
         .onChange(of: model.boardRequest) { takeRequest() }

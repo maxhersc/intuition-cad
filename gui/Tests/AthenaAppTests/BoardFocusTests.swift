@@ -196,4 +196,31 @@ struct BoardFocusTests {
         #expect(source.contains("CloseView(title: view.heading)") && source.contains("\"xmark\""))
         #expect(!source.contains("Button(\"Draw\")"), "no Draw button when a view is selected")
     }
+
+    @Test func commandNMakesABlankViewBesideTheLastAndClosesAnOpenOne() throws {
+        var (editor, view, _, top) = Self.editor()
+        let first = editor.newView(visible: Self.window)
+        let made = try #require(first)
+        #expect(made.isView && (made.viewTitle ?? "").isEmpty && made.sketch?.isBlank == true)
+        #expect(made.frame.minX > top.frame.maxX, "beside the last view")
+        #expect(editor.selection == .item(made.id) && editor.board.items.count == 4 && editor.tool == .select)
+
+        Self.open(&editor, view)
+        let framed = editor.viewport
+        let second = editor.newView(visible: Self.window)
+        let again = try #require(second)
+        #expect(editor.focused == nil && editor.selection == .item(again.id) && editor.viewport != framed,
+                "a view that filled the window is put back and the new one is selected")
+        #expect(editor.board.items.count == 5)
+    }
+
+    @Test func commandNIsTheBoardWindowsNewCommandInTheMenu() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/AthenaApp")
+        let app = try String(contentsOf: sources.appendingPathComponent("AthenaApp.swift"), encoding: .utf8)
+        let board = try String(contentsOf: sources.appendingPathComponent("BoardView.swift"), encoding: .utf8)
+        #expect(board.contains(".focusedSceneValue(\\.newBoardView, { editor.newView(visible: size) })"))
+        #expect(app.contains("@FocusedValue(\\.newBoardView)") && app.contains("if let newBoardView { newBoardView() } else { model.newDesign() }"))
+        #expect(app.contains(".keyboardShortcut(\"n\")"))
+    }
 }
