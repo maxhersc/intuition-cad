@@ -108,6 +108,7 @@ struct BoardItem: Identifiable, Codable, Hashable {
         item.viewTitle = title
         item.sketch = sketch
         if let part {
+            item.sketch?.millimetresPerPoint = part.millimetresPerPoint
             item.source = part.design == nil ? BoardPartRef.session : BoardPartRef.project
             item.caption = part.design
             item.name = part.body
@@ -180,6 +181,9 @@ struct BoardPartRef: Equatable, Hashable {
     var design: String?
     /// One body; nil for the whole part.
     var body: String?
+    /// Millimetres of the part per point of the view's page, for a picture
+    /// taken square on an axis: what lets a dimension on it measure itself.
+    var millimetresPerPoint: Double?
 }
 
 /// A line between two items. `arrow` says direction (from to to); `label` is

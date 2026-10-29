@@ -82,10 +82,12 @@ enum BoardParts {
     /// seen end on is not a thousand pixels of empty paper.
     static let aspects: ClosedRange<Double> = 0.5...2.5
 
-    /// *bodies* (only *body* when named) seen from *direction*: the picture
-    /// and its proportions (width / height). Nil when nothing can be drawn.
-    static func picture(_ bodies: [PartBody], body: String? = nil,
-                        from direction: PartDirection) -> (image: NSImage, aspect: Double)? {
+    /// *bodies* (only *body* when named) seen from *direction*: the picture,
+    /// its proportions (width / height), and how many millimetres of the part
+    /// one of its points spans (the camera is orthographic, so it is the same
+    /// everywhere in it). Nil when nothing can be drawn.
+    static func picture(_ bodies: [PartBody], body: String? = nil, from direction: PartDirection)
+        -> (image: NSImage, aspect: Double, millimetresPerPoint: Double)? {
         let shown = body.map { name in bodies.filter { $0.name == name } } ?? bodies
         guard !shown.isEmpty else { return nil }
         // The part's extent across and up the picture, from its own vertices.
@@ -121,15 +123,17 @@ enum BoardParts {
         renderer.scene = scene
         renderer.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: false)
         let image = renderer.snapshot(atTime: 0, with: size, antialiasingMode: .multisampling4X)
-        return (image, aspect)
+        return (image, aspect, 2 * half / Double(size.height))
     }
 
-    /// The picture written as a PNG in the board's folder (`BoardPhotos`), and
-    /// the size its view takes on the board. Nil when nothing could be drawn
-    /// or written.
-    static func importPicture(_ bodies: [PartBody], body: String? = nil,
-                              from direction: PartDirection) -> (path: String, size: CGSize)? {
-        guard let (image, aspect) = picture(bodies, body: body, from: direction),
+    /// The picture written as a PNG in the board's folder (`BoardPhotos`), the
+    /// size its view takes on the board, and the millimetres one point of that
+    /// view's page spans, which lets a dimension measure itself; nil from the
+    /// corner (isometric), where lengths are foreshortened. Nil when nothing
+    /// could be drawn or written.
+    static func importPicture(_ bodies: [PartBody], body: String? = nil, from direction: PartDirection)
+        -> (path: String, size: CGSize, millimetresPerPoint: Double?)? {
+        guard let (image, aspect, perPixel) = picture(bodies, body: body, from: direction),
               let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
               let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
         let folder = BoardPhotos.folder
@@ -137,7 +141,10 @@ enum BoardParts {
         let url = folder.appendingPathComponent("part-\(direction.rawValue)-\(UUID().uuidString).png")
         guard (try? png.write(to: url)) != nil else { return nil }
         let width = BoardItem.viewSize.width
-        return (url.path, CGSize(width: width, height: (width / aspect).rounded()))
+        let page = CGSize(width: width, height: (width / aspect).rounded())
+        // The picture is drawn fitted into the page (`CanvasRender.drawFitted`).
+        let fit = min(page.width / image.size.width, page.height / image.size.height)
+        return (url.path, page, direction == .isometric ? nil : perPixel / fit)
     }
 }
 

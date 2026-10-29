@@ -221,6 +221,43 @@ check("  ...and the agent is told what such an arrow is about",
       "points at a spot on a view or photo is about the detail there" in pt)
 check("a spot is never told as numbers", "0.05" not in pt and "0.95" not in pt)
 
+section("digest: what is written in a view, and its dimensions")
+MARKED = {"items": [
+    {"id": "v1", "kind": "drawing", "x": 0, "y": 0, "w": 400, "h": 300, "canvas": "C-1",
+     "title": "Top", "source": "session", "name": "", "caption": "",
+     "texts": ["vent slots here", "  ", 7, "x" * 300],
+     "dimensions": [{"text": "50 mm", "measured_mm": 40.04}, {"text": "", "measured_mm": 12.0},
+                    {"text": "M3"}, {"text": ""}, {"measured_mm": float("nan")}, "junk"]},
+    {"id": "v2", "kind": "drawing", "x": 500, "y": 0, "w": 400, "h": 300, "canvas": "C-2",
+     "title": "Side", "texts": "not a list", "dimensions": [{"text": "25"}] * 20}]}
+mk = board.normalize(MARKED)
+v1, v2 = mk["items"]
+check("texts are kept as clipped words; blanks and non-strings are dropped",
+      v1["texts"][0] == "vent slots here" and len(v1["texts"]) == 2
+      and len(v1["texts"][1]) <= board.MARK_CHARS, v1["texts"])
+check("a dimension keeps its value and what it measures, to a tenth of a millimetre",
+      v1["dimensions"][0] == {"text": "50 mm", "measured_mm": 40.0}
+      and v1["dimensions"][1] == {"text": "", "measured_mm": 12.0}
+      and v1["dimensions"][2] == {"text": "M3"}, v1["dimensions"])
+check("a measurement that is not a number is dropped, and so is junk",
+      len(v1["dimensions"]) == 5 and all(isinstance(d, dict) for d in v1["dimensions"]), v1["dimensions"])
+check("a list that is not one is ignored, and the caps hold",
+      "texts" not in v2 and len(v2["dimensions"]) == board.MAX_MARKS)
+crowded = board.normalize({"items": [dict(MARKED["items"][1], texts=[f"t{n}" for n in range(30)])]})
+check("  ...for text boxes too", len(crowded["items"][0]["texts"]) == board.MAX_MARKS)
+check("a drawing with nothing written in it normalizes as before",
+      "texts" not in board.normalize(BOARD)["items"][8] and "dimensions" not in board.normalize(BOARD)["items"][8])
+check("idempotent with marks", board.normalize(mk) == mk)
+md = board.digest(MARKED)
+check("the words written in a view are told, in quotes",
+      'written on it: "vent slots here"' in md, md)
+check("a dimension given a value on the part says both the value wanted and what it measures now",
+      '"50 mm" (where it measures 40 mm now)' in md, md)
+check("  ...one with no value given is what it measures as built",
+      "12 mm, as built (the user marked it, gave no other value)" in md, md)
+check("  ...one on a sketch is the value given, and one with neither says so",
+      '"M3"' in md and "a distance marked with no value" in md, md)
+
 section("digest: a library item is a pointer, and the numbers are the library's")
 check("a known id is expanded with the library's own name, revision, numbers and sources",
       "L1  ISO 4762 M3 hexagon socket head cap screw [iso-4762-m3]" in text

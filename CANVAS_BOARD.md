@@ -588,6 +588,33 @@ Not built, of what those apps have: groups, locking, stickers and stamps, shapes
 them, text formatting, comments, templates, and a minimap. Undo of a crop and of a paste is
 the board's one history, as everything else.
 
+**Sixth review (2026-10-28): dimensions, text boxes, and the marks in a view.**
+
+- **Text** (T) and **Dimension** (D) join the view tools. A click with Text opens a text box
+  where it was pressed, in the view's ink; it joins the view, as ONE step, only with words.
+  A dimension is dragged like a line and drawn as a drawing draws one: arrowheads, a tick
+  across each end, the value beside the middle on a patch of paper.
+- **A dimension on the part as built measures itself.** A view of the part seen square on
+  an axis keeps its scale (`CanvasDocument.millimetresPerPoint`, from the orthographic
+  camera and how the picture is fitted to the page); the isometric view has none, since
+  lengths are foreshortened there. Such a dimension shows what it measures ("108.8 mm") and
+  is selected, not opened; double-click it to give the size wanted instead, and "Use the
+  Measurement" goes back. On a sketch, which has no scale, a new dimension opens for its
+  value and shows "?" until it has one. The measurement was checked against the mesh: the
+  front view of the test mug read within 2% of the mesh's own width.
+- **Every mark in a view is its own thing.** A click on a stroke, shape, arrow, text box or
+  dimension selects it (a view's empty paper selects the view); it can be dragged (held on
+  its page, ONE step), nudged with the arrow keys, deleted, and a two-point mark (line,
+  arrow, rectangle, ellipse, dimension) reshaped by the handle on either end. Double-click or
+  Return types in a text box or a dimension; a text box emptied is removed. Escape steps out
+  of the mark onto its view.
+- **What is written in a view goes to the agent as words** (`input.board`, per drawing):
+  `texts`, the text boxes, and `dimensions`, each `{"text", "measured_mm"?}`. `board.py`
+  keeps up to `MAX_MARKS` of each (text clipped to `MARK_CHARS`, a value to
+  `DIMENSION_CHARS`) and says them: `written on it: "vent slots here"`, `"50 mm" (where it
+  measures 40 mm now)`, `12 mm, as built (the user marked it, gave no other value)`. A drawing
+  with nothing written normalizes as before.
+
 **Not verified by eye.** Liquid Glass is composited by the window server, so the offscreen
 renders the tests write leave it out (in light mode most of the palette's icons are missing
 from the bitmap; the dark render shows them), and screen capture was not available. How the
