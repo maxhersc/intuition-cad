@@ -981,7 +981,9 @@ struct BoardSurface: View {
     /// PNG), then what only the screen shows: placeholders, hover and selection.
     static func paint(_ editor: BoardEditor, size: CGSize, hover: CGPoint? = nil, in cg: CGContext) {
         let viewport = editor.viewport
-        cg.setFillColor(NSColor.textBackgroundColor.cgColor)
+        // A view that fills the window is the window: paper, no dots, no card.
+        let wholeWindow = editor.focused != nil
+        cg.setFillColor(wholeWindow ? BoardRender.paper : NSColor.textBackgroundColor.cgColor)
         cg.fill(CGRect(origin: .zero, size: size))
 
         cg.saveGState()
@@ -990,7 +992,7 @@ struct BoardSurface: View {
         let visible = CGRect(origin: viewport.origin,
                              size: CGSize(width: size.width / viewport.scale,
                                           height: size.height / viewport.scale))
-        drawDots(in: visible, scale: viewport.scale, cg)
+        if !wholeWindow { drawDots(in: visible, scale: viewport.scale, cg) }
 
         var board = editor.shown
         // A view opened to fill the window is all there is.
@@ -1015,7 +1017,11 @@ struct BoardSurface: View {
         if let crop = editor.cropping, let photo = board.item(crop.id) {
             BoardRender.drawUncropped(photo, in: cg)
         }
-        BoardRender.drawContents(board, in: cg)
+        if let id = editor.focused, let page = board.item(id) {
+            BoardRender.drawPage(page, in: cg)
+        } else {
+            BoardRender.drawContents(board, in: cg)
+        }
         drawPlaceholders(board, editing: editor.editingNote, in: cg)
 
         if let hover, !editor.isDragging, editor.tool == .select || editor.tool == .connect,
