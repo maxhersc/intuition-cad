@@ -555,6 +555,39 @@ changed the board, the cursor is the tool again, and connect mode ends with its 
 click (or a click on nothing). A press that changed nothing (a line with no length, an
 eraser that touched nothing) leaves the tool in hand; Escape still puts it down.
 
+**Fifth review (2026-10-28): what FigJam and Freeform do** (`BoardArrange.swift`, pure, tested
+without a window):
+
+- **Snapping guides.** A dragged item, or several, snaps when one of its edges or its centre
+  comes within 6 screen points of another item's edge or centre, nearest line first, on each
+  axis; a magenta guide is drawn along every line it then shares. Command held while dragging
+  turns snapping off. Option-drag leaves the originals and drags copies (with the lines
+  between them), ONE step.
+- **Copy, cut, paste, duplicate** (⌘C ⌘X ⌘V ⌘D, and the right-click menu). The system
+  clipboard gets the items as JSON under a private type and the notes' words as plain text.
+  Each paste lands 24 points further on; a cut pastes back where it was. ⌘V with a picture on
+  the clipboard (pixels, or a picture file copied in Finder) puts a photo on the board; with
+  words, a note that says them. A paste that would not all fit adds nothing.
+- **Arrange.** Arrow keys nudge what is selected 1 point (Shift: 10). ⌘] brings to the front,
+  ⌘[ sends to the back. Several selected: align left, centre, right, top, middle or bottom,
+  and space evenly across or down (three or more), each ONE step, in the inspector and the
+  right-click menu.
+- **Crop.** Double-click a photo (or Crop in the inspector or menu): the whole picture shows
+  faintly where it lies, the part kept bright, with corner marks. A corner resizes the part
+  kept and a drag inside moves it over the picture, both held inside it; Return or Done keeps
+  the crop (ONE step), Escape leaves it as it was, Whole Photo undoes it. The crop is the
+  photo's `crop`, fractions of the picture; it is drawn into the board's picture and never
+  said in words (`board.py` drops the key).
+- **Notes grow to show their words**, as they are typed and when they are kept, in the same
+  step as the words; they never shrink on their own.
+- **Right-click** selects what it is on (unless it is already in the selection) and offers
+  Edit Note or Crop Photo, Cut, Copy, Paste, Duplicate, Bring to Front, Send to Back, Align,
+  Delete and Select All.
+
+Not built, of what those apps have: groups, locking, stickers and stamps, shapes with text in
+them, text formatting, comments, templates, and a minimap. Undo of a crop and of a paste is
+the board's one history, as everything else.
+
 **Not verified by eye.** Liquid Glass is composited by the window server, so the offscreen
 renders the tests write leave it out (in light mode most of the palette's icons are missing
 from the bitmap; the dark render shows them), and screen capture was not available. How the

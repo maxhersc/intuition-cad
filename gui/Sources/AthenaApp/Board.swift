@@ -47,6 +47,10 @@ struct BoardItem: Identifiable, Codable, Hashable {
     var colour: Colour?
     /// A photo's file NAME in the board's folder, never a path.
     var file: String?
+    /// The part of a photo shown, as fractions of the picture (x, y, width,
+    /// height in 0...1); nil for all of it. Only the picture shows it: the
+    /// words never mention a crop.
+    var crop: CGRect?
     var caption: String?
     var source: String?
     var researched: Bool?
@@ -67,7 +71,7 @@ struct BoardItem: Identifiable, Codable, Hashable {
     var sketch: CanvasDocument?
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, x, y, w, h, text, colour, file, caption, source, researched, name
+        case id, kind, x, y, w, h, text, colour, file, crop, caption, source, researched, name
         case partID = "part_id"
         case canvas
         case viewTitle = "title"
@@ -481,6 +485,32 @@ struct Board: Codable, Hashable {
     mutating func disconnect(_ id: String) -> Bool {
         guard links.contains(where: { $0.id == id }) else { return false }
         commit { $0.links.removeAll { $0.id == id } }
+        return true
+    }
+
+    /// *ids* first, in that order, then the rest as they were: the stacking
+    /// order changed in one step. Ids not on the board are ignored.
+    @discardableResult
+    mutating func reorder(_ ids: [String]) -> Bool {
+        let order = ids.compactMap { id in items.first { $0.id == id } }
+        let next = order + items.filter { item in !order.contains { $0.id == item.id } }
+        guard next.map(\.id) != items.map(\.id) else { return false }
+        commit { $0.items = next }
+        return true
+    }
+
+    /// Photo *id*'s frame and crop together, as one step.
+    @discardableResult
+    mutating func reframe(_ id: String, frame: CGRect, crop: CGRect?) -> Bool {
+        guard let i = items.firstIndex(where: { $0.id == id }),
+              [frame.minX, frame.minY, frame.width, frame.height].allSatisfy(\.isFinite) else { return false }
+        commit {
+            $0.items[i].x = frame.minX
+            $0.items[i].y = frame.minY
+            $0.items[i].w = frame.width
+            $0.items[i].h = frame.height
+            $0.items[i].crop = crop
+        }
         return true
     }
 

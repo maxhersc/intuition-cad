@@ -412,12 +412,21 @@ struct BoardInspector: View {
     /// Changes when the inspector should show something else.
     private var key: String {
         "\(editor.tool)|\(String(describing: editor.selection))|\(editor.editing != nil)|\(editor.connectFrom ?? "")"
+            + "|\(editor.cropping != nil)"
     }
 
     private var content: AnyView? {
         if editor.editingNote != nil {
             return AnyView(Text("\(editor.editText.count) of \(Board.maxNoteCharacters) characters · "
                                 + "Return to finish, Esc to discard").foregroundStyle(.secondary))
+        }
+        if editor.cropping != nil {
+            return AnyView(HStack(spacing: 12) {
+                Text("Drag a corner to crop, or the photo to move what is kept").foregroundStyle(.secondary)
+                Divider().frame(height: 18)
+                Button("Whole Photo") { editor.uncrop() }.buttonStyle(.plain)
+                Button("Done") { editor.finishCrop() }.buttonStyle(.plain).fontWeight(.semibold)
+            })
         }
         if editor.tool == .connect {
             return AnyView(Text(editor.connectFrom == nil
@@ -429,6 +438,8 @@ struct BoardInspector: View {
             let notes = ids.compactMap { editor.board.item($0) }.filter { $0.kind == .note }
             return AnyView(HStack(spacing: 10) {
                 Text("\(ids.count) selected").foregroundStyle(.secondary)
+                Divider().frame(height: 18)
+                arrangeControls(count: ids.count)
                 if notes.count == ids.count {
                     Divider().frame(height: 18)
                     colours(chosen: Set(notes.compactMap(\.colour)).count == 1 ? notes.first?.colour : nil)
@@ -444,6 +455,12 @@ struct BoardInspector: View {
                     Text("Double-click or Return to type").foregroundStyle(.secondary)
                 })
             }
+            if item.kind == .photo {
+                return AnyView(HStack(spacing: 10) {
+                    Button("Crop") { editor.beginCrop(item.id) }.buttonStyle(.plain)
+                    Text("or double-click it").foregroundStyle(.secondary)
+                })
+            }
         }
         if editor.tool == .arrow {
             return AnyView(Text("Drag from a note to a spot on a view, or from a spot to an empty place for a new note")
@@ -453,6 +470,35 @@ struct BoardInspector: View {
             return AnyView(Text("Draw anywhere to start a view of your design").foregroundStyle(.secondary))
         }
         return nil
+    }
+
+    /// Line several up, or space them evenly (three or more).
+    private func arrangeControls(count: Int) -> some View {
+        HStack(spacing: 2) {
+            ForEach(BoardAlignment.allCases) { edge in
+                Button { editor.align(edge) } label: {
+                    Image(systemName: edge.symbol).frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help(edge.title)
+                .accessibilityLabel(edge.title)
+            }
+            Divider().frame(height: 18).padding(.horizontal, 4)
+            Button { editor.distribute(horizontal: true) } label: {
+                Image(systemName: "distribute.horizontal.center").frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help("Space Evenly Across")
+            .accessibilityLabel("Space evenly across")
+            .disabled(count < 3)
+            Button { editor.distribute(horizontal: false) } label: {
+                Image(systemName: "distribute.vertical.center").frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help("Space Evenly Down")
+            .accessibilityLabel("Space evenly down")
+            .disabled(count < 3)
+        }
     }
 
     /// A note's colours. Double-click a note to type in it.
@@ -603,6 +649,7 @@ struct BoardSurface: View {
                 }
                 .gesture(drag)
                 .simultaneousGesture(magnify)
+                .contextMenu { BoardMenu(editor: $editor, paste: { _ = paste() }) }
                 .onContinuousHover { phase in
                     if case .active(let at) = phase { pointer = at } else { pointer = nil }
                 }
@@ -622,7 +669,8 @@ struct BoardSurface: View {
                 } else {
                     editor.pan(by: delta)
                 }
-            }, onKey: key, onSpace: { editor.holdingSpace = $0 }, down: lastDown))
+            }, onKey: key, onSpace: { editor.holdingSpace = $0 }, down: lastDown,
+                                     onRightDown: { editor.selectForMenu(at: $0) }))
             .clipped()
             .onAppear { place(proxy.size) }
             .onChange(of: proxy.size) { _, now in place(now) }
@@ -652,6 +700,21 @@ struct BoardSurface: View {
             editor.selectAll()
             return true
         case .enter: return editor.editSelectedNote()
+        case .copy:
+            guard let clip = editor.copySelection() else { return false }
+            BoardClipboard.write(clip)
+            editor.copied()
+            return true
+        case .cut:
+            guard let clip = editor.cut() else { return false }
+            BoardClipboard.write(clip)
+            return true
+        case .paste:
+            return paste()
+        case .duplicate: return editor.duplicate()
+        case .bringToFront: return editor.bringToFront()
+        case .sendToBack: return editor.sendToBack()
+        case .nudge(let dx, let dy): return editor.nudge(dx, dy)
         case .delete: return editor.deleteSelection()
         case .escape:
             editor.escape()
@@ -661,6 +724,21 @@ struct BoardSurface: View {
             editor.setTool(tool)
             return true
         }
+    }
+
+    /// ⌘V: board items copied from a board, else a picture (a photo on the
+    /// board), else words (a note that says them).
+    private func paste() -> Bool {
+        let board = NSPasteboard.general
+        if let clip = BoardClipboard.read(from: board) { return editor.paste(clip) }
+        if let url = BoardClipboard.pictureFile(from: board) {
+            dropPhotos([url], nil)
+            return true
+        }
+        if let text = board.string(forType: .string) {
+            return editor.pasteText(text, visible: size) != nil
+        }
+        return false
     }
 
     private var pointerStyle: PointerStyle? {
@@ -683,8 +761,10 @@ struct BoardSurface: View {
                     // The click count and Shift of the mouse-down this drag
                     // began with, as AppKit counted them.
                     editor.press(at: value.startLocation, clickCount: lastDown.clickCount,
-                                 extend: lastDown.shift)
+                                 extend: lastDown.shift, duplicate: lastDown.option)
                 }
+                // Command held while dragging: no snapping, put it exactly there.
+                editor.snapping = !NSEvent.modifierFlags.contains(.command)
                 editor.drag(to: value.location)
             }
             .onEnded { value in
@@ -708,6 +788,8 @@ struct BoardSurface: View {
     /// A real text field laid exactly over the note it edits, at the note's
     /// scale, so the words do not jump when it opens or closes.
     private func noteField(for note: BoardItem) -> some View {
+        var note = note
+        if let frame = editor.editingFrame { note.h = frame.height }
         let scale = editor.viewport.scale
         let origin = editor.viewport.toScreen(CGPoint(x: note.x, y: note.y))
         let pad = BoardRender.notePadding * scale
@@ -757,8 +839,15 @@ struct BoardSurface: View {
         drawDots(in: visible, scale: viewport.scale, cg)
 
         var board = editor.shown
-        // The note being typed in is drawn empty: the text field is the words.
-        if let id = editor.editingNote { board.setText(id, "") }
+        // The note being typed in is drawn empty (the text field is the words),
+        // as tall as the words so far.
+        if let id = editor.editingNote {
+            board.setText(id, "")
+            if let frame = editor.editingFrame { board.resize(id, to: frame) }
+        }
+        if let crop = editor.cropping, let photo = board.item(crop.id) {
+            BoardRender.drawUncropped(photo, in: cg)
+        }
         BoardRender.drawContents(board, in: cg)
         drawPlaceholders(board, editing: editor.editingNote, in: cg)
 
@@ -771,6 +860,8 @@ struct BoardSurface: View {
             cg.strokePath()
         }
         drawSelection(editor, board: board, in: cg)
+        drawGuides(editor.guides, scale: viewport.scale, in: cg)
+        if let crop = editor.cropping { drawCropHandles(crop.rect, scale: viewport.scale, in: cg) }
         if let arrow = editor.pendingArrow, CanvasElement.gap(arrow.from, arrow.to) > 1 {
             cg.setStrokeColor(accent)
             cg.setLineWidth(BoardRender.lineWidth)
@@ -785,6 +876,53 @@ struct BoardSurface: View {
             cg.setStrokeColor(accent.copy(alpha: 0.7) ?? accent)
             cg.setLineWidth(1 / viewport.scale)
             cg.stroke(box)
+        }
+        cg.restoreGState()
+    }
+
+    /// Where what is dragged lines up with something else: thin magenta lines,
+    /// as in every drawing app.
+    static let guideColour = CGColor(red: 0.95, green: 0.20, blue: 0.55, alpha: 1)
+
+    private static func drawGuides(_ guides: [BoardGuide], scale: Double, in cg: CGContext) {
+        guard !guides.isEmpty else { return }
+        cg.saveGState()
+        cg.setStrokeColor(guideColour)
+        cg.setLineWidth(1 / scale)
+        for guide in guides {
+            let pad = 12 / scale
+            switch guide.axis {
+            case .vertical:
+                cg.addLines(between: [CGPoint(x: guide.position, y: guide.from - pad),
+                                      CGPoint(x: guide.position, y: guide.to + pad)])
+            case .horizontal:
+                cg.addLines(between: [CGPoint(x: guide.from - pad, y: guide.position),
+                                      CGPoint(x: guide.to + pad, y: guide.position)])
+            }
+        }
+        cg.strokePath()
+        cg.restoreGState()
+    }
+
+    /// A crop's corners: thick L shapes, as Photos draws them.
+    private static func drawCropHandles(_ rect: CGRect, scale: Double, in cg: CGContext) {
+        cg.saveGState()
+        cg.setStrokeColor(CGColor(gray: 1, alpha: 1))
+        cg.setLineWidth(1 / scale)
+        cg.stroke(rect)
+        let arm = min(18 / scale, rect.width / 3, rect.height / 3)
+        cg.setLineCap(.square)
+        // Dark under white, so the corners show on paper and on any picture.
+        for (colour, width) in [(CGColor(gray: 0, alpha: 0.45), 6.0), (CGColor(gray: 1, alpha: 1), 4.0)] {
+            cg.setStrokeColor(colour)
+            cg.setLineWidth(width / scale)
+            for corner in BoardEditor.Corner.allCases {
+                let p = corner.point(of: rect)
+                let sx: Double = [.topLeft, .bottomLeft].contains(corner) ? 1 : -1
+                let sy: Double = [.topLeft, .topRight].contains(corner) ? 1 : -1
+                cg.addLines(between: [CGPoint(x: p.x + sx * arm, y: p.y), p, CGPoint(x: p.x, y: p.y + sy * arm)])
+            }
+            cg.strokePath()
         }
         cg.restoreGState()
     }
@@ -869,7 +1007,7 @@ struct BoardSurface: View {
         cg.addPath(CGPath(roundedRect: item.frame.insetBy(dx: -2 / scale, dy: -2 / scale),
                           cornerWidth: corner + 2, cornerHeight: corner + 2, transform: nil))
         cg.strokePath()
-        guard editor.tool == .select, item.kind == .note || item.keepsProportions else { return }
+        guard editor.tool == .select, editor.cropping == nil, item.kind == .note || item.keepsProportions else { return }
         let side = 9 / scale
         for c in BoardEditor.Corner.allCases {
             let p = c.point(of: item.frame)
@@ -896,21 +1034,41 @@ extension BoardEditor.Corner {
 /// A key the board acts on.
 enum BoardKey: Equatable {
     case delete, escape, selectAll, enter
+    case copy, cut, paste, duplicate, bringToFront, sendToBack
+    /// An arrow key: what is selected moves this far (ten times with Shift).
+    case nudge(Double, Double)
     case character(Character)
 
     static let space: UInt16 = 49
 
     /// The key an event is, when it is one the board acts on: Delete or Forward
-    /// Delete, Escape, Return, ⌘A, or one letter with no modifier but Shift. Any other
+    /// Delete, Escape, Return, an arrow key, ⌘A ⌘C ⌘X ⌘V ⌘D ⌘] ⌘[, or one letter with no
+    /// modifier but Shift. Any other
     /// key with Command, Control or Option belongs to the menus.
     static func from(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> BoardKey? {
         let held = modifiers.intersection([.command, .control, .option, .shift])
-        if held == .command, characters?.lowercased() == "a" { return .selectAll }
+        if held == .command {
+            switch characters?.lowercased() {
+            case "a": return .selectAll
+            case "c": return .copy
+            case "x": return .cut
+            case "v": return .paste
+            case "d": return .duplicate
+            case "]": return .bringToFront
+            case "[": return .sendToBack
+            default: return nil
+            }
+        }
         guard modifiers.intersection([.command, .control, .option]).isEmpty else { return nil }
+        let step = modifiers.contains(.shift) ? 10.0 : 1.0
         switch keyCode {
         case 51, 117: return .delete
         case 53: return .escape
         case 36, 76: return .enter
+        case 123: return .nudge(-step, 0)
+        case 124: return .nudge(step, 0)
+        case 125: return .nudge(0, step)
+        case 126: return .nudge(0, -step)
         default:
             guard let text = characters?.lowercased(), text.count == 1, let c = text.first, c.isLetter
             else { return nil }
@@ -933,6 +1091,7 @@ struct EventCatcher: NSViewRepresentable {
     final class Down {
         var clickCount = 1
         var shift = false
+        var option = false
     }
 
     /// The scroll's delta (the way the content should move), where in the view,
@@ -943,6 +1102,8 @@ struct EventCatcher: NSViewRepresentable {
     /// The space bar went down (true) or up.
     var onSpace: (Bool) -> Void = { _ in }
     var down = Down()
+    /// A right-click, where in the view: before its menu opens.
+    var onRightDown: (CGPoint) -> Void = { _ in }
 
     func makeNSView(context: Context) -> CatcherView {
         let view = CatcherView()
@@ -955,6 +1116,7 @@ struct EventCatcher: NSViewRepresentable {
         view.onKey = onKey
         view.onSpace = onSpace
         view.down = down
+        view.onRightDown = onRightDown
     }
 
     final class CatcherView: NSView {
@@ -962,6 +1124,7 @@ struct EventCatcher: NSViewRepresentable {
         var onKey: ((BoardKey) -> Bool)?
         var onSpace: ((Bool) -> Void)?
         var down = Down()
+        var onRightDown: ((CGPoint) -> Void)?
         private var monitors: [Any] = []
         private var spaceHeld = false
 
@@ -1010,13 +1173,25 @@ struct EventCatcher: NSViewRepresentable {
             if let downs = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
                 let window = event.window.map(ObjectIdentifier.init)
                 let count = event.clickCount, shift = event.modifierFlags.contains(.shift)
+                let option = event.modifierFlags.contains(.option)
                 MainActor.assumeIsolated {
                     guard let self, let mine = self.window, window == ObjectIdentifier(mine) else { return }
                     self.down.clickCount = max(count, 1)
                     self.down.shift = shift
+                    self.down.option = option
                 }
                 return event
             }) { monitors.append(downs) }
+            if let rights = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown, handler: { [weak self] event in
+                let window = event.window.map(ObjectIdentifier.init)
+                let location = event.locationInWindow
+                MainActor.assumeIsolated {
+                    guard let self, let mine = self.window, window == ObjectIdentifier(mine) else { return }
+                    let point = self.convert(location, from: nil)
+                    if self.bounds.contains(point) { self.onRightDown?(point) }
+                }
+                return event
+            }) { monitors.append(rights) }
         }
 
         /// The space bar, held while no text is typed, pans; let go, it stops
@@ -1095,5 +1270,92 @@ struct BoardChip: View {
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .background(.fill.tertiary, in: .rect(cornerRadius: 8))
+    }
+}
+
+/// The board's right-click menu: what can be done to what was clicked.
+struct BoardMenu: View {
+    @Binding var editor: BoardEditor
+    let paste: () -> Void
+
+    var body: some View {
+        let ids = editor.selectedIDs
+        let one = editor.selectedItem
+        if let one, one.kind == .note {
+            Button("Edit Note") { editor.beginEditing(one.id) }
+        }
+        if let one, one.kind == .photo {
+            Button("Crop Photo") { editor.beginCrop(one.id) }
+        }
+        if !ids.isEmpty {
+            Divider()
+            Button("Cut") { if let clip = editor.cut() { BoardClipboard.write(clip) } }
+            Button("Copy") {
+                if let clip = editor.copySelection() {
+                    BoardClipboard.write(clip)
+                    editor.copied()
+                }
+            }
+        }
+        Button("Paste", action: paste)
+        if !ids.isEmpty {
+            Button("Duplicate") { editor.duplicate() }
+            Divider()
+            Button("Bring to Front") { editor.bringToFront() }
+            Button("Send to Back") { editor.sendToBack() }
+            if ids.count >= 2 {
+                Menu("Align") {
+                    ForEach(BoardAlignment.allCases) { edge in
+                        Button(edge.title) { editor.align(edge) }
+                    }
+                    if ids.count >= 3 {
+                        Divider()
+                        Button("Space Evenly Across") { editor.distribute(horizontal: true) }
+                        Button("Space Evenly Down") { editor.distribute(horizontal: false) }
+                    }
+                }
+            }
+            Divider()
+            Button("Delete", role: .destructive) { editor.deleteSelection() }
+        }
+        if editor.selectedLink != nil {
+            Button("Delete Line", role: .destructive) { editor.deleteSelection() }
+        }
+        Divider()
+        Button("Select All") { editor.selectAll() }
+    }
+}
+
+/// The board's own copies on the system clipboard: its items as JSON under a
+/// private type, and their words as plain text for anywhere else.
+enum BoardClipboard {
+    static let type = NSPasteboard.PasteboardType(BoardClip.pasteboardType)
+
+    static func write(_ clip: BoardClip, to board: NSPasteboard = .general) {
+        guard let data = try? JSONEncoder().encode(clip) else { return }
+        board.clearContents()
+        board.declareTypes([type, .string], owner: nil)
+        board.setData(data, forType: type)
+        board.setString(clip.text, forType: .string)
+    }
+
+    static func read(from board: NSPasteboard = .general) -> BoardClip? {
+        guard let data = board.data(forType: type), let clip = try? JSONDecoder().decode(BoardClip.self, from: data),
+              !clip.isEmpty else { return nil }
+        return clip
+    }
+
+    /// A picture on the clipboard, as a file the board can import: a picture
+    /// file copied in Finder, or the pixels themselves written to a temporary
+    /// PNG. Nil when there is none.
+    static func pictureFile(from board: NSPasteboard = .general) -> URL? {
+        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           let picture = urls.first(where: BoardPhotos.isImage) {
+            return picture
+        }
+        guard let image = NSImage(pasteboard: board), let tiff = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pasted-\(UUID().uuidString).png")
+        return (try? png.write(to: url)) == nil ? nil : url
     }
 }

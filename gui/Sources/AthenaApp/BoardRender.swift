@@ -119,7 +119,7 @@ enum BoardRender {
         } else if item.kind == .note {
             drawNote(item, in: context)
         } else if item.kind == .photo, let file = item.file, let image = BoardPhotos.image(named: file) {
-            drawPhoto(image, in: item.frame, context: context)
+            drawPhoto(image, in: item.frame, crop: item.crop, context: context)
         } else {
             drawPlaceholder(item, in: context)
         }
@@ -201,8 +201,9 @@ enum BoardRender {
         }
     }
 
-    /// A photo, whole and never stretched, on a card the shape of the item.
-    private static func drawPhoto(_ image: NSImage, in frame: CGRect, context: CGContext) {
+    /// A photo, never stretched, on a card the shape of the item: the part of
+    /// it *crop* names (fractions of the picture), or all of it.
+    private static func drawPhoto(_ image: NSImage, in frame: CGRect, crop: CGRect?, context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
         card(frame, corner: noteCorner, fill: paper, in: context)
@@ -210,13 +211,42 @@ enum BoardRender {
         context.clip()
         let size = image.size
         guard size.width > 0, size.height > 0 else { return }
-        let fit = min(frame.width / size.width, frame.height / size.height)
-        let rect = CGRect(x: frame.midX - size.width * fit / 2, y: frame.midY - size.height * fit / 2,
-                          width: size.width * fit, height: size.height * fit)
+        // The part shown, in the picture's own points (y down, as the board).
+        let c = crop ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let part = CGSize(width: size.width * c.width, height: size.height * c.height)
+        guard part.width > 0, part.height > 0 else { return }
+        let fit = min(frame.width / part.width, frame.height / part.height)
+        let whole = CGSize(width: size.width * fit, height: size.height * fit)
+        let shown = CGRect(x: frame.midX - part.width * fit / 2, y: frame.midY - part.height * fit / 2,
+                           width: part.width * fit, height: part.height * fit)
+        // The whole picture placed so the part lands on the frame, clipped to it.
+        let rect = CGRect(x: shown.minX - c.minX * whole.width, y: shown.minY - c.minY * whole.height,
+                          width: whole.width, height: whole.height)
         CanvasRender.withAppKit(context) {
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
                        respectFlipped: true, hints: nil)
         }
+    }
+
+    /// A photo's whole picture, faint, where it lies uncropped: shown on
+    /// screen around the part kept while it is being cropped.
+    static func drawUncropped(_ item: BoardItem, in context: CGContext) {
+        guard let file = item.file, let image = BoardPhotos.image(named: file) else { return }
+        CanvasRender.withAppKit(context) {
+            image.draw(in: item.uncroppedFrame, from: .zero, operation: .sourceOver, fraction: 0.35,
+                       respectFlipped: true, hints: nil)
+        }
+    }
+
+    /// How tall a note must be for *text* to show whole at its *width*.
+    static func noteHeight(for text: String, width: Double) -> Double {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: noteTextSize, weight: .medium),
+        ]
+        let box = NSAttributedString(string: text.isEmpty ? " " : text, attributes: attributes)
+            .boundingRect(with: CGSize(width: max(width - 2 * notePadding, 1), height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin])
+        return (box.height + 2 * notePadding).rounded(.up)
     }
 
     private static func drawPlaceholder(_ item: BoardItem, in context: CGContext) {

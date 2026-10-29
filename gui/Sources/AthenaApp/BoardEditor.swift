@@ -159,11 +159,31 @@ struct BoardEditor {
     /// The space bar is held: a drag anywhere moves the board, whatever the
     /// tool (a drag on the background draws a selection box).
     var holdingSpace = false
+    /// Items snap to each other's edges and centres while dragged; the view
+    /// turns it off while Command is held.
+    var snapping = true
+    /// Where what is being dragged lines up with something else, to draw.
+    private(set) var guides: [BoardGuide] = []
+
+    /// A photo being cropped: the whole picture lies at `full` (fixed while
+    /// cropping) and `rect` is the part kept, both in board points.
+    struct Cropping: Equatable {
+        var id: String
+        var full: CGRect
+        var rect: CGRect
+    }
+    private(set) var cropping: Cropping?
+    /// How many times the same clipboard has been pasted in a row: each paste
+    /// lands a little further on, so it does not hide the one before.
+    private var pasteRun = 0
 
     private enum Gesture {
         case pan(startOrigin: CGPoint, startScreen: CGPoint)
         /// *ids* dragged from *start*; *delta* once it is a move, not a click.
-        case move(ids: [String], start: CGPoint, delta: CGSize?)
+        /// With *duplicate* (Option held) copies move and the originals stay.
+        case move(ids: [String], start: CGPoint, delta: CGSize?, duplicate: Bool)
+        case cropResize(corner: Corner, start: CGRect)
+        case cropMove(start: CGPoint, rect: CGRect)
         case resize(id: String, frame: CGRect, corner: Corner, moved: Bool)
         case stroke(view: String, element: CanvasElement)
         case erase(view: String, path: [CGPoint])
@@ -186,8 +206,15 @@ struct BoardEditor {
         self.board = board
     }
 
-    /// What to draw.
-    var shown: Board { preview ?? board }
+    /// What to draw: the drag in progress, and the crop being made.
+    var shown: Board {
+        var shown = preview ?? board
+        if let cropping {
+            shown.reframe(cropping.id, frame: cropping.rect,
+                          crop: BoardItem.crop(showing: cropping.rect, of: cropping.full))
+        }
+        return shown
+    }
     var isDragging: Bool { gesture != nil }
 
     var editingNote: String? {
@@ -220,6 +247,7 @@ struct BoardEditor {
 
     mutating func setTool(_ next: BoardTool) {
         commitEditing()
+        finishCrop()
         tool = next
         connectFrom = nil
     }
@@ -228,7 +256,9 @@ struct BoardEditor {
     /// half-made connection, then the tool goes back to Select, then the
     /// selection is let go.
     mutating func escape() {
-        if editing != nil {
+        if cropping != nil {
+            cropping = nil                 // the crop as it was
+        } else if editing != nil {
             cancelEditing()
         } else if connectFrom != nil {
             connectFrom = nil
@@ -244,6 +274,12 @@ struct BoardEditor {
     /// What the pointer at *screen* is over, for the shape it takes.
     func hover(at screen: CGPoint) -> Hover {
         if holdingSpace { return .background }
+        if let cropping {
+            if let corner = Corner.allCases.first(where: { near(screen, $0.point(of: cropping.rect)) }) {
+                return .handle(corner)
+            }
+            if cropping.rect.contains(viewport.toBoard(screen)) { return .item }
+        }
         if tool.draws { return .draw }
         if tool == .select, let item = selectedItem,
            let corner = handle(of: item, near: screen) { return .handle(corner) }
@@ -261,18 +297,31 @@ struct BoardEditor {
     /// A press at *screen*. `clickCount` 2 on a note edits it, on a view takes
     /// up the pen, and on the background makes a note there. *extend* (Shift
     /// held) adds to the selection, or takes an item out of it.
-    mutating func press(at screen: CGPoint, clickCount: Int = 1, extend: Bool = false) {
+    mutating func press(at screen: CGPoint, clickCount: Int = 1, extend: Bool = false, duplicate: Bool = false) {
         commitEditing()
         let point = viewport.toBoard(screen)
         if holdingSpace {
             gesture = .pan(startOrigin: viewport.origin, startScreen: screen)
             return
         }
+        if let cropping {
+            // A corner resizes the part kept, inside it moves it over the
+            // picture; anywhere else the crop is done and the press goes on.
+            if let corner = Corner.allCases.first(where: { near(screen, $0.point(of: cropping.rect)) }) {
+                gesture = .cropResize(corner: corner, start: cropping.rect)
+                return
+            }
+            if cropping.rect.contains(point) {
+                gesture = .cropMove(start: point, rect: cropping.rect)
+                return
+            }
+            finishCrop()
+        }
         switch tool {
         case .connect:
             pressToConnect(at: point)
         case .select:
-            pressToSelect(at: point, screen: screen, clickCount: clickCount, extend: extend)
+            pressToSelect(at: point, screen: screen, clickCount: clickCount, extend: extend, duplicate: duplicate)
         case .note:
             if board.item(at: point) == nil {
                 addNote(at: CGPoint(x: point.x - BoardItem.noteSize.width / 2,
@@ -316,7 +365,8 @@ struct BoardEditor {
         }
     }
 
-    private mutating func pressToSelect(at point: CGPoint, screen: CGPoint, clickCount: Int, extend: Bool) {
+    private mutating func pressToSelect(at point: CGPoint, screen: CGPoint, clickCount: Int, extend: Bool,
+                                        duplicate: Bool = false) {
         if !extend, let item = selectedItem, let corner = handle(of: item, near: screen) {
             gesture = .resize(id: item.id, frame: item.frame, corner: corner, moved: false)
             return
@@ -336,10 +386,14 @@ struct BoardEditor {
             } else if clickCount >= 2, item.isView {
                 selection = .item(item.id)
                 tool = .pen
+            } else if clickCount >= 2, item.kind == .photo {
+                beginCrop(item.id)
             } else {
-                // Grabbing one of several selected moves them all.
+                // Grabbing one of several selected moves them all; with Option
+                // held, copies of them, leaving them where they were.
                 if !taken.contains(item.id) { selection = .item(item.id) }
-                gesture = .move(ids: taken.contains(item.id) ? taken : [item.id], start: point, delta: nil)
+                gesture = .move(ids: taken.contains(item.id) ? taken : [item.id], start: point, delta: nil,
+                                duplicate: duplicate)
             }
             return
         }
@@ -406,6 +460,12 @@ struct BoardEditor {
                        y: frame.midY - sketch.height * scale / 2 + point.y * scale)
     }
 
+    /// Whether *screen* is within reach of the board point *point*'s handle.
+    private func near(_ screen: CGPoint, _ point: CGPoint) -> Bool {
+        let p = viewport.toScreen(point)
+        return abs(screen.x - p.x) <= Self.handleReach && abs(screen.y - p.y) <= Self.handleReach
+    }
+
     private func handle(of item: BoardItem, near screen: CGPoint) -> Corner? {
         guard item.kind == .note || item.keepsProportions else { return nil }
         return Corner.allCases.first { corner in
@@ -422,13 +482,44 @@ struct BoardEditor {
         case .pan(let startOrigin, let startScreen):
             viewport.origin = CGPoint(x: startOrigin.x - (screen.x - startScreen.x) / viewport.scale,
                                       y: startOrigin.y - (screen.y - startScreen.y) / viewport.scale)
-        case .move(let ids, let start, let delta):
-            let now = CGSize(width: point.x - start.x, height: point.y - start.y)
+        case .move(let ids, let start, let delta, let duplicate):
+            var now = CGSize(width: point.x - start.x, height: point.y - start.y)
             guard delta != nil || hypot(now.width, now.height) * viewport.scale > Self.clickSlop else { return }
-            self.gesture = .move(ids: ids, start: start, delta: now)
+            let moving = Set(ids)
+            let frames = board.items.filter { moving.contains($0.id) }.map(\.frame)
+            if snapping, let first = frames.first {
+                // What stays put is what it lines up with: everything else, and
+                // the originals too when copies are being dragged off them.
+                let others = board.items.filter { duplicate || !moving.contains($0.id) }.map(\.frame)
+                let box = frames.dropFirst().reduce(first) { $0.union($1) }
+                    .offsetBy(dx: now.width, dy: now.height)
+                let (offset, lined) = BoardSnap.snap(box, to: others, reach: BoardSnap.reach / viewport.scale)
+                now.width += offset.width
+                now.height += offset.height
+                guides = lined
+            } else {
+                guides = []
+            }
+            self.gesture = .move(ids: ids, start: start, delta: now, duplicate: duplicate)
             var next = board
-            next.move(ids, by: now)
+            if duplicate {
+                next.paste(board.clip(ids), offset: now)
+            } else {
+                next.move(ids, by: now)
+            }
             preview = next
+        case .cropResize(let corner, let start):
+            guard var c = cropping else { return }
+            let resized = Self.resize(start, corner: corner, to: point, keepingAspect: false).intersection(c.full)
+            guard resized.width >= BoardItem.minimumSide, resized.height >= BoardItem.minimumSide else { return }
+            c.rect = resized
+            cropping = c
+        case .cropMove(let start, let rect):
+            guard var c = cropping else { return }
+            let x = min(max(rect.minX + point.x - start.x, c.full.minX), c.full.maxX - rect.width)
+            let y = min(max(rect.minY + point.y - start.y, c.full.minY), c.full.maxY - rect.height)
+            c.rect = CGRect(x: x, y: y, width: rect.width, height: rect.height)
+            cropping = c
         case .marquee(let start, let base):
             guard marquee != nil || hypot(point.x - start.x, point.y - start.y) * viewport.scale > Self.clickSlop
             else { return }
@@ -501,12 +592,17 @@ struct BoardEditor {
             preview = nil
             marquee = nil
             pendingArrow = nil
+            guides = []
         }
         guard let gesture else { return }
         let before = (board.items, board.links)
         switch gesture {
-        case .move(let ids, _, let delta?):
-            board.move(ids, by: delta)
+        case .move(let ids, _, let delta?, let duplicate):
+            if duplicate {
+                if let copies = board.paste(board.clip(ids), offset: delta) { selection = .of(copies) }
+            } else {
+                board.move(ids, by: delta)
+            }
         case .point(let start):
             if let arrow { finishArrow(from: start, to: arrow.to) }
         case .resize(let id, _, _, true):
@@ -757,6 +853,10 @@ struct BoardEditor {
     /// when what is selected is not one note.
     @discardableResult
     mutating func editSelectedNote() -> Bool {
+        if cropping != nil {
+            finishCrop()                   // Return keeps the crop
+            return true
+        }
         guard editing == nil, let note = selectedItem, note.kind == .note else { return false }
         beginEditing(note.id)
         return true
@@ -775,7 +875,28 @@ struct BoardEditor {
     mutating func commitEditing() {
         guard case .note(let id) = editing else { return }
         editing = nil
-        board.setText(id, editText)
+        let words = Board.oneLine(editText), frame = board.item(id)?.frame
+        board.together { b in
+            b.setText(id, words)
+            // A note grows to show all its words; it never shrinks on its own.
+            if let frame, let needed = Self.grown(frame, for: words) { b.resize(id, to: needed) }
+        }
+    }
+
+    /// How a note's height is measured (`BoardRender.noteHeight`).
+    static var measureNote: @MainActor (String, Double) -> Double = BoardRender.noteHeight
+
+    /// *frame* made tall enough for *words*, or nil when it already is.
+    static func grown(_ frame: CGRect, for words: String) -> CGRect? {
+        let needed = measureNote(words, frame.width)
+        guard needed > frame.height + 0.5 else { return nil }
+        return CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: needed)
+    }
+
+    /// The note being typed in as it is drawn: as tall as the words so far.
+    var editingFrame: CGRect? {
+        guard let id = editingNote, let frame = shown.item(id)?.frame else { return nil }
+        return Self.grown(frame, for: Board.oneLine(editText)) ?? frame
     }
 
     /// Escape while typing: the words typed are thrown away and the note keeps
@@ -789,6 +910,7 @@ struct BoardEditor {
     /// Delete: the selected items and their lines (ONE step), or the selected line.
     @discardableResult
     mutating func deleteSelection() -> Bool {
+        finishCrop()
         guard editing == nil, let selection else { return false }
         let done: Bool
         switch selection {
@@ -803,13 +925,139 @@ struct BoardEditor {
         return done
     }
 
+    // MARK: cropping
+
+    /// Crop photo *id*: the whole picture shows faintly around the part kept.
+    mutating func beginCrop(_ id: String) {
+        commitEditing()
+        finishCrop()
+        guard let photo = board.item(id), photo.kind == .photo else { return }
+        tool = .select
+        selection = .item(id)
+        cropping = Cropping(id: id, full: photo.uncroppedFrame, rect: photo.frame)
+    }
+
+    /// Keep the crop: ONE step, or none when it did not change.
+    mutating func finishCrop() {
+        guard let c = cropping else { return }
+        cropping = nil
+        board.setCrop(c.id, frame: c.rect, crop: BoardItem.crop(showing: c.rect, of: c.full))
+    }
+
+    /// The whole picture again, while cropping.
+    mutating func uncrop() {
+        guard var c = cropping else { return }
+        c.rect = c.full
+        cropping = c
+    }
+
+    // MARK: arranging
+
+    /// Move what is selected by (*dx*, *dy*) board points: an arrow key.
+    @discardableResult
+    mutating func nudge(_ dx: Double, _ dy: Double) -> Bool {
+        guard editing == nil, cropping == nil, !selectedIDs.isEmpty else { return false }
+        return board.move(selectedIDs, by: CGSize(width: dx, height: dy))
+    }
+
+    /// What is selected, for the clipboard; nil when nothing is.
+    func copySelection() -> BoardClip? {
+        let ids = selectedIDs
+        return ids.isEmpty ? nil : board.clip(ids)
+    }
+
+    /// A copy was made: the next paste lands just beside the originals.
+    mutating func copied() {
+        pasteRun = 0
+    }
+
+    /// Cut: the clipboard gets what is selected, and the board loses it. The
+    /// next paste puts it back where it was.
+    mutating func cut() -> BoardClip? {
+        guard let clip = copySelection(), deleteSelection() else { return nil }
+        pasteRun = -1
+        return clip
+    }
+
+    /// Paste *clip*: copies a little further on each time, selected. False
+    /// when the board has no room for all of it.
+    @discardableResult
+    mutating func paste(_ clip: BoardClip) -> Bool {
+        commitEditing()
+        finishCrop()
+        pasteRun += 1
+        let step = Self.stagger * Double(pasteRun)
+        guard let copies = board.paste(clip, offset: CGSize(width: step, height: step)) else { return false }
+        tool = .select
+        selection = .of(copies)
+        return true
+    }
+
+    /// ⌘D: copies of what is selected, just beside it, selected.
+    @discardableResult
+    mutating func duplicate() -> Bool {
+        let ids = selectedIDs
+        guard editing == nil, !ids.isEmpty,
+              let copies = board.paste(board.clip(ids), offset: CGSize(width: Self.stagger, height: Self.stagger))
+        else { return false }
+        selection = .of(copies)
+        return true
+    }
+
+    /// Text pasted onto the board: a note that says it, in the middle of the
+    /// screen (a view of *visible* points). Nil for no words or a full board.
+    @discardableResult
+    mutating func pasteText(_ text: String, visible: CGSize) -> BoardItem? {
+        let words = Board.oneLine(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !words.isEmpty else { return nil }
+        commitEditing()
+        finishCrop()
+        let origin = freeOrigin(for: BoardItem.noteSize, visible: visible)
+        var made: BoardItem?
+        board.together { b in
+            guard let note = b.addNote(words, at: origin) else { return }
+            made = note
+            if let grown = Self.grown(note.frame, for: words) { b.resize(note.id, to: grown) }
+        }
+        if let made { selection = .item(made.id) }
+        return made
+    }
+
+    @discardableResult
+    mutating func bringToFront() -> Bool { board.bringToFront(selectedIDs) }
+
+    @discardableResult
+    mutating func sendToBack() -> Bool { board.sendToBack(selectedIDs) }
+
+    @discardableResult
+    mutating func align(_ edge: BoardAlignment) -> Bool { board.align(selectedIDs, edge) }
+
+    @discardableResult
+    mutating func distribute(horizontal: Bool) -> Bool { board.distribute(selectedIDs, horizontal: horizontal) }
+
+    /// A right-click: what it is on becomes the selection (unless it is
+    /// already part of it), so the menu acts on what was clicked.
+    mutating func selectForMenu(at screen: CGPoint) {
+        commitEditing()
+        let point = viewport.toBoard(screen)
+        if let link = board.link(near: point, reach: Board.linkReach / viewport.scale, pointed: true) {
+            selection = .link(link.id)
+        } else if let item = board.item(at: point) {
+            if !selectedIDs.contains(item.id) { selection = .item(item.id) }
+        } else if let link = board.link(near: point, reach: Board.linkReach / viewport.scale) {
+            selection = .link(link.id)
+        }
+    }
+
     mutating func undo() {
+        finishCrop()
         commitEditing()
         guard board.undo() else { return }
         repairSelection()
     }
 
     mutating func redo() {
+        finishCrop()
         commitEditing()
         guard board.redo() else { return }
         repairSelection()
