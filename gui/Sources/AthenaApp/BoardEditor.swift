@@ -315,6 +315,11 @@ struct BoardEditor {
     mutating func escape() {
         if cropping != nil {
             cropping = nil                 // the crop as it was
+        } else if editingNote != nil {
+            // Done with the note: the words stay, and it is let go of (a
+            // selected note is a note being typed in, so it cannot stay selected).
+            commitEditing()
+            selection = nil
         } else if editing != nil {
             cancelEditing()
         } else if connectFrom != nil {
@@ -856,6 +861,8 @@ struct BoardEditor {
     /// becomes ONE undo step, as it was where it was let go.
     mutating func release() {
         let arrow = pendingArrow
+        // Runs last, once the gesture is cleared: a note left selected is typed in.
+        defer { settleTyping() }
         defer {
             gesture = nil
             preview = nil
@@ -873,9 +880,6 @@ struct BoardEditor {
             } else {
                 board.move(ids, by: delta)
             }
-        case .move(let ids, _, nil, false):
-            // A click on a note, let go without a drag: type in it.
-            if ids.count == 1, board.item(ids[0])?.kind == .note { beginEditing(ids[0]) }
         case .point(let start):
             if let arrow { finishArrow(from: start, to: arrow.to) }
         case .resize(let id, _, _, true):
@@ -1170,6 +1174,54 @@ struct BoardEditor {
         return true
     }
 
+    // MARK: a selected note is a note being typed in
+
+    /// The note that typing goes to: the one being typed in, else the one
+    /// selected on its own. Keys are its words, never the tools'.
+    var typingNote: BoardItem? {
+        if case .note(let id) = editing { return shown.item(id) }
+        if editing == nil, case .item(let id) = selection, let note = shown.item(id), note.kind == .note {
+            return note
+        }
+        return nil
+    }
+
+    /// A note selected on its own is opened to type in, once the pointer is
+    /// up: the pointer let go on it, a selection box that took only
+    /// it, a paste. (The Select tool only; a connection or a crop is under way
+    /// otherwise.)
+    mutating func settleTyping() {
+        guard editing == nil, cropping == nil, tool == .select, connectFrom == nil,
+              case .item(let id) = selection, board.item(id)?.kind == .note else { return }
+        beginEditing(id)
+    }
+
+    /// *text* typed into the note that typing goes to, opening it first. For a
+    /// key that reached the board because the field did not have the focus.
+    /// False when no note is selected.
+    @discardableResult
+    mutating func type(_ text: String) -> Bool {
+        guard let note = typingNote else { return false }
+        if editingNote == nil { beginEditing(note.id) }
+        editText = Board.oneLine(editText + text)
+        return true
+    }
+
+    /// Backspace in the note that typing goes to: the last character goes; on
+    /// an empty note, the note does. False when no note is selected.
+    @discardableResult
+    mutating func backspace() -> Bool {
+        guard let note = typingNote else { return false }
+        if editingNote == nil { beginEditing(note.id) }
+        if editText.isEmpty {
+            editing = nil
+            selection = .item(note.id)
+            return deleteSelection()
+        }
+        editText.removeLast()
+        return true
+    }
+
     mutating func beginEditing(_ id: String) {
         commitEditing()
         guard let note = board.item(id), note.kind == .note else { return }
@@ -1326,6 +1378,7 @@ struct BoardEditor {
         guard let copies = board.paste(clip, offset: CGSize(width: step, height: step)) else { return false }
         tool = .select
         selection = .of(copies)
+        settleTyping()
         return true
     }
 
@@ -1337,6 +1390,7 @@ struct BoardEditor {
               let copies = board.paste(board.clip(ids), offset: CGSize(width: Self.stagger, height: Self.stagger))
         else { return false }
         selection = .of(copies)
+        settleTyping()
         return true
     }
 

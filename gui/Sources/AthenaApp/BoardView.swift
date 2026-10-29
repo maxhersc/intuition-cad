@@ -785,7 +785,8 @@ struct BoardSurface: View {
                 } else {
                     editor.pan(by: delta)
                 }
-            }, onKey: key, onSpace: { editor.holdingSpace = $0 }, down: lastDown,
+            }, onKey: key, onSpace: { editor.holdingSpace = $0 },
+                                     onType: { editor.type($0) }, down: lastDown,
                                      onRightDown: { editor.selectForMenu(at: $0) }))
             .clipped()
             .onAppear { place(proxy.size) }
@@ -833,7 +834,7 @@ struct BoardSurface: View {
         case .bringToFront: return editor.bringToFront()
         case .sendToBack: return editor.sendToBack()
         case .nudge(let dx, let dy): return editor.nudge(dx, dy)
-        case .delete: return editor.deleteSelection()
+        case .delete: return editor.backspace() || editor.deleteSelection()
         case .escape:
             editor.escape()
             return true
@@ -947,10 +948,17 @@ struct BoardSurface: View {
         let scale = editor.viewport.scale
         let origin = editor.viewport.toScreen(CGPoint(x: note.x, y: note.y))
         let pad = BoardRender.notePadding * scale
-        return TextField("Type a note", text: Binding(get: { editor.editText },
-                                                      set: { editor.editText = Board.oneLine($0) }),
+        // No prompt of its own: the empty note's "Type a note" is drawn by the
+        // board, the same whether or not it is being typed in.
+        return TextField("", text: Binding(get: { editor.editText },
+                                           set: { editor.editText = Board.oneLine($0) }),
                          selection: $caret,
                          axis: .vertical)
+            .accessibilityLabel("Note")
+            .onKeyPress(.delete) {
+                // Backspace in an empty note takes the note.
+                editor.editText.isEmpty && editor.backspace() ? .handled : .ignored
+            }
             .textFieldStyle(.plain)
             .font(.system(size: BoardRender.noteTextSize * scale, weight: .medium))
             .foregroundStyle(Color(cgColor: BoardRender.ink))
@@ -963,6 +971,8 @@ struct BoardSurface: View {
             .onAppear {
                 caret = Self.caretAtEnd(of: editor.editText)
                 typing = true
+                // Again once the field is in the window: the first can come too soon.
+                DispatchQueue.main.async { typing = true }
             }
             .onChange(of: typing) { _, focused in
                 // Focusing a field selects all of it; put the caret back at the end.
@@ -1016,7 +1026,7 @@ struct BoardSurface: View {
             BoardRender.drawUncropped(photo, in: cg)
         }
         BoardRender.drawContents(board, in: cg)
-        drawPlaceholders(board, editing: editor.editingNote, in: cg)
+        drawPlaceholders(board, typing: editor.editingNote, typed: editor.editText, in: cg)
 
         if let hover, !editor.isDragging, editor.tool == .select || editor.tool == .connect,
            let item = board.item(at: viewport.toBoard(hover)), editor.selectedItem?.id != item.id {
@@ -1164,9 +1174,11 @@ struct BoardSurface: View {
     }
 
     /// On screen only, never in the picture (which shows no word the user did
-    /// not choose): "Unnamed view" above a view with no name, and "Empty note"
-    /// faintly in a note with nothing in it.
-    private static func drawPlaceholders(_ board: Board, editing: String?, in cg: CGContext) {
+    /// not choose): "Unnamed view" above a view with no name, and the same
+    /// faint "Type a note" in a note with nothing in it, typed in or not.
+    static let notePlaceholder = "Type a note"
+
+    private static func drawPlaceholders(_ board: Board, typing: String?, typed: String, in cg: CGContext) {
         let faint: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: BoardRender.viewTitleSize, weight: .regular),
             .foregroundColor: NSColor.tertiaryLabelColor,
@@ -1182,9 +1194,10 @@ struct BoardSurface: View {
                 CanvasRender.withAppKit(cg) {
                     text.draw(at: CGPoint(x: item.x + 2, y: item.y - BoardRender.viewTitleGap - height))
                 }
-            } else if item.kind == .note, item.id != editing,
-                      (item.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
-                let text = NSAttributedString(string: "Empty note", attributes: noteFaint)
+            } else if item.kind == .note,
+                      (item.id == typing ? typed : item.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+                // One look for an empty note, whether or not it is being typed in.
+                let text = NSAttributedString(string: notePlaceholder, attributes: noteFaint)
                 CanvasRender.withAppKit(cg) {
                     text.draw(at: CGPoint(x: item.x + BoardRender.notePadding, y: item.y + BoardRender.notePadding))
                 }
@@ -1261,6 +1274,16 @@ enum BoardKey: Equatable {
 
     static let space: UInt16 = 49
 
+    /// The text a key press types (case, digits and punctuation kept), or nil
+    /// for a shortcut, an arrow, Return, Delete, Escape or any other control.
+    static func printable(_ characters: String?, modifiers: NSEvent.ModifierFlags) -> String? {
+        guard modifiers.intersection([.command, .control]).isEmpty, let characters, !characters.isEmpty,
+              characters.unicodeScalars.allSatisfy({ scalar in
+                  !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
+              }) else { return nil }
+        return characters
+    }
+
     /// The key an event is, when it is one the board acts on: Delete or Forward
     /// Delete, Escape, Return, an arrow key, ⌘A ⌘C ⌘X ⌘V ⌘D ⌘] ⌘[, or one letter with no
     /// modifier but Shift. Any other
@@ -1321,6 +1344,8 @@ struct EventCatcher: NSViewRepresentable {
     var onKey: (BoardKey) -> Bool
     /// The space bar went down (true) or up.
     var onSpace: (Bool) -> Void = { _ in }
+    /// Text typed while no field has the focus: true when a note took it.
+    var onType: (String) -> Bool = { _ in false }
     var down = Down()
     /// A right-click, where in the view: before its menu opens.
     var onRightDown: (CGPoint) -> Void = { _ in }
@@ -1335,6 +1360,7 @@ struct EventCatcher: NSViewRepresentable {
         view.onScroll = onScroll
         view.onKey = onKey
         view.onSpace = onSpace
+        view.onType = onType
         view.down = down
         view.onRightDown = onRightDown
     }
@@ -1343,6 +1369,7 @@ struct EventCatcher: NSViewRepresentable {
         var onScroll: ((CGSize, CGPoint, Bool) -> Void)?
         var onKey: ((BoardKey) -> Bool)?
         var onSpace: ((Bool) -> Void)?
+        var onType: ((String) -> Bool)?
         var down = Down()
         var onRightDown: ((CGPoint) -> Void)?
         private var monitors: [Any] = []
@@ -1375,10 +1402,11 @@ struct EventCatcher: NSViewRepresentable {
                 let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
                 let key = BoardKey.from(keyCode: code, characters: event.charactersIgnoringModifiers,
                                         modifiers: event.modifierFlags)
+                let typed = BoardKey.printable(event.characters, modifiers: event.modifierFlags)
                 let handled = MainActor.assumeIsolated {
                     guard let self else { return false }
                     if code == BoardKey.space, plain { return self.space(true, repeated: repeated, window: window) }
-                    return self.key(key, window: window)
+                    return self.key(key, typed: typed, window: window)
                 }
                 return handled ? nil : event
             }) { monitors.append(keys) }
@@ -1425,6 +1453,8 @@ struct EventCatcher: NSViewRepresentable {
                 return true
             }
             guard window.isKeyWindow, !(window.firstResponder is NSText) else { return false }
+            // A selected note takes the space as a space, not as the hand.
+            if onType?(" ") == true { return true }
             if !repeated, !spaceHeld {
                 spaceHeld = true
                 onSpace?(true)
@@ -1444,9 +1474,12 @@ struct EventCatcher: NSViewRepresentable {
 
         /// Not while text is being typed anywhere in the window (a note, a
         /// view's name): the key is that text's.
-        private func key(_ key: BoardKey?, window id: ObjectIdentifier?) -> Bool {
-            guard let key, let window, id == ObjectIdentifier(window), window.isKeyWindow,
+        private func key(_ key: BoardKey?, typed: String?, window id: ObjectIdentifier?) -> Bool {
+            guard let window, id == ObjectIdentifier(window), window.isKeyWindow,
                   !(window.firstResponder is NSText) else { return false }
+            // A note that is selected is typed in: its words, not the tools' letters.
+            if let typed, onType?(typed) == true { return true }
+            guard let key else { return false }
             return onKey?(key) ?? false
         }
 

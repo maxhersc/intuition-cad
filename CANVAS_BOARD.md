@@ -665,6 +665,25 @@ judge.
   Typing begins when the button comes up, so the field is not opened under a button still
   down. To delete or colour a note without typing: Escape (the words typed so far are thrown
   away, the note stays selected), then Delete; or select it with the selection box.
+
+**Ninth review (2026-10-29): a selected note is a note being typed in.** Typing in a note
+failed whenever the key reached the board instead of the field (the field had not taken the
+focus, or the note was selected and not open): the board read a letter as a tool (`r`
+rectangle, `e` ellipse, `c` connect, `t` text) and the space bar as the hand.
+- **A note selected on its own is open to type in** (`BoardEditor.settleTyping`, once the
+  pointer is up): after a click, a drag, a selection box that took only it, a paste or a
+  duplicate. With the Connect tool in hand, or several selected, it is not.
+- **Keys are its words while it is selected** (`type`, `BoardKey.printable`): a key the field
+  did not get goes to the note first (case, digits, punctuation and the space kept), before
+  the tools' letters and the hand; only shortcuts with Command or Control still go to the
+  menus. Backspace trims the last character, and on an empty note takes the note (one undo
+  step), which is how a lone note is deleted now. The field also asks for the focus a second
+  time once it is in the window.
+- **Escape is done, not undo**: the words stay and the note is let go of, so the tool keys
+  work again. (It used to throw the typed words away.)
+- **An empty note looks one way**: the faint "Type a note" the board draws, whether or not
+  the note is being typed in; the field has no prompt of its own (it had a second one) and
+  the first letter replaces it.
 - **⌘N in a board window makes a new view** (blank, beside the last; a view that fills the
   window is put back first). The board window offers it to the menu bar as a focused value,
   so the File menu's New command reads "New View" there and "New Design" everywhere else.
