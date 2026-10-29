@@ -687,6 +687,21 @@ rectangle, `e` ellipse, `c` connect, `t` text) and the space bar as the hand.
 - **An empty note looks one way**: the faint "Type a note" the board draws, whether or not
   the note is being typed in; the field has no prompt of its own (it had a second one) and
   the first letter replaces it.
+
+**Tenth review (2026-10-29): the drawing tools align too** (`MarkSnap`, `BoardMeasure.swift`).
+What a dimension's ends already did, every mark in a view now does with Auto Align on
+(the same toggle; ⌘ held places exactly; the pen is freehand and never snaps):
+- **A line, arrow, rectangle or ellipse takes another mark's end, corner or middle** within
+  reach (the ring shows the catch), else lines up with another mark's points along a **guide**
+  (x and y separately, the guide drawn from the point to the far end of the line it shares),
+  else slides onto an **edge of the picture**.
+- **Locks**: a line or arrow within 4° of across, up or a diagonal; a rectangle or ellipse
+  within reach of a square (the larger side). A lock fixes the axes it fixes: a level line
+  still lines up its end in x, a diagonal or a square lines up on neither (it would turn).
+- **Moving a mark** (and reshaping an end of a line or shape) lines its edges and middle up
+  with the other marks' and the page's edges and middle, with the guides drawn while it moves.
+- Not covered: the arrow tool on the board (between items, which makes a mark in a view only
+  when both ends are in it), text-box placement, and the pen.
 - **⌘N in a board window makes a new view** (blank, beside the last; a view that fills the
   window is put back first). The board window offers it to the menu bar as a focused value,
   so the File menu's New command reads "New View" there and "New Design" everywhere else.

@@ -586,7 +586,7 @@ struct BoardEditor {
             gesture = .stroke(view: view.id, element: CanvasElement(kind: .pen, points: [here]))
         default:
             guard let kind = tool.shape else { return }
-            let start = kind == .dimension ? snapEnd(here, from: nil, in: view, excluding: nil) : here
+            let start = snapEnd(here, from: nil, kind: kind, in: view, excluding: nil)
             gesture = .stroke(view: view.id, element: CanvasElement(kind: kind, points: [start, start]))
         }
     }
@@ -600,22 +600,39 @@ struct BoardEditor {
         return board.items.last { $0.isView && $0.frame.contains(point) }
     }
 
-    /// Where a dimension's end at *point* (page points of *view*) goes: with
-    /// snapping on, onto a mark's corner or an edge of the picture, its
-    /// direction from *start* locked when close to across, up or a diagonal
-    /// (`DimensionSnap`); else exactly where it is. Notes where it caught.
-    private mutating func snapEnd(_ point: CanvasPoint, from start: CanvasPoint?, in view: BoardItem,
-                                  excluding id: UUID?) -> CanvasPoint {
+    /// Where a point of a mark of *kind* at *point* (page points of *view*)
+    /// goes: with snapping on, onto another mark's end or an edge of the picture,
+    /// locked to across, up, a diagonal or a square from *start*, and lined up
+    /// with other marks along guides (`MarkSnap`); else exactly where it is.
+    /// Notes where it caught, and the guides it lined up on.
+    private mutating func snapEnd(_ point: CanvasPoint, from start: CanvasPoint?, kind: CanvasElement.Kind,
+                                  in view: BoardItem, excluding id: UUID?) -> CanvasPoint {
         snapMark = nil
+        guides = []
         guard snapping, let sketch = view.sketch else { return point }
         let reach = BoardSnap.reach * 1.5 / viewport.scale / Self.pageScale(of: view)
-        let (placed, held) = DimensionSnap.snap(
-            point.cg, from: start?.cg, marks: sketch.elements.filter { $0.id != id },
+        let (placed, held, lined) = MarkSnap.place(
+            point.cg, from: start?.cg, kind: kind, marks: sketch.elements.filter { $0.id != id },
             map: sketch.backgroundImage.flatMap(EdgeMap.of),
             page: CGSize(width: sketch.width, height: sketch.height), reach: reach)
         let kept = CanvasPoint(min(max(placed.x, 0), sketch.width), min(max(placed.y, 0), sketch.height))
         if held { snapMark = Self.boardPoint(kept, in: view) }
+        guides = lined.map { Self.onBoard($0, in: view) }
         return kept
+    }
+
+    /// A guide in *view*'s page points, as it lies on the board.
+    static func onBoard(_ guide: BoardGuide, in view: BoardItem) -> BoardGuide {
+        switch guide.axis {
+        case .vertical:
+            let a = boardPoint(CanvasPoint(guide.position, guide.from), in: view)
+            let b = boardPoint(CanvasPoint(guide.position, guide.to), in: view)
+            return BoardGuide(axis: .vertical, position: a.x, from: a.y, to: b.y)
+        case .horizontal:
+            let a = boardPoint(CanvasPoint(guide.from, guide.position), in: view)
+            let b = boardPoint(CanvasPoint(guide.to, guide.position), in: view)
+            return BoardGuide(axis: .horizontal, position: a.y, from: a.x, to: b.x)
+        }
     }
 
     /// Board points per page point of *view*'s sketch.
@@ -772,7 +789,20 @@ struct BoardEditor {
             guard moved || travelled > Self.clickSlop else { return }
             self.gesture = .elementMove(view: viewID, element: element, start: start, moved: true)
             let a = Self.canvasPoint(start, in: view), b = Self.canvasPoint(point, in: view)
-            let moving = Self.moved(element, by: CGSize(width: b.x - a.x, height: b.y - a.y), in: view)
+            var delta = CGSize(width: b.x - a.x, height: b.y - a.y)
+            guides = []
+            if snapping, let sketch = view.sketch {
+                // Its edges and middle line up with the other marks' and the page's.
+                let box = Self.moved(element, by: delta, in: view).alignmentBounds
+                let reach = BoardSnap.reach / viewport.scale / Self.pageScale(of: view)
+                let (offset, lined) = MarkSnap.align(box, among: sketch.elements.filter { $0.id != element.id },
+                                                     page: CGSize(width: sketch.width, height: sketch.height),
+                                                     reach: reach)
+                delta.width += offset.width
+                delta.height += offset.height
+                guides = lined.map { Self.onBoard($0, in: view) }
+            }
+            let moving = Self.moved(element, by: delta, in: view)
             var next = board
             next.sketch(viewID) { $0.replace(moving) }
             preview = next
@@ -780,8 +810,9 @@ struct BoardEditor {
             guard let view = board.item(viewID), index < element.points.count else { return }
             var reshaped = element
             let here = Self.canvasPoint(point, in: view)
-            reshaped.points[index] = element.kind == .dimension
-                ? snapEnd(here, from: element.points[1 - index], in: view, excluding: element.id) : here
+            reshaped.points[index] = element.points.count == 2
+                ? snapEnd(here, from: element.points[1 - index], kind: element.kind, in: view, excluding: element.id)
+                : here
             var next = board
             next.sketch(viewID) { $0.replace(reshaped) }
             preview = next
@@ -816,10 +847,9 @@ struct BoardEditor {
             if element.kind == .pen {
                 guard let last = element.points.last, CanvasElement.gap(last.cg, here.cg) >= 1.5 else { return }
                 element.points.append(here)
-            } else if element.kind == .dimension {
-                element.points[1] = snapEnd(here, from: element.points[0], in: view, excluding: element.id)
             } else {
-                element.points[1] = here
+                element.points[1] = snapEnd(here, from: element.points[0], kind: element.kind, in: view,
+                                            excluding: element.id)
             }
             self.gesture = .stroke(view: viewID, element: element)
             var next = board

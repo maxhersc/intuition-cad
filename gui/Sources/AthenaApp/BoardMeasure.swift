@@ -199,3 +199,102 @@ enum DimensionSnap {
         return (placed, false)
     }
 }
+
+// MARK: - Where the drawing tools' marks snap and line up
+//
+// What a dimension's ends do (`DimensionSnap`) every mark drawn or moved in a
+// view does too, with Auto Align on: a line, arrow, rectangle or ellipse takes
+// the corner or end of another mark, an edge of the picture, lines up with
+// another mark's ends and corners along a guide, and locks to across, up, a
+// diagonal (a line) or a square (a rectangle, an ellipse). A mark moved is
+// lined up by its edges and middle with the others' and with the page's.
+
+extension CanvasElement {
+    /// The box a mark lines up by, in page points: its points (a text box, its
+    /// words).
+    var alignmentBounds: CGRect {
+        let p = points.map(\.cg)
+        guard let first = p.first else { return .null }
+        var box = p.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+        if kind == .text {
+            box = box.union(CGRect(x: first.x, y: first.y, width: CanvasStyle.textWidth(text),
+                                   height: CanvasStyle.textHeight))
+        }
+        return box
+    }
+}
+
+enum MarkSnap {
+    /// Where a point of a mark of *kind* goes, with Auto Align on. In order: onto
+    /// another mark's end, corner or middle in reach; else locked to across, up
+    /// or a diagonal from *start* (a line, arrow or dimension), or to a square
+    /// (a rectangle, an ellipse), and lined up with another mark's points on
+    /// whichever axis the lock left free (a guide for each); else slid onto an
+    /// edge of the picture. *held* is a catch on a mark or an edge (a ring is
+    /// drawn); a lock or a line-up alone is not one. All in page points.
+    static func place(_ point: CGPoint, from start: CGPoint?, kind: CanvasElement.Kind, marks: [CanvasElement],
+                      map: EdgeMap?, page: CGSize, reach: Double)
+        -> (point: CGPoint, held: Bool, guides: [BoardGuide]) {
+        let keypoints = marks.flatMap(DimensionSnap.keypoints)
+        if let caught = keypoints.map({ ($0, CanvasElement.gap($0, point)) })
+            .filter({ $0.1 <= reach }).min(by: { $0.1 < $1.1 })?.0 {
+            return (caught, true, [])
+        }
+        var placed = point
+        var freeX = true, freeY = true
+        var direction: CGVector?
+        if let start {
+            switch kind {
+            case .line, .arrow, .dimension:
+                let locked = DimensionSnap.lockAngle(point, from: start)
+                if locked != point {
+                    placed = locked
+                    direction = CGVector(dx: locked.x - start.x, dy: locked.y - start.y)
+                    let level = abs(locked.y - start.y) < 1e-6, upright = abs(locked.x - start.x) < 1e-6
+                    // Across keeps its y and may line up in x; up the other way; a diagonal neither.
+                    freeX = level
+                    freeY = upright
+                }
+            case .rectangle, .ellipse:
+                let dx = point.x - start.x, dy = point.y - start.y
+                if dx != 0, dy != 0, abs(abs(dx) - abs(dy)) <= reach {
+                    let side = max(abs(dx), abs(dy))
+                    placed = CGPoint(x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side))
+                    freeX = false
+                    freeY = false
+                }
+            default:
+                break
+            }
+        }
+        var guides: [BoardGuide] = []
+        // A guide for each axis a point lines up on, spanning every point of the
+        // marks that share the line and the placed point.
+        if freeX, let near = keypoints.filter({ abs($0.x - placed.x) <= reach })
+            .min(by: { abs($0.x - placed.x) < abs($1.x - placed.x) }) {
+            placed.x = near.x
+            let along = keypoints.filter { abs($0.x - near.x) < 0.001 }.map(\.y) + [placed.y]
+            guides.append(BoardGuide(axis: .vertical, position: near.x, from: along.min()!, to: along.max()!))
+        }
+        if freeY, let near = keypoints.filter({ abs($0.y - placed.y) <= reach })
+            .min(by: { abs($0.y - placed.y) < abs($1.y - placed.y) }) {
+            placed.y = near.y
+            let along = keypoints.filter { abs($0.y - near.y) < 0.001 }.map(\.x) + [placed.x]
+            guides.append(BoardGuide(axis: .horizontal, position: near.y, from: along.min()!, to: along.max()!))
+        }
+        if guides.isEmpty, let map,
+           let edge = DimensionSnap.edge(near: placed, in: map, page: page, reach: reach, direction: direction) {
+            return (edge, true, [])
+        }
+        return (placed, false, guides)
+    }
+
+    /// The nudge, in page points, that puts *moving*'s edges or middle on those
+    /// of the other marks' boxes or of the page, and the guides along which
+    /// they then line up.
+    static func align(_ moving: CGRect, among marks: [CanvasElement], page: CGSize, reach: Double)
+        -> (offset: CGSize, guides: [BoardGuide]) {
+        let others = marks.map(\.alignmentBounds).filter { !$0.isNull } + [CGRect(origin: .zero, size: page)]
+        return BoardSnap.snap(moving, to: others, reach: reach)
+    }
+}
