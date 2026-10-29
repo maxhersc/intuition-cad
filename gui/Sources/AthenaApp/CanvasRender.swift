@@ -52,8 +52,11 @@ enum CanvasRender {
         }
     }
 
-    static func draw(_ element: CanvasElement, colour: CGColor, millimetresPerPoint: Double? = nil,
+    static func draw(_ element: CanvasElement, colour base: CGColor, millimetresPerPoint: Double? = nil,
                      in context: CGContext) {
+        // A mark that has been given a colour (a part) is drawn in it, not in
+        // the page's ink.
+        let colour = element.colour?.cgColor ?? base
         let p = element.points.map(\.cg)
         context.saveGState()
         defer { context.restoreGState() }
@@ -62,6 +65,11 @@ enum CanvasRender {
         context.setLineWidth(CanvasStyle.lineWidth)
         context.setLineCap(.round)
         context.setLineJoin(.round)
+        // Drawn as lines (internal): a dashed stroke. Words and a dimension
+        // stay solid so they read.
+        if element.isInternal, element.kind != .text, element.kind != .dimension {
+            context.setLineDash(phase: 0, lengths: [CanvasStyle.lineWidth * 2.5, CanvasStyle.lineWidth * 1.8])
+        }
         switch element.kind {
         case .pen:
             guard let first = p.first else { return }
@@ -81,13 +89,16 @@ enum CanvasRender {
             guard p.count == 2 else { return }
             context.addLines(between: p)
             context.strokePath()
+            context.setLineDash(phase: 0, lengths: [])
             context.addLines(between: arrowHead(from: p[0], to: p[1]))
             context.strokePath()
         case .rectangle:
             guard p.count == 2 else { return }
+            shade(CGPath(rect: corners(p[0], p[1]), transform: nil), element, colour, context)
             context.stroke(corners(p[0], p[1]))
         case .ellipse:
             guard p.count == 2 else { return }
+            shade(CGPath(ellipseIn: corners(p[0], p[1]), transform: nil), element, colour, context)
             context.strokeEllipse(in: corners(p[0], p[1]))
         case .dimension:
             guard p.count == 2 else { return }
@@ -102,6 +113,36 @@ enum CanvasRender {
             withAppKit(context) {
                 NSAttributedString(string: element.text, attributes: attributes).draw(at: origin)
             }
+        }
+    }
+
+    /// The inside of a coloured shape: filled in with the colour, lightly, or
+    /// (a part drawn as lines, which is internal) hatched with diagonal lines
+    /// instead. An uncoloured shape is an outline, as it always was.
+    static let hatchSpacing = 8.0
+
+    private static func shade(_ path: CGPath, _ element: CanvasElement, _ colour: CGColor, _ context: CGContext) {
+        guard element.colour != nil else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if element.isInternal {
+            context.addPath(path)
+            context.clip()
+            let box = path.boundingBox
+            context.setLineDash(phase: 0, lengths: [])
+            context.setLineWidth(1.2)
+            context.setStrokeColor(colour.copy(alpha: 0.85) ?? colour)
+            var x = box.minX - box.height
+            while x < box.maxX {
+                context.move(to: CGPoint(x: x, y: box.maxY))
+                context.addLine(to: CGPoint(x: x + box.height, y: box.minY))
+                x += hatchSpacing
+            }
+            context.strokePath()
+        } else {
+            context.setFillColor(colour.copy(alpha: 0.28) ?? colour)
+            context.addPath(path)
+            context.fillPath()
         }
     }
 

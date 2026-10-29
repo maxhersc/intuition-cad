@@ -37,6 +37,54 @@ enum CanvasTool: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// The colours a mark can be given: Apple's system colours, by name. A
+/// colour says WHICH PART a mark is: marks of the same colour are the same part
+/// of the design, in every view (`BoardModel.wire` sends it so, and the agent is
+/// told). The values are fixed, not the system's (which shift with the
+/// appearance), so a board is the same picture on every Mac and in the PNG the
+/// agent is sent.
+enum MarkColour: String, Codable, CaseIterable, Identifiable {
+    case red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray
+
+    var id: String { rawValue }
+
+    /// Apple's light-appearance system colour of that name (sRGB, 0...255).
+    private var rgb: (Double, Double, Double) {
+        switch self {
+        case .red: (255, 59, 48)
+        case .orange: (255, 149, 0)
+        case .yellow: (255, 204, 0)
+        case .green: (52, 199, 89)
+        case .mint: (0, 199, 190)
+        case .teal: (48, 176, 199)
+        case .cyan: (50, 173, 230)
+        case .blue: (0, 122, 255)
+        case .indigo: (88, 86, 214)
+        case .purple: (175, 82, 222)
+        case .pink: (255, 45, 85)
+        case .brown: (162, 132, 94)
+        case .gray: (142, 142, 147)
+        }
+    }
+
+    var cgColor: CGColor {
+        CGColor(srgbRed: rgb.0 / 255, green: rgb.1 / 255, blue: rgb.2 / 255, alpha: 1)
+    }
+}
+
+/// How a coloured mark is drawn. `filled` is the part as you would see it: a
+/// solid line, and a shape filled in. `lines` is something INTERNAL (inside the
+/// part, not seen from outside in that view): a dashed line, and a shape
+/// hatched with lines instead of filled.
+enum MarkFill: String, Codable, CaseIterable, Identifiable {
+    case filled = "fill"
+    case lines
+
+    var id: String { rawValue }
+
+    var title: String { self == .filled ? "Filled" : "Lines" }
+}
+
 struct CanvasElement: Identifiable, Codable, Hashable {
     enum Kind: String, Codable {
         /// `dimension`: a measured distance between its two points, with
@@ -50,6 +98,13 @@ struct CanvasElement: Identifiable, Codable, Hashable {
     /// A pen's whole path; a shape's two corners (or ends); a label's origin.
     var points: [CanvasPoint]
     var text: String = ""
+    /// Which part this mark is (marks of one colour are one part), or none.
+    var colour: MarkColour?
+    /// Filled in (nil too) or drawn as lines (internal); see `MarkFill`.
+    var fill: MarkFill?
+
+    /// Drawn as lines: something inside the part, not seen from outside.
+    var isInternal: Bool { fill == .lines }
 
     /// A pen stroke is long enough to see, a shape has two distinct corners, a
     /// label has words. A click that moved nothing draws nothing, so it is not

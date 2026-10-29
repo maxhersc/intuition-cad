@@ -55,11 +55,33 @@ extension Board {
                     }
                     if !texts.isEmpty { item["texts"] = texts }
                     if !dimensions.isEmpty { item["dimensions"] = dimensions }
+                    let colours = Self.colourEntries(sketch.elements)
+                    if !colours.isEmpty { item["colours"] = colours }
                 }
                 return item
             }
         }
         return object
+    }
+
+    /// The colours used in a view, one entry per colour and fill: the colour's
+    /// name ("none" for a mark drawn as lines with no colour), `style` "fill"
+    /// or "lines" (internal), the kinds of mark and how many. Marks of one
+    /// colour are one part, here and in every other view; the agent is told so.
+    static func colourEntries(_ elements: [CanvasElement]) -> [[String: Any]] {
+        struct Key: Hashable { var colour: String; var style: String }
+        var groups: [Key: [CanvasElement.Kind]] = [:]
+        var order: [Key] = []
+        for element in elements where element.colour != nil || element.isInternal {
+            let key = Key(colour: element.colour?.rawValue ?? "none", style: (element.fill ?? .filled).rawValue)
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(element.kind)
+        }
+        return order.map { key in
+            let kinds = groups[key] ?? []
+            return ["colour": key.colour, "style": key.style,
+                    "marks": Array(Set(kinds.map(\.rawValue))).sorted(), "count": kinds.count]
+        }
     }
 
     /// What the composer's chip says: "2 views, 3 notes, 1 photo".
