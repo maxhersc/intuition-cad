@@ -92,7 +92,7 @@ struct BoardArrangeTests {
         #expect(editor.selectedItem?.frame.origin == CGPoint(x: 148, y: 148), "the next a little further on")
 
         var (cutting, c, _) = Self.editor()
-        BoardEditorTests.click(&cutting, 150, 140)
+        BoardEditorTests.select(&cutting, 150, 140)
         let taken = cutting.cut()
         let cut = try #require(taken)
         #expect(cutting.board.item(c.id) == nil)
@@ -103,7 +103,7 @@ struct BoardArrangeTests {
 
     @Test func duplicateIsBesideAndAFullBoardPastesNothing() throws {
         var (editor, a, _) = Self.editor()
-        BoardEditorTests.click(&editor, 150, 140)
+        BoardEditorTests.select(&editor, 150, 140)
         let duplicated = editor.duplicate()
         #expect(duplicated)
         #expect(editor.selectedItem?.frame.origin == CGPoint(x: 124, y: 124) && editor.board.items.count == 3)

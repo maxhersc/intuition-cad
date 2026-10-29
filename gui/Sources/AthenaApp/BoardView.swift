@@ -123,6 +123,7 @@ struct BoardWindow: View {
     /// Copy each picture into the board's folder and put it on the board, at
     /// *point* (a drop, in board points) or in the middle of the screen.
     private func addPhotos(_ urls: [URL], at point: CGPoint?) {
+        guard editor.focused == nil else { return }
         var at = point
         for url in urls where BoardPhotos.isImage(url) {
             let reading = url.startAccessingSecurityScopedResource()
@@ -223,8 +224,18 @@ struct BoardWindow: View {
             }
             .padding(16)
         }
+        .overlay(alignment: .topTrailing) {
+            if let view = editor.focusedView {
+                CloseView(title: view.heading) {
+                    withAnimation(.smooth(duration: 0.25)) { editor.unfocus() }
+                }
+                .padding(16)
+                .transition(.opacity.combined(with: .scale(0.96)))
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: editor.focused)
         .overlay {
-            if editor.board.isBlank && editor.editing == nil && !editor.isDragging {
+            if editor.board.isBlank && editor.editing == nil && !editor.isDragging && editor.focused == nil {
                 EmptyBoard(addView: { addView("") },
                            addNote: { editor.addNoteAtCentre(of: size) },
                            addPhoto: { choosingPhotos = true })
@@ -257,11 +268,14 @@ struct ToolPalette: View {
             HStack(spacing: 10) {
                 HStack(spacing: 2) {
                     button(.select)
-                    button(.note)
-                    viewMenu
-                    action("Photo", symbol: "photo", help: "Add a photo (or drop one on the board)",
-                           run: addPhoto)
-                    button(.connect)
+                    // A view that fills the window has no room for the board's own.
+                    if editor.focused == nil {
+                        button(.note)
+                        viewMenu
+                        action("Photo", symbol: "photo", help: "Add a photo (or drop one on the board)",
+                               run: addPhoto)
+                        button(.connect)
+                    }
                 }
                 .padding(5)
                 .glassEffect(.regular, in: .capsule)
@@ -491,7 +505,7 @@ struct BoardInspector: View {
                 return AnyView(HStack(spacing: 10) {
                     colours(chosen: item.colour)
                     Divider().frame(height: 18)
-                    Text("Double-click or Return to type").foregroundStyle(.secondary)
+                    Text("Click it to type · Esc to leave").foregroundStyle(.secondary)
                 })
             }
             if item.kind == .photo {
@@ -566,7 +580,7 @@ struct BoardInspector: View {
         }
     }
 
-    /// A note's colours. Double-click a note to type in it.
+    /// A note's colours. Click a note to type in it.
     private func colours(chosen: BoardItem.Colour?) -> some View {
         HStack(spacing: 10) {
             ForEach(BoardItem.Colour.allCases, id: \.self) { colour in
@@ -590,9 +604,6 @@ struct BoardInspector: View {
             HStack(spacing: 10) {
                 Text(view.heading).fontWeight(.semibold)
                 Text("as built · mark it up").foregroundStyle(.secondary)
-                Divider().frame(height: 18)
-                Button("Draw") { editor.setTool(.pen) }
-                    .buttonStyle(.plain)
             }
         } else {
             sketchControls(view)
@@ -627,9 +638,6 @@ struct BoardInspector: View {
                         naming = false
                     }
             }
-            Divider().frame(height: 18)
-            Button("Draw") { editor.setTool(.pen) }
-                .buttonStyle(.plain)
         }
     }
 
@@ -641,6 +649,32 @@ struct BoardInspector: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .frame(width: 90)
+    }
+}
+
+/// The corner of a view that fills the window: its name, and an X to put it
+/// back on the board.
+struct CloseView: View {
+    let title: String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if !title.isEmpty {
+                Text(title).fontWeight(.semibold).padding(.leading, 8)
+            }
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 30, height: 30)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .help("Back to the board (Esc)")
+            .accessibilityLabel("Close view")
+        }
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
     }
 }
 
@@ -722,7 +756,7 @@ struct BoardSurface: View {
                 }
                 .pointerStyle(pointerStyle)
                 .accessibilityLabel("Board")
-                .accessibilityHint("Double-click for a note, or on a note to type in it. Drag to select; hold Space to move the board.")
+                .accessibilityHint("Double-click for a note; click a note to type in it; double-click a view to open it full window. Drag to select; hold Space to move the board.")
 
                 if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
                 if let (view, element) = editor.editingElement { elementField(element, in: view) }
@@ -754,6 +788,8 @@ struct BoardSurface: View {
 
     private func place(_ now: CGSize) {
         size = now
+        editor.canvasSize = now
+        if editor.focused != nil, now.width > 0 { editor.fit(in: now) }
         guard !fitted, now.width > 0 else { return }
         fitted = true
         editor.fit(in: now)
@@ -943,6 +979,8 @@ struct BoardSurface: View {
         drawDots(in: visible, scale: viewport.scale, cg)
 
         var board = editor.shown
+        // A view opened to fill the window is all there is.
+        if let id = editor.focused { board = board.showing(only: id) }
         // The note being typed in is drawn empty (the text field is the words),
         // as tall as the words so far.
         if let id = editor.editingNote {

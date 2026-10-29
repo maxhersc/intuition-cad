@@ -644,6 +644,28 @@ from the bitmap; the dark render shows them), and screen capture was not availab
 glass looks, drag and drawing feel, the cursors, the keys and full screen are the owner's to
 judge.
 
+**Eighth review (2026-10-29): a view opens to fill the window, a click types in a note.**
+
+- **Double-click a view and it fills the window** (`BoardEditor.focus`): only it is drawn and
+  touched, fitted to the space the controls leave and up to 4x (past the board's usual 1:1),
+  with its name and an **X** at the top right (`CloseView`). The X, Escape (after the mark
+  and the tool, as before), or undoing the view away closes it, and the board is framed as it
+  was. The drawing tools, text boxes, dimensions and the arrow tool all work in it and only in
+  it (an arrow here is a mark in the view; it makes no lines or notes), marks are selected,
+  moved and edited as on the board; notes, lines, photos, the clipboard and Select All have
+  nothing to reach and are refused. Nothing is selected on the view itself while it is open,
+  so Delete and the arrow keys cannot take or move the view under you.
+- **A double-click on a view no longer takes up the pen.** That is what made a click in the
+  view start a new view where it landed.
+- **The "Draw" button is gone** from a selected view's inspector (both kinds of view): the
+  tools are in the palette.
+- **Click a note and type**, as in Freeform. A click that is let go without a drag opens the
+  note with the caret at the end of its words; a drag moves it, a click on one of several
+  selected items (or Shift/Option held) does not type, and a click elsewhere keeps the words.
+  Typing begins when the button comes up, so the field is not opened under a button still
+  down. To delete or colour a note without typing: Escape (the words typed so far are thrown
+  away, the note stays selected), then Delete; or select it with the selection box.
+
 ## 9. Questions for the owner
 
 1. **Where does the board live?** Recommended: the app's own store beside

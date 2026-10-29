@@ -34,6 +34,14 @@ struct BoardEditorTests {
         editor.release()
     }
 
+    /// A click on a note selects it and opens it to type in; this is a click
+    /// that then leaves it selected and not being typed in, for the tests that
+    /// are about what selected items do.
+    static func select(_ editor: inout BoardEditor, _ x: Double, _ y: Double) {
+        click(&editor, x, y)
+        editor.commitEditing()
+    }
+
     // MARK: dragging
 
     @Test func aDragMovesTheNoteAsItGoesAndIsOneUndoStepWhereItIsLetGo() {
@@ -199,7 +207,9 @@ struct BoardEditorTests {
         editor.escape()
         #expect(editor.tool == .select, "then connect mode")
         Self.click(&editor, 150, 140)
-        #expect(editor.selection != nil)
+        #expect(editor.selection != nil && editor.editing != nil, "a click on a note types in it")
+        editor.escape()
+        #expect(editor.editing == nil && editor.selection != nil, "first the typing")
         editor.escape()
         #expect(editor.selection == nil, "then the selection")
     }
@@ -325,7 +335,7 @@ struct BoardEditorTests {
         Self.click(&editor, 150, 140)
         Self.click(&editor, 550, 140)
         editor.setTool(.select)
-        Self.click(&editor, 150, 140)
+        Self.select(&editor, 150, 140)
         let deleted = editor.deleteSelection()
         #expect(deleted)
         #expect(editor.board.items.map(\.id) == [b.id] && editor.board.links.isEmpty && editor.selection == nil)
@@ -512,12 +522,29 @@ struct BoardSelectionTests {
         #expect(editor.selection == .items([a.id, b.id]), "the selection keeps what is still there")
     }
 
-    @Test func aDoubleClickOnANoteTypesInItWithNoButton() {
-        var (editor, a, _, _) = Self.editor()
+    @Test func aClickOnANoteTypesInItWithNoButton() {
+        var (editor, a, b, _) = Self.editor()
         BoardEditorTests.click(&editor, 150, 140)
-        #expect(editor.editingNote == nil, "one click selects")
-        BoardEditorTests.click(&editor, 150, 140, count: 2)
-        #expect(editor.editingNote == a.id && editor.editText == "Lid snaps on")
+        #expect(editor.editingNote == a.id && editor.editText == "Lid snaps on", "one click opens it to type in")
+        BoardEditorTests.click(&editor, 1000, 1000)
+        #expect(editor.editing == nil, "a click elsewhere puts the pen down")
+        // A drag that began on the note moves it and does not type in it.
+        editor.press(at: CGPoint(x: 150, y: 140))
+        editor.drag(to: CGPoint(x: 170, y: 160))
+        editor.drag(to: CGPoint(x: 190, y: 180))
+        editor.release()
+        #expect(editor.editing == nil && editor.board.item(a.id)?.x == 140, "a drag moves it")
+        // Several selected: grabbing one moves them, a click does not type.
+        editor.selectAll()
+        BoardEditorTests.click(&editor, 640, 140)
+        #expect(editor.editing == nil && editor.selectedIDs.contains(b.id))
+        // Shift-click and Option-drag are not typing either.
+        editor.press(at: CGPoint(x: 640, y: 140), extend: true)
+        editor.release()
+        #expect(editor.editing == nil)
+        BoardEditorTests.click(&editor, 1000, 1000)
+        BoardEditorTests.click(&editor, 190, 180, count: 2)
+        #expect(editor.editingNote == a.id, "a double-click does too")
         editor.editText = "Lid snaps on, firmly"
         BoardEditorTests.click(&editor, 1000, 1000)
         #expect(editor.board.item(a.id)?.text == "Lid snaps on, firmly", "a click elsewhere keeps the words")
@@ -975,12 +1002,13 @@ struct BoardDrawingTests {
         #expect(BoardEditorTests.steps(editor.board) == before + 1)
     }
 
-    @Test func aDoubleClickOnAViewTakesUpThePenAndEscapePutsItDown() {
-        var (editor, _) = Self.editor()
+    @Test func aDoubleClickOnAViewDoesNotTakeUpThePenOrMakeAViewWhereYouClick() {
+        var (editor, view) = Self.editor()
         BoardEditorTests.click(&editor, 300, 250, count: 2)
-        #expect(editor.tool == .pen)
-        editor.escape()
-        #expect(editor.tool == .select)
+        #expect(editor.tool == .select, "the cursor stays the cursor")
+        BoardEditorTests.click(&editor, 300, 250)
+        #expect(editor.board.items.count == 1 && editor.board.item(view.id)?.sketch?.isBlank == true,
+                "and a click in it draws nothing, makes no other view")
     }
 
     @Test func everyDrawingToolPutsItselfDownOnceItHasDrawn() {
@@ -1014,7 +1042,7 @@ struct BoardDrawingTests {
         #expect(BoardKey.from(keyCode: 76, characters: "\u{3}", modifiers: []) == .enter, "the keypad's Enter too")
         let none = editor.editSelectedNote()
         #expect(!none, "nothing selected, nothing to type in")
-        BoardEditorTests.click(&editor, 150, 140)
+        BoardEditorTests.select(&editor, 150, 140)
         let typing = editor.editSelectedNote()
         #expect(typing && editor.editingNote == a.id && editor.editText == "Lid snaps on")
         var (views, view) = Self.editor()

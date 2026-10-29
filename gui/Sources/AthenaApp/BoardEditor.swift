@@ -176,6 +176,14 @@ struct BoardEditor {
     /// Where a dimension's end being placed has caught on something (a mark's
     /// corner, an edge of the picture, a locked direction), to draw.
     private(set) var snapMark: CGPoint?
+    /// The view opened to fill the window (double-click it), and how the board
+    /// was framed before, to go back to. While it is open only that view is
+    /// shown and touched: the drawing tools draw in it, and nothing else on
+    /// the board can be reached.
+    private(set) var focused: String?
+    private var framedBefore: BoardViewport?
+    /// The size of the board's window, as last fitted to (for opening a view).
+    var canvasSize = CGSize.zero
 
     /// A photo being cropped: the whole picture lies at `full` (fixed while
     /// cropping) and `rect` is the part kept, both in board points.
@@ -259,9 +267,42 @@ struct BoardEditor {
 
     var views: [BoardItem] { board.items.filter(\.isView) }
 
+    /// The view that fills the window, if one does.
+    var focusedView: BoardItem? {
+        guard let focused, let view = shown.item(focused), view.isView else { return nil }
+        return view
+    }
+
+    /// Open *id*, a view, to fill the window: only it is shown, fitted to the
+    /// open space, and the way the board was framed is kept for `unfocus`.
+    mutating func focus(_ id: String) {
+        guard let view = board.item(id), view.isView else { return }
+        commitEditing()
+        finishCrop()
+        if focused == nil { framedBefore = viewport }
+        focused = id
+        selection = nil
+        tool = .select
+        connectFrom = nil
+        if canvasSize.width > 0 { fit(in: canvasSize) }
+    }
+
+    /// Close the view that fills the window: the board as it was framed, the
+    /// view selected.
+    mutating func unfocus() {
+        guard let id = focused else { return }
+        commitEditing()
+        focused = nil
+        if let framedBefore { viewport = framedBefore }
+        framedBefore = nil
+        selection = board.item(id) == nil ? nil : .item(id)
+    }
+
     // MARK: tools
 
     mutating func setTool(_ next: BoardTool) {
+        // Notes and connections are the board's, not a view's.
+        if focused != nil, next == .note || next == .connect { return }
         commitEditing()
         finishCrop()
         tool = next
@@ -281,10 +322,18 @@ struct BoardEditor {
         } else if tool != .select {
             tool = .select
         } else if case .element(let view, _) = selection {
-            selection = .item(view)        // out of the mark, onto its view
+            selection = onView(view)       // out of the mark, onto its view
+        } else if focused != nil {
+            unfocus()
         } else {
             selection = nil
         }
+    }
+
+    /// What *view* is when a mark in it is let go of: selected, unless it fills
+    /// the window (then nothing is, and Escape closes it).
+    private func onView(_ view: String) -> Selection? {
+        focused == nil ? .item(view) : nil
     }
 
     // MARK: pointer
@@ -314,9 +363,10 @@ struct BoardEditor {
         return .background
     }
 
-    /// A press at *screen*. `clickCount` 2 on a note edits it, on a view takes
-    /// up the pen, and on the background makes a note there. *extend* (Shift
-    /// held) adds to the selection, or takes an item out of it.
+    /// A press at *screen*. A click on a note types in it (when let go without
+    /// a drag), `clickCount` 2 on a view opens it to fill the window, and on the
+    /// background makes a note there. *extend* (Shift held) adds to the
+    /// selection, or takes an item out of it.
     mutating func press(at screen: CGPoint, clickCount: Int = 1, extend: Bool = false, duplicate: Bool = false) {
         commitEditing()
         let point = viewport.toBoard(screen)
@@ -336,6 +386,10 @@ struct BoardEditor {
                 return
             }
             finishCrop()
+        }
+        if focused != nil {
+            pressFocused(at: point, screen: screen, clickCount: clickCount, extend: extend)
+            return
         }
         switch tool {
         case .connect:
@@ -360,12 +414,45 @@ struct BoardEditor {
         }
     }
 
+    /// A press while a view fills the window: the marks in it can be selected,
+    /// moved and drawn on; a press anywhere else is nothing.
+    private mutating func pressFocused(at point: CGPoint, screen: CGPoint, clickCount: Int, extend: Bool) {
+        guard let view = focusedView else { return }
+        switch tool {
+        case .select:
+            if !extend, let (v, element, index) = elementHandle(near: screen), v.id == view.id {
+                gesture = .elementHandle(view: view.id, element: element, index: index)
+            } else if !extend, let (v, element) = elementHit(at: point), v.id == view.id {
+                if clickCount >= 2, element.kind == .text || element.kind == .dimension {
+                    beginEditing(element: element.id, in: view.id)
+                } else {
+                    selection = .element(view: view.id, id: element.id)
+                    gesture = .elementMove(view: view.id, element: element, start: point, moved: false)
+                }
+            } else {
+                selection = nil
+            }
+        case .arrow:
+            guard view.frame.contains(point) else { return }
+            let here = Self.canvasPoint(point, in: view)
+            gesture = .stroke(view: view.id, element: CanvasElement(kind: .arrow, points: [here, here]))
+        case .text:
+            pressToWrite(at: point)
+        case .pen, .line, .rectangle, .ellipse, .dimension, .eraser:
+            pressToDraw(at: point)
+        case .note, .connect:
+            break
+        }
+    }
+
     /// The text tool: a text box where it was pressed, in the view there (or a
     /// new one), open to be typed in. It joins the view when it has words.
     private mutating func pressToWrite(at point: CGPoint) {
         let view: BoardItem
-        if let target = board.items.last(where: { $0.isView && $0.frame.contains(point) }) {
+        if let target = drawTarget(at: point) {
             view = target
+        } else if focused != nil {
+            return
         } else {
             let size = BoardItem.viewSize
             guard let made = board.addView("", at: CGPoint(x: point.x - size.width / 2,
@@ -376,7 +463,7 @@ struct BoardEditor {
         // sit where it was pressed.
         var here = Self.canvasPoint(point, in: view)
         here.y = max(here.y - CanvasStyle.textHeight / 2, 0)
-        selection = .item(view.id)
+        selection = onView(view.id)
         editing = .element(view: view.id, element: CanvasElement(kind: .text, points: [here]), isNew: true)
         editText = ""
         tool = .select
@@ -443,8 +530,7 @@ struct BoardEditor {
             } else if clickCount >= 2, item.kind == .note {
                 beginEditing(item.id)
             } else if clickCount >= 2, item.isView {
-                selection = .item(item.id)
-                tool = .pen
+                focus(item.id)
             } else if clickCount >= 2, item.kind == .photo {
                 beginCrop(item.id)
             } else {
@@ -476,18 +562,18 @@ struct BoardEditor {
     /// into a new view made there (drawing outside any view starts one).
     private mutating func pressToDraw(at point: CGPoint) {
         guard let tool = tool.canvasTool else { return }
-        let target = board.items.last { $0.isView && $0.frame.contains(point) }
+        let target = drawTarget(at: point)
         let view: BoardItem
         if let target {
             view = target
         } else {
-            guard tool != .eraser else { return }
+            guard tool != .eraser, focused == nil else { return }
             let size = BoardItem.viewSize
             guard let made = board.addView("", at: CGPoint(x: point.x - size.width / 2,
                                                            y: point.y - size.height / 2)) else { return }
             view = made
         }
-        selection = .item(view.id)
+        selection = onView(view.id)
         let here = Self.canvasPoint(point, in: view)
         switch tool {
         case .eraser:
@@ -502,6 +588,13 @@ struct BoardEditor {
     }
 
     // MARK: marks inside a view
+
+    /// The view a drawing tool pressed at *point* draws in: the topmost view
+    /// there, or only the one that fills the window.
+    private func drawTarget(at point: CGPoint) -> BoardItem? {
+        if focused != nil { return focusedView.flatMap { $0.frame.contains(point) ? $0 : nil } }
+        return board.items.last { $0.isView && $0.frame.contains(point) }
+    }
 
     /// Where a dimension's end at *point* (page points of *view*) goes: with
     /// snapping on, onto a mark's corner or an edge of the picture, its
@@ -531,7 +624,8 @@ struct BoardEditor {
     /// the pointer, the topmost of equals. Nil off every view, or on a view's
     /// empty paper (which picks the view).
     func elementHit(at point: CGPoint) -> (view: BoardItem, element: CanvasElement)? {
-        guard let view = shown.item(at: point), view.isView, let sketch = view.sketch else { return nil }
+        let found = focused == nil ? shown.item(at: point) : focusedView.flatMap { $0.frame.contains(point) ? $0 : nil }
+        guard let view = found, view.isView, let sketch = view.sketch else { return nil }
         let here = Self.canvasPoint(point, in: view).cg
         let reach = Self.handleReach / viewport.scale / Self.pageScale(of: view)
         var best: (CanvasElement, Double)?
@@ -779,6 +873,9 @@ struct BoardEditor {
             } else {
                 board.move(ids, by: delta)
             }
+        case .move(let ids, _, nil, false):
+            // A click on a note, let go without a drag: type in it.
+            if ids.count == 1, board.item(ids[0])?.kind == .note { beginEditing(ids[0]) }
         case .point(let start):
             if let arrow { finishArrow(from: start, to: arrow.to) }
         case .resize(let id, _, _, true):
@@ -918,7 +1015,14 @@ struct BoardEditor {
     /// Show the whole board in a view of *size*; a blank one is shown with its
     /// origin in the middle, where a first note or view lands.
     mutating func fit(in size: CGSize) {
+        canvasSize = size
         let open = insets.open(size)
+        if let view = focusedView {
+            viewport = .fitting(view.frame, in: open.size, maximum: BoardViewport.maximumScale)
+            viewport.origin.x -= open.minX / viewport.scale
+            viewport.origin.y -= open.minY / viewport.scale
+            return
+        }
         guard let clip = board.clip else {
             viewport = BoardViewport()
             viewport.origin = CGPoint(x: -open.midX, y: -open.midY)
@@ -961,6 +1065,7 @@ struct BoardEditor {
     /// board is full.
     @discardableResult
     mutating func addNote(at origin: CGPoint) -> BoardItem? {
+        guard focused == nil else { return nil }
         commitEditing()
         guard let note = board.addNote("", at: origin) else { return nil }
         selection = .item(note.id)
@@ -987,6 +1092,7 @@ struct BoardEditor {
     @discardableResult
     mutating func addPhoto(_ file: String, size: CGSize, at point: CGPoint? = nil,
                            visible: CGSize) -> BoardItem? {
+        guard focused == nil else { return nil }
         commitEditing()
         let origin = point.map { CGPoint(x: $0.x - size.width / 2, y: $0.y - size.height / 2) }
             ?? freeOrigin(for: size, visible: visible)
@@ -1002,6 +1108,7 @@ struct BoardEditor {
     /// so a second press does not hide the first.
     @discardableResult
     mutating func addNoteAtCentre(of visible: CGSize) -> BoardItem? {
+        guard focused == nil else { return nil }
         let origin = freeOrigin(for: BoardItem.noteSize, visible: visible)
         tool = .select
         return addNote(at: origin)
@@ -1014,6 +1121,7 @@ struct BoardEditor {
     @discardableResult
     mutating func addView(_ title: String, background: String? = nil, part: BoardPartRef? = nil,
                           size: CGSize = BoardItem.viewSize, visible: CGSize) -> BoardItem? {
+        guard focused == nil else { return nil }
         commitEditing()
         let origin: CGPoint
         if let last = views.last {
@@ -1073,7 +1181,7 @@ struct BoardEditor {
                 if board.sketch(view, { $0.add(element) }) { selection = .element(view: view, id: element.id) }
             } else if element.kind == .text, element.text.isEmpty {
                 board.sketch(view) { $0.remove(element.id) }
-                selection = .item(view)
+                selection = onView(view)
             } else {
                 board.sketch(view) { $0.replace(element) }
             }
@@ -1132,7 +1240,7 @@ struct BoardEditor {
             done = board.disconnect(id)
         case .element(let view, let id):
             done = board.sketch(view) { $0.remove(id) }
-            if done { self.selection = .item(view) }
+            if done { self.selection = onView(view) }
             return done
         }
         if done { self.selection = nil }
@@ -1202,6 +1310,7 @@ struct BoardEditor {
     /// when the board has no room for all of it.
     @discardableResult
     mutating func paste(_ clip: BoardClip) -> Bool {
+        guard focused == nil else { return false }
         commitEditing()
         finishCrop()
         pasteRun += 1
@@ -1228,7 +1337,7 @@ struct BoardEditor {
     @discardableResult
     mutating func pasteText(_ text: String, visible: CGSize) -> BoardItem? {
         let words = Board.oneLine(text.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !words.isEmpty else { return nil }
+        guard !words.isEmpty, focused == nil else { return nil }
         commitEditing()
         finishCrop()
         let origin = freeOrigin(for: BoardItem.noteSize, visible: visible)
@@ -1258,6 +1367,7 @@ struct BoardEditor {
     /// already part of it), so the menu acts on what was clicked.
     mutating func selectForMenu(at screen: CGPoint) {
         commitEditing()
+        guard focused == nil else { return }
         let point = viewport.toBoard(screen)
         if let link = board.link(near: point, reach: Board.linkReach / viewport.scale, pointed: true) {
             selection = .link(link.id)
@@ -1285,6 +1395,7 @@ struct BoardEditor {
     /// The selection, the connection under way, after a change that may have
     /// taken what they pointed at.
     private mutating func repairSelection() {
+        if focused != nil, focusedView == nil { unfocus() }
         switch selection {
         case .item(let id) where board.item(id) == nil: selection = nil
         case .items(let ids): selection = .of(ids.filter { board.item($0) != nil })
@@ -1308,6 +1419,7 @@ struct BoardEditor {
     /// Every item, selected: what ⌘A does.
     mutating func selectAll() {
         commitEditing()
+        guard focused == nil else { return }
         selection = .of(board.items.map(\.id))
     }
 
