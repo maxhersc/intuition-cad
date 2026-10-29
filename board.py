@@ -150,14 +150,19 @@ def _list(value) -> list:
 
 def _dimension(value) -> dict | None:
     """A dimension drawn in a view: the value the user gave it (`text`, may be
-    empty) and, on a view of the part as built, what it measures there
-    (`measured_mm`). None for one that says neither."""
+    empty), on a view of the part as built what it measures there
+    (`measured_mm`), and, when it runs at a slant, its angle to the
+    horizontal (`angle_deg`, 0 up to 180). None for one that says neither."""
     if not isinstance(value, dict):
         return None
     out = {"text": _text(value.get("text"), DIMENSION_CHARS)}
     mm = value.get("measured_mm")
     if isinstance(mm, (int, float)) and not isinstance(mm, bool) and math.isfinite(mm) and 0 <= mm < 1e6:
         out["measured_mm"] = round(float(mm), 1)
+    angle = value.get("angle_deg")
+    if isinstance(angle, (int, float)) and not isinstance(angle, bool) and math.isfinite(angle) \
+            and 0 <= angle < 180:
+        out["angle_deg"] = round(float(angle), 1)
     return out if out["text"] or "measured_mm" in out else {"text": ""}
 
 
@@ -331,12 +336,16 @@ def _drawing_marks(item: dict) -> str:
 def _dimension_words(d: dict) -> str:
     given, mm = d.get("text", ""), d.get("measured_mm")
     if given and mm is not None:
-        return f'"{given}" (where it measures {_g(mm)} mm now)'
-    if given:
-        return f'"{given}"'
-    if mm is not None:
-        return f"{_g(mm)} mm, as built (the user marked it, gave no other value)"
-    return "a distance marked with no value"
+        words = f'"{given}" (where it measures {_g(mm)} mm now)'
+    elif given:
+        words = f'"{given}"'
+    elif mm is not None:
+        words = f"{_g(mm)} mm, as built (the user marked it, gave no other value)"
+    else:
+        words = "a distance marked with no value"
+    if "angle_deg" in d:
+        words += f" at {_g(d['angle_deg'])}° to the horizontal"
+    return words
 
 
 def _drawing_kind(item: dict, label: str, title: str) -> str:

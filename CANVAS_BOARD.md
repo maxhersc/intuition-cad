@@ -615,6 +615,29 @@ the board's one history, as everything else.
   measures 40 mm now)`, `12 mm, as built (the user marked it, gave no other value)`. A drawing
   with nothing written normalizes as before.
 
+**Seventh review (2026-10-29): dimensions that find what is there, their angle, and a
+toggle** (`BoardMeasure.swift`, pure):
+
+- **A dimension's ends snap.** First to the end, corner or middle of a mark already in the
+  view (`DimensionSnap.keypoints`); else to an edge of the picture under it, found in the
+  picture's own pixels (`EdgeMap`, a Sobel gradient made once per picture). The far end's
+  direction locks to across, up or a diagonal when it is within 4° of one, and then slides
+  along its own line onto the edge it points at, so a level dimension runs edge to edge of
+  the part. Reshaping a dimension's end snaps the same way. A small magenta ring shows where
+  an end has caught on a mark or an edge (not for a direction locked alone). Reach is 1.5x
+  the move snap's, in screen points.
+- **A slanted dimension says its angle**: "88.6 mm ∠ 142.1°", measured counter-clockwise
+  from the horizontal as on paper, 0 up to 180 (a dimension has no direction). A level or
+  upright one shows none; the inspector says level, upright or the angle. The angle goes to
+  the agent (`angle_deg`, only for a slant): `... at 45° to the horizontal`.
+- **Auto Align**, a glass toggle beside the zoom (kept between launches, on by default),
+  turns snapping off everywhere: items' guides and dimensions' ends and directions. Command
+  held while dragging still places one thing exactly.
+
+Checked on a block picture with known edges (both ends land within 1.5 points of its edges,
+exactly level, measuring 100 mm of 100). On the real part, an edge is wherever the picture
+changes sharply, so the ink lines drawn over the part's own edges and a seam are edges too.
+
 **Not verified by eye.** Liquid Glass is composited by the window server, so the offscreen
 renders the tests write leave it out (in light mode most of the palette's icons are missing
 from the bitmap; the dark render shows them), and screen capture was not available. How the

@@ -173,6 +173,9 @@ struct BoardEditor {
     var snapping = true
     /// Where what is being dragged lines up with something else, to draw.
     private(set) var guides: [BoardGuide] = []
+    /// Where a dimension's end being placed has caught on something (a mark's
+    /// corner, an edge of the picture, a locked direction), to draw.
+    private(set) var snapMark: CGPoint?
 
     /// A photo being cropped: the whole picture lies at `full` (fixed while
     /// cropping) and `rect` is the part kept, both in board points.
@@ -493,11 +496,30 @@ struct BoardEditor {
             gesture = .stroke(view: view.id, element: CanvasElement(kind: .pen, points: [here]))
         default:
             guard let kind = tool.shape else { return }
-            gesture = .stroke(view: view.id, element: CanvasElement(kind: kind, points: [here, here]))
+            let start = kind == .dimension ? snapEnd(here, from: nil, in: view, excluding: nil) : here
+            gesture = .stroke(view: view.id, element: CanvasElement(kind: kind, points: [start, start]))
         }
     }
 
     // MARK: marks inside a view
+
+    /// Where a dimension's end at *point* (page points of *view*) goes: with
+    /// snapping on, onto a mark's corner or an edge of the picture, its
+    /// direction from *start* locked when close to across, up or a diagonal
+    /// (`DimensionSnap`); else exactly where it is. Notes where it caught.
+    private mutating func snapEnd(_ point: CanvasPoint, from start: CanvasPoint?, in view: BoardItem,
+                                  excluding id: UUID?) -> CanvasPoint {
+        snapMark = nil
+        guard snapping, let sketch = view.sketch else { return point }
+        let reach = BoardSnap.reach * 1.5 / viewport.scale / Self.pageScale(of: view)
+        let (placed, held) = DimensionSnap.snap(
+            point.cg, from: start?.cg, marks: sketch.elements.filter { $0.id != id },
+            map: sketch.backgroundImage.flatMap(EdgeMap.of),
+            page: CGSize(width: sketch.width, height: sketch.height), reach: reach)
+        let kept = CanvasPoint(min(max(placed.x, 0), sketch.width), min(max(placed.y, 0), sketch.height))
+        if held { snapMark = Self.boardPoint(kept, in: view) }
+        return kept
+    }
 
     /// Board points per page point of *view*'s sketch.
     static func pageScale(of view: BoardItem) -> Double {
@@ -659,7 +681,9 @@ struct BoardEditor {
         case .elementHandle(let viewID, let element, let index):
             guard let view = board.item(viewID), index < element.points.count else { return }
             var reshaped = element
-            reshaped.points[index] = Self.canvasPoint(point, in: view)
+            let here = Self.canvasPoint(point, in: view)
+            reshaped.points[index] = element.kind == .dimension
+                ? snapEnd(here, from: element.points[1 - index], in: view, excluding: element.id) : here
             var next = board
             next.sketch(viewID) { $0.replace(reshaped) }
             preview = next
@@ -694,6 +718,8 @@ struct BoardEditor {
             if element.kind == .pen {
                 guard let last = element.points.last, CanvasElement.gap(last.cg, here.cg) >= 1.5 else { return }
                 element.points.append(here)
+            } else if element.kind == .dimension {
+                element.points[1] = snapEnd(here, from: element.points[0], in: view, excluding: element.id)
             } else {
                 element.points[1] = here
             }
@@ -742,6 +768,7 @@ struct BoardEditor {
             marquee = nil
             pendingArrow = nil
             guides = []
+            snapMark = nil
         }
         guard let gesture else { return }
         let before = (board.items, board.links)
