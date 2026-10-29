@@ -761,6 +761,9 @@ selected note is a note being typed in", which left no way to delete a lone note
 - **It shows**: the part's name on a small tag at the top left of its first mark in each view
   (also in the picture the agent is sent), and a dashed box round the other marks of the
   selected mark's part, in whichever view they are.
+  A name is written clear of the words already on the page (a dimension's value, a text box) and
+  of the other names: above the mark's top left, else above its right, below it, inside it, then
+  further out (`CanvasRender.partTags`), always on the page.
 - **Lines stays**: Filled | Lines draws a mark as something seen from outside or something
   INTERNAL (dashed, a shape hatched), in the page's black. It is independent of linking: a part
   can be filled in one view and lines in another, and marks drawn as lines can be unlinked.
