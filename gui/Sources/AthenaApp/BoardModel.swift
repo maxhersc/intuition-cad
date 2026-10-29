@@ -48,6 +48,9 @@ extension Board {
                         if let mm = element.measuredMillimetres(sketch.millimetresPerPoint) {
                             entry["measured_mm"] = (mm * 10).rounded() / 10
                         }
+                        if element.isOblique, let angle = element.dimensionAngle {
+                            entry["angle_deg"] = (angle * 10).rounded() / 10
+                        }
                         return entry
                     }
                     if !texts.isEmpty { item["texts"] = texts }

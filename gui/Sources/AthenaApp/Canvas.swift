@@ -141,14 +141,39 @@ struct CanvasElement: Identifiable, Codable, Hashable {
         return Self.gap(points[0].cg, points[1].cg) * millimetresPerPoint
     }
 
+    /// The angle a dimension's line makes with the page's horizontal, in
+    /// degrees, 0 up to (not including) 180 and counter-clockwise as on paper
+    /// (the page's y runs down): a dimension has no direction, so 0 and 180
+    /// are one. Nil for another kind.
+    var dimensionAngle: Double? {
+        guard kind == .dimension, points.count == 2 else { return nil }
+        let degrees = atan2(-(points[1].y - points[0].y), points[1].x - points[0].x) * 180 / .pi
+        let folded = (degrees.truncatingRemainder(dividingBy: 180) + 180).truncatingRemainder(dividingBy: 180)
+        return abs(folded - 180) < 0.05 ? 0 : folded
+    }
+
+    /// A dimension that runs neither across nor up: its angle is part of
+    /// what it says.
+    var isOblique: Bool {
+        guard let angle = dimensionAngle else { return false }
+        return min(angle, abs(angle - 90), 180 - angle) > 0.5
+    }
+
+    /// "30°": a tenth of a degree, no trailing zero.
+    static func degrees(_ value: Double) -> String {
+        let rounded = (value * 10).rounded() / 10
+        return rounded == rounded.rounded() ? "\(Int(rounded))°" : String(format: "%.1f°", rounded)
+    }
+
     /// What a dimension says: the value the user gave it, else what it
     /// measures, else a question mark (a distance the user wants and has not
-    /// given).
+    /// given); and, when it runs at a slant, its angle ("40 mm ∠ 30°").
     func dimensionLabel(_ millimetresPerPoint: Double?) -> String {
         let given = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !given.isEmpty { return given }
-        if let mm = measuredMillimetres(millimetresPerPoint) { return Self.millimetres(mm) }
-        return "?"
+        let value = !given.isEmpty ? given
+            : measuredMillimetres(millimetresPerPoint).map(Self.millimetres) ?? "?"
+        guard isOblique, let angle = dimensionAngle else { return value }
+        return "\(value) ∠ \(Self.degrees(angle))"
     }
 
     /// "40 mm", "12.5 mm": a tenth of a millimetre, no trailing zero.

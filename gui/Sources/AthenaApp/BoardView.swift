@@ -204,6 +204,7 @@ struct BoardWindow: View {
             ZStack(alignment: .bottom) {
                 HStack(alignment: .bottom) {
                     ZoomControl(editor: $editor, size: size, fit: { fitRequest += 1 })
+                    AutoAlignToggle()
                     Spacer()
                     if !model.hasVision {
                         Label("The models running now can't look at pictures: only your notes' words are read.",
@@ -351,6 +352,32 @@ extension ToolPalette {
     }
 }
 
+/// Auto Align: dragged items snap to each other's edges and centres, and a
+/// dimension's ends to marks and to the edges of the picture under it, its
+/// direction locking to across, up or a diagonal. On by default, kept between
+/// launches; Command held while dragging puts something exactly where it is.
+struct AutoAlignToggle: View {
+    @AppStorage(BoardSurface.autoAlignKey) private var autoAlign = true
+
+    var body: some View {
+        Toggle(isOn: $autoAlign) {
+            Label("Auto Align", systemImage: "scope")
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 6)
+                .frame(height: 30)
+        }
+        .toggleStyle(.button)
+        .buttonStyle(.plain)
+        .foregroundStyle(autoAlign ? Color.accentColor : .secondary)
+        .padding(.horizontal, 8)
+        .frame(height: 40)
+        .glassEffect(.regular, in: .capsule)
+        .help(autoAlign ? "Auto Align is on: things snap into line, and dimensions to edges (hold ⌘ to place exactly)"
+                        : "Auto Align is off: things go exactly where they are put")
+        .accessibilityLabel("Auto Align")
+    }
+}
+
 struct ZoomControl: View {
     @Binding var editor: BoardEditor
     let size: CGSize
@@ -493,6 +520,11 @@ struct BoardInspector: View {
             if element.kind == .dimension {
                 if let measured {
                     Text("measures \(CanvasElement.millimetres(measured)) as built").foregroundStyle(.secondary)
+                }
+                if let angle = element.dimensionAngle {
+                    Text(element.isOblique ? "at \(CanvasElement.degrees(angle))"
+                                           : (abs(angle - 90) < 1 ? "upright" : "level"))
+                        .foregroundStyle(.secondary)
                 }
                 if !given.isEmpty, measured != nil {
                     Button("Use the Measurement") { editor.useMeasurement() }.buttonStyle(.plain)
@@ -666,6 +698,8 @@ struct BoardSurface: View {
     @State private var pressed = false
     /// The latest mouse-down in this window, as AppKit saw it.
     @State private var lastDown = EventCatcher.Down()
+    @AppStorage(BoardSurface.autoAlignKey) private var autoAlign = true
+    static let autoAlignKey = "boardAutoAlign"
     @State private var lastMagnification = 1.0
     @State private var fitted = false
     @State private var pointer: CGPoint?
@@ -790,6 +824,9 @@ struct BoardSurface: View {
     private var drag: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
+                // Auto Align, unless it is off or Command is held: snapping is
+                // set before the press, so a dimension's first end snaps too.
+                editor.snapping = autoAlign && !NSEvent.modifierFlags.contains(.command)
                 if !pressed {
                     pressed = true
                     // The click count and Shift of the mouse-down this drag
@@ -797,8 +834,6 @@ struct BoardSurface: View {
                     editor.press(at: value.startLocation, clickCount: lastDown.clickCount,
                                  extend: lastDown.shift, duplicate: lastDown.option)
                 }
-                // Command held while dragging: no snapping, put it exactly there.
-                editor.snapping = !NSEvent.modifierFlags.contains(.command)
                 editor.drag(to: value.location)
             }
             .onEnded { value in
@@ -944,6 +979,18 @@ struct BoardSurface: View {
             drawElementSelection(element, in: view, scale: viewport.scale, cg)
         }
         drawGuides(editor.guides, scale: viewport.scale, in: cg)
+        if let mark = editor.snapMark {
+            // Where a dimension's end has caught: a small ring and cross.
+            let r = 6 / viewport.scale
+            cg.saveGState()
+            cg.setStrokeColor(guideColour)
+            cg.setLineWidth(1.5 / viewport.scale)
+            cg.strokeEllipse(in: CGRect(x: mark.x - r, y: mark.y - r, width: 2 * r, height: 2 * r))
+            cg.addLines(between: [CGPoint(x: mark.x - 2 * r, y: mark.y), CGPoint(x: mark.x + 2 * r, y: mark.y)])
+            cg.addLines(between: [CGPoint(x: mark.x, y: mark.y - 2 * r), CGPoint(x: mark.x, y: mark.y + 2 * r)])
+            cg.strokePath()
+            cg.restoreGState()
+        }
         if let crop = editor.cropping { drawCropHandles(crop.rect, scale: viewport.scale, in: cg) }
         if let arrow = editor.pendingArrow, CanvasElement.gap(arrow.from, arrow.to) > 1 {
             cg.setStrokeColor(accent)

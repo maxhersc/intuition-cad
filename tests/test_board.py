@@ -248,6 +248,13 @@ check("  ...for text boxes too", len(crowded["items"][0]["texts"]) == board.MAX_
 check("a drawing with nothing written in it normalizes as before",
       "texts" not in board.normalize(BOARD)["items"][8] and "dimensions" not in board.normalize(BOARD)["items"][8])
 check("idempotent with marks", board.normalize(mk) == mk)
+slant = board.normalize({"items": [dict(MARKED["items"][1], dimensions=[
+    {"text": "", "measured_mm": 30, "angle_deg": 33.333}, {"text": "5", "angle_deg": 200},
+    {"text": "6", "angle_deg": True}])]})["items"][0]["dimensions"]
+check("a slanted dimension keeps its angle, to a tenth of a degree; one out of range or not a number is dropped",
+      slant[0]["angle_deg"] == 33.3 and "angle_deg" not in slant[1] and "angle_deg" not in slant[2], slant)
+check("  ...and the angle is said", "30 mm, as built (the user marked it, gave no other value) at 33.3° to the horizontal"
+      in board.digest({"items": [dict(MARKED["items"][1], dimensions=[{"measured_mm": 30, "angle_deg": 33.3}])]}))
 md = board.digest(MARKED)
 check("the words written in a view are told, in quotes",
       'written on it: "vent slots here"' in md, md)
