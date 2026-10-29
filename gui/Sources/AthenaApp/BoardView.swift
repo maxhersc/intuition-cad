@@ -519,7 +519,7 @@ struct BoardInspector: View {
                 return AnyView(HStack(spacing: 10) {
                     colours(chosen: item.colour)
                     Divider().frame(height: 18)
-                    Text("Click it to type · Esc to leave").foregroundStyle(.secondary)
+                    Text("Double-click or Return to type · Delete to remove").foregroundStyle(.secondary)
                 })
             }
             if item.kind == .photo {
@@ -594,7 +594,7 @@ struct BoardInspector: View {
         }
     }
 
-    /// A note's colours. Click a note to type in it.
+    /// A note's colours. Double-click a note to type in it.
     private func colours(chosen: BoardItem.Colour?) -> some View {
         HStack(spacing: 10) {
             ForEach(BoardItem.Colour.allCases, id: \.self) { colour in
@@ -775,7 +775,7 @@ struct BoardSurface: View {
                 }
                 .pointerStyle(pointerStyle)
                 .accessibilityLabel("Board")
-                .accessibilityHint("Double-click for a note; click a note to type in it; double-click a view to open it full window. Drag to select; hold Space to move the board.")
+                .accessibilityHint("Double-click for a note; double-click a note to type in it; double-click a view to open it full window. Drag to select; hold Space to move the board.")
 
                 if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
                 if let (view, element) = editor.editingElement { elementField(element, in: view) }
@@ -960,10 +960,6 @@ struct BoardSurface: View {
                          selection: $caret,
                          axis: .vertical)
             .accessibilityLabel("Note")
-            .onKeyPress(.delete) {
-                // Backspace in an empty note takes the note.
-                editor.editText.isEmpty && editor.backspace() ? .handled : .ignored
-            }
             .textFieldStyle(.plain)
             .font(.system(size: BoardRender.noteTextSize * scale, weight: .medium))
             .foregroundStyle(Color(cgColor: BoardRender.ink))
