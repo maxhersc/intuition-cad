@@ -708,6 +708,20 @@ What a dimension's ends already did, every mark in a view now does with Auto Ali
   window is put back first). The board window offers it to the menu bar as a focused value,
   so the File menu's New command reads "New View" there and "New Design" everywhere else.
 
+**Eleventh review (2026-10-29): notes work as in Freeform** (this supersedes the Ninth's "a
+selected note is a note being typed in", which left no way to delete a lone note with words).
+- **A click selects a note**; it does not open it. **A second click on the selected note, a
+  double-click, or Return opens it** to type in. Escape ends the typing, keeping the words and
+  the selection; a second Escape lets the note go.
+- **Delete (or Backspace) takes a selected note**, as it takes anything selected, and undo
+  brings it back; while a note is being typed in they are the text's. Backspace on an empty
+  note no longer deletes it. A selection box, a paste or a duplicate selects a note without
+  opening it.
+- **Typing on a selected note opens it** and adds to its words (`type`): a letter is its words,
+  never a tool (`r`, `e`, `c`, `t`), and the space bar is a space, not the hand. That is what
+  remains of the Ninth: with nothing, or several things, selected the tool letters work.
+- An empty note still looks one way ("Type a note").
+
 ## 9. Questions for the owner
 
 1. **Where does the board live?** Recommended: the app's own store beside
