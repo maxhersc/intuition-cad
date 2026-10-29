@@ -180,11 +180,14 @@ struct BoardEditor {
     /// was framed before, to go back to. While it is open only that view is
     /// shown and touched: the drawing tools draw in it, and nothing else on
     /// the board can be reached.
-    /// The colour and the fill the next mark drawn is given (a part, and
-    /// whether it is seen from outside or internal); what the palette sets
-    /// when no mark is selected. Nil colour and filled: a plain outline.
-    private(set) var markColour: MarkColour?
+    /// How the next mark drawn is drawn (filled, or as lines for something
+    /// internal); what the palette sets when no mark is selected.
     private(set) var markFill: MarkFill = .filled
+    /// A mark waiting to be linked: the next press on another mark makes the two
+    /// one part (`link`). Escape lets it go.
+    private(set) var linkingFrom: (view: String, id: UUID)?
+    /// A part was just named by a link: the name field takes the focus.
+    var namingPart = false
     private(set) var focused: String?
     private var framedBefore: BoardViewport?
     /// The size of the board's window, as last fitted to (for opening a view).
@@ -321,7 +324,9 @@ struct BoardEditor {
     /// half-made connection, then the tool goes back to Select, then the
     /// selection is let go.
     mutating func escape() {
-        if cropping != nil {
+        if linkingFrom != nil {
+            linkingFrom = nil              // the link not made
+        } else if cropping != nil {
             cropping = nil                 // the crop as it was
         } else if editingNote != nil {
             // Done typing: the words stay, and the note stays selected (a
@@ -398,6 +403,10 @@ struct BoardEditor {
                 return
             }
             finishCrop()
+        }
+        if linkingFrom != nil {
+            pressToLink(at: point)
+            return
         }
         if focused != nil {
             pressFocused(at: point, screen: screen, clickCount: clickCount, extend: extend)
@@ -601,31 +610,18 @@ struct BoardEditor {
 
     // MARK: marks inside a view
 
-    /// A mark about to be drawn, given the colour and fill in hand.
+    /// A mark about to be drawn, as it is to be drawn.
     private func newMark(_ kind: CanvasElement.Kind, _ points: [CanvasPoint]) -> CanvasElement {
         var mark = CanvasElement(kind: kind, points: points)
-        mark.colour = markColour
         mark.fill = markFill == .filled ? nil : markFill
         return mark
     }
 
-    /// The colour the palette shows: the selected mark's, else the one in hand.
-    var shownColour: MarkColour? { selectedElement?.element.colour ?? (selectedElement == nil ? markColour : nil) }
+    /// What the palette shows: the selected mark's fill, else the one in hand.
     var shownFill: MarkFill { selectedElement.map { $0.element.fill ?? .filled } ?? markFill }
 
-    /// Choose a colour (nil: none): the selected mark is given it, ONE undo
-    /// step, and it is the colour the next marks are drawn in. True when a mark
-    /// changed.
-    @discardableResult
-    mutating func setMarkColour(_ colour: MarkColour?) -> Bool {
-        markColour = colour
-        guard editing == nil, let (view, element) = selectedElement, element.colour != colour else { return false }
-        var painted = element
-        painted.colour = colour
-        return board.sketch(view.id) { $0.replace(painted) }
-    }
-
-    /// Choose filled or lines (internal), as `setMarkColour` does.
+    /// Choose filled or lines (internal): the selected mark is drawn so, ONE
+    /// undo step, and it is how the next marks are drawn. True when a mark changed.
     @discardableResult
     mutating func setMarkFill(_ fill: MarkFill) -> Bool {
         markFill = fill
@@ -633,6 +629,128 @@ struct BoardEditor {
         var changed = element
         changed.fill = fill == .filled ? nil : fill
         return board.sketch(view.id) { $0.replace(changed) }
+    }
+
+    // MARK: parts: marks in different views that are one thing
+
+    /// Every part name on the board, in the order the marks are met.
+    var partNames: [String] {
+        var seen: [String] = []
+        for view in board.items where view.isView {
+            for element in view.sketch?.elements ?? [] {
+                if let name = element.partName, !seen.contains(name) { seen.append(name) }
+            }
+        }
+        return seen
+    }
+
+    /// The marks named *name*, in every view that has some (only the open one
+    /// while a view fills the window).
+    func marks(ofPart name: String) -> [(view: BoardItem, element: CanvasElement)] {
+        shown.items.filter { $0.isView && (focused == nil || $0.id == focused) }.flatMap { view in
+            (view.sketch?.elements ?? []).filter { $0.partName == name }.map { (view, $0) }
+        }
+    }
+
+    /// The first "Part 1", "Part 2"... not yet a part on the board.
+    var nextPartName: String {
+        let taken = Set(partNames)
+        var n = 1
+        while taken.contains("Part \(n)") { n += 1 }
+        return "Part \(n)"
+    }
+
+    /// A name as a part's: one line, no stray spaces, no longer than a label.
+    static func cleanPartName(_ name: String) -> String {
+        String(Board.oneLine(name).trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+    }
+
+    /// Wait for another mark: the selected mark is the first of two to be
+    /// linked. False unless a mark is selected.
+    @discardableResult
+    mutating func startLinking() -> Bool {
+        guard editing == nil, let (view, element) = selectedElement else { return false }
+        linkingFrom = (view.id, element.id)
+        return true
+    }
+
+    /// Make marks *a* and *b* one part, ONE undo step: the name either already
+    /// has (a's first), else a new "Part N"; every mark of either's part joins.
+    /// Returns the name, or nil when they are not two marks.
+    @discardableResult
+    mutating func link(_ a: (view: String, id: UUID), _ b: (view: String, id: UUID)) -> String? {
+        guard a.id != b.id, let first = board.item(a.view)?.sketch?.element(a.id),
+              let second = board.item(b.view)?.sketch?.element(b.id) else { return nil }
+        let name = first.partName ?? second.partName ?? nextPartName
+        var joining: [(view: String, id: UUID)] = []
+        for view in board.items where view.isView {
+            for element in view.sketch?.elements ?? [] {
+                let same = (first.partName != nil && element.partName == first.partName)
+                    || (second.partName != nil && element.partName == second.partName)
+                if same || element.id == first.id || element.id == second.id { joining.append((view.id, element.id)) }
+            }
+        }
+        board.together { b in
+            for mark in joining {
+                b.sketch(mark.view) { page in
+                    guard var element = page.element(mark.id) else { return false }
+                    element.part = name
+                    return page.replace(element)
+                }
+            }
+        }
+        return name
+    }
+
+    /// The press that finishes a link: on a mark it is made, anywhere else the
+    /// link is let go. The name field then takes the focus.
+    private mutating func pressToLink(at point: CGPoint) {
+        guard let from = linkingFrom else { return }
+        linkingFrom = nil
+        guard let (view, element) = elementHit(at: point), element.id != from.id,
+              link(from, (view.id, element.id)) != nil else { return }
+        selection = .element(view: view.id, id: element.id)
+        namingPart = true
+    }
+
+    /// Name the selected mark's part: a part's name changes on every mark that
+    /// has it (ONE undo step); a mark with no part joins the part of that name,
+    /// or makes it. An empty name lets this mark go. True when something changed.
+    @discardableResult
+    mutating func namePart(_ name: String) -> Bool {
+        guard editing == nil, let (view, element) = selectedElement else { return false }
+        let clean = Self.cleanPartName(name)
+        guard !clean.isEmpty else { return unlinkSelectedMark() }
+        guard clean != element.partName else { return false }
+        var targets: [(String, UUID)] = [(view.id, element.id)]
+        if let old = element.partName {
+            targets = marks(ofPartIncludingHidden: old).map { ($0.view.id, $0.element.id) }
+        }
+        return board.together { b in
+            for (viewID, id) in targets {
+                b.sketch(viewID) { page in
+                    guard var mark = page.element(id) else { return false }
+                    mark.part = clean
+                    return page.replace(mark)
+                }
+            }
+        }
+    }
+
+    /// The marks of part *name* in every view, whatever is open.
+    private func marks(ofPartIncludingHidden name: String) -> [(view: BoardItem, element: CanvasElement)] {
+        board.items.filter(\.isView).flatMap { view in
+            (view.sketch?.elements ?? []).filter { $0.partName == name }.map { (view, $0) }
+        }
+    }
+
+    /// The selected mark stops being part of anything (the others stay linked).
+    @discardableResult
+    mutating func unlinkSelectedMark() -> Bool {
+        guard editing == nil, let (view, element) = selectedElement, element.part != nil else { return false }
+        var plain = element
+        plain.part = nil
+        return board.sketch(view.id) { $0.replace(plain) }
     }
 
     /// The view a drawing tool pressed at *point* draws in: the topmost view
@@ -1008,10 +1126,9 @@ struct BoardEditor {
         func pin(_ item: BoardItem, _ point: CGPoint) -> CGPoint? {
             item.takesPin ? BoardLink.spot(point, in: item.frame) : nil
         }
-        let (colour, fill) = (markColour, markFill)
+        let fill = markFill
         func mark(in view: BoardItem, from a: CGPoint, to b: CGPoint) -> CanvasElement {
             var arrow = CanvasElement(kind: .arrow, points: [Self.canvasPoint(a, in: view), Self.canvasPoint(b, in: view)])
-            arrow.colour = colour
             arrow.fill = fill == .filled ? nil : fill
             return arrow
         }

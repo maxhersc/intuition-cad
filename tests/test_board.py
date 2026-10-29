@@ -265,52 +265,52 @@ check("  ...one with no value given is what it measures as built",
 check("  ...one on a sketch is the value given, and one with neither says so",
       '"M3"' in md and "a distance marked with no value" in md, md)
 
-section("digest: colours say which part is which, and how it is drawn")
+section("digest: linked parts say which marks are one part, and how each is drawn")
 PAINTED = {"items": [
     {"id": "f", "kind": "drawing", "x": 0, "y": 0, "w": 400, "h": 300, "canvas": "C-1", "title": "Front",
-     "colours": [{"colour": "red", "style": "fill", "marks": ["rectangle", "line", "bogus"], "count": 3},
-                 {"colour": "blue", "style": "lines", "marks": ["ellipse"], "count": 1},
-                 {"colour": "none", "style": "lines", "marks": ["line"], "count": 2},
-                 {"colour": "none", "style": "fill", "marks": ["line"], "count": 1},
-                 {"colour": "chartreuse", "style": "fill", "marks": ["line"], "count": 1},
-                 {"colour": "red", "style": "dotted", "marks": ["line"], "count": 1},
-                 {"colour": "green", "style": "fill", "marks": ["line"], "count": True}, "junk"]},
+     "linked": [{"part": "Lid", "style": "fill", "marks": ["rectangle", "line", "bogus"], "count": 3},
+                {"part": "Battery", "style": "lines", "marks": ["ellipse"], "count": 1},
+                {"part": "", "style": "lines", "marks": ["line"], "count": 2},
+                {"part": "", "style": "fill", "marks": ["line"], "count": 1},
+                {"part": "Lid", "style": "dotted", "marks": ["line"], "count": 1},
+                {"part": "Case", "style": "fill", "marks": ["line"], "count": True},
+                {"part": "x" * 80, "style": "fill", "marks": [], "count": 0}, "junk"]},
     {"id": "t", "kind": "drawing", "x": 500, "y": 0, "w": 400, "h": 300, "canvas": "C-2", "title": "Top",
-     "colours": [{"colour": "red", "style": "lines", "marks": ["ellipse"], "count": 1}]},
+     "linked": [{"part": "Lid", "style": "lines", "marks": ["rectangle"], "count": 1}]},
     {"id": "s", "kind": "drawing", "x": 1000, "y": 0, "w": 400, "h": 300, "canvas": "C-3", "title": "Side",
-     "colours": "not a list"}]}
+     "linked": "not a list"}]}
 pn = board.normalize(PAINTED)
 front, top, side = pn["items"]
-check("a colour keeps its name, style, the kinds of mark and the count; unknown kinds are dropped",
-      front["colours"][0] == {"colour": "red", "style": "fill", "marks": ["line", "rectangle"], "count": 3},
-      front["colours"])
-check("marks drawn as lines with no colour are kept (internal, unlabelled); no colour and filled is not",
-      front["colours"][2] == {"colour": "none", "style": "lines", "marks": ["line"], "count": 2}
-      and not any(c["colour"] == "none" and c["style"] == "fill" for c in front["colours"]), front["colours"])
-check("a colour that is not one of Apple's, a style that is not one, and junk are dropped; a bad count falls back",
-      [c["colour"] for c in front["colours"]] == ["red", "blue", "none", "green"]
-      and front["colours"][3]["count"] == 1, front["colours"])
-check("a list that is not one is ignored, and a drawing with no colours normalizes as before",
-      "colours" not in side and "colours" not in board.normalize(BOARD)["items"][8])
-check("the colours of a view are capped", len(board.normalize({"items": [dict(
-    PAINTED["items"][0], colours=[{"colour": "red", "style": "fill", "marks": ["line"], "count": 1}] * 80)]}
-    )["items"][0]["colours"]) == board.MAX_COLOURS)
-check("idempotent with colours", board.normalize(pn) == pn)
+check("a linked part keeps its name, style, the kinds of mark and the count; unknown kinds are dropped",
+      front["linked"][0] == {"part": "Lid", "style": "fill", "marks": ["line", "rectangle"], "count": 3},
+      front["linked"])
+check("marks drawn as lines that are linked to nothing are kept (internal, unnamed); unnamed and filled is not",
+      front["linked"][2] == {"part": "", "style": "lines", "marks": ["line"], "count": 2}
+      and not any(c["part"] == "" and c["style"] == "fill" for c in front["linked"]), front["linked"])
+check("a style that is not one and junk are dropped; a bad count falls back; a long name is clipped",
+      [c["part"] for c in front["linked"]][:4] == ["Lid", "Battery", "", "Case"]
+      and front["linked"][3]["count"] == 1
+      and len(front["linked"][4]["part"]) == board.PART_NAME_CHARS, front["linked"])
+check("a list that is not one is ignored, and a drawing with nothing linked normalizes as before",
+      "linked" not in side and "linked" not in board.normalize(BOARD)["items"][8])
+check("the parts of a view are capped", len(board.normalize({"items": [dict(
+    PAINTED["items"][0], linked=[{"part": "P", "style": "fill", "marks": ["line"], "count": 1}] * 80)]}
+    )["items"][0]["linked"]) == board.MAX_LINKED)
+check("idempotent with linked parts", board.normalize(pn) == pn)
 cd = board.digest(PAINTED)
-check("the agent is told the same colour is the same part, and what filled and lines mean",
-      "marks of the SAME colour are the SAME part of the design, in every drawing" in cd
-      and "drawn as lines (dashed, hatched) is something INTERNAL" in cd
-      and "says nothing about the real colour or material" in cd, cd)
-check("each drawing says its colours, filled or as lines",
-      "coloured: red, filled (line, rectangle; 3 marks); blue, as lines, internal (ellipse)" in cd
-      and "internal, with no colour (line; 2 marks)" in cd, cd)
-check("each colour is then listed with where it shows up, across the drawings",
-      'red: D1 "Front" (filled: line, rectangle); D2 "Top" (as lines, internal: ellipse)' in cd
-      and 'blue: D1 "Front" (as lines, internal: ellipse)' in cd, cd)
-check("a colour that is not used anywhere adds nothing, and a board without colours has no colour words",
-      "Colours (" not in board.digest(BOARD) and "SAME colour" not in board.digest(BOARD))
+check("the agent is told the same name is the same part, and what filled and lines mean",
+      "marks with the SAME name are the SAME part of the design, in every drawing" in cd
+      and "drawn as lines (dashed, hatched) is something INTERNAL" in cd, cd)
+check("each drawing says its parts, filled or as lines",
+      "parts: Lid, filled (line, rectangle; 3 marks); Battery, as lines, internal (ellipse)" in cd
+      and "internal, not linked to a part (line; 2 marks)" in cd, cd)
+check("each part is then listed with where it shows up, across the drawings",
+      'Lid: D1 "Front" (filled: line, rectangle); D2 "Top" (as lines, internal: rectangle)' in cd
+      and 'Battery: D1 "Front" (as lines, internal: ellipse)' in cd, cd)
+check("a board with nothing linked has none of those words",
+      "Linked parts (" not in board.digest(BOARD) and "SAME name" not in board.digest(BOARD))
 check("the cross-view list comes after the drawings",
-      cd.index("Drawings") < cd.index("Colours (the same colour"), cd)
+      cd.index("Drawings") < cd.index("Linked parts (the same name"), cd)
 
 section("digest: a library item is a pointer, and the numbers are the library's")
 check("a known id is expanded with the library's own name, revision, numbers and sources",

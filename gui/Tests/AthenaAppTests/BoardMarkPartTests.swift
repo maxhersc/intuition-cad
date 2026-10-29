@@ -1,0 +1,340 @@
+import AppKit
+import Foundation
+import Testing
+@testable import AthenaApp
+
+/// Marks in different views can be linked into one named part, and a mark can
+/// be drawn filled or as lines (internal). The agent is told both.
+@MainActor
+struct BoardMarkPartTests {
+    // MARK: how a mark is drawn
+
+    @Test func aMarksPartAndFillAreSavedAndAnOlderMarkStillReads() throws {
+        var mark = CanvasElement(kind: .rectangle, points: [CanvasPoint(10, 10), CanvasPoint(80, 60)])
+        mark.part = "Lid"
+        mark.fill = .lines
+        let back = try JSONDecoder().decode(CanvasElement.self, from: JSONEncoder().encode(mark))
+        #expect(back == mark && back.partName == "Lid" && back.isInternal)
+        // A mark saved before parts existed has neither key, or an old colour one.
+        var object = try #require(try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(CanvasElement(kind: .line, points: [CanvasPoint(0, 0), CanvasPoint(50, 0)]))) as? [String: Any])
+        object["colour"] = "red"
+        let old = try JSONDecoder().decode(CanvasElement.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(old.part == nil && old.fill == nil && !old.isInternal, "a colour from before is ignored")
+        var blank = mark
+        blank.part = "   "
+        #expect(blank.partName == nil, "a name of spaces is no name")
+    }
+
+    /// The page's pixels as (r,g,b) 0...255.
+    static func pixels(_ marks: [CanvasElement], width: Int = 200, height: Int = 140) throws -> (Int, Int) -> (Int, Int, Int) {
+        var page = CanvasDocument(mode: .sketch, width: Double(width), height: Double(height))
+        for mark in marks { page.add(mark) }
+        let data = try #require(CanvasRender.bitmap(width: Double(width), height: Double(height)) {
+            CanvasRender.draw(page, in: $0)
+        })
+        let rep = try #require(NSBitmapImageRep(data: data))
+        return { x, y in
+            let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            return (Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()),
+                    Int((c.blueComponent * 255).rounded()))
+        }
+    }
+
+    static func white(_ p: (Int, Int, Int)) -> Bool { p.0 > 245 && p.1 > 245 && p.2 > 245 }
+    static func dark(_ p: (Int, Int, Int)) -> Bool { p.0 < 140 && p.1 < 140 && p.2 < 140 }
+
+    static func rectangle(_ fill: MarkFill?, at top: Double = 40, part: String? = nil) -> CanvasElement {
+        var mark = CanvasElement(kind: .rectangle, points: [CanvasPoint(20, top), CanvasPoint(180, top + 80)])
+        mark.fill = fill
+        mark.part = part
+        return mark
+    }
+
+    @Test func aShapeDrawnAsLinesIsHatchedAndDashedInBlackAndAFilledOneIsAnOutline() throws {
+        let filled = try Self.pixels([Self.rectangle(nil)])
+        #expect(Self.white(filled(100, 80)) && Self.dark(filled(20, 80)), "filled: an outline, nothing inside")
+        let top = (22..<178).map { filled($0, 40) }
+        #expect(top.allSatisfy { !Self.white($0) }, "a solid outline has no gaps")
+        let lines = try Self.pixels([Self.rectangle(.lines)])
+        let row = (30..<170).map { lines($0, 80) }
+        #expect(row.contains(where: Self.white) && row.contains(where: Self.dark), "hatched: black lines with paper between")
+        let dashed = (20..<180).map { lines($0, 40) }
+        #expect(dashed.contains(where: Self.white) && dashed.contains(where: Self.dark), "a dashed outline")
+        // Lines on a line and on an ellipse.
+        var line = CanvasElement(kind: .line, points: [CanvasPoint(10, 20), CanvasPoint(190, 20)])
+        let solid = try Self.pixels([line])
+        line.fill = .lines
+        let dash = try Self.pixels([line])
+        #expect((20..<180).allSatisfy { Self.dark(solid($0, 20)) })
+        #expect((20..<180).map { dash($0, 20) }.contains(where: Self.white))
+        var ellipse = CanvasElement(kind: .ellipse, points: [CanvasPoint(30, 20), CanvasPoint(170, 120)])
+        ellipse.fill = .lines
+        let hatched = try Self.pixels([ellipse])
+        #expect(Self.white(hatched(33, 25)) && (60..<140).map { hatched($0, 70) }.contains(where: Self.dark))
+    }
+
+    @Test func aLinkedPartsNameIsWrittenOnItsFirstMarkOnlyAndOnThePage() throws {
+        let one = try Self.pixels([Self.rectangle(nil, at: 40, part: "Lid")], height: 160)
+        let tagged = (22..<80).flatMap { x in (22..<38).map { one(x, $0) } }.contains(where: Self.dark)
+        #expect(tagged, "a tag above the mark's top left")
+        let none = try Self.pixels([Self.rectangle(nil, at: 40)], height: 160)
+        let bare = (22..<80).flatMap { x in (22..<38).map { none(x, $0) } }.allSatisfy(Self.white)
+        #expect(bare, "no part, no tag")
+        // Two marks of one name: the tag is on the first, not the second.
+        let two = try Self.pixels([Self.rectangle(nil, at: 30, part: "Lid"), Self.rectangle(nil, at: 150, part: "Lid")],
+                                  height: 260)
+        let aboveSecond = (22..<80).flatMap { x in (128..<146).map { two(x, $0) } }.allSatisfy(Self.white)
+        let aboveFirst = (22..<80).flatMap { x in (12..<27).map { two(x, $0) } }.contains(where: Self.dark)
+        #expect(aboveSecond, "none above the second")
+        #expect(aboveFirst, "one above the first")
+    }
+
+    // MARK: linking in the editor
+
+    static let page = CGSize(width: 400, height: 300)
+
+    /// Front at (100,100) with a rectangle A, Top at (600,100) with a rectangle B
+    /// and an ellipse C; a board point is a page point plus the view's corner.
+    static func editor() -> (editor: BoardEditor, front: BoardItem, top: BoardItem, a: CanvasElement, b: CanvasElement, c: CanvasElement) {
+        var board = Board()
+        let front = board.addView("Front", at: CGPoint(x: 100, y: 100))!
+        let top = board.addView("Top", at: CGPoint(x: 600, y: 100))!
+        let a = CanvasElement(kind: .rectangle, points: [CanvasPoint(50, 50), CanvasPoint(150, 120)])
+        let b = CanvasElement(kind: .rectangle, points: [CanvasPoint(60, 60), CanvasPoint(180, 140)])
+        let c = CanvasElement(kind: .ellipse, points: [CanvasPoint(200, 150), CanvasPoint(300, 220)])
+        board.sketch(front.id) { $0.add(a) }
+        board.sketch(top.id) { page in
+            page.add(b)
+            return page.add(c)
+        }
+        var editor = BoardEditor(board: board)
+        editor.snapping = false
+        return (editor, front, top, a, b, c)
+    }
+
+    /// Where to press to hit *mark*: the middle of its left side, on the board.
+    static func edge(_ mark: CanvasElement, in view: BoardItem) -> CGPoint {
+        let xs = mark.points.map(\.x), ys = mark.points.map(\.y)
+        return CGPoint(x: view.x + xs.min()!, y: view.y + (ys.min()! + ys.max()!) / 2)
+    }
+
+    static func click(_ editor: inout BoardEditor, _ mark: CanvasElement, in view: BoardItem) {
+        let p = edge(mark, in: view)
+        BoardEditorTests.click(&editor, p.x, p.y)
+    }
+
+    static func part(_ editor: BoardEditor, _ view: BoardItem, _ mark: CanvasElement) -> String? {
+        editor.board.item(view.id)?.sketch?.element(mark.id)?.partName
+    }
+
+    @Test func selectingAMarkThenLinkToThenClickingAMarkInAnotherViewMakesThemOnePart() throws {
+        var (editor, front, top, a, b, c) = Self.editor()
+        Self.click(&editor, a, in: front)
+        #expect(editor.selectedElement?.element.id == a.id)
+        let before = BoardEditorTests.steps(editor.board)
+        let started = editor.startLinking()
+        #expect(started && editor.linkingFrom?.id == a.id)
+        Self.click(&editor, b, in: top)
+        #expect(Self.part(editor, front, a) == "Part 1" && Self.part(editor, top, b) == "Part 1", "a new part, named for now")
+        #expect(Self.part(editor, top, c) == nil && editor.linkingFrom == nil)
+        #expect(editor.selectedElement?.element.id == b.id && editor.namingPart, "the name field takes the focus")
+        #expect(BoardEditorTests.steps(editor.board) == before + 1, "ONE undo step for both marks")
+        editor.undo()
+        #expect(Self.part(editor, front, a) == nil && Self.part(editor, top, b) == nil)
+        editor.redo()
+
+        // A third mark joins the part it is linked to.
+        Self.click(&editor, c, in: top)
+        editor.startLinking()
+        Self.click(&editor, a, in: front)
+        #expect(Self.part(editor, top, c) == "Part 1" && editor.partNames == ["Part 1"])
+        #expect(editor.marks(ofPart: "Part 1").count == 3)
+        #expect(editor.nextPartName == "Part 2")
+    }
+
+    @Test func linkingTwoPartsMergesThemUnderTheFirstsNameAndAClickElsewhereLetsItGo() throws {
+        var (editor, front, top, a, b, c) = Self.editor()
+        // A and B are "Lid"; C is "Base".
+        Self.click(&editor, a, in: front)
+        editor.namePart("Lid")
+        Self.click(&editor, c, in: top)
+        editor.namePart("Base")
+        Self.click(&editor, b, in: top)
+        editor.namePart("Lid")
+        #expect(Self.part(editor, front, a) == "Lid" && Self.part(editor, top, b) == "Lid" && Self.part(editor, top, c) == "Base")
+        Self.click(&editor, c, in: top)
+        editor.startLinking()
+        Self.click(&editor, a, in: front)
+        #expect(Self.part(editor, top, c) == "Base", "the one linking from keeps its name")
+        #expect(Self.part(editor, front, a) == "Base" && Self.part(editor, top, b) == "Base",
+                "and the part it joined comes with it: \(editor.partNames)")
+
+        // Nothing under the press, the same mark, or Escape: no link.
+        (editor, front, top, a, b, c) = Self.editor()
+        Self.click(&editor, a, in: front)
+        editor.startLinking()
+        BoardEditorTests.click(&editor, 900, 600)
+        #expect(editor.linkingFrom == nil && editor.partNames.isEmpty, "a click on nothing lets it go")
+        editor.startLinking()
+        Self.click(&editor, a, in: front)
+        #expect(editor.linkingFrom == nil && editor.partNames.isEmpty, "the same mark is not another")
+        editor.startLinking()
+        editor.escape()
+        #expect(editor.linkingFrom == nil && editor.selectedElement?.element.id == a.id, "Escape lets it go and keeps the mark")
+        var none = BoardEditor()
+        let nothing = none.startLinking()
+        #expect(!nothing, "nothing selected: nothing to link")
+    }
+
+    @Test func namingAPartRenamesItEverywhereAnUnnamedMarkJoinsAndAnEmptyNameLetsGo() throws {
+        var (editor, front, top, a, b, _) = Self.editor()
+        Self.click(&editor, a, in: front)
+        editor.startLinking()
+        Self.click(&editor, b, in: top)
+        let before = BoardEditorTests.steps(editor.board)
+        let renamed = editor.namePart("  Lid\nlatch ")
+        #expect(renamed && Self.part(editor, front, a) == "Lid latch" && Self.part(editor, top, b) == "Lid latch")
+        #expect(BoardEditorTests.steps(editor.board) == before + 1, "one step for every mark")
+        let same = editor.namePart("Lid latch")
+        #expect(!same, "the same name changes nothing")
+        let long = editor.namePart(String(repeating: "w", count: 60))
+        #expect(long && Self.part(editor, top, b)?.count == 24)
+        // An unnamed mark given a name that exists joins that part.
+        Self.click(&editor, a, in: front)
+        editor.unlinkSelectedMark()
+        #expect(Self.part(editor, front, a) == nil && Self.part(editor, top, b) != nil, "unlinked: the others stay linked")
+        let joined = editor.namePart(String(repeating: "w", count: 24))
+        #expect(joined && Self.part(editor, front, a) == Self.part(editor, top, b), "typing the same name links it")
+        let empty = editor.namePart("  ")
+        #expect(empty && Self.part(editor, front, a) == nil && Self.part(editor, top, b) != nil, "an empty name lets this mark go")
+        #expect(BoardEditor.cleanPartName("a\nb  ") == "a b")
+    }
+
+    @Test func aLinkMadeInAFullWindowViewSurvivesLeavingItToReachTheOtherView() throws {
+        var (editor, front, top, a, b, _) = Self.editor()
+        editor.fit(in: CGSize(width: 1180, height: 780))
+        let at = editor.viewport.toScreen(CGPoint(x: front.x + 340, y: front.y + 40))     // paper, away from the mark
+        BoardEditorTests.click(&editor, at.x, at.y, count: 2)
+        #expect(editor.focused == front.id)
+        let p = editor.viewport.toScreen(Self.edge(a, in: front))
+        BoardEditorTests.click(&editor, p.x, p.y)
+        editor.startLinking()
+        editor.unfocus()
+        #expect(editor.focused == nil && editor.linkingFrom?.id == a.id, "the link waits while the view is put back")
+        let q = editor.viewport.toScreen(Self.edge(b, in: top))
+        BoardEditorTests.click(&editor, q.x, q.y)
+        #expect(Self.part(editor, front, a) != nil && Self.part(editor, top, b) == Self.part(editor, front, a))
+
+        // While a view fills the window only its marks are the part's to show.
+        let name = try #require(Self.part(editor, front, a))
+        #expect(editor.marks(ofPart: name).count == 2)
+        let again = editor.viewport.toScreen(CGPoint(x: front.x + 340, y: front.y + 40))
+        BoardEditorTests.click(&editor, again.x, again.y, count: 2)
+        #expect(editor.focused == front.id)
+        let shown = editor.marks(ofPart: name)
+        #expect(shown.count == 1 && shown[0].view.id == front.id, "the other view is not on screen, so its mark is not shown")
+    }
+
+    // MARK: how the next marks are drawn
+
+    @Test func theFillInHandIsGivenToTheNextMarksAndASelectedMarkIsChangedInOneStep() throws {
+        var (editor, front, _, a, _, _) = Self.editor()
+        editor.setTool(.rectangle)
+        editor.setMarkFill(.lines)
+        for tool in [BoardTool.pen, .line, .rectangle, .ellipse, .arrow, .dimension] {
+            editor.setTool(tool)
+            BoardDrawingTests.stroke(&editor, from: CGPoint(x: 350, y: 300), to: CGPoint(x: 450, y: 380))
+        }
+        let drawn = try #require(editor.board.item(front.id)?.sketch?.elements.dropFirst())
+        #expect(drawn.count == 6 && drawn.allSatisfy { $0.fill == .lines }, "\(drawn.map(\.kind))")
+        editor.setMarkFill(.filled)
+        editor.setTool(.rectangle)
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 350, y: 300), to: CGPoint(x: 450, y: 380))
+        #expect(editor.board.item(front.id)?.sketch?.elements.last?.fill == nil, "filled draws what it always did")
+
+        editor.setTool(.select)
+        Self.click(&editor, a, in: front)
+        let steps = BoardEditorTests.steps(editor.board)
+        let changed = editor.setMarkFill(.lines)
+        #expect(changed && editor.board.item(front.id)?.sketch?.element(a.id)?.fill == .lines && editor.shownFill == .lines)
+        #expect(BoardEditorTests.steps(editor.board) == steps + 1)
+        let same = editor.setMarkFill(.lines)
+        #expect(!same, "the same fill is no step")
+    }
+
+    @Test func thePaletteShowsForADrawingToolAMarkOrALinkAndHasTheControls() throws {
+        var (editor, front, _, a, _, _) = Self.editor()
+        #expect(!MarkPalette.shows(for: editor))
+        editor.setTool(.pen)
+        #expect(MarkPalette.shows(for: editor))
+        editor.setTool(.eraser)
+        #expect(!MarkPalette.shows(for: editor), "the eraser has none")
+        editor.setTool(.select)
+        Self.click(&editor, a, in: front)
+        #expect(MarkPalette.shows(for: editor))
+        editor.startLinking()
+        #expect(MarkPalette.shows(for: editor))
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AthenaApp/BoardView.swift"), encoding: .utf8)
+        #expect(source.contains("if MarkPalette.shows(for: editor) {\n                MarkPalette(editor: $editor)"))
+        #expect(source.contains("TextField(\"Name this part\"") && source.contains("Label(\"Link to…\"")
+                && source.contains("Button(\"Unlink\")") && source.contains("MarkFill.allCases"))
+        #expect(!source.contains("MarkColour"), "the colours are gone")
+    }
+
+    // MARK: what the agent is told
+
+    @Test func theLinkedPartsGoToTheAgentAndTheDigestSaysWhichMarksAreOnePart() throws {
+        var (editor, front, top, a, b, c) = Self.editor()
+        Self.click(&editor, a, in: front)
+        editor.namePart("Lid")
+        Self.click(&editor, b, in: top)
+        editor.namePart("Lid")
+        Self.click(&editor, c, in: top)
+        editor.namePart("Battery")
+        editor.setMarkFill(.lines)            // C, selected, is drawn as lines
+        BoardEditorTests.click(&editor, 900, 600)
+        editor.board.sketch(front.id) { page in
+            var plain = CanvasElement(kind: .line, points: [CanvasPoint(10, 10), CanvasPoint(90, 10)])
+            plain.fill = .lines
+            return page.add(plain)
+        }
+        let wire = try BoardSendTests.sent(editor.board)
+        let items = try #require(wire["items"] as? [[String: Any]])
+        let frontEntries = try #require(items.first { ($0["title"] as? String) == "Front" }?["linked"] as? [[String: Any]])
+        #expect(frontEntries.count == 2 && frontEntries.contains { ($0["part"] as? String) == "Lid" && ($0["style"] as? String) == "fill" },
+                "the lid, and the internal line linked to nothing: \(frontEntries)")
+        #expect(frontEntries.contains { ($0["part"] as? String) == "" && ($0["style"] as? String) == "lines" })
+        let topEntries = try #require(items.first { ($0["title"] as? String) == "Top" }?["linked"] as? [[String: Any]])
+        let battery = try #require(topEntries.first { ($0["part"] as? String) == "Battery" })
+        #expect((battery["style"] as? String) == "lines" && (battery["marks"] as? [String]) == ["ellipse"] && (battery["count"] as? Int) == 1)
+        #expect(Board.linkedEntries([CanvasElement(kind: .line, points: [CanvasPoint(0, 0), CanvasPoint(9, 9)])]).isEmpty,
+                "nothing linked, nothing sent")
+        let digest = try #require(try BoardSendTests.python(wire)["digest"] as? String)
+        #expect(digest.contains("marks with the SAME name are the SAME part of the design, in every drawing"), "\(digest)")
+        #expect(digest.contains("Lid: D1 \"Front\" (filled: rectangle); D2 \"Top\" (filled: rectangle)"), "\(digest)")
+        #expect(digest.contains("Battery: D2 \"Top\" (as lines, internal: ellipse)"), "\(digest)")
+    }
+
+    @Test func theWindowShowsTheLinkedPartsWithTheirNamesAndThePartnersOfTheSelectedOne() throws {
+        var (editor, front, top, a, b, _) = Self.editor()
+        Self.click(&editor, a, in: front)
+        editor.namePart("Lid")
+        Self.click(&editor, b, in: top)
+        editor.namePart("Lid")
+        editor.board.sketch(top.id) { page in
+            var inside = CanvasElement(kind: .ellipse, points: [CanvasPoint(80, 80), CanvasPoint(150, 120)])
+            inside.fill = .lines
+            return page.add(inside)
+        }
+        Self.click(&editor, a, in: front)
+        editor.fit(in: CGSize(width: 1180, height: 780))
+        _ = try #require(BoardWindowRenderTests.render(editor, as: "board-parts-light"))
+        _ = try #require(BoardWindowRenderTests.render(editor, as: "board-parts-dark", dark: true))
+        if let dir = ProcessInfo.processInfo.environment["ATHENA_BOARD_PNG"], let png = BoardRender.png(editor.board) {
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("board-parts-export.png"))
+        }
+    }
+}

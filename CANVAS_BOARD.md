@@ -723,6 +723,7 @@ selected note is a note being typed in", which left no way to delete a lone note
 - An empty note still looks one way ("Type a note").
 
 **Twelfth review (2026-10-29): a colour system for marks in views** (`MarkColour`, `MarkFill`).
+*Superseded by the Thirteenth: the colours are gone; the Filled | Lines style stays.*
 - **Colours**: the Apple system colours by name (red, orange, yellow, green, mint, teal, cyan,
   blue, indigo, purple, pink, brown, gray), fixed values so a board is the same picture on every
   Mac and in the PNG the agent is sent. **A colour says which PART a mark is: the same colour is
@@ -747,6 +748,29 @@ selected note is a note being typed in", which left no way to delete a lone note
 - Not done: colouring photos or notes as parts, a legend naming what each colour is, matching the
   same colour across views automatically, and colours on the Annotate sheet's own toolbar (a
   coloured mark there draws in its colour, but the sheet has no picker).
+
+**Thirteenth review (2026-10-29): marks are linked into named parts, in place of colours.**
+- **A mark can be linked to a mark in another view and named** (`CanvasElement.part`, a name:
+  marks anywhere on the board with the same name are ONE part). Select a mark, press **Link
+  to…**, click the same part in another view, and name it in the field that opens. A new link is
+  "Part 1", "Part 2"... until named. Linking a mark that is already in a part brings that whole
+  part with it; two parts linked together keep the first's name; one link is one undo step.
+  Typing a name that exists in the field also links a mark to that part, renaming a part renames
+  every mark of it, an empty name or **Unlink** lets that mark go, and a link started in a view
+  that fills the window waits while the view is put back (Escape lets it go).
+- **It shows**: the part's name on a small tag at the top left of its first mark in each view
+  (also in the picture the agent is sent), and a dashed box round the other marks of the
+  selected mark's part, in whichever view they are.
+- **Lines stays**: Filled | Lines draws a mark as something seen from outside or something
+  INTERNAL (dashed, a shape hatched), in the page's black. It is independent of linking: a part
+  can be filled in one view and lines in another, and marks drawn as lines can be unlinked.
+- **What the agent is told**: per drawing `linked` (a `part` name, "" for internal marks linked to
+  nothing, `style` "fill" | "lines", the kinds of `marks` and a `count`), normalized in
+  `board.py` (`MAX_LINKED`, `PART_NAME_CHARS`). The digest says which parts each drawing has, lists
+  each part with where it shows up across the drawings, and states once what the names and the
+  lines mean. The colours of the Twelfth are removed (an old board's colour keys are ignored).
+- Not done: tying a part to a real body so a click on a view of the real part links it in every
+  view (the next step), numbered balloons for sketches, and a parts list to browse.
 
 ## 9. Questions for the owner
 

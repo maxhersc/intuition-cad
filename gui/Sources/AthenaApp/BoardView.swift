@@ -671,64 +671,78 @@ struct BoardInspector: View {
     }
 }
 
-/// The colours a mark can be given and how it is drawn, as a capsule under the
-/// inspector while a drawing tool is in hand or a mark is selected. A colour
-/// says WHICH PART the mark is (the same colour, the same part, in every view);
-/// Lines draws it as something internal, inside the part. Choosing with a mark
-/// selected changes the mark; the choice is also what the next marks get.
+/// How a mark is drawn and which part it is, as a capsule under the inspector
+/// while a drawing tool is in hand or a mark is selected. Filled is what is
+/// seen from outside; Lines is something internal, inside the part. A selected
+/// mark can be NAMED, and linked to the same part in another view ("Link to…",
+/// then click it): marks with one name are one part, and the agent is told so.
 struct MarkPalette: View {
     @Binding var editor: BoardEditor
+    @State private var name = ""
+    @FocusState private var naming: Bool
 
-    /// A drawing tool (not the eraser) is in hand, or a mark is selected.
+    /// A drawing tool (not the eraser) is in hand, a mark is selected, or a link
+    /// is being made.
     static func shows(for editor: BoardEditor) -> Bool {
-        editor.selectedElement != nil || (editor.tool.draws && editor.tool != .eraser)
+        editor.selectedElement != nil || editor.linkingFrom != nil
+            || (editor.tool.draws && editor.tool != .eraser)
     }
 
     var body: some View {
-        let chosen = editor.shownColour, lines = editor.shownFill == .lines
-        HStack(spacing: 8) {
-            swatch(nil, chosen: chosen == nil, lines: lines)
-            ForEach(MarkColour.allCases) { colour in
-                swatch(colour, chosen: chosen == colour, lines: lines)
+        HStack(spacing: 10) {
+            if editor.linkingFrom != nil {
+                Image(systemName: "link").foregroundStyle(.secondary)
+                Text("Click the same part in another view").fontWeight(.medium)
+                Button("Cancel") { editor.escape() }.buttonStyle(.plain).foregroundStyle(.secondary)
+            } else {
+                Picker("Fill", selection: Binding(get: { editor.shownFill }, set: { editor.setMarkFill($0) })) {
+                    ForEach(MarkFill.allCases) { fill in Text(fill.title).tag(fill) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 128)
+                .help("Filled: seen from outside. Lines: internal, inside the part, not seen from here.")
+                if let (_, element) = editor.selectedElement { partControls(element) }
             }
-            Divider().frame(height: 18)
-            Picker("Fill", selection: Binding(get: { editor.shownFill }, set: { editor.setMarkFill($0) })) {
-                ForEach(MarkFill.allCases) { fill in Text(fill.title).tag(fill) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 128)
-            .help("Filled: seen from outside. Lines: internal, inside the part. Same colour, same part.")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: .capsule)
+        .onAppear { name = editor.selectedElement?.element.partName ?? "" }
+        .onChange(of: editor.selectedElement?.element.id) { name = editor.selectedElement?.element.partName ?? "" }
+        .onChange(of: editor.selectedElement?.element.part) { name = editor.selectedElement?.element.partName ?? "" }
+        .onChange(of: editor.namingPart) { _, now in
+            guard now else { return }
+            name = editor.selectedElement?.element.partName ?? ""
+            naming = true
+            editor.namingPart = false
+        }
     }
 
-    private func swatch(_ colour: MarkColour?, chosen: Bool, lines: Bool) -> some View {
-        Button { editor.setMarkColour(colour) } label: {
-            ZStack {
-                if let colour {
-                    let fill = Color(cgColor: colour.cgColor)
-                    if lines {
-                        Circle().fill(fill.opacity(0.18))
-                        Circle().strokeBorder(fill, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
-                    } else {
-                        Circle().fill(fill)
-                    }
-                } else {
-                    Circle().strokeBorder(.secondary, lineWidth: 1.5)
-                    Image(systemName: "slash.circle").font(.system(size: 10)).foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 18, height: 18)
-            .overlay(Circle().strokeBorder(.primary.opacity(chosen ? 0.8 : 0), lineWidth: 2).padding(-4))
-            .contentShape(.circle)
+    @ViewBuilder
+    private func partControls(_ element: CanvasElement) -> some View {
+        Divider().frame(height: 18)
+        TextField("Name this part", text: $name)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 150)
+            .focused($naming)
+            .onSubmit { editor.namePart(name); naming = false }
+            .onChange(of: naming) { _, focused in if !focused { editor.namePart(name) } }
+            .help("Marks with the same name are the same part, in every view")
+        if let part = element.partName {
+            let others = editor.marks(ofPart: part).filter { $0.element.id != element.id }
+            Text(others.isEmpty ? "only here" : "also in \(Set(others.map(\.view.heading)).sorted().joined(separator: ", "))")
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .help(colour.map { "\($0.rawValue.capitalized): the same colour is the same part, in every view" } ?? "No colour")
-        .accessibilityLabel(colour?.rawValue.capitalized ?? "No colour")
-        .accessibilityAddTraits(chosen ? .isSelected : [])
+        Button { editor.startLinking() } label: { Label("Link to…", systemImage: "link") }
+            .buttonStyle(.plain)
+            .help("Then click the same part in another view")
+        if element.part != nil {
+            Button("Unlink") { editor.unlinkSelectedMark() }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -1117,6 +1131,10 @@ struct BoardSurface: View {
         drawSelection(editor, board: board, in: cg)
         if let (view, element) = editor.selectedElement, editor.editing == nil {
             drawElementSelection(element, in: view, scale: viewport.scale, cg)
+            drawPartPartners(of: element, in: editor, scale: viewport.scale, cg)
+        }
+        if let from = editor.linkingFrom, let view = board.item(from.view), let element = view.sketch?.element(from.id) {
+            drawElementSelection(element, in: view, scale: viewport.scale, cg)
         }
         drawGuides(editor.guides, scale: viewport.scale, in: cg)
         if let mark = editor.snapMark {
@@ -1148,6 +1166,24 @@ struct BoardSurface: View {
             cg.stroke(box)
         }
         cg.restoreGState()
+    }
+
+    /// The other marks of the selected mark's part, in every view that shows
+    /// them: a dashed box round each, so what is linked reads at a glance.
+    private static func drawPartPartners(of element: CanvasElement, in editor: BoardEditor, scale: Double, _ cg: CGContext) {
+        guard let name = element.partName else { return }
+        cg.saveGState()
+        defer { cg.restoreGState() }
+        cg.setStrokeColor(guideColour)
+        cg.setLineWidth(1.5 / scale)
+        cg.setLineDash(phase: 0, lengths: [5 / scale, 3 / scale])
+        for (view, mark) in editor.marks(ofPart: name) where mark.id != element.id {
+            let box = mark.alignmentBounds
+            guard !box.isNull else { continue }
+            let a = BoardEditor.boardPoint(CanvasPoint(box.minX, box.minY), in: view)
+            let b = BoardEditor.boardPoint(CanvasPoint(box.maxX, box.maxY), in: view)
+            cg.stroke(CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y).insetBy(dx: -4 / scale, dy: -4 / scale))
+        }
     }
 
     /// A selected mark: a dashed box round it, and a handle on each end or
