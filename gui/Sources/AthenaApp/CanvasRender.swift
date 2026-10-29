@@ -32,7 +32,9 @@ enum CanvasRender {
             drawFitted(image, in: page, context: context)
         }
         let colour = colour(for: document.mode)
-        for element in document.elements { draw(element, colour: colour, in: context) }
+        for element in document.elements {
+            draw(element, colour: colour, millimetresPerPoint: document.millimetresPerPoint, in: context)
+        }
         context.restoreGState()
     }
 
@@ -50,7 +52,8 @@ enum CanvasRender {
         }
     }
 
-    static func draw(_ element: CanvasElement, colour: CGColor, in context: CGContext) {
+    static func draw(_ element: CanvasElement, colour: CGColor, millimetresPerPoint: Double? = nil,
+                     in context: CGContext) {
         let p = element.points.map(\.cg)
         context.saveGState()
         defer { context.restoreGState() }
@@ -86,6 +89,10 @@ enum CanvasRender {
         case .ellipse:
             guard p.count == 2 else { return }
             context.strokeEllipse(in: corners(p[0], p[1]))
+        case .dimension:
+            guard p.count == 2 else { return }
+            drawDimension(element, from: p[0], to: p[1], label: element.dimensionLabel(millimetresPerPoint),
+                          colour: colour, in: context)
         case .text:
             guard let origin = p.first, !element.text.isEmpty else { return }
             let attributes: [NSAttributedString.Key: Any] = [
@@ -98,10 +105,42 @@ enum CanvasRender {
         }
     }
 
+    /// A dimension as a drawing has one: the line with an arrowhead at each
+    /// end, a short tick across each end, and the value beside its middle on a
+    /// patch of paper.
+    private static func drawDimension(_ element: CanvasElement, from a: CGPoint, to b: CGPoint, label: String,
+                                      colour: CGColor, in context: CGContext) {
+        let length = max(CanvasElement.gap(a, b), 0.001)
+        let nx = -(b.y - a.y) / length * 8, ny = (b.x - a.x) / length * 8
+        context.setLineWidth(CanvasStyle.lineWidth * 0.6)
+        context.addLines(between: [a, b])
+        context.strokePath()
+        for end in [a, b] {
+            context.addLines(between: [CGPoint(x: end.x - nx, y: end.y - ny), CGPoint(x: end.x + nx, y: end.y + ny)])
+            context.strokePath()
+        }
+        context.addLines(between: arrowHead(from: a, to: b, length: 10))
+        context.strokePath()
+        context.addLines(between: arrowHead(from: b, to: a, length: 10))
+        context.strokePath()
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: CanvasStyle.textSize * 0.8, weight: .semibold),
+            .foregroundColor: NSColor(cgColor: colour) ?? .black,
+        ]
+        let text = NSAttributedString(string: label, attributes: attributes)
+        let size = text.size()
+        let centre = element.dimensionLabelCentre
+        let box = CGRect(x: centre.x - size.width / 2 - 3, y: centre.y - size.height / 2 - 1,
+                         width: size.width + 6, height: size.height + 2)
+        context.setFillColor(paper.copy(alpha: 0.85) ?? paper)
+        context.fill(box)
+        withAppKit(context) { text.draw(at: CGPoint(x: box.minX + 3, y: box.minY + 1)) }
+    }
+
     /// The two barbs of an arrowhead at *end*, as one path: barb, tip, barb.
-    static func arrowHead(from start: CGPoint, to end: CGPoint) -> [CGPoint] {
+    static func arrowHead(from start: CGPoint, to end: CGPoint, length: Double = 16) -> [CGPoint] {
         let angle = atan2(end.y - start.y, end.x - start.x)
-        let length = 16.0, spread = 0.45
+        let spread = 0.45
         func barb(_ side: Double) -> CGPoint {
             CGPoint(x: end.x - length * cos(angle + side * spread),
                     y: end.y - length * sin(angle + side * spread))

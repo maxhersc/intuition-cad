@@ -29,7 +29,8 @@ extension CanvasTool {
         case .rectangle: "rectangle"
         case .ellipse: "circle"
         case .arrow: "arrow.up.right"
-        case .text: "textformat"
+        case .text: "character.textbox"
+        case .dimension: "ruler"
         case .eraser: "eraser"
         }
     }
@@ -41,7 +42,8 @@ extension CanvasTool {
         case .rectangle: "Rectangle"
         case .ellipse: "Ellipse"
         case .arrow: "Arrow"
-        case .text: "Label"
+        case .text: "Text"
+        case .dimension: "Dimension"
         case .eraser: "Eraser"
         }
     }
@@ -54,6 +56,7 @@ extension CanvasTool {
         case .rectangle: .rectangle
         case .ellipse: .ellipse
         case .arrow: .arrow
+        case .dimension: .dimension
         case .text, .eraser: nil
         }
     }
@@ -265,7 +268,8 @@ struct CanvasEditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: 6) {
-            ForEach(CanvasTool.allCases) { candidate in
+            // The mark-up sheet marks a render; dimensions are the board's.
+            ForEach(CanvasTool.allCases.filter { $0 != .dimension }) { candidate in
                 Button { tool = candidate } label: {
                     Image(systemName: candidate.symbol)
                         .frame(width: 30, height: 26)

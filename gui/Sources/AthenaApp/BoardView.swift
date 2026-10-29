@@ -146,12 +146,13 @@ struct BoardWindow: View {
     /// drawn from its mesh now.
     private func addPartView(_ source: BoardPartSource, body: String?, from direction: PartDirection) {
         guard let loaded = PartMesh.cached(path: source.mesh),
-              let (path, viewSize) = BoardParts.importPicture(loaded, body: body, from: direction) else {
+              let (path, viewSize, scale) = BoardParts.importPicture(loaded, body: body, from: direction) else {
             NSSound.beep()
             return
         }
         editor.addView(direction.title, background: path,
-                       part: BoardPartRef(design: source.current ? nil : source.name, body: body),
+                       part: BoardPartRef(design: source.current ? nil : source.name, body: body,
+                                          millimetresPerPoint: scale),
                        size: viewSize, visible: size)
     }
 
@@ -248,7 +249,7 @@ struct ToolPalette: View {
     var addPartView: (BoardPartSource, String?, PartDirection) -> Void = { _, _, _ in }
     let addPhoto: () -> Void
 
-    private static let drawing: [BoardTool] = [.pen, .line, .rectangle, .ellipse, .arrow, .eraser]
+    private static let drawing: [BoardTool] = [.pen, .line, .rectangle, .ellipse, .arrow, .text, .dimension, .eraser]
 
     var body: some View {
         GlassEffectContainer(spacing: 10) {
@@ -420,6 +421,17 @@ struct BoardInspector: View {
             return AnyView(Text("\(editor.editText.count) of \(Board.maxNoteCharacters) characters · "
                                 + "Return to finish, Esc to discard").foregroundStyle(.secondary))
         }
+        if let (view, element) = editor.editingElement {
+            let measured = element.measuredMillimetres(view.sketch?.millimetresPerPoint)
+            let hint = element.kind == .dimension
+                ? (measured.map { "Measures \(CanvasElement.millimetres($0)) as built · type the size you want" }
+                   ?? "Type the size, e.g. 40 mm")
+                : "Type in the box"
+            return AnyView(Text("\(hint) · Return to finish, Esc to discard").foregroundStyle(.secondary))
+        }
+        if let (view, element) = editor.selectedElement {
+            return AnyView(elementControls(element, in: view))
+        }
         if editor.cropping != nil {
             return AnyView(HStack(spacing: 12) {
                 Text("Drag a corner to crop, or the photo to move what is kept").foregroundStyle(.secondary)
@@ -470,6 +482,27 @@ struct BoardInspector: View {
             return AnyView(Text("Draw anywhere to start a view of your design").foregroundStyle(.secondary))
         }
         return nil
+    }
+
+    /// A mark in a view: what it is, and for a dimension what it measures.
+    private func elementControls(_ element: CanvasElement, in view: BoardItem) -> some View {
+        let measured = element.measuredMillimetres(view.sketch?.millimetresPerPoint)
+        let given = element.text.trimmingCharacters(in: .whitespaces)
+        return HStack(spacing: 10) {
+            Text(CanvasTool(rawValue: element.kind.rawValue)?.title ?? "Stroke").fontWeight(.semibold)
+            if element.kind == .dimension {
+                if let measured {
+                    Text("measures \(CanvasElement.millimetres(measured)) as built").foregroundStyle(.secondary)
+                }
+                if !given.isEmpty, measured != nil {
+                    Button("Use the Measurement") { editor.useMeasurement() }.buttonStyle(.plain)
+                }
+            }
+            Divider().frame(height: 18)
+            Text(element.kind == .text || element.kind == .dimension
+                 ? "Double-click to change · drag to move · Delete to remove"
+                 : "Drag to move · Delete to remove").foregroundStyle(.secondary)
+        }
     }
 
     /// Line several up, or space them evenly (three or more).
@@ -658,6 +691,7 @@ struct BoardSurface: View {
                 .accessibilityHint("Double-click for a note, or on a note to type in it. Drag to select; hold Space to move the board.")
 
                 if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
+                if let (view, element) = editor.editingElement { elementField(element, in: view) }
             }
             .dropDestination(for: URL.self) { urls, location in
                 dropPhotos(urls, editor.viewport.toBoard(location))
@@ -785,6 +819,41 @@ struct BoardSurface: View {
 
     // MARK: the note being typed in
 
+    /// A text field over the text box or dimension value being typed, at the
+    /// view's scale, in the view's ink.
+    private func elementField(_ element: CanvasElement, in view: BoardItem) -> some View {
+        let scale = editor.viewport.scale * BoardEditor.pageScale(of: view)
+        let size = CanvasStyle.textSize * (element.kind == .dimension ? 0.8 : 1) * scale
+        let ink = Color(cgColor: CanvasRender.colour(for: view.sketch?.mode ?? .sketch))
+        let width = max(CanvasStyle.textWidth(editor.editText + "MMMM") * scale, 80)
+        let anchor: CGPoint
+        if element.kind == .dimension {
+            let centre = BoardEditor.boardPoint(CanvasPoint(element.dimensionLabelCentre), in: view)
+            let screen = editor.viewport.toScreen(centre)
+            anchor = CGPoint(x: screen.x - width / 2, y: screen.y - size * 0.65)
+        } else {
+            anchor = editor.viewport.toScreen(BoardEditor.boardPoint(element.points.first ?? CanvasPoint(0, 0), in: view))
+        }
+        return TextField(element.kind == .dimension ? "40 mm" : "Text",
+                         text: Binding(get: { editor.editText }, set: { editor.editText = Board.oneLine($0) }),
+                         selection: $caret)
+            .textFieldStyle(.plain)
+            .font(.system(size: size, weight: element.kind == .dimension ? .semibold : .medium))
+            .multilineTextAlignment(element.kind == .dimension ? .center : .leading)
+            .foregroundStyle(ink)
+            .padding(.horizontal, 3)
+            .background(Color(cgColor: BoardRender.paper).opacity(0.9), in: .rect(cornerRadius: 3))
+            .focused($typing)
+            .onSubmit { editor.commitEditing() }
+            .onExitCommand { editor.cancelEditing() }
+            .frame(width: width, alignment: element.kind == .dimension ? .center : .leading)
+            .offset(x: anchor.x, y: anchor.y)
+            .onAppear {
+                caret = Self.caretAtEnd(of: editor.editText)
+                typing = true
+            }
+    }
+
     /// A real text field laid exactly over the note it edits, at the note's
     /// scale, so the words do not jump when it opens or closes.
     private func noteField(for note: BoardItem) -> some View {
@@ -845,6 +914,17 @@ struct BoardSurface: View {
             board.setText(id, "")
             if let frame = editor.editingFrame { board.resize(id, to: frame) }
         }
+        // A text box being typed in is the field; a dimension keeps its line
+        // and the field is its value.
+        if let (view, element) = editor.editingElement {
+            if element.kind == .dimension {
+                var blank = element
+                blank.text = "\u{200B}"
+                board.sketch(view.id) { $0.replace(blank) }
+            } else {
+                board.sketch(view.id) { $0.remove(element.id) }
+            }
+        }
         if let crop = editor.cropping, let photo = board.item(crop.id) {
             BoardRender.drawUncropped(photo, in: cg)
         }
@@ -860,6 +940,9 @@ struct BoardSurface: View {
             cg.strokePath()
         }
         drawSelection(editor, board: board, in: cg)
+        if let (view, element) = editor.selectedElement, editor.editing == nil {
+            drawElementSelection(element, in: view, scale: viewport.scale, cg)
+        }
         drawGuides(editor.guides, scale: viewport.scale, in: cg)
         if let crop = editor.cropping { drawCropHandles(crop.rect, scale: viewport.scale, in: cg) }
         if let arrow = editor.pendingArrow, CanvasElement.gap(arrow.from, arrow.to) > 1 {
@@ -876,6 +959,44 @@ struct BoardSurface: View {
             cg.setStrokeColor(accent.copy(alpha: 0.7) ?? accent)
             cg.setLineWidth(1 / viewport.scale)
             cg.stroke(box)
+        }
+        cg.restoreGState()
+    }
+
+    /// A selected mark: a dashed box round it, and a handle on each end or
+    /// corner of a two-point mark, which reshapes it.
+    private static func drawElementSelection(_ element: CanvasElement, in view: BoardItem, scale: Double,
+                                             _ cg: CGContext) {
+        var page = element.points.map(\.cg)
+        switch element.kind {
+        case .text:
+            if let o = page.first {
+                page.append(CGPoint(x: o.x + CanvasStyle.textWidth(element.text), y: o.y + CanvasStyle.textHeight))
+            }
+        case .dimension:
+            let c = element.dimensionLabelCentre
+            page += [CGPoint(x: c.x - 24, y: c.y - 10), CGPoint(x: c.x + 24, y: c.y + 10)]
+        default: break
+        }
+        let onBoard = page.map { BoardEditor.boardPoint(CanvasPoint($0), in: view) }
+        guard let first = onBoard.first else { return }
+        let box = onBoard.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+            .insetBy(dx: -6 / scale, dy: -6 / scale)
+        cg.saveGState()
+        cg.setStrokeColor(accent)
+        cg.setLineWidth(1.5 / scale)
+        cg.setLineDash(phase: 0, lengths: [5 / scale, 4 / scale])
+        cg.stroke(box)
+        cg.setLineDash(phase: 0, lengths: [])
+        if element.points.count == 2, element.kind != .pen {
+            let side = 9 / scale
+            for p in element.points {
+                let b = BoardEditor.boardPoint(p, in: view)
+                let handle = CGRect(x: b.x - side / 2, y: b.y - side / 2, width: side, height: side)
+                cg.setFillColor(CGColor(gray: 1, alpha: 1))
+                cg.fillEllipse(in: handle)
+                cg.strokeEllipse(in: handle)
+            }
         }
         cg.restoreGState()
     }

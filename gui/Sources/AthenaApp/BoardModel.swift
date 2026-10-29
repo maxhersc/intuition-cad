@@ -28,15 +28,31 @@ extension Board {
     /// The board as `gui_bridge.py` takes it (`input.board`, the JSON of
     /// CANVAS_BOARD.md section 3): the keys `Board` encodes, without a view's
     /// strokes (they are in the picture; the words say only which view it is),
-    /// no photo bytes and no history. Nil for a blank board, which sends nothing.
+    /// no photo bytes and no history. What is WRITTEN in a view does go as
+    /// words: its text boxes (`texts`) and its dimensions (`dimensions`, each
+    /// the value the user gave, and what it measures on the part as built when
+    /// the view has a scale). Nil for a blank board, which sends nothing.
     var wire: [String: Any]? {
         guard !isBlank, let data = try? JSONEncoder().encode(self),
               var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return nil }
         if let items = object["items"] as? [[String: Any]] {
-            object["items"] = items.map { item in
+            object["items"] = zip(items, self.items).map { item, source in
                 var item = item
                 item["sketch"] = nil
+                if let sketch = source.sketch {
+                    let texts = sketch.elements.filter { $0.kind == .text }
+                        .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                    let dimensions = sketch.elements.filter { $0.kind == .dimension }.map { element -> [String: Any] in
+                        var entry: [String: Any] = ["text": element.text.trimmingCharacters(in: .whitespacesAndNewlines)]
+                        if let mm = element.measuredMillimetres(sketch.millimetresPerPoint) {
+                            entry["measured_mm"] = (mm * 10).rounded() / 10
+                        }
+                        return entry
+                    }
+                    if !texts.isEmpty { item["texts"] = texts }
+                    if !dimensions.isEmpty { item["dimensions"] = dimensions }
+                }
                 return item
             }
         }

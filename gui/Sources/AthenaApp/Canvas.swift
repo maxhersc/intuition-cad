@@ -33,13 +33,16 @@ enum CanvasMode: String, Codable, CaseIterable {
 }
 
 enum CanvasTool: String, Codable, CaseIterable, Identifiable {
-    case pen, line, rectangle, ellipse, arrow, text, eraser
+    case pen, line, rectangle, ellipse, arrow, text, dimension, eraser
     var id: String { rawValue }
 }
 
 struct CanvasElement: Identifiable, Codable, Hashable {
     enum Kind: String, Codable {
-        case pen, line, rectangle, ellipse, arrow, text
+        /// `dimension`: a measured distance between its two points, with
+        /// `text` the value the user gave it (empty: the measurement, when
+        /// the page has a scale, else a question).
+        case pen, line, rectangle, ellipse, arrow, text, dimension
     }
 
     var id = UUID()
@@ -55,7 +58,7 @@ struct CanvasElement: Identifiable, Codable, Hashable {
         switch kind {
         case .pen:
             return !points.isEmpty
-        case .line, .arrow, .rectangle, .ellipse:
+        case .line, .arrow, .rectangle, .ellipse, .dimension:
             guard points.count == 2 else { return false }
             return Self.gap(points[0].cg, points[1].cg) >= Self.minimumExtent
         case .text:
@@ -77,6 +80,17 @@ struct CanvasElement: Identifiable, Codable, Hashable {
         case .line, .arrow:
             guard p.count == 2 else { return .infinity }
             return Self.distance(from: point, toSegment: p[0], p[1])
+        case .dimension:
+            guard p.count == 2 else { return .infinity }
+            // The line, or the value written beside it.
+            let label = dimensionLabelCentre
+            let box = CGRect(x: label.x - CanvasStyle.textWidth(text.isEmpty ? "00 mm" : text) / 2,
+                             y: label.y - CanvasStyle.textHeight / 2,
+                             width: CanvasStyle.textWidth(text.isEmpty ? "00 mm" : text),
+                             height: CanvasStyle.textHeight)
+            let dx = max(box.minX - point.x, 0, point.x - box.maxX)
+            let dy = max(box.minY - point.y, 0, point.y - box.maxY)
+            return min(Self.distance(from: point, toSegment: p[0], p[1]), (dx * dx + dy * dy).squareRoot())
         case .rectangle:
             guard p.count == 2 else { return .infinity }
             let (a, b) = (p[0], p[1])
@@ -101,6 +115,46 @@ struct CanvasElement: Identifiable, Codable, Hashable {
             let dy = max(box.minY - point.y, 0, point.y - box.maxY)
             return (dx * dx + dy * dy).squareRoot()
         }
+    }
+
+    // MARK: dimensions
+
+    /// How far the value is written from a dimension's line, beside its middle.
+    static let dimensionLabelOffset = 16.0
+
+    /// Where a dimension's value is written: beside the middle of its line, on
+    /// the side above it (or left of a vertical one).
+    var dimensionLabelCentre: CGPoint {
+        guard points.count == 2 else { return points.first?.cg ?? .zero }
+        let a = points[0].cg, b = points[1].cg
+        let length = max(Self.gap(a, b), 0.001)
+        var nx = -(b.y - a.y) / length, ny = (b.x - a.x) / length
+        if ny > 0 || (ny == 0 && nx > 0) { nx = -nx; ny = -ny }       // up, or to the left
+        return CGPoint(x: (a.x + b.x) / 2 + nx * Self.dimensionLabelOffset,
+                       y: (a.y + b.y) / 2 + ny * Self.dimensionLabelOffset)
+    }
+
+    /// The real distance a dimension spans on a page whose points are
+    /// *millimetresPerPoint* each; nil without a scale or for another kind.
+    func measuredMillimetres(_ millimetresPerPoint: Double?) -> Double? {
+        guard kind == .dimension, points.count == 2, let millimetresPerPoint else { return nil }
+        return Self.gap(points[0].cg, points[1].cg) * millimetresPerPoint
+    }
+
+    /// What a dimension says: the value the user gave it, else what it
+    /// measures, else a question mark (a distance the user wants and has not
+    /// given).
+    func dimensionLabel(_ millimetresPerPoint: Double?) -> String {
+        let given = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !given.isEmpty { return given }
+        if let mm = measuredMillimetres(millimetresPerPoint) { return Self.millimetres(mm) }
+        return "?"
+    }
+
+    /// "40 mm", "12.5 mm": a tenth of a millimetre, no trailing zero.
+    static func millimetres(_ value: Double) -> String {
+        let rounded = (value * 10).rounded() / 10
+        return rounded == rounded.rounded() ? "\(Int(rounded)) mm" : String(format: "%.1f mm", rounded)
     }
 
     static func gap(_ a: CGPoint, _ b: CGPoint) -> Double {
@@ -141,6 +195,10 @@ struct CanvasDocument: Identifiable, Codable, Hashable {
     /// The render underneath, for `.annotate`. A path rather than pixels: the
     /// app already keeps its own copy of every render.
     var backgroundImage: String?
+    /// How many millimetres of the real part one page point is, when the
+    /// background is the part seen square on an axis (a board view of the part
+    /// as built): what lets a dimension measure itself. Nil otherwise.
+    var millimetresPerPoint: Double?
     private(set) var elements: [CanvasElement] = []
 
     // History is deliberately not saved: a reopened drawing starts with a
@@ -149,7 +207,7 @@ struct CanvasDocument: Identifiable, Codable, Hashable {
     private var redoStack: [[CanvasElement]] = []
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, mode, width, height, backgroundImage, elements
+        case id, title, mode, width, height, backgroundImage, millimetresPerPoint, elements
     }
 
     init(mode: CanvasMode = .sketch, title: String = "",
@@ -174,6 +232,26 @@ struct CanvasDocument: Identifiable, Codable, Hashable {
     mutating func add(_ element: CanvasElement) -> Bool {
         guard element.isDrawable else { return false }
         commit { $0.append(element) }
+        return true
+    }
+
+    func element(_ id: UUID) -> CanvasElement? { elements.first { $0.id == id } }
+
+    /// Put *element* in place of the one with its id: ONE undo step, or none
+    /// when it is not there, would draw nothing, or is unchanged.
+    @discardableResult
+    mutating func replace(_ element: CanvasElement) -> Bool {
+        guard let i = elements.firstIndex(where: { $0.id == element.id }), element.isDrawable,
+              elements[i] != element else { return false }
+        commit { $0[i] = element }
+        return true
+    }
+
+    /// Take element *id* away: ONE undo step.
+    @discardableResult
+    mutating func remove(_ id: UUID) -> Bool {
+        guard elements.contains(where: { $0.id == id }) else { return false }
+        commit { $0.removeAll { $0.id == id } }
         return true
     }
 

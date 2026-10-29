@@ -711,7 +711,7 @@ struct BoardPartViewTests {
     @Test func aPictureOfThePartFillsItsOwnShape() throws {
         let bodies = try PartTests.bodies()
         let (low, high) = PartMesh.bounds(bodies)
-        let (top, aspect) = try #require(BoardParts.picture(bodies, from: .top))
+        let (top, aspect, _) = try #require(BoardParts.picture(bodies, from: .top))
         let expected = Double((high.x - low.x) / (high.y - low.y))
         #expect(abs(aspect - min(max(expected, 0.5), 2.5)) < 0.01, "the part's own width / depth seen from above")
         let (seen, bitmap) = try PartTests.look(at: top)
@@ -727,7 +727,7 @@ struct BoardPartViewTests {
     @Test func noDirectionCutsThePartOff() throws {
         let bodies = try PartTests.bodies()
         for direction in PartDirection.allCases {
-            let (image, _) = try #require(BoardParts.picture(bodies, from: direction))
+            let (image, _, _) = try #require(BoardParts.picture(bodies, from: direction))
             let (_, bitmap) = try PartTests.look(at: image)
             let w = bitmap.pixelsWide, h = bitmap.pixelsHigh
             var cut = 0
@@ -758,8 +758,8 @@ struct BoardPartViewTests {
     @Test func oneBodyCanBeDrawnAlone() throws {
         let bodies = try PartTests.bodies()
         #expect(bodies.count >= 2)
-        let (both, _) = try #require(BoardParts.picture(bodies, from: .front))
-        let (alone, _) = try #require(BoardParts.picture(bodies, body: bodies[0].name, from: .front))
+        let (both, _, _) = try #require(BoardParts.picture(bodies, from: .front))
+        let (alone, _, _) = try #require(BoardParts.picture(bodies, body: bodies[0].name, from: .front))
         let (seenBoth, _) = try PartTests.look(at: both)
         let (seenAlone, _) = try PartTests.look(at: alone)
         #expect(seenBoth.coaster > 100 && seenAlone.coaster < seenBoth.coaster / 10,
@@ -769,7 +769,7 @@ struct BoardPartViewTests {
 
     @Test func aViewOfThePartIsMarkedUpInRedAndSaysWhatItShows() throws {
         let bodies = try PartTests.bodies()
-        let (path, size) = try #require(BoardParts.importPicture(bodies, from: .top))
+        let (path, size, _) = try #require(BoardParts.importPicture(bodies, from: .top))
         #expect(path.hasPrefix(BoardPhotos.folder.path) && FileManager.default.fileExists(atPath: path))
         #expect(size.width == BoardItem.viewSize.width)
         var editor = BoardEditor()
@@ -832,7 +832,7 @@ struct BoardPartViewTests {
 
     @Test func theWindowShowsAViewOfThePartWithAnArrowOnIt() throws {
         let bodies = try PartTests.bodies()
-        let (path, size) = try #require(BoardParts.importPicture(bodies, from: .isometric))
+        let (path, size, _) = try #require(BoardParts.importPicture(bodies, from: .isometric))
         var board = Board()
         let view = board.addView("Isometric", at: CGPoint(x: 360, y: 40), size: size, background: path,
                                  part: BoardPartRef())!
@@ -984,7 +984,7 @@ struct BoardDrawingTests {
     }
 
     @Test func everyDrawingToolPutsItselfDownOnceItHasDrawn() {
-        for tool in BoardTool.allCases where tool.draws && tool != .eraser {
+        for tool in BoardTool.allCases where tool.draws && tool != .eraser && tool != .text {
             var (editor, view) = Self.editor()
             editor.setTool(tool)
             editor.press(at: CGPoint(x: 150, y: 150))
@@ -1081,9 +1081,8 @@ struct BoardDrawingTests {
     @Test func everyToolHasItsOwnKey() {
         let keys = BoardTool.allCases.map(\.key)
         #expect(Set(keys).count == keys.count)
-        #expect(BoardTool.allCases.filter(\.draws).map(\.rawValue)
-                    == CanvasTool.allCases.filter { $0 != .text }.map(\.rawValue),
-                "every canvas tool but the label is on the board: notes are the words")
+        #expect(BoardTool.allCases.filter(\.draws).map(\.rawValue) == CanvasTool.allCases.map(\.rawValue),
+                "every canvas tool is on the board, text box and dimension included")
     }
 }
 
@@ -1180,7 +1179,7 @@ struct BoardPhotoTests {
         #expect(BoardKey.from(keyCode: 35, characters: "p", modifiers: .command) == nil, "⌘P is the menu's")
         #expect(BoardKey.from(keyCode: 51, characters: nil, modifiers: .command) == nil, "⌘⌫ is the menu's")
         #expect(BoardKey.from(keyCode: 18, characters: "1", modifiers: []) == nil)
-        #expect(!BoardTool.allCases.contains { $0.key == "t" }, "no label tool: notes are the words")
+        #expect(BoardTool.allCases.first { $0.key == "t" } == .text && BoardTool.allCases.first { $0.key == "d" } == .dimension)
     }
 }
 

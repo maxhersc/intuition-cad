@@ -63,6 +63,11 @@ LIBRARY_PARAMS = 5
 LIBRARY_SOURCES = 4
 LIBRARY_REVISION_CHARS = 40
 LIBRARY_LINE_CHARS = 340
+#: What is WRITTEN in a drawing (text boxes, dimensions): at most this many of
+#: each, each clipped. The picture shows where; these are the words.
+MAX_MARKS = 12
+MARK_CHARS = 60
+DIMENSION_CHARS = 20
 
 _PLURAL = {"note": ("note", "notes"), "photo": ("photo", "photos"),
            "part": ("part", "parts"), "library": ("library part", "library parts"),
@@ -128,7 +133,32 @@ def _item(entry) -> dict | None:
             item["source"] = entry["source"]
             item["name"] = _text(entry.get("name"), NAME_CHARS)
             item["caption"] = _text(entry.get("caption"), NAME_CHARS)
+        # What is written in it. Kept only when there is some, so a drawing
+        # without words normalizes as it always did.
+        texts = [t for t in (_text(v, MARK_CHARS) for v in _list(entry.get("texts"))) if t]
+        if texts:
+            item["texts"] = texts[:MAX_MARKS]
+        dimensions = [d for d in (_dimension(v) for v in _list(entry.get("dimensions"))) if d]
+        if dimensions:
+            item["dimensions"] = dimensions[:MAX_MARKS]
     return item
+
+
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _dimension(value) -> dict | None:
+    """A dimension drawn in a view: the value the user gave it (`text`, may be
+    empty) and, on a view of the part as built, what it measures there
+    (`measured_mm`). None for one that says neither."""
+    if not isinstance(value, dict):
+        return None
+    out = {"text": _text(value.get("text"), DIMENSION_CHARS)}
+    mm = value.get("measured_mm")
+    if isinstance(mm, (int, float)) and not isinstance(mm, bool) and math.isfinite(mm) and 0 <= mm < 1e6:
+        out["measured_mm"] = round(float(mm), 1)
+    return out if out["text"] or "measured_mm" in out else {"text": ""}
 
 
 def _spot(value) -> list[float] | None:
@@ -288,6 +318,40 @@ def _library_line(label: str, part_id: str, project_dir) -> str:
     return _clip(line, LIBRARY_LINE_CHARS)
 
 
+def _drawing_marks(item: dict) -> str:
+    """What is written in a drawing, after what it is."""
+    out = ""
+    if item.get("texts"):
+        out += "; written on it: " + ", ".join(f'"{t}"' for t in item["texts"])
+    if item.get("dimensions"):
+        out += "; dimensions: " + ", ".join(_dimension_words(d) for d in item["dimensions"])
+    return out
+
+
+def _dimension_words(d: dict) -> str:
+    given, mm = d.get("text", ""), d.get("measured_mm")
+    if given and mm is not None:
+        return f'"{given}" (where it measures {_g(mm)} mm now)'
+    if given:
+        return f'"{given}"'
+    if mm is not None:
+        return f"{_g(mm)} mm, as built (the user marked it, gave no other value)"
+    return "a distance marked with no value"
+
+
+def _drawing_kind(item: dict, label: str, title: str) -> str:
+    """What a drawing is: a view of a real part, or a sketch."""
+    if item.get("source") == "session":
+        body = f', only the body "{item["name"]}"' if item["name"] else ""
+        return (f"{label}  {title}view of this design's part as built{body}: a picture "
+                "of the real part, and any marks on it are the user's")
+    if item.get("source") == "project":
+        other = f'"{item["caption"]}", ' if item["caption"] else ""
+        return (f"{label}  {title}view of {other}another design in this project, as "
+                "built: a picture of that part, and any marks on it are the user's")
+    return f"{label}  {title}sketch the user drew (intent, not measurements)"
+
+
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -349,15 +413,7 @@ def digest(board, project_dir=None, limit: int | None = None) -> str:
         if item["kind"] == "library":
             return _library_line(label, item["part_id"], project_dir)
         title = f'"{item["title"]}" ' if item["title"] else ""
-        if item.get("source") == "session":
-            body = f', only the body "{item["name"]}"' if item["name"] else ""
-            return (f"{label}  {title}view of this design's part as built{body}: a picture "
-                    "of the real part, and any marks on it are the user's")
-        if item.get("source") == "project":
-            other = f'"{item["caption"]}", ' if item["caption"] else ""
-            return (f"{label}  {title}view of {other}another design in this project, as "
-                    "built: a picture of that part, and any marks on it are the user's")
-        return f"{label}  {title}sketch the user drew (intent, not measurements)"
+        return _drawing_kind(item, label, title) + _drawing_marks(item)
 
     def link_text(link: dict) -> str:
         a, b = labels[link["from"]], labels[link["to"]]
