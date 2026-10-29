@@ -764,6 +764,13 @@ selected note is a note being typed in", which left no way to delete a lone note
   A name is written clear of the words already on the page (a dimension's value, a text box) and
   of the other names: above the mark's top left, else above its right, below it, inside it, then
   further out (`CanvasRender.partTags`), always on the page.
+  Where words still end up over each other (a crowded page), **click one to bring it to the top**:
+  the page's writing is drawn bottom-up (measurements, then part names, `CanvasRender.labelOrder`)
+  and a clicked name or measurement goes last; the click also picks its mark. This is how it is
+  drawn on screen only (nothing in the board changes, no undo step). **Double-click a name to
+  rename the part on the page**: a field opens over the tag (the tag is left out while it is
+  typed in); Return renames every mark of the part (one undo step), Escape keeps the old name,
+  an empty name lets that mark go. A double-click on a measurement's value types in the value.
 - **Lines stays**: Filled | Lines draws a mark as something seen from outside or something
   INTERNAL (dashed, a shape hatched), in the page's black. It is independent of linking: a part
   can be filled in one view and lines in another, and marks drawn as lines can be unlinked.

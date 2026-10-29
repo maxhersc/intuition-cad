@@ -259,6 +259,12 @@ struct CanvasDocument: Identifiable, Codable, Hashable {
     private var undoStack: [[CanvasElement]] = []
     private var redoStack: [[CanvasElement]] = []
 
+    /// Drawn, never saved (not in the keys below): the mark whose name or
+    /// measurement was clicked, and is brought on top of the other words; and the
+    /// mark whose name is being typed in, which is left out (the field is it).
+    var raisedLabel: UUID?
+    var hiddenTag: UUID?
+
     private enum CodingKeys: String, CodingKey {
         case id, title, mode, width, height, backgroundImage, millimetresPerPoint, elements
     }

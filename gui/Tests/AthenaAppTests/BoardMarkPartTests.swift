@@ -188,6 +188,184 @@ struct BoardMarkPartTests {
         #expect(CanvasRender.partTagFrame("Lid", for: empty, page: Self.pageRect, avoiding: []) == nil)
     }
 
+    // MARK: words that lie over each other: a click brings one to the top
+
+    /// A 120 x 80 page so crowded that a part's name has nowhere clear to go: a
+    /// wide measurement over the lid's top and two wide text boxes under it. The
+    /// name falls back to its first place, which is under the measurement's value.
+    static func crowded() -> (document: CanvasDocument, lid: CanvasElement, dimension: CanvasElement) {
+        var document = CanvasDocument(mode: .sketch, width: 120, height: 80)
+        let lid = Self.part("Lid", from: (20, 34), to: (100, 56))
+        var dimension = CanvasElement(kind: .dimension, points: [CanvasPoint(20, 36), CanvasPoint(100, 36)])
+        dimension.text = "WWWWWWWWWWWW"
+        var low = CanvasElement(kind: .text, points: [CanvasPoint(0, 58)])
+        low.text = "WWWWWWWWWWWW"
+        var middle = CanvasElement(kind: .text, points: [CanvasPoint(0, 38)])
+        middle.text = "WWWWWWWWWWWW"
+        for mark in [lid, dimension, low, middle] { document.add(mark) }
+        return (document, lid, dimension)
+    }
+
+    /// The middle of where the name and the measurement's value lie over each other.
+    static func overlap(_ document: CanvasDocument, _ lid: CanvasElement, _ dimension: CanvasElement) throws -> CGPoint {
+        let tag = try #require(CanvasRender.labelFrame(.tag(lid.id), in: document))
+        let value = try #require(CanvasRender.labelFrame(.dimension(dimension.id), in: document))
+        let both = tag.intersection(value)
+        #expect(!both.isNull && both.width > 5 && both.height > 5, "the page is made so they overlap: \(tag) \(value)")
+        return CGPoint(x: both.midX, y: both.midY)
+    }
+
+    @Test func theLabelsAreDrawnBottomUpAndTheClickedOneIsLast() throws {
+        var (document, lid, dimension) = Self.crowded()
+        #expect(CanvasRender.labelOrder(document) == [.dimension(dimension.id), .tag(lid.id)], "measurements, then names")
+        let here = try Self.overlap(document, lid, dimension)
+        #expect(CanvasRender.labelAt(here, in: document) == .tag(lid.id), "the name is on top where they overlap")
+        document.raisedLabel = dimension.id
+        #expect(CanvasRender.labelOrder(document) == [.tag(lid.id), .dimension(dimension.id)])
+        #expect(CanvasRender.labelAt(here, in: document) == .dimension(dimension.id), "now the measurement is")
+        document.raisedLabel = lid.id
+        #expect(CanvasRender.labelOrder(document) == [.dimension(dimension.id), .tag(lid.id)])
+        document.raisedLabel = UUID()
+        #expect(CanvasRender.labelOrder(document) == [.dimension(dimension.id), .tag(lid.id)], "a stale one changes nothing")
+        document.raisedLabel = nil
+        document.hiddenTag = lid.id
+        #expect(CanvasRender.labelOrder(document) == [.dimension(dimension.id)], "a name being typed in is left out")
+        #expect(CanvasRender.labelAt(CGPoint(x: 1000, y: 1000), in: document) == nil)
+    }
+
+    @Test func theTopLabelIsWhatIsDrawnOverTheOther() throws {
+        var (document, lid, dimension) = Self.crowded()
+        let here = try Self.overlap(document, lid, dimension)
+        let region = CGRect(x: here.x - 4, y: here.y - 4, width: 8, height: 8)
+        func look(_ doc: CanvasDocument) throws -> [Int] {
+            let data = try #require(CanvasRender.bitmap(width: 120, height: 80) { CanvasRender.draw(doc, in: $0) })
+            let rep = try #require(NSBitmapImageRep(data: data))
+            var out: [Int] = []
+            for x in Int(region.minX)..<Int(region.maxX) {
+                for y in Int(region.minY)..<Int(region.maxY) {
+                    let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                    out.append(Int(c.redComponent * 255))
+                }
+            }
+            return out
+        }
+        let nameOnTop = try look(document)
+        document.raisedLabel = dimension.id
+        let valueOnTop = try look(document)
+        #expect(nameOnTop != valueOnTop, "which one is drawn last shows")
+        if let dir = ProcessInfo.processInfo.environment["ATHENA_BOARD_PNG"] {
+            for (name, doc) in [("labels-name-on-top", Self.crowded().document), ("labels-value-on-top", document)] {
+                var big = doc
+                big.raisedLabel = name == "labels-name-on-top" ? nil : dimension.id
+                if let data = CanvasRender.bitmap(width: 120 * 4, height: 80 * 4, { context in
+                    context.scaleBy(x: 4, y: 4)
+                    CanvasRender.draw(big, in: context)
+                }) { try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")) }
+            }
+        }
+    }
+
+    /// A board with that page as a view at (100,100), and a second view "Top" with another mark of the Lid.
+    static func crowdedEditor() throws -> (editor: BoardEditor, view: BoardItem, other: BoardItem, lid: CanvasElement,
+                                           dimension: CanvasElement, far: CanvasElement) {
+        var board = Board()
+        let first = board.addView("Front", at: CGPoint(x: 100, y: 100), size: CGSize(width: 120, height: 80))
+        let second = board.addView("Top", at: CGPoint(x: 400, y: 100), size: CGSize(width: 120, height: 80))
+        let view = try #require(first), other = try #require(second)
+        let (document, lid, dimension) = Self.crowded()
+        board.sketch(view.id) { page in
+            for mark in document.elements { page.add(mark) }
+            return true
+        }
+        let far = Self.part("Lid", from: (20, 20), to: (60, 50))
+        board.sketch(other.id) { $0.add(far) }
+        var editor = BoardEditor(board: board)
+        editor.snapping = false
+        return (editor, view, other, lid, dimension, far)
+    }
+
+    @Test func clickingANameOrAMeasurementBringsItToTheTopAndSelectsItsMark() throws {
+        var (editor, view, _, lid, dimension, _) = try Self.crowdedEditor()
+        let sketch = try #require(editor.board.item(view.id)?.sketch)
+        let here = try Self.overlap(sketch, lid, dimension)
+        let at = CGPoint(x: view.x + here.x, y: view.y + here.y)
+        let stepsBefore = BoardEditorTests.steps(editor.board)
+        BoardEditorTests.click(&editor, at.x, at.y)
+        #expect(editor.selectedElement?.element.id == lid.id && editor.raised[view.id] == lid.id, "the name was on top: it is picked")
+        // The visible part of the measurement's value, away from the name.
+        let value = try #require(CanvasRender.labelFrame(.dimension(dimension.id), in: sketch))
+        let tag = try #require(CanvasRender.labelFrame(.tag(lid.id), in: sketch))
+        let clear = CGPoint(x: min(value.maxX, 120) - 6, y: value.midY)
+        #expect(value.contains(clear) && !tag.contains(clear))
+        BoardEditorTests.click(&editor, view.x + clear.x, view.y + clear.y)
+        #expect(editor.selectedElement?.element.id == dimension.id && editor.raised[view.id] == dimension.id)
+        #expect(editor.shown.item(view.id)?.sketch?.raisedLabel == dimension.id, "and it is what is drawn last")
+        #expect(editor.board.item(view.id)?.sketch?.raisedLabel == nil, "drawn that way only: nothing in the board changed")
+        BoardEditorTests.click(&editor, at.x, at.y)
+        #expect(editor.selectedElement?.element.id == dimension.id, "now the measurement is on top where they overlap")
+        #expect(BoardEditorTests.steps(editor.board) == stepsBefore, "raising is no undo step")
+    }
+
+    // MARK: renaming a part on its name
+
+    @Test func aDoubleClickOnANameTypesInItAndRenamesThePartEverywhere() throws {
+        var (editor, view, other, lid, dimension, far) = try Self.crowdedEditor()
+        // Link the two lids, so renaming has two marks to rename.
+        BoardEditorTests.click(&editor, 100 + 20, 100 + 45)
+        editor.startLinking()
+        BoardEditorTests.click(&editor, 400 + 20, 100 + 35)
+        #expect(editor.board.item(other.id)?.sketch?.element(far.id)?.partName == "Lid")
+        let sketch = try #require(editor.board.item(view.id)?.sketch)
+        let tag = try #require(CanvasRender.labelFrame(.tag(lid.id), in: sketch))
+        let onTag = CGPoint(x: view.x + tag.minX + 3, y: view.y + tag.midY)
+        BoardEditorTests.click(&editor, onTag.x, onTag.y, count: 2)
+        guard case .partName(let viewID, let id)? = editor.editing else {
+            Issue.record("a double-click on a name should type in it: \(String(describing: editor.editing))")
+            return
+        }
+        #expect(viewID == view.id && id == lid.id && editor.editText == "Lid")
+        #expect(editor.editingTag?.frame == tag, "the field goes where the tag is")
+        #expect(editor.shown.item(view.id)?.sketch?.hiddenTag == lid.id, "and the tag itself is left out")
+        let before = BoardEditorTests.steps(editor.board)
+        editor.editText = "Cover"
+        editor.commitEditing()
+        #expect(editor.editing == nil)
+        #expect(editor.board.item(view.id)?.sketch?.element(lid.id)?.partName == "Cover"
+                && editor.board.item(other.id)?.sketch?.element(far.id)?.partName == "Cover", "every mark of the part")
+        #expect(BoardEditorTests.steps(editor.board) == before + 1, "one step")
+        #expect(editor.shown.item(view.id)?.sketch?.hiddenTag == nil)
+
+        // Escape throws the typing away; an empty name lets this mark go.
+        editor.beginEditingPartName(element: lid.id, in: view.id)
+        editor.editText = "Nope"
+        editor.cancelEditing()
+        #expect(editor.editing == nil && editor.board.item(view.id)?.sketch?.element(lid.id)?.partName == "Cover")
+        editor.beginEditingPartName(element: lid.id, in: view.id)
+        editor.editText = "  "
+        editor.commitEditing()
+        #expect(editor.board.item(view.id)?.sketch?.element(lid.id)?.partName == nil
+                && editor.board.item(other.id)?.sketch?.element(far.id)?.partName == "Cover")
+        // A mark with no name has none to type in.
+        editor.beginEditingPartName(element: lid.id, in: view.id)
+        #expect(editor.editing == nil)
+    }
+
+    @Test func aDoubleClickOnAMeasurementStillTypesInItsValueAndTheNameFieldIsWiredIn() throws {
+        var (editor, view, _, lid, dimension, _) = try Self.crowdedEditor()
+        let sketch = try #require(editor.board.item(view.id)?.sketch)
+        let value = try #require(CanvasRender.labelFrame(.dimension(dimension.id), in: sketch))
+        let tag = try #require(CanvasRender.labelFrame(.tag(lid.id), in: sketch))
+        let clear = CGPoint(x: min(value.maxX, 120) - 6, y: value.midY)
+        #expect(!tag.contains(clear))
+        BoardEditorTests.click(&editor, view.x + clear.x, view.y + clear.y, count: 2)
+        #expect(editor.editingElement?.element.id == dimension.id, "a double-click on a value types in the value")
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AthenaApp/BoardView.swift"), encoding: .utf8)
+        #expect(source.contains("if let tag = editor.editingTag { partNameField(tag.frame, in: tag.view) }"))
+        #expect(source.contains("TextField(\"Part name\""))
+    }
+
     // MARK: linking in the editor
 
     static let page = CGSize(width: 400, height: 300)

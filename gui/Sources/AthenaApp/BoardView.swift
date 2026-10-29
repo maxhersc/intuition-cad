@@ -728,7 +728,7 @@ struct MarkPalette: View {
             .focused($naming)
             .onSubmit { editor.namePart(name); naming = false }
             .onChange(of: naming) { _, focused in if !focused { editor.namePart(name) } }
-            .help("Marks with the same name are the same part, in every view")
+            .help("Marks with the same name are the same part, in every view. Double-click a name on the page to rename it there.")
         if let part = element.partName {
             let others = editor.marks(ofPart: part).filter { $0.element.id != element.id }
             Text(others.isEmpty ? "only here" : "also in \(Set(others.map(\.view.heading)).sorted().joined(separator: ", "))")
@@ -859,6 +859,7 @@ struct BoardSurface: View {
 
                 if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
                 if let (view, element) = editor.editingElement { elementField(element, in: view) }
+                if let tag = editor.editingTag { partNameField(tag.frame, in: tag.view) }
             }
             .dropDestination(for: URL.self) { urls, location in
                 dropPhotos(urls, editor.viewport.toBoard(location))
@@ -1019,6 +1020,31 @@ struct BoardSurface: View {
             .onExitCommand { editor.cancelEditing() }
             .frame(width: width, alignment: element.kind == .dimension ? .center : .leading)
             .offset(x: anchor.x, y: anchor.y)
+            .onAppear {
+                caret = Self.caretAtEnd(of: editor.editText)
+                typing = true
+            }
+    }
+
+    /// A text field over the name tag of a part being renamed, at the page's
+    /// scale: the tag is left out of the picture while it is typed in.
+    private func partNameField(_ frame: CGRect, in view: BoardItem) -> some View {
+        let scale = editor.viewport.scale * BoardEditor.pageScale(of: view)
+        let origin = editor.viewport.toScreen(BoardEditor.boardPoint(CanvasPoint(frame.minX, frame.minY), in: view))
+        return TextField("Part name", text: Binding(get: { editor.editText },
+                                                     set: { editor.editText = Board.oneLine($0) }),
+                         selection: $caret)
+            .textFieldStyle(.plain)
+            .font(.system(size: 11 * scale, weight: .semibold))
+            .foregroundStyle(Color(cgColor: BoardRender.ink))
+            .padding(.horizontal, 3)
+            .background(Color(cgColor: BoardRender.paper), in: .rect(cornerRadius: 4 * scale))
+            .overlay(RoundedRectangle(cornerRadius: 4 * scale).strokeBorder(Color(cgColor: BoardRender.ink), lineWidth: 0.8))
+            .focused($typing)
+            .onSubmit { editor.commitEditing() }
+            .onExitCommand { editor.cancelEditing() }
+            .frame(width: max(frame.width * scale + 24, 90), alignment: .leading)
+            .offset(x: origin.x, y: origin.y)
             .onAppear {
                 caret = Self.caretAtEnd(of: editor.editText)
                 typing = true
