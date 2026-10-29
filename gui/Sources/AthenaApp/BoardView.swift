@@ -437,7 +437,13 @@ struct BoardInspector: View {
         }
         if let item = editor.selectedItem {
             if item.isView { return AnyView(viewControls(item)) }
-            if item.kind == .note { return AnyView(colours(chosen: item.colour)) }
+            if item.kind == .note {
+                return AnyView(HStack(spacing: 10) {
+                    colours(chosen: item.colour)
+                    Divider().frame(height: 18)
+                    Text("Double-click or Return to type").foregroundStyle(.secondary)
+                })
+            }
         }
         if editor.tool == .arrow {
             return AnyView(Text("Drag from a note to a spot on a view, or from a spot to an empty place for a new note")
@@ -574,6 +580,10 @@ struct BoardSurface: View {
     /// Picture files dropped on the board, and where (in board points).
     var dropPhotos: ([URL], CGPoint?) -> Void = { _, _ in }
     @FocusState private var typing: Bool
+    /// Where the caret is in the note being typed in: at the end of its words
+    /// when it opens, never the whole note selected (the first key would
+    /// replace everything the note said).
+    @State private var caret: TextSelection?
     @State private var pressed = false
     /// The latest mouse-down in this window, as AppKit saw it.
     @State private var lastDown = EventCatcher.Down()
@@ -619,7 +629,10 @@ struct BoardSurface: View {
             .onChange(of: fitRequest) {
                 withAnimation(.smooth(duration: 0.25)) { editor.fit(in: proxy.size) }
             }
-            .onChange(of: editor.editing) { _, now in typing = now != nil }
+            .onChange(of: editor.editing) { _, now in
+                caret = now == nil ? nil : Self.caretAtEnd(of: editor.editText)
+                typing = now != nil
+            }
         }
     }
 
@@ -638,6 +651,7 @@ struct BoardSurface: View {
         case .selectAll:
             editor.selectAll()
             return true
+        case .enter: return editor.editSelectedNote()
         case .delete: return editor.deleteSelection()
         case .escape:
             editor.escape()
@@ -699,6 +713,7 @@ struct BoardSurface: View {
         let pad = BoardRender.notePadding * scale
         return TextField("Type a note", text: Binding(get: { editor.editText },
                                                       set: { editor.editText = Board.oneLine($0) }),
+                         selection: $caret,
                          axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(size: BoardRender.noteTextSize * scale, weight: .medium))
@@ -709,7 +724,18 @@ struct BoardSurface: View {
             .frame(width: max(note.w * scale - 2 * pad, 20), height: max(note.h * scale - 2 * pad, 20),
                    alignment: .topLeading)
             .offset(x: origin.x + pad, y: origin.y + pad)
-            .onAppear { typing = true }
+            .onAppear {
+                caret = Self.caretAtEnd(of: editor.editText)
+                typing = true
+            }
+            .onChange(of: typing) { _, focused in
+                // Focusing a field selects all of it; put the caret back at the end.
+                if focused { caret = Self.caretAtEnd(of: editor.editText) }
+            }
+    }
+
+    static func caretAtEnd(of text: String) -> TextSelection {
+        TextSelection(insertionPoint: text.endIndex)
     }
 
     // MARK: drawing
@@ -869,13 +895,13 @@ extension BoardEditor.Corner {
 
 /// A key the board acts on.
 enum BoardKey: Equatable {
-    case delete, escape, selectAll
+    case delete, escape, selectAll, enter
     case character(Character)
 
     static let space: UInt16 = 49
 
     /// The key an event is, when it is one the board acts on: Delete or Forward
-    /// Delete, Escape, ⌘A, or one letter with no modifier but Shift. Any other
+    /// Delete, Escape, Return, ⌘A, or one letter with no modifier but Shift. Any other
     /// key with Command, Control or Option belongs to the menus.
     static func from(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> BoardKey? {
         let held = modifiers.intersection([.command, .control, .option, .shift])
@@ -884,6 +910,7 @@ enum BoardKey: Equatable {
         switch keyCode {
         case 51, 117: return .delete
         case 53: return .escape
+        case 36, 76: return .enter
         default:
             guard let text = characters?.lowercased(), text.count == 1, let c = text.first, c.isLetter
             else { return nil }

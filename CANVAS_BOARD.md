@@ -541,6 +541,20 @@ the palette beside Note. A note left blank stays on the board ("Empty note" on s
   is AppKit's own, read from the mouse-down (`EventCatcher.Down`), not the gesture's current
   event.
 
+**Fourth review (2026-10-28): note editing, and the cursor.** Typing in a note did not
+work: the field opened with all of the note's words selected (a focused text field
+selects all), so the first key replaced the whole note. It now opens with the caret after
+the words (`TextField(text:selection:)`, put back at the end each time the field takes
+focus). Found by driving the real window with AppKit events (double-click, type, Return):
+before, "Lid snaps on" became "XY"; after, "Lid snaps onXY". That harness is not in the
+suite: pumping AppKit's event queue in the test process makes it exit 0 before Swift
+Testing reports, which would hide every failure. Return on a selected note also opens it,
+and the inspector says "Double-click or Return to type".
+Every tool now puts itself down: once a pen, line, shape, arrow or eraser stroke has
+changed the board, the cursor is the tool again, and connect mode ends with its second
+click (or a click on nothing). A press that changed nothing (a line with no length, an
+eraser that touched nothing) leaves the tool in hand; Escape still puts it down.
+
 **Not verified by eye.** Liquid Glass is composited by the window server, so the offscreen
 renders the tests write leave it out (in light mode most of the palette's icons are missing
 from the bitmap; the dark render shows them), and screen capture was not available. How the

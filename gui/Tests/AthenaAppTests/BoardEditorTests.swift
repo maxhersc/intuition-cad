@@ -150,7 +150,7 @@ struct BoardEditorTests {
         let link = try #require(editor.board.links.first)
         #expect(link.from == a.id && link.to == b.id && link.arrow, "an arrow, from the first click to the second")
         #expect(editor.connectFrom == nil && editor.selection == .link(link.id))
-        #expect(editor.tool == .connect, "stays in connect mode for the next line")
+        #expect(editor.tool == .select, "the line made, the cursor is the tool again")
         #expect(Self.steps(editor.board) == before + 1)
         editor.undo()
         #expect(editor.board.links.isEmpty && editor.selection == nil)
@@ -162,13 +162,18 @@ struct BoardEditorTests {
         Self.click(&editor, 150, 140)
         Self.click(&editor, 160, 150)                          // the same note again
         #expect(editor.connectFrom == nil && editor.board.links.isEmpty, "a note is not joined to itself")
+        #expect(editor.tool == .select, "and connect mode is over")
+        editor.setTool(.connect)
         Self.click(&editor, 150, 140)
         Self.click(&editor, 700, 700)                          // the background
         #expect(editor.connectFrom == nil && editor.board.links.isEmpty && editor.selection == nil)
+        #expect(editor.tool == .select)
 
+        editor.setTool(.connect)
         Self.click(&editor, 150, 140)
         Self.click(&editor, 550, 140)
         let joined = Self.steps(editor.board)
+        editor.setTool(.connect)
         Self.click(&editor, 550, 140)                          // B first this time
         Self.click(&editor, 150, 140)                          // ... then A: already joined
         #expect(editor.board.links.count == 1 && Self.steps(editor.board) == joined,
@@ -520,6 +525,8 @@ struct BoardSelectionTests {
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/AthenaApp/BoardView.swift"), encoding: .utf8)
         #expect(!source.contains("Button(\"Edit\")"), "the inspector has no Edit button")
+        #expect(source.contains("selection: $caret") && source.contains("TextSelection(insertionPoint: text.endIndex)"),
+                "the field opens with the caret after the words, not all of them selected")
     }
 }
 
@@ -546,7 +553,7 @@ struct BoardArrowTests {
         let link = try #require(editor.board.links.first)
         #expect(link.from == note.id && link.to == view.id && link.arrow)
         #expect(link.toAt == CGPoint(x: 0.1, y: 0.1) && link.fromAt == nil, "the head at the spot, the tail free")
-        #expect(editor.selection == .link(link.id) && editor.tool == .arrow)
+        #expect(editor.selection == .link(link.id) && editor.tool == .select, "the arrow made, the cursor is back")
         #expect(BoardEditorTests.steps(editor.board) == before + 1)
         #expect(editor.board.item(view.id)?.sketch?.isBlank == true, "a line of the board's, not a mark in the view")
         let (start, end) = try #require(editor.board.ends(of: link))
@@ -619,18 +626,22 @@ struct BoardArrowTests {
         #expect(mark.kind == .arrow && mark.points == [CanvasPoint(50, 50), CanvasPoint(200, 200)])
         #expect(editor.board.links.isEmpty)
         let before = BoardEditorTests.steps(editor.board)
+        editor.setTool(.arrow)
         BoardDrawingTests.stroke(&editor, from: CGPoint(x: 1500, y: 1500), to: CGPoint(x: 1600, y: 1550))
         let made = try #require(editor.views.last)
         #expect(editor.views.count == 2 && made.sketch?.elements.first?.kind == .arrow)
         #expect(made.centre == CGPoint(x: 1550, y: 1525), "centred on the arrow")
         #expect(BoardEditorTests.steps(editor.board) == before + 1, "the view and its arrow: ONE step")
+        editor.setTool(.arrow)
         BoardDrawingTests.stroke(&editor, from: CGPoint(x: 1500, y: 0), to: CGPoint(x: 1502, y: 1))
         #expect(editor.views.count == 2, "a drag too short to point is nothing")
+        #expect(editor.tool == .arrow, "and does not use the tool up")
     }
 
     @Test func oneNoteCanPointAtTwoSpotsOfOneViewButPlainLinesStayOnePerPair() {
         var (editor, note, view) = Self.editor()
         BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 440, y: 30))
+        editor.setTool(.arrow)
         BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 760, y: 270))
         #expect(editor.board.links.count == 2 && Set(editor.board.links.map(\.to)) == [view.id])
         let plain = editor.board.connect(note.id, view.id)
@@ -970,6 +981,46 @@ struct BoardDrawingTests {
         #expect(editor.tool == .pen)
         editor.escape()
         #expect(editor.tool == .select)
+    }
+
+    @Test func everyDrawingToolPutsItselfDownOnceItHasDrawn() {
+        for tool in BoardTool.allCases where tool.draws && tool != .eraser {
+            var (editor, view) = Self.editor()
+            editor.setTool(tool)
+            editor.press(at: CGPoint(x: 150, y: 150))
+            #expect(editor.tool == tool, "\(tool): in hand while drawing")
+            editor.drag(to: CGPoint(x: 200, y: 190))
+            editor.drag(to: CGPoint(x: 250, y: 240))
+            editor.release()
+            #expect(editor.tool == .select, "\(tool): the cursor once it has drawn")
+            #expect(editor.board.item(view.id)?.sketch?.elements.count == 1, "\(tool) drew")
+        }
+        var (editor, view) = Self.editor()
+        editor.setTool(.line)
+        Self.stroke(&editor, from: CGPoint(x: 150, y: 150), to: CGPoint(x: 350, y: 150))
+        editor.setTool(.eraser)
+        Self.stroke(&editor, from: CGPoint(x: 150, y: 300), to: CGPoint(x: 160, y: 310))
+        #expect(editor.tool == .eraser, "an eraser that touched nothing stays in hand")
+        Self.stroke(&editor, from: CGPoint(x: 250, y: 120), to: CGPoint(x: 250, y: 180))
+        #expect(editor.board.item(view.id)?.sketch?.isBlank == true && editor.tool == .select)
+        editor.setTool(.line)
+        BoardEditorTests.click(&editor, 150, 150)
+        #expect(editor.tool == .line, "a click that drew nothing (a line with no length) does not use it up")
+    }
+
+    @Test func returnOnASelectedNoteTypesInIt() {
+        var (editor, a, _) = BoardEditorTests.editor()
+        #expect(BoardKey.from(keyCode: 36, characters: "\r", modifiers: []) == .enter)
+        #expect(BoardKey.from(keyCode: 76, characters: "\u{3}", modifiers: []) == .enter, "the keypad's Enter too")
+        let none = editor.editSelectedNote()
+        #expect(!none, "nothing selected, nothing to type in")
+        BoardEditorTests.click(&editor, 150, 140)
+        let typing = editor.editSelectedNote()
+        #expect(typing && editor.editingNote == a.id && editor.editText == "Lid snaps on")
+        var (views, view) = Self.editor()
+        BoardEditorTests.click(&views, view.centre.x, view.centre.y)
+        let onAView = views.editSelectedNote()
+        #expect(!onAView && views.editing == nil, "a view is not typed in")
     }
 
     @Test func theNoteToolPlacesOneNoteAndGoesBackToSelect() {
