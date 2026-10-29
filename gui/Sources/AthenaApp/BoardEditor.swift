@@ -289,10 +289,14 @@ struct BoardEditor {
         }
     }
 
+    /// Connect mode: the first click picks the item a line starts from, the
+    /// second the one it goes to; then the cursor is the tool again, whether
+    /// a line was made or not (as after a click on nothing).
     private mutating func pressToConnect(at point: CGPoint) {
         guard let item = board.item(at: point) else {
             connectFrom = nil
             selection = nil
+            tool = .select
             return
         }
         guard let first = connectFrom else {
@@ -301,6 +305,7 @@ struct BoardEditor {
             return
         }
         connectFrom = nil
+        tool = .select
         if first == item.id {
             selection = .item(item.id)     // the same item again: let go of it
         } else if let link = board.connect(first, item.id) {
@@ -498,6 +503,7 @@ struct BoardEditor {
             pendingArrow = nil
         }
         guard let gesture else { return }
+        let before = (board.items, board.links)
         switch gesture {
         case .move(let ids, _, let delta?):
             board.move(ids, by: delta)
@@ -509,6 +515,15 @@ struct BoardEditor {
             board.sketch(view) { $0.add(element) }
         case .erase(let view, let path):
             board.sketch(view) { $0.erase(along: path) }
+        default:
+            break
+        }
+        // A tool is used once and puts itself down: once a stroke, a shape, an
+        // arrow or an erasure has changed the board, the cursor is the tool
+        // again. A press that changed nothing leaves the tool in hand.
+        switch gesture {
+        case .point, .stroke, .erase:
+            if board.items != before.0 || board.links != before.1 { tool = .select }
         default:
             break
         }
@@ -736,6 +751,15 @@ struct BoardEditor {
     mutating func setViewTitle(_ title: String) -> Bool {
         guard case .item(let id) = selection else { return false }
         return board.setViewTitle(id, title)
+    }
+
+    /// Return on a selected note: type in it, as a double-click does. False
+    /// when what is selected is not one note.
+    @discardableResult
+    mutating func editSelectedNote() -> Bool {
+        guard editing == nil, let note = selectedItem, note.kind == .note else { return false }
+        beginEditing(note.id)
+        return true
     }
 
     mutating func beginEditing(_ id: String) {
