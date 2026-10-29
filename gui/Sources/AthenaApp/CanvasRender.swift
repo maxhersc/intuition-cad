@@ -32,12 +32,10 @@ enum CanvasRender {
             drawFitted(image, in: page, context: context)
         }
         let colour = colour(for: document.mode)
-        var tagged = Set<String>()
+        let tags = partTags(document)
         for element in document.elements {
             draw(element, colour: colour, millimetresPerPoint: document.millimetresPerPoint, in: context)
-            if let name = element.partName, tagged.insert(name).inserted {
-                drawPartTag(name, for: element, page: page, in: context)
-            }
+            if let tag = tags[element.id] { drawPartTag(tag.name, in: tag.frame, context) }
         }
         context.restoreGState()
     }
@@ -143,18 +141,89 @@ enum CanvasRender {
     /// The name of a linked part, on a small patch of paper at the top left of
     /// one of its marks, so which marks are one part reads on the page and in
     /// the picture the agent gets.
-    private static func drawPartTag(_ name: String, for element: CanvasElement, page: CGRect, in context: CGContext) {
-        let box = element.alignmentBounds
-        guard !box.isNull else { return }
-        let attributes: [NSAttributedString.Key: Any] = [
+    private static func partTagText(_ name: String) -> NSAttributedString {
+        NSAttributedString(string: name, attributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
             .foregroundColor: NSColor(cgColor: ink) ?? .black,
-        ]
-        let text = NSAttributedString(string: name, attributes: attributes)
+        ])
+    }
+
+    /// Where a part's name goes for *element*, inside *page* and clear of
+    /// *occupied* (the words and tags already on the page): above its top
+    /// left, else above its right, below it, then inside it, then stacked
+    /// further out. Nil for a mark with no extent.
+    static func partTagFrame(_ name: String, for element: CanvasElement, page: CGRect,
+                             avoiding occupied: [CGRect]) -> CGRect? {
+        let box = element.alignmentBounds
+        guard !box.isNull else { return nil }
+        let size = partTagText(name).size()
+        let w = size.width + 8, h = size.height + 2, gap = 4.0
+        func inside(_ x: Double, _ y: Double) -> CGRect {
+            CGRect(x: min(max(x, page.minX + 2), max(page.maxX - w - 2, page.minX + 2)),
+                   y: min(max(y, page.minY + 2), max(page.maxY - h - 2, page.minY + 2)), width: w, height: h)
+        }
+        var candidates = [inside(box.minX, box.minY - h - gap), inside(box.maxX - w, box.minY - h - gap),
+                          inside(box.minX, box.maxY + gap), inside(box.maxX - w, box.maxY + gap),
+                          inside(box.minX + gap, box.minY + gap), inside(box.maxX - w - gap, box.maxY - h - gap)]
+        for step in 1...3 {
+            let out = (h + gap) * Double(step)
+            candidates += [inside(box.minX, box.minY - h - gap - out), inside(box.minX, box.maxY + gap + out),
+                           inside(box.maxX + gap * Double(step), box.minY)]
+        }
+        let free = candidates.first { frame in
+            !occupied.contains { $0.insetBy(dx: -2, dy: -2).intersects(frame) }
+        }
+        return free ?? candidates[0]
+    }
+
+    /// The name of each part written once on the page, on its first mark: where
+    /// (by that mark's id). Clear of the words already on the page (a
+    /// measurement, a text box) and of the names written before it.
+    static func partTags(_ document: CanvasDocument) -> [UUID: (name: String, frame: CGRect)] {
+        let page = CGRect(x: 0, y: 0, width: document.width, height: document.height)
+        var occupied = wordBoxes(document)
+        var named = Set<String>()
+        var tags: [UUID: (name: String, frame: CGRect)] = [:]
+        for element in document.elements {
+            guard let name = element.partName, named.insert(name).inserted,
+                  let frame = partTagFrame(name, for: element, page: page, avoiding: occupied) else { continue }
+            tags[element.id] = (name, frame)
+            occupied.append(frame)
+        }
+        return tags
+    }
+
+    /// The boxes of the words a page already has that a part's name must not
+    /// cover: each dimension's value and each text box.
+    static func wordBoxes(_ document: CanvasDocument) -> [CGRect] {
+        document.elements.compactMap { element -> CGRect? in
+            switch element.kind {
+            case .dimension:
+                guard element.points.count == 2 else { return nil }
+                return dimensionLabelBox(element, label: element.dimensionLabel(document.millimetresPerPoint))
+            case .text:
+                guard let origin = element.points.first, !element.text.isEmpty else { return nil }
+                let size = NSAttributedString(string: element.text, attributes: [
+                    .font: NSFont.systemFont(ofSize: CanvasStyle.textSize, weight: .medium)]).size()
+                return CGRect(origin: origin.cg, size: size)
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// The patch of paper a dimension's value is written on.
+    static func dimensionLabelBox(_ element: CanvasElement, label: String) -> CGRect {
+        let text = NSAttributedString(string: label, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: CanvasStyle.textSize * 0.8, weight: .semibold)])
         let size = text.size()
-        let patch = CGRect(x: min(max(box.minX, page.minX + 2), max(page.maxX - size.width - 10, page.minX + 2)),
-                           y: max(box.minY - size.height - 6, page.minY + 2),
-                           width: size.width + 8, height: size.height + 2)
+        let centre = element.dimensionLabelCentre
+        return CGRect(x: centre.x - size.width / 2 - 3, y: centre.y - size.height / 2 - 1,
+                      width: size.width + 6, height: size.height + 2)
+    }
+
+    private static func drawPartTag(_ name: String, in patch: CGRect, _ context: CGContext) {
+        let text = partTagText(name)
         context.saveGState()
         defer { context.restoreGState() }
         let shape = CGPath(roundedRect: patch, cornerWidth: 4, cornerHeight: 4, transform: nil)
@@ -191,10 +260,7 @@ enum CanvasRender {
             .foregroundColor: NSColor(cgColor: colour) ?? .black,
         ]
         let text = NSAttributedString(string: label, attributes: attributes)
-        let size = text.size()
-        let centre = element.dimensionLabelCentre
-        let box = CGRect(x: centre.x - size.width / 2 - 3, y: centre.y - size.height / 2 - 1,
-                         width: size.width + 6, height: size.height + 2)
+        let box = dimensionLabelBox(element, label: label)
         context.setFillColor(paper.copy(alpha: 0.85) ?? paper)
         context.fill(box)
         withAppKit(context) { text.draw(at: CGPoint(x: box.minX + 3, y: box.minY + 1)) }

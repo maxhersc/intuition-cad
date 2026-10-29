@@ -90,6 +90,104 @@ struct BoardMarkPartTests {
         #expect(aboveFirst, "one above the first")
     }
 
+    // MARK: a part's name keeps clear of the words on the page
+
+    static let pageRect = CGRect(x: 0, y: 0, width: 400, height: 300)
+
+    static func part(_ name: String, from a: (Double, Double), to b: (Double, Double)) -> CanvasElement {
+        var mark = CanvasElement(kind: .rectangle, points: [CanvasPoint(a.0, a.1), CanvasPoint(b.0, b.1)])
+        mark.part = name
+        return mark
+    }
+
+    static func tag(_ mark: CanvasElement, in document: CanvasDocument, avoiding extra: [CGRect] = []) throws -> CGRect {
+        try #require(CanvasRender.partTagFrame(mark.partName ?? "", for: mark, page: pageRect,
+                                               avoiding: CanvasRender.wordBoxes(document) + extra))
+    }
+
+    @Test func aPartsNameIsNotWrittenOverAMeasurement() throws {
+        // A dimension runs along the top of the Lid, its value just where the
+        // name would go; the name goes somewhere else.
+        let lid = Self.part("Lid", from: (20, 60), to: (180, 140))
+        var width = CanvasElement(kind: .dimension, points: [CanvasPoint(20, 62), CanvasPoint(100, 62)])
+        width.text = "40 mm"
+        var document = CanvasDocument(mode: .sketch, width: 400, height: 300)
+        document.add(lid)
+        document.add(width)
+        let label = try #require(CanvasRender.wordBoxes(document).first)
+        let naive = try #require(CanvasRender.partTagFrame("Lid", for: lid, page: Self.pageRect, avoiding: []))
+        #expect(naive.intersects(label), "with nothing to avoid the name would sit on the value: \(naive) \(label)")
+        let placed = try Self.tag(lid, in: document)
+        #expect(!placed.intersects(label) && Self.pageRect.contains(placed), "kept clear of it, on the page: \(placed)")
+        // The value of a dimension on a view of the part (no text given) is what it measures.
+        var measured = CanvasDocument(mode: .annotate, width: 400, height: 300)
+        measured.millimetresPerPoint = 0.5
+        var span = CanvasElement(kind: .dimension, points: [CanvasPoint(20, 62), CanvasPoint(100, 62)])
+        span.text = ""
+        measured.add(lid)
+        measured.add(span)
+        let box = try #require(CanvasRender.wordBoxes(measured).first)
+        #expect(box.width > 40, "the measured value (\(span.dimensionLabel(0.5))) is a box: \(box)")
+        let beside = try Self.tag(lid, in: measured)
+        #expect(!beside.intersects(box))
+        // And what is drawn: the value is still readable in the picture.
+        let data = try #require(CanvasRender.bitmap(width: 400, height: 300) { CanvasRender.draw(document, in: $0) })
+        let rep = try #require(NSBitmapImageRep(data: data))
+        var inkInLabel = false
+        for x in Int(label.minX)..<Int(label.maxX) {
+            for y in Int(label.minY)..<Int(label.maxY) {
+                if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent < 0.4 { inkInLabel = true }
+            }
+        }
+        #expect(inkInLabel, "the measurement is not covered")
+    }
+
+    @Test func aPartsNameKeepsClearOfTextBoxesAndOfOtherNamesAndStaysOnThePage() throws {
+        let lid = Self.part("Lid", from: (20, 60), to: (180, 140))
+        var note = CanvasElement(kind: .text, points: [CanvasPoint(20, 36)])
+        note.text = "vent here"
+        var document = CanvasDocument(mode: .sketch, width: 400, height: 300)
+        document.add(lid)
+        document.add(note)
+        let words = try #require(CanvasRender.wordBoxes(document).first)
+        let clear = try Self.tag(lid, in: document)
+        #expect(words.width > 40 && !clear.intersects(words), "not over a text box: \(words)")
+
+        // Through the page itself: one name per part, on its first mark, clear of the words and of each other.
+        var drawn = CanvasDocument(mode: .sketch, width: 400, height: 300)
+        let lidAgain = Self.part("Lid", from: (20, 60), to: (180, 140))
+        let caseMark = Self.part("Case", from: (20, 60), to: (180, 140))
+        var value = CanvasElement(kind: .dimension, points: [CanvasPoint(20, 62), CanvasPoint(100, 62)])
+        value.text = "40 mm"
+        for mark in [lidAgain, caseMark, Self.part("Lid", from: (220, 200), to: (300, 260)), value] { drawn.add(mark) }
+        let tags = CanvasRender.partTags(drawn)
+        #expect(tags.count == 2 && tags[lidAgain.id]?.name == "Lid" && tags[caseMark.id]?.name == "Case",
+                "one per part, on the first mark: \(tags.values.map(\.name))")
+        let lidTag = try #require(tags[lidAgain.id]).frame, caseTag = try #require(tags[caseMark.id]).frame
+        let valueBox = try #require(CanvasRender.wordBoxes(drawn).first)
+        #expect(!lidTag.intersects(caseTag) && !lidTag.intersects(valueBox) && !caseTag.intersects(valueBox),
+                "none over another or over the value: \(lidTag) \(caseTag) \(valueBox)")
+
+        // Two parts whose marks start at the same corner: the second name moves.
+        let case1 = Self.part("Case", from: (20, 60), to: (180, 140))
+        let first = try Self.tag(lid, in: CanvasDocument(mode: .sketch, width: 400, height: 300))
+        let second = try Self.tag(case1, in: CanvasDocument(mode: .sketch, width: 400, height: 300), avoiding: [first])
+        #expect(!first.intersects(second), "two names, two places: \(first) \(second)")
+
+        // At the page's edges the name stays inside it; with no room anywhere it is still written.
+        let corner = Self.part("Battery", from: (0, 0), to: (60, 40))
+        let top = try Self.tag(corner, in: CanvasDocument(mode: .sketch, width: 400, height: 300))
+        #expect(Self.pageRect.contains(top), "\(top)")
+        let right = Self.part("Port", from: (330, 100), to: (399, 160))
+        let edge = try Self.tag(right, in: CanvasDocument(mode: .sketch, width: 400, height: 300))
+        #expect(Self.pageRect.contains(edge), "\(edge)")
+        let crowded = try Self.tag(lid, in: CanvasDocument(mode: .sketch, width: 400, height: 300), avoiding: [Self.pageRect])
+        #expect(Self.pageRect.contains(crowded), "nowhere free: still written, on the page")
+        var empty = lid
+        empty.points = []
+        #expect(CanvasRender.partTagFrame("Lid", for: empty, page: Self.pageRect, avoiding: []) == nil)
+    }
+
     // MARK: linking in the editor
 
     static let page = CGSize(width: 400, height: 300)
@@ -327,6 +425,10 @@ struct BoardMarkPartTests {
         editor.board.sketch(top.id) { page in
             var inside = CanvasElement(kind: .ellipse, points: [CanvasPoint(80, 80), CanvasPoint(150, 120)])
             inside.fill = .lines
+            // A measurement along the lid's top edge, where its name would go.
+            var width = CanvasElement(kind: .dimension, points: [CanvasPoint(60, 62), CanvasPoint(180, 62)])
+            width.text = "60 mm"
+            page.add(width)
             return page.add(inside)
         }
         Self.click(&editor, a, in: front)
