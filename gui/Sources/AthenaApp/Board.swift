@@ -312,6 +312,14 @@ struct Board: Codable, Hashable {
 
     func item(_ id: String) -> BoardItem? { items.first { $0.id == id } }
 
+    /// Only item *id*, with no lines: what a view opened to fill the window draws.
+    func showing(only id: String) -> Board {
+        var only = self
+        only.items = items.filter { $0.id == id }
+        only.links = []
+        return only
+    }
+
     // MARK: changing it (each is ONE undo step, or none when it changed nothing)
 
     /// Add *item*; false (and no undo step) when the board is full, the id is
@@ -676,11 +684,12 @@ struct BoardViewport: Equatable {
     }
 
     /// The viewport that shows all of *rect* centred in a view of *size*, never
-    /// above 1:1 (a lone note is not blown up to fill the window).
-    static func fitting(_ rect: CGRect, in size: CGSize) -> BoardViewport {
+    /// above 1:1 (a lone note is not blown up to fill the window) unless a
+    /// larger *maximum* is given (a view opened to fill the window).
+    static func fitting(_ rect: CGRect, in size: CGSize, maximum: Double = 1) -> BoardViewport {
         var viewport = BoardViewport()
         guard rect.width > 0, rect.height > 0, size.width > 0, size.height > 0 else { return viewport }
-        viewport.scale = min(1, size.width / rect.width, size.height / rect.height)
+        viewport.scale = min(maximum, size.width / rect.width, size.height / rect.height)
         viewport.origin = CGPoint(x: rect.midX - size.width / viewport.scale / 2,
                                   y: rect.midY - size.height / viewport.scale / 2)
         return viewport
