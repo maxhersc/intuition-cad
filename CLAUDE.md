@@ -420,6 +420,10 @@ Several test modules pin figures stated in those notes (catalog size and id list
   `min_checks` guards against, one level up: the checks ran, and their verdict
   reached nobody. 15 of the 17 modules already did this; the two that did not
   were the two newest.
+  The runner now also fails a module that exits 0 **without printing a
+  `RESULT:` line** (`NO VERDICT`): on 2026-10-29 six modules printed nothing
+  and exited 0 in one run, and the summary counted them as PASS with `?`
+  assertions, so the total silently dropped by thousands.
 - Still verify UI changes with `--demo` mode; the tests cover the harness, not
   the front end. `--demo` now **pauses for an answer** partway through, on
   purpose: the pause composer drives `setPauseUI()` and an a11y
