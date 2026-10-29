@@ -209,9 +209,7 @@ struct BoardEditorTests {
         Self.click(&editor, 150, 140)
         #expect(editor.selection != nil && editor.editing != nil, "a click on a note types in it")
         editor.escape()
-        #expect(editor.editing == nil && editor.selection != nil, "first the typing")
-        editor.escape()
-        #expect(editor.selection == nil, "then the selection")
+        #expect(editor.editing == nil && editor.selection == nil, "done with the note: it is let go of too")
     }
 
     @Test func aLineIsPickedNearItAndNotByAnItemOnTopOfIt() throws {
@@ -269,18 +267,17 @@ struct BoardEditorTests {
         #expect(Self.steps(editor.board) == before + 1, "the whole edit is one step")
     }
 
-    @Test func escapeWhileTypingThrowsTheWordsAwayAndKeepsTheOldOnes() {
+    @Test func escapeWhileTypingKeepsTheWordsAndLetsTheNoteGo() {
         var (editor, a, _) = Self.editor()
         editor.beginEditing(a.id)
         editor.editText = "something else entirely"
         editor.escape()
-        #expect(editor.editingNote == nil && editor.board.item(a.id)?.text == "Lid snaps on")
+        #expect(editor.editingNote == nil && editor.selection == nil)
+        #expect(editor.board.item(a.id)?.text == "something else entirely", "Escape is done, not undo")
         var fresh = BoardEditor()
         let note = fresh.addNote(at: .zero)!
-        fresh.editText = "typed"
         fresh.escape()
-        #expect(fresh.board.item(note.id)?.text == "" && fresh.editingNote == nil,
-                "a new note escaped from stays, blank")
+        #expect(fresh.board.item(note.id)?.text == "" && fresh.editingNote == nil, "a new note escaped from stays, blank")
     }
 
     @Test func aNotesWordsAreWhatTheAgentIsSent() {
@@ -528,12 +525,14 @@ struct BoardSelectionTests {
         #expect(editor.editingNote == a.id && editor.editText == "Lid snaps on", "one click opens it to type in")
         BoardEditorTests.click(&editor, 1000, 1000)
         #expect(editor.editing == nil, "a click elsewhere puts the pen down")
-        // A drag that began on the note moves it and does not type in it.
+        // A drag that began on the note moves it, and types in it once let go.
         editor.press(at: CGPoint(x: 150, y: 140))
         editor.drag(to: CGPoint(x: 170, y: 160))
         editor.drag(to: CGPoint(x: 190, y: 180))
+        #expect(editor.editing == nil, "not while it is being dragged")
         editor.release()
-        #expect(editor.editing == nil && editor.board.item(a.id)?.x == 140, "a drag moves it")
+        #expect(editor.editingNote == a.id && editor.board.item(a.id)?.x == 140, "a drag moves it")
+        editor.commitEditing()
         // Several selected: grabbing one moves them, a click does not type.
         editor.selectAll()
         BoardEditorTests.click(&editor, 640, 140)
