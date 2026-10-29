@@ -68,6 +68,14 @@ LIBRARY_LINE_CHARS = 340
 MAX_MARKS = 12
 MARK_CHARS = 60
 DIMENSION_CHARS = 20
+#: The colours a mark in a drawing can be given (Apple's system colours; the
+#: same colour is the same part of the design, in every view), how it is drawn
+#: (`fill`, seen from outside, or `lines`, internal), and the kinds of mark.
+MARK_COLOURS = ("red", "orange", "yellow", "green", "mint", "teal", "cyan", "blue", "indigo",
+                "purple", "pink", "brown", "gray")
+COLOUR_STYLES = ("fill", "lines")
+MARK_KINDS = ("pen", "line", "rectangle", "ellipse", "arrow", "text", "dimension")
+MAX_COLOURS = 26
 
 _PLURAL = {"note": ("note", "notes"), "photo": ("photo", "photos"),
            "part": ("part", "parts"), "library": ("library part", "library parts"),
@@ -141,7 +149,27 @@ def _item(entry) -> dict | None:
         dimensions = [d for d in (_dimension(v) for v in _list(entry.get("dimensions"))) if d]
         if dimensions:
             item["dimensions"] = dimensions[:MAX_MARKS]
+        colours = [c for c in (_colour(v) for v in _list(entry.get("colours"))) if c]
+        if colours:
+            item["colours"] = colours[:MAX_COLOURS]
     return item
+
+
+def _colour(value) -> dict | None:
+    """One colour used in a drawing: its name (one of `MARK_COLOURS`, or "none" for
+    marks drawn as lines with no colour), its style, the kinds of mark and how
+    many there are. None for anything else."""
+    if not isinstance(value, dict):
+        return None
+    colour, style = value.get("colour"), value.get("style")
+    if colour not in MARK_COLOURS + ("none",) or style not in COLOUR_STYLES:
+        return None
+    if colour == "none" and style != "lines":
+        return None                        # no colour and filled in says nothing
+    kinds = sorted({k for k in _list(value.get("marks")) if k in MARK_KINDS})
+    count = value.get("count")
+    count = count if isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= 999 else len(kinds) or 1
+    return {"colour": colour, "style": style, "marks": kinds, "count": count}
 
 
 def _list(value) -> list:
@@ -285,6 +313,13 @@ _LINES = ("A line joins two things: they go together. An arrow means from-to, an
           "label says how; one that points at a spot on a view or photo is about the "
           "detail there, which the picture shows. A line is not an order and not a build "
           "sequence; do not infer one.")
+_COLOURS = ("Colours in the drawings are the user's way of saying which part is which: marks "
+            "of the SAME colour are the SAME part of the design, in every drawing, so use them "
+            "to match what shows in one view with the same thing in another. A mark drawn "
+            "filled is something seen from outside in that view; one drawn as lines (dashed, "
+            "hatched) is something INTERNAL, inside the part and hidden from outside there. "
+            "A colour is only a label for a part: it says nothing about the real colour or "
+            "material.")
 _LIBRARY = ("Library parts the user pointed at (a pointer only: nothing is placed in "
             "the design, and there is no tool that places a library part)")
 
@@ -330,7 +365,20 @@ def _drawing_marks(item: dict) -> str:
         out += "; written on it: " + ", ".join(f'"{t}"' for t in item["texts"])
     if item.get("dimensions"):
         out += "; dimensions: " + ", ".join(_dimension_words(d) for d in item["dimensions"])
+    if item.get("colours"):
+        out += "; coloured: " + "; ".join(_colour_words(c) for c in item["colours"])
     return out
+
+
+def _colour_words(c: dict) -> str:
+    """One colour used in a drawing, in words: "red, filled (line, rectangle; 3 marks)"."""
+    marks = ", ".join(c["marks"]) or "marks"
+    if c["count"] > 1:
+        marks += f"; {c['count']} marks"
+    if c["colour"] == "none":
+        return f"internal, with no colour ({marks})"
+    style = "filled" if c["style"] == "fill" else "as lines, internal"
+    return f"{c['colour']}, {style} ({marks})"
 
 
 def _dimension_words(d: dict) -> str:
@@ -451,7 +499,22 @@ def digest(board, project_dir=None, limit: int | None = None) -> str:
             body.append(title)
             body += ["  " + describe(i) for i in mine]
 
-    head = [_HEADER] + ([_LINES] if links else []) + [""]
+    # The same colour is the same part: each colour, and where it shows up.
+    where: dict[str, list[str]] = {}
+    for n in order:
+        item = items[n]
+        for c in item.get("colours", []) if item["kind"] == "drawing" else []:
+            if c["colour"] == "none":
+                continue
+            name = labels[item["id"]] + (f' "{item["title"]}"' if item["title"] else "")
+            style = "filled" if c["style"] == "fill" else "as lines, internal"
+            where.setdefault(c["colour"], []).append(f"{name} ({style}: {', '.join(c['marks']) or 'marks'})")
+    if where:
+        body.append("Colours (the same colour is the same part, across the drawings)")
+        body += [f"  {colour}: " + "; ".join(places) for colour, places in where.items()]
+    has_colours = any(i.get("colours") for i in items if i["kind"] == "drawing")
+
+    head = [_HEADER] + ([_LINES] if links else []) + ([_COLOURS] if has_colours else []) + [""]
     foot = [_not_shown(board.get("not_shown"), "not shown")]
     foot = [f for f in foot if f]
     cut = 0

@@ -722,6 +722,32 @@ selected note is a note being typed in", which left no way to delete a lone note
   remains of the Ninth: with nothing, or several things, selected the tool letters work.
 - An empty note still looks one way ("Type a note").
 
+**Twelfth review (2026-10-29): a colour system for marks in views** (`MarkColour`, `MarkFill`).
+- **Colours**: the Apple system colours by name (red, orange, yellow, green, mint, teal, cyan,
+  blue, indigo, purple, pink, brown, gray), fixed values so a board is the same picture on every
+  Mac and in the PNG the agent is sent. **A colour says which PART a mark is: the same colour is
+  the same part, in every view.** It is on every kind of mark; none draws as before.
+- **Two styles**: *filled* (the part as seen from outside: a solid line, a shape tinted with the
+  colour) and *lines* (something **internal**: a dashed line, a shape hatched with diagonal
+  lines and a dashed outline). Words and dimensions keep their colour and stay solid. A mark can
+  be lines with no colour (internal, unlabelled).
+- **The palette** (a glass capsule under the inspector, `MarkPalette`) shows while a drawing tool
+  other than the eraser is in hand or a mark is selected: a "no colour" swatch, the thirteen
+  colours and Filled | Lines. With a mark selected, choosing changes it (one undo step each);
+  the choice is also what the next marks are drawn with.
+- **What the agent is told**: `colours` on each drawing in the wire (one entry per colour and
+  style: `colour`, `style` "fill" | "lines", the kinds of `marks` and a `count`; "none" for
+  uncoloured internal marks), normalized by `board.py` (`MARK_COLOURS`, `MAX_COLOURS`). The digest
+  says in each drawing which colours it uses, adds a list of each colour and where it shows up
+  across the drawings, and, once, what colours and lines mean ("marks of the SAME colour are the
+  SAME part", "drawn as lines ... INTERNAL", and that a colour says nothing about the real
+  colour or material). A board with no colours sends and says nothing new. The picture the
+  vision model gets shows the same colours and hatching.
+- Notes keep their own four colours, which the agent is not told the meaning of.
+- Not done: colouring photos or notes as parts, a legend naming what each colour is, matching the
+  same colour across views automatically, and colours on the Annotate sheet's own toolbar (a
+  coloured mark there draws in its colour, but the sheet has no picker).
+
 ## 9. Questions for the owner
 
 1. **Where does the board live?** Recommended: the app's own store beside

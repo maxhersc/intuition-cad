@@ -180,6 +180,11 @@ struct BoardEditor {
     /// was framed before, to go back to. While it is open only that view is
     /// shown and touched: the drawing tools draw in it, and nothing else on
     /// the board can be reached.
+    /// The colour and the fill the next mark drawn is given (a part, and
+    /// whether it is seen from outside or internal); what the palette sets
+    /// when no mark is selected. Nil colour and filled: a plain outline.
+    private(set) var markColour: MarkColour?
+    private(set) var markFill: MarkFill = .filled
     private(set) var focused: String?
     private var framedBefore: BoardViewport?
     /// The size of the board's window, as last fitted to (for opening a view).
@@ -441,7 +446,7 @@ struct BoardEditor {
             }
         case .arrow:
             let here = Self.canvasPoint(point, in: view)
-            gesture = .stroke(view: view.id, element: CanvasElement(kind: .arrow, points: [here, here]))
+            gesture = .stroke(view: view.id, element: newMark(.arrow, [here, here]))
         case .text:
             pressToWrite(at: point)
         case .pen, .line, .rectangle, .ellipse, .dimension, .eraser:
@@ -470,7 +475,7 @@ struct BoardEditor {
         var here = Self.canvasPoint(point, in: view)
         here.y = max(here.y - CanvasStyle.textHeight / 2, 0)
         selection = onView(view.id)
-        editing = .element(view: view.id, element: CanvasElement(kind: .text, points: [here]), isNew: true)
+        editing = .element(view: view.id, element: newMark(.text, [here]), isNew: true)
         editText = ""
         tool = .select
     }
@@ -586,15 +591,49 @@ struct BoardEditor {
         case .eraser:
             gesture = .erase(view: view.id, path: [here.cg])
         case .pen:
-            gesture = .stroke(view: view.id, element: CanvasElement(kind: .pen, points: [here]))
+            gesture = .stroke(view: view.id, element: newMark(.pen, [here]))
         default:
             guard let kind = tool.shape else { return }
             let start = snapEnd(here, from: nil, kind: kind, in: view, excluding: nil)
-            gesture = .stroke(view: view.id, element: CanvasElement(kind: kind, points: [start, start]))
+            gesture = .stroke(view: view.id, element: newMark(kind, [start, start]))
         }
     }
 
     // MARK: marks inside a view
+
+    /// A mark about to be drawn, given the colour and fill in hand.
+    private func newMark(_ kind: CanvasElement.Kind, _ points: [CanvasPoint]) -> CanvasElement {
+        var mark = CanvasElement(kind: kind, points: points)
+        mark.colour = markColour
+        mark.fill = markFill == .filled ? nil : markFill
+        return mark
+    }
+
+    /// The colour the palette shows: the selected mark's, else the one in hand.
+    var shownColour: MarkColour? { selectedElement?.element.colour ?? (selectedElement == nil ? markColour : nil) }
+    var shownFill: MarkFill { selectedElement.map { $0.element.fill ?? .filled } ?? markFill }
+
+    /// Choose a colour (nil: none): the selected mark is given it, ONE undo
+    /// step, and it is the colour the next marks are drawn in. True when a mark
+    /// changed.
+    @discardableResult
+    mutating func setMarkColour(_ colour: MarkColour?) -> Bool {
+        markColour = colour
+        guard editing == nil, let (view, element) = selectedElement, element.colour != colour else { return false }
+        var painted = element
+        painted.colour = colour
+        return board.sketch(view.id) { $0.replace(painted) }
+    }
+
+    /// Choose filled or lines (internal), as `setMarkColour` does.
+    @discardableResult
+    mutating func setMarkFill(_ fill: MarkFill) -> Bool {
+        markFill = fill
+        guard editing == nil, let (view, element) = selectedElement, (element.fill ?? .filled) != fill else { return false }
+        var changed = element
+        changed.fill = fill == .filled ? nil : fill
+        return board.sketch(view.id) { $0.replace(changed) }
+    }
 
     /// The view a drawing tool pressed at *point* draws in: the topmost view
     /// there, or only the one that fills the window.
@@ -969,8 +1008,12 @@ struct BoardEditor {
         func pin(_ item: BoardItem, _ point: CGPoint) -> CGPoint? {
             item.takesPin ? BoardLink.spot(point, in: item.frame) : nil
         }
+        let (colour, fill) = (markColour, markFill)
         func mark(in view: BoardItem, from a: CGPoint, to b: CGPoint) -> CanvasElement {
-            CanvasElement(kind: .arrow, points: [Self.canvasPoint(a, in: view), Self.canvasPoint(b, in: view)])
+            var arrow = CanvasElement(kind: .arrow, points: [Self.canvasPoint(a, in: view), Self.canvasPoint(b, in: view)])
+            arrow.colour = colour
+            arrow.fill = fill == .filled ? nil : fill
+            return arrow
         }
         switch (tail, head) {
         case let (tail?, head?) where tail.id == head.id:

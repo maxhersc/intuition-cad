@@ -215,6 +215,11 @@ struct BoardWindow: View {
         VStack(spacing: 0) {
             BoardInspector(editor: $editor, naming: $naming, customName: $customName)
                 .padding(.top, 10)
+            if MarkPalette.shows(for: editor) {
+                MarkPalette(editor: $editor)
+                    .padding(.top, 6)
+                    .transition(.opacity.combined(with: .scale(0.96)))
+            }
             Spacer(minLength: 0)
             ZStack(alignment: .bottom) {
                 HStack(alignment: .bottom) {
@@ -663,6 +668,67 @@ struct BoardInspector: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .frame(width: 90)
+    }
+}
+
+/// The colours a mark can be given and how it is drawn, as a capsule under the
+/// inspector while a drawing tool is in hand or a mark is selected. A colour
+/// says WHICH PART the mark is (the same colour, the same part, in every view);
+/// Lines draws it as something internal, inside the part. Choosing with a mark
+/// selected changes the mark; the choice is also what the next marks get.
+struct MarkPalette: View {
+    @Binding var editor: BoardEditor
+
+    /// A drawing tool (not the eraser) is in hand, or a mark is selected.
+    static func shows(for editor: BoardEditor) -> Bool {
+        editor.selectedElement != nil || (editor.tool.draws && editor.tool != .eraser)
+    }
+
+    var body: some View {
+        let chosen = editor.shownColour, lines = editor.shownFill == .lines
+        HStack(spacing: 8) {
+            swatch(nil, chosen: chosen == nil, lines: lines)
+            ForEach(MarkColour.allCases) { colour in
+                swatch(colour, chosen: chosen == colour, lines: lines)
+            }
+            Divider().frame(height: 18)
+            Picker("Fill", selection: Binding(get: { editor.shownFill }, set: { editor.setMarkFill($0) })) {
+                ForEach(MarkFill.allCases) { fill in Text(fill.title).tag(fill) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 128)
+            .help("Filled: seen from outside. Lines: internal, inside the part. Same colour, same part.")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    private func swatch(_ colour: MarkColour?, chosen: Bool, lines: Bool) -> some View {
+        Button { editor.setMarkColour(colour) } label: {
+            ZStack {
+                if let colour {
+                    let fill = Color(cgColor: colour.cgColor)
+                    if lines {
+                        Circle().fill(fill.opacity(0.18))
+                        Circle().strokeBorder(fill, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+                    } else {
+                        Circle().fill(fill)
+                    }
+                } else {
+                    Circle().strokeBorder(.secondary, lineWidth: 1.5)
+                    Image(systemName: "slash.circle").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 18, height: 18)
+            .overlay(Circle().strokeBorder(.primary.opacity(chosen ? 0.8 : 0), lineWidth: 2).padding(-4))
+            .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .help(colour.map { "\($0.rawValue.capitalized): the same colour is the same part, in every view" } ?? "No colour")
+        .accessibilityLabel(colour?.rawValue.capitalized ?? "No colour")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
