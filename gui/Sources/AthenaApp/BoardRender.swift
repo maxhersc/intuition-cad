@@ -173,10 +173,7 @@ enum BoardRender {
         context.addPath(CGPath(roundedRect: frame, cornerWidth: viewCorner, cornerHeight: viewCorner,
                                transform: nil))
         context.clip()
-        let scale = min(frame.width / sketch.width, frame.height / sketch.height)
-        context.translateBy(x: frame.midX - sketch.width * scale / 2, y: frame.midY - sketch.height * scale / 2)
-        context.scaleBy(x: scale, y: scale)
-        CanvasRender.draw(sketch, in: context)
+        drawPage(item, in: context)
         context.restoreGState()
         // The page's edge again, over the drawing, so the card reads as a card.
         context.addPath(CGPath(roundedRect: frame.insetBy(dx: 0.25, dy: 0.25), cornerWidth: viewCorner,
@@ -199,6 +196,19 @@ enum BoardRender {
                                    width: frame.width - 4, height: height),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
+    }
+
+    /// Just the page of a view, in *item*'s frame: no card, edge or name. What a
+    /// view that is the whole window draws.
+    static func drawPage(_ item: BoardItem, in context: CGContext) {
+        guard let sketch = item.sketch else { return }
+        let frame = item.frame
+        context.saveGState()
+        defer { context.restoreGState() }
+        let scale = min(frame.width / sketch.width, frame.height / sketch.height)
+        context.translateBy(x: frame.midX - sketch.width * scale / 2, y: frame.midY - sketch.height * scale / 2)
+        context.scaleBy(x: scale, y: scale)
+        CanvasRender.draw(sketch, in: context)
     }
 
     /// A photo, never stretched, on a card the shape of the item: the part of
