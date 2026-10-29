@@ -123,7 +123,19 @@ def main(argv: list[str]) -> int:
         # while validating nothing.
         found = re.search(r"\((\d+) assertions?(?: ran)?\)", out)
         count = found.group(1) if found else "?"
-        results.append((module.stem, proc.returncode,
+        code = proc.returncode
+        # A module that exits 0 without ever printing its verdict has not
+        # shown that anything passed: on 2026-10-29 six modules (test_actions,
+        # test_contracts, ...) printed nothing and exited 0 in a run of the
+        # suite, and the summary counted them as PASS with "?" assertions.
+        # That is the vacuity `min_checks` guards against, one level up again:
+        # the checks may not have run, and no verdict reached anybody.
+        if code == 0 and not skipped and not re.search(r"^RESULT:", out, re.M):
+            print(f"\nNO VERDICT: {module.name} exited 0 but printed no "
+                  f"'RESULT:' line ({len(out)} bytes of output); counted as "
+                  f"a failure, not a pass.")
+            code = 3
+        results.append((module.stem, code,
                         "SKIP" if skipped else "", count))
 
     print(f"\n{'━' * 70}\nSUMMARY\n{'━' * 70}")
