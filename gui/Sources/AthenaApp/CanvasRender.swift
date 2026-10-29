@@ -32,8 +32,12 @@ enum CanvasRender {
             drawFitted(image, in: page, context: context)
         }
         let colour = colour(for: document.mode)
+        var tagged = Set<String>()
         for element in document.elements {
             draw(element, colour: colour, millimetresPerPoint: document.millimetresPerPoint, in: context)
+            if let name = element.partName, tagged.insert(name).inserted {
+                drawPartTag(name, for: element, page: page, in: context)
+            }
         }
         context.restoreGState()
     }
@@ -52,11 +56,8 @@ enum CanvasRender {
         }
     }
 
-    static func draw(_ element: CanvasElement, colour base: CGColor, millimetresPerPoint: Double? = nil,
+    static func draw(_ element: CanvasElement, colour: CGColor, millimetresPerPoint: Double? = nil,
                      in context: CGContext) {
-        // A mark that has been given a colour (a part) is drawn in it, not in
-        // the page's ink.
-        let colour = element.colour?.cgColor ?? base
         let p = element.points.map(\.cg)
         context.saveGState()
         defer { context.restoreGState() }
@@ -116,34 +117,55 @@ enum CanvasRender {
         }
     }
 
-    /// The inside of a coloured shape: filled in with the colour, lightly, or
-    /// (a part drawn as lines, which is internal) hatched with diagonal lines
-    /// instead. An uncoloured shape is an outline, as it always was.
+    /// The inside of a shape drawn as lines (internal): hatched with diagonal
+    /// lines. A shape drawn filled is an outline, as it always was.
     static let hatchSpacing = 8.0
 
     private static func shade(_ path: CGPath, _ element: CanvasElement, _ colour: CGColor, _ context: CGContext) {
-        guard element.colour != nil else { return }
+        guard element.isInternal else { return }
         context.saveGState()
         defer { context.restoreGState() }
-        if element.isInternal {
-            context.addPath(path)
-            context.clip()
-            let box = path.boundingBox
-            context.setLineDash(phase: 0, lengths: [])
-            context.setLineWidth(1.2)
-            context.setStrokeColor(colour.copy(alpha: 0.85) ?? colour)
-            var x = box.minX - box.height
-            while x < box.maxX {
-                context.move(to: CGPoint(x: x, y: box.maxY))
-                context.addLine(to: CGPoint(x: x + box.height, y: box.minY))
-                x += hatchSpacing
-            }
-            context.strokePath()
-        } else {
-            context.setFillColor(colour.copy(alpha: 0.28) ?? colour)
-            context.addPath(path)
-            context.fillPath()
+        context.addPath(path)
+        context.clip()
+        let box = path.boundingBox
+        context.setLineDash(phase: 0, lengths: [])
+        context.setLineWidth(1.2)
+        context.setStrokeColor(colour.copy(alpha: 0.85) ?? colour)
+        var x = box.minX - box.height
+        while x < box.maxX {
+            context.move(to: CGPoint(x: x, y: box.maxY))
+            context.addLine(to: CGPoint(x: x + box.height, y: box.minY))
+            x += hatchSpacing
         }
+        context.strokePath()
+    }
+
+    /// The name of a linked part, on a small patch of paper at the top left of
+    /// one of its marks, so which marks are one part reads on the page and in
+    /// the picture the agent gets.
+    private static func drawPartTag(_ name: String, for element: CanvasElement, page: CGRect, in context: CGContext) {
+        let box = element.alignmentBounds
+        guard !box.isNull else { return }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor(cgColor: ink) ?? .black,
+        ]
+        let text = NSAttributedString(string: name, attributes: attributes)
+        let size = text.size()
+        let patch = CGRect(x: min(max(box.minX, page.minX + 2), max(page.maxX - size.width - 10, page.minX + 2)),
+                           y: max(box.minY - size.height - 6, page.minY + 2),
+                           width: size.width + 8, height: size.height + 2)
+        context.saveGState()
+        defer { context.restoreGState() }
+        let shape = CGPath(roundedRect: patch, cornerWidth: 4, cornerHeight: 4, transform: nil)
+        context.addPath(shape)
+        context.setFillColor(paper)
+        context.fillPath()
+        context.addPath(shape)
+        context.setStrokeColor(ink)
+        context.setLineWidth(0.8)
+        context.strokePath()
+        withAppKit(context) { text.draw(at: CGPoint(x: patch.minX + 4, y: patch.minY + 1)) }
     }
 
     /// A dimension as a drawing has one: the line with an arrowhead at each
