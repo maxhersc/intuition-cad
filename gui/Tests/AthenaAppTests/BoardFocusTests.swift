@@ -186,9 +186,8 @@ struct BoardFocusTests {
         return BoardWindowRenderTests.colours(in: rep)
     }
 
-    /// How far from white the darkest pixel is, in *regions* (window points) of
-    /// the board as painted, in light or dark appearance.
-    static func darkest(_ editor: BoardEditor, in regions: [CGRect], dark: Bool = false) -> Double {
+    /// The colour at *point* (window points) of the board as painted.
+    static func colour(_ editor: BoardEditor, at point: CGPoint, dark: Bool) -> NSColor {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(window.width), pixelsHigh: Int(window.height),
                                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -199,30 +198,72 @@ struct BoardFocusTests {
             BoardSurface.paint(editor, size: window, in: context.cgContext)
         }
         NSGraphicsContext.current = before
-        var worst = 0.0
-        for region in regions {
-            for x in Int(region.minX)..<Int(region.maxX) {
-                for y in Int(region.minY)..<Int(region.maxY) {
-                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                    worst = max(worst, Double(1 - min(c.redComponent, c.greenComponent, c.blueComponent)))
-                }
-            }
-        }
-        return worst
+        return rep.colorAt(x: Int(point.x), y: Int(point.y))!.usingColorSpace(.sRGB)!
     }
 
-    static let corners = [CGRect(x: 0, y: 0, width: 50, height: 50), CGRect(x: 1130, y: 0, width: 50, height: 50),
-                          CGRect(x: 0, y: 730, width: 50, height: 50), CGRect(x: 1130, y: 730, width: 50, height: 50)]
+    /// What the composer's + and board buttons are on screen: the window's text
+    /// background with `ContextRing.restingFill` laid over it.
+    static func composerButton(dark: Bool) -> [Double] {
+        var out: [Double] = []
+        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+            let base = NSColor.textBackgroundColor.usingColorSpace(.sRGB)!
+            let fill = NSColor(ContextRing.restingFill).usingColorSpace(.sRGB)!
+            let a = Double(fill.alphaComponent)
+            out = [(base.redComponent, fill.redComponent), (base.greenComponent, fill.greenComponent),
+                   (base.blueComponent, fill.blueComponent)].map { Double($0) * (1 - a) + Double($1) * a }
+        }
+        return out
+    }
 
-    @Test func theOpenViewIsTheWholeWindowPaperToEveryEdgeAndNoBoardDots() {
+    static func components(_ c: NSColor) -> [Double] { [Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent)] }
+
+    @Test func theOpenViewSitsOnTheComposerButtonsGreyInLightAndDarkWithAWhitePage() {
         var (editor, view, _, _) = Self.editor()
-        #expect(Self.darkest(editor, in: Self.corners) > 0.02, "the board has its dots in the corners")
-        #expect(Self.darkest(editor, in: Self.corners, dark: true) > 0.5, "and is dark in the dark")
         Self.open(&editor, view)
-        #expect(Self.darkest(editor, in: Self.corners) < 0.005, "the open view's paper runs to every corner: no dots")
-        #expect(Self.darkest(editor, in: Self.corners, dark: true) < 0.005, "paper in the dark too: the window is the view")
-        // The 4:3 page is 1040 wide, centred: its left edge is at x 70. No card edge or hairline there.
-        #expect(Self.darkest(editor, in: [CGRect(x: 60, y: 300, width: 20, height: 200)]) < 0.005, "no card round the page")
+        // A 4:3 page in a 1180 x 780 window leaves a strip of 70 beside it.
+        let strip = CGPoint(x: 10, y: 390), page = CGPoint(x: 590, y: 390)
+        for dark in [false, true] {
+            let want = Self.composerButton(dark: dark)
+            let got = Self.components(Self.colour(editor, at: strip, dark: dark))
+            #expect(zip(got, want).allSatisfy { abs($0 - $1) < 0.012 }, "\(dark ? "dark" : "light"): \(got) vs the buttons' \(want)")
+            let paper = Self.components(Self.colour(editor, at: page, dark: dark))
+            #expect(paper.allSatisfy { $0 > 0.98 }, "the page stays white paper so the ink reads in the dark too: \(paper)")
+        }
+        let light = Self.composerButton(dark: false), dark = Self.composerButton(dark: true)
+        #expect(light.allSatisfy { $0 < 0.95 && $0 > 0.7 }, "a light grey in light: \(light)")
+        #expect(dark != light && dark.allSatisfy { $0 < 0.5 }, "and a dark grey in dark, not the same value: \(dark)")
+    }
+
+    @Test func theOpenViewIsTheWholeWindowNoBoardDotsNoCard() {
+        var (editor, view, _, _) = Self.editor()
+        Self.open(&editor, view)
+        // Every corner the same grey: no dots, no card, nothing of the board.
+        let corners = [CGPoint(x: 5, y: 5), CGPoint(x: 1174, y: 5), CGPoint(x: 5, y: 774), CGPoint(x: 1174, y: 774)]
+        for dark in [false, true] {
+            let reference = Self.components(Self.colour(editor, at: corners[0], dark: dark))
+            for corner in corners {
+                let got = Self.components(Self.colour(editor, at: corner, dark: dark))
+                #expect(zip(got, reference).allSatisfy { abs($0 - $1) < 0.002 }, "\(dark): \(corner)")
+            }
+        }
+        // The page's edge is at x 70: white on its side, grey beside it, no hairline or shadow between.
+        let inside = Self.components(Self.colour(editor, at: CGPoint(x: 72, y: 390), dark: false))
+        let outside = Self.components(Self.colour(editor, at: CGPoint(x: 67, y: 390), dark: false))
+        #expect(inside.allSatisfy { $0 > 0.98 } && outside.allSatisfy { $0 < 0.95 }, "a clean edge: \(inside) \(outside)")
+    }
+
+    @Test func theWindowIsRenderedInLightAndDark() throws {
+        var (editor, view, _, _) = Self.editor()
+        editor.board.sketch(view.id) { page in
+            page.add(CanvasElement(kind: .rectangle, points: [CanvasPoint(60, 60), CanvasPoint(220, 160)]))
+            return page.add(CanvasElement(kind: .line, points: [CanvasPoint(60, 220), CanvasPoint(340, 220)]))
+        }
+        // On the paper away from both marks (a double-click on a mark selects it).
+        let empty = editor.viewport.toScreen(CGPoint(x: view.frame.minX + 340, y: view.frame.minY + 70))
+        BoardEditorTests.click(&editor, empty.x, empty.y, count: 2)
+        #expect(editor.focused == view.id, "the view is open for the pictures")
+        _ = try #require(BoardWindowRenderTests.render(editor, as: "board-focus-light"))
+        _ = try #require(BoardWindowRenderTests.render(editor, as: "board-focus-dark", dark: true))
     }
 
     @Test func onlyTheOpenViewIsPaintedAndTheWindowHasAnXToCloseIt() throws {

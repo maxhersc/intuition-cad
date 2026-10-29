@@ -754,6 +754,11 @@ struct BoardSurface: View {
 
     static let accent = NSColor.controlAccentColor.cgColor
 
+    /// The pale grey the composer's + and board buttons are filled with
+    /// (`ContextRing.restingFill`), laid over the window as they are: on
+    /// light it is a light grey, on dark a lighter dark one.
+    static var composerGrey: CGColor { NSColor(ContextRing.restingFill).cgColor }
+
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
@@ -991,10 +996,15 @@ struct BoardSurface: View {
     /// PNG), then what only the screen shows: placeholders, hover and selection.
     static func paint(_ editor: BoardEditor, size: CGSize, hover: CGPoint? = nil, in cg: CGContext) {
         let viewport = editor.viewport
-        // A view that fills the window is the window: paper, no dots, no card.
+        // A view that fills the window is the window: its page on the composer
+        // buttons' pale grey, no dots, no card.
         let wholeWindow = editor.focused != nil
-        cg.setFillColor(wholeWindow ? BoardRender.paper : NSColor.textBackgroundColor.cgColor)
+        cg.setFillColor(NSColor.textBackgroundColor.cgColor)
         cg.fill(CGRect(origin: .zero, size: size))
+        if wholeWindow {
+            cg.setFillColor(composerGrey)
+            cg.fill(CGRect(origin: .zero, size: size))
+        }
 
         cg.saveGState()
         cg.scaleBy(x: viewport.scale, y: viewport.scale)

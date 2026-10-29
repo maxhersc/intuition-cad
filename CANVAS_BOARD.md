@@ -648,9 +648,11 @@ judge.
 
 - **Double-click a view and it fills the window** (`BoardEditor.focus`): only it is drawn and
   touched, and it IS the window: fitted to the whole window (not the space the controls
-  leave) up to 4x, painted as bare paper to every edge with no board dots, card, edge or name
+  leave) up to 4x, painted with no board dots, card, edge or name, on the composer buttons' pale
+  grey (`ContextRing.restingFill` over the window, so light grey in light and a lighter dark in
+  dark) with the page itself white so its ink reads in both
   (`BoardRender.drawPage`), the controls floating over it. A page that is not the window's
-  shape leaves strips of paper beside it; a stroke begun in a strip is held to the page's edge.
+  shape leaves strips of that grey beside it; a stroke begun in a strip is held to the page's edge.
   Its name and an **X** are at the top right (`CloseView`). The X, Escape (after the mark
   and the tool, as before), or undoing the view away closes it, and the board is framed as it
   was. The drawing tools, text boxes, dimensions and the arrow tool all work in it and only in
