@@ -1138,6 +1138,14 @@ struct BoardEditor {
         return view
     }
 
+    /// ⌘N in the board window: a blank view, as Add View makes one. A view that
+    /// fills the window is put back first, so the new one is seen.
+    @discardableResult
+    mutating func newView(visible: CGSize) -> BoardItem? {
+        unfocus()
+        return addView("", visible: visible)
+    }
+
     /// Name the selected view.
     @discardableResult
     mutating func setViewTitle(_ title: String) -> Bool {
