@@ -438,7 +438,6 @@ struct BoardEditor {
                 selection = nil
             }
         case .arrow:
-            guard view.frame.contains(point) else { return }
             let here = Self.canvasPoint(point, in: view)
             gesture = .stroke(view: view.id, element: CanvasElement(kind: .arrow, points: [here, here]))
         case .text:
@@ -597,7 +596,7 @@ struct BoardEditor {
     /// The view a drawing tool pressed at *point* draws in: the topmost view
     /// there, or only the one that fills the window.
     private func drawTarget(at point: CGPoint) -> BoardItem? {
-        if focused != nil { return focusedView.flatMap { $0.frame.contains(point) ? $0 : nil } }
+        if focused != nil { return focusedView }
         return board.items.last { $0.isView && $0.frame.contains(point) }
     }
 
@@ -629,7 +628,7 @@ struct BoardEditor {
     /// the pointer, the topmost of equals. Nil off every view, or on a view's
     /// empty paper (which picks the view).
     func elementHit(at point: CGPoint) -> (view: BoardItem, element: CanvasElement)? {
-        let found = focused == nil ? shown.item(at: point) : focusedView.flatMap { $0.frame.contains(point) ? $0 : nil }
+        let found = focused == nil ? shown.item(at: point) : focusedView
         guard let view = found, view.isView, let sketch = view.sketch else { return nil }
         let here = Self.canvasPoint(point, in: view).cg
         let reach = Self.handleReach / viewport.scale / Self.pageScale(of: view)
@@ -1020,13 +1019,12 @@ struct BoardEditor {
     /// origin in the middle, where a first note or view lands.
     mutating func fit(in size: CGSize) {
         canvasSize = size
-        let open = insets.open(size)
         if let view = focusedView {
-            viewport = .fitting(view.frame, in: open.size, maximum: BoardViewport.maximumScale)
-            viewport.origin.x -= open.minX / viewport.scale
-            viewport.origin.y -= open.minY / viewport.scale
+            // The whole window, under the controls: the view is the window.
+            viewport = .fitting(view.frame, in: size, maximum: BoardViewport.maximumScale)
             return
         }
+        let open = insets.open(size)
         guard let clip = board.clip else {
             viewport = BoardViewport()
             viewport.origin = CGPoint(x: -open.midX, y: -open.midY)

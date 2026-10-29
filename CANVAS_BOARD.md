@@ -647,8 +647,11 @@ judge.
 **Eighth review (2026-10-29): a view opens to fill the window, a click types in a note.**
 
 - **Double-click a view and it fills the window** (`BoardEditor.focus`): only it is drawn and
-  touched, fitted to the space the controls leave and up to 4x (past the board's usual 1:1),
-  with its name and an **X** at the top right (`CloseView`). The X, Escape (after the mark
+  touched, and it IS the window: fitted to the whole window (not the space the controls
+  leave) up to 4x, painted as bare paper to every edge with no board dots, card, edge or name
+  (`BoardRender.drawPage`), the controls floating over it. A page that is not the window's
+  shape leaves strips of paper beside it; a stroke begun in a strip is held to the page's edge.
+  Its name and an **X** are at the top right (`CloseView`). The X, Escape (after the mark
   and the tool, as before), or undoing the view away closes it, and the board is framed as it
   was. The drawing tools, text boxes, dimensions and the arrow tool all work in it and only in
   it (an arrow here is a mark in the view; it makes no lines or notes), marks are selected,

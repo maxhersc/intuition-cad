@@ -37,12 +37,12 @@ struct BoardFocusTests {
         #expect(editor.focused == view.id && editor.focusedView?.id == view.id)
         #expect(editor.tool == .select, "the cursor stays the cursor: no pen taken up")
         #expect(editor.board.items.count == 3, "and no view made where it was clicked")
-        // Fitted to the space the controls leave, as large as fits.
-        let open = BoardWindow.controlInsets.open(Self.window)
+        // The whole window (not the space the controls leave), as big as fits.
+        let open = CGRect(origin: .zero, size: Self.window)
         let a = Self.screen(editor, view.frame.origin), b = Self.screen(editor, CGPoint(x: view.frame.maxX, y: view.frame.maxY))
         let box = CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y)
-        #expect(open.insetBy(dx: -0.5, dy: -0.5).contains(box), "inside the open space: \(box) in \(open)")
-        #expect(abs(box.width - open.width) < 1 || abs(box.height - open.height) < 1, "and as big as fits: \(box)")
+        #expect(open.insetBy(dx: -0.5, dy: -0.5).contains(box), "inside the window: \(box) in \(open)")
+        #expect(abs(box.width - open.width) < 1 || abs(box.height - open.height) < 1, "touching two edges of it: \(box)")
         #expect(editor.viewport.scale > before.scale * 1.5, "much larger than it was on the board")
         #expect(abs(box.midX - open.midX) < 1 && abs(box.midY - open.midY) < 1, "in the middle")
     }
@@ -87,14 +87,18 @@ struct BoardFocusTests {
         #expect(editor.board.items.count == 3 && editor.board.links.isEmpty)
         #expect(BoardEditorTests.steps(editor.board) == steps + 6, "one step each")
 
-        // Off the view (where the other view is on the board) nothing starts.
+        // Where the other view is on the board there is only this view: it
+        // draws in the open one, and in the paper beside the page it holds to the page.
         editor.setTool(.rectangle)
         BoardDrawingTests.stroke(&editor, from: Self.screen(editor, CGPoint(x: 700, y: 150)),
                                  to: Self.screen(editor, CGPoint(x: 800, y: 250)))
         #expect(editor.board.items.count == 3 && editor.board.item(note.id)?.frame == note.frame)
         #expect(editor.board.item(top.id)?.sketch?.isBlank == true, "the other view was not drawn in")
-        #expect(editor.board.item(view.id)?.sketch?.elements.count == 6)
-        #expect(editor.tool == .rectangle, "a press that drew nothing leaves the tool in hand")
+        #expect(editor.board.item(view.id)?.sketch?.elements.count == 7)
+        editor.setTool(.line)
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 10, y: 400), to: CGPoint(x: 300, y: 400))
+        let line = try #require(editor.board.item(view.id)?.sketch?.elements.last)
+        #expect(line.kind == .line && line.points[0].x == 0, "pressed in the strip beside the page: held to its edge")
     }
 
     @Test func nothingElseOnTheBoardCanBeTouchedWhileAViewIsOpen() {
@@ -180,6 +184,45 @@ struct BoardFocusTests {
         BoardSurface.paint(editor, size: window, in: context.cgContext)
         NSGraphicsContext.current = before
         return BoardWindowRenderTests.colours(in: rep)
+    }
+
+    /// How far from white the darkest pixel is, in *regions* (window points) of
+    /// the board as painted, in light or dark appearance.
+    static func darkest(_ editor: BoardEditor, in regions: [CGRect], dark: Bool = false) -> Double {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(window.width), pixelsHigh: Int(window.height),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let context = NSGraphicsContext(bitmapImageRep: rep)!
+        let before = NSGraphicsContext.current
+        NSGraphicsContext.current = context
+        NSAppearance(named: dark ? .darkAqua : .aqua)!.performAsCurrentDrawingAppearance {
+            BoardSurface.paint(editor, size: window, in: context.cgContext)
+        }
+        NSGraphicsContext.current = before
+        var worst = 0.0
+        for region in regions {
+            for x in Int(region.minX)..<Int(region.maxX) {
+                for y in Int(region.minY)..<Int(region.maxY) {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    worst = max(worst, Double(1 - min(c.redComponent, c.greenComponent, c.blueComponent)))
+                }
+            }
+        }
+        return worst
+    }
+
+    static let corners = [CGRect(x: 0, y: 0, width: 50, height: 50), CGRect(x: 1130, y: 0, width: 50, height: 50),
+                          CGRect(x: 0, y: 730, width: 50, height: 50), CGRect(x: 1130, y: 730, width: 50, height: 50)]
+
+    @Test func theOpenViewIsTheWholeWindowPaperToEveryEdgeAndNoBoardDots() {
+        var (editor, view, _, _) = Self.editor()
+        #expect(Self.darkest(editor, in: Self.corners) > 0.02, "the board has its dots in the corners")
+        #expect(Self.darkest(editor, in: Self.corners, dark: true) > 0.5, "and is dark in the dark")
+        Self.open(&editor, view)
+        #expect(Self.darkest(editor, in: Self.corners) < 0.005, "the open view's paper runs to every corner: no dots")
+        #expect(Self.darkest(editor, in: Self.corners, dark: true) < 0.005, "paper in the dark too: the window is the view")
+        // The 4:3 page is 1040 wide, centred: its left edge is at x 70. No card edge or hairline there.
+        #expect(Self.darkest(editor, in: [CGRect(x: 60, y: 300, width: 20, height: 200)]) < 0.005, "no card round the page")
     }
 
     @Test func onlyTheOpenViewIsPaintedAndTheWindowHasAnXToCloseIt() throws {
