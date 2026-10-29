@@ -32,12 +32,62 @@ enum CanvasRender {
             drawFitted(image, in: page, context: context)
         }
         let colour = colour(for: document.mode)
-        let tags = partTags(document)
         for element in document.elements {
-            draw(element, colour: colour, millimetresPerPoint: document.millimetresPerPoint, in: context)
-            if let tag = tags[element.id] { drawPartTag(tag.name, in: tag.frame, context) }
+            draw(element, colour: colour, millimetresPerPoint: document.millimetresPerPoint, labels: false, in: context)
+        }
+        // The words go over the marks, in the order the page has them: the
+        // measurements, then the part names, and a clicked one last of all.
+        let tags = partTags(document)
+        for label in labelOrder(document) {
+            switch label {
+            case .dimension(let id):
+                guard let element = document.element(id), element.points.count == 2 else { continue }
+                drawDimensionLabel(element, label: element.dimensionLabel(document.millimetresPerPoint),
+                                   colour: colour, in: context)
+            case .tag(let id):
+                if let tag = tags[id] { drawPartTag(tag.name, in: tag.frame, context) }
+            }
         }
         context.restoreGState()
+    }
+
+    /// A piece of writing on a page that can lie over another: the value of a
+    /// dimension, or the name of a part (by the mark's id).
+    enum Label: Equatable {
+        case dimension(UUID)
+        case tag(UUID)
+    }
+
+    /// The page's labels from the bottom up: every dimension's value, then every
+    /// part's name, each in the order of its mark; the one that was clicked
+    /// (`raisedLabel`) last of all; a name being typed in left out.
+    static func labelOrder(_ document: CanvasDocument) -> [Label] {
+        let tags = partTags(document)
+        var order: [Label] = document.elements.filter { $0.kind == .dimension && $0.points.count == 2 }
+            .map { .dimension($0.id) }
+        order += document.elements.compactMap { tags[$0.id] == nil || $0.id == document.hiddenTag ? nil : Label.tag($0.id) }
+        if let raised = document.raisedLabel {
+            let mine = order.filter { $0 == .dimension(raised) || $0 == .tag(raised) }
+            order.removeAll { mine.contains($0) }
+            order += mine
+        }
+        return order
+    }
+
+    /// Where a label lies on its page.
+    static func labelFrame(_ label: Label, in document: CanvasDocument) -> CGRect? {
+        switch label {
+        case .dimension(let id):
+            guard let element = document.element(id), element.points.count == 2 else { return nil }
+            return dimensionLabelBox(element, label: element.dimensionLabel(document.millimetresPerPoint))
+        case .tag(let id):
+            return partTags(document)[id]?.frame
+        }
+    }
+
+    /// The label on top at *point* (page points), if there is one there.
+    static func labelAt(_ point: CGPoint, in document: CanvasDocument) -> Label? {
+        labelOrder(document).last { label in labelFrame(label, in: document)?.contains(point) == true }
     }
 
     /// The background, whole, centred and not stretched: a render drawn at the
@@ -55,7 +105,7 @@ enum CanvasRender {
     }
 
     static func draw(_ element: CanvasElement, colour: CGColor, millimetresPerPoint: Double? = nil,
-                     in context: CGContext) {
+                     labels: Bool = true, in context: CGContext) {
         let p = element.points.map(\.cg)
         context.saveGState()
         defer { context.restoreGState() }
@@ -101,8 +151,10 @@ enum CanvasRender {
             context.strokeEllipse(in: corners(p[0], p[1]))
         case .dimension:
             guard p.count == 2 else { return }
-            drawDimension(element, from: p[0], to: p[1], label: element.dimensionLabel(millimetresPerPoint),
-                          colour: colour, in: context)
+            drawDimension(element, from: p[0], to: p[1], colour: colour, in: context)
+            if labels {
+                drawDimensionLabel(element, label: element.dimensionLabel(millimetresPerPoint), colour: colour, in: context)
+            }
         case .text:
             guard let origin = p.first, !element.text.isEmpty else { return }
             let attributes: [NSAttributedString.Key: Any] = [
@@ -240,7 +292,7 @@ enum CanvasRender {
     /// A dimension as a drawing has one: the line with an arrowhead at each
     /// end, a short tick across each end, and the value beside its middle on a
     /// patch of paper.
-    private static func drawDimension(_ element: CanvasElement, from a: CGPoint, to b: CGPoint, label: String,
+    private static func drawDimension(_ element: CanvasElement, from a: CGPoint, to b: CGPoint,
                                       colour: CGColor, in context: CGContext) {
         let length = max(CanvasElement.gap(a, b), 0.001)
         let nx = -(b.y - a.y) / length * 8, ny = (b.x - a.x) / length * 8
@@ -255,6 +307,13 @@ enum CanvasRender {
         context.strokePath()
         context.addLines(between: arrowHead(from: b, to: a, length: 10))
         context.strokePath()
+    }
+
+    /// A dimension's value, on a patch of paper beside its middle.
+    private static func drawDimensionLabel(_ element: CanvasElement, label: String, colour: CGColor,
+                                           in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: CanvasStyle.textSize * 0.8, weight: .semibold),
             .foregroundColor: NSColor(cgColor: colour) ?? .black,

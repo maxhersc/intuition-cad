@@ -420,6 +420,14 @@ struct Board: Codable, Hashable {
         return true
     }
 
+    /// Which labels of view *id* are drawn on top and left out (`CanvasDocument.raisedLabel`,
+    /// `hiddenTag`): how it is DRAWN, so it is no undo step and no change to the board.
+    mutating func setLabelState(_ id: String, raised: UUID?, hidden: UUID?) {
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].sketch != nil else { return }
+        items[i].sketch?.raisedLabel = raised
+        items[i].sketch?.hiddenTag = hidden
+    }
+
     /// Say which view of the design *id* is.
     @discardableResult
     mutating func setViewTitle(_ id: String, _ title: String) -> Bool {

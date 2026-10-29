@@ -115,6 +115,9 @@ struct BoardEditor {
     enum Editing: Equatable {
         case note(String)
         case element(view: String, element: CanvasElement, isNew: Bool)
+        /// The name of the part that mark *element* of *view* is, being typed in
+        /// on the tag that shows it.
+        case partName(view: String, element: UUID)
     }
 
     enum Corner: CaseIterable, Equatable {
@@ -183,6 +186,9 @@ struct BoardEditor {
     /// How the next mark drawn is drawn (filled, or as lines for something
     /// internal); what the palette sets when no mark is selected.
     private(set) var markFill: MarkFill = .filled
+    /// The mark in each view whose name or measurement was clicked: it is drawn
+    /// on top of the other words there (`CanvasDocument.raisedLabel`).
+    private(set) var raised: [String: UUID] = [:]
     /// A mark waiting to be linked: the next press on another mark makes the two
     /// one part (`link`). Escape lets it go.
     private(set) var linkingFrom: (view: String, id: UUID)?
@@ -247,6 +253,11 @@ struct BoardEditor {
         if let cropping {
             shown.reframe(cropping.id, frame: cropping.rect,
                           crop: BoardItem.crop(showing: cropping.rect, of: cropping.full))
+        }
+        var hidden: (view: String, mark: UUID)?
+        if case .partName(let view, let mark) = editing { hidden = (view, mark) }
+        for item in shown.items where item.isView {
+            shown.setLabelState(item.id, raised: raised[item.id], hidden: hidden?.view == item.id ? hidden?.mark : nil)
         }
         return shown
     }
@@ -443,13 +454,10 @@ struct BoardEditor {
         case .select:
             if !extend, let (v, element, index) = elementHandle(near: screen), v.id == view.id {
                 gesture = .elementHandle(view: view.id, element: element, index: index)
+            } else if !extend, pressOnLabel(at: point, clickCount: clickCount) {
+                // a name or a measurement: brought on top, or typed in
             } else if !extend, let (v, element) = elementHit(at: point), v.id == view.id {
-                if clickCount >= 2, element.kind == .text || element.kind == .dimension {
-                    beginEditing(element: element.id, in: view.id)
-                } else {
-                    selection = .element(view: view.id, id: element.id)
-                    gesture = .elementMove(view: view.id, element: element, start: point, moved: false)
-                }
+                pressOnMark(element, in: view, at: point, clickCount: clickCount)
             } else {
                 selection = nil
             }
@@ -534,13 +542,9 @@ struct BoardEditor {
             gesture = .elementHandle(view: view.id, element: element, index: index)
             return
         }
+        if !extend, pressOnLabel(at: point, clickCount: clickCount) { return }
         if !extend, let (view, element) = elementHit(at: point) {
-            if clickCount >= 2, element.kind == .text || element.kind == .dimension {
-                beginEditing(element: element.id, in: view.id)
-            } else {
-                selection = .element(view: view.id, id: element.id)
-                gesture = .elementMove(view: view.id, element: element, start: point, moved: false)
-            }
+            pressOnMark(element, in: view, at: point, clickCount: clickCount)
             return
         }
         if let item = board.item(at: point) {
@@ -629,6 +633,73 @@ struct BoardEditor {
         var changed = element
         changed.fill = fill == .filled ? nil : fill
         return board.sketch(view.id) { $0.replace(changed) }
+    }
+
+    // MARK: words on a page that can lie over each other
+
+    /// A press on a mark: selected and ready to be moved, or a text box or a
+    /// dimension typed in on a double-click. A dimension's value comes to the top.
+    private mutating func pressOnMark(_ element: CanvasElement, in view: BoardItem, at point: CGPoint, clickCount: Int) {
+        if element.kind == .dimension { raised[view.id] = element.id }
+        if clickCount >= 2, element.kind == .text || element.kind == .dimension {
+            beginEditing(element: element.id, in: view.id)
+        } else {
+            selection = .element(view: view.id, id: element.id)
+            gesture = .elementMove(view: view.id, element: element, start: point, moved: false)
+        }
+    }
+
+    /// The label on top at *point* of the board, and its view: the value of a
+    /// dimension or the name of a part, the last drawn winning where they lie
+    /// over each other (only the open view while one fills the window).
+    func labelHit(at point: CGPoint) -> (view: BoardItem, label: CanvasRender.Label)? {
+        for view in shown.items.reversed() where view.isView && view.frame.contains(point)
+            && (focused == nil || view.id == focused) {
+            guard let sketch = view.sketch else { continue }
+            if let label = CanvasRender.labelAt(Self.canvasPoint(point, in: view).cg, in: sketch) { return (view, label) }
+            return nil                       // the topmost view there has none
+        }
+        return nil
+    }
+
+    /// A press on a name or a measurement: the one pressed comes to the top and
+    /// its mark is selected. A name typed in on a double-click; a measurement as
+    /// any mark (moved by dragging, typed in on a double-click). False when no
+    /// label is there.
+    private mutating func pressOnLabel(at point: CGPoint, clickCount: Int) -> Bool {
+        guard let (view, label) = labelHit(at: point) else { return false }
+        switch label {
+        case .dimension(let id):
+            guard let element = view.sketch?.element(id) else { return false }
+            pressOnMark(element, in: view, at: point, clickCount: clickCount)
+        case .tag(let id):
+            raised[view.id] = id
+            if clickCount >= 2 {
+                beginEditingPartName(element: id, in: view.id)
+            } else {
+                selection = .element(view: view.id, id: id)
+            }
+        }
+        return true
+    }
+
+    /// Type the name of the part that mark *id* of *view* is, on its tag.
+    mutating func beginEditingPartName(element id: UUID, in view: String) {
+        commitEditing()
+        guard let name = board.item(view)?.sketch?.element(id)?.partName else { return }
+        editing = .partName(view: view, element: id)
+        editText = name
+        selection = .element(view: view, id: id)
+        raised[view] = id
+        tool = .select
+    }
+
+    /// The tag being typed in: its view, its mark and where it is on the page.
+    var editingTag: (view: BoardItem, element: CanvasElement, frame: CGRect)? {
+        guard case .partName(let viewID, let id) = editing, let view = board.item(viewID),
+              let sketch = view.sketch, let element = sketch.element(id),
+              let frame = CanvasRender.partTags(sketch)[id]?.frame else { return nil }
+        return (view, element, frame)
     }
 
     // MARK: parts: marks in different views that are one thing
@@ -1413,6 +1484,13 @@ struct BoardEditor {
     /// Take the typed words into the board: one undo step, or none when they
     /// are what the note already said (a note left blank stays blank, and stays).
     mutating func commitEditing() {
+        if case .partName(let view, let id) = editing {
+            // The part is renamed on every mark of it; an empty name lets this mark go.
+            editing = nil
+            selection = .element(view: view, id: id)
+            namePart(editText)
+            return
+        }
         if case .element(let view, var element, let isNew) = editing {
             editing = nil
             element.text = Board.oneLine(editText).trimmingCharacters(in: .whitespaces)
@@ -1457,6 +1535,10 @@ struct BoardEditor {
     /// what it said before.
     mutating func cancelEditing() {
         if case .element = editing {
+            editing = nil
+            return
+        }
+        if case .partName = editing {
             editing = nil
             return
         }
