@@ -640,6 +640,8 @@ class PipelineContext:
     #: and the model they ran on; recorded in the ledger row.
     delegated: int = 0
     worker_model: str = ""
+    #: The agent tree's shape and spend (`agent_tree.Tree.stats`, condition T).
+    tree_stats: dict = field(default_factory=dict)
     #: Every change the design reviewer has asked for in THIS run, across
     #: every gate it ran. A gate after a builder bounce starts with no memory
     #: of the one before it, and 20261002_145745's first gate asked for a
@@ -8253,6 +8255,7 @@ def _write_outcome(run_dir: Path, ctx: PipelineContext, ended: str,
         items_given_up=(ctx.acceptance_tally.get("given_up", 0)
                         + ctx.acceptance_tally.get("failed", 0)),
         delegated=ctx.delegated, worker_model=ctx.worker_model,
+        tree=ctx.tree_stats,
     ), log_dir=run_dir.parent)
 
 

@@ -156,7 +156,7 @@ MAX_ROWS_READ = 500
 #: budget and in `tokens`, and a row can still say which part was the workers'.
 WORKER_AGENT_PREFIX = "worker:"
 
-CONDITIONS = ("A", "K", "B", "B2", "D", "pipeline")
+CONDITIONS = ("A", "K", "B", "B2", "T", "D", "pipeline")
 
 #: What a row with no condition, or one outside the set, reads as.
 UNKNOWN_CONDITION = "unknown"
@@ -261,6 +261,11 @@ class Row:
     worker_model: str = ""
     worker_tokens: int = 0
     worker_calls: int = 0
+    #: THE TREE (condition T, `agent_tree.py`): `{agents, depth, tokens_by_level,
+    #: models, stopped, failed, over_budget, contract_version, requests}`. `tokens`
+    #: above INCLUDES every agent in the tree. {} on every run without one and
+    #: on every row written before this field.
+    tree: dict = field(default_factory=dict)
     #: The models and switches THIS run used. See the module docstring: this is
     #: filled at record time and never at read time.
     config: dict = field(default_factory=dict)
@@ -329,7 +334,8 @@ def condition_now() -> str:
     # `delegate` tool. `providers.delegate_selected` also decides whether the
     # tool is offered, so the label and the toolset cannot disagree.
     value = (os.environ.get("AI_CAD_CONDITION", "").strip()
-             or ("B2" if providers.delegate_selected() else
+             or ("T" if providers.tree_selected() else
+                 "B2" if providers.delegate_selected() else
                  "B" if providers.agent_selected() == "one" else "pipeline"))
     return value if value in CONDITIONS else UNKNOWN_CONDITION
 
@@ -456,7 +462,8 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         config: dict | None = None, entry: str = "",
         instruction: str = "", commit: str | None = None,
         items: int = 0, items_passed: int = 0, items_given_up: int = 0,
-        delegated: int = 0, worker_model: str = "") -> Row:
+        delegated: int = 0, worker_model: str = "",
+        tree: dict | None = None) -> Row:
     """Build one row. Pure: reads the clock and the usage table, writes nothing.
 
     *usage* defaults to `llm.usage_by_agent()` and is summed here rather than
@@ -493,6 +500,7 @@ def row(run_id: str, *, brief: str = "", ended: str = "", stage: str = "",
         items=int(items), items_passed=int(items_passed),
         items_given_up=int(items_given_up),
         delegated=int(delegated), worker_model=str(worker_model or ""),
+        tree=dict(tree or {}),
         worker_tokens=int(sum(r.get("tokens", 0) for a, r in usage.items()
                               if a.startswith(WORKER_AGENT_PREFIX))),
         worker_calls=int(sum(r.get("calls", 0) for a, r in usage.items()
