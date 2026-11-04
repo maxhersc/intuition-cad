@@ -150,11 +150,33 @@ struct DesignPlacementTests {
         #expect(PlacementState.clamp(100) == PlacementState.minWidth)
         #expect(PlacementState.clamp(5000) == PlacementState.maxWidth)
         #expect(PlacementState.clamp(520) == 520)
-        #expect(PlacementState.clamp(900, window: 1000) == 1000 - PlacementState.chatMinWidth,
-                "the chat keeps its own minimum")
+        #expect(PlacementState.clamp(900, window: 1000)
+                    == 1000 - PlacementState.chatMinWidth - 2 * PlacementState.inset,
+                "the chat keeps its own minimum, and the grip and far inset are counted")
         #expect(PlacementState.clamp(500, window: 400) == PlacementState.minWidth,
                 "a window too narrow for both still shows the part at its minimum")
         #expect(PlacementState.clamp(.nan) == PlacementState.defaultWidth)
+    }
+
+    /// Dragged as wide as it goes, in any window: the chat, the grip, the
+    /// panel and its far inset add up to no more than the window, so nothing
+    /// is pushed past an edge (the sidebar on the left, the panel's own right
+    /// side). Both halves of that went wrong before.
+    @Test func theDrawnPanelNeverRunsPastTheWindow() {
+        let inset = PlacementState.inset
+        for window in stride(from: 120.0, through: 2600, by: 10) {
+            for stored in [0.0, 300, 440, 700, 1000, 5000] {
+                let drawn = PlacementState.drawnWidth(stored, window: window)
+                #expect(drawn >= 0)
+                #expect(drawn + 2 * inset <= window + 0.001, "\(window) wide, \(stored) stored: \(drawn)")
+                let chat = window - drawn - 2 * inset
+                #expect(chat >= min(PlacementState.chatMinWidth, (window - 2 * inset) / 2) - 0.001,
+                        "the chat keeps its minimum, or half when the window is too narrow for both")
+                if window - 2 * inset - PlacementState.chatMinWidth >= PlacementState.minWidth {
+                    #expect(drawn == PlacementState.clamp(stored, window: window))
+                }
+            }
+        }
     }
 
     // MARK: Remembered per app
@@ -492,15 +514,45 @@ struct DesignWindowRenderTests {
         }
     }
 
-    /// Settings > Shortcuts, with one key changed (its reset arrow showing).
-    @Test func theShortcutsSettingsDraw() throws {
+    /// Settings with its panes down the side: General, and Keyboard Shortcuts
+    /// with one key changed (its reset arrow showing), and a search.
+    @Test func theSettingsDraw() throws {
         for dark in [false, true] {
+            let suffix = dark ? "-dark" : ""
             let model = try Self.model()
             model.shortcuts.set(KeyCombo("k", [.command, .control]), for: .openBoard)
-            let rep = try #require(Self.render(model, as: "settings-shortcuts\(dark ? "-dark" : "")", dark: dark,
-                                               size: CGSize(width: 600, height: 460),
-                                               root: AnyView(ShortcutSettings())))
-            #expect(rep.pixelsWide >= 600)
+            for (name, view) in [("settings-general", SettingsView()),
+                                 ("settings-shortcuts", SettingsView(pane: .shortcuts)),
+                                 ("settings-search-zoom", SettingsView(query: "zoom")),
+                                 ("settings-search-none", SettingsView(query: "xyzzy"))] {
+                let rep = try #require(Self.render(model, as: name + suffix, dark: dark,
+                                                   size: CGSize(width: 780, height: 540),
+                                                   root: AnyView(view)))
+                #expect(rep.pixelsWide >= 780)
+            }
+        }
+    }
+
+    /// The floating panel sits on the chat's own colour: the row holding the
+    /// chat and the panel is painted with the chat's background, so no strip
+    /// of window colour shows round the panel. A source check: a cached
+    /// picture of the window leaves the window's own background out, so a
+    /// pixel test passed without the fix. Drawn wide, the panel still fits.
+    @Test func thePanelFloatsOnTheChatsColourAndFitsWhenWide() throws {
+        let content = try String(contentsOf: ShortcutTests.sources.appendingPathComponent("ContentView.swift"), encoding: .utf8)
+        let split = try #require(content.range(of: "struct DesignSplit"))
+        let end = try #require(content.range(of: "struct SideResizeHandle"))
+        let body = content[split.upperBound..<end.lowerBound]
+        #expect(body.contains(".background(Color(nsColor: .textBackgroundColor))\n        .onGeometryChange"),
+                "the whole row, round the panel, is the chat's colour")
+        #expect(body.contains("PlacementState.drawnWidth(store.width, window: available)"))
+        #expect(body.contains(".frame(minWidth: 0, maxWidth: .infinity)"),
+                "the chat has no minimum that could push the row past the window")
+        for dark in [false, true] {
+            let model = try Self.model()
+            model.designPlacement.setWidth(5000)
+            let rep = try #require(Self.render(model, as: "design-side-wide\(dark ? "-dark" : "")", dark: dark))
+            #expect(Self.partColumns(rep, from: 0.45, to: 1) > 50, "the part is drawn")
         }
     }
 

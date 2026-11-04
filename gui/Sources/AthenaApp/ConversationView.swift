@@ -1011,38 +1011,6 @@ struct MentionList: View {
     }
 }
 
-/// The rows of the CAD picker, wherever it is drawn: the title bar, the
-/// Design menu and Settings. One view, so a CAD that is not on this Mac reads
-/// the same in all three. Handed its rows rather than reading the model from
-/// the environment, because the menu bar has no environment to read it from.
-struct CADChoices: View {
-    let choices: [CADChoice]
-    /// Each row led by its app's icon, as the title bar's menu shows them.
-    var icons = false
-
-    var body: some View {
-        ForEach(choices) { choice in
-            let title = choice.available ? choice.title : "\(choice.title) (not on this Mac)"
-            Group {
-                if icons {
-                    Label { Text(title) } icon: { CADIcon(id: choice.id, size: 16) }
-                } else {
-                    Text(title)
-                }
-            }
-            .tag(choice.id)
-        }
-    }
-}
-
-extension AppModel {
-    /// The picker's selection. Setting it only ASKS: the picker moves when
-    /// the pipeline answers, so a refused choice never shows as made.
-    var cadSelection: Binding<String> {
-        Binding(get: { self.cad.backend }, set: { self.chooseCAD($0) })
-    }
-}
-
 struct AttachmentChip: View {
     let path: String
     let remove: () -> Void
