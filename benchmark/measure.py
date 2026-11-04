@@ -1892,6 +1892,188 @@ def m_edit_unchanged(item, ctx):
 
 
 #: One function per `kind/of` in `scorer.SPEC` (`test_benchmark_sheets` pins it).
+# ── whole-assembly kinds: patterns of holes across bodies, pairs, discs ─────
+# Added for the quad-frame brief (`TREE_BRIEFS.md`): a design built as several
+# bodies by several agents is right or wrong at the INTERFACES between them,
+# which no single-body kind above can read.
+
+def _solid_index(model, solid):
+    for k, s in enumerate(model.solids):
+        if s.isSame(solid):
+            return k
+    return -1
+
+
+def hole_sites(item, ctx):
+    """Where round holes of the stated size are, seen along the item's axis.
+
+    Holes whose centres fall within `tol_mm` of one another in the plane
+    across that axis are ONE site, which remembers every body it goes through:
+    a bolt hole that runs through an arm and the plate under it is one site
+    of two bodies, and two holes 1 mm out of line are two sites of one body
+    each. Returns (sites, the two plane axes).
+    """
+    axis = item.get("axis", "Z")
+    i = AXIS_INDEX[axis]
+    u, v = [k for k in range(3) if k != i]
+    lo, hi = item["diameter_mm"]
+    tol = item["tol_mm"]
+    sites = []
+    for h in ctx.model.holes(item.get("body", "all")):
+        if not (parallel_to(h["axis"], axis) and lo <= h["diameter"] <= hi):
+            continue
+        p = (coord(h["centre"], u), coord(h["centre"], v))
+        k = _solid_index(ctx.model, h["solid"])
+        for s in sites:
+            if math.hypot(p[0] - s["uv"][0], p[1] - s["uv"][1]) <= tol:
+                s["solids"].add(k)
+                s["tops"].append(h["solid"].optimalBoundingBox())
+                break
+        else:
+            sites.append({"uv": p, "solids": {k},
+                          "tops": [h["solid"].optimalBoundingBox()]})
+    return sites
+
+
+def pattern_occurrences(sites, pattern, rotations_deg, tol):
+    """Every place the pattern of points fits the sites, within *tol* each.
+
+    The pattern is tried turned by each of *rotations_deg* about its first
+    point, laid with that point on each site in turn. An occurrence is the
+    set of sites it uses, so the same four holes found from each of their
+    corners, or turned a quarter turn, are one occurrence.
+    """
+    found = {}
+    p0 = pattern[0]
+    for deg in rotations_deg:
+        c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        rel = [((x - p0[0]) * c - (y - p0[1]) * s,
+                (x - p0[0]) * s + (y - p0[1]) * c) for x, y in pattern]
+        for anchor in sites:
+            ids = []
+            for dx, dy in rel:
+                tx, ty = anchor["uv"][0] + dx, anchor["uv"][1] + dy
+                best = min(range(len(sites)), key=lambda k: math.hypot(
+                    sites[k]["uv"][0] - tx, sites[k]["uv"][1] - ty))
+                if math.hypot(sites[best]["uv"][0] - tx,
+                              sites[best]["uv"][1] - ty) > tol:
+                    break
+                ids.append(best)
+            else:
+                if len(set(ids)) == len(ids):
+                    found.setdefault(tuple(sorted(ids)), deg)
+    out = []
+    for key, deg in sorted(found.items()):
+        pts = [sites[k]["uv"] for k in key]
+        out.append({"sites": key, "rotation_deg": deg,
+                    "centre": (sum(p[0] for p in pts) / len(pts),
+                               sum(p[1] for p in pts) / len(pts)),
+                    "bodies": min(len(sites[k]["solids"]) for k in key)})
+    return out
+
+
+def _rotations(item):
+    return item.get("rotations_deg", [0, 90, 180, 270])
+
+
+def m_count_hole_patterns(item, ctx):
+    sites = hole_sites(item, ctx)
+    occ = pattern_occurrences(sites, item["pattern_mm"], _rotations(item),
+                              item["tol_mm"])
+    need = item.get("in_bodies_min", 1)
+    kept = [o for o in occ if o["bodies"] >= need]
+    ok, why = _count_ok(item, len(kept))
+    measured = {"count": len(kept), "found": len(occ), "sites": len(sites),
+                "bodies_per_occurrence": [o["bodies"] for o in occ],
+                "centres_mm": [[round(o["centre"][0], 2), round(o["centre"][1], 2)]
+                               for o in kept]}
+    if len(occ) > len(kept):
+        why += (("; " if why else "")
+                + f"{len(occ) - len(kept)} occurrence(s) go through fewer "
+                  f"than {need} bodies, so the holes do not line up across them")
+    return _result(ok, measured, why)
+
+
+def m_interference_pairwise(item, ctx):
+    limit = item.get("max_mm3", TOUCH_MM3)
+    solids = ctx.model.solids
+    worst, bad = 0.0, []
+    for a in range(len(solids)):
+        for b in range(a + 1, len(solids)):
+            if not solids[a].BoundBox.intersect(solids[b].BoundBox):
+                continue
+            vol = solids[a].common(solids[b]).Volume
+            worst = max(worst, vol)
+            if vol > limit:
+                ca, cb = solids[a].CenterOfMass, solids[b].CenterOfMass
+                bad.append(f"body {a} (volume {solids[a].Volume:.0f}, near "
+                           f"{ca.x:.0f},{ca.y:.0f},{ca.z:.0f}) and body {b} "
+                           f"(near {cb.x:.0f},{cb.y:.0f},{cb.z:.0f}) share "
+                           f"{vol:.1f} mm³")
+    return _result(not bad, {"bodies": len(solids),
+                             "worst_overlap_mm3": round(worst, 3)},
+                   "; ".join(bad[:5]))
+
+
+def m_size_volume(item, ctx):
+    vol = sum(s.Volume for s in ctx.model.select(item.get("body", "all")))
+    bad = []
+    if vol > item["max_mm3"]:
+        bad.append(f"{vol:.0f} mm³, more than {item['max_mm3']}")
+    if "min_mm3" in item and vol < item["min_mm3"]:
+        bad.append(f"{vol:.0f} mm³, less than {item['min_mm3']}")
+    return _result(not bad, {"volume_mm3": round(vol, 1)}, "; ".join(bad))
+
+
+def _motors(item, ctx):
+    """(centres, the highest top among each motor mount's bodies) or raise."""
+    if item.get("axis", "Z") != "Z":
+        raise CouldNotMeasure("props are read for a frame standing on Z")
+    sites = hole_sites(item, ctx)
+    occ = pattern_occurrences(sites, item["pattern_mm"], _rotations(item),
+                              item["tol_mm"])
+    if len(occ) != item["motors"]:
+        raise CouldNotMeasure(
+            f"found {len(occ)} motor mount(s) of that hole pattern, and the "
+            f"item needs {item['motors']} to place the props")
+    tops = []
+    for o in occ:
+        tops.append(max(b.ZMax for k in o["sites"] for b in sites[k]["tops"]))
+    return [o["centre"] for o in occ], tops
+
+
+def m_clearance_props_apart(item, ctx):
+    centres, _ = _motors(item, ctx)
+    gaps = [math.hypot(a[0] - b[0], a[1] - b[1]) - item["prop_diameter_mm"]
+            for n, a in enumerate(centres) for b in centres[n + 1:]]
+    least = min(gaps)
+    ok = least >= item["min_gap_mm"] - 1e-9
+    return _result(ok, {"motors": len(centres),
+                        "least_tip_gap_mm": round(least, 2)},
+                   "" if ok else f"two prop discs come within {least:.1f} mm "
+                                 f"of each other (wanted {item['min_gap_mm']})")
+
+
+def m_clearance_props_frame(item, ctx):
+    centres, tops = _motors(item, ctx)
+    r = item["prop_diameter_mm"] / 2 + item["margin_mm"]
+    lo, hi = item["plane_mm"]
+    worst, bad = 0.0, []
+    for n, ((cx, cy), top) in enumerate(zip(centres, tops)):
+        disc = Part.makeCylinder(r, hi - lo, vec(cx, cy, top + lo),
+                                 vec(0, 0, 1))
+        for k, s in enumerate(ctx.model.solids):
+            if not s.BoundBox.intersect(disc.BoundBox):
+                continue
+            vol = s.common(disc).Volume
+            worst = max(worst, vol)
+            if vol > item.get("max_mm3", TOUCH_MM3):
+                bad.append(f"motor {n}'s prop disc cuts body {k} "
+                           f"({vol:.1f} mm³)")
+    return _result(not bad, {"motors": len(centres), "worst_mm3": round(worst, 3)},
+                   "; ".join(bad[:5]))
+
+
 MEASURES = {
     "size/extent": m_size_extent,
     "size/profile": m_size_profile,
@@ -1917,6 +2099,11 @@ MEASURES = {
     "present/countersink": m_present_countersink,
     "present/corner_web": m_present_corner_web,
     "present/region": m_present_region,
+    "count/hole_patterns": m_count_hole_patterns,
+    "interference/pairwise": m_interference_pairwise,
+    "size/volume": m_size_volume,
+    "clearance/props_apart": m_clearance_props_apart,
+    "clearance/props_frame": m_clearance_props_frame,
     "edit/unchanged": m_edit_unchanged,
 }
 

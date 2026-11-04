@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "brief": "quad-frame",
+  "kind": "new",
+  "max_items": 14,
+  "frame": ["longest", "middle", "shortest"],
+  "bodies": {"bottom-plate": {"by": "zmin", "rank": 1}},
+  "items": [
+    {"id": "overall-size", "says": "about 190 x 190 x 36 mm overall", "kind": "size", "of": "extent", "body": "all", "mm": [190, 190, 36], "tol_mm": 6},
+    {"id": "plate-size", "says": "the bottom plate is 100 x 100 x 3 mm", "kind": "size", "of": "extent", "body": "bottom-plate", "mm": [100, 100, 3], "tol_mm": 1},
+    {"id": "parts", "says": "eleven separate bodies", "kind": "count", "of": "bodies", "equals": 11},
+    {"id": "motor-holes", "says": "four motor mounts on the motor's 16 x 16 mm pattern", "kind": "count", "of": "hole_patterns", "pattern_mm": [[-8,-8],[8,-8],[8,8],[-8,8]], "diameter_mm": [3.2, 3.6], "tol_mm": 0.3, "rotations_deg": [0, 45], "equals": 4},
+    {"id": "stack-holes", "says": "the 30.5 mm stack pattern in both plates", "kind": "count", "of": "hole_patterns", "pattern_mm": [[-15.25,-15.25],[15.25,-15.25],[15.25,15.25],[-15.25,15.25]], "diameter_mm": [3.2, 3.6], "tol_mm": 0.3, "in_bodies_min": 2, "equals": 1},
+    {"id": "arm-bolts", "says": "each arm's 4 bolt holes line up with the plate", "kind": "count", "of": "hole_patterns", "pattern_mm": [[-7,-7],[7,-7],[7,7],[-7,7]], "diameter_mm": [3.2, 3.6], "tol_mm": 0.3, "rotations_deg": [0, 45], "in_bodies_min": 2, "equals": 4},
+    {"id": "standoff-holes", "says": "standoffs line up with both plates", "kind": "count", "of": "hole_patterns", "pattern_mm": [[-12,-36],[12,-36],[12,36],[-12,36]], "diameter_mm": [3.2, 3.6], "tol_mm": 0.3, "in_bodies_min": 3, "equals": 1},
+    {"id": "no-overlap", "says": "no two bodies overlap", "kind": "interference", "of": "pairwise", "max_mm3": 0.5},
+    {"id": "props-apart", "says": "prop discs at least 20 mm apart", "kind": "clearance", "of": "props_apart", "pattern_mm": [[-8,-8],[8,-8],[8,8],[-8,8]], "diameter_mm": [3.2, 3.6], "tol_mm": 0.3, "rotations_deg": [0, 45], "motors": 4, "prop_diameter_mm": 129.54, "min_gap_mm": 20},
+    {"id": "props-over-frame", "says": "prop discs clear every body by a margin", "kind": "clearance", "of": "props_frame", "pattern_mm": [[-8,-8],[8,-8],[8,8],[-8,8]], "diameter_mm": [3.2, 3.6], "tol_mm": 0.3, "rotations_deg": [0, 45], "motors": 4, "prop_diameter_mm": 129.54, "blocked": "two numbers are blank and the owner decides them: how high above the motor-mounting face the propeller spins, with the thickness of its swept slab (plane_mm), and the margin it must keep from the frame (margin_mm). The motor page fetched (iFlight XING-E Pro 2207) gives an overall height of 33.1 mm and a shaft protrusion of 13.5 mm, not where the propeller seats; no page fetched states a clearance, only that a prop too big hits the frame. See TREE_BRIEFS.md section 5."},
+    {"id": "wall", "says": "no wall under 2 mm", "kind": "wall", "of": "min", "min_mm": 2.0},
+    {"id": "volume", "says": "total volume", "kind": "size", "of": "volume", "max_mm3": 125000},
+    {"id": "strap-slots", "says": "two strap slots", "kind": "count", "of": "openings", "face": "-Z", "body": "bottom-plate", "min_mm": [16, 3], "equals": 2},
+    {"id": "looks", "says": "looks like a quad frame", "kind": "visual"}
+  ]
+}

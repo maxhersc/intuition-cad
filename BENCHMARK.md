@@ -65,7 +65,8 @@ for a benchmark brief.
 }
 ```
 
-- **4–8 items**, each with an `id`, `says` (the plain-words line a person
+- **4–8 items** (a large brief may say `"max_items": n`, n up to 16, as
+  `quad-frame` does; without it the limit is 8), each with an `id`, `says` (the plain-words line a person
   reads, as §4.4 asks), a `kind`, an `of` saying what is measured, and its
   numbers. The validator refuses a sheet outside 4–8, an unknown kind or
   `of`, or a missing number.
@@ -159,6 +160,11 @@ around the part's axis), and **booleans** (intersection volume).
 | present | `corner_web` | `min_leg_fraction` | a raster silhouette of the part along its thinnest axis. In the L's inside corner, each leg of the web is how far along the arm material reaches beyond the arm's own thickness. Both legs at least that share of their arms; one solid |
 | present | `region` | `region_mm`, `filled: true \| false`, `min_fraction` | a box relative to the bounding box is solid, or empty, by sampled points. The escape hatch for an item no other `of` covers |
 | visual | — | — | not scored here: carried for the blind person |
+| count | `hole_patterns` | `pattern_mm` (points), `diameter_mm`, `tol_mm`, `equals`/`min`/`max`, optional `rotations_deg` (default 0, 90, 180, 270), `axis`, `body`, `in_bodies_min` | how many times the pattern of holes occurs in the whole assembly. Hole centres within `tol_mm` of each other across the axis are one *site* that remembers which bodies it runs through; an occurrence is a set of sites matching the pattern, and with `in_bodies_min` it counts only when every site goes through that many bodies (the interface between sections). Added for `TREE_BRIEFS.md` |
+| interference | `pairwise` | `max_mm3` | the largest volume shared by any two solids of the part, and which pair |
+| size | `volume` | `max_mm3`, optional `min_mm3`, `body` | the volume of the body, or of all |
+| clearance | `props_apart` | the `hole_patterns` fields, `motors`, `prop_diameter_mm`, `min_gap_mm` | a disc of the propeller's diameter on each occurrence's centre (the motor pattern's middle) is at least the gap from every other. Exactly `motors` occurrences are needed to place them, else `could_not_measure` |
+| clearance | `props_frame` | as `props_apart`, with `plane_mm` and `margin_mm`, optional `max_mm3` | the same discs, widened by the margin, as cylinders spanning `plane_mm` above the top of the body carrying the motor holes, cut no body |
 | edit | `unchanged` | `except`, `tol_mm3`, `size_tol_mm` | edit briefs: the symmetric difference of before and after outside the edited boxes is at most `tol_mm3`, and the overall size is unchanged. An edit sheet names `base_sheet`, and every item of the starting part's sheet is scored again (§4.7) |
 
 **Openings** are found by casting rays along the face's inward normal over a
