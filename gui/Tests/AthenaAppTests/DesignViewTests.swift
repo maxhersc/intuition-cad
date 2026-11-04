@@ -1,0 +1,494 @@
+import AppKit
+import Foundation
+import SceneKit
+import SwiftUI
+import Testing
+@testable import AthenaApp
+
+/// The design view: one persistent part per window, in one of four places
+/// (`DesignPlacement`), with the chat saying "Part updated" where it used to
+/// carry a picture of the part at every build.
+@MainActor
+struct DesignPlacementTests {
+    static func suite() -> UserDefaults {
+        let name = "athena-placement-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    // MARK: The state machine
+
+    @Test func itStartsBesideTheChat() {
+        #expect(PlacementState().placement == .side)
+        #expect(DesignPlacementStore(defaults: Self.suite()).placement == .side)
+    }
+
+    @Test func hidingAndShowingBesideTheChat() {
+        var s = PlacementState()
+        s.choose(.hidden)
+        #expect(s.placement == .hidden)
+        s.choose(.side)
+        #expect(s.placement == .side)
+        s.choose(.side)
+        #expect(s.placement == .hidden, "the same command again hides it")
+        s.choose(.hidden)
+        #expect(s.placement == .side, "and Hide again shows it")
+    }
+
+    @Test func fullAndBackWithEscGoesToWhereItWas() {
+        var s = PlacementState()
+        s.choose(.full)
+        #expect(s.placement == .full)
+        let left1 = s.escape()
+        #expect(left1)
+        #expect(s.placement == .side)
+
+        s.choose(.hidden)
+        s.choose(.full)
+        let left2 = s.escape()
+        #expect(left2)
+        #expect(s.placement == .hidden, "full entered from hidden goes back to hidden")
+
+        s.choose(.full)
+        s.choose(.full)
+        #expect(s.placement == .hidden, "the same command leaves full too")
+
+        var still = PlacementState()
+        let left3 = still.escape()
+        #expect(!left3, "Esc does nothing beside the chat")
+        #expect(still.placement == .side)
+    }
+
+    @Test func itsOwnWindowAndBack() {
+        var s = PlacementState()
+        s.choose(.window)
+        #expect(s.placement == .window)
+        #expect(!s.placement.inMainWindow, "out of the main window while it has its own")
+        s.windowClosed()
+        #expect(s.placement == .side, "closing the window puts it beside the chat")
+
+        s.choose(.hidden)
+        s.choose(.window)
+        s.choose(.window)
+        #expect(s.placement == .hidden, "the same command takes it back to where it was")
+
+        s.choose(.window)
+        s.returnToMainWindow()
+        #expect(s.placement == .side, "Back to Main Window shows it, beside the chat")
+
+        // From full to its own window: Esc does nothing there, and closing
+        // the window still brings it back beside the chat.
+        s.choose(.full)
+        s.choose(.window)
+        let left4 = s.escape()
+        #expect(!left4)
+        s.windowClosed()
+        #expect(s.placement == .side)
+    }
+
+    @Test func aWindowThatAppearsOnItsOwnTakesThePart() {
+        var s = PlacementState()
+        s.choose(.hidden)
+        s.windowOpened()
+        #expect(s.placement == .window && s.previous == .hidden)
+        var closed = PlacementState()
+        closed.windowClosed()
+        #expect(closed.placement == .side, "a close when it was not in the window changes nothing")
+        closed.choose(.full)
+        closed.windowClosed()
+        #expect(closed.placement == .full)
+    }
+
+    @Test func revealBringsAHiddenPartIntoSight() {
+        var s = PlacementState()
+        s.choose(.hidden)
+        s.reveal()
+        #expect(s.placement == .side)
+        s.choose(.window)
+        s.reveal()
+        #expect(s.placement == .window, "already in sight in its own window")
+    }
+
+    /// There is only ever one: whatever is done, in whatever order, the part is
+    /// in exactly one place, and the way back is never full or the own window.
+    @Test func onlyOneInstanceWhateverTheOrder() {
+        var generator = SystemRandomNumberGenerator()
+        var s = PlacementState()
+        for _ in 0..<5000 {
+            switch Int.random(in: 0..<8, using: &generator) {
+            case 0..<4: s.choose(DesignPlacement.allCases[Int.random(in: 0..<4, using: &generator)])
+            case 4: _ = s.escape()
+            case 5: s.windowClosed()
+            case 6: s.windowOpened()
+            default: s.reveal()
+            }
+            let places = [s.placement == .side || s.placement == .full, s.placement == .window]
+            #expect(places.filter { $0 }.count <= 1)
+            #expect(s.previous == .hidden || s.previous == .side)
+        }
+    }
+
+    // MARK: Width
+
+    @Test func theSideWidthIsClamped() {
+        #expect(PlacementState.clamp(100) == PlacementState.minWidth)
+        #expect(PlacementState.clamp(5000) == PlacementState.maxWidth)
+        #expect(PlacementState.clamp(520) == 520)
+        #expect(PlacementState.clamp(900, window: 1000) == 1000 - PlacementState.chatMinWidth,
+                "the chat keeps its own minimum")
+        #expect(PlacementState.clamp(500, window: 400) == PlacementState.minWidth,
+                "a window too narrow for both still shows the part at its minimum")
+        #expect(PlacementState.clamp(.nan) == PlacementState.defaultWidth)
+    }
+
+    // MARK: Remembered per app
+
+    @Test func thePlacementAndWidthSurviveARelaunch() {
+        let defaults = Self.suite()
+        let first = DesignPlacementStore(defaults: defaults)
+        first.choose(.hidden)
+        first.choose(.full)
+        first.setWidth(9999, window: 1400)
+        #expect(first.width == 1000)
+        first.setWidth(512)
+        let second = DesignPlacementStore(defaults: defaults)
+        #expect(second.placement == .hidden,
+                "a launch opens on the chat: full comes back as where it was entered from")
+        #expect(second.width == 512)
+        second.choose(.window)
+        let third = DesignPlacementStore(defaults: defaults)
+        #expect(third.placement == .window, "its own window is reopened")
+        third.windowClosed()
+        #expect(DesignPlacementStore(defaults: defaults).placement == .side)
+    }
+
+    @Test func aStoredWidthOutOfRangeIsClampedOnRead() {
+        let defaults = Self.suite()
+        defaults.set(12.0, forKey: DesignPlacementStore.widthKey)
+        defaults.set("nonsense", forKey: DesignPlacementStore.placementKey)
+        defaults.set("full", forKey: DesignPlacementStore.previousKey)
+        let store = DesignPlacementStore(defaults: defaults)
+        #expect(store.width == PlacementState.minWidth)
+        #expect(store.placement == .side)
+        #expect(store.state.previous == .side, "full is never where to go back to")
+    }
+
+    @Test func theModelKeepsNothingInTests() {
+        let model = AppModel(live: false)
+        model.designPlacement.choose(.full)
+        #expect(model.designPlacement.placement == .full)
+        #expect(AppModel(live: false).designPlacement.placement == .side, "a test model never reads or writes UserDefaults")
+    }
+}
+
+// MARK: - The chat and the part
+
+@MainActor
+struct DesignViewTests {
+    static var sources: URL { ShortcutTests.sources }
+
+    @Test func theChatHasNoPartCardsAnyMore() throws {
+        let conversation = try String(contentsOf: Self.sources.appendingPathComponent("ConversationView.swift"),
+                                      encoding: .utf8)
+        #expect(!conversation.contains("PartCard("))
+        #expect(!conversation.contains("RenderCard("))
+        #expect(!conversation.contains("PartView("))
+        #expect(conversation.contains("PartUpdatedRow(item: item, design: design)"))
+        for (name, text) in try ShortcutTests.sourceFiles() {
+            #expect(!text.contains("struct PartCard"), "\(name) still defines the part card")
+            #expect(!text.contains("struct RenderCard"), "\(name) still defines the render card")
+        }
+        let content = try String(contentsOf: Self.sources.appendingPathComponent("ContentView.swift"), encoding: .utf8)
+        #expect(content.contains("DesignSplit {"), "the chat and the part beside it")
+    }
+
+    /// Every build the run makes leaves ONE item in the chat, updated in place,
+    /// and it carries the time it last changed for the "Part updated" line.
+    @Test func eachRunLeavesOnePartUpdatedLineWithItsTime() throws {
+        let model = PartTests.running()
+        let fixture = try PartTests.fixture()
+        let before = Date.now.addingTimeInterval(-1)
+        model.apply(["kind": "mesh", "session": PartTests.session.uuidString, "path": fixture,
+                     "bodies": 2, "version": 1])
+        let first = try #require(model.designs.first?.latestRenderItem?.at)
+        Thread.sleep(forTimeInterval: 0.01)
+        model.apply(["kind": "mesh", "session": PartTests.session.uuidString, "path": fixture,
+                     "bodies": 2, "version": 2])
+        let design = try #require(model.designs.first)
+        #expect(try #require(design.latestRenderItem?.at) > first, "the time moves with every update")
+        let renders = design.items.filter { $0.kind == .render }
+        #expect(renders.count == 1)
+        let item = try #require(renders.first)
+        let at = try #require(item.at)
+        #expect(at > before)
+        #expect(design.runNumber(ofRender: item) == 1)
+        #expect(design.renderCaption(item).hasPrefix("Run 1 · "))
+        #expect(design.latestRenderItem?.id == item.id)
+        #expect(design.latestMeshPath == item.mesh)
+    }
+
+    /// The scripted demo, replayed through the app with its three renders
+    /// given a real picture (the recording's are null: the demo draws none):
+    /// one "Part updated" item for the run, the design view on the latest one.
+    @Test func theDemoLeavesOnePartUpdatedLineAndTheViewShowsTheLatest() throws {
+        let picture = try #require(Bundle.module.url(forResource: "athena-cad-glyph", withExtension: "png")).path
+        let model = AppModel(live: false)
+        var design = Design(id: ReducerTests.session, name: "L-bracket")
+        design.items = [Item(kind: .user, text: "Design an L-bracket")]
+        design.status = .running
+        model.designs = [design]
+        model.selection = ReducerTests.session
+        model.busySession = ReducerTests.session
+        var renders = 0
+        for var event in try ReducerTests.recorded() {
+            if event["kind"] as? String == "render" {
+                event["path"] = picture
+                renders += 1
+            }
+            model.apply(event)
+        }
+        #expect(renders == 3)
+        let replayed = try #require(model.designs.first)
+        let items = replayed.items.filter { $0.kind == .render }
+        #expect(items.count == 1, "one line per run, however many times the part changed")
+        #expect(replayed.latestImagePath == items.first?.image)
+        #expect(replayed.renderCaption(try #require(items.first)).hasPrefix("Run 1 · "))
+        #expect(model.markUpImage == items.first?.image, "Mark Up draws on the latest picture")
+        #expect(!model.canPickFaces, "a picture has no faces to pick")
+    }
+
+    @Test func anOldRenderItemWithoutATimeStillReads() throws {
+        let old = #"{"id":"33333333-3333-3333-3333-333333333333","kind":"render","text":"","image":"/x.png","answered":false}"#
+        let item = try JSONDecoder().decode(Item.self, from: Data(old.utf8))
+        #expect(item.at == nil)
+        var design = Design(name: "Old")
+        design.items = [item]
+        #expect(design.renderCaption(item) == "")
+        #expect(design.latestImagePath == nil, "a picture whose file is gone is not shown")
+    }
+
+    @Test func clickingTheLineBringsAHiddenPartIntoSight() {
+        let model = AppModel(live: false)
+        model.designPlacement.choose(.hidden)
+        model.designPlacement.reveal()
+        #expect(model.designPlacement.placement == .side)
+    }
+
+    // MARK: The camera kept between views
+
+    static func eye(_ view: SCNView) throws -> SCNNode { try #require(view.pointOfView) }
+
+    /// The part moving to its own window is a new SceneKit view; the person's
+    /// turn of it must come along. And a new mesh of the same design is looked
+    /// at from the same side, fitted to its own size.
+    @Test func theCameraComesAlongToANewViewAndANewMesh() throws {
+        let fixture = try PartTests.fixture()
+        let memory = PartCameraMemory()
+        let design = UUID()
+
+        let first = PartView.Coordinator()
+        first.memory = memory
+        first.design = design
+        let one = PartSceneView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        first.show(fixture, in: one)
+        let start = try Self.eye(one)
+        let review = PartCameraMemory.capture(start, mesh: fixture)
+        #expect(simd_distance(review.toward, PartMesh.reviewDirection) < 1e-3,
+                "kernel axes in and out: the default is the review pictures' direction")
+
+        // The person turns it to look from the right side, and zooms in.
+        start.position = SCNVector3(400, 30, 0)
+        start.look(at: SCNVector3(0, 30, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+        start.camera?.orthographicScale = 42
+        first.remember(one)
+
+        let second = PartView.Coordinator()
+        second.memory = memory
+        second.design = design
+        let two = PartSceneView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        second.show(fixture, in: two)
+        let moved = try Self.eye(two)
+        #expect(SCNMatrix4EqualToMatrix4(moved.transform, start.transform), "the same mesh: exactly where it was")
+        #expect(moved.camera?.orthographicScale == 42)
+
+        // A new mesh (a new file of the same part): the same side, refitted.
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("mesh-\(UUID().uuidString).json")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: fixture), to: copy)
+        second.show(copy.path, in: two)
+        let refit = try Self.eye(two)
+        let seen = PartCameraMemory.capture(refit, mesh: copy.path)
+        #expect(simd_distance(seen.toward, SIMD3<Float>(1, 0, 0)) < 1e-3, "still from the right (+X)")
+        #expect(refit.camera?.orthographicScale != 42, "fitted to the new mesh")
+
+        // Another design never inherits it.
+        let other = PartView.Coordinator()
+        other.memory = memory
+        other.design = UUID()
+        let three = PartSceneView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        other.show(fixture, in: three)
+        #expect(simd_distance(PartCameraMemory.capture(try Self.eye(three), mesh: fixture).toward,
+                              PartMesh.reviewDirection) < 1e-3)
+    }
+
+    @Test func resetForgetsTheCamera() throws {
+        let model = AppModel(live: false)
+        var design = Design(name: "Mug")
+        design.items = [Item(kind: .render, mesh: try PartTests.fixture())]
+        model.designs = [design]
+        model.selection = design.id
+        let eye = SCNNode()
+        eye.camera = SCNCamera()
+        model.partCameras.remember(PartCameraMemory.capture(eye, mesh: "x"), for: design.id)
+        let before = model.partViewReset
+        model.resetPartView()
+        #expect(model.partCameras.camera(for: design.id) == nil)
+        #expect(model.partViewReset == before + 1)
+    }
+}
+
+// MARK: - The main window, drawn
+
+/// The main window in each placement, light and dark, drawn without a screen.
+/// With ATHENA_DESIGN_PNG set to a folder the pictures are written there to be
+/// looked at; with ATHENA_DESIGN_SCREEN set they are captured from the screen
+/// instead (SceneKit and Liquid Glass only draw there; needs Screen Recording).
+@MainActor
+@Suite(.serialized)
+struct DesignWindowRenderTests {
+    static func model(empty: Bool = false) throws -> AppModel {
+        let model = PartTests.running()
+        if !empty {
+            model.apply(["kind": "mesh", "session": PartTests.session.uuidString,
+                         "path": try PartTests.fixture(), "bodies": 2, "version": 1])
+        }
+        let i = try #require(model.index(of: PartTests.session))
+        model.designs[i].items.append(Item(kind: .text, text: "The mug stands on its coaster; the handle clears it by 4 mm."))
+        model.designs[i].items.append(Item(kind: .user, text: "Make the handle 5 mm thicker"))
+        if !empty {
+            model.designs[i].parameters = [Parameter(name: "wall", value: "3"), Parameter(name: "height", value: "95")]
+            model.designs[i].status = .finished
+            model.busySession = nil
+        }
+        return model
+    }
+
+    static func render(_ model: AppModel, as name: String, dark: Bool = false,
+                       size: CGSize = CGSize(width: 1200, height: 760),
+                       root: AnyView? = nil) -> NSBitmapImageRep? {
+        UserDefaults.standard.set(true, forKey: "onboarded")
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.isReleasedWhenClosed = false
+        let view = root ?? AnyView(ContentView())
+        window.contentViewController = NSHostingController(
+            rootView: view.environment(model).font(baseFont).tint(.primary))
+        window.setContentSize(size)
+        window.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        let environment = ProcessInfo.processInfo.environment
+        if let dir = environment["ATHENA_DESIGN_SCREEN"] {
+            window.setFrameOrigin(NSPoint(x: 40, y: 40))
+            window.orderFrontRegardless()
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            capture.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", "\(dir)/\(name).png"]
+            try? capture.run()
+            capture.waitUntilExit()
+            window.orderOut(nil)
+        }
+        guard let content = window.contentView?.superview ?? window.contentView,
+              let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return nil }
+        content.cacheDisplay(in: content.bounds, to: rep)
+        // SceneKit draws through Metal, which a cached bitmap leaves out: draw
+        // each part view's own scene, from its own camera, where it sits.
+        if let context = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            for scene in Self.sceneViews(in: content) where scene.scene != nil {
+                var frame = content.convert(scene.bounds, from: scene)
+                if content.isFlipped { frame.origin.y = content.bounds.height - frame.maxY }
+                let renderer = SCNRenderer(device: nil, options: nil)
+                renderer.scene = scene.scene
+                renderer.pointOfView = scene.pointOfView
+                renderer.snapshot(atTime: 0, with: CGSize(width: frame.width * 2, height: frame.height * 2),
+                                  antialiasingMode: .multisampling4X)
+                    .draw(in: frame)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        if let dir = environment["ATHENA_DESIGN_PNG"], let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+        window.close()
+        return rep
+    }
+
+    static func sceneViews(in view: NSView) -> [SCNView] {
+        (view as? SCNView).map { [$0] } ?? view.subviews.flatMap { sceneViews(in: $0) }
+    }
+
+    /// Whether any pixel in the right-hand *fraction* of the picture differs
+    /// from the chat's own plain background.
+    static func busyColumns(_ rep: NSBitmapImageRep, from: Double, to: Double) -> Int {
+        var count = 0
+        let y0 = Int(Double(rep.pixelsHigh) * 0.15), y1 = Int(Double(rep.pixelsHigh) * 0.85)
+        for x in Int(Double(rep.pixelsWide) * from)..<Int(Double(rep.pixelsWide) * to) {
+            for y in stride(from: y0, to: y1, by: 6) where (rep.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.85 {
+                count += 1
+                break
+            }
+        }
+        return count
+    }
+
+    @Test func eachPlacementDraws() throws {
+        for dark in [false, true] {
+            let suffix = dark ? "-dark" : ""
+            for placement in [DesignPlacement.side, .hidden, .full, .window] {
+                let model = try Self.model()
+                if model.designPlacement.placement != placement { model.designPlacement.choose(placement) }
+                #expect(model.designPlacement.placement == placement)
+                let rep = try #require(Self.render(model, as: "design-\(placement.rawValue)\(suffix)", dark: dark))
+                #expect(rep.pixelsWide >= 1200)
+            }
+            // The part in its own window, and the empty state while a run builds.
+            let model = try Self.model()
+            _ = try #require(Self.render(model, as: "design-own-window\(suffix)", dark: dark,
+                                         size: CGSize(width: 760, height: 640),
+                                         root: AnyView(DesignWindowContent())))
+            let empty = try Self.model(empty: true)
+            _ = try #require(Self.render(empty, as: "design-empty-building\(suffix)", dark: dark))
+        }
+    }
+
+    /// Settings > Shortcuts, with one key changed (its reset arrow showing).
+    @Test func theShortcutsSettingsDraw() throws {
+        for dark in [false, true] {
+            let model = try Self.model()
+            model.shortcuts.set(KeyCombo("k", [.command, .control]), for: .openBoard)
+            let rep = try #require(Self.render(model, as: "settings-shortcuts\(dark ? "-dark" : "")", dark: dark,
+                                               size: CGSize(width: 600, height: 460),
+                                               root: AnyView(ShortcutSettings())))
+            #expect(rep.pixelsWide >= 600)
+        }
+    }
+
+    /// Hidden leaves the chat the whole width; beside the chat puts the part in
+    /// the right-hand side of the window.
+    @Test func theSidePanelIsOnTheRight() throws {
+        let side = try Self.model()
+        let shown = try #require(Self.render(side, as: "design-side-probe"))
+        #expect(side.designPlacement.width == PlacementState.defaultWidth,
+                "laying the window out never writes the width; only a drag does")
+        let hidden = try Self.model()
+        hidden.designPlacement.choose(.hidden)
+        let none = try #require(Self.render(hidden, as: "design-hidden-probe"))
+        // The far right of the window: the part's header and parameter rows
+        // beside the chat, the empty margin of a centred chat without it.
+        #expect(Self.busyColumns(shown, from: 0.88, to: 0.99) > Self.busyColumns(none, from: 0.88, to: 0.99))
+    }
+}

@@ -54,6 +54,31 @@ as the review pictures: `mesh.colours` in the kernel is the one colour rule
 both read. The onboarding's second card asks for Fusion only when Fusion is
 the CAD in use.
 
+**The part is one view beside the chat, not a card in it (2026-11-04).** Each
+build used to append a 420 x 300 part card to the conversation, so the design
+was a small picture that scrolled away. The owner asked for something
+traditional, with the chat as the main view and the design as the second one,
+and explicitly not a full-screen part beside a chat. So there is one design
+view per window (`DesignView.swift`), in one of four places (`DesignPlacement`):
+hidden, beside the chat, filling the window, or in its own window; the chat
+keeps one "Part updated" line per run that brings it into sight. Two things are
+load-bearing:
+
+- **The side column is the app's own, not `.inspector`.** The inspector was
+  tried first. Laid out in a 1200 pt window it gave the part 270 pt against an
+  ideal of 440, and measuring the column to remember its width wrote that
+  squeezed width back, so a window laid out narrow for a moment would have
+  lost the width the person chose. `DesignSplit` draws the column itself and
+  writes the width only from a drag on its edge; a narrow window only draws
+  it narrower. Its chat is wrapped in its own `VStack`, because a `Divider`
+  takes its direction from the nearest stack and the chat's line under the
+  title bar stood upright through the middle of the conversation otherwise.
+- **One instance.** The placement is one value, so the part cannot be in the
+  main window and its own at once; the own window takes the part whenever it
+  appears (`windowOpened`) and closing it puts the part beside the chat. The
+  window scene is never restored by the system at launch: the remembered
+  placement decides, and the main window opens it.
+
 **The user chooses the CAD, and one function decides whether they may.**
 The picker is in the window's top right corner (`CADSwitcher`, in the look of
 Codex's "open in" control: the app in use by its icon, the others under a

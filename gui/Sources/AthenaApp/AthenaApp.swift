@@ -46,6 +46,15 @@ struct AthenaApp: App {
         .defaultSize(width: 1180, height: 800)
         .windowToolbarStyle(.unified)
 
+        // The part in a window of its own: the one instance while it is open
+        // (`DesignPlacement`). Never restored by the system at launch: the
+        // remembered placement decides, and the main window opens it.
+        Window("Part", id: "design") {
+            DesignWindowContent().environment(model).font(baseFont).tint(.primary)
+        }
+        .defaultSize(width: 760, height: 640)
+        .restorationBehavior(.disabled)
+
         Window("Pipeline Log", id: "log") {
             LogView().environment(model).font(baseFont)
         }
@@ -74,53 +83,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// Every toolbar command is also a menu command (HIG: toolbars can be hidden
-/// or customised, so they cannot be the only place a command lives).
+/// or customised, so they cannot be the only place a command lives). Every key
+/// comes from the registry (`ShortcutStore`), never from a literal here.
 struct DesignCommands: Commands {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
     /// Set while a board window is in front: ⌘N is a new view there.
     @FocusedValue(\.newBoardView) private var newBoardView
 
+    private var keys: ShortcutStore { model.shortcuts }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button(newBoardView == nil ? "New Design" : "New View") {
                 if let newBoardView { newBoardView() } else { model.newDesign() }
             }
-            .keyboardShortcut("n")
+            .shortcut(.newDesign, in: keys)
         }
         CommandGroup(after: .newItem) {
             Button("Attach a Photo or File…") {
                 NotificationCenter.default.post(name: .attachPhoto, object: nil)
             }
-            .keyboardShortcut("a", modifiers: [.command, .shift])
+            .shortcut(.attach, in: keys)
             Button("Remove Reference Photo") { model.setAttachment(nil) }
+                .shortcut(.removePhoto, in: keys)
                 .disabled(model.currentAttachment == nil)
             Button("Open Board") { model.openBoard() }
-                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .shortcut(.openBoard, in: keys)
             Divider()
             Button("Show Run Folder in Finder") {
                 if let dir = model.selected?.runDir {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
                 }
             }
+            .shortcut(.showRunFolder, in: keys)
             .disabled(model.selected?.runDir == nil)
             Divider()
             Menu("Export") {
                 ForEach(ExportFormat.allCases) { format in
                     Button(format.title) { model.exportPart(as: format) }
+                        .shortcut(.export(format), in: keys)
                 }
             }
             .disabled(!model.canExport)
         }
         CommandMenu("Design") {
             Button(model.busyDesign?.status == .paused ? "Resume" : "Pause") { model.togglePause() }
-                .keyboardShortcut("p", modifiers: [.command, .option])
+                .shortcut(.pause, in: keys)
                 .disabled(model.busySession == nil)
             Button("Stop") { model.stop() }
-                .keyboardShortcut(".")
+                .shortcut(.stop, in: keys)
                 .disabled(model.busySession == nil)
             Divider()
             Toggle("Keep Mac Awake During Runs", isOn: $model.keepAwake)
+                .shortcut(.keepAwake, in: keys)
             Divider()
             Picker("Build In", selection: model.cadSelection) {
                 CADChoices(choices: model.cad.choices)
@@ -128,15 +144,37 @@ struct DesignCommands: Commands {
             .disabled(!model.canChooseCAD)
             Divider()
             Button("Run a Demo Design") { model.runDemo() }
+                .shortcut(.demo, in: keys)
                 .disabled(model.busySession != nil)
         }
         // Replaces the system's own Show/Hide Sidebar so there is one item,
-        // with the shortcut most Mac apps use.
+        // with the shortcut most Mac apps use; the part's placements follow.
         CommandGroup(replacing: .sidebar) {
             Button(model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar") {
                 withAnimation(.smooth) { model.sidebarHidden.toggle() }
             }
-            .keyboardShortcut("b")
+            .shortcut(.toggleSidebar, in: keys)
+            Divider()
+            Menu("Part") {
+                ForEach(DesignPlacement.allCases, id: \.self) { placement in
+                    Toggle(placement.title, isOn: Binding(
+                        get: { model.designPlacement.placement == placement },
+                        set: { _ in withAnimation(.smooth) { model.designPlacement.choose(placement) } }))
+                        .shortcut(placement.command, in: keys)
+                }
+            }
+            Toggle("Select Faces", isOn: $model.pickingFaces)
+                .shortcut(.selectFaces, in: keys)
+                .disabled(!model.canPickFaces)
+            Button("Mark Up the Part") {
+                if let image = model.markUpImage { model.markUp(renderAt: image) }
+            }
+            .shortcut(.markUp, in: keys)
+            .disabled(model.markUpImage == nil)
+            Button("Reset the Part's View") { model.resetPartView() }
+                .shortcut(.resetPartView, in: keys)
+                .disabled(model.selected?.latestMeshPath == nil)
+            Divider()
         }
         // The first nine rows of the sidebar, as they are drawn.
         CommandMenu("Go") {
@@ -146,16 +184,18 @@ struct DesignCommands: Commands {
             }
             ForEach(Array(order.prefix(9).enumerated()), id: \.element.id) { index, design in
                 Button(design.name) { model.selectDesign(number: index + 1) }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                    .shortcut(.goTo(index + 1), in: keys)
             }
         }
         CommandGroup(replacing: .help) {
             Button("Welcome to Athena") { model.showWelcome = true }
+                .shortcut(.welcome, in: keys)
         }
         CommandGroup(before: .windowArrangement) {
             Button("Pipeline Log") { openWindow(id: "log") }
-                .keyboardShortcut("l", modifiers: [.command, .option])
+                .shortcut(.pipelineLog, in: keys)
             Button("Restart Pipeline") { model.startBridge() }
+                .shortcut(.restartPipeline, in: keys)
                 .disabled(model.busySession != nil)
             Divider()
         }

@@ -67,7 +67,8 @@ struct ConversationView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
-                ParameterList(design: design)
+                // With the part out of sight, its parameters stay reachable here.
+                if model.designPlacement.placement == .hidden { ParameterList(design: design) }
                 StatusBanner()
                 Composer(placeholder: placeholder)
             }
@@ -120,12 +121,6 @@ struct ItemView: View {
     let item: Item
     let design: Design
 
-    /// Only the part as it NOW stands can be marked up: the marks are about
-    /// that picture, and the pipeline is told so.
-    private var isLatestRender: Bool {
-        design.items.last { $0.kind == .render }?.id == item.id
-    }
-
     var body: some View {
         switch item.kind {
         case .user:
@@ -146,11 +141,9 @@ struct ItemView: View {
                 StageCard(run: run, ticking: design.status == .running && run.ended == nil)
             }
         case .render:
-            if let mesh = item.mesh, FileManager.default.fileExists(atPath: mesh) {
-                PartCard(mesh: mesh, image: item.image, markUpAllowed: isLatestRender)
-            } else if let path = item.image {
-                RenderCard(path: path, fromKernel: model.cad.isKernel, markUpAllowed: isLatestRender)
-            }
+            // The part itself is in the design view, once; the chat says
+            // where it changed, and the line brings the part into sight.
+            PartUpdatedRow(item: item, design: design)
         case .question:
             QuestionCard(question: item.text, answered: item.answered)
         case .error:
@@ -358,49 +351,6 @@ struct Collapsible<Content: View>: View {
             .opacity(expanded ? 1 : 0)
             .allowsHitTesting(expanded)
             .accessibilityHidden(!expanded)
-    }
-}
-
-/// Fusion's render, as Athena's own message on the leading side.
-struct RenderCard: View {
-    let path: String
-    /// The picture came from Athena's own CAD rather than from Fusion.
-    var fromKernel = false
-    var markUpAllowed = false
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 6) {
-                if let image = NSImage(contentsOfFile: path) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: 420, maxHeight: 300)
-                        .clipShape(.rect(cornerRadius: 12))
-                        .card()
-                        .onTapGesture(count: 2) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-                        .contextMenu {
-                            Button("Open in Preview") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-                            Button("Show in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                            }
-                            Button("Copy Image") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.writeObjects([image])
-                            }
-                        }
-                }
-                Text(fromKernel ? "Latest picture of the part · double-click to open"
-                                : "Latest render from Fusion · double-click to open")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 4)
-                if markUpAllowed { MarkUpButton(image: path).padding(.leading, 4) }
-            }
-            Spacer(minLength: 80)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Render of the part")
     }
 }
 
@@ -846,7 +796,7 @@ struct Composer: View {
                             .frame(width: 28, height: 28)
                             .background(.primary, in: .circle)
                     }
-                    .help("Stop the run (⌘.)")
+                    .help("Stop the run" + model.shortcuts.hint(.stop))
                     .accessibilityLabel("Stop")
                 } else {
                     Button(action: send) {
@@ -859,8 +809,8 @@ struct Composer: View {
                     // Not `.disabled`: that dims the whole button a second time,
                     // and the + beside it would no longer match. `send()`
                     // ignores an empty draft.
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help("Send (↩)")
+                    .shortcut(.send, in: model.shortcuts)
+                    .help("Send" + model.shortcuts.hint(.send))
                     .accessibilityLabel("Send")
                 }
             }
@@ -1266,22 +1216,6 @@ extension Notification.Name {
     static let attachPhoto = Notification.Name("AthenaAttachPhoto")
 }
 
-/// Turns face picking on the part card on and off.
-struct SelectFacesButton: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Button { model.pickingFaces.toggle() } label: {
-            Label(model.pickingFaces ? "Done selecting" : "Select faces",
-                  systemImage: "cursorarrow.click.2")
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 14))
-        .foregroundStyle(model.pickingFaces ? Color(nsColor: PartMesh.accent) : .secondary)
-        .help("Click faces of the part to show what a change is about. Shift-click adds more.")
-    }
-}
-
 /// The faces picked, each in words, and a way to let go of them.
 struct PickedFaces: View {
     @Environment(AppModel.self) private var model
@@ -1302,23 +1236,6 @@ struct PickedFaces: View {
         .padding(.leading, 4)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Selected faces: " + faces.map(\.face.label).joined(separator: "; "))
-    }
-}
-
-/// "Mark up" under the part's latest picture: draw on it to show where a
-/// change goes. Opens the canvas editor on that picture.
-struct MarkUpButton: View {
-    @Environment(AppModel.self) private var model
-    let image: String
-
-    var body: some View {
-        Button { model.markUp(renderAt: image) } label: {
-            Label("Mark up", systemImage: "pencil.tip.crop.circle")
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 14))
-        .foregroundStyle(.secondary)
-        .help("Draw on this picture to show where a change goes")
     }
 }
 

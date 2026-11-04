@@ -311,11 +311,13 @@ enum PartMesh {
     }
 }
 
-/// An `SCNView` that turns the part when dragged and leaves the scroll wheel
-/// to the conversation it sits in. While `picking`, a click that did not move
-/// is reported (`onClick`) as well as handled: dragging still turns the part.
+/// An `SCNView` that turns the part when dragged. Inside a scrolling view it
+/// leaves the scroll wheel to it (`passesScroll`); on its own it zooms. While
+/// `picking`, a click that did not move is reported (`onClick`) as well as
+/// handled: dragging still turns the part.
 final class PartSceneView: SCNView {
     var onClick: ((CGPoint, Bool) -> Void)?
+    var passesScroll = true
     var picking = false {
         didSet {
             if picking != oldValue { window?.invalidateCursorRects(for: self) }
@@ -324,7 +326,14 @@ final class PartSceneView: SCNView {
     private var pressedAt: CGPoint?
 
     override func scrollWheel(with event: NSEvent) {
-        nextResponder?.scrollWheel(with: event)
+        if passesScroll {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
+        // Up (or a two-finger push away) brings the part closer.
+        guard let camera = pointOfView?.camera, event.scrollingDeltaY != 0 else { return }
+        let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.scrollingDeltaY / 20
+        camera.orthographicScale = min(max(camera.orthographicScale * (1 - step), 0.5), 100_000)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -357,6 +366,14 @@ struct PartView: NSViewRepresentable {
     /// A face was clicked; the Bool is whether shift was held. Nil for a
     /// click that hit no face.
     var onPick: ((SelectedFace?, Bool) -> Void)?
+    /// Where the camera is kept between views of the same design, and which
+    /// design this is. Without them every new view starts from the review
+    /// pictures' direction.
+    var memory: PartCameraMemory?
+    var design: UUID?
+    /// Bumped to put the view back where it started.
+    var reset = 0
+    var passesScroll = true
 
     func makeNSView(context: Context) -> PartSceneView {
         let view = PartSceneView()
@@ -364,20 +381,45 @@ struct PartView: NSViewRepresentable {
         view.antialiasingMode = .multisampling4X
         view.backgroundColor = PartMesh.paper
         view.defaultCameraController.interactionMode = .orbitTurntable
-        context.coordinator.attach(view)
-        context.coordinator.show(path, in: view)
-        context.coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
+        view.passesScroll = passesScroll
+        let coordinator = context.coordinator
+        coordinator.memory = memory
+        coordinator.design = design
+        coordinator.reset = reset
+        coordinator.attach(view)
+        coordinator.show(path, in: view)
+        coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
         return view
     }
 
     func updateNSView(_ view: PartSceneView, context: Context) {
-        context.coordinator.show(path, in: view)
-        context.coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
+        let coordinator = context.coordinator
+        view.passesScroll = passesScroll
+        if coordinator.design != design {
+            // Another design: keep where this one was being looked at.
+            coordinator.remember(view)
+            coordinator.design = design
+            coordinator.forceReload()
+        }
+        if coordinator.reset != reset {
+            coordinator.reset = reset
+            coordinator.forceReload()
+        }
+        coordinator.show(path, in: view)
+        coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
+    }
+
+    static func dismantleNSView(_ view: PartSceneView, coordinator: Coordinator) {
+        // Moving to another window, or the pane closing: keep the camera.
+        coordinator.remember(view)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator {
+        var memory: PartCameraMemory?
+        var design: UUID?
+        var reset = 0
         private var shown: String?
         private var bodies: [PartBody] = []
         private var drawn: [SelectedFace] = []
@@ -390,11 +432,21 @@ struct PartView: NSViewRepresentable {
             }
         }
 
+        /// Keep how the part is being looked at now, for the next view of it.
+        func remember(_ view: SCNView) {
+            guard let memory, let design, let shown, let eye = view.pointOfView, view.scene != nil else { return }
+            memory.remember(PartCameraMemory.capture(eye, mesh: shown), for: design)
+        }
+
+        func forceReload() { shown = nil }
+
         /// Load the file once per path. A new mesh arrives under a new
         /// path, so the same path is the same part and the user's view of
-        /// it is left where they turned it.
+        /// it is left where they turned it. A NEW mesh of the same design is
+        /// looked at from where the last one was, fitted to its own size.
         func show(_ path: String, in view: SCNView) {
             guard shown != path else { return }
+            if shown != nil { remember(view) }
             shown = path
             drawn = []
             guard let loaded = PartMesh.cached(path: path) else {
@@ -403,9 +455,20 @@ struct PartView: NSViewRepresentable {
                 return
             }
             bodies = loaded
-            let scene = PartMesh.scene(bodies)
+            let saved = design.flatMap { memory?.camera(for: $0) }
+            let scene: SCNScene
+            if let saved, saved.mesh != path {
+                scene = PartMesh.scene(bodies, toward: saved.toward, up: saved.up)
+            } else {
+                scene = PartMesh.scene(bodies)
+            }
+            let eye = scene.rootNode.childNode(withName: "camera", recursively: false)
+            if let saved, saved.mesh == path, let eye {
+                eye.transform = saved.transform
+                eye.camera?.orthographicScale = saved.scale
+            }
             view.scene = scene
-            view.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: false)
+            view.pointOfView = eye
         }
 
         func update(_ view: PartSceneView, picking: Bool, selected: [SelectedFace],
@@ -432,59 +495,5 @@ struct PartView: NSViewRepresentable {
             }
             return nil
         }
-    }
-}
-
-/// The part in the conversation: drag to turn it.
-struct PartCard: View {
-    @Environment(AppModel.self) private var model
-    let mesh: String
-    let image: String?
-    var markUpAllowed = false
-    /// Bumped to put the view back where it started.
-    @State private var reset = 0
-
-    /// Only the part as it now stands has faces to pick, and only when the
-    /// kernel said what they are.
-    private var canPick: Bool { markUpAllowed && PartMesh.hasFaces(path: mesh) }
-    private var picking: Bool { canPick && model.pickingFaces }
-    private var picked: [SelectedFace] { model.selectedFaces(inMesh: mesh) }
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 6) {
-                PartView(path: mesh, picking: picking, selected: picked) { face, additive in
-                    model.pickFace(face, inMesh: mesh, additive: additive)
-                }
-                    .id(reset)
-                    .frame(width: 420, height: 300)
-                    .clipShape(.rect(cornerRadius: 12))
-                    .card()
-                    .onTapGesture(count: 2) { reset += 1 }
-                    .contextMenu {
-                        Button("Reset View") { reset += 1 }
-                        if let image {
-                            Button("Open the Picture in Preview") {
-                                NSWorkspace.shared.open(URL(fileURLWithPath: image))
-                            }
-                        }
-                    }
-                Text("The part as built · drag to turn, double-click to reset")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 4)
-                if markUpAllowed {
-                    HStack(spacing: 16) {
-                        if let image { MarkUpButton(image: image) }
-                        if canPick { SelectFacesButton() }
-                    }
-                    .padding(.leading, 4)
-                }
-                if !picked.isEmpty { PickedFaces(faces: picked) }
-            }
-            Spacer(minLength: 80)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("The part, in three dimensions")
     }
 }
