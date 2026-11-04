@@ -174,10 +174,13 @@ struct DesignPane: View {
     }
 }
 
-/// The pane's one header row.
+/// The pane's one header row: what it is, the part's own tools, and two
+/// controls, no more. Expand fills the window (and comes back); everything
+/// else about where the part goes is in the "…" menu, the toolbar's toggle
+/// (show or hide) and the View menu. There is no close button: the toolbar's
+/// toggle is the one way to put the pane away, as in Codex and Claude Code.
 struct PaneHeader: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismissWindow) private var dismissWindow
     let design: Design?
     let inOwnWindow: Bool
 
@@ -197,15 +200,8 @@ struct PaneHeader: View {
             Spacer(minLength: 8)
             if design?.latestRenderItem != nil {
                 PartActions()
-                Divider().frame(height: 14).padding(.horizontal, 4)
             }
-            if inOwnWindow {
-                PaneIconButton("Put Back Beside the Chat" + keys.hint(.designWindow),
-                               symbol: "arrow.down.right.and.arrow.up.left") {
-                    store.returnToMainWindow()
-                    dismissWindow(id: "design")
-                }
-            } else {
+            if !inOwnWindow {
                 if store.placement == .full {
                     PaneIconButton("Back to the Chat (Esc)", symbol: "arrow.down.right.and.arrow.up.left") {
                         withAnimation(.smooth) { _ = store.escape() }
@@ -216,20 +212,56 @@ struct PaneHeader: View {
                         withAnimation(.smooth) { store.choose(.full) }
                     }
                 }
-                PaneIconButton("Open in Its Own Window" + keys.hint(.designWindow),
-                               symbol: "macwindow.on.rectangle") {
-                    store.choose(.window)
-                }
-                PaneIconButton("Close" + keys.hint(.designHidden), symbol: "xmark") {
-                    withAnimation(.smooth) { store.choose(.hidden) }
-                }
             }
+            PaneMoreMenu(inOwnWindow: inOwnWindow)
         }
         // In its own window the title bar is hidden and the window's buttons
         // sit in this row, at its leading end.
         .padding(.leading, inOwnWindow ? 78 : 14)
         .padding(.trailing, 8)
         .frame(height: inOwnWindow ? 38 : 40)
+    }
+}
+
+/// The header's "…": the rest of what can be done with the part and where it
+/// goes, each with its key from the registry.
+struct PaneMoreMenu: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismissWindow) private var dismissWindow
+    let inOwnWindow: Bool
+
+    var body: some View {
+        let store = model.designPlacement
+        let keys = model.shortcuts
+        Menu {
+            Button("Reset the View") { model.resetPartView() }
+                .shortcut(.resetPartView, in: keys)
+                .disabled(model.selected?.latestMeshPath == nil)
+            Divider()
+            if inOwnWindow {
+                Button("Put Back Beside the Chat") {
+                    store.returnToMainWindow()
+                    dismissWindow(id: "design")
+                }
+                .shortcut(.designWindow, in: keys)
+            } else {
+                Button("Open in Its Own Window") { store.choose(.window) }
+                    .shortcut(.designWindow, in: keys)
+                Button("Hide the Part") { withAnimation(.smooth) { store.choose(.hidden) } }
+                    .shortcut(.designHidden, in: keys)
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: 26, height: 24)
+                .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(PaneIconStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More")
+        .accessibilityLabel("More")
     }
 }
 
@@ -274,8 +306,8 @@ struct PaneIconStyle: ButtonStyle {
     }
 }
 
-/// The part's own tools: Select Faces, Mark Up, Reset View. Each is also a
-/// View menu command with its key.
+/// The part's own tools: Select Faces and Mark Up. Each is also a View menu
+/// command with its key. Reset View is in the "…" menu and on a double-click.
 struct PartActions: View {
     @Environment(AppModel.self) private var model
 
@@ -291,12 +323,6 @@ struct PartActions: View {
             PaneIconButton("Mark Up: draw where a change goes" + keys.hint(.markUp),
                            symbol: "pencil.tip.crop.circle") {
                 model.markUp(renderAt: image)
-            }
-        }
-        if model.selected?.latestMeshPath != nil {
-            PaneIconButton("Reset the View (or double-click the part)" + keys.hint(.resetPartView),
-                           symbol: "arrow.counterclockwise") {
-                model.resetPartView()
             }
         }
     }

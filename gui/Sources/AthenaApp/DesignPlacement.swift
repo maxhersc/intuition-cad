@@ -65,13 +65,25 @@ struct PlacementState: Equatable {
     static let inset: Double = 10
 
     /// A width for the side panel that fits: between the minimum and the
-    /// maximum, and leaving the chat its own minimum in a window *window* wide.
+    /// maximum, and leaving the chat its own minimum in an area *window* wide.
+    /// The grip and the inset on the panel's far side are counted: leaving
+    /// them out let a panel dragged wide run past the window's edge.
     static func clamp(_ width: Double, window: Double? = nil) -> Double {
         var upper = maxWidth
-        if let window { upper = min(upper, window - chatMinWidth) }
+        if let window { upper = min(upper, window - chatMinWidth - 2 * inset) }
         upper = max(upper, minWidth)
         guard width.isFinite else { return defaultWidth }
         return min(max(width, minWidth), upper)
+    }
+
+    /// The width the panel is DRAWN at in an area *window* wide: the stored
+    /// width, clamped, and never more than the area has. In an area too
+    /// narrow for both the chat's minimum and the panel's, the two share it,
+    /// so nothing is pushed out of the window (the sidebar included).
+    static func drawnWidth(_ width: Double, window: Double) -> Double {
+        let room = window - 2 * inset
+        if room - chatMinWidth >= minWidth { return clamp(width, window: window) }
+        return max(0, min(clamp(width), room / 2))
     }
 
     /// Go to *target*. Asking for the placement already in use goes back:
