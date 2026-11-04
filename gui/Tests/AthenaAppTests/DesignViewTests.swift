@@ -219,12 +219,12 @@ struct DesignViewTests {
 
         #expect(content.contains("DesignSplit {"), "the chat and the part beside it")
         // macOS 26: the part floats on Liquid Glass, inset from the window's
-        // edges, beside the chat and when it fills the window; its own window
-        // floats above the main one.
+        // edges, beside the chat and when it fills the window. Its own window
+        // is a normal window: it does not float above every app.
         #expect(content.components(separatedBy: ".floatingPanel()").count - 1 == 2)
         #expect(content.contains("Color.clear.glassEffect(.regular, in: shape)"))
         let app = try String(contentsOf: Self.sources.appendingPathComponent("AthenaApp.swift"), encoding: .utf8)
-        #expect(app.contains(".windowLevel(.floating)"))
+        #expect(!app.contains(".windowLevel("), "the part's own window is a normal window")
     }
 
     /// Every build the run makes leaves ONE item in the chat, updated in place,

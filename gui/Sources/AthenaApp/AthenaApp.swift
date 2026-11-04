@@ -54,9 +54,8 @@ struct AthenaApp: App {
         }
         .defaultSize(width: 560, height: 480)
         .restorationBehavior(.disabled)
-        // It floats above the main window, so the part stays in sight while
-        // the chat has the focus.
-        .windowLevel(.floating)
+        // A normal window, not one that floats above every app: the owner
+        // chose that over keeping it on top (2026-11-04).
         .windowStyle(.hiddenTitleBar)
 
         Window("Pipeline Log", id: "log") {

@@ -69,8 +69,9 @@ load-bearing:
   Glass (`FloatingPanel`), with the part drawn straight on the glass (the
   SceneKit view's background is clear). The glass is a background LAYER, not
   wrapped round the pane: wrapped, the pane's text and icons turned vibrant
-  and drew wrong. Its own window has a hidden title bar, a material
-  background and floats above the main window (`windowLevel(.floating)`).
+  and drew wrong. Its own window has a hidden title bar and a material
+  background, and is a normal window: a floating one (above every app) was
+  built and the owner chose a normal one instead.
   The owner first asked for it to work like Codex's and Claude Code's side
   panes (one bare toggle at the trailing end of the toolbar, a slim header of
   hover icons: tools, fill, pop out, close), then for the floating glass.
