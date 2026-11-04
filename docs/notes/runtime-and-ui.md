@@ -64,6 +64,17 @@ hidden, beside the chat, filling the window, or in its own window; the chat
 keeps one "Part updated" line per run that brings it into sight. Two things are
 load-bearing:
 
+- **The part floats, macOS 26 style.** Beside the chat and when it fills the
+  window it is a panel inset from the window's edges, rounded, on Liquid
+  Glass (`FloatingPanel`), with the part drawn straight on the glass (the
+  SceneKit view's background is clear). The glass is a background LAYER, not
+  wrapped round the pane: wrapped, the pane's text and icons turned vibrant
+  and drew wrong. Its own window has a hidden title bar and a material
+  background, and is a normal window: a floating one (above every app) was
+  built and the owner chose a normal one instead.
+  The owner first asked for it to work like Codex's and Claude Code's side
+  panes (one bare toggle at the trailing end of the toolbar, a slim header of
+  hover icons: tools, fill, pop out, close), then for the floating glass.
 - **The side column is the app's own, not `.inspector`.** The inspector was
   tried first. Laid out in a 1200 pt window it gave the part 270 pt against an
   ideal of 440, and measuring the column to remember its width wrote that

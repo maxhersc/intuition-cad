@@ -59,8 +59,10 @@ struct PlacementState: Equatable {
     /// chat is left beside it.
     static let minWidth: Double = 300
     static let maxWidth: Double = 1000
-    static let chatMinWidth: Double = 380
+    static let chatMinWidth: Double = 460
     static let defaultWidth: Double = 440
+    /// How far the floating panel stands in from the window's edges.
+    static let inset: Double = 10
 
     /// A width for the side panel that fits: between the minimum and the
     /// maximum, and leaving the chat its own minimum in a window *window* wide.
@@ -87,6 +89,18 @@ struct PlacementState: Equatable {
         // From full to the own window and back: the way back is still to
         // where full was entered from.
         placement = target
+    }
+
+    /// The toolbar's one button, as Codex's and Claude Code's panel toggles
+    /// work: show the part beside the chat, or put it away. From full it puts
+    /// the part away and the chat comes back; its own window is left open
+    /// (the button brings that window forward instead).
+    mutating func toggle() {
+        switch placement {
+        case .hidden: placement = .side
+        case .side, .full: placement = .hidden
+        case .window: break
+        }
     }
 
     /// Esc: out of full, back to where it was. Nothing anywhere else.
@@ -160,6 +174,7 @@ final class DesignPlacementStore {
     var placement: DesignPlacement { state.placement }
 
     func choose(_ target: DesignPlacement) { state.choose(target) }
+    func toggle() { state.toggle() }
     @discardableResult func escape() -> Bool { state.escape() }
     func windowClosed() { state.windowClosed() }
     func windowOpened() { state.windowOpened() }

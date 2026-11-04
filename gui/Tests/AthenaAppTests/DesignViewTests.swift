@@ -100,6 +100,21 @@ struct DesignPlacementTests {
         #expect(closed.placement == .full)
     }
 
+    /// The toolbar's one button: show beside the chat, or put the part away.
+    @Test func theToolbarToggleShowsAndHides() {
+        var s = PlacementState()
+        s.toggle()
+        #expect(s.placement == .hidden)
+        s.toggle()
+        #expect(s.placement == .side)
+        s.choose(.full)
+        s.toggle()
+        #expect(s.placement == .hidden, "from full it puts the part away and the chat comes back")
+        s.choose(.window)
+        s.toggle()
+        #expect(s.placement == .window, "its own window stays open; the button brings it forward")
+    }
+
     @Test func revealBringsAHiddenPartIntoSight() {
         var s = PlacementState()
         s.choose(.hidden)
@@ -149,7 +164,7 @@ struct DesignPlacementTests {
         let first = DesignPlacementStore(defaults: defaults)
         first.choose(.hidden)
         first.choose(.full)
-        first.setWidth(9999, window: 1400)
+        first.setWidth(9999, window: 1600)
         #expect(first.width == 1000)
         first.setWidth(512)
         let second = DesignPlacementStore(defaults: defaults)
@@ -195,12 +210,21 @@ struct DesignViewTests {
         #expect(!conversation.contains("RenderCard("))
         #expect(!conversation.contains("PartView("))
         #expect(conversation.contains("PartUpdatedRow(item: item, design: design)"))
+        let content = try String(contentsOf: Self.sources.appendingPathComponent("ContentView.swift"), encoding: .utf8)
+        #expect(content.contains("DesignPaneToggle()"), "one toggle at the window's trailing end, no dropdown")
         for (name, text) in try ShortcutTests.sourceFiles() {
             #expect(!text.contains("struct PartCard"), "\(name) still defines the part card")
             #expect(!text.contains("struct RenderCard"), "\(name) still defines the render card")
         }
-        let content = try String(contentsOf: Self.sources.appendingPathComponent("ContentView.swift"), encoding: .utf8)
+
         #expect(content.contains("DesignSplit {"), "the chat and the part beside it")
+        // macOS 26: the part floats on Liquid Glass, inset from the window's
+        // edges, beside the chat and when it fills the window. Its own window
+        // is a normal window: it does not float above every app.
+        #expect(content.components(separatedBy: ".floatingPanel()").count - 1 == 2)
+        #expect(content.contains("Color.clear.glassEffect(.regular, in: shape)"))
+        let app = try String(contentsOf: Self.sources.appendingPathComponent("AthenaApp.swift"), encoding: .utf8)
+        #expect(!app.contains(".windowLevel("), "the part's own window is a normal window")
     }
 
     /// Every build the run makes leaves ONE item in the chat, updated in place,
@@ -431,15 +455,18 @@ struct DesignWindowRenderTests {
         (view as? SCNView).map { [$0] } ?? view.subviews.flatMap { sceneViews(in: $0) }
     }
 
-    /// Whether any pixel in the right-hand *fraction* of the picture differs
-    /// from the chat's own plain background.
-    static func busyColumns(_ rep: NSBitmapImageRep, from: Double, to: Double) -> Int {
+    /// How many columns between *from* and *to* (fractions of the width) hold
+    /// the part's own blue-grey: nothing in the chat is that colour.
+    static func partColumns(_ rep: NSBitmapImageRep, from: Double, to: Double) -> Int {
         var count = 0
-        let y0 = Int(Double(rep.pixelsHigh) * 0.15), y1 = Int(Double(rep.pixelsHigh) * 0.85)
-        for x in Int(Double(rep.pixelsWide) * from)..<Int(Double(rep.pixelsWide) * to) {
-            for y in stride(from: y0, to: y1, by: 6) where (rep.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.85 {
-                count += 1
-                break
+        let y0 = Int(Double(rep.pixelsHigh) * 0.1), y1 = Int(Double(rep.pixelsHigh) * 0.9)
+        for x in stride(from: Int(Double(rep.pixelsWide) * from), to: Int(Double(rep.pixelsWide) * to), by: 2) {
+            for y in stride(from: y0, to: y1, by: 4) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                if c.blueComponent - c.redComponent > 0.06 && c.blueComponent > 0.5 && c.blueComponent < 0.95 {
+                    count += 1
+                    break
+                }
             }
         }
         return count
@@ -487,8 +514,7 @@ struct DesignWindowRenderTests {
         let hidden = try Self.model()
         hidden.designPlacement.choose(.hidden)
         let none = try #require(Self.render(hidden, as: "design-hidden-probe"))
-        // The far right of the window: the part's header and parameter rows
-        // beside the chat, the empty margin of a centred chat without it.
-        #expect(Self.busyColumns(shown, from: 0.88, to: 0.99) > Self.busyColumns(none, from: 0.88, to: 0.99))
+        #expect(Self.partColumns(shown, from: 0.6, to: 1) > 50, "the part is drawn on the right")
+        #expect(Self.partColumns(none, from: 0, to: 1) == 0, "and nowhere when it is hidden")
     }
 }

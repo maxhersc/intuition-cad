@@ -52,8 +52,11 @@ struct AthenaApp: App {
         Window("Part", id: "design") {
             DesignWindowContent().environment(model).font(baseFont).tint(.primary)
         }
-        .defaultSize(width: 760, height: 640)
+        .defaultSize(width: 560, height: 480)
         .restorationBehavior(.disabled)
+        // A normal window, not one that floats above every app: the owner
+        // chose that over keeping it on top (2026-11-04).
+        .windowStyle(.hiddenTitleBar)
 
         Window("Pipeline Log", id: "log") {
             LogView().environment(model).font(baseFont)

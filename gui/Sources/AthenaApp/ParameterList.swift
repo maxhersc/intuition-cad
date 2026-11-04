@@ -13,10 +13,21 @@ struct ParameterList: View {
     var body: some View {
         if !design.parameters.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Button(expanded ? "Hide parameters" : "Parameters (\(design.parameters.count))") {
+                Button {
                     withAnimation(.snappy) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                        Text("Parameters")
+                        Text("\(design.parameters.count)").foregroundStyle(.tertiary)
+                    }
+                    .contentShape(.rect)
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(expanded ? "Hide parameters" : "Show \(design.parameters.count) parameters")
                 if expanded {
                     ForEach(design.parameters, id: \.name) { parameter in
                         ParameterRow(design: design, parameter: parameter)
