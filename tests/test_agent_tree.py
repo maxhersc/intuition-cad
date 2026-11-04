@@ -500,6 +500,17 @@ try:
     check("stopping twice is harmless", "already stopped" in T(tree, "stop", child="l1")[0])
     tree.close()
 
+    # the parent sees the stop AT ONCE, whatever the threads are still doing
+    tree = make()
+    lead_ = add_node(tree, "lead", "lead", tree.root, "frame")
+    kid = add_node(tree, "kid", "worker", lead_, level=3)
+    text, bad = T(tree, "stop", child="lead")
+    check("stop marks the lead and everything below it stopped immediately, before any thread reacts",
+          lead_.state == "stopped" and kid.state == "stopped" and kid.stop.is_set()
+          and "Stopped lead and 1 below it" in text, f"{lead_.state} {kid.state}: {text}")
+    check("  ...and unblocks a child that was waiting on a question", kid.answered.is_set())
+    tree.close()
+
     # ═══════════════════════════════════════════════════════════════════════
     section("a child's question: answered, unanswered, and from the root")
     # ═══════════════════════════════════════════════════════════════════════
@@ -614,6 +625,33 @@ try:
     tree.close()
     delegate.MAX_TURNS = saved_turns[0]
 
+    # the root's own gate, with nothing else able to stop it
+    tree = make(tokens=10_000, client=TaggedClient({}))
+    tree.root._own, tree.root.headroom = 7000, 200
+    tree.root_gate()
+    check("the root may call while spent + reserved + its largest call fit its budget", True)
+    tree.root._own = 9900
+    try:
+        tree.root_gate()
+        raised = ""
+    except budget.BudgetExhausted as exc:
+        raised = str(exc)
+    check("the root is stopped BEFORE the call that would pass the tree's budget, saying so",
+          "the tree's tokens" in raised and "10,000" in raised, raised)
+    llm._client = TaggedClient({"TAG-HELD": [reply(("ask_parent", {"question": "hold"}))]})
+    tree.root._own = 100
+    T(tree, "spawn", role="worker", kind="research", name="held", tokens=4000, instruction="TAG-HELD x")
+    until(lambda: tree.nodes["held"].state == "waiting")
+    tree.root._own = 6000       # alone it would fit (6,000 + 200 < 10,000)
+    try:
+        tree.root_gate()
+        raised = ""
+    except budget.BudgetExhausted as exc:
+        raised = str(exc)
+    check("  ...tokens reserved for a live child count against the root",
+          "4,000 spent or reserved below it" in raised, raised)
+    tree.close()
+
     # ═══════════════════════════════════════════════════════════════════════
     section("caps refuse cleanly: depth, live agents, kernels, sections")
     # ═══════════════════════════════════════════════════════════════════════
@@ -648,6 +686,11 @@ try:
     text, bad = T(tree, "spawn", role="worker", kind="component", name="r3", tokens=5000,
                   instruction="TAG-C5 w")
     check("  ...and a slot frees when one stops", not bad, text)
+    lone = add_node(tree, "last", "lead", tree.root, "arms", level=3)
+    text, bad = tree.tool(lone, "spawn", {"role": "worker", "kind": "component", "tokens": 5000,
+                                           "instruction": "TAG-C4 x"})
+    check("depth: even a lead on the LAST level cannot start a worker below it",
+          bad and "depth cap" in text and "3 levels" in text, text)
     tree.close()
     tree = make(caps=agent_tree.Caps(depth=2), with_contract=True)
     text, bad = T(tree, "spawn", role="lead", section="frame", instruction="TAG-D1 x")
@@ -765,6 +808,16 @@ try:
     check("a lead that crashes takes its workers with it", terminal(x3) and x3.state == "failed"
           and until(lambda: x3w.state == "stopped" and not x3w.thread.is_alive()), f"{x3.state} {x3w.state}")
     check("  ...and the root's design is as the one successful apply left it", len(site.bodies) == 1)
+    tree.close()
+    client = TaggedClient({"TAG-DIE": [reply(ext("Half", 10, 10, 10))]})
+    tree = make(pool=pool, client=client)
+    T(tree, "spawn", role="worker", kind="component", name="die", tokens=20_000, instruction="TAG-DIE go")
+    check("a thread that dies on something that is not an Exception (the scripted model ran out) "
+          "reads as FAILED, never as done",
+          terminal(tree.nodes["die"]) and tree.nodes["die"].state == "failed"
+          and "without a result" in tree.nodes["die"].reason
+          and "FAILED" in T(tree, "collect", child="die")[0],
+          str((tree.nodes["die"].state, tree.nodes["die"].reason)))
     tree.close()
     check("closing the tree leaves no tree thread running",
           not [t for t in threading.enumerate() if t.name.startswith("tree-") and t.is_alive()])

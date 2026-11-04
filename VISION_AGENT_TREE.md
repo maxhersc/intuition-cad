@@ -1,8 +1,9 @@
 # Vision 1: a tree of agents for big designs
 
-Status: **vision, nothing here is built.** Written 2026-10-31. It says where the
-owner wants large designs to go and proposes how to get there. It is not a
-decision record, and the open questions at the end are still open.
+Status: **vision; one vertical slice is built** (see **Built** at the end).
+Written 2026-10-31. It says where the owner wants large designs to go and
+proposes how to get there. It is not a decision record, and the open questions
+at the end are still open.
 
 ## The goal
 
@@ -123,3 +124,82 @@ that matters ends up in the contract, so it doesn't stay buried in a conversatio
 5. How does this fit with removing the pipeline? `FRONTIER.md` §7 plans to delete
    the stages if B wins. The tree would be a new structure, built from one-agent
    leads, and not the old stages in a new form.
+
+## Built (2026-11-04, `AI_CAD_AGENT=tree`, condition `T`)
+
+One working vertical slice, not a framework. `contract.py` (the contract),
+`agent_tree.py` (the tree), `tests/test_agent_tree.py` (scripted models, fake
+pool) and `tests/test_kernel_agent_tree.py` (real kernel, real pool). Default
+off; nothing changes for B, B2 or the pipeline.
+
+**What exists**
+
+- **The root is the one agent** (`one_agent.py`) with nine more tools: `spawn`,
+  `message`, `status`, `wait`, `stop`, `collect`, `apply`, `integrate`,
+  `contract`. A section **lead** gets the same nine plus `ask_parent`; a
+  **worker** gets its job tools (`delegate.py`'s, reused by subclassing
+  `delegate._Worker`) plus `ask_parent`. No child has `ask_user`: only the root
+  talks to the user.
+- **A lead controls only its own children.** `message`, `stop`, `collect` and
+  `apply` on a grandchild or a sibling's child are refused. Siblings never chat.
+- **The contract** (`contract.py`): sections (an envelope box in mm, the bodies
+  each will make, an optional token budget), interfaces (one owner, the users, a
+  spec of numbers), change requests and rechecks. A request by anyone but the
+  owner is **held**; only the owner or the root decides; an accepted change
+  marks the owner, every user and the requester to recheck and tells them. The
+  root writes it once, before any lead starts. It lives for one turn and is not
+  in the `.athena` file.
+- **Questions go up, answers come down.** `ask_parent` blocks the child until the
+  parent `message`s it (or a time passes); `wait` returns when a child asks or
+  ends, so the parent does not poll.
+- **Parallel, on forks.** Each child that needs a copy forks its parent's design
+  into a `kernel_pool` member (`KernelPool.fork(source=)` is new: a sub-lead's
+  workers copy the lead's section as it stands). Nothing a child does reaches its
+  parent's part; the parent `apply`s a fragment through its own action path (the
+  root's `_Run.action`, so it lands in the recipe), step by step, and a step that
+  fails stops it and says how far it got. A child that crashes changes nothing.
+- **Budgets are carved.** A child's tokens are reserved out of its parent's and
+  what it does not spend comes back; a node stops itself before a call that
+  would pass its budget (spent + reserved for its children + its largest call so
+  far) and takes its subtree with it, so the tree cannot pass the root's budget
+  (the pipeline's token ceiling when one is set, else `AI_CAD_TREE_TOKENS`). A
+  child's deadline is never past its parent's. Caps: depth 3 levels with the root
+  as level 1 (`AI_CAD_TREE_DEPTH`), 8 live agents (`AI_CAD_TREE_AGENTS`), and one
+  pool kernel per child that has a copy (`AI_CAD_KERNEL_POOL`, 3). A refused
+  spawn is a sentence.
+- **The harness measures.** `integrate` checks each section's bodies against its
+  envelope and every pair of bodies for shared volume with the kernel's own
+  `interference`, and sends each failure, with its numbers, to the sections
+  involved (their inbox while they live, their node and the root's status after,
+  and a recheck mark in the contract). A measurement that cannot be made is
+  reported as not measured, never as a pass.
+- **Metered.** Leads under `tree:L<level>`, workers under `worker:<kind>` in the
+  usage table (so the pipeline budget sees them); the ledger row gets condition
+  `T` and `tree` (agents, depth, leads, workers, tokens per level, the models,
+  stopped / failed / over-budget, contract version). Models are Claude's only:
+  root = the provider's agent model, leads Sonnet, workers Haiku, each
+  overridable (`AI_CAD_TREE_ROOT_MODEL`, `AI_CAD_TREE_LEAD_MODEL`,
+  `AI_CAD_WORKER_MODEL`).
+
+**What does not exist**
+
+- **No live run.** There is no Anthropic key; every model in the tests is a
+  scripted stand-in at the SDK boundary. The prompts (`ROOT_NOTE`,
+  `LEAD_SYSTEM`) have never been read by a real model.
+- **Nothing shows a tree builds better parts than one agent**, or costs less than
+  B2. No large brief (the drone) and no acceptance sheet exist yet, so it has not
+  been compared with B or B2 (step 4 of **How to find out cheaply**).
+- **Identical sections are a prompt rule, not an operation.** Nothing places a
+  built arm four times; applying a fragment twice is refused.
+- **The kernel pool is the hard ceiling on parallelism** (default 3 members, so
+  a root with two leads can give each only one worker at a time). Memory per
+  kernel is still unmeasured.
+- **Interfaces are numbers the leads read**, not mates: `integrate` measures
+  envelopes and interference, not that a bolt pattern lines up.
+- No Mac-app view of the tree, no way to steer one branch from the UI, no
+  contract editing by the user, no persistence of the contract or the tree
+  across turns, and the root's `done` does not wait for live children (the turn
+  stops them on exit).
+- Open questions 1, 3 and 4 above are decided only by what the code does: the
+  user talks to the root alone; the contract is shown to the user only through
+  the root; a rejected request leaves the requester building to the old spec.
