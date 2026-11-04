@@ -90,3 +90,63 @@ class RoutedClient:
             if not self.lead:
                 raise SystemExit("the lead ran out of answers")
             return FakeStream(self.lead.pop(0))
+
+
+class TaggedClient:
+    """ONE client for a whole agent TREE (`agent_tree.py`): every node of the
+    tree calls it from its own thread, in any order. A request is answered from
+    the queue whose TAG appears in the first user message (a node's opening
+    holds its own instruction, so the tag names the node); a request with no tag
+    is the root's. A queue item is a `reply(...)`, an Exception (raised), or a
+    callable taking the request and returning a reply. `barrier` makes each
+    tagged node's FIRST call wait for the others (it only returns if they run at
+    the same time); `delay` (seconds, or {tag: seconds}) slows a node's calls.
+    Every request is kept, with the messages as they stood, so a test reads what
+    a node was TOLD."""
+
+    def __init__(self, nodes, root=(), barrier=None, delay=0.0, on_first=None):
+        self.queues = {k: list(v) for k, v in nodes.items()}
+        self.root = list(root)
+        self.barrier, self.delay, self.on_first = barrier, delay, on_first
+        self.requests, self.lock = [], threading.Lock()
+        self.messages = types.SimpleNamespace(stream=self._stream)
+
+    def tag_of(self, kw):
+        first = json.dumps(kw["messages"][0], default=str)
+        return next((t for t in self.queues if t in first), None)
+
+    def _stream(self, **kw):
+        tag = self.tag_of(kw)
+        snap = json.loads(json.dumps(kw["messages"], default=lambda o: {
+            "type": getattr(o, "type", "?"), "name": getattr(o, "name", None),
+            "input": getattr(o, "input", None)}))
+        with self.lock:
+            self.requests.append({"tag": tag, "model": kw["model"], "messages": snap,
+                                  "tools": [t["name"] for t in kw.get("tools", [])],
+                                  "system": kw.get("system")})
+        if tag is not None and len(kw["messages"]) == 1:
+            if self.barrier is not None:
+                self.barrier.wait(timeout=60)
+            if self.on_first is not None:
+                self.on_first(tag)
+        wait = self.delay.get(tag, 0.0) if isinstance(self.delay, dict) else self.delay
+        if wait:
+            time.sleep(wait)
+        with self.lock:
+            queue = self.queues[tag] if tag is not None else self.root
+            if not queue:
+                raise SystemExit(f"the scripted {'node ' + tag if tag else 'root'} ran out of answers")
+            item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        if callable(item):
+            item = item(kw)
+        return FakeStream(item)
+
+    def of(self, tag):
+        """The requests one node made, oldest first."""
+        return [r for r in self.requests if r["tag"] == tag]
+
+    def told(self, tag):
+        """Everything the tool results and notes to node *tag* said, as text."""
+        return json.dumps([r["messages"] for r in self.of(tag)[-1:]])

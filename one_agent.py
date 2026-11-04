@@ -58,6 +58,7 @@ from __future__ import annotations
 import json
 
 import acceptance
+import agent_tree
 import anthropic_client as AC
 import backend
 import delegate
@@ -318,6 +319,9 @@ class _Run:
             ctx.plan = {"parameters": [], "steps": [], "design_intent": {}}
         ctx.plan.setdefault("parameters", [])
         ctx.plan.setdefault("steps", [])
+        #: Condition T: the tree this turn is the root of (`agent_tree.py`).
+        self.tree = None
+        agent_tree.attach(self)
 
     # each handler returns (text, is_error)
 
@@ -545,6 +549,13 @@ class _Run:
         return delegate.handle(self, args)
 
     def dispatch(self, call):
+        if call.name in agent_tree.TOOL_NAMES and self.tree is not None:
+            try:
+                return agent_tree.call(self, call.name, call.input)
+            except (llm.PipelineCancelled, llm.PipelineError):
+                raise
+            except Exception as exc:    # noqa: BLE001 — a tool's bug is the model's result
+                return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "script": self.script, "delegate": self.delegate,
                    "rewind": self.rewind, "ask_user": self.ask_user,
@@ -610,9 +621,12 @@ def turn(pl, user_input: str, history: list, sess, reference_image=None):
     with pl._metered_run(ctx.brief, reference_image, session=sess, ctx=ctx,
                          clean_document=new_design) as run:
         state = _Run(pl, ctx, run, sess)
-        start_stage(pl, ctx)
-        reply = _loop(pl, state, user_input, history, sess, reference_image)
-        conclude(pl, state, ctx)
+        try:
+            start_stage(pl, ctx)
+            reply = _loop(pl, state, user_input, history, sess, reference_image)
+            conclude(pl, state, ctx)
+        finally:
+            agent_tree.close(state)     # children stopped, kernels returned
         run.summary = state.summary or reply
     if not state.actions and not state.finished:
         return pl.LeadResult("chat", run.summary, tool="chat")
@@ -702,12 +716,17 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
     messages: list = [{"role": "user", "content": content}]
     # Condition B2 adds one tool and one paragraph; B is exactly as it was.
     b2 = delegate.enabled()
-    tool_list = tools() + ([delegate.tool()] if b2 else [])
-    system = SYSTEM + (delegate.LEAD_NOTE if b2 else "")
+    # Condition T adds the tree tools and a paragraph; neither B nor B2 sees them.
+    tree = state.tree is not None
+    tool_list = (tools() + ([delegate.tool()] if b2 else [])
+                 + (agent_tree.tools(agent_tree.ROOT) if tree else []))
+    system = (SYSTEM + (delegate.LEAD_NOTE if b2 else "")
+              + (agent_tree.ROOT_NOTE if tree else ""))
     said = ""
     while state.calls < MAX_AGENT_CALLS and not state.finished:
         llm.raise_if_cancelled()
         pl._check_budget(AGENT)
+        agent_tree.check_budget(state)
         state.calls += 1
         with llm.usage_scope(AGENT):
             message = llm.call_with_gateway_retry(
@@ -740,6 +759,7 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
                 text, bad = state.dispatch(call)
             results.append(AC.tool_result(call.id, _clip(
                 text, delegate.RESULT_CHARS if call.name == "delegate"
+                else agent_tree.RESULT_CHARS if call.name in agent_tree.TOOL_NAMES
                 else RESULT_CHARS), bad))
         messages.append({"role": "user", "content": results})
     if not state.finished:

@@ -244,8 +244,46 @@ def agent_selected(raw: str | None = None) -> str:
     """
     raw = os.environ.get("AI_CAD_AGENT") if raw is None else raw
     value = (raw or "").strip().lower()
-    return "one" if value in ("one", "1", "single", "one-agent", "one_agent") \
-        else "pipeline"
+    # "tree" is the one agent with the lead tools of `agent_tree.py` (root of a
+    # tree of agents): the same runtime, provider and tool loop.
+    return "one" if value in ("one", "1", "single", "one-agent", "one_agent",
+                              "tree") else "pipeline"
+
+
+def tree_selected(raw: str | None = None, condition: str | None = None) -> bool:
+    """True for condition T: the one agent as the root of a TREE of agents.
+
+    `AI_CAD_AGENT=tree`, or `AI_CAD_CONDITION=T` on top of `AI_CAD_AGENT=one`.
+    Never when the process was told it is some OTHER condition (the tools being
+    present and the ledger saying `B` would be a T run recorded as B): one
+    function, so the tool list and the ledger's label cannot disagree.
+    """
+    raw = os.environ.get("AI_CAD_AGENT") if raw is None else raw
+    named = (os.environ.get("AI_CAD_CONDITION", "") if condition is None
+             else condition).strip()
+    wanted = (raw or "").strip().lower() == "tree" or named == "T"
+    return wanted and agent_selected(raw if raw is not None else None) == "one" \
+        and named in ("", "T")
+
+
+def tree_models(env: Mapping[str, str] | None = None,
+                table: ModelTable = ANTHROPIC_MODELS) -> dict[str, str]:
+    """The model at each level of a tree: `root` (the provider's own agent
+    model, `AI_CAD_EFFORT`), `lead` (sub-leads: the table's `medium`, Sonnet,
+    unless `AI_CAD_TREE_LEAD_MODEL`) and `worker` (`worker_model`, Haiku).
+    Claude models only; recorded in the ledger row."""
+    if env is None:
+        env = {"AI_CAD_TREE_ROOT_MODEL": os.environ.get("AI_CAD_TREE_ROOT_MODEL") or "",
+               "AI_CAD_TREE_LEAD_MODEL": os.environ.get("AI_CAD_TREE_LEAD_MODEL") or "",
+               "AI_CAD_WORKER_MODEL": os.environ.get("AI_CAD_WORKER_MODEL") or "",
+               "AI_CAD_MODEL": os.environ.get("AI_CAD_MODEL") or "",
+               "AI_CAD_EFFORT": os.environ.get("AI_CAD_EFFORT") or ""}
+    effort = effort_selected(env.get("AI_CAD_EFFORT"))
+    root = ((env.get("AI_CAD_TREE_ROOT_MODEL") or "").strip()
+            or (env.get("AI_CAD_MODEL") or "").strip() or table.agent(effort))
+    return {"root": root,
+            "lead": (env.get("AI_CAD_TREE_LEAD_MODEL") or "").strip() or table.medium,
+            "worker": worker_model(env, table)}
 
 
 
@@ -264,7 +302,8 @@ def delegate_selected(raw: str | None = None, condition: str | None = None) -> b
              else condition).strip()
     wanted = (raw or "").strip().lower() in ("1", "true", "yes", "on") \
         or named == "B2"
-    return wanted and agent_selected() == "one" and named in ("", "B2")
+    return (wanted and agent_selected() == "one" and named in ("", "B2")
+            and not tree_selected())
 
 
 def worker_model(env: Mapping[str, str] | None = None,

@@ -147,17 +147,21 @@ class KernelPool:
 
     # ── fork ────────────────────────────────────────────────────────────────
 
-    def fork(self, design: str | None = None, *, wait: float = 0.0) -> Member:
+    def fork(self, design: str | None = None, *, wait: float = 0.0,
+             source: Kernel | None = None) -> Member:
         """A pool member holding a copy of *design* as the source holds it now.
 
         The copy is opened under the same design id (`None`: the source's
         active design, copied under the id `"fork"`). *wait* seconds may be
         spent waiting for a member to be free; past that, `PoolFull`.
+        *source* is the kernel to copy FROM (default: the pool's source, the
+        shared kernel); the agent tree passes the member a section lead built
+        in, so a sub-lead's workers copy the section as it stands.
         Raises `KernelError` if the source holds no such design, cannot save the design or the member
         cannot open it; in both cases the member goes back, the source's designs
         are as they were, and no half-made fork is left behind.
         """
-        source = self._source or kernel_client.shared()
+        source = source or self._source or kernel_client.shared()
         name = design or "fork"
         member = self._take(wait)
         try:
