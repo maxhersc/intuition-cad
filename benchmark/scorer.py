@@ -43,6 +43,9 @@ SHEETS = HERE / "sheets"
 
 SCHEMA = 1
 MIN_ITEMS, MAX_ITEMS = 4, 8
+#: A sheet may ask for more, up to this, by saying so (`max_items`). Only a
+#: large brief does (`TREE_BRIEFS.md`); the baseline sheets keep 8.
+CEILING_ITEMS = 16
 
 #: The draft briefs' own nine kinds (`BENCHMARK.md` §2).
 KINDS = ("size", "count", "position", "clearance", "wall", "interference",
@@ -127,6 +130,24 @@ SPEC: dict[str, tuple[dict, dict]] = {
     "present/region": ({"region_mm": "box", "filled": "bool"},
                        {"body": "body", "min_fraction": "num",
                         "grid_mm": "num"}),
+    "count/hole_patterns": ({"pattern_mm": "points2", "diameter_mm": "range",
+                             "tol_mm": "num"},
+                            {"equals": "int", "min": "int", "max": "int",
+                             "body": "body", "axis": "axis",
+                             "rotations_deg": "nums", "in_bodies_min": "int"}),
+    "interference/pairwise": ({}, {"max_mm3": "num"}),
+    "size/volume": ({"max_mm3": "num"}, {"body": "body", "min_mm3": "num"}),
+    "clearance/props_apart": ({"pattern_mm": "points2", "diameter_mm": "range",
+                               "tol_mm": "num", "prop_diameter_mm": "num",
+                               "min_gap_mm": "num", "motors": "int"},
+                              {"body": "body", "axis": "axis",
+                               "rotations_deg": "nums"}),
+    "clearance/props_frame": ({"pattern_mm": "points2", "diameter_mm": "range",
+                               "tol_mm": "num", "prop_diameter_mm": "num",
+                               "plane_mm": "range", "margin_mm": "num",
+                               "motors": "int"},
+                              {"body": "body", "axis": "axis",
+                               "rotations_deg": "nums", "max_mm3": "num"}),
     "edit/unchanged": ({"tol_mm3": "num", "size_tol_mm": "num"},
                        {"except": "boxes"}),
 }
@@ -220,6 +241,10 @@ def _check_value(kind: str | tuple, value, sheet: dict) -> str:
         return ("" if isinstance(value, list) and value
                 and all(_nums(p, 2) for p in value)
                 else "must be a list of [x, y] points")
+    if kind == "nums":
+        return ("" if isinstance(value, list) and value
+                and all(_is_num(x) for x in value)
+                else "must be a list of numbers")
     if kind == "rect":
         return ("" if _nums(value, 4) and value[0] < value[2]
                 and value[1] < value[3] else "must be [x0, y0, x1, y1]")
@@ -345,8 +370,14 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
     items = sheet.get("items")
     if not isinstance(items, list):
         return problems + ["items must be a list"]
-    if strict and not MIN_ITEMS <= len(items) <= MAX_ITEMS:
-        problems.append(f"a sheet has {MIN_ITEMS}-{MAX_ITEMS} items, "
+    limit = sheet.get("max_items", MAX_ITEMS)
+    if not (isinstance(limit, int) and not isinstance(limit, bool)
+            and MAX_ITEMS <= limit <= CEILING_ITEMS):
+        problems.append(f"max_items must be a whole number from {MAX_ITEMS} "
+                        f"to {CEILING_ITEMS}")
+        limit = MAX_ITEMS
+    if strict and not MIN_ITEMS <= len(items) <= limit:
+        problems.append(f"a sheet has {MIN_ITEMS}-{limit} items, "
                         f"this one has {len(items)}")
     seen = set()
     for n, item in enumerate(items, 1):
