@@ -7,8 +7,9 @@ struct SettingsView: View {
             Tab("General", systemImage: "gearshape") { GeneralSettings() }
             Tab("Models", systemImage: "cpu") { ModelSettings() }
             Tab("CAD", systemImage: "cube") { FusionSettings() }
+            Tab("Shortcuts", systemImage: "keyboard") { ShortcutSettings() }
         }
-        .frame(width: 560, height: 400)
+        .frame(width: 600, height: 460)
         .scenePadding()
     }
 }

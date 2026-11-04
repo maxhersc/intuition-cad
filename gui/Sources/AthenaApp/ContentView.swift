@@ -3,7 +3,9 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @AppStorage("onboarded") private var onboarded = false
+
     /// The sidebar's visibility, kept in the model so ⌘B can reach it.
     private var columns: Binding<NavigationSplitViewVisibility> {
         Binding(get: { model.sidebarHidden ? .detailOnly : .all },
@@ -45,6 +47,15 @@ struct ContentView: View {
                 .onChange(of: model.boardRequest) { _, request in
                     if let request { openWindow(id: "board", value: request.target) }
                 }
+                // The part's own window follows the placement: opened when it
+                // goes there, closed when it comes back.
+                .onChange(of: model.designPlacement.placement) { old, new in
+                    if new == .window { openWindow(id: "design") }
+                    else if old == .window { dismissWindow(id: "design") }
+                }
+                .onAppear {
+                    if model.designPlacement.placement == .window { openWindow(id: "design") }
+                }
         }
     }
 
@@ -54,20 +65,27 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            Group {
-                if let design = model.selected {
-                    ConversationView(design: design)
-                } else {
-                    NewDesignView()
+            DesignSplit {
+                Group {
+                    if model.designPlacement.placement == .full {
+                        // The part fills the window; the chat waits until Esc.
+                        DesignPane()
+                            .background { LeaveFullButton() }
+                    } else if let design = model.selected {
+                        ConversationView(design: design)
+                    } else {
+                        NewDesignView()
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
             .toolbar(removing: .title)
             .toolbar {
                 DesignToolbar()
             }
         }
+
         // A design is opened from its file when it is selected (once per
         // launch), and again if the pipeline reports Athena's CAD late.
         .onChange(of: model.selection) { model.openSelectedIfNeeded() }
@@ -91,6 +109,76 @@ struct ContentView: View {
     }
 }
 
+/// The chat, and the part beside it on the trailing side while the placement is
+/// `side`. The part's left edge is dragged to resize it; the width is written
+/// only by a drag, so a window laid out narrow for a moment (at launch, in a
+/// split screen) never overwrites the width the person chose: it is only
+/// drawn narrower, leaving the chat its minimum.
+struct DesignSplit<Chat: View>: View {
+    @Environment(AppModel.self) private var model
+    @ViewBuilder var chat: Chat
+    /// The width when the drag began.
+    @State private var dragStart: Double?
+    @State private var available: Double = 1100
+
+    var body: some View {
+        let store = model.designPlacement
+        let shown = PlacementState.clamp(store.width, window: available)
+        HStack(spacing: 0) {
+            // In a stack of its own: a Divider takes its direction from the
+            // nearest stack, and the chat's line under the title bar would
+            // otherwise stand upright through the middle of it.
+            VStack(spacing: 0) { chat }
+                .frame(minWidth: PlacementState.chatMinWidth)
+            if store.placement == .side {
+                SideResizeHandle()
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { drag in
+                            let start = dragStart ?? shown
+                            dragStart = start
+                            store.setWidth(start - drag.translation.width, window: available)
+                        }
+                        .onEnded { _ in dragStart = nil })
+                    .onTapGesture(count: 2) { store.setWidth(PlacementState.defaultWidth, window: available) }
+                DesignPane()
+                    .frame(width: shown)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .onGeometryChange(for: Double.self, of: { $0.size.width }) { available = $0 }
+    }
+}
+
+/// The part's left edge: a hairline with room either side to grab it.
+struct SideResizeHandle: View {
+    var body: some View {
+        Rectangle()
+            .fill(.separator)
+            .frame(width: 1)
+            .padding(.horizontal, 3)
+            .contentShape(.rect)
+            .pointerStyle(.columnResize)
+            .padding(.horizontal, -3)
+            .help("Drag to resize the part. Double-click for its usual width.")
+            .accessibilityLabel("Part width")
+            .accessibilityHidden(true)
+    }
+}
+
+/// Esc while the part fills the window: back to where it was. An invisible
+/// button, because Esc is the system's cancel key and needs no focus to reach it.
+struct LeaveFullButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button("Back to Chat") { withAnimation(.smooth) { _ = model.designPlacement.escape() } }
+            .keyboardShortcut(.cancelAction)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The sidebar toggle as a bare symbol, like Codex's: no bezel, no glass.
 struct SidebarToggle: View {
     @Environment(AppModel.self) private var model
@@ -106,7 +194,7 @@ struct SidebarToggle: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(model.sidebarHidden ? "Show Sidebar (⌘B)" : "Hide Sidebar (⌘B)")
+        .help((model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar") + model.shortcuts.hint(.toggleSidebar))
         .accessibilityLabel(model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar")
     }
 }
@@ -188,6 +276,12 @@ struct DesignToolbar: ToolbarContent {
         // the Design menu (and Stop is the message box's button while it runs).
         ToolbarItem {
             CADSwitcher()
+        }
+        .sharedBackgroundVisibility(.hidden)
+
+        // Where the part is shown: beside the chat, full, its own window, hidden.
+        ToolbarItem {
+            DesignPlacementControl()
                 // The toolbar's own trailing margin is 4 pt short of the
                 // distance the control sits down from the window's top.
                 .padding(.trailing, 4)
