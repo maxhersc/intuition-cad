@@ -281,7 +281,7 @@ struct DesignToolbar: ToolbarContent {
 
         // Where the part is shown: beside the chat, full, its own window, hidden.
         ToolbarItem {
-            DesignPlacementControl()
+            DesignPaneToggle()
                 // The toolbar's own trailing margin is 4 pt short of the
                 // distance the control sits down from the window's top.
                 .padding(.trailing, 4)

@@ -89,6 +89,18 @@ struct PlacementState: Equatable {
         placement = target
     }
 
+    /// The toolbar's one button, as Codex's and Claude Code's panel toggles
+    /// work: show the part beside the chat, or put it away. From full it puts
+    /// the part away and the chat comes back; its own window is left open
+    /// (the button brings that window forward instead).
+    mutating func toggle() {
+        switch placement {
+        case .hidden: placement = .side
+        case .side, .full: placement = .hidden
+        case .window: break
+        }
+    }
+
     /// Esc: out of full, back to where it was. Nothing anywhere else.
     mutating func escape() -> Bool {
         guard placement == .full else { return false }
@@ -160,6 +172,7 @@ final class DesignPlacementStore {
     var placement: DesignPlacement { state.placement }
 
     func choose(_ target: DesignPlacement) { state.choose(target) }
+    func toggle() { state.toggle() }
     @discardableResult func escape() -> Bool { state.escape() }
     func windowClosed() { state.windowClosed() }
     func windowOpened() { state.windowOpened() }

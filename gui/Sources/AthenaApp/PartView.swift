@@ -73,6 +73,18 @@ enum PartMesh {
     static let ink = NSColor(calibratedRed: 38.0 / 255, green: 44.0 / 255, blue: 54.0 / 255, alpha: 1)
     static let paper = NSColor(calibratedRed: 246.0 / 255, green: 247.0 / 255, blue: 249.0 / 255, alpha: 1)
 
+    /// Behind the part in the design pane: the window's own surface, so the
+    /// pane reads as one flat surface in light and in dark. The review
+    /// pictures keep `paper`.
+    static func paneBackground(dark: Bool) -> NSColor {
+        let resolved = NSColor.textBackgroundColor
+        var color = resolved
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            color = resolved.usingColorSpace(.deviceRGB) ?? resolved
+        }
+        return color
+    }
+
     /// Read a mesh file. A body with no triangles, a normal count that does
     /// not match, or an index past the last vertex is dropped rather than
     /// drawn wrong; nil when nothing in the file can be drawn.
@@ -355,6 +367,18 @@ final class PartSceneView: SCNView {
     override func resetCursorRects() {
         if picking { addCursorRect(bounds, cursor: .crosshair) }
     }
+
+    /// The camera's scale is the SHORTER side of the view, so a tall narrow
+    /// pane shows the whole part instead of cutting off its sides.
+    override func layout() {
+        super.layout()
+        fitDirection()
+    }
+
+    func fitDirection() {
+        guard let camera = pointOfView?.camera, bounds.width > 0, bounds.height > 0 else { return }
+        camera.projectionDirection = bounds.width < bounds.height ? .horizontal : .vertical
+    }
 }
 
 struct PartView: NSViewRepresentable {
@@ -374,15 +398,19 @@ struct PartView: NSViewRepresentable {
     /// Bumped to put the view back where it started.
     var reset = 0
     var passesScroll = true
+    /// Behind the part; the review pictures' paper unless said.
+    var background: NSColor = PartMesh.paper
 
     func makeNSView(context: Context) -> PartSceneView {
         let view = PartSceneView()
         view.allowsCameraControl = true
         view.antialiasingMode = .multisampling4X
-        view.backgroundColor = PartMesh.paper
+        view.backgroundColor = background
         view.defaultCameraController.interactionMode = .orbitTurntable
         view.passesScroll = passesScroll
         let coordinator = context.coordinator
+        coordinator.background = background
+        coordinator.fitMargin = passesScroll ? 1 : 1.1
         coordinator.memory = memory
         coordinator.design = design
         coordinator.reset = reset
@@ -395,6 +423,11 @@ struct PartView: NSViewRepresentable {
     func updateNSView(_ view: PartSceneView, context: Context) {
         let coordinator = context.coordinator
         view.passesScroll = passesScroll
+        if coordinator.background != background {
+            coordinator.background = background
+            view.backgroundColor = background
+            view.scene?.background.contents = background
+        }
         if coordinator.design != design {
             // Another design: keep where this one was being looked at.
             coordinator.remember(view)
@@ -420,6 +453,10 @@ struct PartView: NSViewRepresentable {
         var memory: PartCameraMemory?
         var design: UUID?
         var reset = 0
+        var background: NSColor = PartMesh.paper
+        /// How much room is left round a freshly fitted part (1: the review
+        /// pictures' framing).
+        var fitMargin = 1.0
         private var shown: String?
         private var bodies: [PartBody] = []
         private var drawn: [SelectedFace] = []
@@ -466,9 +503,14 @@ struct PartView: NSViewRepresentable {
             if let saved, saved.mesh == path, let eye {
                 eye.transform = saved.transform
                 eye.camera?.orthographicScale = saved.scale
+            } else if let camera = eye?.camera {
+                // Room round the part: it sits in the pane, not against its edges.
+                camera.orthographicScale *= fitMargin
             }
+            scene.background.contents = background
             view.scene = scene
             view.pointOfView = eye
+            (view as? PartSceneView)?.fitDirection()
         }
 
         func update(_ view: PartSceneView, picking: Bool, selected: [SelectedFace],
