@@ -70,6 +70,8 @@ struct ContentView: View {
                     if model.designPlacement.placement == .full {
                         // The part fills the window; the chat waits until Esc.
                         DesignPane()
+                            .floatingPanel()
+                            .padding(PlacementState.inset)
                             .background { LeaveFullButton() }
                     } else if let design = model.selected {
                         ConversationView(design: design)
@@ -131,6 +133,7 @@ struct DesignSplit<Chat: View>: View {
             VStack(spacing: 0) { chat }
                 .frame(minWidth: PlacementState.chatMinWidth)
             if store.placement == .side {
+                // The gap between the chat and the floating panel is the grip.
                 SideResizeHandle()
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { drag in
@@ -141,7 +144,9 @@ struct DesignSplit<Chat: View>: View {
                         .onEnded { _ in dragStart = nil })
                     .onTapGesture(count: 2) { store.setWidth(PlacementState.defaultWidth, window: available) }
                 DesignPane()
+                    .floatingPanel()
                     .frame(width: shown)
+                    .padding([.vertical, .trailing], PlacementState.inset)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -149,20 +154,44 @@ struct DesignSplit<Chat: View>: View {
     }
 }
 
-/// The part's left edge: a hairline with room either side to grab it.
+/// The panel's left edge: the gap between the chat and the floating panel,
+/// which shows a resize pointer and drags the width. Nothing is drawn in it;
+/// the panel's own edge is the line.
 struct SideResizeHandle: View {
     var body: some View {
-        Rectangle()
-            .fill(.separator)
-            .frame(width: 1)
-            .padding(.horizontal, 3)
+        Color.clear
+            .frame(width: PlacementState.inset)
             .contentShape(.rect)
             .pointerStyle(.columnResize)
-            .padding(.horizontal, -3)
             .help("Drag to resize the part. Double-click for its usual width.")
-            .accessibilityLabel("Part width")
             .accessibilityHidden(true)
     }
+}
+
+/// A floating panel in the macOS 26 manner, like the system's own sidebar:
+/// inset from the window's edges, rounded, on Liquid Glass with its edge
+/// light and its shadow.
+struct FloatingPanel: ViewModifier {
+    static let radius: CGFloat = 16
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        content
+            .clipShape(shape)
+            // The glass is BEHIND the content, not round it: wrapped in glass,
+            // text and icons turn vibrant, which is for controls, not a pane
+            // of reading.
+            .background {
+                Color.clear.glassEffect(.regular, in: shape)
+            }
+            // Glass is drawn by the window server, so a cached picture of the
+            // window leaves it out; the hairline keeps the panel's edge there.
+            .overlay(shape.strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
+    }
+}
+
+extension View {
+    func floatingPanel() -> some View { modifier(FloatingPanel()) }
 }
 
 /// Esc while the part fills the window: back to where it was. An invisible

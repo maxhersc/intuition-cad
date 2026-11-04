@@ -52,8 +52,12 @@ struct AthenaApp: App {
         Window("Part", id: "design") {
             DesignWindowContent().environment(model).font(baseFont).tint(.primary)
         }
-        .defaultSize(width: 760, height: 640)
+        .defaultSize(width: 560, height: 480)
         .restorationBehavior(.disabled)
+        // It floats above the main window, so the part stays in sight while
+        // the chat has the focus.
+        .windowLevel(.floating)
+        .windowStyle(.hiddenTitleBar)
 
         Window("Pipeline Log", id: "log") {
             LogView().environment(model).font(baseFont)

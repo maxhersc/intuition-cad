@@ -59,8 +59,10 @@ struct PlacementState: Equatable {
     /// chat is left beside it.
     static let minWidth: Double = 300
     static let maxWidth: Double = 1000
-    static let chatMinWidth: Double = 380
+    static let chatMinWidth: Double = 460
     static let defaultWidth: Double = 440
+    /// How far the floating panel stands in from the window's edges.
+    static let inset: Double = 10
 
     /// A width for the side panel that fits: between the minimum and the
     /// maximum, and leaving the chat its own minimum in a window *window* wide.

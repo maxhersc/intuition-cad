@@ -164,7 +164,7 @@ struct DesignPlacementTests {
         let first = DesignPlacementStore(defaults: defaults)
         first.choose(.hidden)
         first.choose(.full)
-        first.setWidth(9999, window: 1400)
+        first.setWidth(9999, window: 1600)
         #expect(first.width == 1000)
         first.setWidth(512)
         let second = DesignPlacementStore(defaults: defaults)
@@ -218,6 +218,13 @@ struct DesignViewTests {
         }
 
         #expect(content.contains("DesignSplit {"), "the chat and the part beside it")
+        // macOS 26: the part floats on Liquid Glass, inset from the window's
+        // edges, beside the chat and when it fills the window; its own window
+        // floats above the main one.
+        #expect(content.components(separatedBy: ".floatingPanel()").count - 1 == 2)
+        #expect(content.contains("Color.clear.glassEffect(.regular, in: shape)"))
+        let app = try String(contentsOf: Self.sources.appendingPathComponent("AthenaApp.swift"), encoding: .utf8)
+        #expect(app.contains(".windowLevel(.floating)"))
     }
 
     /// Every build the run makes leaves ONE item in the chat, updated in place,

@@ -73,18 +73,6 @@ enum PartMesh {
     static let ink = NSColor(calibratedRed: 38.0 / 255, green: 44.0 / 255, blue: 54.0 / 255, alpha: 1)
     static let paper = NSColor(calibratedRed: 246.0 / 255, green: 247.0 / 255, blue: 249.0 / 255, alpha: 1)
 
-    /// Behind the part in the design pane: the window's own surface, so the
-    /// pane reads as one flat surface in light and in dark. The review
-    /// pictures keep `paper`.
-    static func paneBackground(dark: Bool) -> NSColor {
-        let resolved = NSColor.textBackgroundColor
-        var color = resolved
-        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            color = resolved.usingColorSpace(.deviceRGB) ?? resolved
-        }
-        return color
-    }
-
     /// Read a mesh file. A body with no triangles, a normal count that does
     /// not match, or an index past the last vertex is dropped rather than
     /// drawn wrong; nil when nothing in the file can be drawn.
@@ -406,6 +394,9 @@ struct PartView: NSViewRepresentable {
         view.allowsCameraControl = true
         view.antialiasingMode = .multisampling4X
         view.backgroundColor = background
+        // A clear background shows what is behind the view: the panel's glass.
+        view.wantsLayer = true
+        view.layer?.isOpaque = background.alphaComponent >= 1
         view.defaultCameraController.interactionMode = .orbitTurntable
         view.passesScroll = passesScroll
         let coordinator = context.coordinator

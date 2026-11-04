@@ -115,8 +115,6 @@ struct DesignPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Beside the chat, the same line under the title bar the chat has.
-            if !inOwnWindow && model.designPlacement.placement == .side { Divider() }
             PaneHeader(design: model.selected, inOwnWindow: inOwnWindow)
             Divider()
             if let design = model.selected {
@@ -126,7 +124,7 @@ struct DesignPane: View {
                 DesignEmptyState(working: false, hasDesign: false)
             }
         }
-        .background(Color(nsColor: .textBackgroundColor))
+        // No surface of its own: the panel is glass, and the part is drawn on it.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("The part")
     }
@@ -227,9 +225,11 @@ struct PaneHeader: View {
                 }
             }
         }
-        .padding(.leading, 12)
+        // In its own window the title bar is hidden and the window's buttons
+        // sit in this row, at its leading end.
+        .padding(.leading, inOwnWindow ? 78 : 14)
         .padding(.trailing, 8)
-        .frame(height: 36)
+        .frame(height: inOwnWindow ? 38 : 40)
     }
 }
 
@@ -306,7 +306,6 @@ struct PartActions: View {
 /// double-click to reset, pick faces while Select Faces is on.
 struct DesignPartView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
     let design: Design
     let mesh: String
 
@@ -316,7 +315,7 @@ struct DesignPartView: View {
         PartView(path: mesh, picking: picking, selected: model.selectedFaces(inMesh: mesh),
                  onPick: { face, additive in model.pickFace(face, inMesh: mesh, additive: additive) },
                  memory: model.partCameras, design: design.id, reset: model.partViewReset,
-                 passesScroll: false, background: PartMesh.paneBackground(dark: scheme == .dark))
+                 passesScroll: false, background: .clear)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 if picking {
@@ -393,8 +392,10 @@ struct PartUpdatedRow: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 18)
                 Text("Part updated").fontWeight(.medium)
+                    .layoutPriority(1)
                 if !caption.isEmpty {
                     Text(caption).foregroundStyle(.secondary)
+                        .truncationMode(.tail)
                 }
                 Spacer(minLength: 12)
                 Text(shown ? "Shown" : "Show")
@@ -404,6 +405,7 @@ struct PartUpdatedRow: View {
                     .foregroundStyle(.tertiary)
             }
             .font(.system(size: 13))
+            .lineLimit(1)
             .padding(.horizontal, 12)
             .frame(height: 38)
             .background(.fill.quaternary.opacity(hovering ? 1 : 0.6), in: .rect(cornerRadius: 10))
@@ -456,6 +458,8 @@ struct DesignWindowContent: View {
     var body: some View {
         DesignPane(inOwnWindow: true)
             .frame(minWidth: 360, minHeight: 320)
+            // The window itself is the glass: the part floats on it.
+            .containerBackground(.thinMaterial, for: .window)
             .navigationTitle(model.selected.map { "\($0.name) — Part" } ?? "Part")
             .onAppear { model.designPlacement.windowOpened() }
             .onDisappear { model.designPlacement.windowClosed() }
