@@ -116,7 +116,11 @@ def _int(raw, default, low=1):
 
 
 def caps_from_env(env=None) -> Caps:
-    env = os.environ if env is None else env
+    if env is None:
+        env = {"AI_CAD_TREE_DEPTH": os.environ.get("AI_CAD_TREE_DEPTH"),
+               "AI_CAD_TREE_AGENTS": os.environ.get("AI_CAD_TREE_AGENTS"),
+               "AI_CAD_TREE_TOKENS": os.environ.get("AI_CAD_TREE_TOKENS"),
+               "AI_CAD_TREE_SECONDS": os.environ.get("AI_CAD_TREE_SECONDS")}
     c = Caps()
     c.depth = _int(env.get("AI_CAD_TREE_DEPTH"), c.depth, 2)
     c.live = _int(env.get("AI_CAD_TREE_AGENTS"), c.live)
@@ -523,7 +527,7 @@ class Tree:
             return node.budget_tokens - node.own_tokens - self.reserved(node)
 
     def live_count(self) -> int:
-        return sum(1 for n in self.nodes.values() if n is not self.root and n.live)
+        return sum(1 for n in self.nodes.values() if n.role != ROOT and n.live)
 
     def descendants(self, node: Node) -> list[Node]:
         out, todo = [], list(node.children)
@@ -539,13 +543,13 @@ class Tree:
     def fork_source(self, node: Node):
         """`(design id, kernel)` a node's copy is made from: its parent's."""
         p = node.parent
-        if p is None or p is self.root or p.agent is None:
+        if p is None or p.role == ROOT or p.agent is None:
             return self.design, None
         return p.agent.name, p.agent.member
 
     def _child(self, caller: Node, ident):
         n = self.nodes.get(str(ident or ""))
-        if n is None or n.parent is not caller:
+        if n is None or n.parent is None or n.parent.id != caller.id:
             return None, (f"REFUSED: '{ident}' is not one of your children. You "
                           f"control only the agents you started"
                           f"{': ' + ', '.join(c.id for c in caller.children) if caller.children else ''}.")
@@ -595,7 +599,7 @@ class Tree:
             return "REFUSED: `role` must be `lead` or `worker`.", True
         if not text:
             return "REFUSED: `instruction` is empty.", True
-        if not (caller is self.root or caller.live):
+        if not (caller.role == ROOT or caller.live):
             return f"REFUSED: you are {caller.state} and cannot start agents.", True
         kind = section = ""
         if role == WORKER:
@@ -954,7 +958,7 @@ class Tree:
             if events:
                 lines.append("Since you last looked: " + " | ".join(events[-8:]))
             if self.contract is not None:
-                held = self.contract.held_for(contract_mod.ROOT if caller is self.root
+                held = self.contract.held_for(contract_mod.ROOT if caller.role == ROOT
                                               else caller.section)
                 for r in held:
                     lines.append(f"HELD for you: request {r['id']} on "
@@ -970,7 +974,7 @@ class Tree:
         with self.cond:
             while True:
                 llm.raise_if_cancelled()
-                if caller is not self.root and caller.stop.is_set():
+                if caller.role != ROOT and caller.stop.is_set():
                     raise _Gone("stopped", caller.reason or "stopped by its parent")
                 if caller.events or not any(c.live for c in caller.children):
                     break
@@ -1031,9 +1035,9 @@ class Tree:
 
     def contract_tool(self, caller: Node, a: dict):
         action = str(a.get("action") or "").strip().lower()
-        me = contract_mod.ROOT if caller is self.root else caller.section
+        me = contract_mod.ROOT if caller.role == ROOT else caller.section
         if action == "set":
-            if caller is not self.root:
+            if caller.role != ROOT:
                 return "REFUSED: only the root writes the contract; `request` a change.", True
             if any(n.role == LEAD for n in self.nodes.values()):
                 return ("REFUSED: the contract is in force (a lead has started). "
@@ -1051,7 +1055,7 @@ class Tree:
             return "There is no contract yet.", True
         c = self.contract
         if action == "view":
-            return c.view(None if caller is self.root else caller.section), False
+            return c.view(None if caller.role == ROOT else caller.section), False
         if not me:
             return "You hold no section, so you have no standing in the contract.", True
         if action == "ack":
@@ -1183,7 +1187,7 @@ class Tree:
             by_level: dict[str, int] = {}
             for n in nodes:
                 by_level[str(n.level)] = by_level.get(str(n.level), 0) + n.own_tokens
-            states = [n.state for n in nodes if n is not self.root]
+            states = [n.state for n in nodes if n.role != ROOT]
             return {"agents": len(nodes), "depth": max(n.level for n in nodes),
                     "leads": sum(1 for n in nodes if n.role == LEAD),
                     "workers": sum(1 for n in nodes if n.role == WORKER),

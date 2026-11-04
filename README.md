@@ -429,8 +429,12 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_WORKER_MODEL` | `claude-haiku-5-5` | The model `delegate` workers run on. |
 | `AI_CAD_KERNEL_POOL` | `3` | Kernel processes the pool holds: the most `delegate` workers that run at once. |
 | `AI_CAD_AGENT=tree` | — | Condition `T` (`VISION_AGENT_TREE.md`, **Built**): the one agent is the ROOT of a tree of agents, with `spawn`, `message`, `status`, `wait`, `stop`, `collect`, `apply`, `integrate` and `contract` tools. Section leads and workers run in parallel on copies of the part (each holds one pool kernel) and build against a shared contract; budgets are carved out of the parent's. Kernel only. Not tried against a live model. |
-| `AI_CAD_TREE_DEPTH` / `AI_CAD_TREE_AGENTS` / `AI_CAD_TREE_TOKENS` | `3` / `8` / `2000000` | The tree's levels (root is level 1), live agents, and token budget when the pipeline sets none. |
-| `AI_CAD_TREE_ROOT_MODEL` / `AI_CAD_TREE_LEAD_MODEL` | — / `claude-sonnet-5-5` | The root's and the section leads' models (workers use `AI_CAD_WORKER_MODEL`). |
+| `AI_CAD_TREE_DEPTH` | `3` | The tree's levels, the root counted as level 1. |
+| `AI_CAD_TREE_AGENTS` | `8` | The most agents the tree has live at once. |
+| `AI_CAD_TREE_TOKENS` | `2000000` | The tree's token budget when the pipeline sets none; a child's is carved out of its parent's. |
+| `AI_CAD_TREE_SECONDS` | `5400` | The root's wall clock when the pipeline sets none; a child's deadline is never past its parent's. |
+| `AI_CAD_TREE_ROOT_MODEL` | — | The root's model, over `AI_CAD_MODEL` / `AI_CAD_EFFORT`. |
+| `AI_CAD_TREE_LEAD_MODEL` | `claude-sonnet-5-5` | The section leads' model (workers use `AI_CAD_WORKER_MODEL`). |
 | `AI_CAD_FUSION_MCP_URL` | `http://127.0.0.1:27182/mcp` | Where Autodesk's local Fusion MCP server answers, for `baseline_run.py` (condition A, `BASELINE_BRIEFS.md`). Fusion must be running with Preferences > General > API > Fusion MCP Server checked. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |

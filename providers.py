@@ -272,9 +272,12 @@ def tree_models(env: Mapping[str, str] | None = None,
     model, `AI_CAD_EFFORT`), `lead` (sub-leads: the table's `medium`, Sonnet,
     unless `AI_CAD_TREE_LEAD_MODEL`) and `worker` (`worker_model`, Haiku).
     Claude models only; recorded in the ledger row."""
-    env = {k: os.environ.get(k) or "" for k in (
-        "AI_CAD_TREE_ROOT_MODEL", "AI_CAD_TREE_LEAD_MODEL", "AI_CAD_WORKER_MODEL",
-        "AI_CAD_MODEL", "AI_CAD_EFFORT")} if env is None else env
+    if env is None:
+        env = {"AI_CAD_TREE_ROOT_MODEL": os.environ.get("AI_CAD_TREE_ROOT_MODEL") or "",
+               "AI_CAD_TREE_LEAD_MODEL": os.environ.get("AI_CAD_TREE_LEAD_MODEL") or "",
+               "AI_CAD_WORKER_MODEL": os.environ.get("AI_CAD_WORKER_MODEL") or "",
+               "AI_CAD_MODEL": os.environ.get("AI_CAD_MODEL") or "",
+               "AI_CAD_EFFORT": os.environ.get("AI_CAD_EFFORT") or ""}
     effort = effort_selected(env.get("AI_CAD_EFFORT"))
     root = ((env.get("AI_CAD_TREE_ROOT_MODEL") or "").strip()
             or (env.get("AI_CAD_MODEL") or "").strip() or table.agent(effort))
