@@ -305,6 +305,7 @@ struct BoardFocusTests {
         let board = try String(contentsOf: sources.appendingPathComponent("BoardView.swift"), encoding: .utf8)
         #expect(board.contains(".focusedSceneValue(\\.newBoardView, { editor.newView(visible: size) })"))
         #expect(app.contains("@FocusedValue(\\.newBoardView)") && app.contains("if let newBoardView { newBoardView() } else { model.newDesign() }"))
-        #expect(app.contains(".keyboardShortcut(\"n\")"))
+        #expect(app.contains(".shortcut(.newDesign, in: keys)"))
+        #expect(ShortcutStore(defaults: nil).combo(.newDesign) == KeyCombo("n"), "⌘N, from the registry")
     }
 }

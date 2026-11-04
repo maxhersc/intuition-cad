@@ -138,8 +138,11 @@ read from, and `fusion_selftest.py` reports when that no longer matches.
 
 Athena is a native macOS app (SwiftUI, **macOS 26 or later**). It runs the same
 pipeline as the terminal UI, as a child process, and draws each run as a
-conversation: your brief, the stages as they work, questions to answer inline,
-and the render when the part is built.
+conversation: your brief, the stages as they work, and questions to answer
+inline. The part itself is one view beside the chat, updated live as it is
+built; **View > Part** moves it (hidden, beside the chat, filling the window,
+or in its own window), and the chat says "Part updated" where it changed.
+Every command's keyboard shortcut can be changed in **Settings > Shortcuts**.
 
 ```bash
 gui/build-app.sh              # build gui/build/Athena.app and open it

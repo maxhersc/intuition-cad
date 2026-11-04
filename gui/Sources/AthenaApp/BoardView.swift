@@ -412,6 +412,7 @@ struct AutoAlignToggle: View {
 }
 
 struct ZoomControl: View {
+    @Environment(AppModel.self) private var model
     @Binding var editor: BoardEditor
     let size: CGSize
     let fit: () -> Void
@@ -419,19 +420,19 @@ struct ZoomControl: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { zoom(1 / 1.25) } label: { Image(systemName: "minus").frame(width: 30, height: 30) }
-                .help("Zoom out (⌘−)")
-                .keyboardShortcut("-", modifiers: .command)
+                .help("Zoom out" + model.shortcuts.hint(.boardZoomOut))
+                .shortcut(.boardZoomOut, in: model.shortcuts)
                 .accessibilityLabel("Zoom out")
             Button(action: fit) {
                 Text("\(Int((editor.viewport.scale * 100).rounded()))%")
                     .monospacedDigit()
                     .frame(minWidth: 46)
             }
-            .help("Show the whole board (⌘0)")
-            .keyboardShortcut("0", modifiers: .command)
+            .help("Show the whole board" + model.shortcuts.hint(.boardFit))
+            .shortcut(.boardFit, in: model.shortcuts)
             Button { zoom(1.25) } label: { Image(systemName: "plus").frame(width: 30, height: 30) }
-                .help("Zoom in (⌘+)")
-                .keyboardShortcut("=", modifiers: .command)
+                .help("Zoom in" + model.shortcuts.hint(.boardZoomIn))
+                .shortcut(.boardZoomIn, in: model.shortcuts)
                 .accessibilityLabel("Zoom in")
         }
         .buttonStyle(.plain)

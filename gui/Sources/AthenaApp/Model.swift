@@ -100,6 +100,9 @@ struct Item: Identifiable, Codable, Hashable {
     /// The edit this item shows, for `.edit`. Optional so designs saved before
     /// edits existed still decode.
     var editID: String?
+    /// When a render item last changed: the time the chat's "Part updated"
+    /// line gives. Optional so designs saved before it existed still decode.
+    var at: Date?
 }
 
 enum DesignStatus: String, Codable {
@@ -333,6 +336,15 @@ final class AppModel {
     /// Not saved, and dropped when the mesh they were picked on is replaced.
     var faceSelection: FaceSelection?
     var pickingFaces = false
+    /// Where the part is shown (`DesignPlacement`), remembered per app.
+    let designPlacement: DesignPlacementStore
+    /// Every command's key (`Shortcuts.swift`), the user's own where recorded.
+    let shortcuts: ShortcutStore
+    /// How each design's part was being looked at, so the view keeps it when
+    /// it moves between windows. Not observed: nothing redraws for it.
+    @ObservationIgnored let partCameras = PartCameraMemory()
+    /// Bumped to put the part's view back where it started.
+    var partViewReset = 0
     /// The mark-up editor (an annotation on the part's render), while it is
     /// open. Worked on as a copy and written back only by Done, so closing it
     /// any other way changes nothing. Sketches are drawn on the board instead.
@@ -395,6 +407,8 @@ final class AppModel {
                 .appendingPathComponent("athena-tests-\(UUID().uuidString)", isDirectory: true)
             try? FileManager.default.createDirectory(at: rendersFolder, withIntermediateDirectories: true)
         }
+        designPlacement = DesignPlacementStore(defaults: live ? .standard : nil)
+        shortcuts = ShortcutStore(defaults: live ? .standard : nil)
         keepAwake = UserDefaults.standard.object(forKey: "keepAwake") as? Bool ?? true
         if live, let chosen = UserDefaults.standard.string(forKey: "cadBackend"), !chosen.isEmpty {
             rememberedCAD = chosen
@@ -1244,8 +1258,9 @@ final class AppModel {
         if let existing, let r = designs[i].items.firstIndex(where: { $0.id == existing }) {
             if let old = designs[i].items[r].image { try? FileManager.default.removeItem(atPath: old) }
             designs[i].items[r].image = dest.path
+            designs[i].items[r].at = .now
         } else {
-            let item = Item(kind: .render, image: dest.path)
+            let item = Item(kind: .render, image: dest.path, at: .now)
             designs[i].items.append(item)
             mutateRun(i) { $0.renderItem = item.id }
         }
@@ -1274,8 +1289,9 @@ final class AppModel {
         if let existing, let r = designs[i].items.firstIndex(where: { $0.id == existing }) {
             if let old = designs[i].items[r].mesh { try? FileManager.default.removeItem(atPath: old) }
             designs[i].items[r].mesh = dest.path
+            designs[i].items[r].at = .now
         } else {
-            let item = Item(kind: .render, mesh: dest.path)
+            let item = Item(kind: .render, mesh: dest.path, at: .now)
             designs[i].items.append(item)
             mutateRun(i) { $0.renderItem = item.id }
         }
