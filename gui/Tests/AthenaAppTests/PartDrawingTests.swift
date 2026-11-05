@@ -205,8 +205,9 @@ struct GlyphTests {
     }
 }
 
-/// New Folder is a command with a key, and the title bar's line runs over the
-/// part's section too.
+/// New Folder is a command with a key, and the title bar: no line under it,
+/// the chat's own colour while nothing is under it and the toolbar's glass
+/// once messages scroll up under it.
 @MainActor
 struct NewFolderAndTitleLineTests {
     @Test func newFolderIsInTheShortcutsList() throws {
@@ -222,12 +223,61 @@ struct NewFolderAndTitleLineTests {
         #expect(sidebar.contains("\"New Folder\" + model.shortcuts.hint(.newFolder)"))
     }
 
-    @Test func theTitleLineRunsAcrossThePartsSection() throws {
+    @Test func noLineAndTheGlassOnlyOverMessages() throws {
         let content = try PartDrawingTests.source("ContentView.swift")
         let split = try #require(content.range(of: "struct DesignSplit"))
-        #expect(content[split.upperBound...].prefix(5000).contains(".overlay(alignment: .top) { Divider() }"))
+        let body = content[split.upperBound...].prefix(5000)
+        #expect(!body.contains("Divider()"), "no line under the title bar, across the chat or the part's section")
+        #expect(body.contains("TitleBarGlass(shown: model.chatUnderTitleBar && !full)"),
+                "the glass spans the split, and only while messages are under the bar")
         let conversation = try PartDrawingTests.source("ConversationView.swift")
         #expect(!conversation.contains(".safeAreaInset(edge: .top, spacing: 0) {\n            Divider()"),
-                "the chat no longer draws its own, shorter line")
+                "and the chat draws no line of its own")
+        // The Mac's own edge is off: the hard one is a grey strip with a line.
+        #expect(conversation.contains(".scrollEdgeEffectHidden(true, for: .top)"))
+        let view = try #require(conversation.range(of: "struct ConversationView"))
+        #expect(conversation[view.upperBound...].prefix(4000).contains("            .chatEdge()\n"),
+                "on the conversation's scroll view itself")
+    }
+
+    /// Nothing under the bar at rest (the offset is minus the inset); a point
+    /// of scrolling puts a message under it.
+    @Test func somethingIsUnderTheBarOnlyOnceScrolled() {
+        #expect(!TitleBarGlass.isUnder(offset: -38, inset: 38))
+        #expect(!TitleBarGlass.isUnder(offset: 0, inset: 0))
+        #expect(TitleBarGlass.isUnder(offset: -30, inset: 38))
+        #expect(TitleBarGlass.isUnder(offset: 400, inset: 38))
+    }
+
+    /// The glass fills the title bar, from the window's top to the bar's lower
+    /// edge, across the chat and the part's section: it is the toolbar's own
+    /// material, blurring what is in the window under it.
+    @Test func theGlassFillsTheTitleBar() throws {
+        let model = try DesignWindowRenderTests.model()
+        model.chatUnderTitleBar = true
+        let size = CGSize(width: 1200, height: 760)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: ContentView().environment(model))
+        window.setContentSize(size)
+        window.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        let root = try #require(window.contentView)
+        func glass(_ view: NSView) -> [NSVisualEffectView] {
+            let own = (view as? NSVisualEffectView).flatMap { $0.blendingMode == .withinWindow ? [$0] : nil } ?? []
+            return own + view.subviews.flatMap(glass)
+        }
+        let found = glass(root).filter { $0.material == .titlebar }
+        #expect(found.count == 1)
+        let view = try #require(found.first)
+        let frame = view.convert(view.bounds, to: nil)
+        let bar = size.height - window.contentLayoutRect.maxY
+        #expect(bar > 10, "the window has a title bar to fill")
+        #expect(abs(frame.maxY - size.height) < 1, "from the window's top")
+        #expect(abs(frame.height - bar) < 1, "down to the bar's lower edge, no further")
+        #expect(frame.width > size.width * 0.6, "across the chat and the part's section, not the sidebar")
+        window.close()
     }
 }
