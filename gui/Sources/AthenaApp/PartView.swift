@@ -333,7 +333,9 @@ final class PartSceneView: SCNView {
         }
         // Two fingers on the trackpad turn the part, as a drag used to.
         if event.hasPreciseScrollingDeltas {
-            defaultCameraController.rotateBy(x: Float(event.scrollingDeltaX), y: Float(event.scrollingDeltaY))
+            // The opposite sign to a drag's: the part follows the fingers
+            // (measured by the user on a trackpad: the drag's signs ran backwards).
+            defaultCameraController.rotateBy(x: Float(-event.scrollingDeltaX), y: Float(-event.scrollingDeltaY))
             return
         }
         // A mouse wheel: up brings the part closer.
