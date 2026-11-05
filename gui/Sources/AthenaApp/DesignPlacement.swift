@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Observation
 
 // MARK: - Where the part is shown
@@ -84,6 +85,24 @@ struct PlacementState: Equatable {
         let room = window - 2 * inset
         if room - chatMinWidth >= minWidth { return clamp(width, window: window) }
         return max(0, min(clamp(width), room / 2))
+    }
+
+    /// How the panel moves between placements: a spring with no bounce, long
+    /// enough to see the panel grow to the left over the chat and come back.
+    static let animation = Animation.spring(duration: 0.42, bounce: 0)
+
+    /// The chat's width in an area *window* wide with the panel *panel* wide
+    /// beside it. While the part fills the window the chat keeps the width
+    /// it had in the placement full was entered from, under the panel, so it
+    /// does not reflow while the panel grows over it.
+    static func chatWidth(placement: DesignPlacement, previous: DesignPlacement,
+                          panel: Double, window: Double) -> Double {
+        let beside = window - panel - 2 * inset
+        switch placement {
+        case .side: return beside
+        case .full: return previous == .side ? beside : window
+        case .hidden, .window: return window
+        }
     }
 
     /// Go to *target*. Asking for the placement already in use goes back:

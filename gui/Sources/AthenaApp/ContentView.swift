@@ -67,13 +67,7 @@ struct ContentView: View {
         } detail: {
             DesignSplit {
                 Group {
-                    if model.designPlacement.placement == .full {
-                        // The part fills the window; the chat waits until Esc.
-                        DesignPane()
-                            .floatingPanel()
-                            .padding(PlacementState.inset)
-                            .background { LeaveFullButton() }
-                    } else if let design = model.selected {
+                    if let design = model.selected {
                         ConversationView(design: design)
                     } else {
                         NewDesignView()
@@ -86,6 +80,11 @@ struct ContentView: View {
             .toolbar {
                 DesignToolbar()
             }
+            // The title bar is the chat's own colour, as in Claude Code: the
+            // toolbar draws no background of its own and the chat's colour runs
+            // up under it (`DesignSplit`). Not `toolbarBackground`: that paints
+            // a band across the whole window, over the sidebar too.
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
 
         // A design is opened from its file when it is selected (once per
@@ -125,38 +124,59 @@ struct DesignSplit<Chat: View>: View {
 
     var body: some View {
         let store = model.designPlacement
+        let placement = store.placement
         let shown = PlacementState.drawnWidth(store.width, window: available)
-        HStack(spacing: 0) {
+        let full = placement == .full
+        let panelShown = placement == .side || full
+        ZStack(alignment: .trailing) {
             // In a stack of its own: a Divider takes its direction from the
             // nearest stack, and the chat's line under the title bar would
-            // otherwise stand upright through the middle of it. No minimum of
-            // its own: the panel's drawn width already leaves the chat its
-            // room, and a minimum here is what made the row wider than the
-            // window and pushed the sidebar off it.
+            // otherwise stand upright through the middle of it. Its width is
+            // set, not left to the row: while the part fills the window the
+            // chat keeps the width it had, under the panel, so nothing in it
+            // reflows as the panel grows over it or shrinks back.
             VStack(spacing: 0) { chat }
-                .frame(minWidth: 0, maxWidth: .infinity)
-            if store.placement == .side {
-                // The gap between the chat and the floating panel is the grip.
-                SideResizeHandle()
-                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                        .onChanged { drag in
-                            let start = dragStart ?? shown
-                            dragStart = start
-                            store.setWidth(start - drag.translation.width, window: available)
-                        }
-                        .onEnded { _ in dragStart = nil })
-                    .onTapGesture(count: 2) { store.setWidth(PlacementState.defaultWidth, window: available) }
-                DesignPane()
-                    .floatingPanel()
-                    .frame(width: shown)
-                    .padding([.vertical, .trailing], PlacementState.inset)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                .frame(width: max(0, PlacementState.chatWidth(placement: placement,
+                                                              previous: store.state.previous,
+                                                              panel: shown, window: available)))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Faded out as the panel grows over it: the panel is glass,
+                // which shows what is under it, and under a part filling the
+                // window the chat's words would show through, blurred.
+                .opacity(full ? 0 : 1)
+                .allowsHitTesting(!full)
+                .accessibilityHidden(full)
+            if panelShown {
+                // ONE panel for beside the chat and filling the window, so
+                // going to full is the same panel growing to the left from
+                // where it stands, its right edge fixed, rather than one view
+                // swapped for another.
+                HStack(spacing: 0) {
+                    if !full {
+                        // The gap between the chat and the floating panel is the grip.
+                        SideResizeHandle()
+                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .onChanged { drag in
+                                    let start = dragStart ?? shown
+                                    dragStart = start
+                                    store.setWidth(start - drag.translation.width, window: available)
+                                }
+                                .onEnded { _ in dragStart = nil })
+                            .onTapGesture(count: 2) { store.setWidth(PlacementState.defaultWidth, window: available) }
+                    }
+                    DesignPane()
+                        .floatingPanel()
+                        .frame(width: max(0, full ? available - 2 * PlacementState.inset : shown))
+                        .padding([.vertical, .trailing], PlacementState.inset)
+                        .background { if full { LeaveFullButton() } }
+                }
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(Color(nsColor: .textBackgroundColor).ignoresSafeArea())
         .onGeometryChange(for: Double.self, of: { $0.size.width }) { available = $0 }
     }
 }
@@ -207,7 +227,7 @@ struct LeaveFullButton: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Button("Back to Chat") { withAnimation(.smooth) { _ = model.designPlacement.escape() } }
+        Button("Back to Chat") { withAnimation(PlacementState.animation) { _ = model.designPlacement.escape() } }
             .keyboardShortcut(.cancelAction)
             .opacity(0)
             .frame(width: 0, height: 0)

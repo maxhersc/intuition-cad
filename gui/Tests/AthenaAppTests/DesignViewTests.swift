@@ -179,6 +179,21 @@ struct DesignPlacementTests {
         }
     }
 
+    /// While the part fills the window the chat under it keeps the width it
+    /// had, so nothing reflows as the panel grows over it and shrinks back.
+    @Test func theChatKeepsItsWidthUnderTheGrowingPanel() {
+        let window = 1200.0, panel = 440.0
+        let beside = PlacementState.chatWidth(placement: .side, previous: .side, panel: panel, window: window)
+        #expect(beside == window - panel - 2 * PlacementState.inset)
+        #expect(PlacementState.chatWidth(placement: .full, previous: .side, panel: panel, window: window) == beside,
+                "entered from beside the chat: the same width, under the panel")
+        #expect(PlacementState.chatWidth(placement: .full, previous: .hidden, panel: panel, window: window) == window,
+                "entered with the part hidden: the whole width, as it was")
+        for placement in [DesignPlacement.hidden, .window] {
+            #expect(PlacementState.chatWidth(placement: placement, previous: .side, panel: panel, window: window) == window)
+        }
+    }
+
     // MARK: Remembered per app
 
     @Test func thePlacementAndWidthSurviveARelaunch() {
@@ -243,7 +258,30 @@ struct DesignViewTests {
         // macOS 26: the part floats on Liquid Glass, inset from the window's
         // edges, beside the chat and when it fills the window. Its own window
         // is a normal window: it does not float above every app.
-        #expect(content.components(separatedBy: ".floatingPanel()").count - 1 == 2)
+        // ONE floating panel, for beside the chat and filling the window, so
+        // filling is that panel growing to the left, not a second view.
+        #expect(content.components(separatedBy: ".floatingPanel()").count - 1 == 1)
+        #expect(content.contains("full ? available - 2 * PlacementState.inset : shown"))
+        #expect(content.contains(".opacity(full ? 0 : 1)"), "the chat fades as the glass panel covers it")
+        #expect(!content.contains("if model.designPlacement.placement == .full {"),
+                "the chat column is never swapped for the part")
+        // The title bar is the chat's colour without painting over the sidebar.
+        #expect(content.contains(".toolbarBackgroundVisibility(.hidden, for: .windowToolbar)"))
+        #expect(!content.contains(".toolbarBackground("), "a toolbar background is a band across the sidebar too")
+        // Every placement change moves with the one animation.
+        for (name, text) in try ShortcutTests.sourceFiles() {
+            for line in text.components(separatedBy: "\n") where line.contains("designPlacement.") || line.contains("store.choose") || line.contains("store.escape") {
+                #expect(!line.contains("withAnimation(.smooth)"), "\(name): \(line)")
+            }
+        }
+        let view = try String(contentsOf: Self.sources.appendingPathComponent("DesignView.swift"), encoding: .utf8)
+        let header = try #require(view.range(of: "struct PaneHeader"))
+        let headerBody = String(view[header.upperBound...].prefix(3500))
+        #expect(!headerBody.contains("Menu {") && !view.contains("PaneMoreMenu"), "no \"…\" to open first")
+        for title in ["Open in Its Own Window", "Fill the Window", "Back to the Chat (Esc)", "Hide the Part",
+                      "Put Back Beside the Chat"] {
+            #expect(headerBody.contains("\"\(title)"), "\(title) is a button of its own")
+        }
         #expect(content.contains("Color.clear.glassEffect(.regular, in: shape)"))
         let app = try String(contentsOf: Self.sources.appendingPathComponent("AthenaApp.swift"), encoding: .utf8)
         #expect(!app.contains(".windowLevel("), "the part's own window is a normal window")
@@ -543,11 +581,11 @@ struct DesignWindowRenderTests {
         let split = try #require(content.range(of: "struct DesignSplit"))
         let end = try #require(content.range(of: "struct SideResizeHandle"))
         let body = content[split.upperBound..<end.lowerBound]
-        #expect(body.contains(".background(Color(nsColor: .textBackgroundColor))\n        .onGeometryChange"),
-                "the whole row, round the panel, is the chat's colour")
+        #expect(body.contains(".background(Color(nsColor: .textBackgroundColor).ignoresSafeArea())\n        .onGeometryChange"),
+                "the whole row, round the panel and up under the title bar, is the chat's colour")
         #expect(body.contains("PlacementState.drawnWidth(store.width, window: available)"))
-        #expect(body.contains(".frame(minWidth: 0, maxWidth: .infinity)"),
-                "the chat has no minimum that could push the row past the window")
+        #expect(body.contains("PlacementState.chatWidth(placement: placement,"),
+                "the chat's width is set, never a minimum that could push the row past the window")
         for dark in [false, true] {
             let model = try Self.model()
             model.designPlacement.setWidth(5000)

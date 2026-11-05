@@ -157,7 +157,7 @@ struct DesignCommands: Commands {
                 ForEach(DesignPlacement.allCases, id: \.self) { placement in
                     Toggle(placement.title, isOn: Binding(
                         get: { model.designPlacement.placement == placement },
-                        set: { _ in withAnimation(.smooth) { model.designPlacement.choose(placement) } }))
+                        set: { _ in withAnimation(PlacementState.animation) { model.designPlacement.choose(placement) } }))
                         .shortcut(placement.command, in: keys)
                 }
             }
