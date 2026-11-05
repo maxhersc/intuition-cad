@@ -311,10 +311,11 @@ enum PartMesh {
     }
 }
 
-/// An `SCNView` that turns the part when dragged. Inside a scrolling view it
-/// leaves the scroll wheel to it (`passesScroll`); on its own it zooms. While
-/// `picking`, a click that did not move is reported (`onClick`) as well as
-/// handled: dragging still turns the part.
+/// An `SCNView` that turns the part with two fingers on the trackpad (a
+/// precise scroll), not by click and drag; a pinch zooms. Inside a scrolling
+/// view it leaves the scroll wheel to it (`passesScroll`); on its own a mouse
+/// wheel zooms. While `picking`, a click that did not move is reported
+/// (`onClick`).
 final class PartSceneView: SCNView {
     var onClick: ((CGPoint, Bool) -> Void)?
     var passesScroll = true
@@ -330,19 +331,25 @@ final class PartSceneView: SCNView {
             nextResponder?.scrollWheel(with: event)
             return
         }
-        // Up (or a two-finger push away) brings the part closer.
+        // Two fingers on the trackpad turn the part, as a drag used to.
+        if event.hasPreciseScrollingDeltas {
+            defaultCameraController.rotateBy(x: Float(event.scrollingDeltaX), y: Float(event.scrollingDeltaY))
+            return
+        }
+        // A mouse wheel: up brings the part closer.
         guard let camera = pointOfView?.camera, event.scrollingDeltaY != 0 else { return }
-        let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 200 : event.scrollingDeltaY / 20
+        let step = event.scrollingDeltaY / 20
         camera.orthographicScale = min(max(camera.orthographicScale * (1 - step), 0.5), 100_000)
     }
 
     override func mouseDown(with event: NSEvent) {
+        // Not passed on: a click and drag does not turn the part.
         pressedAt = convert(event.locationInWindow, from: nil)
-        super.mouseDown(with: event)
     }
 
+    override func mouseDragged(with event: NSEvent) {}
+
     override func mouseUp(with event: NSEvent) {
-        super.mouseUp(with: event)
         guard picking, let start = pressedAt else { return }
         pressedAt = nil
         let end = convert(event.locationInWindow, from: nil)
