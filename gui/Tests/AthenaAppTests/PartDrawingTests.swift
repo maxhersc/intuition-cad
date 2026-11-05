@@ -205,8 +205,9 @@ struct GlyphTests {
     }
 }
 
-/// New Folder is a command with a key, and the title bar's line runs over the
-/// part's section too.
+/// New Folder is a command with a key, and the title bar is Claude Code's: no
+/// line under it and no band of another colour, the messages fading out under
+/// it instead.
 @MainActor
 struct NewFolderAndTitleLineTests {
     @Test func newFolderIsInTheShortcutsList() throws {
@@ -222,12 +223,19 @@ struct NewFolderAndTitleLineTests {
         #expect(sidebar.contains("\"New Folder\" + model.shortcuts.hint(.newFolder)"))
     }
 
-    @Test func theTitleLineRunsAcrossThePartsSection() throws {
+    @Test func noLineAndNoBandUnderTheTitleBar() throws {
         let content = try PartDrawingTests.source("ContentView.swift")
         let split = try #require(content.range(of: "struct DesignSplit"))
-        #expect(content[split.upperBound...].prefix(5000).contains(".overlay(alignment: .top) { Divider() }"))
+        #expect(!content[split.upperBound...].prefix(5000).contains("Divider()"),
+                "no line under the title bar, across the chat or the part's section")
         let conversation = try PartDrawingTests.source("ConversationView.swift")
         #expect(!conversation.contains(".safeAreaInset(edge: .top, spacing: 0) {\n            Divider()"),
-                "the chat no longer draws its own, shorter line")
+                "and the chat draws none of its own")
+        // The Mac's default edge under a toolbar is the hard one, a strip in
+        // another colour with a line; the chat's is the soft fade.
+        #expect(conversation.contains("content.scrollEdgeEffectStyle(.soft, for: .top)"))
+        let body = try #require(conversation.range(of: "struct ConversationView"))
+        #expect(conversation[body.upperBound...].prefix(4000).contains(".chatEdge()"),
+                "the conversation's scroll view uses it")
     }
 }

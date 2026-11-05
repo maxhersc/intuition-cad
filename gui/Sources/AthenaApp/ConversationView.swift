@@ -73,8 +73,8 @@ struct ConversationView: View {
             }
         }
 
-        // The line under the title bar is drawn by `DesignSplit`, across the
-        // chat and the part's section both.
+        // No line under the title bar: the messages fade out under it.
+        .chatEdge()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
                 // With the part out of sight, its parameters stay reachable here.
@@ -1251,4 +1251,20 @@ struct NewDesignView: View {
                 .frame(maxWidth: .infinity)
             }
     }
+}
+
+/// The top of the chat under the title bar, as in Claude Code: the messages
+/// fade out under the bar instead of meeting a line or a band. A Mac's default
+/// edge under a toolbar is the HARD one, an opaque strip in the window's grey
+/// with a line under it, which is exactly the band of another colour this
+/// replaces; it only shows once something has scrolled under the bar, so a
+/// picture of an unscrolled chat never shows it.
+struct ChatEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        content.scrollEdgeEffectStyle(.soft, for: .top)
+    }
+}
+
+extension View {
+    func chatEdge() -> some View { modifier(ChatEdge()) }
 }

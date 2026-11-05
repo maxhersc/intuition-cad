@@ -134,10 +134,7 @@ struct DesignSplit<Chat: View>: View {
         let full = placement == .full
         let panelShown = placement == .side || full
         ZStack(alignment: .trailing) {
-            // In a stack of its own: a Divider takes its direction from the
-            // nearest stack, and the chat's line under the title bar would
-            // otherwise stand upright through the middle of it. Its width is
-            // set, not left to the row: while the part fills the window the
+            // Its width is set, not left to the row: while the part fills the window the
             // chat keeps the width it had, under the panel, so nothing in it
             // reflows as the panel grows over it or shrinks back.
             VStack(spacing: 0) { chat }
@@ -179,9 +176,9 @@ struct DesignSplit<Chat: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The title bar's lower edge, across the chat AND the part's section,
-        // so the bar sits over both rather than over the chat alone.
-        .overlay(alignment: .top) { Divider() }
+        // No line under the title bar, as in Claude Code: the bar is the
+        // chat's colour across the chat and the part's section both, and the
+        // messages fade out under it (`ChatEdge`).
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
         .background(Color(nsColor: .textBackgroundColor).ignoresSafeArea())
@@ -283,8 +280,8 @@ struct BehindWindowBlur: NSViewRepresentable {
 /// The title bar as Claude Code draws it: slim, the window's own colour (the
 /// chat's), and nothing in it but the design's name, quiet and small. No
 /// status beside it and no menu: what the "…" held lives in the sidebar row's
-/// own menu. Its lower line runs the whole width, over the part's section too
-/// (`DesignSplit`).
+/// own menu. No line under it and no band of another colour: the messages
+/// fade out under it (`ChatEdge`), across the part's section too.
 struct DesignToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
