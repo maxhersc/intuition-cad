@@ -197,9 +197,9 @@ struct GlyphTests {
             }
             .foregroundStyle(.primary)
             .scaleEffect(3)
-            .frame(width: 520, height: 120)
+            .frame(width: 640, height: 120)
             _ = try #require(DesignWindowRenderTests.render(model, as: "glyphs\(dark ? "-dark" : "")", dark: dark,
-                                                            size: CGSize(width: 520, height: 120),
+                                                            size: CGSize(width: 640, height: 120),
                                                             root: AnyView(row)))
         }
     }

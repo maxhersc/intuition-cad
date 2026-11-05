@@ -493,10 +493,7 @@ struct DesignRow<MenuItems: View>: View {
             Spacer(minLength: 6)
             statusMark
             if let number {
-                Text(number)
-                    .font(.system(size: 13, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                NumberKey(number)
                     .transition(.opacity)
             } else if hovering {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -557,6 +554,29 @@ struct DesignRow<MenuItems: View>: View {
         default:
             EmptyView()
         }
+    }
+}
+
+/// A row's Go number while ⌘ is held, in a small key-cap box as Claude Code
+/// draws them: a hairline rounded rectangle with a faint fill, the number
+/// centred in it, and never narrower than it is tall.
+struct NumberKey: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(.fill.quaternary, in: .rect(cornerRadius: 4.5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .strokeBorder(.separator, lineWidth: 0.5))
+            .fixedSize()
+            .accessibilityLabel("Command \(text)")
     }
 }
 
