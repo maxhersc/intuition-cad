@@ -55,52 +55,39 @@ struct SidebarView: View {
                         model.searchActive = true
                     }
                 }
+                NavRow(title: "New project", icon: { FolderGlyph(open: false) }) { addProject() }
+                    .help("New Folder" + model.shortcuts.hint(.newFolder))
             }
 
-            if !model.projects.isEmpty || model.search.isEmpty {
-                Section {
-                    ForEach(visibleProjects) { project in
-                        ProjectRow(
-                            project: project,
-                            toggle: { model.setExpanded(project.id, !project.expanded) },
-                            newDesign: { model.newDesign(in: project.id) },
-                            showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([project.url]) },
-                            rename: {
-                                newName = project.name
-                                renamingProject = project.id
-                            },
-                            remove: { removingProject = project },
-                            dropped: { model.moveProject($0, onto: project.id) })
-                        if project.expanded || !model.search.isEmpty {
-                            let designs = inProject(project)
-                            ForEach(designs) { row($0).padding(.leading, 18) }
-                            if designs.isEmpty && model.search.isEmpty {
-                                Text("No designs")
-                                    .font(sidebarFont)
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.leading, 40)
-                            }
+            // One list, no headers: every design is in a project, so the
+            // sidebar is the projects, each with its designs under it.
+            Section {
+                ForEach(visibleProjects) { project in
+                    ProjectRow(
+                        project: project,
+                        toggle: { model.setExpanded(project.id, !project.expanded) },
+                        newDesign: { model.newDesign(in: project.id) },
+                        showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([project.url]) },
+                        rename: {
+                            newName = project.name
+                            renamingProject = project.id
+                        },
+                        remove: { removingProject = project },
+                        dropped: { model.moveProject($0, onto: project.id) })
+                    if project.expanded || !model.search.isEmpty {
+                        let designs = inProject(project)
+                        ForEach(designs) { row($0).padding(.leading, 18) }
+                        if designs.isEmpty && model.search.isEmpty {
+                            Text("No designs")
+                                .font(sidebarFont)
+                                .foregroundStyle(.tertiary)
+                                .padding(.leading, 40)
+                                .frame(height: DesignRowMetrics.height)
                         }
                     }
-                } header: {
-                    ProjectsHeader(add: addProject)
                 }
-            }
-
-            if !yours.isEmpty {
-                Section {
-                    ForEach(yours) { row($0) }
-                } header: {
-                    // Space under the header, so it does not crowd the first design.
-                    Text("Designs").font(.system(size: 16)).padding(.bottom, 8)
-                }
-            }
-            if !earlier.isEmpty {
-                Section {
-                    ForEach(earlier) { row($0) }
-                } header: {
-                    Text("Earlier runs").font(.system(size: 16)).padding(.bottom, 8)
-                }
+                // A design from before projects were required, with none.
+                ForEach(yours) { row($0) }
             }
         }
         .listStyle(.sidebar)
@@ -126,8 +113,7 @@ struct SidebarView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SettingsLink {
                 Label("Settings", systemImage: "gearshape")
-                    .font(sidebarFont)
-                    .imageScale(.large)
+                    .font(.system(size: 15))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
@@ -280,31 +266,6 @@ struct SidebarView: View {
     private func inProject(_ project: Project) -> [Design] { model.designs(in: project) }
     private var visibleProjects: [Project] { model.visibleProjects }
     private var yours: [Design] { model.standaloneDesigns }
-    private var earlier: [Design] { model.earlierDesigns }
-}
-
-/// "Projects", with the add-folder button always in view, a little in from the
-/// edge so it lines up with the ages in the rows below.
-private struct ProjectsHeader: View {
-    @Environment(AppModel.self) private var model
-    let add: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text("Projects").font(.system(size: 16))
-            Spacer()
-            Button(action: add) {
-                Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 18))
-            }
-            .buttonStyle(.plain)
-            .help("New Folder" + model.shortcuts.hint(.newFolder))
-            // Its left edge lines up with the left edge of the ages ("53w")
-            // in the rows below.
-            .padding(.trailing, 25)
-        }
-        .padding(.bottom, 8)
-    }
 }
 
 /// One project, as Codex draws it: a folder and its name like any other row,
@@ -351,7 +312,7 @@ private struct ProjectRow: View {
         }
         .font(sidebarFont)
         .foregroundStyle(.primary)
-        .padding(.vertical, 3)
+        .frame(height: DesignRowMetrics.height)
         .contentShape(.rect)
         .onTapGesture(perform: toggle)
         // A folder is not a selection: the list would otherwise draw its
@@ -462,7 +423,7 @@ private struct NavRow<Icon: View>: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .padding(.vertical, 3)
+        .padding(.vertical, 6)
         .listItemTint(.monochrome)
     }
 }
@@ -492,40 +453,56 @@ struct DesignRow<MenuItems: View>: View {
     }
 
     var body: some View {
+        // The row's layout never changes with the pointer: the name and the
+        // status mark are all it holds. The age, the "…" and the Go key are
+        // laid OVER its trailing end, and the name fades under them, so
+        // nothing reflows and nothing moves as the pointer comes and goes.
+        let covered = number != nil || hovering
         HStack(spacing: 8) {
             Text(design.name)
                 .lineLimit(1)
+                .mask(alignment: .leading) {
+                    HStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: covered ? 22 : 0)
+                        Color.clear.frame(width: covered ? (number != nil ? 28 : 64) : 0)
+                    }
+                }
             Spacer(minLength: 6)
             statusMark
+        }
+        .font(sidebarFont)
+        .frame(height: DesignRowMetrics.height)
+        .padding(.leading, 4)
+        .overlay(alignment: .trailing) {
             if let number {
                 NumberKey(number)
                     .transition(.opacity)
             } else if hovering {
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    Text(shortAge(design.updated, now: context.date))
-                        .font(.system(size: 15))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 2) {
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(shortAge(design.updated, now: context.date))
+                            .font(.system(size: 15))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Menu { menuItems } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: DesignRowMetrics.height)
+                            .contentShape(.rect)
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("More")
+                    .accessibilityLabel("More for \(design.name)")
                 }
-                Menu { menuItems } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 22)
-                        .contentShape(.rect)
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More")
-                .accessibilityLabel("More for \(design.name)")
             }
         }
-        .font(sidebarFont)
-        .frame(minHeight: 20)
-        .padding(.vertical, 3)
-        .padding(.leading, 4)
         // The hover tint fills the row the way the selection does, a shade
         // lighter, and never on the selected row, which keeps its own.
         .background {
@@ -534,7 +511,6 @@ struct DesignRow<MenuItems: View>: View {
                     .fill(Color.primary.opacity(0.055))
                     .padding(.leading, -DesignRowMetrics.hoverLeading)
                     .padding(.trailing, -DesignRowMetrics.hoverTrailing)
-                    .padding(.vertical, -1)
             }
         }
         .contentShape(.rect)
@@ -587,6 +563,8 @@ struct NumberKey: View {
 enum DesignRowMetrics {
     static let hoverLeading: CGFloat = 10
     static let hoverTrailing: CGFloat = 8
+    /// Every design row is exactly this tall, whatever is shown in it.
+    static let height: CGFloat = 30
 }
 
 /// A project's folder: shut while its designs are folded away, open while they

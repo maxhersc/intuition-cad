@@ -488,10 +488,15 @@ final class AppModel {
 
     // MARK: User actions
 
+    /// A new design always belongs to a project: the one asked for, else the
+    /// one the open design is in, else the first. With no project at all the
+    /// folder dialog opens, because there is nowhere to put it yet.
     func newDesign(in project: Project.ID? = nil) {
+        let target = project ?? selected.flatMap { self.project(of: $0)?.id } ?? orderedProjects.first?.id
         selection = nil
-        draftProject = project
+        draftProject = target
         composerNotice = nil
+        if target == nil { NotificationCenter.default.post(name: .newFolder, object: nil) }
     }
 
     /// Send what the user typed. Answers a waiting question, or starts a run.
@@ -522,8 +527,15 @@ final class AppModel {
                 composerNotice = busyMessage
                 return
             }
+            // Every design is in a project: the one the new-design screen is
+            // aimed at, else the first. With none, a project has to be made.
+            guard let home = draftProjectValue ?? orderedProjects.first else {
+                composerNotice = "Add a project first: every design lives in one."
+                NotificationCenter.default.post(name: .newFolder, object: nil)
+                return
+            }
             var design = Design(name: Self.name(from: words))
-            design.projectID = draftProject
+            design.projectID = home.id
             draftProject = nil
             design.attachment = draftAttachment
             draftAttachment = nil
@@ -714,8 +726,8 @@ final class AppModel {
 
     /// The project the new-design screen is currently aimed at.
     var draftProjectValue: Project? {
-        guard let draftProject else { return nil }
-        return projects.first { $0.id == draftProject }
+        if let draftProject, let chosen = projects.first(where: { $0.id == draftProject }) { return chosen }
+        return orderedProjects.first
     }
 
     /// Add the folder as a project and aim the new-design screen at it. A
@@ -789,17 +801,16 @@ final class AppModel {
         }
     }
 
-    var earlierDesigns: [Design] { filteredDesigns.filter(\.imported) }
-
     /// The designs in the order their rows are drawn: each open project's, then
-    /// the loose ones, then the earlier runs. A folded project's are not drawn,
-    /// so they are not counted: ⌘1 to ⌘9 reach what is on screen.
+    /// any with no project. A folded project's are not drawn, so they are not
+    /// counted: ⌘1 to ⌘9 reach what is on screen. (The runs the pipeline
+    /// recorded before this app, `imported`, are no longer listed.)
     var sidebarOrder: [Design] {
         var order: [Design] = []
         for project in visibleProjects where project.expanded || !query.isEmpty {
             order += designs(in: project)
         }
-        return order + standaloneDesigns + earlierDesigns
+        return order + standaloneDesigns
     }
 
     /// The key that opens the design *id*, drawn on its row while ⌘ is held:

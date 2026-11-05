@@ -1,14 +1,19 @@
 import SwiftUI
 
-/// The app's two grounds. The chat is black in the dark appearance (the
-/// system's own text background is a dark grey); `raised` is the faint lift
+/// The app's grounds. The chat is near-black in the dark appearance (the
+/// system's own text background is a lighter dark grey); `raised` is the faint lift
 /// the message box and code blocks sit on, so they read against it.
 enum Ground {
     static let chat = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .textBackgroundColor
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.085, alpha: 1) : .textBackgroundColor
     })
     static let raised = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.10, alpha: 1) : .textBackgroundColor
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.14, alpha: 1) : .textBackgroundColor
+    })
+    /// The lines under the title bar and between the chat and the part: a
+    /// hairline the system's separator makes too faint to see on this ground.
+    static let line = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.14)
     })
 }
 
@@ -169,7 +174,7 @@ struct DesignSplit<Chat: View>: View {
                 // panel is the chat's own ground, full height, with no card.
                 HStack(spacing: 0) {
                     if !full {
-                        Rectangle().fill(.separator).frame(width: 0.5)
+                        Rectangle().fill(Ground.line).frame(width: 1)
                     }
                     DesignPane()
                         .frame(width: max(0, full ? available : shown))
@@ -199,7 +204,7 @@ struct DesignSplit<Chat: View>: View {
         // The glass the bar turns to once messages scroll up under it
         // (`ChatEdge`), and a hairline along its lower edge, as in Codex.
         .overlay(alignment: .top) { TitleBarGlass(shown: model.chatUnderTitleBar && !full) }
-        .overlay(alignment: .top) { Rectangle().fill(.separator).frame(height: 0.5) }
+        .overlay(alignment: .top) { Rectangle().fill(Ground.line).frame(height: 1) }
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
         .background(Ground.chat.ignoresSafeArea())
@@ -323,7 +328,7 @@ struct DesignToolbar: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 12) {
-                Text(model.selected?.name ?? model.draftProjectValue?.name ?? "New design")
+                Text(model.selected?.name ?? "New design")
                     .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(.primary)
                     .lineLimit(1)

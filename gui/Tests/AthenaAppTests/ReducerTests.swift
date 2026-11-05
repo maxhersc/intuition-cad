@@ -236,11 +236,27 @@ struct ReducerTests {
         #expect(model.draftProject == project.id, "the new-design screen is aimed at it")
         model.send("a bracket")
         #expect(model.designs[0].projectID == project.id)
-        #expect(model.draftProject == nil, "the next plain new design is not filed there")
+        #expect(model.draftProject == nil, "the screen is no longer aimed at it once the design exists")
         model.busySession = nil   // the first send started a run; one at a time
         model.newDesign()
         model.send("a cube")
-        #expect(model.designs[0].projectID == nil)
+        #expect(model.designs[0].projectID == project.id, "every design is in a project: the open one's")
+    }
+
+    /// With no project there is nowhere to put a design: nothing is started,
+    /// the user is told, and the folder dialog is asked for.
+    @Test func aDesignCannotStartWithoutAProject() {
+        let model = AppModel(live: false)
+        var asked = false
+        let token = NotificationCenter.default.addObserver(forName: .newFolder, object: nil, queue: nil) { _ in asked = true }
+        defer { NotificationCenter.default.removeObserver(token) }
+        model.newDesign()
+        #expect(asked, "starting a design with no project opens the folder dialog")
+        asked = false
+        model.send("a bracket")
+        #expect(model.designs.isEmpty && model.selection == nil)
+        #expect(model.composerNotice?.contains("project") == true)
+        #expect(asked)
     }
 
     @Test func addingTheSameFolderTwiceReusesTheProject() throws {
@@ -404,13 +420,14 @@ struct ReducerTests {
     @Test func theNumberedShortcutsFollowTheSidebarTopToBottom() throws {
         let (model, _) = try shortcutModel()
         #expect(model.sidebarOrder.map(\.name) ==
-                ["in-charlie-1", "in-charlie-2", "in-alpha", "loose-new", "loose-old", "old run"])
+                ["in-charlie-1", "in-charlie-2", "in-alpha", "loose-new", "loose-old"],
+                "the runs from before the app are no longer listed")
     }
 
     @Test func aFoldedProjectsDesignsAreNotCounted() throws {
         let (model, _) = try shortcutModel()
         model.setExpanded(model.projects[0].id, false)       // Charlie
-        #expect(model.sidebarOrder.map(\.name) == ["in-alpha", "loose-new", "loose-old", "old run"])
+        #expect(model.sidebarOrder.map(\.name) == ["in-alpha", "loose-new", "loose-old"])
     }
 
     @Test func searchingNumbersWhatTheSearchLeaves() throws {

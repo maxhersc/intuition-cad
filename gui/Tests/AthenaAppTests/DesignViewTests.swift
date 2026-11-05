@@ -262,7 +262,7 @@ struct DesignViewTests {
         #expect(!content.contains(".floatingPanel()") && !content.contains("glassEffect"), "no card, no glass")
         #expect(content.components(separatedBy: "DesignPane()").count - 1 == 1)
         #expect(content.contains("full ? available : shown"))
-        #expect(content.contains("Rectangle().fill(.separator).frame(width: 0.5)"), "a line between the chat and the part")
+        #expect(content.contains("Rectangle().fill(Ground.line).frame(width: 1)"), "a line between the chat and the part")
         #expect(PlacementState.inset == 0, "nothing stands in from the window's edges")
         #expect(content.contains(".opacity(full ? 0 : 1)"), "the chat fades as the pane covers it")
         #expect(!content.contains("if model.designPlacement.placement == .full {"),

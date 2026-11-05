@@ -1176,6 +1176,7 @@ struct BoardPhotoTests {
         #expect(outside.contains("Kitchen"))
         model.selection = nil
         model.draftProject = nil
+        model.projects = []     // the new-design screen falls back to the first project, so none is left
         guard case .refused = model.picked(root.appendingPathComponent("notes/spec.md")) else {
             Issue.record("a file was taken with no project to read it from")
             return
@@ -1343,6 +1344,7 @@ struct BoardSendTests {
 
     @Test func aBoardMadeBeforeTheFirstMessageBelongsToTheDesignItStarts() {
         let model = AppModel(live: false)
+        model.addProject(URL(fileURLWithPath: NSTemporaryDirectory()))   // every design is in a project
         model.newDesign()
         model.store(Self.board(), for: .draft)
         #expect(model.draftBoard?.items.count == 2 && model.currentBoard != nil)
