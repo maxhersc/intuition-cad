@@ -314,7 +314,7 @@ struct PartActions: View {
     }
 }
 
-/// The part on Athena's own CAD: turn it by dragging, scroll to zoom,
+/// The part on Athena's own CAD: turn it with two fingers, pinch to zoom,
 /// double-click to reset, pick faces while Select Faces is on.
 struct DesignPartView: View {
     @Environment(AppModel.self) private var model
@@ -347,7 +347,7 @@ struct DesignPartView: View {
                 }
             }
             .help(picking ? "Click a face to pick it, shift-click to add more"
-                          : "Drag to turn, scroll to zoom, double-click to reset")
+                          : "Two fingers to turn, pinch to zoom, double-click to reset")
             .accessibilityLabel("The part, in three dimensions")
     }
 }

@@ -338,9 +338,10 @@ struct DesignToolbar: ToolbarContent {
         // Where the part is shown: beside the chat, full, its own window, hidden.
         ToolbarItem {
             DesignPaneToggle()
-                // The toolbar's own trailing margin is 4 pt short of the
-                // distance the control sits down from the window's top.
-                .padding(.trailing, 4)
+                // The symbol sits as far from the window's right edge as it
+                // does from its top (about 14 pt, measured on the built app);
+                // the toolbar's own trailing margin leaves it further in.
+                .padding(.trailing, -6)
         }
         .sharedBackgroundVisibility(.hidden)
     }
