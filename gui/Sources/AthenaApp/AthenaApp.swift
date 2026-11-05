@@ -104,6 +104,10 @@ struct DesignCommands: Commands {
             .shortcut(.newDesign, in: keys)
         }
         CommandGroup(after: .newItem) {
+            Button("New Folder…") {
+                NotificationCenter.default.post(name: .newFolder, object: nil)
+            }
+            .shortcut(.newFolder, in: keys)
             Button("Attach a Photo or File…") {
                 NotificationCenter.default.post(name: .attachPhoto, object: nil)
             }
@@ -164,11 +168,11 @@ struct DesignCommands: Commands {
             Toggle("Select Faces", isOn: $model.pickingFaces)
                 .shortcut(.selectFaces, in: keys)
                 .disabled(!model.canPickFaces)
-            Button("Mark Up the Part") {
-                if let image = model.markUpImage { model.markUp(renderAt: image) }
-            }
+            Toggle("Draw on the Part", isOn: Binding(
+                get: { model.drawingOnPart },
+                set: { _ in model.toggleDrawingOnPart(stage: model.partStageSize) }))
             .shortcut(.markUp, in: keys)
-            .disabled(model.markUpImage == nil)
+            .disabled(!model.canDrawOnPart)
             Button("Reset the Part's View") { model.resetPartView() }
                 .shortcut(.resetPartView, in: keys)
                 .disabled(model.selected?.latestMeshPath == nil)

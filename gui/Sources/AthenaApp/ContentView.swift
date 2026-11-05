@@ -89,7 +89,12 @@ struct ContentView: View {
 
         // A design is opened from its file when it is selected (once per
         // launch), and again if the pipeline reports Athena's CAD late.
-        .onChange(of: model.selection) { model.openSelectedIfNeeded() }
+        .onChange(of: model.selection) {
+            model.openSelectedIfNeeded()
+            // A drawing belongs to the part it was frozen from.
+            model.drawingOnPart = false
+            model.partDrawingDraft = nil
+        }
         .onChange(of: model.cad.backend) { model.openSelectedIfNeeded() }
         // THE ONE TOGGLE, on the split view itself rather than in either column.
         // It used to be two: one in the sidebar's toolbar while the sidebar was
@@ -174,6 +179,9 @@ struct DesignSplit<Chat: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The title bar's lower edge, across the chat AND the part's section,
+        // so the bar sits over both rather than over the chat alone.
+        .overlay(alignment: .top) { Divider() }
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
         .background(Color(nsColor: .textBackgroundColor).ignoresSafeArea())
@@ -243,8 +251,7 @@ struct SidebarToggle: View {
         Button {
             withAnimation(.smooth) { model.sidebarHidden.toggle() }
         } label: {
-            Image(systemName: "sidebar.leading")
-                .font(.system(size: 15))
+            Glyph(shape: SidebarShape(side: .leading), width: 18, height: 16)
                 .foregroundStyle(.secondary)
                 .frame(width: 28, height: 24)
                 .contentShape(.rect)

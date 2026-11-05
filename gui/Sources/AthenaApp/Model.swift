@@ -319,6 +319,14 @@ final class AppModel {
     /// Not saved, and dropped when the mesh they were picked on is replaced.
     var faceSelection: FaceSelection?
     var pickingFaces = false
+    /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
+    var drawingOnPart = false
+    /// The part frozen for drawing, before its first stroke. Not saved.
+    var partDrawingDraft: CanvasDocument?
+    /// The part view on screen, for the picture the drawing is made over.
+    @ObservationIgnored let partSnapshotter = PartSnapshotter()
+    /// The size the part is drawn at in its pane, for a drawing's page.
+    @ObservationIgnored var partStageSize: CGSize = .zero
     /// ⌘ is held on its own, so the sidebar shows each row's Go key.
     var commandHeld = false
     /// Where the part is shown (`DesignPlacement`), remembered per app.
