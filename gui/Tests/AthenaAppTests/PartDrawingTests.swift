@@ -323,15 +323,16 @@ struct NewFolderAndTitleLineTests {
         #expect(TitleBarGlass.isUnder(offset: 400, inset: 38))
     }
 
-    /// The bar is the chat's own colour, a little transparent: never a
-    /// material (which turned it lighter over messages), so there is no blur
-    /// view in it, and it spans the window's top across the chat and the part.
-    @Test func theBarIsTheChatsColourAndABitTransparent() throws {
+    /// The bar blurs what is under it and is tinted with the chat's own colour
+    /// over the blur, so it stays that colour (the sidebar's material alone
+    /// turned it lighter) and is a little transparent.
+    @Test func theBarBlursAndStaysTheChatsColour() throws {
         let content = try PartDrawingTests.source("ContentView.swift")
         let glass = try #require(content.range(of: "struct TitleBarGlass"))
-        let body = String(content[glass.upperBound...].prefix(1800))
-        #expect(body.contains("Ground.chat.opacity(TitleBarGlass.opacity)"))
-        #expect(!body.contains("BehindWindowBlur"), "no material over the messages: it would be lighter")
+        let body = String(content[glass.upperBound...].prefix(2400))
+        #expect(body.contains("BehindWindowBlur(material: TitleBarGlass.material, blending: .withinWindow)"), "a blur")
+        #expect(body.contains("Ground.chat.opacity(TitleBarGlass.opacity)"), "tinted with the chat's colour")
         #expect(TitleBarGlass.opacity > 0.5 && TitleBarGlass.opacity < 1, "a bit transparent")
+        #expect(!body.contains("UserDefaults"))
     }
 }

@@ -286,18 +286,20 @@ struct BehindWindowBlur: NSViewRepresentable {
     }
 }
 
-/// The title bar's veil: the chat's own colour, a little transparent, so a
-/// message scrolled up under the bar shows faintly through it and the bar
-/// never turns lighter (a material over the chat would). It fills the bar
-/// across the chat and the part's section. Shown only while messages have
-/// scrolled up under the bar; with nothing under it the bar is the chat's
-/// colour exactly, which this is too.
+/// The title bar's veil: a blur of what is under it (a message scrolled up
+/// under the bar), tinted with the chat's own colour so the bar stays that
+/// colour and a little transparent. It fills the bar across the chat and the
+/// part's section. Shown only while messages have scrolled up under the bar;
+/// with nothing under it the bar is the chat's colour exactly.
 struct TitleBarGlass: View {
     let shown: Bool
 
-    /// How much of the chat's colour the bar has: the rest lets the messages
-    /// under it show through.
-    static let opacity = 0.8
+    /// How much of the chat's colour is laid over the blur: the rest lets the
+    /// blurred messages under it show through.
+    static let opacity = 0.75
+    /// The darkest of the system's materials, so the blur under the tint does
+    /// not lighten the bar (measured: about 2 of 255 lighter than the chat).
+    static let material = NSVisualEffectView.Material.hudWindow
 
     /// Something is under the bar: the content has moved up past the top of
     /// the scroll view's own inset, which is the bar's height.
@@ -311,9 +313,12 @@ struct TitleBarGlass: View {
         // the safe area: a reader that ignores it is told no inset at all.
         GeometryReader { proxy in
             let bar = max(0, proxy.frame(in: .global).minY)
-            Ground.chat.opacity(TitleBarGlass.opacity)
-                .frame(width: proxy.size.width, height: bar)
-                .offset(y: -bar)
+            ZStack {
+                BehindWindowBlur(material: TitleBarGlass.material, blending: .withinWindow)
+                Ground.chat.opacity(TitleBarGlass.opacity)
+            }
+            .frame(width: proxy.size.width, height: bar)
+            .offset(y: -bar)
         }
         .opacity(shown ? 1 : 0)
         .animation(.easeOut(duration: 0.15), value: shown)
