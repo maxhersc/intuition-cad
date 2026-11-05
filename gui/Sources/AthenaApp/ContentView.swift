@@ -110,6 +110,7 @@ struct ContentView: View {
             model.openSelectedIfNeeded()
             // A drawing belongs to the part it was frozen from.
             model.drawingOnPart = false
+            model.partStroke = []
             model.partDrawingDraft = nil
         }
         .onChange(of: model.cad.backend) { model.openSelectedIfNeeded() }
@@ -334,12 +335,19 @@ struct DesignToolbar: ToolbarContent {
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 if let project = model.selected.flatMap({ model.project(of: $0) }) ?? model.draftProjectValue {
-                    HStack(spacing: 7) {
-                        FolderGlyph(open: false)
-                        Text(project.name).lineLimit(1)
+                    // The folder and its name are one button: it opens the folder.
+                    Button { model.openDesignFolder() } label: {
+                        HStack(spacing: 7) {
+                            FolderGlyph(open: false)
+                            Text(project.name).lineLimit(1)
+                        }
+                        .font(.system(size: 17))
+                        .foregroundStyle(.secondary)
+                        .contentShape(.rect)
                     }
-                    .font(.system(size: 17))
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .help("Show \(project.name) in Finder")
+                    .accessibilityLabel("Show \(project.name) in Finder")
                 }
             }
             .fixedSize()
@@ -350,10 +358,6 @@ struct DesignToolbar: ToolbarContent {
 
         ToolbarItem {
             HStack(spacing: 8) {
-                Button("Open") { model.openDesignFolder() }
-                    .buttonStyle(BarCapsuleStyle())
-                    .disabled(model.designFolder == nil)
-                    .help("Show the design's folder in Finder")
                 Menu {
                     ForEach(ExportFormat.allCases) { format in
                         Button(format.title) { model.exportPart(as: format) }

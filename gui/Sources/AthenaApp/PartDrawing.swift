@@ -36,6 +36,7 @@ extension AppModel {
     /// Turning it off keeps the marks for the next message.
     func toggleDrawingOnPart(stage: CGSize) {
         if drawingOnPart {
+            finishPartStroke()
             drawingOnPart = false
             return
         }
@@ -65,8 +66,18 @@ extension AppModel {
         if shiftOnly && pointerOverPart && canDrawOnPart {
             if !drawingOnPart { toggleDrawingOnPart(stage: partStageSize) }
         } else if drawingOnPart {
+            // The stroke joins the page BEFORE drawing stops: once it has, the
+            // frozen part is gone if nothing was drawn, and a stroke with it.
+            finishPartStroke()
             drawingOnPart = false
         }
+    }
+
+    /// Join the stroke being drawn to the page. A stroke of one point is not one.
+    func finishPartStroke() {
+        let points = partStroke
+        partStroke = []
+        if points.count >= 2 { addPartStroke(points) }
     }
 
     /// The page being drawn on: the marks already kept, or the frozen part
@@ -116,20 +127,15 @@ extension AppModel {
 }
 
 /// The part frozen as it was when shift went down over it, with the marks
-/// over it in the marks' red. While drawing (shift held), a drag draws a
-/// stroke; otherwise it only shows what goes with the next message.
+/// over it in the marks' red. While drawing (shift held), moving the pointer
+/// draws a stroke; otherwise it only shows what goes with the next message.
 struct PartDrawingSurface: View {
     @Environment(AppModel.self) private var model
     let page: CanvasDocument
     let drawing: Bool
-    /// The stroke being drawn, in page points. Joins the page when the pointer
-    /// lifts, so one stroke is one undo step.
-    @State private var stroke: [CanvasPoint] = []
-    /// A stroke began while drawing: it is finished even if shift lifts first.
-    @State private var stroking = false
-
     var body: some View {
         GeometryReader { proxy in
+            let stroke = model.partStroke
             let fit = max(min(proxy.size.width / page.width, proxy.size.height / page.height), 0.01)
             let size = CGSize(width: page.width * fit, height: page.height * fit)
             ZStack {
@@ -151,50 +157,14 @@ struct PartDrawingSurface: View {
             }
             .frame(width: size.width, height: size.height)
             .contentShape(.rect)
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { drag in
-                    if !stroking {
-                        guard drawing else { return }
-                        stroking = true
-                    }
-                    stroke.append(CanvasPoint(min(max(drag.location.x / fit, 0), page.width),
-                                              min(max(drag.location.y / fit, 0), page.height)))
-                }
-                .onEnded { _ in
-                    guard stroking else { return }
-                    stroking = false
-                    model.addPartStroke(stroke)
-                    stroke = []
-                })
+            // Moving the pointer is drawing while shift is held: no press.
+            .onContinuousHover { phase in
+                guard drawing, case .active(let at) = phase else { return }
+                model.partStroke.append(CanvasPoint(min(max(at.x / fit, 0), page.width),
+                                                    min(max(at.y / fit, 0), page.height)))
+            }
             .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
         .accessibilityLabel(drawing ? "Drawing on the part" : "Your marks on the part")
-    }
-}
-
-/// Under the part while drawing or while marks wait to be sent: what the marks
-/// are for, Undo and Clear.
-struct PartDrawingBar: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "pencil.tip")
-                .foregroundStyle(Color(cgColor: CanvasRender.mark))
-            Text(model.drawingOnPart ? "Draw where the change goes" : "Your marks go with the next message · hold shift to add more")
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Button("Undo") { model.undoPartStroke() }
-                .disabled(!(model.partMarks?.canUndo ?? false))
-            Button("Clear") { withAnimation(.smooth) { model.clearPartMarks() } }
-                .disabled(model.partMarks == nil)
-        }
-        .buttonStyle(.borderless)
-        .font(.system(size: 13))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.regularMaterial, in: .capsule)
-        .padding(.bottom, 10)
-        .padding(.horizontal, 12)
     }
 }

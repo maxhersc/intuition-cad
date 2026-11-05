@@ -321,6 +321,10 @@ final class AppModel {
     var pickingFaces = false
     /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
     var drawingOnPart = false
+    /// The stroke being drawn (points in the page's own coordinates): grown by
+    /// moving the pointer while shift is held, joined to the page when shift
+    /// lifts, so one hold of shift is one stroke and one undo step.
+    var partStroke: [CanvasPoint] = []
     /// The pointer is over the part's pane: with shift held, it draws.
     var pointerOverPart = false
     /// The part frozen for drawing, before its first stroke. Not saved.

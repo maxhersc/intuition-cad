@@ -92,6 +92,44 @@ struct PartDrawingTests {
         #expect(other.partDrawingPage == nil)
     }
 
+    /// Moving the pointer while shift is held draws; no press. The stroke is
+    /// the points moved through, joined to the page when shift lifts, one hold
+    /// being one stroke and one undo step.
+    @Test func movingWithShiftHeldIsOneStroke() throws {
+        let model = try Self.model()
+        model.partStageSize = CGSize(width: 400, height: 300)
+        model.pointerOverPart = true
+        model.updateShiftDrawing([.shift])
+        model.partStroke = [CanvasPoint(10, 10), CanvasPoint(40, 30), CanvasPoint(90, 70)]
+        model.updateShiftDrawing([])
+        #expect(model.partStroke.isEmpty)
+        #expect(model.partMarks?.elements.count == 1, "the hold became one stroke")
+        // A second hold is a second stroke.
+        model.updateShiftDrawing([.shift])
+        model.partStroke = [CanvasPoint(100, 100), CanvasPoint(120, 140)]
+        model.updateShiftDrawing([])
+        #expect(model.partMarks?.elements.count == 2)
+        // Undo takes them back one hold at a time, and the live part returns.
+        model.undoPartStroke()
+        #expect(model.partMarks?.elements.count == 1)
+        model.undoPartStroke()
+        #expect(model.partMarks == nil && model.partDrawingPage == nil, "nothing left: the live part again")
+        // A hold with no movement draws nothing, and a single point is not a stroke.
+        model.updateShiftDrawing([.shift])
+        model.partStroke = [CanvasPoint(5, 5)]
+        model.updateShiftDrawing([])
+        #expect(model.partMarks == nil && model.partStroke.isEmpty)
+    }
+
+    @Test func thereIsNoPopupUnderThePartAndTheKeyUndoes() throws {
+        let view = try Self.source("DesignView.swift")
+        let drawing = try Self.source("PartDrawing.swift")
+        #expect(!view.contains("PartDrawingBar") && !drawing.contains("struct PartDrawingBar"), "no bar under the part")
+        #expect(!drawing.contains("DragGesture"), "drawing is moving, not dragging")
+        #expect(drawing.contains(".onContinuousHover"))
+        #expect(view.contains("charactersIgnoringModifiers == \"z\"") && view.contains("model.undoPartStroke()"), "⌘Z undoes a stroke")
+    }
+
     @Test func undoAndClear() throws {
         let model = try Self.model()
         model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
