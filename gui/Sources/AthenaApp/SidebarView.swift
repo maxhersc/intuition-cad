@@ -55,7 +55,10 @@ struct SidebarView: View {
                         model.searchActive = true
                     }
                 }
-                NavRow(title: "New project", icon: { FolderGlyph(open: false) }) { addProject() }
+                NavRow(title: "New project", icon: {
+                    // The folder-with-a-plus the Projects header used to carry.
+                    Image(systemName: "folder.badge.plus").font(.system(size: 18)).frame(width: 20, height: 20)
+                }) { addProject() }
                     .help("New Folder" + model.shortcuts.hint(.newFolder))
             }
 
