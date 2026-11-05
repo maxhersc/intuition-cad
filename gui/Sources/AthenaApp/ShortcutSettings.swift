@@ -8,6 +8,7 @@ import SwiftUI
 /// recording, Delete leaves the command with no key.
 struct ShortcutSettings: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.settingsQuery) private var query
     @State private var recording: AppCommand.ID?
     @State private var message: String?
     @State private var monitor: Any?
@@ -15,9 +16,12 @@ struct ShortcutSettings: View {
     var body: some View {
         Form {
             ForEach(AppCommand.sections, id: \.self) { section in
-                Section(section) {
-                    ForEach(AppCommand.all.filter { $0.section == section }) { command in
-                        row(command)
+                let found = AppCommand.all.filter {
+                    $0.section == section && SettingsIndex.matches(SettingsIndex.shortcut($0), query)
+                }
+                if !found.isEmpty {
+                    Section(section) {
+                        ForEach(found) { command in row(command) }
                     }
                 }
             }

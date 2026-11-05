@@ -442,7 +442,6 @@ struct ConnectScene: View {
     @Environment(AppModel.self) private var model
     @State private var key = ""
     @State private var keyMessage: String?
-    @State private var confirmInstall = false
 
     var body: some View {
         VStack(spacing: 22) {
@@ -450,9 +449,7 @@ struct ConnectScene: View {
                 Text(allSet ? "You're all set." : "Two things, and you're ready.")
                     .font(.system(size: 32, weight: .regular))
                     .contentTransition(.opacity)
-                Text(model.cad.isKernel
-                     ? "Athena needs models to think with. It builds the part itself."
-                     : "Athena needs models to think with, and Fusion to build in.")
+                Text("Athena needs models to think with. It builds the part itself.")
                     .font(.system(size: 17))
                     .foregroundStyle(Color(white: 0.3))
             }
@@ -478,70 +475,37 @@ struct ConnectScene: View {
                         }
                     }
                 }
-                SetupCard(number: 2, title: model.cad.isKernel ? "CAD" : "Fusion",
-                          symbol: "cube", done: fusionReady) {
-                    if model.cad.isKernel {
-                        // Athena's own CAD: nothing to open and nothing to
-                        // install into. The only thing that can be missing is
-                        // the kernel itself.
-                        Text(model.cad.kernelFound
-                             ? "Athena's own CAD is ready. Nothing else has to be open."
-                             : "Athena's own CAD was not found on this Mac.")
-                            .foregroundStyle(Color(white: 0.35))
-                        if !model.cad.kernelFound {
-                            Text(model.cad.hint)
-                                .font(.system(size: 14))
-                                .foregroundStyle(Color(white: 0.45))
-                                .textSelection(.enabled)
-                            Button { model.chooseCAD("fusion") } label: {
-                                Text("Use Fusion Instead").font(baseFont)
-                            }
-                        }
-                    } else if fusionReady {
-                        Text("Fusion is connected and listening.")
-                            .foregroundStyle(Color(white: 0.35))
-                    } else {
-                        Step(n: 1, text: "Open Autodesk Fusion with a design open.",
-                             done: model.fusion.responded)
-                        Step(n: 2, text: "Point Athena's add-in at this app.", done: model.fusion.matches) {
-                            Button { confirmInstall = true } label: { Text("Install").font(baseFont) }
-                        }
-                        Step(n: 3, text: "In Fusion: Utilities › Add-Ins › Athena Action Runner › Run.",
-                             done: model.fusion.responded && model.fusion.matches)
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.mini)
-                            Text("Checking every few seconds…")
-                                .font(.system(size: 14))
-                                .foregroundStyle(Color(white: 0.45))
-                        }
+                SetupCard(number: 2, title: "CAD", symbol: "cube", done: cadReady) {
+                    // Athena's own CAD: nothing to open and nothing to install
+                    // into. The only thing that can be missing is the kernel.
+                    Text(cadReady ? "Athena's own CAD is ready. Nothing else has to be open."
+                         : model.cad.kernelFound ? "Starting Athena's own CAD…"
+                         : "Athena's own CAD was not found on this Mac.")
+                        .foregroundStyle(Color(white: 0.35))
+                    if !model.cad.kernelFound && !model.cad.hint.isEmpty {
+                        Text(model.cad.hint)
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color(white: 0.45))
+                            .textSelection(.enabled)
                     }
                 }
             }
         }
         .padding(.horizontal, 40)
         .animation(.spring(duration: 0.5), value: modelsReady)
-        .animation(.spring(duration: 0.5), value: fusionReady)
+        .animation(.spring(duration: 0.5), value: cadReady)
         .task {
             while !Task.isCancelled {
                 model.refreshStatus()
                 try? await Task.sleep(for: .seconds(3))
             }
         }
-        .confirmationDialog("Point Fusion's add-in at this app?", isPresented: $confirmInstall) {
-            Button("Install Add-in") { model.installAddin() }
-        } message: {
-            Text("This replaces the installed Athena Action Runner with the copy in \(model.root). Then, in Fusion, Stop and Run it from Utilities › Add-Ins.")
-        }
     }
 
     private var modelsReady: Bool { model.keyOK }
-    /// The CAD half of being ready: Athena's own kernel found, or Fusion's
-    /// add-in watching this folder and answering.
-    private var fusionReady: Bool {
-        model.cad.isKernel ? model.cad.kernelFound
-                           : model.fusion.matches && model.fusion.responded
-    }
-    private var allSet: Bool { modelsReady && fusionReady }
+    /// The CAD half of being ready: Athena's own kernel found and in use.
+    private var cadReady: Bool { model.cad.isKernel && model.cad.kernelFound }
+    private var allSet: Bool { modelsReady && cadReady }
 
     private func saveKey() {
         guard key.hasPrefix("nvapi-") else { return }
@@ -582,31 +546,6 @@ struct SetupCard<Content: View>: View {
         .background(.white.opacity(0.92), in: .rect(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(done ? Color.green.opacity(0.5) : .clear, lineWidth: 1.5))
         .shadow(color: .black.opacity(0.1), radius: 26, y: 14)
-    }
-}
-
-private struct Step<Trailing: View>: View {
-    let n: Int
-    let text: String
-    let done: Bool
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: done ? "checkmark.circle.fill" : "\(n).circle")
-                .foregroundStyle(done ? .green : Color(white: 0.4))
-            Text(text).foregroundStyle(Color(white: done ? 0.5 : 0.2))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            if !done { trailing }
-        }
-        .font(.system(size: 15))
-    }
-}
-
-extension Step where Trailing == EmptyView {
-    init(n: Int, text: String, done: Bool) {
-        self.init(n: n, text: text, done: done) { EmptyView() }
     }
 }
 

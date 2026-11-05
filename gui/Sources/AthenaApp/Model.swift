@@ -272,35 +272,18 @@ struct FusionStatus: Equatable {
     var matches = false
 }
 
-/// One CAD a design can be built in: a row of the picker.
-struct CADChoice: Equatable, Identifiable {
-    /// `kernel` for Athena's own, or `fusion`.
-    var id: String
-    var title: String
-    /// False when it is not on this Mac. Still shown, so the picker says
-    /// what is missing rather than hiding that there is a choice.
-    var available = true
-}
-
-/// Which CAD a run builds in, from the bridge's `ready` event.
+/// The CAD a run builds in, from the bridge's `ready` event. The app always
+/// asks for Athena's own (`kernel`); there is no choice to make in it. The
+/// pipeline still answers `fusion` on a Mac without the kernel, and says why.
 struct CADStatus: Equatable {
-    /// `fusion`, or `kernel` for Athena's own.
+    /// `kernel` for Athena's own, or `fusion` while the kernel is missing.
     var backend = "fusion"
     /// Whether Athena's own CAD is on this machine at all.
     var kernelFound = false
     /// Where to put it, when it is not.
     var hint = ""
-    /// The picker's rows. The bridge names them, so the app, Settings and
-    /// the terminal call each CAD the same thing; these stand in until it
-    /// has answered.
-    var choices = [CADChoice(id: "kernel", title: "Athena's own CAD"),
-                   CADChoice(id: "fusion", title: "Autodesk Fusion")]
 
     var isKernel: Bool { backend == "kernel" }
-    /// What the CAD in use is called.
-    var title: String { choices.first { $0.id == backend }?.title ?? backend }
-    /// The same, short enough for the title bar.
-    var shortTitle: String { isKernel ? "Athena CAD" : "Fusion" }
 }
 
 @Observable
@@ -336,6 +319,8 @@ final class AppModel {
     /// Not saved, and dropped when the mesh they were picked on is replaced.
     var faceSelection: FaceSelection?
     var pickingFaces = false
+    /// ⌘ is held on its own, so the sidebar shows each row's Go key.
+    var commandHeld = false
     /// Where the part is shown (`DesignPlacement`), remembered per app.
     let designPlacement: DesignPlacementStore
     /// Every command's key (`Shortcuts.swift`), the user's own where recorded.
@@ -361,15 +346,6 @@ final class AppModel {
     var keyOK = true
     var fusion = FusionStatus()
     var cad = CADStatus()
-    /// The CAD the user last chose and the pipeline accepted, sent again each
-    /// time the pipeline starts. Nil until they choose: the pipeline's own
-    /// configuration stands.
-    var rememberedCAD: String? {
-        didSet {
-            guard live else { return }
-            UserDefaults.standard.set(rememberedCAD, forKey: "cadBackend")
-        }
-    }
     /// Which models the pipeline is using, for Settings to show.
     var providerShort = ""
     /// Whether the models in use can look at a picture. When they cannot, a
@@ -410,9 +386,8 @@ final class AppModel {
         designPlacement = DesignPlacementStore(defaults: live ? .standard : nil)
         shortcuts = ShortcutStore(defaults: live ? .standard : nil)
         keepAwake = UserDefaults.standard.object(forKey: "keepAwake") as? Bool ?? true
-        if live, let chosen = UserDefaults.standard.string(forKey: "cadBackend"), !chosen.isEmpty {
-            rememberedCAD = chosen
-        }
+        // The CAD picker is gone: a choice it once remembered is not sent.
+        if live { UserDefaults.standard.removeObject(forKey: "cadBackend") }
         bridge.onEvent = { [weak self] event in self?.apply(event) }
         guard live else { return }
         designs = Store.load()
@@ -441,25 +416,13 @@ final class AppModel {
         }
         bridge.start(python: pythonPath, root: projectPath)
         bridge.send(["cmd": "set", "keep_awake": keepAwake])
-        // The CAD the user chose, when they have chosen one. With no choice
-        // made the pipeline's own configuration stands.
-        if let chosen = rememberedCAD {
-            bridge.send(["cmd": "backend", "which": chosen])
-        }
+        bridge.send(Self.cadRequest)
     }
 
-    /// Build the next design in Athena's own CAD (`kernel`) or in Fusion.
-    ///
-    /// Asked, not assumed: the pipeline refuses a CAD that is not on this Mac
-    /// and refuses any switch under a run, so the picker moves, and the
-    /// choice is remembered, only when its `cad` answer says it was accepted.
-    func chooseCAD(_ which: String) {
-        guard which != cad.backend else { return }
-        bridge.send(["cmd": "backend", "which": which])
-    }
-
-    /// A run holds the CAD, so it cannot be switched until the run ends.
-    var canChooseCAD: Bool { busySession == nil }
+    /// Sent each time the pipeline starts: build in Athena's own CAD. There is
+    /// no picker; the pipeline refuses on a Mac without the kernel, and its
+    /// reason arrives as a notice.
+    static let cadRequest: [String: Any] = ["cmd": "backend", "which": "kernel"]
 
     /// A design that was built here can be exported, between runs. On Fusion
     /// the item stays enabled: the pipeline's refusal says what to do instead.
@@ -825,6 +788,15 @@ final class AppModel {
         return order + standaloneDesigns + earlierDesigns
     }
 
+    /// The key that opens the design *id*, drawn on its row while ⌘ is held:
+    /// the first nine rows, each with its Go key from the registry, so a key
+    /// changed in Settings is the one shown. Nil past the ninth row, or for a
+    /// row whose key was cleared.
+    func goToKey(_ id: Design.ID) -> String? {
+        guard let index = sidebarOrder.prefix(9).firstIndex(where: { $0.id == id }) else { return nil }
+        return shortcuts.combo(.goTo(index + 1))?.display
+    }
+
     /// Open the nth design (1 is the first row of the sidebar).
     func selectDesign(number: Int) {
         let order = sidebarOrder
@@ -894,12 +866,10 @@ final class AppModel {
         case "provider":
             providerInfo(e["provider"] as? [String: Any])
         case "cad":
-            // The answer to a choice. A refusal changes nothing here: its
-            // reason arrives as a notice and the status that follows puts
-            // the picker back.
+            // The answer to `cadRequest`. A refusal changes nothing here: its
+            // reason arrives as a notice and the status follows.
             if e["ok"] as? Bool == true, let which = e["backend"] as? String {
                 cad.backend = which
-                rememberedCAD = which
             }
         default:
             guard let sid = e["session"] as? String, let id = UUID(uuidString: sid),
@@ -919,16 +889,9 @@ final class AppModel {
         root = e["root"] as? String ?? ""
         providerInfo(e["provider"] as? [String: Any])
         if let c = e["cad"] as? [String: Any] {
-            var status = CADStatus(backend: c["backend"] as? String ?? "fusion",
-                                   kernelFound: c["kernel_found"] as? Bool ?? false,
-                                   hint: c["hint"] as? String ?? "")
-            let rows = (c["choices"] as? [[String: Any]] ?? []).compactMap { row -> CADChoice? in
-                guard let id = row["id"] as? String, let title = row["title"] as? String else { return nil }
-                return CADChoice(id: id, title: title, available: row["available"] as? Bool ?? true)
-            }
-            // An older pipeline sends no rows; the stand-ins are kept.
-            if !rows.isEmpty { status.choices = rows }
-            cad = status
+            cad = CADStatus(backend: c["backend"] as? String ?? "fusion",
+                            kernelFound: c["kernel_found"] as? Bool ?? false,
+                            hint: c["hint"] as? String ?? "")
         }
         if let f = e["fusion"] as? [String: Any] {
             fusion = FusionStatus(responded: f["responded"] as? Bool ?? false,

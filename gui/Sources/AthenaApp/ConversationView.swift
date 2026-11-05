@@ -9,6 +9,17 @@ let readingFont = Font.system(size: 14)
 /// How wide the conversation column and the message bar get. Wide, like Codex.
 let columnWidth: CGFloat = 1180
 
+/// The chat's side margins. 28 pt each side; with the part beside the chat
+/// the trailing one gives up the width of the grip between them, so the
+/// message box sits as far from the part's panel as from the sidebar.
+enum ChatMargins {
+    static let side: CGFloat = 28
+
+    static func trailing(_ placement: DesignPlacement) -> CGFloat {
+        placement == .side ? side - CGFloat(PlacementState.inset) : side
+    }
+}
+
 /// The neutral card surface Codex uses for everything that is not prose.
 struct CardBackground: ViewModifier {
     func body(content: Content) -> some View {
@@ -39,7 +50,8 @@ struct ConversationView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .font(readingFont)
-                .padding(.horizontal, 28)
+                .padding(.leading, ChatMargins.side)
+                .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
                 .padding(.top, 16)
                 .padding(.bottom, 24)
                 .frame(maxWidth: columnWidth)
@@ -72,7 +84,8 @@ struct ConversationView: View {
                 StatusBanner()
                 Composer(placeholder: placeholder)
             }
-            .padding(.horizontal, 28)
+            .padding(.leading, ChatMargins.side)
+            .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
             .padding(.top, 8)
             .padding(.bottom, 18)
             .frame(maxWidth: columnWidth)
@@ -1011,38 +1024,6 @@ struct MentionList: View {
     }
 }
 
-/// The rows of the CAD picker, wherever it is drawn: the title bar, the
-/// Design menu and Settings. One view, so a CAD that is not on this Mac reads
-/// the same in all three. Handed its rows rather than reading the model from
-/// the environment, because the menu bar has no environment to read it from.
-struct CADChoices: View {
-    let choices: [CADChoice]
-    /// Each row led by its app's icon, as the title bar's menu shows them.
-    var icons = false
-
-    var body: some View {
-        ForEach(choices) { choice in
-            let title = choice.available ? choice.title : "\(choice.title) (not on this Mac)"
-            Group {
-                if icons {
-                    Label { Text(title) } icon: { CADIcon(id: choice.id, size: 16) }
-                } else {
-                    Text(title)
-                }
-            }
-            .tag(choice.id)
-        }
-    }
-}
-
-extension AppModel {
-    /// The picker's selection. Setting it only ASKS: the picker moves when
-    /// the pipeline answers, so a refused choice never shows as made.
-    var cadSelection: Binding<String> {
-        Binding(get: { self.cad.backend }, set: { self.chooseCAD($0) })
-    }
-}
-
 struct AttachmentChip: View {
     let path: String
     let remove: () -> Void
@@ -1262,7 +1243,8 @@ struct NewDesignView: View {
                     StatusBanner()
                     Composer(placeholder: "Describe a part")
                 }
-                .padding(.horizontal, 28)
+                .padding(.leading, ChatMargins.side)
+                .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
                 .padding(.top, 8)
                 .padding(.bottom, 18)
                 .frame(maxWidth: columnWidth)
