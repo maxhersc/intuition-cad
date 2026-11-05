@@ -319,6 +319,14 @@ final class AppModel {
     /// Not saved, and dropped when the mesh they were picked on is replaced.
     var faceSelection: FaceSelection?
     var pickingFaces = false
+    /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
+    var drawingOnPart = false
+    /// The part frozen for drawing, before its first stroke. Not saved.
+    var partDrawingDraft: CanvasDocument?
+    /// The part view on screen, for the picture the drawing is made over.
+    @ObservationIgnored let partSnapshotter = PartSnapshotter()
+    /// The size the part is drawn at in its pane, for a drawing's page.
+    @ObservationIgnored var partStageSize: CGSize = .zero
     /// ⌘ is held on its own, so the sidebar shows each row's Go key.
     var commandHeld = false
     /// Where the part is shown (`DesignPlacement`), remembered per app.
@@ -793,8 +801,13 @@ final class AppModel {
     /// changed in Settings is the one shown. Nil past the ninth row, or for a
     /// row whose key was cleared.
     func goToKey(_ id: Design.ID) -> String? {
-        guard let index = sidebarOrder.prefix(9).firstIndex(where: { $0.id == id }) else { return nil }
-        return shortcuts.combo(.goTo(index + 1))?.display
+        guard let index = sidebarOrder.prefix(9).firstIndex(where: { $0.id == id }),
+              let combo = shortcuts.combo(.goTo(index + 1)) else { return nil }
+        // ⌘ is the key being held, so it is not repeated on every row: "1",
+        // not "⌘1". Any other modifier a changed key needs is still shown.
+        var shown = combo
+        shown.modifiers.remove(.command)
+        return shown.display
     }
 
     /// Open the nth design (1 is the first row of the sidebar).

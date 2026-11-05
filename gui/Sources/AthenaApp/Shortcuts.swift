@@ -146,7 +146,7 @@ enum ShortcutScope: String {
 /// One command a key can be bound to.
 struct AppCommand: Identifiable, Hashable {
     enum ID: Hashable, RawRepresentable {
-        case newDesign, attach, removePhoto, openBoard, showRunFolder, export(ExportFormat)
+        case newDesign, newFolder, attach, removePhoto, openBoard, showRunFolder, export(ExportFormat)
         case toggleSidebar
         case designHidden, designSide, designFull, designWindow
         case selectFaces, markUp, resetPartView
@@ -198,6 +198,7 @@ struct AppCommand: Identifiable, Hashable {
     static let all: [AppCommand] = {
         var list: [AppCommand] = [
             AppCommand(.newDesign, "New Design", "File", .menu, KeyCombo("n")),
+            AppCommand(.newFolder, "New Folder…", "File", .menu, KeyCombo("n", [.command, .shift])),
             AppCommand(.attach, "Attach a Photo or File…", "File", .menu, KeyCombo("a", [.command, .shift])),
             AppCommand(.removePhoto, "Remove Reference Photo", "File"),
             AppCommand(.openBoard, "Open Board", "File", .menu, KeyCombo("b", [.command, .shift])),
@@ -211,7 +212,7 @@ struct AppCommand: Identifiable, Hashable {
             AppCommand(.designFull, "Part Fills the Window", "View", .menu, KeyCombo("2", [.command, .option])),
             AppCommand(.designWindow, "Part in Its Own Window", "View", .menu, KeyCombo("3", [.command, .option])),
             AppCommand(.selectFaces, "Select Faces", "View", .menu, KeyCombo("f", [.command, .shift])),
-            AppCommand(.markUp, "Mark Up the Part", "View", .menu, KeyCombo("m", [.command, .shift])),
+            AppCommand(.markUp, "Draw on the Part", "View", .menu, KeyCombo("m", [.command, .shift])),
             AppCommand(.resetPartView, "Reset the Part's View", "View", .menu, KeyCombo("r", [.command, .option])),
             AppCommand(.pause, "Pause or Resume", "Design", .menu, KeyCombo("p", [.command, .option])),
             AppCommand(.stop, "Stop", "Design", .menu, KeyCombo(".")),

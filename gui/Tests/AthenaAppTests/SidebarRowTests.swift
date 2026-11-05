@@ -43,7 +43,7 @@ struct SidebarRowTests {
         for (i, design) in order.enumerated() {
             let key = model.goToKey(design.id)
             if i < 9 {
-                #expect(key == "⌘\(i + 1)", "row \(i + 1) shows the key that opens it")
+                #expect(key == "\(i + 1)", "row \(i + 1) shows its number, without the ⌘ being held")
                 // The key shown is the key that works.
                 model.selectDesign(number: i + 1)
                 #expect(model.selection == design.id)
@@ -57,7 +57,7 @@ struct SidebarRowTests {
         let model = Self.model(3)
         let second = model.sidebarOrder[1].id
         #expect(model.shortcuts.set(KeyCombo("2", [.command, .control]), for: .goTo(2)) == nil)
-        #expect(model.goToKey(second) == "⌃⌘2")
+        #expect(model.goToKey(second) == "⌃2", "the other modifier a changed key needs is still shown")
         model.shortcuts.set(nil, for: .goTo(2))
         #expect(model.goToKey(second) == nil, "a cleared key shows no number")
     }
@@ -96,7 +96,7 @@ struct SidebarRowTests {
                 DesignRow(design: design, working: false) { Button("Rename…") {} }
                 DesignRow(design: design, working: false, hovering: true) { Button("Rename…") {} }
                 DesignRow(design: design, working: false, selected: true, hovering: true) { Button("Rename…") {} }
-                DesignRow(design: design, working: false, number: "⌘1") { Button("Rename…") {} }
+                DesignRow(design: design, working: false, number: "1") { Button("Rename…") {} }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -105,6 +105,26 @@ struct SidebarRowTests {
                                                                   dark: dark, size: CGSize(width: 280, height: 150),
                                                                   root: AnyView(rows)))
             #expect(rep.pixelsWide >= 280)
+        }
+    }
+
+    // MARK: The title bar, as Claude Code's
+
+    @Test func theTitleBarIsTheNameAlone() throws {
+        let content = try Self.source("ContentView.swift")
+        let start = try #require(content.range(of: "struct DesignToolbar"))
+        let end = try #require(content.range(of: "struct LogView"))
+        let toolbar = String(content[start.upperBound..<end.lowerBound])
+        #expect(!toolbar.contains("Menu {") && !toolbar.contains("\"ellipsis\""), "no \"…\" in the title bar")
+        #expect(!toolbar.contains("subtitle"), "the name alone, no status beside it")
+        #expect(toolbar.contains(".font(.system(size: 13, weight: .medium))"))
+        let app = try Self.source("AthenaApp.swift")
+        #expect(app.contains(".windowToolbarStyle(.unifiedCompact)"), "a slim bar")
+        // What the "…" held is in the sidebar row's menu now.
+        let sidebar = try Self.source("SidebarView.swift")
+        for item in ["Show Saved Files in Finder", "Show Design File in Finder", "Show Exported File in Finder",
+                     "Show Run Folder in Finder", "Delete"] {
+            #expect(sidebar.contains("Button(\"\(item)"), "\(item) is still reachable")
         }
     }
 
