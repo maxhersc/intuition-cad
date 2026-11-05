@@ -388,6 +388,8 @@ struct PartView: NSViewRepresentable {
     var passesScroll = true
     /// Behind the part; the review pictures' paper unless said.
     var background: NSColor = PartMesh.paper
+    /// Told which view is on screen, so the part can be frozen to draw on.
+    var snapshotter: PartSnapshotter?
 
     func makeNSView(context: Context) -> PartSceneView {
         let view = PartSceneView()
@@ -408,6 +410,7 @@ struct PartView: NSViewRepresentable {
         coordinator.attach(view)
         coordinator.show(path, in: view)
         coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
+        snapshotter?.view = view
         return view
     }
 

@@ -73,10 +73,8 @@ struct ConversationView: View {
             }
         }
 
-        // The line between the title and the chat.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            Divider()
-        }
+        // The line under the title bar is drawn by `DesignSplit`, across the
+        // chat and the part's section both.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
                 // With the part out of sight, its parameters stay reachable here.
@@ -1195,6 +1193,8 @@ struct ContextReadoutView: View {
 
 extension Notification.Name {
     static let attachPhoto = Notification.Name("AthenaAttachPhoto")
+    /// File > New Folder…: the sidebar asks where, and makes the project folder.
+    static let newFolder = Notification.Name("AthenaNewFolder")
 }
 
 /// The faces picked, each in words, and a way to let go of them.

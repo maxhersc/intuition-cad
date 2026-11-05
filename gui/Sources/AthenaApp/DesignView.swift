@@ -119,6 +119,7 @@ struct DesignPane: View {
             Divider()
             if let design = model.selected {
                 stage(design)
+                    .onGeometryChange(for: CGSize.self, of: { $0.size }) { model.partStageSize = $0 }
                 footer(design)
             } else {
                 DesignEmptyState(working: false, hasDesign: false)
@@ -130,7 +131,14 @@ struct DesignPane: View {
     }
 
     @ViewBuilder private func stage(_ design: Design) -> some View {
-        if let mesh = design.latestMeshPath {
+        if let page = model.partDrawingPage {
+            // Drawing, or marks waiting to go: the part as it was frozen, with
+            // the marks over it, in this window. Nothing else opens.
+            PartDrawingSurface(page: page, drawing: model.drawingOnPart)
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) { PartDrawingBar() }
+        } else if let mesh = design.latestMeshPath {
             DesignPartView(design: design, mesh: mesh)
         } else if let image = design.latestImagePath, let picture = NSImage(contentsOfFile: image) {
             Image(nsImage: picture)
@@ -176,7 +184,7 @@ struct DesignPane: View {
 
 /// The pane's one header row: what it is, then every option as its own
 /// small icon button, no menu to open first. The part's tools (Select
-/// Faces, Mark Up, Reset View), then where it goes: its own window, fill the
+/// Faces, Draw, Reset View), then where it goes: its own window, fill the
 /// window (and back), hide.
 struct PaneHeader: View {
     @Environment(AppModel.self) private var model
@@ -277,7 +285,7 @@ struct PaneIconStyle: ButtonStyle {
     }
 }
 
-/// The part's own tools: Select Faces, Mark Up, Reset View. Each is also a
+/// The part's own tools: Select Faces, Draw (on the part, in place), Reset View. Each is also a
 /// View menu command with its key.
 struct PartActions: View {
     @Environment(AppModel.self) private var model
@@ -290,10 +298,11 @@ struct PartActions: View {
                 model.pickingFaces.toggle()
             }
         }
-        if let image = model.markUpImage {
-            PaneIconButton("Mark Up: draw where a change goes" + keys.hint(.markUp),
-                           symbol: "pencil.tip.crop.circle") {
-                model.markUp(renderAt: image)
+        if model.canDrawOnPart {
+            PaneIconButton((model.drawingOnPart ? "Done Drawing" : "Draw on the Part: mark where a change goes")
+                           + keys.hint(.markUp),
+                           symbol: "pencil.tip", active: model.drawingOnPart) {
+                withAnimation(.smooth) { model.toggleDrawingOnPart(stage: model.partStageSize) }
             }
         }
         if model.selected?.latestMeshPath != nil {
@@ -318,7 +327,7 @@ struct DesignPartView: View {
         PartView(path: mesh, picking: picking, selected: model.selectedFaces(inMesh: mesh),
                  onPick: { face, additive in model.pickFace(face, inMesh: mesh, additive: additive) },
                  memory: model.partCameras, design: design.id, reset: model.partViewReset,
-                 passesScroll: false, background: .clear)
+                 passesScroll: false, background: .clear, snapshotter: model.partSnapshotter)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 if picking {
@@ -441,8 +450,7 @@ struct DesignPaneToggle: View {
                 withAnimation(PlacementState.animation) { model.designPlacement.toggle() }
             }
         } label: {
-            Image(systemName: "sidebar.trailing")
-                .font(.system(size: 15))
+            Glyph(shape: SidebarShape(side: .trailing), width: 18, height: 16)
                 .foregroundStyle(shown ? .primary : .secondary)
                 .frame(width: 28, height: 24)
                 .contentShape(.rect)

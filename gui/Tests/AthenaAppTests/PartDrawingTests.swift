@@ -1,0 +1,233 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+@testable import AthenaApp
+
+/// Drawing on the part in its own window: the draw button freezes the part as
+/// seen and the marks land on it there, with no editor window. The marks are
+/// the design's annotation, sent with the next message and spent by it.
+@MainActor
+@Suite(.serialized)
+struct PartDrawingTests {
+    /// A design whose latest render is a grey picture (as on Fusion).
+    static func model() throws -> AppModel {
+        let model = PartTests.running()
+        let i = try #require(model.index(of: PartTests.session))
+        var render = Item(kind: .render)
+        render.image = try CanvasTests.greyRender()
+        model.designs[i].items.append(render)
+        model.busySession = nil
+        model.designs[i].status = .finished
+        return model
+    }
+
+    static func source(_ name: String) throws -> String {
+        try String(contentsOf: ShortcutTests.sources.appendingPathComponent(name), encoding: .utf8)
+    }
+
+    @Test func drawingFreezesThePartAndKeepsTheMarksOnTheDesign() throws {
+        let model = try Self.model()
+        #expect(model.canDrawOnPart)
+        #expect(model.partMarks == nil)
+        model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        #expect(model.drawingOnPart)
+        #expect(model.canvasEditing == nil, "no editor window opens")
+        let page = try #require(model.partDrawingPage)
+        #expect(page.mode == .annotate)
+        #expect(page.width == 400 && page.height == 300, "the page is the part's size as seen")
+        #expect(page.backgroundImage == model.selected?.latestImagePath)
+        #expect(model.partMarks == nil, "a page with nothing drawn is not part of the design yet")
+
+        model.addPartStroke([CanvasPoint(10, 10), CanvasPoint(80, 60), CanvasPoint(120, 90)])
+        let marks = try #require(model.partMarks)
+        #expect(marks.elements.count == 1 && marks.elements[0].kind == .pen)
+        #expect(model.partDrawingDraft == nil)
+
+        // Done keeps the marks for the next message.
+        model.toggleDrawingOnPart(stage: .zero)
+        #expect(!model.drawingOnPart)
+        #expect(model.partMarks != nil)
+        #expect(model.partDrawingPage?.id == marks.id, "the marks stay on the part until they are sent")
+
+        // Drawing again goes on the same page.
+        model.toggleDrawingOnPart(stage: CGSize(width: 999, height: 999))
+        model.addPartStroke([CanvasPoint(200, 200), CanvasPoint(220, 230)])
+        #expect(model.partMarks?.elements.count == 2)
+        #expect(model.partMarks?.width == 400, "not re-frozen while marks wait")
+    }
+
+    @Test func undoAndClear() throws {
+        let model = try Self.model()
+        model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        model.addPartStroke([CanvasPoint(10, 10), CanvasPoint(80, 60)])
+        model.addPartStroke([CanvasPoint(30, 30), CanvasPoint(90, 70)])
+        model.undoPartStroke()
+        #expect(model.partMarks?.elements.count == 1)
+        model.undoPartStroke()
+        #expect(model.partMarks == nil, "every mark undone: nothing goes with the message")
+        #expect(model.partDrawingPage != nil, "still drawing, on the same frozen part")
+        model.addPartStroke([CanvasPoint(5, 5), CanvasPoint(50, 50)])
+        model.clearPartMarks()
+        #expect(model.partMarks == nil && model.partDrawingPage == nil && !model.drawingOnPart)
+    }
+
+    @Test func theMarksGoWithTheNextMessageAndAreSpent() throws {
+        let model = try Self.model()
+        model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        model.addPartStroke([CanvasPoint(10, 10), CanvasPoint(80, 60)])
+        let i = try #require(model.index(of: PartTests.session))
+        let sent = try #require(model.reference(forDesignAt: i))
+        #expect(sent.kind == "annotation")
+        #expect(model.partMarks == nil, "spent by being sent: the part is live again")
+    }
+
+    @Test func refusedWhereThereIsNothingToDrawOnOrAPhotoIsAttached() throws {
+        let empty = PartTests.running()
+        #expect(!empty.canDrawOnPart)
+        empty.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        #expect(!empty.drawingOnPart)
+
+        let model = try Self.model()
+        model.setAttachment(try CanvasTests.greyRender())
+        model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        #expect(!model.drawingOnPart)
+        #expect(model.composerNotice?.contains("reference photo") == true)
+    }
+
+    @Test func thePartWindowDrawsInPlace() throws {
+        let view = try Self.source("DesignView.swift")
+        #expect(view.contains("PartDrawingSurface(page: page, drawing: model.drawingOnPart)"))
+        #expect(view.contains("model.toggleDrawingOnPart(stage: model.partStageSize)"))
+        #expect(!view.contains("markUp(renderAt"), "the part's tools open no editor window")
+        #expect(!view.contains("canvasEditing"))
+        let app = try Self.source("AthenaApp.swift")
+        #expect(app.contains("Toggle(\"Draw on the Part\""))
+        #expect(!app.contains("markUp(renderAt"))
+        #expect(AppCommand.find(.markUp).title == "Draw on the Part")
+    }
+
+    /// The live part view frozen: the snapshotter is handed the view on
+    /// screen, and with the window gone it gives nothing rather than a stale
+    /// picture or a crash.
+    @Test func theLivePartCanBeFrozen() throws {
+        let model = try DesignWindowRenderTests.model()
+        model.designPlacement.setWidth(560)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(
+            rootView: ContentView().environment(model).font(baseFont))
+        window.setContentSize(NSSize(width: 1200, height: 760))
+        window.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        #expect(model.partSnapshotter.view != nil, "the part view on screen is handed over")
+        let picture = try #require(model.partSnapshotter.image())
+        #expect(picture.size.width > 100)
+        // Frozen through the model: a picture file of the part as seen.
+        let stage = model.partStageSize
+        #expect(stage.width > 100 && stage.height > 100, "the part's size in the pane is known: \(stage)")
+        model.toggleDrawingOnPart(stage: stage)
+        let page = try #require(model.partDrawingPage)
+        #expect(page.backgroundImage?.contains("part-drawing-") == true)
+        #expect(abs(page.width - Double(stage.width)) < 1, "the page is the part as seen")
+        window.close()
+        window.contentViewController = nil
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        #expect(PartSnapshotter().image() == nil, "no view: no picture")
+    }
+
+    /// Drawing, and marks waiting, as they look in the pane, light and dark.
+    @Test func theDrawingDraws() throws {
+        for dark in [false, true] {
+            let model = try Self.model()
+            model.designPlacement.setWidth(560)
+            model.toggleDrawingOnPart(stage: CGSize(width: 520, height: 560))
+            model.addPartStroke((0..<40).map { t in
+                let a = Double(t) / 39 * 2 * .pi
+                return CanvasPoint(260 + 120 * cos(a), 280 + 80 * sin(a))
+            })
+            let rep = try #require(DesignWindowRenderTests.render(model, as: "part-drawing\(dark ? "-dark" : "")",
+                                                                  dark: dark))
+            #expect(rep.pixelsWide >= 1200)
+        }
+    }
+}
+
+/// Athena's own icons, drawn like the folder.
+@MainActor
+struct GlyphTests {
+    @Test func eachIconDrawsInsideItsBox() {
+        let box = CGRect(x: 0, y: 0, width: 16, height: 16)
+        let shapes: [(String, Path)] = [
+            ("new design", NewDesignShape().path(in: box)),
+            ("search", SearchShape().path(in: box)),
+            ("sidebar", SidebarShape(side: .leading).path(in: box)),
+            ("part", SidebarShape(side: .trailing).path(in: box)),
+        ]
+        for (name, path) in shapes {
+            #expect(!path.isEmpty, "\(name) draws something")
+            #expect(box.insetBy(dx: -0.01, dy: -0.01).contains(path.boundingRect), "\(name) stays in its box")
+        }
+        #expect(SidebarShape(side: .leading).path(in: box).boundingRect
+                == SidebarShape(side: .trailing).path(in: box).boundingRect, "the two toggles are mirror twins")
+    }
+
+    @Test func theSidebarAndTitleBarUseThem() throws {
+        let sidebar = try PartDrawingTests.source("SidebarView.swift")
+        #expect(sidebar.contains("Glyph(shape: NewDesignShape())"))
+        #expect(sidebar.contains("Glyph(shape: SearchShape())"))
+        #expect(!sidebar.contains("\"square.and.pencil\"") && !sidebar.contains("\"magnifyingglass\""))
+        let content = try PartDrawingTests.source("ContentView.swift")
+        #expect(content.contains("SidebarShape(side: .leading)") && !content.contains("\"sidebar.leading\""))
+        let view = try PartDrawingTests.source("DesignView.swift")
+        #expect(view.contains("SidebarShape(side: .trailing)") && !view.contains("\"sidebar.trailing\""))
+    }
+
+    @Test func theIconsDraw() throws {
+        let model = AppModel(live: false)
+        for dark in [false, true] {
+            let row = HStack(spacing: 18) {
+                Glyph(shape: NewDesignShape())
+                Glyph(shape: SearchShape())
+                Glyph(shape: SidebarShape(side: .leading), width: 18, height: 16)
+                Glyph(shape: SidebarShape(side: .trailing), width: 18, height: 16)
+                FolderGlyph(open: false)
+                FolderGlyph(open: true)
+            }
+            .foregroundStyle(.primary)
+            .scaleEffect(3)
+            .frame(width: 520, height: 120)
+            _ = try #require(DesignWindowRenderTests.render(model, as: "glyphs\(dark ? "-dark" : "")", dark: dark,
+                                                            size: CGSize(width: 520, height: 120),
+                                                            root: AnyView(row)))
+        }
+    }
+}
+
+/// New Folder is a command with a key, and the title bar's line runs over the
+/// part's section too.
+@MainActor
+struct NewFolderAndTitleLineTests {
+    @Test func newFolderIsInTheShortcutsList() throws {
+        let command = AppCommand.find(.newFolder)
+        #expect(command.title == "New Folder…")
+        #expect(command.section == "File")
+        #expect(command.defaultCombo == KeyCombo("n", [.command, .shift]))
+        #expect(SettingsIndex.results("new folder").contains { $0.title == "New Folder…" })
+        let app = try PartDrawingTests.source("AthenaApp.swift")
+        #expect(app.contains(".shortcut(.newFolder, in: keys)"))
+        let sidebar = try PartDrawingTests.source("SidebarView.swift")
+        #expect(sidebar.contains(".onReceive(NotificationCenter.default.publisher(for: .newFolder)) { _ in addProject() }"))
+        #expect(sidebar.contains("\"New Folder\" + model.shortcuts.hint(.newFolder)"))
+    }
+
+    @Test func theTitleLineRunsAcrossThePartsSection() throws {
+        let content = try PartDrawingTests.source("ContentView.swift")
+        let split = try #require(content.range(of: "struct DesignSplit"))
+        #expect(content[split.upperBound...].prefix(5000).contains(".overlay(alignment: .top) { Divider() }"))
+        let conversation = try PartDrawingTests.source("ConversationView.swift")
+        #expect(!conversation.contains(".safeAreaInset(edge: .top, spacing: 0) {\n            Divider()"),
+                "the chat no longer draws its own, shorter line")
+    }
+}

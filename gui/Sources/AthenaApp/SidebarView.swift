@@ -30,11 +30,10 @@ struct SidebarView: View {
         @Bindable var model = model
         List(selection: $model.selection) {
             Section {
-                NavRow(title: "New design", symbol: "square.and.pencil") { model.newDesign() }
+                NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape()) }) { model.newDesign() }
                 if searching {
                     HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            .font(.system(size: 13))
+                        Glyph(shape: SearchShape(), width: 14, height: 14).foregroundStyle(.secondary)
                         SidebarSearchField(text: $model.search, placeholder: "Search designs",
                                            onEscape: endSearch)
                             .frame(height: 20)
@@ -47,7 +46,7 @@ struct SidebarView: View {
                     .font(sidebarFont)
                     .padding(.vertical, 3)
                 } else {
-                    NavRow(title: "Search", symbol: "magnifyingglass") {
+                    NavRow(title: "Search", icon: { Glyph(shape: SearchShape()) }) {
                         searching = true
                         model.searchActive = true
                     }
@@ -113,6 +112,7 @@ struct SidebarView: View {
             modifierMonitor = nil
             model.commandHeld = false
         }
+        .onReceive(NotificationCenter.default.publisher(for: .newFolder)) { _ in addProject() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             model.commandHeld = false
         }
@@ -265,6 +265,7 @@ struct SidebarView: View {
 /// "Projects", with the add-folder button always in view, a little in from the
 /// edge so it lines up with the ages in the rows below.
 private struct ProjectsHeader: View {
+    @Environment(AppModel.self) private var model
     let add: () -> Void
 
     var body: some View {
@@ -276,7 +277,7 @@ private struct ProjectsHeader: View {
                     .font(.system(size: 15))
             }
             .buttonStyle(.plain)
-            .help("Add a project folder")
+            .help("New Folder" + model.shortcuts.hint(.newFolder))
             // Its left edge lines up with the left edge of the ages ("53w")
             // in the rows below.
             .padding(.trailing, 25)
@@ -321,7 +322,7 @@ private struct ProjectRow: View {
             .help("More actions")
             .opacity(hovering ? 1 : 0)
             Button(action: newDesign) {
-                Image(systemName: "square.and.pencil")
+                Glyph(shape: NewDesignShape(), width: 15, height: 15)
             }
             .buttonStyle(.plain)
             .help("New design in \(project.name)")
@@ -420,9 +421,9 @@ private struct SidebarSearchField: NSViewRepresentable {
     }
 }
 
-private struct NavRow: View {
+private struct NavRow<Icon: View>: View {
     let title: String
-    let symbol: String
+    @ViewBuilder var icon: Icon
     let action: () -> Void
 
     var body: some View {
@@ -430,9 +431,9 @@ private struct NavRow: View {
             Label {
                 Text(title)
             } icon: {
-                // Smaller than the 15 pt text beside it, so the icon sits
-                // lighter than the words.
-                Image(systemName: symbol).font(.system(size: 13))
+                // Athena's own (`Glyphs.swift`), drawn lighter than the 15 pt
+                // text beside it.
+                icon
             }
                 .font(sidebarFont)
                 .foregroundStyle(.primary)
