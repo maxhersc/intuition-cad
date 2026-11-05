@@ -57,6 +57,18 @@ extension AppModel {
         drawingOnPart = true
     }
 
+    /// Shift held with the pointer over the part is drawing: the part freezes
+    /// as it is seen and strokes land on it; letting go of shift stops, and
+    /// the marks stay for the next message. Called when either changes.
+    func updateShiftDrawing(_ flags: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+        let shiftOnly = flags.intersection([.command, .option, .control, .shift]) == .shift
+        if shiftOnly && pointerOverPart && canDrawOnPart {
+            if !drawingOnPart { toggleDrawingOnPart(stage: partStageSize) }
+        } else if drawingOnPart {
+            drawingOnPart = false
+        }
+    }
+
     /// The page being drawn on: the marks already kept, or the frozen part
     /// waiting for its first stroke.
     var partDrawingPage: CanvasDocument? { partMarks ?? (drawingOnPart ? partDrawingDraft : nil) }
@@ -103,9 +115,9 @@ extension AppModel {
     }
 }
 
-/// The part frozen as it was when the draw button was pressed, with the marks
-/// over it in the marks' red. While drawing, a drag draws a stroke; otherwise
-/// it only shows what goes with the next message.
+/// The part frozen as it was when shift went down over it, with the marks
+/// over it in the marks' red. While drawing (shift held), a drag draws a
+/// stroke; otherwise it only shows what goes with the next message.
 struct PartDrawingSurface: View {
     @Environment(AppModel.self) private var model
     let page: CanvasDocument
@@ -113,6 +125,8 @@ struct PartDrawingSurface: View {
     /// The stroke being drawn, in page points. Joins the page when the pointer
     /// lifts, so one stroke is one undo step.
     @State private var stroke: [CanvasPoint] = []
+    /// A stroke began while drawing: it is finished even if shift lifts first.
+    @State private var stroking = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -139,12 +153,16 @@ struct PartDrawingSurface: View {
             .contentShape(.rect)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { drag in
-                    guard drawing else { return }
+                    if !stroking {
+                        guard drawing else { return }
+                        stroking = true
+                    }
                     stroke.append(CanvasPoint(min(max(drag.location.x / fit, 0), page.width),
                                               min(max(drag.location.y / fit, 0), page.height)))
                 }
                 .onEnded { _ in
-                    guard drawing else { return }
+                    guard stroking else { return }
+                    stroking = false
                     model.addPartStroke(stroke)
                     stroke = []
                 })
@@ -155,7 +173,7 @@ struct PartDrawingSurface: View {
 }
 
 /// Under the part while drawing or while marks wait to be sent: what the marks
-/// are for, Undo, Clear and Done.
+/// are for, Undo and Clear.
 struct PartDrawingBar: View {
     @Environment(AppModel.self) private var model
 
@@ -163,17 +181,13 @@ struct PartDrawingBar: View {
         HStack(spacing: 10) {
             Image(systemName: "pencil.tip")
                 .foregroundStyle(Color(cgColor: CanvasRender.mark))
-            Text(model.drawingOnPart ? "Draw where the change goes" : "Your marks go with the next message")
+            Text(model.drawingOnPart ? "Draw where the change goes" : "Your marks go with the next message · hold shift to add more")
                 .lineLimit(1)
             Spacer(minLength: 8)
             Button("Undo") { model.undoPartStroke() }
                 .disabled(!(model.partMarks?.canUndo ?? false))
             Button("Clear") { withAnimation(.smooth) { model.clearPartMarks() } }
                 .disabled(model.partMarks == nil)
-            if model.drawingOnPart {
-                Button("Done") { model.drawingOnPart = false }
-                    .keyboardShortcut(.defaultAction)
-            }
         }
         .buttonStyle(.borderless)
         .font(.system(size: 13))

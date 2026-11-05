@@ -255,14 +255,16 @@ struct DesignViewTests {
         }
 
         #expect(content.contains("DesignSplit {"), "the chat and the part beside it")
-        // macOS 26: the part floats on Liquid Glass, inset from the window's
-        // edges, beside the chat and when it fills the window. Its own window
-        // is a normal window: it does not float above every app.
-        // ONE floating panel, for beside the chat and filling the window, so
-        // filling is that panel growing to the left, not a second view.
-        #expect(content.components(separatedBy: ".floatingPanel()").count - 1 == 1)
-        #expect(content.contains("full ? available - 2 * PlacementState.inset : shown"))
-        #expect(content.contains(".opacity(full ? 0 : 1)"), "the chat fades as the glass panel covers it")
+        // The part is a line and a pane, not a floating card: ONE pane, for
+        // beside the chat and filling the window, so filling is that pane
+        // growing to the left, not a second view. Its own window is a normal
+        // window: it does not float above every app.
+        #expect(!content.contains(".floatingPanel()") && !content.contains("glassEffect"), "no card, no glass")
+        #expect(content.components(separatedBy: "DesignPane()").count - 1 == 1)
+        #expect(content.contains("full ? available : shown"))
+        #expect(content.contains("Rectangle().fill(Ground.line).frame(width: 1)"), "a line between the chat and the part")
+        #expect(PlacementState.inset == 0, "nothing stands in from the window's edges")
+        #expect(content.contains(".opacity(full ? 0 : 1)"), "the chat fades as the pane covers it")
         #expect(!content.contains("if model.designPlacement.placement == .full {"),
                 "the chat column is never swapped for the part")
         // The title bar is the chat's colour without painting over the sidebar.
@@ -275,14 +277,11 @@ struct DesignViewTests {
             }
         }
         let view = try String(contentsOf: Self.sources.appendingPathComponent("DesignView.swift"), encoding: .utf8)
-        let header = try #require(view.range(of: "struct PaneHeader"))
-        let headerBody = String(view[header.upperBound...].prefix(3500))
-        #expect(!headerBody.contains("Menu {") && !view.contains("PaneMoreMenu"), "no \"…\" to open first")
-        for title in ["Open in Its Own Window", "Fill the Window", "Back to the Chat (Esc)", "Hide the Part",
-                      "Put Back Beside the Chat"] {
-            #expect(headerBody.contains("\"\(title)"), "\(title) is a button of its own")
+        // The pane has no header row, no buttons and no parameters.
+        for gone in ["struct PaneHeader", "struct PaneIconButton", "struct PartActions", "ParameterList(design"] {
+            #expect(!view.contains(gone), "\(gone) is gone from the part's pane")
         }
-        #expect(content.contains("Color.clear.glassEffect(.regular, in: shape)"))
+        #expect(view.contains("model.updateShiftDrawing()"), "shift draws on the part")
         let app = try String(contentsOf: Self.sources.appendingPathComponent("AthenaApp.swift"), encoding: .utf8)
         #expect(!app.contains(".windowLevel("), "the part's own window is a normal window")
     }
@@ -581,7 +580,7 @@ struct DesignWindowRenderTests {
         let split = try #require(content.range(of: "struct DesignSplit"))
         let end = try #require(content.range(of: "struct SideResizeHandle"))
         let body = content[split.upperBound..<end.lowerBound]
-        #expect(body.contains(".background(Color(nsColor: .textBackgroundColor).ignoresSafeArea())\n        .onGeometryChange"),
+        #expect(body.contains(".background(Ground.chat.ignoresSafeArea())\n        .onGeometryChange"),
                 "the whole row, round the panel and up under the title bar, is the chat's colour")
         #expect(body.contains("PlacementState.drawnWidth(store.width, window: available)"))
         #expect(body.contains("PlacementState.chatWidth(placement: placement,"),

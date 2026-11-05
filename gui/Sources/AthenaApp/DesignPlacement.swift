@@ -62,8 +62,10 @@ struct PlacementState: Equatable {
     static let maxWidth: Double = 1000
     static let chatMinWidth: Double = 460
     static let defaultWidth: Double = 440
-    /// How far the floating panel stands in from the window's edges.
-    static let inset: Double = 10
+    /// How far the panel stands in from the window's edges: not at all, now
+    /// that it is a line and not a floating card. Kept, at zero, so the
+    /// width arithmetic below says what it counts.
+    static let inset: Double = 0
 
     /// A width for the side panel that fits: between the minimum and the
     /// maximum, and leaving the chat its own minimum in an area *window* wide.

@@ -357,7 +357,7 @@ final class PartSceneView: SCNView {
         let end = convert(event.locationInWindow, from: nil)
         // A turn of the part is a drag, not a pick.
         if hypot(end.x - start.x, end.y - start.y) <= 4 {
-            onClick?(end, event.modifierFlags.contains(.shift))
+            onClick?(end, event.modifierFlags.contains(.command))
         }
     }
 

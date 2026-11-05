@@ -28,8 +28,9 @@ struct AthenaApp: App {
                 .onAppear { delegate.model = model }
         }
         .defaultSize(width: 1100, height: 780)
-        // A slim title bar, as Claude Code's.
-        .windowToolbarStyle(.unifiedCompact)
+        // A taller title bar, as in Codex's: the design's name large, with
+        // its folder, and the actions at the trailing end.
+        .windowToolbarStyle(.unified)
         .commands {
             SidebarCommands()
             DesignCommands(model: model)
@@ -56,9 +57,9 @@ struct AthenaApp: App {
         }
         .defaultSize(width: 560, height: 480)
         .restorationBehavior(.disabled)
-        // A normal window, not one that floats above every app: the owner
-        // chose that over keeping it on top (2026-11-04).
-        .windowStyle(.hiddenTitleBar)
+        // A normal window with a normal title bar: the pane has no header row
+        // of its own to hold the window's buttons. Not one that floats above
+        // every app: the owner chose that over keeping it on top (2026-11-04).
 
         Window("Pipeline Log", id: "log") {
             LogView().environment(model).font(baseFont)

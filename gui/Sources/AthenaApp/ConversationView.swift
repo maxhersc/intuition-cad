@@ -77,8 +77,8 @@ struct ConversationView: View {
 
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
-                // With the part out of sight, its parameters stay reachable here.
-                if model.designPlacement.placement == .hidden { ParameterList(design: design) }
+                // The parameters live here: the part's pane no longer carries them.
+                ParameterList(design: design)
                 StatusBanner()
                 Composer(placeholder: placeholder)
             }
@@ -88,7 +88,7 @@ struct ConversationView: View {
             .padding(.bottom, 18)
             .frame(maxWidth: columnWidth)
             .frame(maxWidth: .infinity)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(Ground.chat)
         }
     }
 
@@ -547,7 +547,7 @@ struct DetailRow: View {
                         .textSelection(.enabled)
                         .padding(10)
                 }
-                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8))
+                .background(Ground.raised, in: .rect(cornerRadius: 8))
                 .padding(.leading, 24)
             }
         }
@@ -835,7 +835,7 @@ struct Composer: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 10)
-        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 20))
+        .background(Ground.raised, in: .rect(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.separator, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
         .fileImporter(isPresented: $choosingPhoto, allowedContentTypes: [.item, .folder]) { result in

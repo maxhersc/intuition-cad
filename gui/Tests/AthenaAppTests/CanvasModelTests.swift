@@ -39,6 +39,7 @@ struct CanvasModelTests {
 
     @Test func aSketchMadeBeforeTheDesignExistsGoesIntoIt() {
         let model = AppModel(live: false)
+        model.addProject(URL(fileURLWithPath: NSTemporaryDirectory()))   // every design is in a project
         #expect(model.selection == nil)
         model.draftCanvases = [Self.drawn(title: "Top")]
         model.send("a bracket like this", demo: true)
