@@ -286,14 +286,18 @@ struct BehindWindowBlur: NSViewRepresentable {
     }
 }
 
-/// The title bar's glass: the sidebar's own material, so the bar is exactly
-/// as see-through as the sidebar, blending with what is in the window under
-/// it (the messages) where the sidebar blends with the desktop. It fills the
-/// bar across the chat and the part's section. Shown only while messages have scrolled up
-/// under the bar; with nothing under it the bar is the chat's colour exactly,
-/// since the material over plain chat would be a lighter band.
+/// The title bar's veil: the chat's own colour, a little transparent, so a
+/// message scrolled up under the bar shows faintly through it and the bar
+/// never turns lighter (a material over the chat would). It fills the bar
+/// across the chat and the part's section. Shown only while messages have
+/// scrolled up under the bar; with nothing under it the bar is the chat's
+/// colour exactly, which this is too.
 struct TitleBarGlass: View {
     let shown: Bool
+
+    /// How much of the chat's colour the bar has: the rest lets the messages
+    /// under it show through.
+    static let opacity = 0.8
 
     /// Something is under the bar: the content has moved up past the top of
     /// the scroll view's own inset, which is the bar's height.
@@ -307,7 +311,7 @@ struct TitleBarGlass: View {
         // the safe area: a reader that ignores it is told no inset at all.
         GeometryReader { proxy in
             let bar = max(0, proxy.frame(in: .global).minY)
-            BehindWindowBlur(material: .sidebar, blending: .withinWindow)
+            Ground.chat.opacity(TitleBarGlass.opacity)
                 .frame(width: proxy.size.width, height: bar)
                 .offset(y: -bar)
         }
@@ -319,7 +323,7 @@ struct TitleBarGlass: View {
 }
 
 /// The title bar as Codex draws it: the design's name in the window's own
-/// ground, its folder in muted text beside it, and the actions as outlined
+/// ground, its folder (just the icon, a button that opens it) beside it, and the actions as outlined
 /// capsules at the trailing end ("Open" the folder, "Export" the part), then
 /// the part's toggle. A hairline runs under it (`DesignSplit`); once messages
 /// scroll up under the bar it takes the sidebar's glass (`TitleBarGlass`).
@@ -335,15 +339,12 @@ struct DesignToolbar: ToolbarContent {
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 if let project = model.selected.flatMap({ model.project(of: $0) }) ?? model.draftProjectValue {
-                    // The folder and its name are one button: it opens the folder.
+                    // The folder icon is a button: it opens the folder.
                     Button { model.openDesignFolder() } label: {
-                        HStack(spacing: 7) {
-                            FolderGlyph(open: false)
-                            Text(project.name).lineLimit(1)
-                        }
-                        .font(.system(size: 17))
-                        .foregroundStyle(.secondary)
-                        .contentShape(.rect)
+                        FolderGlyph(open: false)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 24)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .help("Show \(project.name) in Finder")

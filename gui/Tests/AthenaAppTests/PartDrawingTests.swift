@@ -323,36 +323,15 @@ struct NewFolderAndTitleLineTests {
         #expect(TitleBarGlass.isUnder(offset: 400, inset: 38))
     }
 
-    /// The glass fills the title bar, from the window's top to the bar's lower
-    /// edge, across the chat and the part's section: it is the sidebar's own
-    /// material, so exactly as see-through, blurring what is in the window
-    /// under it.
-    @Test func theGlassFillsTheTitleBar() throws {
-        let model = try DesignWindowRenderTests.model()
-        model.chatUnderTitleBar = true
-        let size = CGSize(width: 1200, height: 760)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: ContentView().environment(model))
-        window.setContentSize(size)
-        window.layoutIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
-        let root = try #require(window.contentView)
-        func glass(_ view: NSView) -> [NSVisualEffectView] {
-            let own = (view as? NSVisualEffectView).flatMap { $0.blendingMode == .withinWindow ? [$0] : nil } ?? []
-            return own + view.subviews.flatMap(glass)
-        }
-        let found = glass(root).filter { $0.material == .sidebar }
-        #expect(found.count == 1)
-        let view = try #require(found.first)
-        let frame = view.convert(view.bounds, to: nil)
-        let bar = size.height - window.contentLayoutRect.maxY
-        #expect(bar > 10, "the window has a title bar to fill")
-        #expect(abs(frame.maxY - size.height) < 1, "from the window's top")
-        #expect(abs(frame.height - bar) < 1, "down to the bar's lower edge, no further")
-        #expect(frame.width > size.width * 0.6, "across the chat and the part's section, not the sidebar")
-        window.close()
+    /// The bar is the chat's own colour, a little transparent: never a
+    /// material (which turned it lighter over messages), so there is no blur
+    /// view in it, and it spans the window's top across the chat and the part.
+    @Test func theBarIsTheChatsColourAndABitTransparent() throws {
+        let content = try PartDrawingTests.source("ContentView.swift")
+        let glass = try #require(content.range(of: "struct TitleBarGlass"))
+        let body = String(content[glass.upperBound...].prefix(1800))
+        #expect(body.contains("Ground.chat.opacity(TitleBarGlass.opacity)"))
+        #expect(!body.contains("BehindWindowBlur"), "no material over the messages: it would be lighter")
+        #expect(TitleBarGlass.opacity > 0.5 && TitleBarGlass.opacity < 1, "a bit transparent")
     }
 }

@@ -130,7 +130,7 @@ struct SidebarRowTests {
         #expect(!toolbar.contains("\"ellipsis\""), "no \"…\" in the title bar")
         #expect(!toolbar.contains("subtitle"), "no status beside the name")
         #expect(toolbar.contains(".font(.system(size: 17, weight: .regular))"), "the name, large")
-        #expect(toolbar.contains("FolderGlyph") && toolbar.contains("project.name"), "its folder beside it")
+        #expect(toolbar.contains("FolderGlyph") && !toolbar.contains("Text(project.name)"), "its folder icon beside it, without the name")
         #expect(!toolbar.contains("Button(\"Open\")"), "no Open capsule: the folder beside the name opens the folder")
         #expect(toolbar.contains("model.openDesignFolder()") && toolbar.contains("Text(\"Export\")"), "the folder button and Export")
         #expect(toolbar.contains("BarCapsuleStyle()"))
