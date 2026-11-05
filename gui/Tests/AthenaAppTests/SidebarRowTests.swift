@@ -122,7 +122,7 @@ struct SidebarRowTests {
 
     // MARK: The title bar, as Claude Code's
 
-    @Test func theTitleBarIsTheNameItsFolderAndTwoCapsules() throws {
+    @Test func theTitleBarIsTheNameItsFolderButtonAndExport() throws {
         let content = try Self.source("ContentView.swift")
         let start = try #require(content.range(of: "struct DesignToolbar"))
         let end = try #require(content.range(of: "struct LogView"))
@@ -130,8 +130,9 @@ struct SidebarRowTests {
         #expect(!toolbar.contains("\"ellipsis\""), "no \"…\" in the title bar")
         #expect(!toolbar.contains("subtitle"), "no status beside the name")
         #expect(toolbar.contains(".font(.system(size: 17, weight: .regular))"), "the name, large")
-        #expect(toolbar.contains("FolderGlyph") && toolbar.contains("project.name"), "its folder beside it")
-        #expect(toolbar.contains("Button(\"Open\")") && toolbar.contains("Text(\"Export\")"), "Open and Export capsules")
+        #expect(toolbar.contains("FolderGlyph") && !toolbar.contains("Text(project.name)"), "its folder icon beside it, without the name")
+        #expect(!toolbar.contains("Button(\"Open\")"), "no Open capsule: the folder beside the name opens the folder")
+        #expect(toolbar.contains("model.openDesignFolder()") && toolbar.contains("Text(\"Export\")"), "the folder button and Export")
         #expect(toolbar.contains("BarCapsuleStyle()"))
         let app = try Self.source("AthenaApp.swift")
         #expect(app.contains(".windowToolbarStyle(.unified)") && !app.contains(".unifiedCompact"), "a taller bar")

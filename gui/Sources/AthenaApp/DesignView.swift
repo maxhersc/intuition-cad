@@ -53,7 +53,7 @@ extension AppModel {
     /// The folder "Open" in the title bar shows: the design's project, else
     /// the folder its last run wrote to.
     var designFolder: URL? {
-        guard let design = selected else { return nil }
+        guard let design = selected else { return draftProjectValue?.url }
         if let project = project(of: design) { return project.url }
         return design.runDir.map { URL(fileURLWithPath: $0) }
     }
@@ -137,7 +137,17 @@ struct DesignPane: View {
             model.pointerOverPart = over
             model.updateShiftDrawing()
         }
-        .background(ShiftWatcher { model.updateShiftDrawing($0) })
+        .background(ShiftWatcher(changed: { model.updateShiftDrawing($0) }, undo: {
+            // ⌘Z undoes the last stroke while there are marks: over the part, or
+            // when the message box has nothing of its own to undo.
+            guard model.partMarks?.canUndo == true else { return false }
+            if !model.pointerOverPart,
+               let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.undoManager?.canUndo == true {
+                return false
+            }
+            model.undoPartStroke()
+            return true
+        }))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("The part")
     }
@@ -149,7 +159,6 @@ struct DesignPane: View {
             PartDrawingSurface(page: page, drawing: model.drawingOnPart)
                 .padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .bottom) { PartDrawingBar() }
         } else if let mesh = design.latestMeshPath {
             DesignPartView(design: design, mesh: mesh)
         } else if let image = design.latestImagePath, let picture = NSImage(contentsOfFile: image) {
@@ -316,17 +325,24 @@ struct PartUpdatedRow: View {
 /// when it is left, as none), so shift can draw without a button.
 struct ShiftWatcher: NSViewRepresentable {
     let changed: (NSEvent.ModifierFlags) -> Void
+    /// ⌘Z: returns whether it undid a stroke (and so takes the key).
+    var undo: () -> Bool = { false }
 
     func makeNSView(context: Context) -> NSView {
         let view = WatcherView()
         view.changed = changed
+        view.undo = undo
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) { (view as? WatcherView)?.changed = changed }
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? WatcherView)?.changed = changed
+        (view as? WatcherView)?.undo = undo
+    }
 
     final class WatcherView: NSView {
         var changed: ((NSEvent.ModifierFlags) -> Void)?
+        var undo: (() -> Bool)?
         private var monitor: Any?
         private var resign: NSObjectProtocol?
 
@@ -335,7 +351,12 @@ struct ShiftWatcher: NSViewRepresentable {
             if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
             if let resign { NotificationCenter.default.removeObserver(resign); self.resign = nil }
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+                if event.type == .keyDown {
+                    let plain = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+                    if plain, event.charactersIgnoringModifiers == "z", self?.undo?() == true { return nil }
+                    return event
+                }
                 self?.changed?(event.modifierFlags)
                 return event
             }

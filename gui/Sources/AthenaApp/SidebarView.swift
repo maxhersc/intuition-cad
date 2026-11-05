@@ -55,8 +55,6 @@ struct SidebarView: View {
                         model.searchActive = true
                     }
                 }
-                NavRow(title: "New project", icon: { FolderGlyph(open: false) }) { addProject() }
-                    .help("New Folder" + model.shortcuts.hint(.newFolder))
             }
 
             // One list, no headers: every design is in a project, so the
@@ -88,6 +86,23 @@ struct SidebarView: View {
                 }
                 // A design from before projects were required, with none.
                 ForEach(yours) { row($0) }
+            } header: {
+                // Just the icon, on the right just above the chats, as the
+                // Projects header carried it: new project.
+                HStack {
+                    Spacer()
+                    Button(action: addProject) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 18))
+                    }
+                    .buttonStyle(.plain)
+                    .help("New Folder" + model.shortcuts.hint(.newFolder))
+                    .accessibilityLabel("New project")
+                    // Its left edge lines up with the left edge of the ages
+                    // ("53w") in the rows below.
+                    .padding(.trailing, 25)
+                }
+                .padding(.bottom, 8)
             }
         }
         .listStyle(.sidebar)
