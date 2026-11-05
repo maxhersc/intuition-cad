@@ -24,6 +24,7 @@ struct SidebarView: View {
     @State private var newName = ""
     @State private var renamingProject: Project.ID?
     @State private var removingProject: Project?
+    @State private var modifierMonitor: Any?
 
     var body: some View {
         @Bindable var model = model
@@ -100,6 +101,21 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        // Holding ⌘ shows each row's Go key, as Claude Code does.
+        .onAppear {
+            modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+                model.commandHeld = CommandHold.shows(event.modifierFlags)
+                return event
+            }
+        }
+        .onDisappear {
+            if let modifierMonitor { NSEvent.removeMonitor(modifierMonitor) }
+            modifierMonitor = nil
+            model.commandHeld = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            model.commandHeld = false
+        }
         // A little transparent: the desktop shows through, blurred.
         .scrollContentBackground(.hidden)
         .background(BehindWindowBlur().ignoresSafeArea())
@@ -163,26 +179,33 @@ struct SidebarView: View {
     }
 
     private func row(_ design: Design) -> some View {
-        DesignRow(design: design, working: model.busySession == design.id)
-            .tag(design.id)
-            .contextMenu {
-                if !design.imported {
-                    Button("Rename…") {
-                        newName = design.name
-                        renaming = design.id
-                    }
-                }
-                if let dir = design.runDir {
-                    Button("Show Run Folder in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
-                    }
-                }
-                if !design.imported {
-                    Divider()
-                    Button("Delete", role: .destructive) { model.delete(design.id) }
-                        .disabled(model.busySession == design.id)
-                }
+        DesignRow(design: design, working: model.busySession == design.id,
+                  selected: model.selection == design.id,
+                  number: model.commandHeld ? model.goToKey(design.id) : nil) {
+            menuItems(design)
+        }
+        .tag(design.id)
+        .contextMenu { menuItems(design) }
+    }
+
+    /// The same items behind the row's "…" and its right-click menu.
+    @ViewBuilder private func menuItems(_ design: Design) -> some View {
+        if !design.imported {
+            Button("Rename…") {
+                newName = design.name
+                renaming = design.id
             }
+        }
+        if let dir = design.runDir {
+            Button("Show Run Folder in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
+            }
+        }
+        if !design.imported {
+            Divider()
+            Button("Delete", role: .destructive) { model.delete(design.id) }
+                .disabled(model.busySession == design.id)
+        }
     }
 
     /// Pick where the project goes, name it, and make its folder there.
@@ -422,9 +445,29 @@ private struct NavRow: View {
     }
 }
 
-struct DesignRow: View {
+/// A design in the sidebar, as Claude Code draws its chats: the name, and at
+/// the trailing end nothing until it is wanted. The pointer over the row
+/// tints it (more lightly than the selected row) and shows how long ago it
+/// changed and a "…" with the row's menu; holding ⌘ shows the key that
+/// opens it instead.
+struct DesignRow<MenuItems: View>: View {
     let design: Design
     let working: Bool
+    var selected = false
+    /// The Go key that opens it ("⌘1"), while ⌘ is held. Nil otherwise.
+    var number: String?
+    @ViewBuilder var menuItems: MenuItems
+    @State private var hovering: Bool
+
+    init(design: Design, working: Bool, selected: Bool = false, number: String? = nil,
+         hovering: Bool = false, @ViewBuilder menuItems: () -> MenuItems) {
+        self.design = design
+        self.working = working
+        self.selected = selected
+        self.number = number
+        self.menuItems = menuItems()
+        _hovering = State(initialValue: hovering)
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -432,16 +475,52 @@ struct DesignRow: View {
                 .lineLimit(1)
             Spacer(minLength: 6)
             statusMark
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                Text(shortAge(design.updated, now: context.date))
-                    .font(.system(size: 15))
+            if let number {
+                Text(number)
+                    .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            } else if hovering {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    Text(shortAge(design.updated, now: context.date))
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Menu { menuItems } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 18)
+                        .contentShape(.rect)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More")
+                .accessibilityLabel("More for \(design.name)")
             }
         }
         .font(sidebarFont)
+        .frame(minHeight: 20)
         .padding(.vertical, 3)
         .padding(.leading, 4)
+        // The hover tint fills the row the way the selection does, a shade
+        // lighter, and never on the selected row, which keeps its own.
+        .background {
+            if hovering && !selected {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(0.055))
+                    .padding(.leading, -DesignRowMetrics.hoverLeading)
+                    .padding(.trailing, -DesignRowMetrics.hoverTrailing)
+                    .padding(.vertical, -1)
+            }
+        }
+        .contentShape(.rect)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: number != nil)
         .accessibilityElement(children: .combine)
         .accessibilityValue(design.status.label)
     }
@@ -462,6 +541,13 @@ struct DesignRow: View {
             EmptyView()
         }
     }
+}
+
+/// How far the hover tint reaches past a row's content, to line up with the
+/// sidebar's own selection.
+enum DesignRowMetrics {
+    static let hoverLeading: CGFloat = 10
+    static let hoverTrailing: CGFloat = 8
 }
 
 /// A project's folder: shut while its designs are folded away, open while they
@@ -516,5 +602,14 @@ nonisolated struct FolderShape: Shape {
             path.closeSubpath()
         }
         return path
+    }
+}
+
+/// When the sidebar shows the Go keys: ⌘ held on its own. ⌘ with another
+/// modifier is the start of some other shortcut, so the numbers stay away.
+enum CommandHold {
+    static func shows(_ flags: NSEvent.ModifierFlags) -> Bool {
+        let held = flags.intersection([.command, .option, .control, .shift])
+        return held == .command
     }
 }

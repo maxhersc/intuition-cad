@@ -319,6 +319,8 @@ final class AppModel {
     /// Not saved, and dropped when the mesh they were picked on is replaced.
     var faceSelection: FaceSelection?
     var pickingFaces = false
+    /// ⌘ is held on its own, so the sidebar shows each row's Go key.
+    var commandHeld = false
     /// Where the part is shown (`DesignPlacement`), remembered per app.
     let designPlacement: DesignPlacementStore
     /// Every command's key (`Shortcuts.swift`), the user's own where recorded.
@@ -784,6 +786,15 @@ final class AppModel {
             order += designs(in: project)
         }
         return order + standaloneDesigns + earlierDesigns
+    }
+
+    /// The key that opens the design *id*, drawn on its row while ⌘ is held:
+    /// the first nine rows, each with its Go key from the registry, so a key
+    /// changed in Settings is the one shown. Nil past the ninth row, or for a
+    /// row whose key was cleared.
+    func goToKey(_ id: Design.ID) -> String? {
+        guard let index = sidebarOrder.prefix(9).firstIndex(where: { $0.id == id }) else { return nil }
+        return shortcuts.combo(.goTo(index + 1))?.display
     }
 
     /// Open the nth design (1 is the first row of the sidebar).

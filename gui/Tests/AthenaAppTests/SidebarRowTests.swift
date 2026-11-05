@@ -1,0 +1,126 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+@testable import AthenaApp
+
+/// The sidebar's design rows, drawn the way Claude Code draws its chats: the
+/// Go key on each row while ⌘ is held, a hover tint lighter than the
+/// selection, the age and a "…" only under the pointer, and the chat as far
+/// from the part's panel as from the sidebar.
+@MainActor
+struct SidebarRowTests {
+    static func model(_ count: Int) -> AppModel {
+        let model = AppModel(live: false)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        model.designs = (0..<count).map { i in
+            var d = Design(name: "Design \(i + 1)")
+            d.updated = start.addingTimeInterval(Double(-i) * 60)
+            return d
+        }
+        return model
+    }
+
+    static func source(_ name: String) throws -> String {
+        try String(contentsOf: ShortcutTests.sources.appendingPathComponent(name), encoding: .utf8)
+    }
+
+    // MARK: ⌘ shows the numbers
+
+    @Test func onlyCommandOnItsOwnShowsTheNumbers() {
+        #expect(CommandHold.shows(.command))
+        #expect(CommandHold.shows([.command, .capsLock]), "caps lock is not another shortcut")
+        #expect(!CommandHold.shows([]))
+        #expect(!CommandHold.shows([.command, .shift]), "⇧⌘ is the start of another shortcut")
+        #expect(!CommandHold.shows([.command, .option]))
+        #expect(!CommandHold.shows(.option))
+    }
+
+    @Test func theFirstNineRowsShowTheirGoKey() throws {
+        let model = Self.model(11)
+        let order = model.sidebarOrder
+        #expect(order.count == 11)
+        for (i, design) in order.enumerated() {
+            let key = model.goToKey(design.id)
+            if i < 9 {
+                #expect(key == "⌘\(i + 1)", "row \(i + 1) shows the key that opens it")
+                // The key shown is the key that works.
+                model.selectDesign(number: i + 1)
+                #expect(model.selection == design.id)
+            } else {
+                #expect(key == nil, "only nine rows have a key")
+            }
+        }
+    }
+
+    @Test func aGoKeyChangedInSettingsIsTheOneShown() {
+        let model = Self.model(3)
+        let second = model.sidebarOrder[1].id
+        #expect(model.shortcuts.set(KeyCombo("2", [.command, .control]), for: .goTo(2)) == nil)
+        #expect(model.goToKey(second) == "⌃⌘2")
+        model.shortcuts.set(nil, for: .goTo(2))
+        #expect(model.goToKey(second) == nil, "a cleared key shows no number")
+    }
+
+    @Test func theSidebarWatchesCommandAndForgetsItWhenTheAppGoesBack() throws {
+        let sidebar = try Self.source("SidebarView.swift")
+        #expect(sidebar.contains("addLocalMonitorForEvents(matching: .flagsChanged)"))
+        #expect(sidebar.contains("model.commandHeld = CommandHold.shows(event.modifierFlags)"))
+        #expect(sidebar.contains("didResignActiveNotification"), "⌘ released in another app does not leave numbers up")
+        #expect(sidebar.contains("number: model.commandHeld ? model.goToKey(design.id) : nil"))
+    }
+
+    // MARK: Hover: tint, age and "…"
+
+    @Test func theAgeAndMenuAreOnlyUnderThePointer() throws {
+        let sidebar = try Self.source("SidebarView.swift")
+        let row = try #require(sidebar.range(of: "struct DesignRow"))
+        let body = String(sidebar[row.upperBound...].prefix(4000))
+        let hover = try #require(body.range(of: "} else if hovering {"))
+        let age = try #require(body.range(of: "shortAge("))
+        let menu = try #require(body.range(of: "Menu { menuItems }"))
+        #expect(age.lowerBound > hover.lowerBound, "the age is drawn only while the pointer is over the row")
+        #expect(menu.lowerBound > hover.lowerBound)
+        #expect(body.contains("if hovering && !selected"), "the selected row keeps its own colour")
+        // The "…" and the right-click menu are the same items.
+        #expect(sidebar.components(separatedBy: "menuItems(design)").count - 1 == 2)
+    }
+
+    /// Each state drawn, light and dark, so they can be looked at: at rest,
+    /// under the pointer, selected under the pointer, and with ⌘ held.
+    @Test func eachRowStateDraws() throws {
+        let model = Self.model(1)
+        let design = try #require(model.designs.first)
+        for dark in [false, true] {
+            let rows = VStack(alignment: .leading, spacing: 6) {
+                DesignRow(design: design, working: false) { Button("Rename…") {} }
+                DesignRow(design: design, working: false, hovering: true) { Button("Rename…") {} }
+                DesignRow(design: design, working: false, selected: true, hovering: true) { Button("Rename…") {} }
+                DesignRow(design: design, working: false, number: "⌘1") { Button("Rename…") {} }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(width: 280)
+            let rep = try #require(DesignWindowRenderTests.render(model, as: "sidebar-rows\(dark ? "-dark" : "")",
+                                                                  dark: dark, size: CGSize(width: 280, height: 150),
+                                                                  root: AnyView(rows)))
+            #expect(rep.pixelsWide >= 280)
+        }
+    }
+
+    // MARK: The message box sits evenly
+
+    @Test func theMessageBoxIsAsFarFromThePanelAsFromTheSidebar() throws {
+        // Left: the sidebar's edge to the box is the chat's leading margin.
+        // Right: the box to the panel is the trailing margin plus the grip.
+        let left = ChatMargins.side
+        let right = ChatMargins.trailing(.side) + CGFloat(PlacementState.inset)
+        #expect(left == right)
+        for placement in [DesignPlacement.hidden, .full, .window] {
+            #expect(ChatMargins.trailing(placement) == ChatMargins.side, "no panel beside: even margins")
+        }
+        let conversation = try Self.source("ConversationView.swift")
+        #expect(!conversation.contains(".padding(.horizontal, 28)"), "every chat margin goes through ChatMargins")
+        #expect(conversation.components(separatedBy: "ChatMargins.trailing(model.designPlacement.placement)").count - 1 == 3)
+    }
+}

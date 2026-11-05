@@ -9,6 +9,17 @@ let readingFont = Font.system(size: 14)
 /// How wide the conversation column and the message bar get. Wide, like Codex.
 let columnWidth: CGFloat = 1180
 
+/// The chat's side margins. 28 pt each side; with the part beside the chat
+/// the trailing one gives up the width of the grip between them, so the
+/// message box sits as far from the part's panel as from the sidebar.
+enum ChatMargins {
+    static let side: CGFloat = 28
+
+    static func trailing(_ placement: DesignPlacement) -> CGFloat {
+        placement == .side ? side - CGFloat(PlacementState.inset) : side
+    }
+}
+
 /// The neutral card surface Codex uses for everything that is not prose.
 struct CardBackground: ViewModifier {
     func body(content: Content) -> some View {
@@ -39,7 +50,8 @@ struct ConversationView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .font(readingFont)
-                .padding(.horizontal, 28)
+                .padding(.leading, ChatMargins.side)
+                .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
                 .padding(.top, 16)
                 .padding(.bottom, 24)
                 .frame(maxWidth: columnWidth)
@@ -72,7 +84,8 @@ struct ConversationView: View {
                 StatusBanner()
                 Composer(placeholder: placeholder)
             }
-            .padding(.horizontal, 28)
+            .padding(.leading, ChatMargins.side)
+            .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
             .padding(.top, 8)
             .padding(.bottom, 18)
             .frame(maxWidth: columnWidth)
@@ -1230,7 +1243,8 @@ struct NewDesignView: View {
                     StatusBanner()
                     Composer(placeholder: "Describe a part")
                 }
-                .padding(.horizontal, 28)
+                .padding(.leading, ChatMargins.side)
+                .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
                 .padding(.top, 8)
                 .padding(.bottom, 18)
                 .frame(maxWidth: columnWidth)
