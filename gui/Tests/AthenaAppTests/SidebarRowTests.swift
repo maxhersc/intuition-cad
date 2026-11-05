@@ -70,6 +70,17 @@ struct SidebarRowTests {
         #expect(sidebar.contains("number: model.commandHeld ? model.goToKey(design.id) : nil"))
     }
 
+    /// The number sits in a small key-cap box, as in Claude Code.
+    @Test func theNumberIsInALittleBox() throws {
+        let sidebar = try Self.source("SidebarView.swift")
+        let row = try #require(sidebar.range(of: "struct DesignRow"))
+        #expect(String(sidebar[row.upperBound...].prefix(3000)).contains("NumberKey(number)"))
+        let key = try #require(sidebar.range(of: "struct NumberKey"))
+        let body = String(sidebar[key.upperBound...].prefix(1200))
+        #expect(body.contains(".strokeBorder(.separator"), "a hairline box")
+        #expect(body.contains(".frame(minWidth: 18, minHeight: 18)"), "never narrower than it is tall")
+    }
+
     // MARK: Hover: tint, age and "…"
 
     @Test func theAgeAndMenuAreOnlyUnderThePointer() throws {
@@ -101,6 +112,7 @@ struct SidebarRowTests {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(width: 280)
+            // The boxes side by side, to compare.
             let rep = try #require(DesignWindowRenderTests.render(model, as: "sidebar-rows\(dark ? "-dark" : "")",
                                                                   dark: dark, size: CGSize(width: 280, height: 150),
                                                                   root: AnyView(rows)))
