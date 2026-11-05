@@ -206,7 +206,7 @@ struct GlyphTests {
 }
 
 /// New Folder is a command with a key, and the title bar: no line under it,
-/// the chat's own colour while nothing is under it and the toolbar's glass
+/// the chat's own colour while nothing is under it and the sidebar's glass
 /// once messages scroll up under it.
 @MainActor
 struct NewFolderAndTitleLineTests {
@@ -250,8 +250,9 @@ struct NewFolderAndTitleLineTests {
     }
 
     /// The glass fills the title bar, from the window's top to the bar's lower
-    /// edge, across the chat and the part's section: it is the toolbar's own
-    /// material, blurring what is in the window under it.
+    /// edge, across the chat and the part's section: it is the sidebar's own
+    /// material, so exactly as see-through, blurring what is in the window
+    /// under it.
     @Test func theGlassFillsTheTitleBar() throws {
         let model = try DesignWindowRenderTests.model()
         model.chatUnderTitleBar = true
@@ -269,7 +270,7 @@ struct NewFolderAndTitleLineTests {
             let own = (view as? NSVisualEffectView).flatMap { $0.blendingMode == .withinWindow ? [$0] : nil } ?? []
             return own + view.subviews.flatMap(glass)
         }
-        let found = glass(root).filter { $0.material == .titlebar }
+        let found = glass(root).filter { $0.material == .sidebar }
         #expect(found.count == 1)
         let view = try #require(found.first)
         let frame = view.convert(view.bounds, to: nil)

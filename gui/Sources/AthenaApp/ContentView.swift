@@ -178,7 +178,7 @@ struct DesignSplit<Chat: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // No line under the title bar. Across the chat and the part's section
         // both, it is the chat's colour with nothing under it and the
-        // toolbar's glass once messages scroll up under it (`ChatEdge`).
+        // sidebar's glass once messages scroll up under it (`ChatEdge`).
         .overlay(alignment: .top) { TitleBarGlass(shown: model.chatUnderTitleBar && !full) }
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
@@ -282,9 +282,10 @@ struct BehindWindowBlur: NSViewRepresentable {
     }
 }
 
-/// The title bar's glass: the toolbar's own translucent material, the look
-/// the bar had before it was made the chat's colour, filling the bar across
-/// the chat and the part's section. Shown only while messages have scrolled up
+/// The title bar's glass: the sidebar's own material, so the bar is exactly
+/// as see-through as the sidebar, blending with what is in the window under
+/// it (the messages) where the sidebar blends with the desktop. It fills the
+/// bar across the chat and the part's section. Shown only while messages have scrolled up
 /// under the bar; with nothing under it the bar is the chat's colour exactly,
 /// since the material over plain chat would be a lighter band.
 struct TitleBarGlass: View {
@@ -302,7 +303,7 @@ struct TitleBarGlass: View {
         // the safe area: a reader that ignores it is told no inset at all.
         GeometryReader { proxy in
             let bar = max(0, proxy.frame(in: .global).minY)
-            BehindWindowBlur(material: .titlebar, blending: .withinWindow)
+            BehindWindowBlur(material: .sidebar, blending: .withinWindow)
                 .frame(width: proxy.size.width, height: bar)
                 .offset(y: -bar)
         }
@@ -317,7 +318,7 @@ struct TitleBarGlass: View {
 /// chat's), and nothing in it but the design's name, quiet and small. No
 /// status beside it and no menu: what the "…" held lives in the sidebar row's
 /// own menu. No line under it: the chat's colour with nothing under it, the
-/// toolbar's glass once messages scroll up under it (`TitleBarGlass`).
+/// sidebar's glass once messages scroll up under it (`TitleBarGlass`).
 struct DesignToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
