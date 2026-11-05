@@ -50,6 +50,18 @@ extension AppModel {
     /// The picture Mark Up draws on: the latest one.
     var markUpImage: String? { selected?.latestImagePath }
 
+    /// The folder "Open" in the title bar shows: the design's project, else
+    /// the folder its last run wrote to.
+    var designFolder: URL? {
+        guard let design = selected else { return nil }
+        if let project = project(of: design) { return project.url }
+        return design.runDir.map { URL(fileURLWithPath: $0) }
+    }
+
+    func openDesignFolder() {
+        if let folder = designFolder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+    }
+
     /// Put the part view back where it started.
     func resetPartView() {
         if let id = selected?.id { partCameras.forget(id) }
@@ -104,19 +116,14 @@ final class PartCameraMemory {
 
 // MARK: The pane
 
-/// The part as it now stands, as a pane the way Codex's review pane and Claude
-/// Code's side panes are: one slim header row (what it is, then small icon
-/// buttons: the part's tools, expand, pop out, close) over a flat surface that
-/// follows light and dark.
+/// The part as it now stands: the part and nothing else. No header, no
+/// buttons, no parameters; where it goes is the toolbar's toggle and the View
+/// menu, what it can do is the keyboard (shift draws on it) and the menu.
 struct DesignPane: View {
     @Environment(AppModel.self) private var model
-    /// Shown in the window of its own.
-    var inOwnWindow = false
 
     var body: some View {
         VStack(spacing: 0) {
-            PaneHeader(design: model.selected, inOwnWindow: inOwnWindow)
-            Divider()
             if let design = model.selected {
                 stage(design)
                     .onGeometryChange(for: CGSize.self, of: { $0.size }) { model.partStageSize = $0 }
@@ -125,7 +132,12 @@ struct DesignPane: View {
                 DesignEmptyState(working: false, hasDesign: false)
             }
         }
-        // No surface of its own: the panel is glass, and the part is drawn on it.
+        // Shift with the pointer over the part draws on it.
+        .onHover { over in
+            model.pointerOverPart = over
+            model.updateShiftDrawing()
+        }
+        .background(ShiftWatcher { model.updateShiftDrawing($0) })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("The part")
     }
@@ -168,148 +180,15 @@ struct DesignPane: View {
 
     @ViewBuilder private func footer(_ design: Design) -> some View {
         let picked = design.latestMeshPath.map { model.selectedFaces(inMesh: $0) } ?? []
-        if !picked.isEmpty || !design.parameters.isEmpty {
+        if !picked.isEmpty {
             Divider()
             VStack(alignment: .leading, spacing: 10) {
-                if !picked.isEmpty { PickedFaces(faces: picked) }
-                ParameterList(design: design)
+                PickedFaces(faces: picked)
             }
             .font(.system(size: 13))
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-/// The pane's one header row: what it is, then every option as its own
-/// small icon button, no menu to open first. The part's tools (Select
-/// Faces, Draw, Reset View), then where it goes: its own window, fill the
-/// window (and back), hide.
-struct PaneHeader: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismissWindow) private var dismissWindow
-    let design: Design?
-    let inOwnWindow: Bool
-
-    var body: some View {
-        let store = model.designPlacement
-        let keys = model.shortcuts
-        HStack(spacing: 2) {
-            Text("Part")
-                .font(.system(size: 13, weight: .semibold))
-                .padding(.trailing, 6)
-            if let design, let item = design.latestRenderItem {
-                Text(design.renderCaption(item))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if design?.latestRenderItem != nil {
-                PartActions()
-                Divider().frame(height: 14).padding(.horizontal, 4)
-            }
-            if inOwnWindow {
-                PaneIconButton("Put Back Beside the Chat" + keys.hint(.designWindow),
-                               symbol: "arrow.down.right.and.arrow.up.left") {
-                    store.returnToMainWindow()
-                    dismissWindow(id: "design")
-                }
-            } else {
-                PaneIconButton("Open in Its Own Window" + keys.hint(.designWindow),
-                               symbol: "macwindow.on.rectangle") {
-                    store.choose(.window)
-                }
-                if store.placement == .full {
-                    PaneIconButton("Back to the Chat (Esc)", symbol: "arrow.down.right.and.arrow.up.left") {
-                        withAnimation(PlacementState.animation) { _ = store.escape() }
-                    }
-                } else {
-                    PaneIconButton("Fill the Window" + keys.hint(.designFull),
-                                   symbol: "arrow.up.left.and.arrow.down.right") {
-                        withAnimation(PlacementState.animation) { store.choose(.full) }
-                    }
-                }
-                PaneIconButton("Hide the Part" + keys.hint(.designHidden), symbol: "xmark") {
-                    withAnimation(PlacementState.animation) { store.choose(.hidden) }
-                }
-            }
-        }
-        // In its own window the title bar is hidden and the window's buttons
-        // sit in this row, at its leading end.
-        .padding(.leading, inOwnWindow ? 78 : 14)
-        .padding(.trailing, 8)
-        .frame(height: inOwnWindow ? 38 : 40)
-    }
-}
-
-/// A small icon button in the pane's header: no bezel until the pointer is
-/// over it, as in Codex and Claude Code.
-struct PaneIconButton: View {
-    let title: String
-    let symbol: String
-    var active = false
-    let action: () -> Void
-
-    init(_ title: String, symbol: String, active: Bool = false, action: @escaping () -> Void) {
-        self.title = title
-        self.symbol = symbol
-        self.active = active
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
-                .frame(width: 26, height: 24)
-        }
-        .buttonStyle(PaneIconStyle(active: active))
-        .help(title)
-        .accessibilityLabel(title)
-    }
-}
-
-struct PaneIconStyle: ButtonStyle {
-    var active = false
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(active ? Color(nsColor: PartMesh.accent) : (hovering ? .primary : .secondary))
-            .background(.fill.tertiary.opacity(configuration.isPressed ? 1 : (hovering || active ? 0.7 : 0)),
-                        in: .rect(cornerRadius: 6))
-            .contentShape(.rect(cornerRadius: 6))
-            .onHover { hovering = $0 }
-    }
-}
-
-/// The part's own tools: Select Faces, Draw (on the part, in place), Reset View. Each is also a
-/// View menu command with its key.
-struct PartActions: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let keys = model.shortcuts
-        if model.canPickFaces {
-            PaneIconButton((model.pickingFaces ? "Done Selecting Faces" : "Select Faces") + keys.hint(.selectFaces),
-                           symbol: "cursorarrow.click.2", active: model.pickingFaces) {
-                model.pickingFaces.toggle()
-            }
-        }
-        if model.canDrawOnPart {
-            PaneIconButton((model.drawingOnPart ? "Done Drawing" : "Draw on the Part: mark where a change goes")
-                           + keys.hint(.markUp),
-                           symbol: "pencil.tip", active: model.drawingOnPart) {
-                withAnimation(.smooth) { model.toggleDrawingOnPart(stage: model.partStageSize) }
-            }
-        }
-        if model.selected?.latestMeshPath != nil {
-            PaneIconButton("Reset the View (or double-click the part)" + keys.hint(.resetPartView),
-                           symbol: "arrow.counterclockwise") {
-                model.resetPartView()
-            }
         }
     }
 }
@@ -331,7 +210,7 @@ struct DesignPartView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 if picking {
-                    Text("Click a face to pick it · shift-click adds more")
+                    Text("Click a face to pick it · ⌘-click adds more")
                         .font(.system(size: 12))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.regularMaterial, in: .capsule)
@@ -346,8 +225,8 @@ struct DesignPartView: View {
                     Button("Open the Picture in Preview") { NSWorkspace.shared.open(URL(fileURLWithPath: image)) }
                 }
             }
-            .help(picking ? "Click a face to pick it, shift-click to add more"
-                          : "Two fingers to turn, pinch to zoom, double-click to reset")
+            .help(picking ? "Click a face to pick it, ⌘-click to add more"
+                          : "Two fingers to turn, pinch to zoom, hold shift to draw, double-click to reset")
             .accessibilityLabel("The part, in three dimensions")
     }
 }
@@ -433,9 +312,44 @@ struct PartUpdatedRow: View {
 
 // MARK: Controls
 
+/// Reports the modifier keys as they change while the app is in front (and
+/// when it is left, as none), so shift can draw without a button.
+struct ShiftWatcher: NSViewRepresentable {
+    let changed: (NSEvent.ModifierFlags) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = WatcherView()
+        view.changed = changed
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { (view as? WatcherView)?.changed = changed }
+
+    final class WatcherView: NSView {
+        var changed: ((NSEvent.ModifierFlags) -> Void)?
+        private var monitor: Any?
+        private var resign: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            if let resign { NotificationCenter.default.removeObserver(resign); self.resign = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+                self?.changed?(event.modifierFlags)
+                return event
+            }
+            resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                            object: nil, queue: .main) { [weak self] _ in
+                self?.changed?([])
+            }
+        }
+    }
+}
+
 /// The toolbar's panel toggle, at the window's trailing end as in Codex and
 /// Claude Code: a bare symbol, one click shows or hides the part beside the
-/// chat. The other placements are in the pane's own header and under View.
+/// chat. The other placements are under View.
 struct DesignPaneToggle: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -450,9 +364,9 @@ struct DesignPaneToggle: View {
                 withAnimation(PlacementState.animation) { model.designPlacement.toggle() }
             }
         } label: {
-            Glyph(shape: SidebarShape(side: .trailing), width: 18, height: 16)
+            Glyph(shape: SidebarShape(side: .trailing), width: 21, height: 18)
                 .foregroundStyle(shown ? .primary : .secondary)
-                .frame(width: 28, height: 24)
+                .frame(width: 32, height: 28)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -467,10 +381,9 @@ struct DesignWindowContent: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        DesignPane(inOwnWindow: true)
+        DesignPane()
             .frame(minWidth: 360, minHeight: 320)
-            // The window itself is the glass: the part floats on it.
-            .containerBackground(.thinMaterial, for: .window)
+            .containerBackground(Ground.chat, for: .window)
             .navigationTitle(model.selected.map { "\($0.name) — Part" } ?? "Part")
             .onAppear { model.designPlacement.windowOpened() }
             .onDisappear { model.designPlacement.windowClosed() }

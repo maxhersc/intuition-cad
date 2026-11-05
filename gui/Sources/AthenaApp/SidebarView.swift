@@ -15,7 +15,11 @@ struct ProjectDrag: Codable, Transferable {
 }
 
 /// The sidebar's text size: the conversation's, so the two read as one app.
-let sidebarFont = Font.system(size: 15)
+let sidebarFont = Font.system(size: 17)
+
+/// The sidebar's glass. `.underWindowBackground` lets far more of the desktop
+/// through than `.sidebar` does.
+let sidebarMaterial = NSVisualEffectView.Material.underWindowBackground
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
@@ -30,10 +34,10 @@ struct SidebarView: View {
         @Bindable var model = model
         List(selection: $model.selection) {
             Section {
-                NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape()) }) { model.newDesign() }
+                NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape(), width: 20, height: 20) }) { model.newDesign() }
                 if searching {
                     HStack(spacing: 8) {
-                        Glyph(shape: SearchShape(), width: 14, height: 14).foregroundStyle(.secondary)
+                        Glyph(shape: SearchShape(), width: 17, height: 17).foregroundStyle(.secondary)
                         SidebarSearchField(text: $model.search, placeholder: "Search designs",
                                            onEscape: endSearch)
                             .frame(height: 20)
@@ -46,7 +50,7 @@ struct SidebarView: View {
                     .font(sidebarFont)
                     .padding(.vertical, 3)
                 } else {
-                    NavRow(title: "Search", icon: { Glyph(shape: SearchShape()) }) {
+                    NavRow(title: "Search", icon: { Glyph(shape: SearchShape(), width: 20, height: 20) }) {
                         searching = true
                         model.searchActive = true
                     }
@@ -88,14 +92,14 @@ struct SidebarView: View {
                     ForEach(yours) { row($0) }
                 } header: {
                     // Space under the header, so it does not crowd the first design.
-                    Text("Designs").font(.system(size: 15)).padding(.bottom, 8)
+                    Text("Designs").font(.system(size: 16)).padding(.bottom, 8)
                 }
             }
             if !earlier.isEmpty {
                 Section {
                     ForEach(earlier) { row($0) }
                 } header: {
-                    Text("Earlier runs").font(.system(size: 15)).padding(.bottom, 8)
+                    Text("Earlier runs").font(.system(size: 16)).padding(.bottom, 8)
                 }
             }
         }
@@ -118,11 +122,12 @@ struct SidebarView: View {
         }
         // A little transparent: the desktop shows through, blurred.
         .scrollContentBackground(.hidden)
-        .background(BehindWindowBlur().ignoresSafeArea())
+        .background(BehindWindowBlur(material: sidebarMaterial, state: .active).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SettingsLink {
                 Label("Settings", systemImage: "gearshape")
                     .font(sidebarFont)
+                    .imageScale(.large)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
@@ -133,7 +138,7 @@ struct SidebarView: View {
             // background laid over them, solid behind the button and fading to
             // nothing upward, so they never run into its label.
             .background(alignment: .bottom) {
-                BehindWindowBlur()
+                BehindWindowBlur(material: sidebarMaterial, state: .active)
                     .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
                                                  .init(color: .black, location: 0.55),
                                                  .init(color: .black, location: 1)],
@@ -286,11 +291,11 @@ private struct ProjectsHeader: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("Projects").font(.system(size: 15))
+            Text("Projects").font(.system(size: 16))
             Spacer()
             Button(action: add) {
                 Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 15))
+                    .font(.system(size: 18))
             }
             .buttonStyle(.plain)
             .help("New Folder" + model.shortcuts.hint(.newFolder))
@@ -338,7 +343,7 @@ private struct ProjectRow: View {
             .help("More actions")
             .opacity(hovering ? 1 : 0)
             Button(action: newDesign) {
-                Glyph(shape: NewDesignShape(), width: 15, height: 15)
+                Glyph(shape: NewDesignShape(), width: 18, height: 18)
             }
             .buttonStyle(.plain)
             .help("New design in \(project.name)")
@@ -498,15 +503,15 @@ struct DesignRow<MenuItems: View>: View {
             } else if hovering {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     Text(shortAge(design.updated, now: context.date))
-                        .font(.system(size: 13))
+                        .font(.system(size: 15))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 Menu { menuItems } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 18)
+                        .frame(width: 24, height: 22)
                         .contentShape(.rect)
                 }
                 .menuStyle(.button)
@@ -548,9 +553,6 @@ struct DesignRow<MenuItems: View>: View {
                 .help("Needs your answer")
         case .paused where working:
             Image(systemName: "pause.fill").font(.caption2).foregroundStyle(.secondary)
-        case .failed:
-            Image(systemName: "exclamationmark.circle").font(.caption).foregroundStyle(.secondary)
-                .help("Failed")
         default:
             EmptyView()
         }
@@ -596,7 +598,7 @@ struct FolderGlyph: View {
     var body: some View {
         FolderShape(open: open)
             .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-            .frame(width: 17, height: 14)
+            .frame(width: 21, height: 17)
             .accessibilityHidden(true)
     }
 }

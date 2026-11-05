@@ -321,6 +321,8 @@ final class AppModel {
     var pickingFaces = false
     /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
     var drawingOnPart = false
+    /// The pointer is over the part's pane: with shift held, it draws.
+    var pointerOverPart = false
     /// The part frozen for drawing, before its first stroke. Not saved.
     var partDrawingDraft: CanvasDocument?
     /// The part view on screen, for the picture the drawing is made over.

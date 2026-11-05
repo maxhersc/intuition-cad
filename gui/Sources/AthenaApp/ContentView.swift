@@ -1,5 +1,17 @@
 import SwiftUI
 
+/// The app's two grounds. The chat is black in the dark appearance (the
+/// system's own text background is a dark grey); `raised` is the faint lift
+/// the message box and code blocks sit on, so they read against it.
+enum Ground {
+    static let chat = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .textBackgroundColor
+    })
+    static let raised = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.10, alpha: 1) : .textBackgroundColor
+    })
+}
+
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -74,7 +86,7 @@ struct ContentView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .textBackgroundColor))
+                .background(Ground.chat)
             }
             .toolbar(removing: .title)
             .toolbar {
@@ -153,9 +165,21 @@ struct DesignSplit<Chat: View>: View {
                 // going to full is the same panel growing to the left from
                 // where it stands, its right edge fixed, rather than one view
                 // swapped for another.
+                // A hairline between the part and the chat, nothing more: the
+                // panel is the chat's own ground, full height, with no card.
                 HStack(spacing: 0) {
                     if !full {
-                        // The gap between the chat and the floating panel is the grip.
+                        Rectangle().fill(.separator).frame(width: 0.5)
+                    }
+                    DesignPane()
+                        .frame(width: max(0, full ? available : shown))
+                        .background(Ground.chat.ignoresSafeArea())
+                        .background { if full { LeaveFullButton() } }
+                }
+                // The line is the grip: a few points either side of it drag
+                // the width, and a double-click puts it back.
+                .overlay(alignment: .leading) {
+                    if !full {
                         SideResizeHandle()
                             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                                 .onChanged { drag in
@@ -165,66 +189,37 @@ struct DesignSplit<Chat: View>: View {
                                 }
                                 .onEnded { _ in dragStart = nil })
                             .onTapGesture(count: 2) { store.setWidth(PlacementState.defaultWidth, window: available) }
+                            .offset(x: -SideResizeHandle.width / 2)
                     }
-                    DesignPane()
-                        .floatingPanel()
-                        .frame(width: max(0, full ? available - 2 * PlacementState.inset : shown))
-                        .padding([.vertical, .trailing], PlacementState.inset)
-                        .background { if full { LeaveFullButton() } }
                 }
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // No line under the title bar. Across the chat and the part's section
-        // both, it is the chat's colour with nothing under it and the
-        // sidebar's glass once messages scroll up under it (`ChatEdge`).
+        // The glass the bar turns to once messages scroll up under it
+        // (`ChatEdge`), and a hairline along its lower edge, as in Codex.
         .overlay(alignment: .top) { TitleBarGlass(shown: model.chatUnderTitleBar && !full) }
+        .overlay(alignment: .top) { Rectangle().fill(.separator).frame(height: 0.5) }
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
-        .background(Color(nsColor: .textBackgroundColor).ignoresSafeArea())
+        .background(Ground.chat.ignoresSafeArea())
         .onGeometryChange(for: Double.self, of: { $0.size.width }) { available = $0 }
     }
 }
 
-/// The panel's left edge: the gap between the chat and the floating panel,
-/// which shows a resize pointer and drags the width. Nothing is drawn in it;
-/// the panel's own edge is the line.
+/// A strip over the line between the chat and the part, which shows a
+/// resize pointer and drags the width. Nothing is drawn in it; the line is.
 struct SideResizeHandle: View {
+    static let width: CGFloat = 10
+
     var body: some View {
         Color.clear
-            .frame(width: PlacementState.inset)
+            .frame(width: Self.width)
             .contentShape(.rect)
             .pointerStyle(.columnResize)
             .help("Drag to resize the part. Double-click for its usual width.")
             .accessibilityHidden(true)
     }
-}
-
-/// A floating panel in the macOS 26 manner, like the system's own sidebar:
-/// inset from the window's edges, rounded, on Liquid Glass with its edge
-/// light and its shadow.
-struct FloatingPanel: ViewModifier {
-    static let radius: CGFloat = 16
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-        content
-            .clipShape(shape)
-            // The glass is BEHIND the content, not round it: wrapped in glass,
-            // text and icons turn vibrant, which is for controls, not a pane
-            // of reading.
-            .background {
-                Color.clear.glassEffect(.regular, in: shape)
-            }
-            // Glass is drawn by the window server, so a cached picture of the
-            // window leaves it out; the hairline keeps the panel's edge there.
-            .overlay(shape.strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
-    }
-}
-
-extension View {
-    func floatingPanel() -> some View { modifier(FloatingPanel()) }
 }
 
 /// Esc while the part fills the window: back to where it was. An invisible
@@ -249,9 +244,9 @@ struct SidebarToggle: View {
         Button {
             withAnimation(.smooth) { model.sidebarHidden.toggle() }
         } label: {
-            Glyph(shape: SidebarShape(side: .leading), width: 18, height: 16)
+            Glyph(shape: SidebarShape(side: .leading), width: 21, height: 18)
                 .foregroundStyle(.secondary)
-                .frame(width: 28, height: 24)
+                .frame(width: 32, height: 28)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -267,18 +262,21 @@ struct BehindWindowBlur: NSViewRepresentable {
     /// Behind the window (the sidebar: the desktop shows through), or within
     /// it (the title bar: the messages under it show through).
     var blending: NSVisualEffectView.BlendingMode = .behindWindow
+    /// Whether it stays frosted while its window is in the background.
+    var state: NSVisualEffectView.State = .followsWindowActiveState
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = material
         view.blendingMode = blending
-        view.state = .followsWindowActiveState
+        view.state = state
         return view
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         view.material = material
         view.blendingMode = blending
+        view.state = state
     }
 }
 
@@ -314,26 +312,62 @@ struct TitleBarGlass: View {
     }
 }
 
-/// The title bar as Claude Code draws it: slim, the window's own colour (the
-/// chat's), and nothing in it but the design's name, quiet and small. No
-/// status beside it and no menu: what the "…" held lives in the sidebar row's
-/// own menu. No line under it: the chat's colour with nothing under it, the
-/// sidebar's glass once messages scroll up under it (`TitleBarGlass`).
+/// The title bar as Codex draws it: the design's name in the window's own
+/// ground, its folder in muted text beside it, and the actions as outlined
+/// capsules at the trailing end ("Open" the folder, "Export" the part), then
+/// the part's toggle. A hairline runs under it (`DesignSplit`); once messages
+/// scroll up under the bar it takes the sidebar's glass (`TitleBarGlass`).
 struct DesignToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Text(model.selected?.name ?? model.draftProjectValue?.name ?? "New design")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 12) {
+                Text(model.selected?.name ?? model.draftProjectValue?.name ?? "New design")
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if let project = model.selected.flatMap({ model.project(of: $0) }) ?? model.draftProjectValue {
+                    HStack(spacing: 7) {
+                        FolderGlyph(open: false)
+                        Text(project.name).lineLimit(1)
+                    }
+                    .font(.system(size: 17))
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize()
         }
         .sharedBackgroundVisibility(.hidden)
 
         ToolbarSpacer(.flexible)
+
+        ToolbarItem {
+            HStack(spacing: 8) {
+                Button("Open") { model.openDesignFolder() }
+                    .buttonStyle(BarCapsuleStyle())
+                    .disabled(model.designFolder == nil)
+                    .help("Show the design's folder in Finder")
+                Menu {
+                    ForEach(ExportFormat.allCases) { format in
+                        Button(format.title) { model.exportPart(as: format) }
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "square.and.arrow.up").font(.system(size: 14, weight: .medium))
+                        Text("Export")
+                    }
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(BarCapsuleStyle())
+                .fixedSize()
+                .disabled(!model.canExport)
+                .help("Export the part as STEP, STL or 3MF")
+            }
+        }
+        .sharedBackgroundVisibility(.hidden)
 
         // Where the part is shown: beside the chat, full, its own window, hidden.
         ToolbarItem {
@@ -344,6 +378,24 @@ struct DesignToolbar: ToolbarContent {
                 .padding(.trailing, -6)
         }
         .sharedBackgroundVisibility(.hidden)
+    }
+}
+
+/// A toolbar action as Codex draws "Open" and "Commit": text on an outlined
+/// capsule, no fill until it is pressed.
+struct BarCapsuleStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(.fill.tertiary.opacity(configuration.isPressed ? 1 : 0)))
+            .overlay(Capsule().strokeBorder(.separator, lineWidth: 1))
+            .opacity(enabled ? 1 : 0.4)
+            .contentShape(Capsule())
     }
 }
 

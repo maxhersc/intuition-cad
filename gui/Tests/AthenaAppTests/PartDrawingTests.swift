@@ -57,6 +57,41 @@ struct PartDrawingTests {
         #expect(model.partMarks?.width == 400, "not re-frozen while marks wait")
     }
 
+    /// Shift held with the pointer over the part draws; letting go stops it
+    /// and the marks wait for the next message. Any other modifier with it, or
+    /// the pointer elsewhere, is not drawing.
+    @Test func shiftOverThePartDraws() throws {
+        let model = try Self.model()
+        model.partStageSize = CGSize(width: 400, height: 300)
+        model.updateShiftDrawing([.shift])
+        #expect(!model.drawingOnPart, "the pointer is not over the part")
+        model.pointerOverPart = true
+        model.updateShiftDrawing([])
+        #expect(!model.drawingOnPart, "shift is not held")
+        model.updateShiftDrawing([.shift, .command])
+        #expect(!model.drawingOnPart, "shift with another key is some other shortcut")
+        model.updateShiftDrawing([.shift])
+        #expect(model.drawingOnPart)
+        #expect(model.partDrawingPage != nil, "the part is frozen to draw on")
+        model.addPartStroke([CanvasPoint(10, 10), CanvasPoint(80, 60)])
+        model.updateShiftDrawing([])
+        #expect(!model.drawingOnPart)
+        #expect(model.partMarks?.elements.count == 1, "the marks stay for the next message")
+        // Shift again adds to the same page; a pointer that leaves ends it.
+        model.updateShiftDrawing([.shift])
+        #expect(model.drawingOnPart)
+        model.pointerOverPart = false
+        model.updateShiftDrawing([.shift])
+        #expect(!model.drawingOnPart)
+        // Shift held and let go with nothing drawn leaves no frozen part behind.
+        let other = try Self.model()
+        other.partStageSize = CGSize(width: 400, height: 300)
+        other.pointerOverPart = true
+        other.updateShiftDrawing([.shift])
+        other.updateShiftDrawing([])
+        #expect(other.partDrawingPage == nil)
+    }
+
     @Test func undoAndClear() throws {
         let model = try Self.model()
         model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
@@ -98,7 +133,8 @@ struct PartDrawingTests {
     @Test func thePartWindowDrawsInPlace() throws {
         let view = try Self.source("DesignView.swift")
         #expect(view.contains("PartDrawingSurface(page: page, drawing: model.drawingOnPart)"))
-        #expect(view.contains("model.toggleDrawingOnPart(stage: model.partStageSize)"))
+        #expect(view.contains("model.updateShiftDrawing()"), "shift over the part draws, no button")
+        #expect(!view.contains("Draw on the Part: mark where a change goes"), "no draw button in the pane")
         #expect(!view.contains("markUp(renderAt"), "the part's tools open no editor window")
         #expect(!view.contains("canvasEditing"))
         let app = try Self.source("AthenaApp.swift")
@@ -175,8 +211,8 @@ struct GlyphTests {
 
     @Test func theSidebarAndTitleBarUseThem() throws {
         let sidebar = try PartDrawingTests.source("SidebarView.swift")
-        #expect(sidebar.contains("Glyph(shape: NewDesignShape())"))
-        #expect(sidebar.contains("Glyph(shape: SearchShape())"))
+        #expect(sidebar.contains("Glyph(shape: NewDesignShape(), width: 20, height: 20)"))
+        #expect(sidebar.contains("Glyph(shape: SearchShape(), width: 20, height: 20)"))
         #expect(!sidebar.contains("\"square.and.pencil\"") && !sidebar.contains("\"magnifyingglass\""))
         let content = try PartDrawingTests.source("ContentView.swift")
         #expect(content.contains("SidebarShape(side: .leading)") && !content.contains("\"sidebar.leading\""))
