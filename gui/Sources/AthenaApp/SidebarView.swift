@@ -196,6 +196,22 @@ struct SidebarView: View {
                 renaming = design.id
             }
         }
+        // What the title bar's "…" used to hold, so nothing was lost with it.
+        if let dir = design.exportDir {
+            Button("Show Saved Files in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
+            }
+        }
+        if let file = design.file {
+            Button("Show Design File in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
+            }
+        }
+        if let file = design.exportedFile {
+            Button("Show Exported File in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
+            }
+        }
         if let dir = design.runDir {
             Button("Show Run Folder in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])

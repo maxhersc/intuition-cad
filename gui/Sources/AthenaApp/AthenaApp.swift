@@ -28,6 +28,8 @@ struct AthenaApp: App {
                 .onAppear { delegate.model = model }
         }
         .defaultSize(width: 1100, height: 780)
+        // A slim title bar, as Claude Code's.
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             SidebarCommands()
             DesignCommands(model: model)

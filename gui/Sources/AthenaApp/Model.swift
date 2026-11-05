@@ -793,8 +793,13 @@ final class AppModel {
     /// changed in Settings is the one shown. Nil past the ninth row, or for a
     /// row whose key was cleared.
     func goToKey(_ id: Design.ID) -> String? {
-        guard let index = sidebarOrder.prefix(9).firstIndex(where: { $0.id == id }) else { return nil }
-        return shortcuts.combo(.goTo(index + 1))?.display
+        guard let index = sidebarOrder.prefix(9).firstIndex(where: { $0.id == id }),
+              let combo = shortcuts.combo(.goTo(index + 1)) else { return nil }
+        // ⌘ is the key being held, so it is not repeated on every row: "1",
+        // not "⌘1". Any other modifier a changed key needs is still shown.
+        var shown = combo
+        shown.modifiers.remove(.command)
+        return shown.display
     }
 
     /// Open the nth design (1 is the first row of the sidebar).

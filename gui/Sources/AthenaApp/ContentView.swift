@@ -273,56 +273,22 @@ struct BehindWindowBlur: NSViewRepresentable {
     }
 }
 
-/// Title bar as Codex does it: the title, its context in secondary text, and
-/// a "…" menu — flat, no glass capsules.
+/// The title bar as Claude Code draws it: slim, the window's own colour (the
+/// chat's), and nothing in it but the design's name, quiet and small. No
+/// status beside it and no menu: what the "…" held lives in the sidebar row's
+/// own menu. Its lower line runs the whole width, over the part's section too
+/// (`DesignSplit`).
 struct DesignToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            HStack(spacing: 8) {
-                Text(model.selected?.name ?? model.draftProjectValue?.name ?? "New design")
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
-                if let design = model.selected {
-                    Text(design.subtitle)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Menu {
-                        if let dir = design.exportDir {
-                            Button("Show Saved Files in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
-                            }
-                        }
-                        if let file = design.file {
-                            Button("Show Design File in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
-                            }
-                        }
-                        if let file = design.exportedFile {
-                            Button("Show Exported File in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
-                            }
-                        }
-                        if let dir = design.runDir {
-                            Button("Show Run Folder in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
-                            }
-                        }
-                        if !design.imported {
-                            Button("Delete Design", role: .destructive) { model.delete(design.id) }
-                                .disabled(model.busySession == design.id)
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("More actions")
-                }
-            }
-            .fixedSize()
+            Text(model.selected?.name ?? model.draftProjectValue?.name ?? "New design")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityAddTraits(.isHeader)
         }
         .sharedBackgroundVisibility(.hidden)
 
