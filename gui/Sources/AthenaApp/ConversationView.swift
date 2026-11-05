@@ -63,6 +63,8 @@ struct ConversationView: View {
                 // taller the view follows the newest message at the bottom.
                 .frame(minHeight: viewportHeight, alignment: .top)
             }
+            // The title bar turns to glass while messages are under it.
+            .chatEdge()
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
             .defaultScrollAnchor(.bottom)
             .onChange(of: design.items.count) {
@@ -73,8 +75,6 @@ struct ConversationView: View {
             }
         }
 
-        // No line under the title bar: the messages fade out under it.
-        .chatEdge()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
                 // With the part out of sight, its parameters stay reachable here.
@@ -1253,15 +1253,25 @@ struct NewDesignView: View {
     }
 }
 
-/// The top of the chat under the title bar, as in Claude Code: the messages
-/// fade out under the bar instead of meeting a line or a band. A Mac's default
-/// edge under a toolbar is the HARD one, an opaque strip in the window's grey
-/// with a line under it, which is exactly the band of another colour this
-/// replaces; it only shows once something has scrolled under the bar, so a
-/// picture of an unscrolled chat never shows it.
+/// The top of the chat under the title bar. The bar is the toolbar's
+/// translucent material while messages have scrolled up under it, as it used
+/// to be, and the chat's own colour while nothing is under it, never a lighter
+/// band (`TitleBarGlass`). The Mac's own edge under a toolbar is turned off:
+/// its default, the hard one, is an opaque strip in the window's grey with a
+/// line under it, and the soft one would fade the messages out before they
+/// reach the glass.
 struct ChatEdge: ViewModifier {
+    @Environment(AppModel.self) private var model
+
     func body(content: Content) -> some View {
-        content.scrollEdgeEffectStyle(.soft, for: .top)
+        content
+            .scrollEdgeEffectHidden(true, for: .top)
+            .onScrollGeometryChange(for: Bool.self, of: {
+                TitleBarGlass.isUnder(offset: $0.contentOffset.y, inset: $0.contentInsets.top)
+            }) { _, under in
+                model.chatUnderTitleBar = under
+            }
+            .onDisappear { model.chatUnderTitleBar = false }
     }
 }
 

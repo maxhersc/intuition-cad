@@ -329,6 +329,10 @@ final class AppModel {
     @ObservationIgnored var partStageSize: CGSize = .zero
     /// ⌘ is held on its own, so the sidebar shows each row's Go key.
     var commandHeld = false
+    /// Messages have scrolled up under the title bar, so the bar shows its
+    /// translucent material (`TitleBarGlass`); with nothing under it, it is
+    /// the chat's own colour.
+    var chatUnderTitleBar = false
     /// Where the part is shown (`DesignPlacement`), remembered per app.
     let designPlacement: DesignPlacementStore
     /// Every command's key (`Shortcuts.swift`), the user's own where recorded.

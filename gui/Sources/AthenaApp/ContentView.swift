@@ -176,9 +176,10 @@ struct DesignSplit<Chat: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // No line under the title bar, as in Claude Code: the bar is the
-        // chat's colour across the chat and the part's section both, and the
-        // messages fade out under it (`ChatEdge`).
+        // No line under the title bar. Across the chat and the part's section
+        // both, it is the chat's colour with nothing under it and the
+        // toolbar's glass once messages scroll up under it (`ChatEdge`).
+        .overlay(alignment: .top) { TitleBarGlass(shown: model.chatUnderTitleBar && !full) }
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
         .background(Color(nsColor: .textBackgroundColor).ignoresSafeArea())
@@ -263,25 +264,60 @@ struct SidebarToggle: View {
 /// Mac sidebar material.
 struct BehindWindowBlur: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .sidebar
+    /// Behind the window (the sidebar: the desktop shows through), or within
+    /// it (the title bar: the messages under it show through).
+    var blending: NSVisualEffectView.BlendingMode = .behindWindow
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = material
-        view.blendingMode = .behindWindow
+        view.blendingMode = blending
         view.state = .followsWindowActiveState
         return view
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         view.material = material
+        view.blendingMode = blending
+    }
+}
+
+/// The title bar's glass: the toolbar's own translucent material, the look
+/// the bar had before it was made the chat's colour, filling the bar across
+/// the chat and the part's section. Shown only while messages have scrolled up
+/// under the bar; with nothing under it the bar is the chat's colour exactly,
+/// since the material over plain chat would be a lighter band.
+struct TitleBarGlass: View {
+    let shown: Bool
+
+    /// Something is under the bar: the content has moved up past the top of
+    /// the scroll view's own inset, which is the bar's height.
+    nonisolated static func isUnder(offset: CGFloat, inset: CGFloat) -> Bool {
+        offset + inset > 0.5
+    }
+
+    var body: some View {
+        // The split starts at the bar's lower edge and the window's content at
+        // its top, so how far down the split starts is the bar's height. Not
+        // the safe area: a reader that ignores it is told no inset at all.
+        GeometryReader { proxy in
+            let bar = max(0, proxy.frame(in: .global).minY)
+            BehindWindowBlur(material: .titlebar, blending: .withinWindow)
+                .frame(width: proxy.size.width, height: bar)
+                .offset(y: -bar)
+        }
+        .opacity(shown ? 1 : 0)
+        .animation(.easeOut(duration: 0.15), value: shown)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
 /// The title bar as Claude Code draws it: slim, the window's own colour (the
 /// chat's), and nothing in it but the design's name, quiet and small. No
 /// status beside it and no menu: what the "…" held lives in the sidebar row's
-/// own menu. No line under it and no band of another colour: the messages
-/// fade out under it (`ChatEdge`), across the part's section too.
+/// own menu. No line under it: the chat's colour with nothing under it, the
+/// toolbar's glass once messages scroll up under it (`TitleBarGlass`).
 struct DesignToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
 
