@@ -4,9 +4,9 @@ import SwiftUI
 import Testing
 @testable import AthenaApp
 
-/// The run as a compact checklist card, as Claude Code's: what it is doing and
-/// for how long, the last few stages under it each with a status mark, and
-/// "Done in …" at the end, with no Approve, Pause or Stop on it.
+/// The run as a compact checklist card, as Claude Code's: the stage it is in,
+/// the last few stages under it each with a status mark, and "Done" at the end.
+/// No time, no +/− counts, no Open run, and no Approve, Pause or Stop.
 @MainActor
 struct StageCardTests {
     static func stage(_ name: String, _ agent: String, _ result: String, seconds: Double,
@@ -47,20 +47,6 @@ struct StageCardTests {
         return run
     }
 
-    @Test func durationsAreSaidShort() {
-        #expect(StageRow.duration(1.94) == "1.9s")
-        #expect(StageRow.duration(13.4) == "13s")
-        #expect(StageRow.duration(327) == "5:27")
-        #expect(StageCard.span(13) == "13s")
-        #expect(StageCard.span(80 * 60 + 20) == "1h 20m")
-        #expect(StageCard.span(125) == "2m 5s")
-    }
-
-    @Test func aStagesDurationIsItsOwnLength() {
-        let stage = Self.stage("Build", "geometryAgent", "", seconds: 1.5)
-        #expect(abs(stage.duration - 1.5) < 0.001)
-    }
-
     @Test func onlyTheLastFiveRowsShow() {
         #expect(StageCard.visibleRows == 5)
         let run = Self.run(live: false)
@@ -73,9 +59,11 @@ struct StageCardTests {
         let start = try #require(source.range(of: "struct StageCard"))
         let end = try #require(source.range(of: "struct DetailRow"))
         let card = String(source[start.lowerBound..<end.lowerBound])
-        for word in ["Approve", "Deny", "Pause", "Stop"] {
+        for word in ["Approve", "Deny", "Pause", "Stop", "Open run"] {
             #expect(!card.contains("\"\(word)\""), "\(word) is not on the card")
         }
+        #expect(!card.contains("clock(") && !card.contains("GeometryCounts") && !card.contains(".duration"),
+                "no time and no +/− on the card")
     }
 
     /// Live, done and stopped, light and dark, drawn so they can be looked at.
@@ -99,5 +87,24 @@ struct StageCardTests {
                 size: CGSize(width: 620, height: 900), root: AnyView(cards)))
             #expect(rep.pixelsWide >= 620)
         }
+    }
+
+    /// Messages fade out over a few lines above the message box; they are not
+    /// cut off by a hard edge. The gradient is in the source, the system's own
+    /// bottom edge is off so the two do not double up, and a long chat is drawn
+    /// so the fade can be looked at.
+    @Test func theChatFadesOutAboveTheMessageBox() throws {
+        let source = try SidebarRowTests.source("ConversationView.swift")
+        #expect(source.contains("static let height: CGFloat = 44"))
+        #expect(source.contains("LinearGradient(colors: [Ground.chat.opacity(0), Ground.chat]"))
+        #expect(source.contains(".scrollEdgeEffectHidden(true, for: .bottom)"))
+        #expect(!source.contains("            .background(Ground.chat)\n        }\n    }\n\n    /// Athena is working"),
+                "the box's background is no longer a plain opaque block")
+        let model = try DesignWindowRenderTests.model()
+        let i = try #require(model.index(of: PartTests.session))
+        for n in 1...14 {
+            model.designs[i].items.append(Item(kind: .text, text: "Message \(n): the handle clears the coaster by \(n) mm, and the wall is 3 mm thick all the way round."))
+        }
+        _ = try #require(DesignWindowRenderTests.render(model, as: "chat-fade", size: CGSize(width: 900, height: 700)))
     }
 }

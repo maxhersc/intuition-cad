@@ -12,6 +12,11 @@ let columnWidth: CGFloat = 1180
 /// The chat's side margins. 28 pt each side; with the part beside the chat
 /// the trailing one gives up the width of the grip between them, so the
 /// message box sits as far from the part's panel as from the sidebar.
+/// How far above the message box the chat fades out.
+enum ChatFade {
+    static let height: CGFloat = 44
+}
+
 enum ChatMargins {
     static let side: CGFloat = 28
 
@@ -86,8 +91,22 @@ struct ConversationView: View {
             .padding(.bottom, 18)
             .frame(maxWidth: columnWidth)
             .frame(maxWidth: .infinity)
-            .background(Ground.chat)
+            // The chat's own colour under the box, and above it a gradient to
+            // nothing, so the messages fade out over a few lines instead of
+            // being cut off mid-line by a hard edge.
+            .background(alignment: .top) {
+                ZStack(alignment: .top) {
+                    Ground.chat
+                    LinearGradient(colors: [Ground.chat.opacity(0), Ground.chat],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: ChatFade.height)
+                        .offset(y: -ChatFade.height)
+                }
+                .allowsHitTesting(false)
+            }
         }
+        // Our fade is the only one: the system's own, over a gradient, doubles up.
+        .scrollEdgeEffectHidden(true, for: .bottom)
     }
 
     /// Athena is working on this design but nothing on screen says so: a chat
@@ -381,11 +400,7 @@ struct StageCard: View {
     static let padding: CGFloat = 14
 
     var body: some View {
-        if ticking {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in card }
-        } else {
-            card
-        }
+        card
     }
 
     private var card: some View {
@@ -409,24 +424,6 @@ struct StageCard: View {
                     }
                 }
                 .padding(.top, 6)
-                if let dir = run.dir {
-                    HStack {
-                        Spacer()
-                        Button {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("Open run")
-                                Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .medium))
-                            }
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Show this run's log folder in Finder")
-                    }
-                    .padding(.top, 6)
-                }
             }
         }
         .padding(.horizontal, StageCard.padding)
@@ -456,11 +453,6 @@ struct StageCard: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
-            if ticking {
-                Text(clock(run.seconds)).monospacedDigit().foregroundStyle(.secondary)
-            } else {
-                GeometryCounts(added: run.added, removed: run.removed)
-            }
         }
         .font(.system(size: 15))
         .frame(minHeight: 26)
@@ -473,10 +465,10 @@ struct StageCard: View {
         // The stage it is in; the row under it says what it is doing.
         if ticking, let stage = liveStage { return stage.name }
         switch endState {
-        case .done: return "Done in \(Self.span(run.seconds))"
-        case .failed: return "Failed after \(Self.span(run.seconds))"
-        case .stopped: return "Stopped after \(Self.span(run.seconds))"
-        case .paused: return "Paused after \(Self.span(run.seconds))"
+        case .done: return "Done"
+        case .failed: return "Failed"
+        case .stopped: return "Stopped"
+        case .paused: return "Paused"
         }
     }
 
@@ -488,13 +480,6 @@ struct StageCard: View {
         case .running: return .paused
         default: return .done
         }
-    }
-
-    /// "1:20:20" is a clock; a run is said as the time it took.
-    static func span(_ seconds: Int) -> String {
-        if seconds < 60 { return "\(max(0, seconds))s" }
-        if seconds < 3600 { return "\(seconds / 60)m \(seconds % 60)s" }
-        return "\(seconds / 3600)h \(seconds / 60 % 60)m"
     }
 
     // MARK: The rows
@@ -596,10 +581,6 @@ struct StageRow: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
-                GeometryCounts(added: stage.added, removed: stage.removed)
-                Text(Self.duration(stage.duration))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
                 if !stage.details.isEmpty {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
@@ -647,13 +628,6 @@ struct StageRow: View {
         default:
             Image(systemName: "checkmark.circle").font(.system(size: 14)).foregroundStyle(.tertiary)
         }
-    }
-
-    /// 1.9s under ten seconds, 13s under a minute, then a clock.
-    static func duration(_ seconds: TimeInterval) -> String {
-        if seconds < 10 { return String(format: "%.1fs", seconds) }
-        if seconds < 60 { return "\(Int(seconds))s" }
-        return clock(Int(seconds))
     }
 }
 
@@ -708,24 +682,6 @@ struct DetailRow: View {
             Image(systemName: "circle.fill").font(.system(size: 4)).foregroundStyle(.tertiary)
         case .step:
             Text("\(detail.number ?? 0).").monospacedDigit().foregroundStyle(.tertiary)
-        }
-    }
-}
-
-/// Codex writes a diff as "+375 −0" in green and red text. The same idea says
-/// what a stage did to the geometry: features added, features removed.
-struct GeometryCounts: View {
-    let added: Int
-    let removed: Int
-
-    var body: some View {
-        if added > 0 || removed > 0 {
-            HStack(spacing: 4) {
-                Text("+\(added)").foregroundStyle(.green)
-                Text("−\(removed)").foregroundStyle(removed > 0 ? .red : .secondary)
-            }
-            .monospacedDigit()
-            .help("\(added) features added, \(removed) removed")
         }
     }
 }
