@@ -4,9 +4,9 @@ import SwiftUI
 import Testing
 @testable import AthenaApp
 
-/// The run as a live-activity card: what it is doing and for how long over a
-/// segmented bar, the last few stages under it, and "Done in …" at the end,
-/// with no Approve, Pause or Stop on it.
+/// The run as a compact checklist card, as Claude Code's: what it is doing and
+/// for how long, the last few stages under it each with a status mark, and
+/// "Done in …" at the end, with no Approve, Pause or Stop on it.
 @MainActor
 struct StageCardTests {
     static func stage(_ name: String, _ agent: String, _ result: String, seconds: Double,
@@ -61,7 +61,7 @@ struct StageCardTests {
         #expect(abs(stage.duration - 1.5) < 0.001)
     }
 
-    @Test func onlyTheLastFiveRowsShowAndTheBarHasOneSegmentEach() {
+    @Test func onlyTheLastFiveRowsShow() {
         #expect(StageCard.visibleRows == 5)
         let run = Self.run(live: false)
         #expect(run.stages.count == 7)
