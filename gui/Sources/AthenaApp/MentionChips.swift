@@ -14,6 +14,9 @@ nonisolated struct MentionContext {
     /// The attached reference photo's file, which a photo mention names only by
     /// its file name.
     var photo: String?
+    /// The drawings that go with the next message, in the order of their sheet:
+    /// a marked render's number counts in these.
+    var drawings: [CanvasDocument] = []
 }
 
 /// The blue the mentions are drawn in. Fixed, not the system's accent colour:

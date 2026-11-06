@@ -165,6 +165,7 @@ struct MentionTests {
         #expect(Self.spec.inlineToken == "[file notes/spec.md]")
         #expect(Self.folder.inlineToken == "[folder notes]")
         #expect(Mention(kind: .photo, name: "ref.png").inlineToken == "[photo ref.png]")
+        #expect(Mention.marked(2).inlineToken == "[marked render 2]")
     }
 
     /// The Python side writes the same spelling and tells the lead about it;
@@ -174,7 +175,7 @@ struct MentionTests {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let python = try String(contentsOf: root.appendingPathComponent("mentions.py"), encoding: .utf8)
         #expect(python.contains(#"return f"[{kind} {name}]""#), "mentions.token is `[kind name]`")
-        for kind in ["part", "file", "folder", "photo"] {
+        for kind in ["part", "file", "folder", "photo", "marked"] {
             #expect(python.contains("\"\(kind)\""), "mentions.KINDS names \(kind)")
             #expect(Mention.Kind(rawValue: kind) != nil, "and the app has it")
         }

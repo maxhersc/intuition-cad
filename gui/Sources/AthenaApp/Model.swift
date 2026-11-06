@@ -725,6 +725,20 @@ final class AppModel {
         (selected?.parts ?? []).map { Mention(kind: .part, name: $0.name, component: $0.component) }
     }
 
+    /// The marked renders drawn for the next message, as `@` offers them: each
+    /// numbered as its picture is captioned on the sheet the message carries
+    /// (`CanvasSheet`: blank pages are left out, sketches count), so
+    /// "@Marked render 2" is the picture captioned VIEW 2.
+    var mentionableRenders: [Mention] {
+        currentCanvases.filter { !$0.isBlank }.enumerated()
+            .filter { $0.element.mode == .annotate }
+            .map { Mention.marked($0.offset + 1) }
+    }
+
+    /// The pictures the next message carries, in the order of the sheet: what a
+    /// marked render's number counts in.
+    var sheetCanvases: [CanvasDocument] { currentCanvases.filter { !$0.isBlank } }
+
     /// The mesh file the selected design's part is drawn from, if the CAD makes
     /// one and the file is still there. What a part's preview is drawn from.
     var latestMesh: String? {

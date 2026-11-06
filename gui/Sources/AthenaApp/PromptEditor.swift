@@ -432,6 +432,16 @@ final class PromptController {
         refresh()
     }
 
+    /// Turn the marked-render pills back into their names, as words.
+    func flattenMarked() {
+        guard let view = textView, let storage = view.textStorage else { return }
+        for (range, pill) in PromptSentence.pills(in: storage).reversed() where pill.mention.kind == .marked {
+            storage.replaceCharacters(in: range, with: NSAttributedString(
+                string: pill.label, attributes: view.baseAttributes))
+        }
+        refresh()
+    }
+
     /// Turn the part, file and folder pills back into their names. The design
     /// changed under the box, and a pill for a part of another design would
     /// point at something that is not there; the words stay.

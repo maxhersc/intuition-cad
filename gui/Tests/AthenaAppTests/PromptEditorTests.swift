@@ -179,6 +179,22 @@ struct PromptEditorTests {
         #expect(sentence.mentions == [Self.photo])
     }
 
+    @Test func aMarkedRenderPillIsWrittenInPlaceAndFlattensToWords() {
+        let (controller, view) = Self.editor()
+        let render = Mention.marked(2)
+        view.insertText("move the hole in ", replacementRange: view.selectedRange())
+        view.insertPill(render, label: render.label(among: [render]), replacing: view.selectedRange())
+        view.insertText("up", replacementRange: view.selectedRange())
+        controller.refresh()
+        let sentence = controller.serialized()
+        #expect(sentence.text == "move the hole in [marked render 2] up", "\(sentence.text)")
+        #expect(sentence.mentions == [render])
+        controller.flattenMarked()
+        let after = controller.serialized()
+        #expect(after.text == "move the hole in Marked render 2 up", "\(after.text)")
+        #expect(after.mentions.isEmpty, "the pill is words again")
+    }
+
     @Test func onlyImageFilesAreTakenAsPhotos() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drop-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

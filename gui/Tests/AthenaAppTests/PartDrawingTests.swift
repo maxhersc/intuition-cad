@@ -317,6 +317,51 @@ struct PartDrawingTests {
         #expect(!pane.contains("Click a face to pick it"), "no hint over the part")
         #expect(PartMesh.accent.blueComponent > 0.9 && PartMesh.accent.redComponent < 0.3, "a picked face is blue")
     }
+
+    // MARK: @ reaches the marked renders
+
+    @Test func atOffersTheMarkedRendersNumberedAsTheirSheetIsCaptioned() throws {
+        let model = try Self.model()
+        #expect(model.mentionableRenders.isEmpty, "nothing drawn: nothing to point at")
+        model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        model.addPartStroke([CanvasPoint(10, 10), CanvasPoint(80, 60)])
+        model.partMoved()
+        // Still drawing (shift held): the next stroke is a page of its own.
+        model.partStageSize = CGSize(width: 400, height: 300)
+        model.addPartStrokePoint(CGPoint(x: 0.2, y: 0.2))
+        model.addPartStrokePoint(CGPoint(x: 0.6, y: 0.5))
+        model.finishPartStroke()
+        model.partMoved()
+        let found = model.mentionableRenders
+        #expect(found.count == 2)
+        guard found.count == 2 else { return }
+        #expect(found.map(\.title) == ["Marked render 1", "Marked render 2"])
+        #expect(found.map(\.inlineToken) == ["[marked render 1]", "[marked render 2]"])
+        #expect(found[1].markedNumber == 2 && Mention(kind: .part, name: "render 2").markedNumber == nil)
+        #expect(found[0].wire == ["kind": "marked", "name": "render 1"])
+        #expect(model.sheetCanvases.count == 2, "a number counts in the sheet's own pages")
+        // They are found by what is typed after the @.
+        let ranked = MentionText.rank(model.mentionableParts + found, query: "render 2")
+        #expect(ranked.first == found[1])
+        #expect(MentionText.rank(found, query: "mark").count == 2)
+        // Sent, they are spent, and so is what points at them.
+        let i = try #require(model.index(of: PartTests.session))
+        _ = model.reference(forDesignAt: i)
+        #expect(model.mentionableRenders.isEmpty)
+    }
+
+    @Test func aMarkedRenderIsDrawnInItsPreviewAndBecomesWordsWhenOneIsRemoved() throws {
+        let model = try Self.model()
+        model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        model.addPartStroke([CanvasPoint(10, 10), CanvasPoint(80, 60)])
+        model.partMoved()
+        let context = MentionContext(drawings: model.sheetCanvases)
+        let page = context.drawings[0]
+        #expect(CanvasRender.png(page, maxEdge: 360) != nil, "the preview is the page as it will be sent")
+        let source = try Self.source("PromptEditor.swift")
+        #expect(source.contains("func flattenMarked()"))
+        #expect(try Self.source("ConversationView.swift").contains("editor.flattenMarked()"))
+    }
 }
 
 /// Athena's own icons, drawn like the folder.

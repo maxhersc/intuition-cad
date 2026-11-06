@@ -38,7 +38,8 @@ enum MentionPreviewLoader {
         guard mention.kind != .part else { return .info("") }
         // The reference photo is named by its file name only; the path is the
         // attached photo's, wherever on the disk the user took it from.
-        if mention.kind == .photo {
+        // A marked render already sent is the picture that went with the message.
+        if mention.kind == .photo || mention.kind == .marked {
             guard let photo, FileManager.default.fileExists(atPath: photo) else {
                 return .info("This photo is not attached any more.")
             }
@@ -179,6 +180,15 @@ struct MentionPreview: View {
             let name = mention.name
             content = MentionPreviewCache.part(named: name, meshPath: mesh)
                 .map(MentionPreviewContent.image) ?? .info("A part of this design")
+            return
+        }
+        if mention.kind == .marked, let number = mention.markedNumber,
+           context.drawings.indices.contains(number - 1) {
+            // Drawn here, as it will be sent, from the page itself.
+            let page = context.drawings[number - 1]
+            content = CanvasRender.png(page, maxEdge: MentionPreviewLoader.thumbnailSide)
+                .flatMap { NSImage(data: $0) }.map(MentionPreviewContent.image)
+                ?? .info("This drawing could not be pictured.")
             return
         }
         let mention = mention, root = context.project, photo = context.photo
