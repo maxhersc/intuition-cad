@@ -379,8 +379,8 @@ struct StageCard: View {
     /// The rows kept in sight, as the list in a live card is.
     static let visibleRows = 5
     /// The card runs the chat's full width, as Claude Code's does, with a big
-    /// rounded corner and room round everything.
-    static let corner: CGFloat = 26
+    /// modest corner and no shadow, so it sits quietly in the chat.
+    static let corner: CGFloat = 16
     static let padding: CGFloat = 20
 
     var body: some View {
@@ -442,7 +442,6 @@ struct StageCard: View {
             RoundedRectangle(cornerRadius: StageCard.corner, style: .continuous)
                 .strokeBorder(Ground.line, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.snappy, value: run.stages.count)
         .accessibilityElement(children: .contain)
