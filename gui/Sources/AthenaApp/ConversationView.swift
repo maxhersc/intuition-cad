@@ -1012,6 +1012,12 @@ struct Composer: View {
         .onChange(of: model.currentAttachment) { _, now in
             editor.removePhotoPills(except: now.map { URL(fileURLWithPath: $0).lastPathComponent })
         }
+        // A marked render is a page of the drawing that goes with this message:
+        // when one is taken away the pages after it are renumbered, so a pill
+        // for it would point at the wrong picture. The words stay.
+        .onChange(of: model.sheetCanvases.map(\.id)) { before, now in
+            if !Set(before).isSubset(of: Set(now)) { editor.flattenMarked() }
+        }
         // Searching takes the keyboard; closing the search gives it back.
         .onChange(of: model.searchActive) { _, active in
             if active { editor.blur() } else { editor.focus() }
@@ -1053,7 +1059,8 @@ struct Composer: View {
 
     /// What a preview needs to find what a name refers to, here.
     private func hoverContext() -> MentionContext {
-        MentionContext(project: model.composerProject?.url, mesh: model.latestMesh, photo: model.currentAttachment)
+        MentionContext(project: model.composerProject?.url, mesh: model.latestMesh, photo: model.currentAttachment,
+                       drawings: model.sheetCanvases)
     }
 
     /// An image file dropped on the sentence: it becomes the reference photo,
@@ -1066,7 +1073,7 @@ struct Composer: View {
     // MARK: @ mentions
 
     /// What `@` can refer to here: the design's parts, then its project's files.
-    private var candidates: [Mention] { model.mentionableParts + files }
+    private var candidates: [Mention] { model.mentionableParts + model.mentionableRenders + files }
 
     /// The `@` being typed, unless Escape closed it.
     private var query: MentionText.Query? {

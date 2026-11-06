@@ -3,7 +3,8 @@ import Foundation
 // @-mentions in the message box.
 //
 // Typing `@` opens a list of what the message can point at: the parts of the
-// design as it stands, and the files and folders of its project. Picking one
+// design as it stands, the marked renders drawn for this message, and the
+// files and folders of its project. Picking one
 // puts a pill into the sentence at the cursor, so it can sit mid-sentence where
 // it gives the context ("make @Lid thinner than @Base"), and the reference
 // photo from the + button can be dragged into the sentence the same way.
@@ -16,7 +17,7 @@ import Foundation
 
 /// One thing an `@` can refer to.
 nonisolated struct Mention: Identifiable, Hashable {
-    enum Kind: String { case part, file, folder, photo }
+    enum Kind: String { case part, file, folder, photo, marked }
 
     var kind: Kind
     /// A part's name, a file's or folder's path relative to the project, or a
@@ -25,10 +26,25 @@ nonisolated struct Mention: Identifiable, Hashable {
 
     var id: String { "\(kind.rawValue):\(name)" }
 
-    /// A part's name, or a file's or folder's own name, extension and all.
+    /// A part's name, or a file's or folder's own name, extension and all. A
+    /// marked render is "Marked render 2", though it is written `[marked render 2]`.
     var title: String {
-        kind == .part || kind == .photo ? name : (name as NSString).lastPathComponent
+        switch kind {
+        case .part, .photo: name
+        case .marked: "Marked " + name
+        case .file, .folder: (name as NSString).lastPathComponent
+        }
     }
+
+    /// The marked render a mention points at: the n-th picture of the drawing
+    /// that goes with the message (the caption `VIEW n` on its sheet), 1 for
+    /// the first. Nil for anything else, or a name with no number.
+    var markedNumber: Int? {
+        guard kind == .marked, let n = Int(name.split(separator: " ").last ?? "") else { return nil }
+        return n > 0 ? n : nil
+    }
+
+    static func marked(_ number: Int) -> Mention { Mention(kind: .marked, name: "render \(number)") }
 
     /// How it is written into the sentence that is sent: `[part Lid]`,
     /// `[file notes/spec.md]`, `[photo ref.png]`. `mentions.py`'s `token` is the
@@ -53,7 +69,7 @@ nonisolated struct Mention: Identifiable, Hashable {
     var detail: String {
         switch kind {
         case .part: component ?? ""
-        case .photo: ""
+        case .photo, .marked: ""
         case .file, .folder: (name as NSString).deletingLastPathComponent
         }
     }
@@ -65,6 +81,7 @@ nonisolated struct Mention: Identifiable, Hashable {
         switch kind {
         case .part: "cube"
         case .photo: "photo"
+        case .marked: "scribble"
         case .folder: "folder"
         case .file: Self.fileSymbol(name)
         }
@@ -80,7 +97,7 @@ nonisolated struct Mention: Identifiable, Hashable {
 
     /// The bridge's `mentions` entry.
     var wire: [String: String] {
-        kind == .part || kind == .photo ? ["kind": kind.rawValue, "name": name]
+        kind == .part || kind == .photo || kind == .marked ? ["kind": kind.rawValue, "name": name]
             : ["kind": kind.rawValue, "path": name]
     }
 

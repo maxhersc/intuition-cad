@@ -15,6 +15,10 @@ can read, each entry led by the same ``[kind name]`` so the two can be matched:
               the message has none.
     folder -> the names inside it.
     photo  -> a line saying it is the reference photo attached to the message.
+    marked -> a line saying which page of the marked-up picture attached to the
+              message it is: a render of the part with the user's marks drawn
+              over it. The name is ``render <n>``, the n-th picture on the
+              sheet (captioned ``VIEW n`` when there are several).
 
 No model and no Fusion, like ``projects.py``.
 
@@ -38,7 +42,7 @@ from pathlib import Path
 #: sentence as ``[kind name]``; ``token`` is that one spelling, and the app's
 #: ``Mention.inlineToken`` must agree with it (``test_mentions`` pins the
 #: spellings the app sends against what the lead is told).
-KINDS = ("part", "file", "folder", "photo")
+KINDS = ("part", "file", "folder", "photo", "marked")
 
 #: A file larger than this is never read, whatever its type.
 MAX_READ_BYTES = 200_000
@@ -83,6 +87,12 @@ class Resolved:
     image: Path | None = None
     #: One line each for what could not be used, for the app to show.
     notes: list[str] = field(default_factory=list)
+
+
+def _marked_number(name: str) -> str:
+    """The n of ``render <n>``; the name itself when it has no number."""
+    last = name.split()[-1] if name.split() else ""
+    return last if last.isdigit() else name
 
 
 def _inside(root: Path, candidate: Path) -> Path | None:
@@ -150,7 +160,8 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
 
     *mentions* is ``[{"kind": "part", "name": ...}, {"kind": "file", "path":
     <relative to the project>}, {"kind": "folder", "path": ...}, {"kind":
-    "photo", "name": <the photo's file name>}]``. Anything else in it is
+    "photo", "name": <the photo's file name>}, {"kind": "marked", "name":
+    "render <n>"}]``. Anything else in it is
     skipped.
     """
     out = Resolved()
@@ -174,7 +185,7 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
     seen: set[tuple[str, str]] = set()
     for item in items:
         kind = str(item.get("kind") or "")
-        key = item.get("name") if kind in ("part", "photo") else item.get("path")
+        key = item.get("name") if kind in ("part", "photo", "marked") else item.get("path")
         key = key if isinstance(key, str) else ""
         if not key or (kind, key) in seen:
             continue
@@ -184,6 +195,12 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
         elif kind == "photo":
             lines.append(f"- {token('photo', key)}: the reference photo attached to "
                          "this message; you are shown the picture.")
+        elif kind == "marked":
+            lines.append(f"- {token('marked', key)}: a render of the part with the user's "
+                         "marks drawn over it, one picture of the annotation attached to "
+                         "this message (the one captioned VIEW "
+                         f"{_marked_number(key)} when it holds several, else the picture "
+                         "itself); you are shown the picture.")
         elif kind in ("file", "folder"):
             if root is None:
                 out.notes.append(f"@{key} was not used: this design has no project folder.")
