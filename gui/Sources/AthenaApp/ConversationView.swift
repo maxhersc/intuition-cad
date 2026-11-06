@@ -378,6 +378,12 @@ struct StageCard: View {
 
     /// The rows kept in sight, as the list in a live card is.
     static let visibleRows = 5
+    /// The card is about four wide to three tall with five rows, not a strip
+    /// across the chat: narrow, with a big rounded corner and room round
+    /// everything.
+    static let width: CGFloat = 440
+    static let corner: CGFloat = 26
+    static let padding: CGFloat = 20
 
     var body: some View {
         if ticking {
@@ -391,8 +397,8 @@ struct StageCard: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if !run.stages.isEmpty {
-                summaryLine.padding(.top, 10)
-                StageBar(stages: run.stages, ticking: ticking).padding(.top, 8)
+                summaryLine.padding(.top, 14)
+                StageBar(stages: run.stages, ticking: ticking).padding(.top, 10)
                 VStack(spacing: 0) {
                     if hidden > 0 {
                         Button { withAnimation(.snappy) { showAll.toggle() } } label: {
@@ -409,7 +415,7 @@ struct StageCard: View {
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
-                .padding(.top, 8)
+                .padding(.top, 10)
                 if let dir = run.dir {
                     HStack {
                         Spacer()
@@ -426,13 +432,21 @@ struct StageCard: View {
                         .buttonStyle(.plain)
                         .help("Show this run's log folder in Finder")
                     }
-                    .padding(.top, 8)
+                    .padding(.top, 12)
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .card()
+        .padding(.horizontal, StageCard.padding)
+        .padding(.vertical, StageCard.padding)
+        .background(Ground.raised, in: .rect(cornerRadius: StageCard.corner, style: .continuous))
+        .overlay {
+            // The thin edge Codex's card has, so it reads as one object.
+            RoundedRectangle(cornerRadius: StageCard.corner, style: .continuous)
+                .strokeBorder(Ground.line, lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+        .frame(maxWidth: StageCard.width, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.snappy, value: run.stages.count)
         .accessibilityElement(children: .contain)
     }
@@ -650,7 +664,7 @@ struct StageRow: View {
                 }
             }
             .font(.system(size: 16))
-            .padding(.vertical, 7)
+            .padding(.vertical, 8)
             .contentShape(.rect)
             .onTapGesture { if !stage.details.isEmpty { withAnimation(.snappy) { expanded.toggle() } } }
 
