@@ -365,88 +365,291 @@ struct Collapsible<Content: View>: View {
 
 // MARK: - Stages
 
-/// A run as a card, like Codex's "1 file changed" block: a header line with
-/// the totals, then one row per pipeline stage.
+/// A run as a live-activity card. While it works: a spinner round the mascot,
+/// what it is doing this moment and a clock, a line saying which stage it is
+/// on over a segmented bar (one segment per stage so far), and the last few
+/// stages as rows, the one in progress dimmed. When it ends the same card says
+/// how long it took and what it changed. There are no buttons on it: the
+/// composer's own button stops a run, and a row opens to show its steps.
 struct StageCard: View {
     let run: Run
     let ticking: Bool
+    @State private var showAll = false
+
+    /// The rows kept in sight, as the list in a live card is.
+    static let visibleRows = 5
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                // The mascot while the run is live, doing what the live stage does;
-                // the rows below name the stage, so this takes nothing from them.
-                if ticking { ThinkingCharacter(size: 28, activity: .of(run: run)).foregroundStyle(.secondary) }
-                Text(headline).fontWeight(.medium)
-                GeometryCounts(added: run.added, removed: run.removed)
-                Spacer()
-                if ticking {
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(clock(run.seconds))
-                    }
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                } else {
-                    Text(clock(run.seconds)).monospacedDigit().foregroundStyle(.secondary)
-                }
-                if let dir = run.dir {
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help("Show this run's log folder in Finder")
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            if !run.stages.isEmpty {
-                Divider()
-                VStack(spacing: 0) {
-                    ForEach(run.stages) { stage in
-                        StageRow(stage: stage, ticking: ticking)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
+        if ticking {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in card }
+        } else {
+            card
         }
-        .card()
     }
 
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if !run.stages.isEmpty {
+                summaryLine.padding(.top, 10)
+                StageBar(stages: run.stages, ticking: ticking).padding(.top, 8)
+                VStack(spacing: 0) {
+                    if hidden > 0 {
+                        Button { withAnimation(.snappy) { showAll.toggle() } } label: {
+                            Text(showAll ? "Show fewer" : "Show \(hidden) earlier")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ForEach(rows) { stage in
+                        StageRow(stage: stage, ticking: ticking)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+                .padding(.top, 8)
+                if let dir = run.dir {
+                    HStack {
+                        Spacer()
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: dir)])
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("Open run")
+                                Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .medium))
+                            }
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Show this run's log folder in Finder")
+                    }
+                    .padding(.top, 8)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .card()
+        .animation(.snappy, value: run.stages.count)
+        .accessibilityElement(children: .contain)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            if ticking {
+                RunSpinner(activity: .of(run: run))
+                Image(systemName: Self.symbol(for: liveStage)).foregroundStyle(.secondary).frame(width: 18)
+            } else {
+                EndMark(state: endState)
+            }
+            Text(headline)
+                .foregroundStyle(ticking ? .secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            if ticking {
+                Text(clock(run.seconds)).monospacedDigit().foregroundStyle(.secondary)
+            } else {
+                GeometryCounts(added: run.added, removed: run.removed)
+            }
+        }
+        .font(.system(size: 16))
+        .frame(minHeight: 34)
+    }
+
+    private var liveStage: Stage? { run.liveIndex.map { run.stages[$0] } ?? run.stages.last }
+
     private var headline: String {
-        if run.stages.isEmpty { return "Starting…" }
+        if run.stages.isEmpty { return ticking ? "Starting…" : "No stages" }
+        if ticking, let stage = liveStage {
+            return stage.live.isEmpty ? stage.name : stage.live
+        }
+        switch endState {
+        case .done: return "Done in \(Self.span(run.seconds))"
+        case .failed: return "Failed after \(Self.span(run.seconds))"
+        case .stopped: return "Stopped after \(Self.span(run.seconds))"
+        case .paused: return "Paused after \(Self.span(run.seconds))"
+        }
+    }
+
+    private var endState: EndMark.State {
+        guard let last = run.stages.last else { return .done }
+        switch last.status {
+        case .failed: return .failed
+        case .stopped: return .stopped
+        case .running: return .paused
+        default: return .done
+        }
+    }
+
+    /// "1:20:20" is a clock; a run is said as the time it took.
+    static func span(_ seconds: Int) -> String {
+        if seconds < 60 { return "\(max(0, seconds))s" }
+        if seconds < 3600 { return "\(seconds / 60)m \(seconds % 60)s" }
+        return "\(seconds / 3600)h \(seconds / 60 % 60)m"
+    }
+
+    // MARK: The line over the bar, and the rows
+
+    private var summaryLine: some View {
+        HStack {
+            Text(liveStage?.name ?? "")
+            Spacer()
+            Text(counter)
+        }
+        .font(.system(size: 14))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    private var counter: String {
         let n = run.stages.count
+        if ticking, let live = run.liveIndex { return "Stage \(live + 1)" }
         return "\(n) stage\(n == 1 ? "" : "s")"
+    }
+
+    private var hidden: Int { max(0, run.stages.count - Self.visibleRows) }
+    private var rows: [Stage] { showAll ? run.stages : Array(run.stages.suffix(Self.visibleRows)) }
+
+    /// The icon for what a stage is, the same five things the mascot does.
+    static func symbol(for stage: Stage?) -> String {
+        guard let stage else { return "sparkles" }
+        switch CharacterActivity.of(stage: stage.name, agent: stage.agent) {
+        case .thinking: return "sparkles"
+        case .researching: return "doc.text.magnifyingglass"
+        case .planning: return "list.bullet.clipboard"
+        case .building: return "hammer"
+        case .inspecting: return "magnifyingglass"
+        }
     }
 }
 
+/// A ring with the mascot in it and a short arc going round while it works.
+struct RunSpinner: View {
+    let activity: CharacterActivity
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.08), lineWidth: 1.5)
+            if reduceMotion {
+                Circle().trim(from: 0, to: 0.25).stroke(Color.primary.opacity(0.6), style: .init(lineWidth: 1.5, lineCap: .round))
+            } else {
+                TimelineView(.animation) { context in
+                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
+                    Circle().trim(from: 0, to: 0.25)
+                        .stroke(Color.primary.opacity(0.6), style: .init(lineWidth: 1.5, lineCap: .round))
+                        .rotationEffect(.degrees(turn * 360))
+                }
+            }
+            ThinkingCharacter(size: 22, activity: activity).foregroundStyle(.secondary)
+        }
+        .frame(width: 34, height: 34)
+    }
+}
+
+/// The mark a finished card opens with: a green ring and tick when it went
+/// well, red when it failed, grey when it was stopped or is waiting.
+struct EndMark: View {
+    enum State { case done, failed, stopped, paused }
+    let state: State
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(colour, lineWidth: 1.5)
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(colour)
+        }
+        .frame(width: 30, height: 30)
+        .frame(width: 34, height: 34)
+    }
+
+    private var colour: Color {
+        switch state {
+        case .done: .green
+        case .failed: .red
+        case .stopped, .paused: .secondary
+        }
+    }
+
+    private var symbol: String {
+        switch state {
+        case .done: "checkmark"
+        case .failed: "xmark"
+        case .stopped: "stop.fill"
+        case .paused: "pause.fill"
+        }
+    }
+}
+
+/// One segment for each stage so far: filled for one that is over, a dim
+/// pulse for the one in progress, orange for a stage with issues, red for a
+/// failed one. There is no number of stages to count towards (a run has as
+/// many as its checks and redesigns make), so the bar grows.
+struct StageBar: View {
+    let stages: [Stage]
+    let ticking: Bool
+    static let blue = Color(red: 0.36, green: 0.58, blue: 0.98)
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(stages) { stage in
+                Capsule()
+                    .fill(fill(stage))
+                    .frame(height: 3)
+                    .opacity(stage.status == .running && ticking ? 0.55 : 1)
+            }
+        }
+        .animation(.snappy, value: stages.count)
+        .accessibilityHidden(true)
+    }
+
+    private func fill(_ stage: Stage) -> Color {
+        switch stage.status {
+        case .done: Self.blue
+        case .warning: .orange
+        case .failed: .red
+        case .stopped: Color.primary.opacity(0.25)
+        case .running: ticking ? Self.blue : Color.primary.opacity(0.25)
+        }
+    }
+}
+
+/// One finished stage (or the one in progress, dimmed): its icon, a line, and
+/// how long it took. A stage with steps opens when it is clicked.
 struct StageRow: View {
     let stage: Stage
     let ticking: Bool
     @State private var expanded = false
 
+    private var live: Bool { stage.status == .running && ticking }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                statusIcon.frame(width: 16)
-                Text(stage.name)
-                    .fontWeight(stage.status == .running ? .medium : .regular)
-                    .frame(width: 104, alignment: .leading)
-                Text(summary)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                icon.frame(width: 22)
+                Text(line)
+                    .foregroundStyle(live ? .secondary : .primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
                 GeometryCounts(added: stage.added, removed: stage.removed)
-                elapsed
+                Text(Self.duration(stage.duration))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: 36, alignment: .trailing)
-                disclosure
+                if !stage.details.isEmpty {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: 10)
+                }
             }
-            .padding(.horizontal, 14)
+            .font(.system(size: 16))
             .padding(.vertical, 7)
             .contentShape(.rect)
             .onTapGesture { if !stage.details.isEmpty { withAnimation(.snappy) { expanded.toggle() } } }
@@ -457,58 +660,35 @@ struct StageRow: View {
                         DetailRow(detail: detail)
                     }
                 }
-                .padding(.leading, 30)
-                .padding(.trailing, 14)
-                .padding(.top, 2)
-                .padding(.bottom, 10)
+                .padding(.leading, 34)
+                .padding(.bottom, 8)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    private var summary: String {
-        if stage.status == .running, !stage.live.isEmpty { return stage.live }
-        return stage.result
+    /// "Build  Built a case with a lip", or what the stage is doing right now.
+    private var line: String {
+        if live { return stage.live.isEmpty ? stage.name : stage.live }
+        return stage.result.isEmpty ? stage.name : "\(stage.name) · \(stage.result)"
     }
 
-    @ViewBuilder private var disclosure: some View {
-        if stage.details.isEmpty {
-            Color.clear.frame(width: 10)
-        } else {
-            // Points right when closed and turns to point down when open.
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(expanded ? 90 : 0))
-                .frame(width: 10)
-        }
-    }
-
-    @ViewBuilder private var statusIcon: some View {
+    @ViewBuilder private var icon: some View {
         switch stage.status {
-        case .done:
-            Image(systemName: "checkmark").foregroundStyle(.secondary)
         case .warning:
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
         case .failed:
-            Image(systemName: "xmark").foregroundStyle(.red)
-        case .stopped:
-            Image(systemName: "stop").foregroundStyle(.secondary)
-        case .running:
-            if ticking {
-                ProgressView().controlSize(.mini)
-            } else {
-                Image(systemName: "pause").foregroundStyle(.secondary)
-            }
+            Image(systemName: "xmark.circle").foregroundStyle(.red)
+        default:
+            Image(systemName: StageCard.symbol(for: stage)).foregroundStyle(.secondary)
         }
     }
 
-    @ViewBuilder private var elapsed: some View {
-        if stage.status == .running && ticking {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in Text(clock(stage.seconds)) }
-        } else {
-            Text(clock(stage.seconds))
-        }
+    /// 1.9s under ten seconds, 13s under a minute, then a clock.
+    static func duration(_ seconds: TimeInterval) -> String {
+        if seconds < 10 { return String(format: "%.1fs", seconds) }
+        if seconds < 60 { return "\(Int(seconds))s" }
+        return clock(Int(seconds))
     }
 }
 

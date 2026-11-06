@@ -446,6 +446,9 @@ struct DesignWindowRenderTests {
                          "path": try PartTests.fixture(), "bodies": 2, "version": 1])
         }
         let i = try #require(model.index(of: PartTests.session))
+        // The run card has a blue progress bar, and the placement tests find the
+        // part by its blue; the card is drawn in StageCardTests.
+        model.designs[i].items.removeAll { $0.kind == .run }
         model.designs[i].items.append(Item(kind: .text, text: "The mug stands on its coaster; the handle clears it by 4 mm."))
         model.designs[i].items.append(Item(kind: .user, text: "Make the handle 5 mm thicker"))
         if !empty {
