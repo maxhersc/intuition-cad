@@ -79,6 +79,7 @@ extension AppModel {
     }
 
     func removeCanvas(_ id: CanvasDocument.ID) {
+        if partShownPage == id { partShownPage = nil }
         store(currentCanvases.filter { $0.id != id })
     }
 

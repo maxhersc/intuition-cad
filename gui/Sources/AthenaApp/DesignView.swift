@@ -65,6 +65,7 @@ extension AppModel {
     /// Put the part view back where it started.
     func resetPartView() {
         if let id = selected?.id { partCameras.forget(id) }
+        partMoved()
         partViewReset += 1
     }
 }
@@ -140,7 +141,7 @@ struct DesignPane: View {
         .background(ShiftWatcher(changed: { model.updateShiftDrawing($0) }, undo: {
             // ⌘Z undoes the last stroke while there are marks: over the part, or
             // when the message box has nothing of its own to undo.
-            guard model.partMarks?.canUndo == true else { return false }
+            guard (model.partDrawingPage ?? model.partMarks)?.canUndo == true else { return false }
             if !model.pointerOverPart,
                let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.undoManager?.canUndo == true {
                 return false
@@ -153,14 +154,21 @@ struct DesignPane: View {
     }
 
     @ViewBuilder private func stage(_ design: Design) -> some View {
-        if let page = model.partDrawingPage {
-            // Drawing, or marks waiting to go: the part as it was frozen, with
-            // the marks over it, in this window. Nothing else opens.
-            PartDrawingSurface(page: page, drawing: model.drawingOnPart)
+        if let mesh = design.latestMeshPath {
+            // The live part, and over it the marks just drawn, until the part is
+            // moved: they are put away then, and stay with the message.
+            ZStack {
+                DesignPartView(design: design, mesh: mesh)
+                if let page = model.partDrawingPage {
+                    PartDrawingSurface(page: page)
+                        .allowsHitTesting(false)
+                }
+            }
+        } else if let page = model.partDrawingPage {
+            // A picture with no live part: frozen as it was, the marks over it.
+            PartDrawingSurface(page: page, byHover: true)
                 .padding(8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let mesh = design.latestMeshPath {
-            DesignPartView(design: design, mesh: mesh)
         } else if let image = design.latestImagePath, let picture = NSImage(contentsOfFile: image) {
             Image(nsImage: picture)
                 .resizable()
@@ -202,8 +210,8 @@ struct DesignPane: View {
     }
 }
 
-/// The part on Athena's own CAD: turn it with two fingers, pinch to zoom,
-/// double-click to reset, pick faces while Select Faces is on.
+/// The part on Athena's own CAD: turn it with two fingers (shift: slide it),
+/// pinch to zoom, double-click to reset, click a face to pick it (blue).
 struct DesignPartView: View {
     @Environment(AppModel.self) private var model
     let design: Design
@@ -215,18 +223,11 @@ struct DesignPartView: View {
         PartView(path: mesh, picking: picking, selected: model.selectedFaces(inMesh: mesh),
                  onPick: { face, additive in model.pickFace(face, inMesh: mesh, additive: additive) },
                  memory: model.partCameras, design: design.id, reset: model.partViewReset,
-                 passesScroll: false, background: .clear, snapshotter: model.partSnapshotter)
+                 passesScroll: false, background: .clear, snapshotter: model.partSnapshotter,
+                 onMove: { model.partMoved() },
+                 drawing: model.drawingOnPart,
+                 onStrokePoint: { model.addPartStrokePoint($0) })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) {
-                if picking {
-                    Text("Click a face to pick it · ⌘-click adds more")
-                        .font(.system(size: 12))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.regularMaterial, in: .capsule)
-                        .padding(.bottom, 12)
-                        .allowsHitTesting(false)
-                }
-            }
             .onTapGesture(count: 2) { model.resetPartView() }
             .contextMenu {
                 Button("Reset View") { model.resetPartView() }
@@ -234,8 +235,6 @@ struct DesignPartView: View {
                     Button("Open the Picture in Preview") { NSWorkspace.shared.open(URL(fileURLWithPath: image)) }
                 }
             }
-            .help(picking ? "Click a face to pick it, ⌘-click to add more"
-                          : "Two fingers to turn, pinch to zoom, hold shift to draw, double-click to reset")
             .accessibilityLabel("The part, in three dimensions")
     }
 }

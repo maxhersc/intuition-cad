@@ -312,12 +312,19 @@ enum PartMesh {
 }
 
 /// An `SCNView` that turns the part with two fingers on the trackpad (a
-/// precise scroll), not by click and drag; a pinch zooms. Inside a scrolling
-/// view it leaves the scroll wheel to it (`passesScroll`); on its own a mouse
-/// wheel zooms. While `picking`, a click that did not move is reported
-/// (`onClick`).
+/// precise scroll), not by click and drag; with shift held two fingers move
+/// it up, down and sideways instead; a pinch zooms; twisting two fingers does
+/// nothing. Inside a scrolling view it leaves the scroll wheel to it
+/// (`passesScroll`); on its own a mouse wheel zooms. While `picking`, a click
+/// that did not move is reported (`onClick`). Any move of the part is reported
+/// (`onMove`), so a drawing made over it can be put away; while `drawing`, the
+/// pointer's movement is reported (`onStrokePoint`) as a place in the view,
+/// 0...1 across and 0...1 down from the top.
 final class PartSceneView: SCNView {
     var onClick: ((CGPoint, Bool) -> Void)?
+    var onMove: (() -> Void)?
+    var onStrokePoint: ((CGPoint) -> Void)?
+    var drawing = false
     var passesScroll = true
     var picking = false {
         didSet {
@@ -331,17 +338,60 @@ final class PartSceneView: SCNView {
             nextResponder?.scrollWheel(with: event)
             return
         }
-        // Two fingers on the trackpad turn the part, as a drag used to.
         if event.hasPreciseScrollingDeltas {
-            // The opposite sign to a drag's: the part follows the fingers
-            // (measured by the user on a trackpad: the drag's signs ran backwards).
-            defaultCameraController.rotateBy(x: Float(-event.scrollingDeltaX), y: Float(-event.scrollingDeltaY))
+            guard event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else { return }
+            onMove?()
+            if event.modifierFlags.contains(.shift) {
+                // Shift: the part slides with the fingers, across and up and down.
+                pan(by: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
+            } else {
+                // Two fingers on the trackpad turn the part, as a drag used to.
+                // The opposite sign to a drag's: the part follows the fingers
+                // (measured by the user on a trackpad: the drag's signs ran backwards).
+                defaultCameraController.rotateBy(x: Float(-event.scrollingDeltaX), y: Float(-event.scrollingDeltaY))
+            }
             return
         }
         // A mouse wheel: up brings the part closer.
         guard let camera = pointOfView?.camera, event.scrollingDeltaY != 0 else { return }
+        onMove?()
         let step = event.scrollingDeltaY / 20
         camera.orthographicScale = min(max(camera.orthographicScale * (1 - step), 0.5), 100_000)
+    }
+
+    /// Slide the part by *delta* points of the view: the camera moves the
+    /// other way, by as many millimetres as a point of this view is.
+    private func pan(by delta: CGSize) {
+        guard let camera = pointOfView?.camera, bounds.width > 0, bounds.height > 0 else { return }
+        let across = camera.projectionDirection == .vertical ? bounds.height : bounds.width
+        let perPoint = Float(camera.orthographicScale * 2 / across)
+        defaultCameraController.translateInCameraSpaceBy(x: -Float(delta.width) * perPoint,
+                                                         y: Float(delta.height) * perPoint, z: 0)
+    }
+
+    /// Pinch to zoom, as before, and the part has moved.
+    override func magnify(with event: NSEvent) {
+        onMove?()
+        super.magnify(with: event)
+    }
+
+    /// Twisting two fingers rolls the part in SceneKit's own camera control.
+    /// Not here: a part turns the way the trackpad scrolls it, and nothing else.
+    override func rotate(with event: NSEvent) {}
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    /// Moving the pointer is drawing while shift is held (`drawing`).
+    override func mouseMoved(with event: NSEvent) {
+        guard drawing, bounds.width > 0, bounds.height > 0 else { return }
+        let at = convert(event.locationInWindow, from: nil)
+        let down = isFlipped ? at.y : bounds.height - at.y
+        onStrokePoint?(CGPoint(x: min(max(at.x / bounds.width, 0), 1), y: min(max(down / bounds.height, 0), 1)))
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -399,6 +449,12 @@ struct PartView: NSViewRepresentable {
     var background: NSColor = PartMesh.paper
     /// Told which view is on screen, so the part can be frozen to draw on.
     var snapshotter: PartSnapshotter?
+    /// The part was turned, moved or zoomed.
+    var onMove: (() -> Void)?
+    /// While true, the pointer's movement is a stroke: each place, 0...1 across
+    /// and down.
+    var drawing = false
+    var onStrokePoint: ((CGPoint) -> Void)?
 
     func makeNSView(context: Context) -> PartSceneView {
         let view = PartSceneView()
@@ -410,6 +466,9 @@ struct PartView: NSViewRepresentable {
         view.layer?.isOpaque = background.alphaComponent >= 1
         view.defaultCameraController.interactionMode = .orbitTurntable
         view.passesScroll = passesScroll
+        view.onMove = onMove
+        view.drawing = drawing
+        view.onStrokePoint = onStrokePoint
         let coordinator = context.coordinator
         coordinator.background = background
         coordinator.fitMargin = passesScroll ? 1 : 1.1
@@ -426,6 +485,9 @@ struct PartView: NSViewRepresentable {
     func updateNSView(_ view: PartSceneView, context: Context) {
         let coordinator = context.coordinator
         view.passesScroll = passesScroll
+        view.onMove = onMove
+        view.drawing = drawing
+        view.onStrokePoint = onStrokePoint
         if coordinator.background != background {
             coordinator.background = background
             view.backgroundColor = background

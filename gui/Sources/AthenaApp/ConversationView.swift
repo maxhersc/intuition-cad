@@ -914,7 +914,7 @@ struct Composer: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Color(nsColor: .textBackgroundColor))
                             .frame(width: 28, height: 28)
-                            .background(editor.isEmpty ? ContextRing.restingFill : Color.primary, in: .circle)
+                            .background(editor.isEmpty && model.currentCanvases.isEmpty ? ContextRing.restingFill : Color.primary, in: .circle)
                     }
                     // Not `.disabled`: that dims the whole button a second time,
                     // and the + beside it would no longer match. `send()`
@@ -959,6 +959,8 @@ struct Composer: View {
             return true
         }
         .onAppear { editor.focus() }
+        // A drawing on the part was just made: the caret comes here.
+        .onChange(of: model.composerFocusTick) { editor.focus() }
         // Hand the caret back when a run ends.
         .onChange(of: isWorking) { _, working in if !working { editor.focus() } }
         // A part or file belongs to the design and project it was picked in, so
@@ -982,9 +984,11 @@ struct Composer: View {
 
     private func send() {
         // Return while a run is going keeps the sentence; the button is Stop then.
-        guard !editor.isEmpty, !isWorking else { return }
+        // A drawing is something to send on its own: draw, then Return.
+        let drawn = !model.currentCanvases.isEmpty
+        guard !editor.isEmpty || drawn, !isWorking else { return }
         let sentence = editor.serialized()
-        model.send(sentence.text, mentions: sentence.mentions)
+        model.send(sentence.text.isEmpty ? "See my drawing." : sentence.text, mentions: sentence.mentions)
         editor.clear()
     }
 
