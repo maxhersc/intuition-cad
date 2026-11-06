@@ -378,10 +378,8 @@ struct StageCard: View {
 
     /// The rows kept in sight, as the list in a live card is.
     static let visibleRows = 5
-    /// The card is about four wide to three tall with five rows, not a strip
-    /// across the chat: narrow, with a big rounded corner and room round
-    /// everything.
-    static let width: CGFloat = 440
+    /// The card runs the chat's full width, as Claude Code's does, with a big
+    /// rounded corner and room round everything.
     static let corner: CGFloat = 26
     static let padding: CGFloat = 20
 
@@ -445,7 +443,6 @@ struct StageCard: View {
                 .strokeBorder(Ground.line, lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
-        .frame(maxWidth: StageCard.width, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.snappy, value: run.stages.count)
         .accessibilityElement(children: .contain)
