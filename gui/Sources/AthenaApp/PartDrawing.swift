@@ -36,8 +36,7 @@ extension AppModel {
     /// Turning it off keeps the marks for the next message.
     func toggleDrawingOnPart(stage: CGSize) {
         if drawingOnPart {
-            finishPartStroke()
-            drawingOnPart = false
+            stopDrawingOnPart()
             return
         }
         guard canDrawOnPart else { return }
@@ -45,17 +44,58 @@ extension AppModel {
             composerNotice = "Remove the reference photo first — a design takes one reference at a time."
             return
         }
-        if partMarks == nil {
-            guard stage.width > 1, stage.height > 1, let path = freezePart() else {
-                composerNotice = "The part could not be pictured to draw on."
-                return
-            }
-            partDrawingDraft = CanvasDocument(mode: .annotate, title: "", width: stage.width.rounded(),
-                                              height: stage.height.rounded(), backgroundImage: path)
-        }
+        // Still looking at the page just drawn (the part has not been moved):
+        // more strokes go on it. Otherwise this view of the part is a new page.
+        if partDrawingPage == nil, !freezeNewPage(stage: stage) { return }
         composerNotice = nil
-        pickingFaces = false
         drawingOnPart = true
+    }
+
+    /// Freeze the part as it is seen, at the size it is seen, as a new page.
+    private func freezeNewPage(stage: CGSize) -> Bool {
+        guard stage.width > 1, stage.height > 1, let path = freezePart() else {
+            composerNotice = "The part could not be pictured to draw on."
+            return false
+        }
+        let page = CanvasDocument(mode: .annotate, title: "", width: stage.width.rounded(),
+                                  height: stage.height.rounded(), backgroundImage: path)
+        partDrawingDraft = page
+        partShownPage = page.id
+        return true
+    }
+
+    /// Stop drawing. What was drawn is kept with the message and the caret goes
+    /// to the message box, so typing, or Return, carries on from the drawing.
+    private func stopDrawingOnPart() {
+        let drew = finishPartStroke()
+        drawingOnPart = false
+        if drew {
+            composerFocusTick += 1
+        } else if partDrawingPage?.isBlank == true {
+            // Shift came and went with nothing drawn: no frozen part left behind.
+            partShownPage = nil
+            partDrawingDraft = nil
+        }
+    }
+
+    /// The part was turned, slid or zoomed, or its view reset: the drawing
+    /// over it no longer fits it, so it is put away. It stays in the message
+    /// box, and the next drawing is a page of its own.
+    func partMoved() {
+        guard partShownPage != nil || !partStroke.isEmpty else { return }
+        finishPartStroke()
+        partShownPage = nil
+        partDrawingDraft = nil
+    }
+
+    /// The pointer moved while drawing: *unit* is where in the part's view,
+    /// 0...1 across and down. The view may have been moved since the page was
+    /// frozen, in which case this is a new page.
+    func addPartStrokePoint(_ unit: CGPoint) {
+        guard drawingOnPart else { return }
+        if partDrawingPage == nil, !freezeNewPage(stage: partStageSize) { return }
+        guard let page = partDrawingPage else { return }
+        partStroke.append(CanvasPoint(unit.x * page.width, unit.y * page.height))
     }
 
     /// Shift held with the pointer over the part is drawing: the part freezes
@@ -68,21 +108,29 @@ extension AppModel {
         } else if drawingOnPart {
             // The stroke joins the page BEFORE drawing stops: once it has, the
             // frozen part is gone if nothing was drawn, and a stroke with it.
-            finishPartStroke()
-            drawingOnPart = false
+            stopDrawingOnPart()
         }
     }
 
-    /// Join the stroke being drawn to the page. A stroke of one point is not one.
-    func finishPartStroke() {
-        let points = partStroke
+    /// Join the stroke being drawn to the page, lightly smoothed. A stroke of
+    /// one point is not one. True when a stroke was added.
+    @discardableResult
+    func finishPartStroke() -> Bool {
+        let points = PartStroke.smooth(partStroke)
         partStroke = []
-        if points.count >= 2 { addPartStroke(points) }
+        guard points.count >= 2, partDrawingPage != nil else { return false }
+        addPartStroke(points)
+        return true
     }
 
     /// The page being drawn on: the marks already kept, or the frozen part
     /// waiting for its first stroke.
-    var partDrawingPage: CanvasDocument? { partMarks ?? (drawingOnPart ? partDrawingDraft : nil) }
+    var partDrawingPage: CanvasDocument? {
+        guard let id = partShownPage else { return nil }
+        let page = selected?.canvases?.first { $0.id == id } ?? partDrawingDraft.flatMap { $0.id == id ? $0 : nil }
+        // A page with nothing on it is shown only while drawing.
+        return page.flatMap { $0.isBlank && !drawingOnPart ? nil : $0 }
+    }
 
     /// A stroke was drawn (points in the page's own coordinates). The first one
     /// makes the page part of the design, so it is sent with the next message.
@@ -93,14 +141,15 @@ extension AppModel {
     }
 
     func undoPartStroke() {
-        guard var page = partMarks, page.undo() else { return }
+        guard var page = partDrawingPage ?? partMarks, page.undo() else { return }
         keepPartPage(page)
     }
 
     /// Clear: no marks, and the live part again.
     func clearPartMarks() {
-        if let marks = partMarks { removeCanvas(marks.id) }
+        if let marks = partDrawingPage ?? partMarks { removeCanvas(marks.id) }
         partDrawingDraft = nil
+        partShownPage = nil
         drawingOnPart = false
     }
 
@@ -126,25 +175,26 @@ extension AppModel {
     }
 }
 
-/// The part frozen as it was when shift went down over it, with the marks
-/// over it in the marks' red. While drawing (shift held), moving the pointer
-/// draws a stroke; otherwise it only shows what goes with the next message.
+/// The marks drawn on the part, over it. On the live part they are drawn
+/// alone, glued to it until it moves (`AppModel.partMoved`), and the part's own
+/// view reports the pointer. Over a picture with no live part (`byHover`) the
+/// picture is frozen under them and this draws by the pointer itself.
 struct PartDrawingSurface: View {
     @Environment(AppModel.self) private var model
     let page: CanvasDocument
-    let drawing: Bool
+    var byHover = false
     var body: some View {
         GeometryReader { proxy in
-            let stroke = model.partStroke
-            let fit = max(min(proxy.size.width / page.width, proxy.size.height / page.height), 0.01)
-            let size = CGSize(width: page.width * fit, height: page.height * fit)
+            let sx = max(proxy.size.width / page.width, 0.01)
+            let sy = max(proxy.size.height / page.height, 0.01)
+            let stroke = PartStroke.smooth(model.partStroke)
             ZStack {
-                if let path = page.backgroundImage, let picture = NSImage(contentsOfFile: path) {
+                if byHover, let path = page.backgroundImage, let picture = NSImage(contentsOfFile: path) {
                     Image(nsImage: picture).resizable().interpolation(.high)
                 }
                 Canvas { context, _ in
                     context.withCGContext { cg in
-                        cg.scaleBy(x: fit, y: fit)
+                        cg.scaleBy(x: sx, y: sy)
                         let colour = CanvasRender.mark
                         for element in page.elements {
                             CanvasRender.draw(element, colour: colour, in: cg)
@@ -155,16 +205,39 @@ struct PartDrawingSurface: View {
                     }
                 }
             }
-            .frame(width: size.width, height: size.height)
+            .frame(width: proxy.size.width, height: proxy.size.height)
             .contentShape(.rect)
-            // Moving the pointer is drawing while shift is held: no press.
+            // Over a picture: moving the pointer is drawing while shift is held.
             .onContinuousHover { phase in
-                guard drawing, case .active(let at) = phase else { return }
-                model.partStroke.append(CanvasPoint(min(max(at.x / fit, 0), page.width),
-                                                    min(max(at.y / fit, 0), page.height)))
+                guard byHover, model.drawingOnPart, case .active(let at) = phase else { return }
+                model.partStroke.append(CanvasPoint(min(max(at.x / sx, 0), page.width),
+                                                    min(max(at.y / sy, 0), page.height)))
             }
-            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
-        .accessibilityLabel(drawing ? "Drawing on the part" : "Your marks on the part")
+        .accessibilityLabel("Your marks on the part")
+    }
+}
+
+/// A light smoothing of a hand-drawn stroke: the pointer's small jitters are
+/// evened out and the ends stay where they were drawn.
+enum PartStroke {
+    static func smooth(_ points: [CanvasPoint]) -> [CanvasPoint] {
+        // Points a hair apart add only noise.
+        var thinned: [CanvasPoint] = []
+        for point in points {
+            if let last = thinned.last, hypot(point.x - last.x, point.y - last.y) < 1.5 { continue }
+            thinned.append(point)
+        }
+        guard thinned.count > 2 else { return thinned }
+        var out = thinned
+        for _ in 0..<2 {
+            var next = out
+            for i in 1..<(out.count - 1) {
+                next[i] = CanvasPoint(0.25 * out[i - 1].x + 0.5 * out[i].x + 0.25 * out[i + 1].x,
+                                      0.25 * out[i - 1].y + 0.5 * out[i].y + 0.25 * out[i + 1].y)
+            }
+            out = next
+        }
+        return out
     }
 }

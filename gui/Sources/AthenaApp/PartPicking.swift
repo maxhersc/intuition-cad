@@ -69,8 +69,8 @@ extension PartMesh {
         return SelectedFace(body: body.name, index: index, face: body.faces[index])
     }
 
-    /// The accent a picked face is drawn in.
-    static let accent = NSColor(calibratedRed: 0.96, green: 0.46, blue: 0.10, alpha: 1)
+    /// The blue a picked face is drawn in, as Fusion's selection is.
+    static let accent = NSColor(calibratedRed: 0.10, green: 0.50, blue: 0.98, alpha: 1)
 
     /// One face as a surface of its own, in the accent, lifted a hair off the
     /// body along each normal so the two do not fight for the same pixels.
@@ -113,7 +113,7 @@ extension PartMesh {
         let geometry = SCNGeometry(sources: [positions, shading], elements: [element])
         let material = SCNMaterial()
         material.lightingModel = .constant
-        material.diffuse.contents = accent.withAlphaComponent(0.72)
+        material.diffuse.contents = accent.withAlphaComponent(0.9)
         material.isDoubleSided = true
         // Over the body, never into it: a picked face seen through its own
         // wall would be a face that is not there.

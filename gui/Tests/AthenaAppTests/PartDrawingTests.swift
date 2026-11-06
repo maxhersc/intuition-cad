@@ -170,7 +170,8 @@ struct PartDrawingTests {
 
     @Test func thePartWindowDrawsInPlace() throws {
         let view = try Self.source("DesignView.swift")
-        #expect(view.contains("PartDrawingSurface(page: page, drawing: model.drawingOnPart)"))
+        #expect(view.contains("PartDrawingSurface(page: page)"))
+        #expect(view.contains(".allowsHitTesting(false)"), "the marks never take the scroll from the part")
         #expect(view.contains("model.updateShiftDrawing()"), "shift over the part draws, no button")
         #expect(!view.contains("Draw on the Part: mark where a change goes"), "no draw button in the pane")
         #expect(!view.contains("markUp(renderAt"), "the part's tools open no editor window")
@@ -225,6 +226,96 @@ struct PartDrawingTests {
                                                                   dark: dark))
             #expect(rep.pixelsWide >= 1200)
         }
+    }
+
+    // MARK: Smoothing, the caret and putting a drawing away
+
+    @Test func aStrokeIsLightlySmoothedAndKeepsItsEnds() {
+        let jagged = (0..<40).map { CanvasPoint(Double($0) * 4, 50 + ($0 % 2 == 0 ? 3 : -3)) }
+        let smooth = PartStroke.smooth(jagged)
+        #expect(smooth.first == jagged.first && smooth.last == jagged.last, "the ends stay where they were drawn")
+        func roughness(_ points: [CanvasPoint]) -> Double {
+            zip(points, points.dropFirst()).map { abs($1.y - $0.y) }.reduce(0, +)
+        }
+        #expect(roughness(smooth) < roughness(jagged) / 3, "the jitter is evened out")
+        #expect(smooth.allSatisfy { abs($0.y - 50) <= 3 }, "and nothing is pushed away from the line")
+        #expect(PartStroke.smooth([CanvasPoint(1, 1)]).count == 1)
+        #expect(PartStroke.smooth([]).isEmpty)
+        let still = [CanvasPoint(5, 5), CanvasPoint(5.2, 5.1), CanvasPoint(5.3, 5)]
+        #expect(PartStroke.smooth(still).count == 1, "points a hair apart are one")
+    }
+
+    /// Drawing then typing: the caret goes to the message box as soon as shift
+    /// is let go over a stroke, and not when nothing was drawn.
+    @Test func drawingPutsTheCaretInTheMessageBox() throws {
+        let model = try Self.model()
+        model.partStageSize = CGSize(width: 400, height: 300)
+        model.pointerOverPart = true
+        let before = model.composerFocusTick
+        model.updateShiftDrawing([.shift])
+        model.updateShiftDrawing([])
+        #expect(model.composerFocusTick == before, "nothing drawn: the caret stays where it was")
+        model.updateShiftDrawing([.shift])
+        model.addPartStrokePoint(CGPoint(x: 0.1, y: 0.1))
+        model.addPartStrokePoint(CGPoint(x: 0.5, y: 0.4))
+        model.addPartStrokePoint(CGPoint(x: 0.9, y: 0.8))
+        model.updateShiftDrawing([])
+        #expect(model.composerFocusTick == before + 1)
+        let source = try Self.source("ConversationView.swift")
+        #expect(source.contains(".onChange(of: model.composerFocusTick) { editor.focus() }"))
+        #expect(source.contains("let drawn = !model.currentCanvases.isEmpty"), "Return sends a drawing at once")
+    }
+
+    /// Moving the part puts the drawing away from over it, and keeps it for the
+    /// message; the next drawing is a page of its own, so there can be several.
+    @Test func movingThePartPutsTheDrawingAwayButKeepsIt() throws {
+        let model = try Self.model()
+        model.partStageSize = CGSize(width: 400, height: 300)
+        model.pointerOverPart = true
+        model.updateShiftDrawing([.shift])
+        [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.9, y: 0.2)].forEach(model.addPartStrokePoint)
+        model.updateShiftDrawing([])
+        #expect(model.partDrawingPage != nil, "shown over the part until it moves")
+        #expect(model.currentCanvases.count == 1)
+        model.partMoved()
+        #expect(model.partDrawingPage == nil, "the live part, with nothing over it")
+        #expect(model.currentCanvases.count == 1, "the drawing is still with the message")
+        // A second drawing, of the new view.
+        model.updateShiftDrawing([.shift])
+        [CGPoint(x: 0.2, y: 0.8), CGPoint(x: 0.6, y: 0.5), CGPoint(x: 0.8, y: 0.1)].forEach(model.addPartStrokePoint)
+        model.updateShiftDrawing([])
+        #expect(model.currentCanvases.count == 2, "a page of its own")
+        // Another hold with no move in between goes on the page still shown.
+        model.updateShiftDrawing([.shift])
+        model.addPartStrokePoint(CGPoint(x: 0.3, y: 0.3))
+        model.addPartStrokePoint(CGPoint(x: 0.4, y: 0.6))
+        model.partMoved()
+        #expect(model.partDrawingPage == nil, "moving with shift held ends the stroke and puts the page away")
+        #expect(model.currentCanvases.count == 2, "that stroke joined the page it was drawn on")
+        // Shift still held: the next point is on a new page, of the moved view.
+        model.addPartStrokePoint(CGPoint(x: 0.5, y: 0.5))
+        model.addPartStrokePoint(CGPoint(x: 0.7, y: 0.2))
+        #expect(model.partDrawingPage != nil, "a new page was frozen")
+        model.updateShiftDrawing([])
+        #expect(model.currentCanvases.count == 3)
+        // All of them go with the one message.
+        let i = try #require(model.index(of: PartTests.session))
+        let sent = try #require(model.reference(forDesignAt: i))
+        #expect(sent.kind == "annotation")
+    }
+
+    /// The part view: two fingers turn it, shift slides it, twisting does
+    /// nothing, and no instruction pops up over it.
+    @Test func thePartViewMovesAsAsked() throws {
+        let part = try Self.source("PartView.swift")
+        let pane = try Self.source("DesignView.swift")
+        #expect(part.contains("override func rotate(with event: NSEvent) {}"), "twisting two fingers does nothing")
+        #expect(part.contains("event.modifierFlags.contains(.shift)") && part.contains("translateInCameraSpaceBy"),
+                "shift and two fingers slide the part")
+        #expect(part.contains("defaultCameraController.rotateBy"), "without shift they turn it")
+        #expect(!pane.contains("Two fingers to turn"), "no tooltip over the part")
+        #expect(!pane.contains("Click a face to pick it"), "no hint over the part")
+        #expect(PartMesh.accent.blueComponent > 0.9 && PartMesh.accent.redComponent < 0.3, "a picked face is blue")
     }
 }
 
@@ -335,4 +426,5 @@ struct NewFolderAndTitleLineTests {
         #expect(TitleBarGlass.opacity > 0.5 && TitleBarGlass.opacity < 1, "a bit transparent")
         #expect(!body.contains("UserDefaults"))
     }
+
 }

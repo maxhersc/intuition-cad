@@ -243,14 +243,16 @@ struct PartPickingTests {
         #expect(model.faceSelection == nil, "the part changed, and its faces were renumbered")
     }
 
-    @Test func sendingAMessageStopsThePicking() {
+    /// Clicking a face picks it without turning anything on, and sending a
+    /// message leaves that as it was.
+    @Test func sendingAMessageLeavesThePickingOn() {
         let model = AppModel(live: false)
         let design = Design(name: "Bracket")
         model.designs = [design]
         model.selection = design.id
-        model.pickingFaces = true
+        #expect(model.pickingFaces, "picking is on from the start")
         model.send("make the holes bigger", demo: true)
-        #expect(!model.pickingFaces)
+        #expect(model.pickingFaces)
     }
 }
 

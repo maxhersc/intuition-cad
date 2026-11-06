@@ -110,6 +110,7 @@ struct ContentView: View {
             model.openSelectedIfNeeded()
             // A drawing belongs to the part it was frozen from.
             model.drawingOnPart = false
+            model.partShownPage = nil
             model.partStroke = []
             model.partDrawingDraft = nil
         }

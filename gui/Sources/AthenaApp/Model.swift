@@ -318,7 +318,7 @@ final class AppModel {
     /// The faces picked on the part on screen, and whether clicks pick them.
     /// Not saved, and dropped when the mesh they were picked on is replaced.
     var faceSelection: FaceSelection?
-    var pickingFaces = false
+    var pickingFaces = true
     /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
     var drawingOnPart = false
     /// The stroke being drawn (points in the page's own coordinates): grown by
@@ -329,6 +329,12 @@ final class AppModel {
     var pointerOverPart = false
     /// The part frozen for drawing, before its first stroke. Not saved.
     var partDrawingDraft: CanvasDocument?
+    /// The drawing now shown over the part: the page being drawn on, or the one
+    /// just drawn, until the part is moved. The page stays with the message
+    /// when it goes; only what is shown over the part is put away.
+    var partShownPage: CanvasDocument.ID?
+    /// Bumped to put the caret in the message box.
+    var composerFocusTick = 0
     /// The part view on screen, for the picture the drawing is made over.
     @ObservationIgnored let partSnapshotter = PartSnapshotter()
     /// The size the part is drawn at in its pane, for a drawing's page.
@@ -576,7 +582,6 @@ final class AppModel {
         if reference != nil, !hasVision {
             designs[i].items.append(Item(kind: .notice, text: Self.noVisionNotice))
         }
-        pickingFaces = false
         designs[i].status = .running
         busySession = designs[i].id
         var command = inputCommand(text: text, history: designs[i].history, demo: demo,
