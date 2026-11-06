@@ -365,23 +365,20 @@ struct Collapsible<Content: View>: View {
 
 // MARK: - Stages
 
-/// A run as a live-activity card. While it works: a spinner round the mascot,
-/// what it is doing this moment and a clock, a line saying which stage it is
-/// on over a segmented bar (one segment per stage so far), and the last few
-/// stages as rows, the one in progress dimmed. When it ends the same card says
-/// how long it took and what it changed. There are no buttons on it: the
+/// A run as a checklist card, as Claude Code's task list is: one line saying
+/// what it is doing now (or how it ended) with a clock, then the last few
+/// stages as rows, each with a small status mark and how long it took. Compact,
+/// full width, a hairline edge and nothing else. There are no buttons on it: the
 /// composer's own button stops a run, and a row opens to show its steps.
 struct StageCard: View {
     let run: Run
     let ticking: Bool
     @State private var showAll = false
 
-    /// The rows kept in sight, as the list in a live card is.
+    /// The rows kept in sight.
     static let visibleRows = 5
-    /// The card runs the chat's full width, as Claude Code's does, with a big
-    /// modest corner and no shadow, so it sits quietly in the chat.
     static let corner: CGFloat = 16
-    static let padding: CGFloat = 20
+    static let padding: CGFloat = 14
 
     var body: some View {
         if ticking {
@@ -395,16 +392,14 @@ struct StageCard: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if !run.stages.isEmpty {
-                summaryLine.padding(.top, 14)
-                StageBar(stages: run.stages, ticking: ticking).padding(.top, 10)
                 VStack(spacing: 0) {
                     if hidden > 0 {
                         Button { withAnimation(.snappy) { showAll.toggle() } } label: {
                             Text(showAll ? "Show fewer" : "Show \(hidden) earlier")
-                                .font(.system(size: 14))
+                                .font(.system(size: 13))
                                 .foregroundStyle(.tertiary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 6)
+                                .padding(.vertical, 4)
                         }
                         .buttonStyle(.plain)
                     }
@@ -413,7 +408,7 @@ struct StageCard: View {
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
-                .padding(.top, 10)
+                .padding(.top, 6)
                 if let dir = run.dir {
                     HStack {
                         Spacer()
@@ -422,20 +417,20 @@ struct StageCard: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text("Open run")
-                                Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .medium))
+                                Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .medium))
                             }
-                            .font(.system(size: 14))
+                            .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
                         .help("Show this run's log folder in Finder")
                     }
-                    .padding(.top, 12)
+                    .padding(.top, 6)
                 }
             }
         }
         .padding(.horizontal, StageCard.padding)
-        .padding(.vertical, StageCard.padding)
+        .padding(.vertical, StageCard.padding - 2)
         .background(Ground.raised, in: .rect(cornerRadius: StageCard.corner, style: .continuous))
         .overlay {
             // The thin edge Codex's card has, so it reads as one object.
@@ -450,10 +445,9 @@ struct StageCard: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if ticking {
                 RunSpinner(activity: .of(run: run))
-                Image(systemName: Self.symbol(for: liveStage)).foregroundStyle(.secondary).frame(width: 18)
             } else {
                 EndMark(state: endState)
             }
@@ -468,17 +462,16 @@ struct StageCard: View {
                 GeometryCounts(added: run.added, removed: run.removed)
             }
         }
-        .font(.system(size: 16))
-        .frame(minHeight: 34)
+        .font(.system(size: 15))
+        .frame(minHeight: 26)
     }
 
     private var liveStage: Stage? { run.liveIndex.map { run.stages[$0] } ?? run.stages.last }
 
     private var headline: String {
         if run.stages.isEmpty { return ticking ? "Starting…" : "No stages" }
-        if ticking, let stage = liveStage {
-            return stage.live.isEmpty ? stage.name : stage.live
-        }
+        // The stage it is in; the row under it says what it is doing.
+        if ticking, let stage = liveStage { return stage.name }
         switch endState {
         case .done: return "Done in \(Self.span(run.seconds))"
         case .failed: return "Failed after \(Self.span(run.seconds))"
@@ -504,39 +497,10 @@ struct StageCard: View {
         return "\(seconds / 3600)h \(seconds / 60 % 60)m"
     }
 
-    // MARK: The line over the bar, and the rows
-
-    private var summaryLine: some View {
-        HStack {
-            Text(liveStage?.name ?? "")
-            Spacer()
-            Text(counter)
-        }
-        .font(.system(size: 14))
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-    }
-
-    private var counter: String {
-        let n = run.stages.count
-        if ticking, let live = run.liveIndex { return "Stage \(live + 1)" }
-        return "\(n) stage\(n == 1 ? "" : "s")"
-    }
+    // MARK: The rows
 
     private var hidden: Int { max(0, run.stages.count - Self.visibleRows) }
     private var rows: [Stage] { showAll ? run.stages : Array(run.stages.suffix(Self.visibleRows)) }
-
-    /// The icon for what a stage is, the same five things the mascot does.
-    static func symbol(for stage: Stage?) -> String {
-        guard let stage else { return "sparkles" }
-        switch CharacterActivity.of(stage: stage.name, agent: stage.agent) {
-        case .thinking: return "sparkles"
-        case .researching: return "doc.text.magnifyingglass"
-        case .planning: return "list.bullet.clipboard"
-        case .building: return "hammer"
-        case .inspecting: return "magnifyingglass"
-        }
-    }
 }
 
 /// A ring with the mascot in it and a short arc going round while it works.
@@ -557,9 +521,27 @@ struct RunSpinner: View {
                         .rotationEffect(.degrees(turn * 360))
                 }
             }
-            ThinkingCharacter(size: 22, activity: activity).foregroundStyle(.secondary)
+            ThinkingCharacter(size: 16, activity: activity).foregroundStyle(.secondary)
         }
-        .frame(width: 34, height: 34)
+        .frame(width: 24, height: 24)
+    }
+}
+
+/// A small ring with a short arc going round: the stage in progress.
+struct MiniSpinner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 1.5)
+            TimelineView(.animation(paused: reduceMotion)) { context in
+                let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
+                Circle().trim(from: 0, to: 0.25)
+                    .stroke(Color.primary.opacity(0.6), style: .init(lineWidth: 1.5, lineCap: .round))
+                    .rotationEffect(.degrees(turn * 360))
+            }
+        }
+        .frame(width: 14, height: 14)
     }
 }
 
@@ -572,10 +554,10 @@ struct EndMark: View {
     var body: some View {
         ZStack {
             Circle().stroke(colour, lineWidth: 1.5)
-            Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).foregroundStyle(colour)
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(colour)
         }
-        .frame(width: 30, height: 30)
-        .frame(width: 34, height: 34)
+        .frame(width: 22, height: 22)
+        .frame(width: 24, height: 24)
     }
 
     private var colour: Color {
@@ -596,40 +578,7 @@ struct EndMark: View {
     }
 }
 
-/// One segment for each stage so far: filled for one that is over, a dim
-/// pulse for the one in progress, orange for a stage with issues, red for a
-/// failed one. There is no number of stages to count towards (a run has as
-/// many as its checks and redesigns make), so the bar grows.
-struct StageBar: View {
-    let stages: [Stage]
-    let ticking: Bool
-    static let blue = Color(red: 0.36, green: 0.58, blue: 0.98)
-
-    var body: some View {
-        HStack(spacing: 4) {
-            ForEach(stages) { stage in
-                Capsule()
-                    .fill(fill(stage))
-                    .frame(height: 3)
-                    .opacity(stage.status == .running && ticking ? 0.55 : 1)
-            }
-        }
-        .animation(.snappy, value: stages.count)
-        .accessibilityHidden(true)
-    }
-
-    private func fill(_ stage: Stage) -> Color {
-        switch stage.status {
-        case .done: Self.blue
-        case .warning: .orange
-        case .failed: .red
-        case .stopped: Color.primary.opacity(0.25)
-        case .running: ticking ? Self.blue : Color.primary.opacity(0.25)
-        }
-    }
-}
-
-/// One finished stage (or the one in progress, dimmed): its icon, a line, and
+/// One finished stage (or the one in progress, dimmed): its status mark, a line, and
 /// how long it took. A stage with steps opens when it is clicked.
 struct StageRow: View {
     let stage: Stage
@@ -640,8 +589,8 @@ struct StageRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                icon.frame(width: 22)
+            HStack(spacing: 8) {
+                icon.frame(width: 24)
                 Text(line)
                     .foregroundStyle(live ? .secondary : .primary)
                     .lineLimit(1)
@@ -659,8 +608,8 @@ struct StageRow: View {
                         .frame(width: 10)
                 }
             }
-            .font(.system(size: 16))
-            .padding(.vertical, 8)
+            .font(.system(size: 15))
+            .padding(.vertical, 5)
             .contentShape(.rect)
             .onTapGesture { if !stage.details.isEmpty { withAnimation(.snappy) { expanded.toggle() } } }
 
@@ -670,8 +619,8 @@ struct StageRow: View {
                         DetailRow(detail: detail)
                     }
                 }
-                .padding(.leading, 34)
-                .padding(.bottom, 8)
+                .padding(.leading, 32)
+                .padding(.bottom, 6)
             }
         }
         .accessibilityElement(children: .combine)
@@ -683,14 +632,20 @@ struct StageRow: View {
         return stage.result.isEmpty ? stage.name : "\(stage.name) · \(stage.result)"
     }
 
+    /// A small status mark, as Claude Code's task list has: a ring that turns
+    /// for the one in progress, a tick when done, a triangle for issues.
     @ViewBuilder private var icon: some View {
         switch stage.status {
         case .warning:
-            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 13)).foregroundStyle(.orange)
         case .failed:
-            Image(systemName: "xmark.circle").foregroundStyle(.red)
+            Image(systemName: "xmark.circle").font(.system(size: 14)).foregroundStyle(.red)
+        case .stopped:
+            Image(systemName: "stop.circle").font(.system(size: 14)).foregroundStyle(.secondary)
+        case .running where ticking:
+            MiniSpinner()
         default:
-            Image(systemName: StageCard.symbol(for: stage)).foregroundStyle(.secondary)
+            Image(systemName: "checkmark.circle").font(.system(size: 14)).foregroundStyle(.tertiary)
         }
     }
 
