@@ -32,7 +32,9 @@ struct SidebarView: View {
 
     var body: some View {
         @Bindable var model = model
-        List(selection: $model.selection) {
+        // No `selection:` binding: the list would draw the system's accent
+        // colour on the chosen row. The row draws its own (`DesignRow`).
+        List {
             Section {
                 NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape(), width: 20, height: 20) }) { model.newDesign() }
                 if searching {
@@ -74,12 +76,12 @@ struct SidebarView: View {
                         dropped: { model.moveProject($0, onto: project.id) })
                     if project.expanded || !model.search.isEmpty {
                         let designs = inProject(project)
-                        ForEach(designs) { row($0).padding(.leading, 18) }
+                        ForEach(designs) { row($0).padding(.leading, DesignRowMetrics.nameInset) }
                         if designs.isEmpty && model.search.isEmpty {
                             Text("No designs")
                                 .font(sidebarFont)
                                 .foregroundStyle(.tertiary)
-                                .padding(.leading, 40)
+                                .padding(.leading, DesignRowMetrics.nameInset + 4)
                                 .frame(height: DesignRowMetrics.height)
                         }
                     }
@@ -190,8 +192,11 @@ struct SidebarView: View {
                   number: model.commandHeld ? model.goToKey(design.id) : nil) {
             menuItems(design)
         }
-        .tag(design.id)
+        .onTapGesture { model.selection = design.id }
         .contextMenu { menuItems(design) }
+        .accessibilityAddTraits(model.selection == design.id ? [.isButton, .isSelected] : .isButton)
+        // What a click does, for VoiceOver and the accessibility press.
+        .accessibilityAction { model.selection = design.id }
     }
 
     /// The same items behind the row's "…" and its right-click menu.
@@ -299,15 +304,21 @@ private struct ProjectRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if project.exists {
-                FolderGlyph(open: project.expanded)
-                    .foregroundStyle(.secondary)
-            } else {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
+            // Only the folder, its name and the space after it fold and open
+            // the project: a click on the buttons at the end is the button's.
+            HStack(spacing: 8) {
+                if project.exists {
+                    FolderGlyph(open: project.expanded)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                }
+                Text(project.name).lineLimit(1)
+                Spacer(minLength: 4)
             }
-            Text(project.name).lineLimit(1)
-            Spacer(minLength: 4)
+            .contentShape(.rect)
+            .onTapGesture(perform: toggle)
             Menu {
                 menuItems
             } label: {
@@ -329,10 +340,6 @@ private struct ProjectRow: View {
         .foregroundStyle(.primary)
         .frame(height: DesignRowMetrics.height)
         .contentShape(.rect)
-        .onTapGesture(perform: toggle)
-        // A folder is not a selection: the list would otherwise draw its
-        // highlight on the row each time it is opened or shut.
-        .selectionDisabled()
         .onHover { hovering = $0 }
         // Drag a folder to reorder it. The line shows where it will land.
         .overlay(alignment: .top) {
@@ -518,12 +525,12 @@ struct DesignRow<MenuItems: View>: View {
                 }
             }
         }
-        // The hover tint fills the row the way the selection does, a shade
-        // lighter, and never on the selected row, which keeps its own.
+        // The selected row is a neutral grey tint (never the system's accent
+        // colour); the pointer over any row tints it a shade lighter.
         .background {
-            if hovering && !selected {
+            if selected || hovering {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.055))
+                    .fill(Color.primary.opacity(selected ? 0.12 : 0.055))
                     .padding(.leading, -DesignRowMetrics.hoverLeading)
                     .padding(.trailing, -DesignRowMetrics.hoverTrailing)
             }
@@ -580,6 +587,10 @@ enum DesignRowMetrics {
     static let hoverTrailing: CGFloat = 8
     /// Every design row is exactly this tall, whatever is shown in it.
     static let height: CGFloat = 30
+    /// How far in a design row starts so its title is on the same line as the
+    /// folder names above it: the folder (21) and the gap after it (8), less
+    /// the row's own 4.
+    static let nameInset: CGFloat = 25
 }
 
 /// A project's folder: shut while its designs are folded away, open while they

@@ -83,6 +83,27 @@ struct SidebarRowTests {
 
     // MARK: Hover: tint, age and "…"
 
+    /// The sidebar draws its own selection (the list's would be the system's
+    /// accent colour), titles sit on the folder names' line, and a click on a
+    /// folder's buttons is not a click on the folder.
+    @Test func selectionIsNeutralTitlesAlignAndFolderButtonsAreTheirOwn() throws {
+        let sidebar = try Self.source("SidebarView.swift")
+        #expect(!sidebar.contains("List(selection:"), "no system selection highlight")
+        #expect(sidebar.contains(".onTapGesture { model.selection = design.id }"))
+        #expect(!sidebar.contains(".tag(design.id)"))
+        #expect(sidebar.contains("row($0).padding(.leading, DesignRowMetrics.nameInset)"), "titles in line with the folder names")
+        // Folder (21) + gap (8), less the design row's own 4.
+        let folderWidth: CGFloat = 21, gap: CGFloat = 8, rowInset: CGFloat = 4
+        #expect(DesignRowMetrics.nameInset == folderWidth + gap - rowInset)
+        let project = try #require(sidebar.range(of: "private struct ProjectRow"))
+        let body = String(sidebar[project.upperBound...].prefix(2600))
+        let tap = try #require(body.range(of: ".onTapGesture(perform: toggle)"))
+        let button = try #require(body.range(of: "Button(action: newDesign)"))
+        #expect(tap.lowerBound < button.lowerBound, "only the folder and its name fold it, not the buttons after them")
+        let chat = try Self.source("ConversationView.swift")
+        #expect(!chat.contains("ParameterList(design"), "no parameters above the message box")
+    }
+
     @Test func theAgeAndMenuAreOnlyUnderThePointer() throws {
         let sidebar = try Self.source("SidebarView.swift")
         let row = try #require(sidebar.range(of: "struct DesignRow"))
@@ -92,7 +113,8 @@ struct SidebarRowTests {
         let menu = try #require(body.range(of: "Menu { menuItems }"))
         #expect(age.lowerBound > hover.lowerBound, "the age is drawn only while the pointer is over the row")
         #expect(menu.lowerBound > hover.lowerBound)
-        #expect(body.contains("if hovering && !selected"), "the selected row keeps its own colour")
+        #expect(body.contains("if selected || hovering"), "the selected row has its own neutral tint")
+        #expect(body.contains("Color.primary.opacity(selected ? 0.12 : 0.055)"), "grey, never the system accent")
         // The "…" and the right-click menu are the same items.
         #expect(sidebar.components(separatedBy: "menuItems(design)").count - 1 == 2)
     }

@@ -77,8 +77,6 @@ struct ConversationView: View {
 
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
-                // The parameters live here: the part's pane no longer carries them.
-                ParameterList(design: design)
                 StatusBanner()
                 Composer(placeholder: placeholder)
             }
