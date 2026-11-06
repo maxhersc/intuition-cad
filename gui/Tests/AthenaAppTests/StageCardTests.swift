@@ -107,4 +107,22 @@ struct StageCardTests {
         }
         _ = try #require(DesignWindowRenderTests.render(model, as: "chat-fade", size: CGSize(width: 900, height: 700)))
     }
+
+    /// Scrolled far up, a round button goes to the bottom again, as in Claude
+    /// Code: shown past a distance, above the message box, and drawn.
+    @Test func aButtonGoesBackToTheBottomWhenScrolledFarUp() throws {
+        #expect(!JumpToBottomButton.isFarUp(gap: 0))
+        #expect(!JumpToBottomButton.isFarUp(gap: JumpToBottomButton.distance))
+        #expect(JumpToBottomButton.isFarUp(gap: JumpToBottomButton.distance + 1))
+        let source = try SidebarRowTests.source("ConversationView.swift")
+        #expect(source.contains("if scrolledFarUp {"))
+        #expect(source.contains("proxy.scrollTo(\"bottom\", anchor: .bottom)"))
+        #expect(source.contains("\"arrow.down\""))
+        let model = AppModel(live: false)
+        for dark in [false, true] {
+            _ = try #require(DesignWindowRenderTests.render(
+                model, as: "jump-button\(dark ? "-dark" : "")", dark: dark, size: CGSize(width: 200, height: 120),
+                root: AnyView(ZStack { Ground.chat; JumpToBottomButton {} }.frame(width: 200, height: 120))))
+        }
+    }
 }

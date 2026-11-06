@@ -41,43 +41,62 @@ struct ConversationView: View {
     let design: Design
     /// How tall the scroll view is, so the conversation can fill it.
     @State private var viewportHeight: CGFloat = 0
+    /// The newest message is out of sight: the jump-to-bottom button shows.
+    @State private var scrolledFarUp = false
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(design.items) { item in
-                        ItemView(item: item, design: design)
+            ZStack(alignment: .bottom) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(design.items) { item in
+                            ItemView(item: item, design: design)
+                        }
+                        if showsThinking {
+                            ThinkingRow()
+                        }
+                        Color.clear.frame(height: 1).id("bottom")
                     }
-                    if showsThinking {
-                        ThinkingRow()
-                    }
-                    Color.clear.frame(height: 1).id("bottom")
+                    .font(readingFont)
+                    .padding(.leading, ChatMargins.side)
+                    .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
+                    .padding(.top, 16)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: columnWidth)
+                    .frame(maxWidth: .infinity)
+                    // Never shorter than the window, with the messages starting at
+                    // the top of it like a page. The system draws a separator where
+                    // the content starts, so content shorter than the window must
+                    // still begin at the window's top, under the title. Once it is
+                    // taller the view follows the newest message at the bottom.
+                    .frame(minHeight: viewportHeight, alignment: .top)
                 }
-                .font(readingFont)
-                .padding(.leading, ChatMargins.side)
-                .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
-                .padding(.top, 16)
-                .padding(.bottom, 24)
-                .frame(maxWidth: columnWidth)
-                .frame(maxWidth: .infinity)
-                // Never shorter than the window, with the messages starting at
-                // the top of it like a page. The system draws a separator where
-                // the content starts, so content shorter than the window must
-                // still begin at the window's top, under the title. Once it is
-                // taller the view follows the newest message at the bottom.
-                .frame(minHeight: viewportHeight, alignment: .top)
+                // The title bar turns to glass while messages are under it.
+                .chatEdge()
+                .onScrollGeometryChange(for: Bool.self, of: {
+                    // How far the newest message is below the bottom of the view
+                    // (measured: 0 at the end, with the bar's inset above it).
+                    JumpToBottomButton.isFarUp(gap: $0.contentSize.height - $0.containerSize.height
+                                                    - $0.contentOffset.y - $0.contentInsets.top)
+                }) { _, far in scrolledFarUp = far }
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: design.items.count) {
+                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+                .onChange(of: showsThinking) { _, shown in
+                    if shown { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                }
+                // Scrolled far up: one press goes back to the newest message.
+                if scrolledFarUp {
+                    JumpToBottomButton {
+                        withAnimation(.smooth) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                    .padding(.bottom, 14)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                }
             }
-            // The title bar turns to glass while messages are under it.
-            .chatEdge()
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { viewportHeight = $0 }
-            .defaultScrollAnchor(.bottom)
-            .onChange(of: design.items.count) {
-                withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            .onChange(of: showsThinking) { _, shown in
-                if shown { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-            }
+            .animation(.snappy(duration: 0.2), value: scrolledFarUp)
         }
 
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -126,6 +145,29 @@ struct ConversationView: View {
         case .waiting: "Answer Athena"
         default: "Describe a change"
         }
+    }
+}
+
+/// A round button over the chat, above the message box, for when the reader
+/// has scrolled far up: one press goes to the bottom, as in Claude Code.
+struct JumpToBottomButton: View {
+    let action: () -> Void
+    /// How far from the end the chat has to be scrolled for the button to show.
+    static let distance: CGFloat = 240
+
+    static func isFarUp(gap: CGFloat) -> Bool { gap > distance }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                .background(Ground.raised, in: .circle)
+                .overlay(Circle().strokeBorder(Ground.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Scroll to the latest message")
     }
 }
 
