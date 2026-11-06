@@ -41,6 +41,7 @@ struct Stage: Identifiable, Codable, Hashable {
     var pendingCode: String?
 
     var seconds: Int { Int((ended ?? .now).timeIntervalSince(started)) }
+    var duration: TimeInterval { max(0, (ended ?? .now).timeIntervalSince(started)) }
 }
 
 struct Run: Codable, Hashable {
