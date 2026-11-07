@@ -36,14 +36,28 @@ SRC = pl.ROOT / pl.SOURCES_FILE
 # ═══════════════════════════════════════════════════════════════════════════
 section("the shipped library loads whole")
 check("it loads with no problem", not LIB.problems, LIB.problems[:3])
-check("33 entries: 7 screws, 5 button heads, 7 nuts, 7 washers, 7 hole sheets",
-      len(LIB.entries) == 33, len(LIB.entries))
-by = lambda prefix: sorted(e for e in LIB.entries if e.startswith(prefix))
+# The first slice's 33 entries, by id. The library grows family by family
+# (PARTS_LIBRARY.md, step 4), each family with its own note and test, so the
+# counts below are held over THIS set and a new family never edits them.
+FIRST = {f"{std}-m{s}" for std in ("iso-4762", "iso-4032", "iso-7089")
+         for s in ("2", "2.5", "3", "4", "5", "6", "8")}
+FIRST |= {f"iso-7380-1-m{s}" for s in ("3", "4", "5", "6", "8")}
+FIRST |= {f"iso-273-m{s}-holes" for s in ("2", "2.5", "3", "4", "5", "6", "8")}
+check("the first slice's 33 entries are all there: 7 screws, 5 button heads, 7 nuts, "
+      "7 washers, 7 hole sheets", len(FIRST) == 33 and FIRST <= set(LIB.entries),
+      sorted(FIRST - set(LIB.entries)))
+FIRST_LIB = pl.Library()
+FIRST_LIB.entries = {i: LIB.entries[i] for i in sorted(FIRST & set(LIB.entries))}
+FIRST_SOURCES = {s for e in FIRST_LIB.entries.values() for p in e["params"].values()
+                 for s in (p.get("source") or []) + (p.get("tol_source") or [])}
+FIRST_LIB.sources = {s: LIB.sources[s] for s in FIRST_SOURCES if s in LIB.sources}
+by = lambda prefix: sorted(e for e in FIRST if e.startswith(prefix))
 check("  seven ISO 4762 sizes M2 to M8", len(by("iso-4762-")) == 7, by("iso-4762-"))
 check("  five ISO 7380-1 sizes, M3 to M8 (the table starts at M3)",
       by("iso-7380-1-") == [f"iso-7380-1-m{n}" for n in ("3", "4", "5", "6", "8")], by("iso-7380-1-"))
-check("  every entry is a fastener", {e["category"] for e in LIB.entries.values()} == {"fastener"})
-solid = sorted(i for i, e in LIB.entries.items() if e.get("body"))
+check("  every first-slice entry is a fastener",
+      {e["category"] for e in FIRST_LIB.entries.values()} == {"fastener"})
+solid = sorted(i for i, e in FIRST_LIB.entries.items() if e.get("body"))
 check("  20 entries carry a solid: screws, nuts and washers with every number they need",
       len(solid) == 20 and all(i.startswith(("iso-4762-", "iso-4032-", "iso-7089-")) for i in solid),
       solid)
@@ -53,11 +67,17 @@ cited = {s for e in LIB.entries.values() for p in e["params"].values()
          for s in (p.get("source") or []) + (p.get("tol_source") or [])}
 check("every source in the table is cited by something", cited == set(LIB.sources),
       sorted(set(LIB.sources) ^ cited))
-check("every source says where and when it was read",
-      all(s["url"].startswith("https://") and s["retrieved"] == "2026-10-28"
-          for s in LIB.sources.values()))
-check("every source is recorded as facts, none as unstated or forbidden",
-      {s["redistribution"] for s in LIB.sources.values()} == {"facts"})
+check("every source says where and when it was read (an https URL and an ISO date)",
+      all(s["url"].startswith("https://")
+          and re.fullmatch(r"20\d\d-[01]\d-[0-3]\d", str(s.get("retrieved", "")))
+          for s in LIB.sources.values()),
+      sorted(i for i, s in LIB.sources.items() if not s["url"].startswith("https://")))
+check("  the first slice's sources were all read on 2026-10-28",
+      FIRST_LIB.sources and all(s["retrieved"] == "2026-10-28" for s in FIRST_LIB.sources.values()))
+check("every source is recorded as facts or permitted, none as unstated or forbidden",
+      {s["redistribution"] for s in LIB.sources.values()} <= set(pl.REDISTRIBUTION))
+check("  the first slice's are all facts",
+      {s["redistribution"] for s in FIRST_LIB.sources.values()} == {"facts"})
 check("no engineersedge source: the site banned the fetch, so none of it is used",
       not any("engineersedge" in s["url"] for s in LIB.sources.values()))
 files = sorted(p for p in pl.ROOT.rglob("*.json") if p.name != pl.SOURCES_FILE)
@@ -65,7 +85,8 @@ check("every file's name is its entry's id", all(
     json.loads(f.read_text())["id"] == f.stem for f in files))
 statuses = [p["status"] for e in LIB.entries.values() for p in e["params"].values()]
 check("every value has a status from the note's list", set(statuses) <= set(pl.STATUSES), set(statuses))
-check("most values are verified and some are single-source (an honest mix)",
+statuses = [p["status"] for e in FIRST_LIB.entries.values() for p in e["params"].values()]
+check("most first-slice values are verified and some are single-source (an honest mix)",
       statuses.count("verified") > 150 and 0 < statuses.count("single-source") < 10,
       (statuses.count("verified"), statuses.count("single-source")))
 
