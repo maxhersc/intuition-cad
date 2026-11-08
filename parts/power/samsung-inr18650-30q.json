@@ -1,0 +1,17 @@
+{
+  "id": "samsung-inr18650-30q",
+  "name": "Samsung SDI INR18650-30Q lithium-ion cell",
+  "aliases": [
+    "Samsung 30Q 18650 cell",
+    "INR18650-30Q cell",
+    "Samsung INR18650-30Q battery"
+  ],
+  "category": "power",
+  "status": "proposed",
+  "revision": "Samsung SDI INR18650-30Q, no revision read",
+  "variants": [],
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "The only copy of the specification that was read is a Samsung SDI document marked Confidential Proprietary, shared on a forum; its terms do not allow the figures to be recorded, so the entry waits for a public datasheet."
+}

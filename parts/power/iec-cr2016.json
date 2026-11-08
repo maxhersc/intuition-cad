@@ -1,0 +1,164 @@
+{
+  "id": "iec-cr2016",
+  "name": "CR2016 lithium coin cell",
+  "category": "power",
+  "status": "active",
+  "aliases": [
+    "CR2016 coin cell",
+    "CR2016 battery",
+    "CR2016 button cell",
+    "CR2016 lithium battery",
+    "CR2016 3V coin cell"
+  ],
+  "revision": "IEC designation CR2016, maximum envelope as in Panasonic's datasheet (as of February 2026)",
+  "variants": [],
+  "frame": "The cell's axis is Z; the negative (flat can) end is Z=0 and the cell extends to +Z. The solid is the maximum envelope, a plain cylinder: the cap's rim and the polarity step are not modelled.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "dia",
+      "z0": 0,
+      "z1": "height"
+    }
+  ],
+  "params": {
+    "dia": {
+      "value": 20.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pwr-panasonic-cr2016",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "note": "maximum diameter"
+    },
+    "height": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pwr-panasonic-cr2016",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "note": "maximum height"
+    },
+    "mass_typ": {
+      "value": 1.6,
+      "unit": "g",
+      "tol": null,
+      "source": [
+        "pwr-panasonic-cr2016"
+      ],
+      "status": "single-source",
+      "note": "Panasonic: approximately, without tabs"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the flat end at z=0 (the flat can end); the axis points out of the cell, toward what it rests on",
+      "params": [
+        "dia"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-panasonic-cr2016",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "height"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the other flat end, at the cell's full height",
+      "params": [
+        "dia",
+        "height"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-panasonic-cr2016",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    },
+    {
+      "name": "shaft",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "dia",
+      "note": "the cell's own axis: it lines up with a round pocket or tube it sits in (the cell is the maximum envelope, so a real cell is a little smaller)",
+      "params": [
+        "dia"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-panasonic-cr2016",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "pwr-panasonic-cr2016": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Panasonic",
+      "title": "CR2016 CR Coin-type Lithium Battery datasheet (Panasonic Energy, as of February 2026)",
+      "url": "https://energy.panasonic.com/dam/master/pdf/en/datasheet/lithium/CR2016_Datasheet_EN.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p.1, Specifications: Dimensions (Max.) and Weight",
+      "redistribution": "facts",
+      "licence": "datasheet 'for descriptive purposes only'; dimensions recorded as facts, none of the document reproduced"
+    },
+    "pwr-wikipedia-battery-sizes": {
+      "kind": "reference-table",
+      "publisher": "Wikimedia Foundation",
+      "title": "List of battery sizes (Wikipedia), tables of IEC-designated cell sizes",
+      "url": "https://en.wikipedia.org/wiki/List_of_battery_sizes",
+      "retrieved": "2026-11-07",
+      "pages": "the table row of the cell; the page gives no tolerances",
+      "redistribution": "facts",
+      "licence": "CC BY-SA 4.0 page; only the dimension figures are recorded, cited, none of the text"
+    }
+  },
+  "notes": "Panasonic gives CR2016 as Diameter(Max.) 20.0 mm and Height(Max.) 1.6 mm; Wikipedia's size table gives 20.0 x 1.6. Makers' real cells are within these maxima; no minimum or tolerance was read, so tol is null."
+}

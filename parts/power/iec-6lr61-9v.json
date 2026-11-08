@@ -1,0 +1,104 @@
+{
+  "id": "iec-6lr61-9v",
+  "name": "9V alkaline battery 6LR61",
+  "category": "power",
+  "status": "active",
+  "aliases": [
+    "9V battery",
+    "9V battery 6LR61",
+    "PP3 battery",
+    "9 volt battery",
+    "6LR61 battery"
+  ],
+  "revision": "IEC designation 6LR61 (9V, PP3), maximum envelope as in Energizer's 522 datasheet",
+  "variants": [],
+  "frame": "Box envelope only: the snap terminals' height is not included. No solid is defined (a rectangular body is not a library shape yet).",
+  "params": {
+    "box_height": {
+      "value": 48.5,
+      "unit": "mm",
+      "tol": [
+        -2.0,
+        0.0
+      ],
+      "source": [
+        "pwr-energizer-522",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "pwr-energizer-522"
+      ],
+      "note": "maximum; the long side, terminals excluded"
+    },
+    "box_length": {
+      "value": 26.5,
+      "unit": "mm",
+      "tol": [
+        -2.0,
+        0.0
+      ],
+      "source": [
+        "pwr-energizer-522",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "pwr-energizer-522"
+      ],
+      "note": "maximum; the wider of the two sections"
+    },
+    "box_width": {
+      "value": 17.5,
+      "unit": "mm",
+      "tol": [
+        -2.0,
+        0.0
+      ],
+      "source": [
+        "pwr-energizer-522",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "pwr-energizer-522"
+      ],
+      "note": "maximum; the thinner of the two sections"
+    },
+    "mass_typ": {
+      "value": 45.0,
+      "unit": "g",
+      "tol": null,
+      "source": [
+        "pwr-energizer-522"
+      ],
+      "status": "single-source",
+      "note": "Energizer typical weight"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "pwr-energizer-522": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Energizer",
+      "title": "Energizer 522 (9V, IEC 6LR61) alkaline product datasheet",
+      "url": "https://data.energizer.com/pdfs/522.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p.1, Industry Standard Dimensions drawing (maximum values); Typical Weight",
+      "redistribution": "facts",
+      "licence": "product datasheet (522); 'Contents herein do not constitute a warranty'; dimensions recorded as facts, none of the document reproduced; the file was read from the hosting URL given"
+    },
+    "pwr-wikipedia-battery-sizes": {
+      "kind": "reference-table",
+      "publisher": "Wikimedia Foundation",
+      "title": "List of battery sizes (Wikipedia), tables of IEC-designated cell sizes",
+      "url": "https://en.wikipedia.org/wiki/List_of_battery_sizes",
+      "retrieved": "2026-11-07",
+      "pages": "the table row of the cell; the page gives no tolerances",
+      "redistribution": "facts",
+      "licence": "CC BY-SA 4.0 page; only the dimension figures are recorded, cited, none of the text"
+    }
+  },
+  "notes": "Energizer's drawing prints the limits 48.50/46.50, 26.50/24.50 and 17.50/15.50 without names; Wikipedia's table names the maxima height 48.5, length 26.5, width 17.5, which is how they are labelled here. The drawing's other figures (12.95/12.45 and 46.40) are not recorded: their meaning is not stated in the text read."
+}

@@ -1,0 +1,147 @@
+{
+  "id": "panasonic-ncr18650b",
+  "name": "Panasonic NCR18650B lithium-ion cell",
+  "category": "power",
+  "status": "active",
+  "aliases": [
+    "Panasonic NCR18650B 18650 cell",
+    "NCR18650B cell",
+    "NCR18650B battery"
+  ],
+  "revision": "Panasonic NCR18650B datasheet, VERSION 13.11 R1, unprotected cell with tube",
+  "variants": [],
+  "frame": "The cell's axis is Z; the negative end is Z=0 and the cell extends to +Z. Maximum envelope, a plain cylinder: the button's step is not modelled. A protected cell with a circuit board is longer and is a different part.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "dia",
+      "z0": 0,
+      "z1": "overall_length"
+    }
+  ],
+  "params": {
+    "dia": {
+      "value": 18.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pwr-panasonic-ncr18650b"
+      ],
+      "status": "single-source",
+      "note": "maximum, with tube"
+    },
+    "overall_length": {
+      "value": 65.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pwr-panasonic-ncr18650b"
+      ],
+      "status": "single-source",
+      "note": "maximum, with tube"
+    },
+    "mass_max": {
+      "value": 48.5,
+      "unit": "g",
+      "tol": null,
+      "source": [
+        "pwr-panasonic-ncr18650b"
+      ],
+      "status": "single-source",
+      "note": "maximum"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the flat end at z=0 (the negative end); the axis points out of the cell, toward what it rests on",
+      "params": [
+        "dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "pwr-panasonic-ncr18650b"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "overall_length"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the other flat end, at the cell's full height",
+      "params": [
+        "dia",
+        "overall_length"
+      ],
+      "status": "single-source",
+      "source": [
+        "pwr-panasonic-ncr18650b"
+      ]
+    },
+    {
+      "name": "shaft",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "dia",
+      "note": "the cell's own axis: it lines up with a round pocket or tube it sits in (the cell is the maximum envelope, so a real cell is a little smaller)",
+      "params": [
+        "dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "pwr-panasonic-ncr18650b"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "pwr-panasonic-ncr18650b": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Panasonic",
+      "title": "NCR18650B lithium-ion datasheet (Panasonic / SANYO Energy, copy hosted by Texas Instruments E2E)",
+      "url": "https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/Panasonic-NCR18650B-datasheet.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p.1, Specifications and Dimensions: Max. 18.5 mm, Max. 65.3 mm, Weight (max.) 48.5 g",
+      "redistribution": "facts",
+      "licence": "datasheet 'for descriptive purposes only'; dimensions recorded as facts, none of the document reproduced"
+    }
+  },
+  "notes": "One source only (no second kind or publisher read), so single-source. The datasheet's unnamed 6.6 mm figure (the button) is not recorded. Resellers list 18.25 to 18.5 mm and 65.1 to 65.3 mm for the same cell; the datasheet maximum is used."
+}
