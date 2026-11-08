@@ -1,0 +1,103 @@
+{
+  "id": "gt2-pulley-20t-5mm",
+  "name": "GT2 20 tooth pulley, 5 mm bore, 6 mm belt (Adafruit 1251)",
+  "aliases": [
+    "GT2 20 tooth pulley 5 mm bore",
+    "GT2 20T pulley",
+    "GT2 20 tooth timing pulley"
+  ],
+  "category": "motion",
+  "status": "active",
+  "revision": "Adafruit product 1251 (aluminium, two set screws; listed no longer stocked)",
+  "variants": [],
+  "frame": "Pulley axis is Z, centred; the bore runs through along Z.",
+  "params": {
+    "tooth_count": {
+      "value": 20,
+      "unit": "count",
+      "tol": null,
+      "source": [
+        "adafruit-1251"
+      ],
+      "status": "single-source"
+    },
+    "bore_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "adafruit-1251"
+      ],
+      "status": "single-source"
+    },
+    "flange_dia": {
+      "value": 16.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "adafruit-1251"
+      ],
+      "status": "single-source",
+      "note": "the page's 'outer edge diameter'"
+    },
+    "tooth_section_dia": {
+      "value": 12.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "adafruit-1251"
+      ],
+      "status": "single-source",
+      "note": "top of a tooth to the top of the opposite tooth"
+    },
+    "overall_length": {
+      "value": 16.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "adafruit-1251"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "bore_dia",
+      "params": [
+        "bore_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "adafruit-1251"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "adafruit-1251": {
+      "kind": "distributor-table",
+      "publisher": "Adafruit Industries",
+      "title": "Aluminum GT2 Timing Pulley - 6mm Belt - 20 Tooth - 5mm Bore (product 1251)",
+      "url": "https://www.adafruit.com/product/1251",
+      "retrieved": "2026-11-07",
+      "pages": "product description (page says the item is no longer stocked)",
+      "redistribution": "facts",
+      "licence": "A distributor's product page. The numbers are recorded as facts with this citation; no text is reproduced."
+    }
+  },
+  "notes": "ONE VENDOR'S PULLEY: GT2 pulleys of the same tooth count differ by vendor (outer diameters of 15, 16 and 16.8 mm for a 20T were seen in search results, not fetched), so this entry names Adafruit's. Hub diameter and flange thickness are not given on the page and are not entered. No body: the toothed section, hub and flanges are not a single cylinder. Pitch diameter of a 20T 2 mm pulley is 20 x 2 / pi = 12.73 mm, consistent with the 12.2 mm tooth-tip figure."
+}

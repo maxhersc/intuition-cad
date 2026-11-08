@@ -1,0 +1,351 @@
+{
+  "id": "nema17-42-frame",
+  "name": "NEMA 17 stepper motor, 42 mm frame (mounting face)",
+  "aliases": [
+    "NEMA 17 stepper motor",
+    "NEMA 17 motor frame",
+    "NEMA 17 42 mm stepper mounting face"
+  ],
+  "category": "motion",
+  "status": "active",
+  "revision": "NEMA 17 mounting face as drawn by Bondtech 13003 rev A; Keshuo and Designparams agree",
+  "variants": [],
+  "frame": "Z=0 is the mounting face with the pilot boss standing up to +Z and the shaft along +Z; the body extends to -Z; the face is centred on X and Y.",
+  "params": {
+    "body_square": {
+      "value": 42.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003",
+        "designparams-nema",
+        "pololu-2267"
+      ],
+      "status": "verified",
+      "note": "Bondtech draws it as 42.3 MAX; Keshuo says 42 and the inch figure is 1.7 in."
+    },
+    "hole_spacing": {
+      "value": 31.0,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "bondtech-13003"
+      ]
+    },
+    "hole_half": {
+      "value": 15.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "formula": "hole_spacing / 2"
+    },
+    "hole_minus_half": {
+      "value": -15.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "formula": "0 - hole_spacing / 2"
+    },
+    "thread_dia": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "note": "M3, four holes"
+    },
+    "thread_depth_min": {
+      "value": 4.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003"
+      ],
+      "status": "single-source"
+    },
+    "pilot_dia": {
+      "value": 22.0,
+      "unit": "mm",
+      "tol": [
+        -0.05,
+        0.0
+      ],
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "bondtech-13003"
+      ]
+    },
+    "pilot_height": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "bondtech-13003"
+      ],
+      "status": "single-source"
+    },
+    "shaft_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": [
+        -0.012,
+        0.0
+      ],
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema",
+        "pololu-2267"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "bondtech-13003"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "pilot",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "pilot_dia",
+      "params": [
+        "pilot_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "note": "the centring boss on the mounting face, seen as a plug into a plate's \u00d822 hole"
+    },
+    {
+      "name": "shaft",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "shaft_dia",
+      "params": [
+        "shaft_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema",
+        "pololu-2267"
+      ],
+      "note": "the output shaft, origin on the mounting face; its length and D-flat are the maker's and are not entered"
+    },
+    {
+      "name": "mount_hole_1",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_half",
+          "hole_half",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "params": [
+        "hole_half",
+        "hole_minus_half",
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "note": "mounting face is Z=0; the hole runs into the motor, -Z (M3 tapped)"
+    },
+    {
+      "name": "mount_hole_2",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_minus_half",
+          "hole_half",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "params": [
+        "hole_half",
+        "hole_minus_half",
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "note": "mounting face is Z=0; the hole runs into the motor, -Z (M3 tapped)"
+    },
+    {
+      "name": "mount_hole_3",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_minus_half",
+          "hole_minus_half",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "params": [
+        "hole_half",
+        "hole_minus_half",
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "note": "mounting face is Z=0; the hole runs into the motor, -Z (M3 tapped)"
+    },
+    {
+      "name": "mount_hole_4",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_half",
+          "hole_minus_half",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "params": [
+        "hole_half",
+        "hole_minus_half",
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "bondtech-13003",
+        "keshuo-nema17",
+        "designparams-nema"
+      ],
+      "note": "mounting face is Z=0; the hole runs into the motor, -Z (M3 tapped)"
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "bondtech-13003": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Bondtech AB",
+      "title": "Nema 17 Stepper Motor, drawing 13003 rev A (Bondtech title block; copy hosted on forum.duet3d.com)",
+      "url": "https://forum.duet3d.com/assets/uploads/files/1643550366231-13003-nema17-25mm.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 1, dimensions drawing (unit mm)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet; its terms (read 2026-11-07) say nothing about reusing dimensions, and the page carries an all-rights-reserved notice. The numbers are recorded as facts with this citation, per the owner's decision for step 4; no text or drawing is reproduced."
+    },
+    "keshuo-nema17": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Shenzhen Keshuo Motor Co., Ltd.",
+      "title": "NEMA 17 Stepper Motor Dimensions, Specs & Applications (Keshuo Motor)",
+      "url": "https://www.motormicro.com/nema-17-dimensions-size-chart-specs-guide",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet; its terms (read 2026-11-07) say nothing about reusing dimensions, and the page carries an all-rights-reserved notice. The numbers are recorded as facts with this citation, per the owner's decision for step 4; no text or drawing is reproduced."
+    },
+    "designparams-nema": {
+      "kind": "reference-table",
+      "publisher": "Designparams",
+      "title": "NEMA (Designparams parts: motors)",
+      "url": "https://designparams.com/parts/motors/nema-17/",
+      "retrieved": "2026-11-07",
+      "pages": "NEMA Size Comparison table",
+      "redistribution": "facts",
+      "licence": "A third-party table of NEMA frame dimensions; no terms stated beyond an all-rights notice. The numbers are recorded as facts with this citation; no text is reproduced."
+    },
+    "pololu-2267": {
+      "kind": "distributor-table",
+      "publisher": "Pololu Corporation",
+      "title": "Pololu product 2267 (NEMA 17 stepper motor), specs tab",
+      "url": "https://www.pololu.com/product/2267/specs",
+      "retrieved": "2026-11-07",
+      "pages": "Size line",
+      "redistribution": "facts",
+      "licence": "A distributor's product specification. The number is recorded as a fact with this citation; no text is reproduced."
+    }
+  },
+  "notes": "ONE ENTRY FOR THE FRAME, NOT A MOTOR: body length, shaft length and the D-flat vary by model and are not entered (shaft lengths seen: 20 mm Bondtech 13003, 22 mm joy-it NEMA17-06 datasheet, 24 mm as a vendor listing; the flat is 4 mm wide on the joy-it only). Bondtech draws the 42.3 square as a maximum; Keshuo gives 42; the inch frame is 1.7 in. One source (hallikainen.org) gives bolt holes as 4-40 UNC; the three here and Bondtech's drawing say M3. No body: a square motor is not a cylinder or hex prism."
+}
