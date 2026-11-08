@@ -1,0 +1,82 @@
+{
+  "id": "as568-024",
+  "name": "AS568-024 O-ring, 28.30 x 1.78 mm",
+  "aliases": [
+    "AS568-024 O-ring",
+    "O-ring 024",
+    "AS568-024"
+  ],
+  "category": "interface",
+  "status": "active",
+  "revision": "AS568 dash size (identical to ISO 3601-1 Class A, as Trelleborg's catalogue, edition July 2022, states); tolerances as printed in that table",
+  "variants": [],
+  "frame": "Not a solid: a torus is not representable. The numbers of one standard O-ring: inside diameter and cross-section (the ring's wire diameter).",
+  "params": {
+    "inside_dia": {
+      "value": 28.3,
+      "unit": "mm",
+      "tol": [
+        -0.25,
+        0.25
+      ],
+      "source": [
+        "trelleborg-as568",
+        "sealanddesign-as568"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "trelleborg-as568",
+        "sealanddesign-as568"
+      ]
+    },
+    "cross_section": {
+      "value": 1.78,
+      "unit": "mm",
+      "tol": [
+        -0.08,
+        0.08
+      ],
+      "source": [
+        "trelleborg-as568",
+        "sealanddesign-as568"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "trelleborg-as568",
+        "sealanddesign-as568"
+      ]
+    },
+    "outside_dia": {
+      "value": 31.86,
+      "unit": "mm",
+      "tol": null,
+      "status": "verified",
+      "formula": "inside_dia + 2 * cross_section"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "trelleborg-as568": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Trelleborg Sealing Solutions",
+      "title": "AS568 O-Rings catalogue, Edition July 2022, Table 3: AS568 / ISO 3601-1 Class A O-Rings, inch and metric (read from a copy of the catalogue hosted at seauto.es; the cover and page footers are Trelleborg's)",
+      "url": "https://seauto.es/wp-content/uploads/2023/12/trelleborg-AS568_o-rings_en.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pp. 8-12, Table 3",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The page footer says the catalogue may not be reproduced without permission; the numbers are recorded as facts with this citation and none of the catalogue's text or layout is reproduced (owner's decision, PARTS_LIBRARY.md step 4)."
+    },
+    "sealanddesign-as568": {
+      "kind": "distributor-table",
+      "publisher": "Seal & Design, Inc.",
+      "title": "O-Ring Sizes (AS568 size table: nominal and actual inch and millimetre ID and cross-section with tolerances)",
+      "url": "https://www.sealanddesign.com/?p=22726",
+      "retrieved": "2026-11-07",
+      "pages": "the page's AS568 size table",
+      "redistribution": "facts",
+      "licence": "A distributor's table of a standard's dimensions. The page states only a copyright notice and no terms of use; the numbers are recorded as facts with this citation and the page's text is not reproduced."
+    }
+  },
+  "notes": "Published in inches as ID 1.114 in +/-0.010, cross-section 0.070 in +/-0.003; the millimetre values here are as the two sources print them (Trelleborg Table 3, Seal & Design's AS568 table), not converted from the inches. Trelleborg states these are ISO 3601-1 Class A, identical to AS568. Apple Rubber's gland guide (a third publisher, same kind as Trelleborg, so it does not make a value verified) prints the same inch ID. outside_dia is the inside diameter plus twice the cross-section (a derived reference value, not printed by the sources). A torus is not representable as a solid here, so the entry has no body; the groove it sits in is the matching o-ring-groove-cs-* entry."
+}
