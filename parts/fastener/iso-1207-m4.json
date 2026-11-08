@@ -1,0 +1,192 @@
+{
+  "id": "iso-1207-m4",
+  "name": "ISO 1207 M4 slotted cheese head screw",
+  "aliases": [
+    "M4 ISO 1207",
+    "M4 ISO 1207 slotted cheese head screw",
+    "M4 ISO 1207 cheese head screw",
+    "M4 ISO 1207 slotted cylinder head screw"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 1207 as tabulated by fasten.it (DIN EN ISO 1207, 10/2011 edition) and Fasteners.eu (edition not stated); product grade A, coarse pitch",
+  "variants": [],
+  "frame": "Screw axis is Z; the underside of the head is Z=0 and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso1207",
+        "fasteners-eu-iso1207"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso1207",
+        "fasteners-eu-iso1207"
+      ],
+      "status": "verified"
+    },
+    "head_dia": {
+      "value": 7.0,
+      "unit": "mm",
+      "tol": [
+        -0.22,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso1207",
+        "fasteners-eu-iso1207"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso1207"
+      ],
+      "note": "dk nominal = max; the lower deviation is dk min from the Fasteners.eu table"
+    },
+    "head_height": {
+      "value": 2.6,
+      "unit": "mm",
+      "tol": [
+        -0.14,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso1207",
+        "fasteners-eu-iso1207"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso1207"
+      ],
+      "note": "k nominal = max; the lower deviation is k min from the Fasteners.eu table"
+    },
+    "slot_width": {
+      "value": 1.2,
+      "unit": "mm",
+      "tol": [
+        0.06,
+        0.31
+      ],
+      "source": [
+        "fastenit-iso1207",
+        "fasteners-eu-iso1207"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso1207"
+      ],
+      "note": "n nominal; deviations are n min and n max from the Fasteners.eu table"
+    },
+    "slot_depth_min": {
+      "value": 1.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso1207",
+        "fasteners-eu-iso1207"
+      ],
+      "status": "verified"
+    }
+  },
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "head_dia",
+      "z0": 0,
+      "z1": "head_height"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-length",
+      "z1": 0
+    }
+  ],
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso1207",
+        "fasteners-eu-iso1207"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia",
+      "note": "the underside of the head; the axis points out of the screw, toward the face it rests on",
+      "params": [
+        "head_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso1207",
+        "fasteners-eu-iso1207"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-iso1207": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 1207 Standard Dimensions for Slotted cheese head screws (publication 10/2011, replaces 10/1994)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_1207",
+      "retrieved": "2026-11-07",
+      "pages": "table: d, pitch, dk nom=max, k nom=max, t min, n nom",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fasteners-eu-iso1207": {
+      "kind": "distributor-table",
+      "publisher": "Fasteners.eu",
+      "title": "ISO 1207 - Slotted cheese head screws ('Table according to ISO 1207'; no edition stated)",
+      "url": "https://www.fasteners.eu/standards/ISO/1207/",
+      "retrieved": "2026-11-07",
+      "pages": "table: P, dk nominal=max and min, k nominal=max and min, n nominal/max/min, t min",
+      "redistribution": "facts",
+      "licence": "A supplier's catalogue page of a standard's dimensions. The numbers are recorded as facts with this citation; the page is not reproduced."
+    }
+  },
+  "notes": "The body is the head and the shank only: the screwdriver slot is a box, which a body step cannot cut (cylinder and hexagonal prism only), so the solid's head volume is that of an unslotted cylinder, a little over the real part. The slot's width and minimum depth are parameters for a reader. Wuerth's product pages for the M4x8 and M6x8 ISO 1207 screws state the same dk and k (7 and 2.6; 10 and 3.9); they were read but not cited, being the same kind of source for two sizes only."
+}

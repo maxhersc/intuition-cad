@@ -1,0 +1,148 @@
+{
+  "id": "iso-7045-m2.5",
+  "name": "ISO 7045 M2.5 cross recessed pan head screw",
+  "aliases": [
+    "M2.5 ISO 7045",
+    "M2.5 ISO 7045 cross recessed pan head screw",
+    "M2.5 ISO 7045 Phillips pan head screw",
+    "M2.5 ISO 7045 pan head screw type H"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7045 as tabulated by fasten.it (DIN EN ISO 7045, 12-2011 edition) and Fasteners.eu (headed with the DIN 7985 table); product grade A, type H or Z recess",
+  "variants": [],
+  "frame": "Screw axis is Z; the underside of the head is Z=0 and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7045",
+        "fasteners-eu-iso7045"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.45,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7045",
+        "fasteners-eu-iso7045"
+      ],
+      "status": "verified"
+    },
+    "head_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7045",
+        "fasteners-eu-iso7045"
+      ],
+      "status": "verified",
+      "note": "dk nominal = max"
+    },
+    "head_height": {
+      "value": 2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7045",
+        "fasteners-eu-iso7045"
+      ],
+      "status": "verified",
+      "note": "k nominal = max: the whole height of the domed head above its underside"
+    },
+    "recess_no": {
+      "value": 1,
+      "unit": "count",
+      "tol": null,
+      "source": [
+        "fastenit-iso7045",
+        "fasteners-eu-iso7045"
+      ],
+      "status": "verified",
+      "note": "cross recess number (type H or Z)"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7045",
+        "fasteners-eu-iso7045"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia",
+      "note": "the underside of the head; the axis points out of the screw, toward the face it rests on. The head's maximum diameter, not the bearing face, which is not given",
+      "params": [
+        "head_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7045",
+        "fasteners-eu-iso7045"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-iso7045": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 7045 Standard Dimensions for cross recessed pan head screws type H or Z (publication 12-2011, replaces 10-1994; the page's own title says 'countersunk flat head', its numbers are the pan head's)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_7045",
+      "retrieved": "2026-11-07",
+      "pages": "table: d, P, dk nom=max, k nom=max, recess No., m ref type H and Z",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fasteners-eu-iso7045": {
+      "kind": "distributor-table",
+      "publisher": "Fasteners.eu",
+      "title": "ISO 7045 - Cross recessed raised cheese head screws (page headed 'Table according to DIN 7985', the predecessor standard)",
+      "url": "https://www.fasteners.eu/standards/ISO/7045/",
+      "retrieved": "2026-11-07",
+      "pages": "table rows P, dk, k, r, cross recess No., m approx. H and Z",
+      "redistribution": "facts",
+      "licence": "A supplier's catalogue page of a standard's dimensions. The numbers are recorded as facts with this citation; the page is not reproduced."
+    }
+  },
+  "notes": "No body: the head is domed, which is not a cylinder or a hexagonal prism. The M2 recess number is not entered: fasten.it prints 0, Fasteners.eu prints 1. The recess reference depth m is not entered either: the two tables differ (M3 type H 3 against 3.1, M4 4.4 against 4.6), and fasten.it prints the M2 type Z value as '2.10'. The Fasteners.eu table is headed DIN 7985, which ISO 7045 replaced; its dk and k are equal to fasten.it's ISO 7045 page on every size entered, and that is all the agreement relied on."
+}
