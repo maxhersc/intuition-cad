@@ -32,7 +32,10 @@ def holes(eid):
 
 section("the whole library loads clean and the family is exactly these entries")
 check("the library has no problem", not LIB.problems, LIB.problems)
-check("the motion entries are exactly the expected ids", set(MOTION) == ACTIVE | PROPOSED, sorted(MOTION))
+# Other families (bearings, components) also file entries under `motion`, so
+# this family's ids are checked by name, not as the whole category.
+check("this family's entries are all there, filed under motion",
+      (ACTIVE | PROPOSED) <= set(MOTION), sorted((ACTIVE | PROPOSED) - set(MOTION)))
 check("the active ones are active and the others proposed",
       all(MOTION[i]["status"] == "active" for i in ACTIVE) and all(MOTION[i]["status"] == "proposed" for i in PROPOSED))
 check("a proposed entry carries no number, interface or body",
