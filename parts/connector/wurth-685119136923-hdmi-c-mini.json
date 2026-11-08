@@ -1,0 +1,132 @@
+{
+  "id": "wurth-685119136923-hdmi-c-mini",
+  "name": "Würth Elektronik WR-COM Mini HDMI Type C receptacle 685119136923 (horizontal SMT, 19 pins)",
+  "aliases": [
+    "mini HDMI type C receptacle",
+    "mini-HDMI receptacle Wurth 685119136923",
+    "HDMI Mini C receptacle WR-COM 685119136923"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "datasheet revision 001.004, 2023-04-17 (status PCN)",
+  "variants": [],
+  "frame": "Mating face toward +X; origin at the centre of the mating face; Y across the connector, Z up from the PCB.",
+  "params": {
+    "shell_width": {
+      "value": 10.5,
+      "unit": "mm",
+      "tol": [
+        -0.03,
+        0.04
+      ],
+      "source": [
+        "wurth-685119136923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119136923"
+      ]
+    },
+    "shell_height": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": [
+        -0.05,
+        0.05
+      ],
+      "source": [
+        "wurth-685119136923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119136923"
+      ]
+    },
+    "overall_width": {
+      "value": 10.85,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-685119136923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119136923"
+      ]
+    },
+    "body_depth": {
+      "value": 7.6,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-685119136923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119136923"
+      ]
+    },
+    "body_height": {
+      "value": 3.3,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-685119136923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119136923"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "receptacle",
+      "kind": "port",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "params": [
+        "shell_width",
+        "shell_height"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-685119136923"
+      ],
+      "note": "The mating opening faces +X. The plug's own envelope (overmould) is NOT in this entry: the connector standards that give it (USB-IF, HDMI) restrict reuse and no maker drawing of a plug was read. The opening a case needs is therefore at least the receptacle's shell outline below plus the user's clearance, never less."
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "wurth-685119136923": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Würth Elektronik eiSos GmbH & Co. KG",
+      "title": "WR-COM Mini HDMI Horizontal SMT, Type C, order code 685119136923 (datasheet, revision 001.004, 2023-04-17, status PCN)",
+      "url": "https://www.we-online.com/components/products/datasheet/685119136923.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 1 of 7 (Dimensions)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. The datasheet's status field reads PCN (a product change notice is open); the revision is recorded as read. shell_width 10.5 and shell_height 2.5 are the front-view shell outline; overall_width 10.85 the width over the tabs; body_depth 7.6 the plan-view depth (also 7.9 shown); body_height 3.3 the side-view height. Figures read by eye from the drawing."
+}

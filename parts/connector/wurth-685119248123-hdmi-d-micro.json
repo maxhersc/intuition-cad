@@ -1,0 +1,117 @@
+{
+  "id": "wurth-685119248123-hdmi-d-micro",
+  "name": "Würth Elektronik WR-COM Micro HDMI Type D receptacle 685119248123 (horizontal SMT, 19 pins)",
+  "aliases": [
+    "micro HDMI type D receptacle",
+    "micro-HDMI receptacle Wurth 685119248123",
+    "HDMI Micro D receptacle WR-COM 685119248123"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "datasheet revision 002.000, 2023-12-21",
+  "variants": [],
+  "frame": "Mating face toward +X; origin at the centre of the mating face; Y across the connector, Z up from the PCB.",
+  "params": {
+    "shell_width": {
+      "value": 6.5,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-685119248123"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119248123"
+      ]
+    },
+    "shell_height": {
+      "value": 2.3,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-685119248123"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119248123"
+      ]
+    },
+    "body_depth": {
+      "value": 7.5,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-685119248123"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119248123"
+      ]
+    },
+    "body_height": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-685119248123"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119248123"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "receptacle",
+      "kind": "port",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "params": [
+        "shell_width",
+        "shell_height"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-685119248123"
+      ],
+      "note": "The mating opening faces +X. The plug's own envelope (overmould) is NOT in this entry: the connector standards that give it (USB-IF, HDMI) restrict reuse and no maker drawing of a plug was read. The opening a case needs is therefore at least the receptacle's shell outline below plus the user's clearance, never less."
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "wurth-685119248123": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Würth Elektronik eiSos GmbH & Co. KG",
+      "title": "WR-COM Micro HDMI Horizontal SMT, Type D, order code 685119248123 (datasheet, revision 002.000, 2023-12-21)",
+      "url": "https://www.we-online.com/components/products/datasheet/685119248123.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 1 of 7 (Dimensions)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. shell_width 6.5 and shell_height 2.3 are the front-view outline; body_depth 7.5 is the plan-view depth (the drawing splits it 4.3 under a Mylar sheet and 2.7 bare); body_height 3.0 the side-view height. Read by eye from the drawing."
+}

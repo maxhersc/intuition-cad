@@ -1,0 +1,18 @@
+{
+  "id": "wurth-614004134726-usb-a",
+  "name": "Würth Elektronik WR-COM USB 2.0 Type A receptacle 614004134726 (upright)",
+  "aliases": [
+    "USB-A receptacle Wurth 614004134726",
+    "USB Type A receptacle WR-COM 614004134726"
+  ],
+  "category": "connector",
+  "status": "proposed",
+  "revision": "datasheet revision 003.000, 2022-04-28 (as read)",
+  "variants": [],
+  "frame": "Not entered.",
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {},
+  "notes": "proposed: no numbers. The maker's datasheet was read, but its drawing of this upright part has about twenty unlabelled lengths in four views and the width, thickness and depth of the shell could not be told apart with certainty; a wrong shell size in a case opening is the failure this library exists to prevent, so none is entered. A horizontal USB-A receptacle with a clearer drawing is the next step."
+}

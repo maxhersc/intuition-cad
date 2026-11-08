@@ -1,0 +1,117 @@
+{
+  "id": "wurth-632723300011-usb-c",
+  "name": "Würth Elektronik WR-COM USB Type-C receptacle 632723300011 (horizontal, THR/SMT hybrid, 1.6 mm PCB)",
+  "aliases": [
+    "USB-C receptacle Wurth 632723300011",
+    "USB Type-C receptacle WR-COM 632723300011",
+    "USB-C receptacle Wurth Elektronik",
+    "USB Type C connector Wurth WR-COM"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "datasheet revision 003.000, 2025-09-04",
+  "variants": [],
+  "frame": "Mating face toward +X; origin at the centre of the mating face; Y across the connector, Z up from the PCB. Only sizes are entered, no coordinates relative to the PCB.",
+  "params": {
+    "shell_width": {
+      "value": 8.34,
+      "unit": "mm",
+      "tol": [
+        -0.02,
+        0.06
+      ],
+      "source": [
+        "wurth-632723300011"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-632723300011"
+      ]
+    },
+    "overall_width": {
+      "value": 8.74,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-632723300011"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-632723300011"
+      ]
+    },
+    "body_depth": {
+      "value": 11.79,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-632723300011"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-632723300011"
+      ]
+    },
+    "body_height": {
+      "value": 2.96,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-632723300011"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-632723300011"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "receptacle",
+      "kind": "port",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "params": [
+        "shell_width"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-632723300011"
+      ],
+      "note": "The mating opening faces +X. Only the shell width is entered for the opening; no mating-face height is, and body_height is the height above the PCB, not the opening's height. shell_width is the width of the shell at the mating end; body_height is the overall height above the PCB in the side view. The plug's own envelope (overmould) is NOT in this entry: the connector standards that give it (USB-IF, HDMI) restrict reuse and no maker drawing of a plug was read. The opening a case needs is therefore at least the receptacle's shell outline below plus the user's clearance, never less."
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "wurth-632723300011": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Würth Elektronik eiSos GmbH & Co. KG",
+      "title": "WR-COM USB 3.1 Horizontal Receptacle THR/SMT, Type C Hybrid 1.6mm, order code 632723300011 (datasheet, revision 003.000, 2025-09-04)",
+      "url": "https://www.we-online.com/components/products/datasheet/632723300011.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 1 of 9 (Dimensions)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. shell_width 8.34 (+0.06/-0.02) is the shell width dimensioned beside datum A in the front view; overall_width 8.74 +-0.20 is the width over the shell tabs (rear view); body_depth 11.79 +-0.20 is the overall depth in the side view; body_height 2.96 +-0.20 (centre line 1.48 +-0.20) is the height above the PCB surface line in the side view. The attribution of each figure to a view was made by reading the drawing, not from a table."
+}

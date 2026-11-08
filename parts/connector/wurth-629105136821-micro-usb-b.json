@@ -1,0 +1,101 @@
+{
+  "id": "wurth-629105136821-micro-usb-b",
+  "name": "Würth Elektronik WR-COM micro-USB 2.0 Type B receptacle 629105136821 (horizontal SMT)",
+  "aliases": [
+    "micro-USB B receptacle Wurth 629105136821",
+    "micro USB receptacle WR-COM 629105136821",
+    "micro-USB Type B receptacle Wurth Elektronik"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "drawing sheet 1/3, revision P, 2015-07-31",
+  "variants": [],
+  "frame": "Mating face toward +X; origin at the centre of the mating face; Y across the connector, Z up from the PCB.",
+  "params": {
+    "shell_width": {
+      "value": 7.4,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-629105136821"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-629105136821"
+      ]
+    },
+    "body_depth": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-629105136821"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-629105136821"
+      ]
+    },
+    "body_height": {
+      "value": 2.4,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-629105136821"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-629105136821"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "receptacle",
+      "kind": "port",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "params": [
+        "shell_width"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-629105136821"
+      ],
+      "note": "The mating opening faces +X. Only the shell width is entered for the opening; no mating-face height is, and body_height is the height above the PCB, not the opening's height. The plug's own envelope (overmould) is NOT in this entry: the connector standards that give it (USB-IF, HDMI) restrict reuse and no maker drawing of a plug was read. The opening a case needs is therefore at least the receptacle's shell outline below plus the user's clearance, never less."
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "wurth-629105136821": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Würth Elektronik eiSos GmbH & Co. KG",
+      "title": "MICRO USB 2.0 SMT TYPE B 5 CONTACTS - WR-COM, WERI part no 629 105 136 821 (datasheet drawing, sheet 1/3, revision P, 2015-07-31)",
+      "url": "https://www.we-online.com/components/products/datasheet/629105136821.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "sheet 1 of 3",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. The drawing gives no per-figure tolerance; the +-0.2 is its stated general tolerance for one-decimal figures (.X = +-0.2). shell_width 7.4 is the width across the front view, body_depth 5.0 the depth in the plan view, body_height 2.4 the height in the side view (the drawing also shows 0.3 above and below that figure). Figures read from the drawing by eye; the 7.8 and 8.0 (over the solder tabs) are not entered."
+}
