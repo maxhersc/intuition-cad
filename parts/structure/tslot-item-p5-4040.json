@@ -1,0 +1,158 @@
+{
+  "id": "tslot-item-p5-4040",
+  "name": "item Profil 5 40x40 T-slot extrusion (slot 5)",
+  "aliases": [
+    "item Profile 5 40x40",
+    "item Profil 5 40x40",
+    "40x40 T-slot extrusion item slot 5",
+    "4040 T-slot extrusion item Profile 5 slot 5"
+  ],
+  "category": "structure",
+  "status": "active",
+  "revision": "item Profil 5 (I-type, slot 5, M5 core bore)",
+  "variants": [],
+  "frame": "Not a solid: the cross-section lies in the XY plane, centred on the origin (side_face is the face on +Y, half of outer_y from the axis, pointing out), X the first number of the name and Y the second; the length runs along Z.",
+  "params": {
+    "outer_x": {
+      "value": 40,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "str-item-p5-cat"
+      ],
+      "status": "single-source"
+    },
+    "outer_y": {
+      "value": 40,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "str-item-p5-cat"
+      ],
+      "status": "single-source"
+    },
+    "slot_opening": {
+      "value": 5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-item-p5-cat"
+      ],
+      "status": "single-source"
+    },
+    "slot_depth": {
+      "value": 6.35,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "str-item-p5-cat"
+      ],
+      "status": "single-source"
+    },
+    "slot_inner_width": {
+      "value": 11.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-item-p5-cat"
+      ],
+      "status": "single-source"
+    },
+    "lip_thickness": {
+      "value": 1.8,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "str-item-p5-cat"
+      ],
+      "status": "single-source"
+    },
+    "core_bore_dia": {
+      "value": 4.3,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "str-item-p5-cat"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "center_bore",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "core_bore_dia",
+      "params": [
+        "core_bore_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "str-item-p5-cat"
+      ]
+    },
+    {
+      "name": "side_face",
+      "kind": "face",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ]
+      },
+      "params": [
+        "outer_y"
+      ],
+      "status": "single-source",
+      "source": [
+        "str-item-p5-cat"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "Slot geometry is the catalogue page's groove drawing for the whole Profiles 5 system, a groove 5 wide with a T-cavity 11.5 wide, a groove depth of 6.35, a lip 1.8 thick and an M5 core bore 4.3 (reborable to 6 mm or M6, the page says). The page prints the opening 5 and the cavity 11.5 with a small superscript '+0.2' and '+0.3'; whether those are one-sided could not be read with certainty, so those two carry no tol. The publisher is not printed on the page: it is read as item's because it is titled Profiles 5 and its 500 N groove pull-out figure is the one item24 prints for Profil 5. The same groove and core-bore geometry as the 20x20 is read from the same page. The page lists 40x40 in its positional-tolerance table and its modular drawing gives 40 +/-0.2. No mass was found for this profile.",
+  "sources": {
+    "str-item-p5-cat": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "item Industrietechnik GmbH",
+      "title": "Profiles 5, Core Bore and Groove System (catalogue page 51), as hosted on chiefdelphi.com; publisher inferred, see the note",
+      "url": "https://www.chiefdelphi.com/uploads/default/original/3X/9/b/9b74648161aa378ad2d179dcb6148c5510aa9f47.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p. 51",
+      "redistribution": "facts",
+      "licence": "Dimensions recorded as facts with this citation; none of the page is reproduced. Owner's decision for step 4: manufacturer catalogue tables are facts."
+    }
+  }
+}

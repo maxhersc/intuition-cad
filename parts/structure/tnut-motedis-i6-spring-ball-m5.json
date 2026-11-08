@@ -1,0 +1,17 @@
+{
+  "id": "tnut-motedis-i6-spring-ball-m5",
+  "name": "Motedis M5 spring-ball T-nut, I-type slot 6 (proposed)",
+  "aliases": [
+    "M5 spring ball T-nut slot 6 I-type Motedis",
+    "M5 roll-in spring-ball T-nut slot 6"
+  ],
+  "category": "structure",
+  "status": "proposed",
+  "revision": "Motedis art. S6ISMONM5G",
+  "variants": [],
+  "frame": "Known by name only: no numbers.",
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Motedis's page (https://www.motedis.com/en/T-nut-with-spring-ball-with-guidance-I-Type-slot-6-M5, 2026-11-07) states only slot 6, type I, M5, zinc-plated steel with a stainless ball; no length, width or height. Its drawing PDF was not read. Entered by name with no numbers."
+}

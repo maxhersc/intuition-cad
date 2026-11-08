@@ -1,0 +1,143 @@
+{
+  "id": "tslot-halu-s6-2020",
+  "name": "haluminium S6 20x20 T-slot extrusion",
+  "aliases": [
+    "haluminium S6 20x20",
+    "haluminium 2020 T-slot extrusion S6",
+    "HY-S6-2020",
+    "20x20 T-slot extrusion haluminium S6"
+  ],
+  "category": "structure",
+  "status": "active",
+  "revision": "haluminium S6 series (order no. HY-S6-2020)",
+  "variants": [],
+  "frame": "Not a solid: the cross-section lies in the XY plane, centred on the origin (side_face is the face on +Y, half of outer_y from the axis, pointing out), X the first number of the name and Y the second; the length runs along Z.",
+  "params": {
+    "outer_x": {
+      "value": 20,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-halu-s6"
+      ],
+      "status": "single-source"
+    },
+    "outer_y": {
+      "value": 20,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-halu-s6"
+      ],
+      "status": "single-source"
+    },
+    "slot_opening": {
+      "value": 6.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-halu-s6"
+      ],
+      "status": "single-source"
+    },
+    "slot_depth": {
+      "value": 6.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-halu-s6"
+      ],
+      "status": "single-source"
+    },
+    "core_bore_dia": {
+      "value": 5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-halu-s6"
+      ],
+      "status": "single-source"
+    },
+    "diagonal_bar_thickness": {
+      "value": 1.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-halu-s6"
+      ],
+      "status": "single-source"
+    },
+    "mass_per_1000mm": {
+      "value": 500,
+      "unit": "g",
+      "tol": null,
+      "source": [
+        "str-halu-s6"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "center_bore",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "core_bore_dia",
+      "params": [
+        "core_bore_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "str-halu-s6"
+      ]
+    },
+    {
+      "name": "side_face",
+      "kind": "face",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ]
+      },
+      "params": [
+        "outer_y"
+      ],
+      "status": "single-source",
+      "source": [
+        "str-halu-s6"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "slot_opening is the page's 'Slot Width' (6.2, drawn on the face), slot_depth its 'T-slot height' (6.1, drawn on a side groove); the core hole is the drawing's phi 5. Mass is the page's kg/m written as grams per 1000 mm. Code S6-20x20, M6 bolt and T-nut recommended by the maker. Not OpenBuilds' V-slot (that profile was not reachable).",
+  "sources": {
+    "str-halu-s6": {
+      "kind": "manufacturer-drawing",
+      "publisher": "haluminium.com",
+      "title": "20 Series T-Slot Aluminium Extrusion Profile (page printed to PDF by a third party; the drawings and specification lists are the manufacturer's)",
+      "url": "https://fabacademy.org/2021/labs/agrilab/students/antonio-anaya/files/week10/profile_alum_2020_datasheet.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pp. 1-2 (20x20), 4-5 (20x40)",
+      "redistribution": "facts",
+      "licence": "Dimensions recorded as facts with this citation; none of the page is reproduced. Owner's decision for step 4: manufacturer catalogue tables are facts."
+    }
+  }
+}

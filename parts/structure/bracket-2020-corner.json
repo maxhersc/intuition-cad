@@ -1,0 +1,17 @@
+{
+  "id": "bracket-2020-corner",
+  "name": "2020 T-slot corner bracket (proposed)",
+  "aliases": [
+    "2020 corner bracket T-slot",
+    "20x20 corner bracket extrusion"
+  ],
+  "category": "structure",
+  "status": "proposed",
+  "revision": "none chosen: no maker's drawing read",
+  "variants": [],
+  "frame": "Known by name only: no numbers.",
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "No leg length, hole diameter or hole position could be read from a maker's drawing: Motedis's 20x20 B-type slot 6 bracket (S6BBR20) and 20 steel connection angle (BR20STB) pages link drawing PDFs but print no dimensions, and retailer listings give conflicting sizes. Entered by name with no numbers."
+}
