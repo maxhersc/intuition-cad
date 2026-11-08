@@ -1,0 +1,215 @@
+{
+  "id": "asme-b18.3-no10-24",
+  "name": "ASME B18.3 #10-24 UNC hexagon socket head cap screw",
+  "aliases": [
+    "#10-24 socket head cap screw ASME B18.3",
+    "#10-24 socket cap screw ASME B18.3",
+    "#10-24 SHCS ASME B18.3",
+    "#10-24 cap screw inch ASME B18.3",
+    "ASME B18.3 #10-24"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ASME B18.3 inch series, coarse thread (UNC); fasten.it table 1A is dated 2003",
+  "variants": [],
+  "frame": "Screw axis is Z; the underside of the head is Z=0 and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "head_dia",
+      "z0": 0,
+      "z1": "head_height"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-length",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "hex_prism",
+      "across_flats": "hex_socket_size",
+      "z0": "head_height - socket_depth_min",
+      "z1": "head_height"
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 4.826,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "torqbolt-asme-b18-3"
+      ],
+      "status": "single-source"
+    },
+    "tpi": {
+      "value": 24,
+      "unit": "count",
+      "tol": null,
+      "source": [
+        "fastenit-asme-b18-3-1a",
+        "trfastenings-tapping",
+        "wikipedia-drill-tap"
+      ],
+      "status": "verified"
+    },
+    "head_dia": {
+      "value": 7.9248,
+      "unit": "mm",
+      "tol": [
+        -0.3556,
+        0.0
+      ],
+      "source": [
+        "fastenit-asme-b18-3-1a",
+        "torqbolt-asme-b18-3"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-asme-b18-3"
+      ]
+    },
+    "head_height": {
+      "value": 4.826,
+      "unit": "mm",
+      "tol": [
+        -0.127,
+        0.0
+      ],
+      "source": [
+        "fastenit-asme-b18-3-1a",
+        "torqbolt-asme-b18-3"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-asme-b18-3"
+      ]
+    },
+    "hex_socket_size": {
+      "value": 3.967,
+      "unit": "mm",
+      "tol": [
+        0.0,
+        0.064
+      ],
+      "source": [
+        "fastenit-asme-b18-3-1a",
+        "torqbolt-asme-b18-3"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-asme-b18-3"
+      ]
+    },
+    "socket_depth_min": {
+      "value": 2.286,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-asme-b18-3-1a"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "torqbolt-asme-b18-3"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia",
+      "note": "the underside of the head; the axis points out of the screw, toward the face it rests on",
+      "params": [
+        "head_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-asme-b18-3-1a",
+        "torqbolt-asme-b18-3"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "Inch figures converted exactly as inch x 25.4 (mm to 4 decimals); no figure is rounded. thread_dia from 0.19 in (TorqBolt basic screw dia; fasten.it's own inch-to-mm column agrees within its rounding but is not used because it has errors on other rows). head_dia 0.312 in and head_height 0.19 in are the maxima, tolerance down to the minimum 0.298 / 0.185 in. hex_socket_size is the nominal key size, 0.1562 in written as the J-min value TorqBolt prints in mm; the tolerance is up to J max. socket_depth_min is fasten.it's t min 0.09 in only (TorqBolt prints key engagement T, a different quantity). TorqBolt's mm columns for head dia and height are the inch values x 25.4 rounded to 3 decimals (it rounds 0.312 to 7.925). Coarse (UNC) series; the UNF series is not entered.",
+  "sources": {
+    "fastenit-asme-b18-3-1a": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "ASME B18.3 TABLE 1A Standard Dimensions for Socket Head Cap Screws, inch series (publication date 2003)",
+      "url": "https://www.fasten.it/en/norms/norm/asme_b18.3_table_1a",
+      "retrieved": "2026-11-07",
+      "pages": "table 1A (columns dk max, k max, t min, S nom, UNC)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced. Its own inch-to-mm column is not used (it has errors)."
+    },
+    "torqbolt-asme-b18-3": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ASME B18.3 Hexagon Socket Head Cap Screws (Dimensions tables, inch and mm), TorqBolt, manufacturer and supplier",
+      "url": "https://torqbolt.com/asme-b18-3-hexagon-socket-head-cap-screws-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "tables of inch and mm dimensions (basic screw dia, head dia A, head height H, socket width J)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "trfastenings-tapping": {
+      "kind": "distributor-table",
+      "publisher": "TR Fastenings (Trifast plc)",
+      "title": "Tapping sizes and clearance holes (Knowledge Base, Unified threads section)",
+      "url": "https://www.trfastenings.com/Knowledge-Base/Engineering-Data/tapping-sizes-and-clearance-holes",
+      "retrieved": "2026-11-07",
+      "pages": "Unified threads table (TPI, tap drill, close and free clearance drill designations)",
+      "redistribution": "facts",
+      "licence": "A distributor's engineering-data table of recommended drill sizes. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "wikipedia-drill-tap": {
+      "kind": "reference-table",
+      "publisher": "Wikipedia",
+      "title": "List of drill and tap sizes (Chart section)",
+      "url": "https://en.wikipedia.org/wiki/Drill_and_tap_size_chart",
+      "retrieved": "2026-11-07",
+      "pages": "Chart: drill bit diameter, tap size, clearance close fit and free fit",
+      "redistribution": "permitted",
+      "licence": "Creative Commons Attribution-ShareAlike 4.0 (stated on the page); the values are cited here, none of the page text is reproduced."
+    }
+  }
+}
