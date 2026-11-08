@@ -1,0 +1,220 @@
+{
+  "id": "iso-4014-m8",
+  "name": "ISO 4014 M8 hexagon head bolt, partially threaded",
+  "aliases": [
+    "M8 ISO 4014 hex head bolt",
+    "M8 ISO 4014 hexagon head bolt",
+    "M8 ISO 4014 partially threaded hex bolt",
+    "ISO 4014 M8"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 4014:2011; product grade A (grade B for nominal lengths over 10d or 150 mm); coarse pitch; dimensions are grade A",
+  "variants": [],
+  "frame": "Bolt axis is Z; the underside of the head is Z=0, the hex head rises to +Z and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "head_height"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-length",
+      "z1": 0
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4014",
+        "westfield4014",
+        "fastenit4014"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 1.25,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4014",
+        "westfield4014",
+        "fastenit4014"
+      ],
+      "status": "verified"
+    },
+    "across_flats": {
+      "value": 13,
+      "unit": "mm",
+      "tol": [
+        -0.27,
+        0.0
+      ],
+      "source": [
+        "iso4014",
+        "westfield4014",
+        "fastenit4014"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "iso4014"
+      ]
+    },
+    "across_corners_min": {
+      "value": 14.38,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4014",
+        "fastenit4014"
+      ],
+      "status": "verified"
+    },
+    "head_height": {
+      "value": 5.3,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "iso4014",
+        "westfield4014",
+        "fastenit4014"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "iso4014"
+      ]
+    },
+    "bearing_dia_min": {
+      "value": 11.63,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4014"
+      ],
+      "status": "single-source"
+    },
+    "thread_length_b": {
+      "value": 22.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4014",
+        "westfield4014",
+        "fastenit4014"
+      ],
+      "status": "verified",
+      "note": "b for nominal lengths up to 125 mm; ISO 4014 Table 1"
+    },
+    "thread_length_b_125_200": {
+      "value": 28.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4014",
+        "westfield4014",
+        "fastenit4014"
+      ],
+      "status": "verified",
+      "note": "b for nominal lengths over 125 mm up to 200 mm; ISO 4014 Table 1"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the bolt's axis; the shank runs along it to -Z, length chosen per use. Modelled at the nominal thread diameter (the thread is not modelled)",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "iso4014",
+        "westfield4014",
+        "fastenit4014"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "bearing_dia_min",
+      "note": "the underside of the head; the axis points out of the bolt, toward the face it rests on. The bearing circle is the minimum diameter of the flat bearing face",
+      "params": [
+        "bearing_dia_min"
+      ],
+      "status": "single-source",
+      "source": [
+        "iso4014"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit4014": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 4014 Standard Dimensions for Hexagon head bolts (publication date 06-2011)",
+      "url": "https://fasten.it/en/Norms/Norm/DIN%20EN%20ISO%204014",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. Dimensions recorded as facts with this citation; none of the document's text is reproduced."
+    },
+    "iso4014": {
+      "kind": "standard",
+      "publisher": "ISO",
+      "title": "ISO 4014:2011(E) Hexagon head bolts - Product grades A and B (free sample copy as hosted by pppars.com)",
+      "url": "https://pppars.com/wp-content/uploads/2021/07/ISO-4014-2011.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "Table 1, preferred threads (pp. 3-5)",
+      "redistribution": "facts",
+      "licence": "A standard's dimension table. Dimensions recorded as facts with this citation; none of the document's text is reproduced. The ISO document is copyright protected."
+    },
+    "westfield4014": {
+      "kind": "distributor-table",
+      "publisher": "Westfield Fasteners",
+      "title": "ScrewBolt HexHd4014 M THRpart (ISO 4014 metric hexagon head bolts, specification page)",
+      "url": "https://www.westfieldfasteners.co.uk/Standards/ScrewBolt-HexHd4014-M-THRpart.html",
+      "retrieved": "2026-11-07",
+      "pages": "Table 1",
+      "redistribution": "facts",
+      "licence": "A distributor's table of a standard's dimensions. Dimensions recorded as facts with this citation; none of the document's text is reproduced."
+    }
+  },
+  "notes": "Head dimensions are the standard's grade A values: across_flats and head_height are the nominal (maximum s, nominal k) with the tolerance as deviations to the grade A minima (s) and to k min/k max; across_corners_min and bearing_dia_min are minimum values (the standard gives no maximum). thread_length_b is the standard's b for nominal lengths up to 125 mm, thread_length_b_125_200 for 125 to 200 mm; for longer bolts see ISO 4014 Table 1. The body is a plain cylinder of the nominal thread diameter under a hexagonal head; the thread itself is not modelled, so a tapped hole reads as an overlap, and the unthreaded shank / thread split is not shown. Grade B minima (used for nominal lengths over 10d or 150 mm) are slightly smaller and are not entered. Not DIN 931: DIN 931 has larger heads at M10 and M12 (17 and 19 mm across flats)."
+}
