@@ -22,11 +22,9 @@ if kernel_client.find_kernel() is None:
 os.environ["AI_CAD_BACKEND"] = "kernel"
 
 import fusion_actions  # noqa: E402
-import hand_edit  # noqa: E402
 import llm  # noqa: E402
 import parts_library  # noqa: E402
 import pipeline  # noqa: E402
-import session as design_session  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-parts-"))
 llm.RENDER_PATH = TMP / "latest_render.png"
