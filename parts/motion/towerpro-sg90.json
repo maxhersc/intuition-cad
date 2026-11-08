@@ -22,7 +22,7 @@
       "redistribution": "facts",
       "licence": "A manufacturer's published dimensions, recorded as facts with this citation; none of the document is reproduced."
     },
-    "rp": {
+    "rp-towerpro-sg90": {
       "kind": "distributor-table",
       "publisher": "Rapid Electronics",
       "title": "Tower Pro SG90 Mini Servo, 37-1330 data sheet: 'Dimensions - 23 x 12.2 x 29mm'",
@@ -40,7 +40,7 @@
       "tol": null,
       "source": [
         "tp",
-        "rp"
+        "rp-towerpro-sg90"
       ],
       "status": "verified",
       "note": "First of the three listed dimensions; neither source says which axis or whether the mounting tabs and output spline are inside it."
@@ -51,7 +51,7 @@
       "tol": null,
       "source": [
         "tp",
-        "rp"
+        "rp-towerpro-sg90"
       ],
       "status": "verified"
     },
@@ -61,7 +61,7 @@
       "tol": null,
       "source": [
         "tp",
-        "rp"
+        "rp-towerpro-sg90"
       ],
       "status": "verified"
     }
