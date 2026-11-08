@@ -1,0 +1,160 @@
+{
+  "id": "omron-b3f-1000",
+  "name": "Omron B3F-1000 6x6 mm tactile switch",
+  "category": "device",
+  "aliases": [
+    "6x6 tactile switch Omron B3F",
+    "6x6 tactile switch",
+    "Omron B3F-1000",
+    "B3F-1000 tactile switch"
+  ],
+  "status": "active",
+  "revision": "Omron B3F-1000 (6 x 6 mm, standard flat plunger without ground terminal, 0.98 N), as drawn in the B3F catalogue read 2026-11-07",
+  "frame": "Not placed: no body and no interfaces; the numbers are the switch's outline and its PCB drilling.",
+  "sources": {
+    "om": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Omron Corporation",
+      "title": "B3F Tactile Switch catalogue (Omron Electronic Components), Dimensions and Characteristics pages",
+      "url": "https://omronfs.omron.com/en_US/ecb/products/pdf/en-b3f.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pp. 1, 3, 4, 6 (list of models, operating characteristics, dimensions of 6 x 6 and 12 x 12 mm models)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's published dimensions, recorded as facts with this citation; none of the document is reproduced."
+    },
+    "oz": {
+      "kind": "distributor-table",
+      "publisher": "Ozdisan",
+      "title": "OMRON B3F-1000 product page, description line 'SWITCH TACT 6.00x6.00 4.30mm 100gF THT V/T'",
+      "url": "https://www.ozdisan.com/en/p/tactile-switches-485/omron-b3f-1000-613973",
+      "retrieved": "2026-11-07",
+      "pages": "product description",
+      "redistribution": "facts",
+      "licence": "A distributor's published listing, recorded as facts with this citation; none of the page is reproduced."
+    }
+  },
+  "params": {
+    "body_width": {
+      "value": 6,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "om",
+        "oz"
+      ],
+      "status": "verified"
+    },
+    "body_depth": {
+      "value": 6,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "om",
+        "oz"
+      ],
+      "status": "verified"
+    },
+    "height": {
+      "value": 4.3,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "om",
+        "oz"
+      ],
+      "status": "verified",
+      "note": "Top of the plunger above the seating plane of the body, as the catalogue's side view and its 'Plunger Height' column give it."
+    },
+    "plunger_dia": {
+      "value": 3.5,
+      "unit": "mm",
+      "tol": [
+        -0.4,
+        0.4
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ]
+    },
+    "pcb_hole_pitch_x": {
+      "value": 6.5,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ],
+      "note": "Between the two columns of terminal holes, the catalogue's 'PCB Processing Dimensions' (reference only), PCB thickness 1.6."
+    },
+    "pcb_hole_pitch_y": {
+      "value": 4.5,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ]
+    },
+    "pcb_hole_dia": {
+      "value": 1.0,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ],
+      "note": "'Four, 1+-0.1 dia.' for the B3F-1000 drawing."
+    },
+    "pretravel": {
+      "value": 0.25,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.2
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ],
+      "note": "PT 0.25 +0.2/-0.1 mm for the 6 x 6 mm models; total travel is not given."
+    }
+  },
+  "notes": "Omron's own catalogue is read from the rendered drawing pages. Unless otherwise specified, the catalogue gives a tolerance of +-0.4 mm on every dimension. Operating force 0.98 N (100 gf) is in the catalogue but has no unit in this schema and is not entered. Other B3F variants (ground terminal, projected plunger, 5 mm tall -x2x models, side-operated) are different drawings and are not entered; the distributor line is the only second source and covers the 6 x 6 size and the 4.3 height only.",
+  "variants": [],
+  "interfaces": [],
+  "keepouts": []
+}

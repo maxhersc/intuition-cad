@@ -1,0 +1,90 @@
+{
+  "id": "adafruit-326-oled-096",
+  "name": "Adafruit 326 0.96 inch 128x64 monochrome OLED module",
+  "category": "device",
+  "aliases": [
+    "SSD1306 0.96 OLED Adafruit 326",
+    "0.96 128x64 OLED module",
+    "Adafruit 326 OLED",
+    "Adafruit 0.96 OLED display"
+  ],
+  "status": "active",
+  "revision": "Adafruit product 326, board revised August 3 2020 (smaller PCB) and April 2 2024 (silkscreen), as the product page read 2026-11-07 states",
+  "frame": "Not placed: no body and no interfaces. Which axis the mounting-hole spacing lies on is not stated.",
+  "sources": {
+    "ad": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Adafruit Industries",
+      "title": "Monochrome 0.96\" 128x64 OLED graphic display, product 326, Technical Details",
+      "url": "https://www.adafruit.com/product/326",
+      "retrieved": "2026-11-07",
+      "pages": "Technical Details",
+      "redistribution": "facts",
+      "licence": "A manufacturer's published dimensions, recorded as facts with this citation; none of the document is reproduced."
+    }
+  },
+  "params": {
+    "pcb_length": {
+      "value": 29.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ad"
+      ],
+      "status": "single-source",
+      "note": "'PCB: 29.2mm x 26.7mm'; the page does not say which is the long side of the board as laid out."
+    },
+    "pcb_width": {
+      "value": 26.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ad"
+      ],
+      "status": "single-source"
+    },
+    "thickness": {
+      "value": 6.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ad"
+      ],
+      "status": "single-source",
+      "note": "'Thickness: 6.2mm', as stated; whether it includes the header is not said."
+    },
+    "hole_spacing": {
+      "value": 24,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ad"
+      ],
+      "status": "single-source",
+      "note": "'Distance between mounting holes: 24mm'. Axis and hole diameter are not stated on the page."
+    },
+    "screen_width": {
+      "value": 26.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ad"
+      ],
+      "status": "single-source",
+      "note": "'Screen: 26.6mm x 19mm'. DigiKey lists the viewing area as 23.74 x 12.86 mm: the figures differ because they measure different things (glass versus lit pixels), so no visible area is entered."
+    },
+    "screen_height": {
+      "value": 19,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ad"
+      ],
+      "status": "single-source"
+    }
+  },
+  "notes": "Only Adafruit's own board; generic 0.96 inch SSD1306 modules from other makers have no manufacturer datasheet with a drawing and are not entered. The SSD1306 controller datasheet (Solomon Systech) gives no module size. Earlier boards (before 2020) were larger (a reseller lists 38 x 29 mm): this entry is the current one.",
+  "variants": [],
+  "interfaces": [],
+  "keepouts": []
+}

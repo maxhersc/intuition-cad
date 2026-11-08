@@ -1,0 +1,130 @@
+{
+  "id": "kingbright-l-7113-5mm-led",
+  "name": "Kingbright L-7113 5 mm (T-1 3/4) through-hole LED",
+  "category": "device",
+  "aliases": [
+    "5mm LED Kingbright L-7113",
+    "5 mm through-hole LED",
+    "Kingbright L-7113",
+    "L-7113 LED",
+    "T-1 3/4 LED"
+  ],
+  "status": "active",
+  "revision": "Kingbright L-7113 series package, drawing of datasheet DSAA5804 V.11A (2013)",
+  "frame": "Not placed: no body (the lens ends in a dome, which is not a cylinder) and no interfaces.",
+  "sources": {
+    "kb": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Kingbright",
+      "title": "L-7113SRD-E T-1 3/4 (5mm) Solid State Lamp datasheet, SPEC NO DSAA5804 REV V.11A (Apr 15 2013), Package Dimensions",
+      "url": "https://static.datasheets.com/doc/2556478-kingbright-l7113srd-e-ds.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p. 1 (copy of the maker's datasheet hosted by datasheets.com)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's published dimensions, recorded as facts with this citation; none of the document is reproduced."
+    }
+  },
+  "params": {
+    "body_dia": {
+      "value": 5,
+      "unit": "mm",
+      "tol": [
+        -0.25,
+        0.25
+      ],
+      "source": [
+        "kb"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "kb"
+      ]
+    },
+    "flange_dia": {
+      "value": 5.9,
+      "unit": "mm",
+      "tol": [
+        -0.25,
+        0.25
+      ],
+      "source": [
+        "kb"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "kb"
+      ]
+    },
+    "flange_thickness": {
+      "value": 1.0,
+      "unit": "mm",
+      "tol": [
+        -0.25,
+        0.25
+      ],
+      "source": [
+        "kb"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "kb"
+      ],
+      "note": "Drawn '1 [0.039]' beside the flange; the leads' own '1.0 MAX' shoulder is a separate callout."
+    },
+    "lens_height": {
+      "value": 8.6,
+      "unit": "mm",
+      "tol": [
+        -0.25,
+        0.25
+      ],
+      "source": [
+        "kb"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "kb"
+      ],
+      "note": "Dome tip to the flange as the drawing's '8.6 [0.339]' dimension spans it; the drawing's reference lines are not labelled, so whether it ends on the lens side or the lead side of the flange is not certain from the picture alone."
+    },
+    "lead_pitch": {
+      "value": 2.54,
+      "unit": "mm",
+      "tol": [
+        -0.25,
+        0.25
+      ],
+      "source": [
+        "kb"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "kb"
+      ],
+      "note": "Measured where the leads emerge from the package."
+    },
+    "lead_square": {
+      "value": 0.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "kb"
+      ],
+      "status": "single-source",
+      "note": "Square lead, '0.5 [0.02]' with +0.25/-0.1 shown on the drawing."
+    },
+    "lead_length_min": {
+      "value": 27,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "kb"
+      ],
+      "status": "single-source"
+    }
+  },
+  "notes": "Read from the rendered drawing of the L-7113SRD-E sheet; the lamp outline is shared by the L-7113 series, but other colours' sheets were not each opened. The datasheet copy is hosted by a third party (datasheets.com); the publisher is Kingbright. Tolerance +-0.25 mm unless noted.",
+  "variants": [],
+  "interfaces": [],
+  "keepouts": []
+}
