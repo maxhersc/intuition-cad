@@ -439,7 +439,16 @@ shared with another family's change:
 - **Sources go inline**, in the entry's own `sources` object (the loader
   already reads it, `validate_entry` checks it like `sources.json`), never in
   `parts/sources.json`. A source cited by several entries of one family is
-  repeated in each; the loader keeps the first copy.
+  repeated in each, and the copies must be IDENTICAL. A copy that differs in
+  anything (another page, another date, another title) is reported as a
+  problem naming the id and the file, and the first copy is kept: give the
+  new one its own id. The first merge of all the families found eight entries
+  whose source id, as loaded, named another page (six ruthex inserts, a
+  Kingbright LED, the SG90) and eight `sources.json` ids re-read under their
+  old id on a later date: first-wins had hidden all of them. The same holds for a project's own
+  `sources.json`: it cannot quietly redefine a built-in source.
+- A `proposed` entry may leave out `params`, `interfaces` and `keepouts`
+  entirely; every whole-library check reads them with a default.
 - **Each family has a note**, `parts/notes/<family>.md`: what was entered, the
   sources read and when, what the sources disagreed on, what was not entered and
   why. This section is not edited per family.

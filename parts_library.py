@@ -462,6 +462,23 @@ def _read_json(path: Path, root: Path, problems: list[str]):
         return None
 
 
+def _add_source(table: dict, sid: str, src: dict, where: str, problems: list[str]) -> None:
+    """Put one source in the table. The first definition of an id is kept; a
+    later one that differs is named in `problems`, never merged silently.
+
+    Families add their sources inline, each entry carrying its own copy
+    (PARTS_LIBRARY.md, step 4), so one id can arrive many times. Identical
+    copies are the normal case. A differing copy is a citation that says two
+    things (another page, another date, another licence), and the entries
+    citing it would otherwise be shown whichever copy happened to load first.
+    """
+    if sid not in table:
+        table[sid] = src
+    elif table[sid] != src:
+        problems.append(f"{where}: source {sid!r} differs from the copy already loaded "
+                        f"(the first is kept; give the new one its own id)")
+
+
 def _load_folder(root: Path, lib: Library, private: bool) -> None:
     if not root.is_dir():
         return
@@ -475,7 +492,8 @@ def _load_folder(root: Path, lib: Library, private: bool) -> None:
         if bad:
             lib.problems += bad
             declared.pop(sid)
-    table.update(declared)
+    for sid, src in declared.items():
+        _add_source(table, sid, src, SOURCES_FILE, lib.problems)
     files = sorted(p for p in root.rglob("*.json") if p.name != SOURCES_FILE)
     if len(files) > MAX_FILES:
         lib.problems.append(f"{len(files)} parts files: only the first {MAX_FILES} are read")
@@ -497,7 +515,7 @@ def _load_folder(root: Path, lib: Library, private: bool) -> None:
         if private:
             lib.private.add(eid)
         for sid, src in (entry.get("sources") or {}).items():
-            table.setdefault(sid, src)
+            _add_source(table, sid, src, path.name, lib.problems)
 
 
 def load(project_dir: str | Path | None = None, root: Path | None = None) -> Library:
