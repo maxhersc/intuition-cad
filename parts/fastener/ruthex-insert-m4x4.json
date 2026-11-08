@@ -16,7 +16,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ],
       "status": "single-source"
     },
@@ -25,7 +25,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ],
       "status": "single-source"
     },
@@ -34,7 +34,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ],
       "status": "single-source"
     },
@@ -43,7 +43,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ],
       "status": "single-source"
     },
@@ -52,7 +52,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ],
       "status": "single-source"
     },
@@ -61,7 +61,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ],
       "status": "single-source"
     }
@@ -89,7 +89,7 @@
       ],
       "status": "single-source",
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ]
     },
     {
@@ -114,7 +114,7 @@
       ],
       "status": "single-source",
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ]
     },
     {
@@ -139,7 +139,7 @@
       ],
       "status": "single-source",
       "source": [
-        "3djake-ruthex"
+        "3djake-ruthex-ruthex-insert-m4x4"
       ]
     }
   ],
@@ -161,7 +161,7 @@
     }
   ],
   "sources": {
-    "3djake-ruthex": {
+    "3djake-ruthex-ruthex-insert-m4x4": {
       "kind": "distributor-table",
       "publisher": "3DJake (niceshops GmbH)",
       "title": "ruthex M4 short threaded insert (product page, technical table)",
