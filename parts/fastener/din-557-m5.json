@@ -1,0 +1,161 @@
+{
+  "id": "din-557-m5",
+  "name": "DIN 557 M5 square nut",
+  "aliases": [
+    "M5 DIN 557 square nut",
+    "DIN 557 M5"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN 557 square nuts, product grade C, 01-1994 as tabulated by fasten.it",
+  "variants": [],
+  "frame": "Nut axis is Z; the bearing face is Z=0 and the nut extends to +Z.",
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the nut's axis",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "fastenit-din557"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the bearing face; the axis points out of the nut, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "single-source",
+      "source": [
+        "fastenit-din557"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the far face, if it is the one that rests on something",
+      "params": [
+        "across_flats",
+        "thickness"
+      ],
+      "status": "single-source",
+      "source": [
+        "fastenit-din557"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "params": {
+    "thread_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din557"
+      ],
+      "status": "single-source"
+    },
+    "pitch": {
+      "value": 0.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din557"
+      ],
+      "status": "single-source"
+    },
+    "across_flats": {
+      "value": 8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din557"
+      ],
+      "status": "single-source"
+    },
+    "across_corners_max": {
+      "value": 11.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din557"
+      ],
+      "status": "single-source"
+    },
+    "thickness": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din557"
+      ],
+      "status": "single-source"
+    },
+    "bearing_dia_min": {
+      "value": 6.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din557"
+      ],
+      "status": "single-source"
+    }
+  },
+  "notes": "No body: a square nut is not a cylinder or a hexagonal prism. Single source (fasten.it); the page also lists M10 and M12 twice with different keys (16 and 17 mm, 18 and 19 mm) and M16, none of which is entered. Across corners is the maximum, as that page gives it. The seat's outer_dia is across_flats, the inscribed circle of the square bearing face.",
+  "sources": {
+    "fastenit-din557": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN 557 Standard Dimensions for square nuts, product grade C",
+      "url": "https://fasten.it/Norms/Norm/DIN_557",
+      "retrieved": "2026-11-07",
+      "pages": "table of dimensions (P, dw min, e max, m nom=max, mw min, s nom=max), 01-1994 edition",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}

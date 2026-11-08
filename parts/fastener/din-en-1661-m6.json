@@ -1,0 +1,209 @@
+{
+  "id": "din-en-1661-m6",
+  "name": "DIN EN 1661 M6 hexagon flange nut",
+  "aliases": [
+    "M6 DIN EN 1661 flange nut",
+    "M6 hexagon flange nut DIN EN 1661",
+    "DIN EN 1661 M6"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN EN 1661 (02/1998 as dated by fasten.it; 1998 by Global Fastener). ISO 4161 is the sibling standard; its table was not readable, and the two differ at M10 (15 mm key in ISO 4161 per fasten.it)",
+  "variants": [],
+  "frame": "Nut axis is Z; the flange's bearing face is Z=0 and the nut extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "flange_dia",
+      "z0": 0,
+      "z1": "flange_thickness"
+    },
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 6.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ],
+      "status": "single-source"
+    },
+    "pitch": {
+      "value": 1.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ],
+      "status": "single-source"
+    },
+    "across_flats": {
+      "value": 10,
+      "unit": "mm",
+      "tol": [
+        -0.22,
+        0.0
+      ],
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "globalfastener-din1661"
+      ]
+    },
+    "across_corners_min": {
+      "value": 11.05,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ],
+      "status": "single-source"
+    },
+    "thickness": {
+      "value": 6.0,
+      "unit": "mm",
+      "tol": [
+        -0.3,
+        0.0
+      ],
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ]
+    },
+    "flange_dia": {
+      "value": 14.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ],
+      "status": "single-source"
+    },
+    "flange_thickness": {
+      "value": 1.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ],
+      "status": "single-source"
+    },
+    "bearing_dia_min": {
+      "value": 12.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "globalfastener-din1661"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the nut's axis",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "flange_dia",
+      "note": "the bearing face; the axis points out of the nut, toward the face it rests on",
+      "params": [
+        "flange_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "fastenit-din1661",
+        "globalfastener-din1661"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "Hexagon nut with flange. The real flange is a shallow cone that is c thick at the rim only (c min) and thicker toward the hex; it is modelled as a flat disc flange_thickness thick with flange_dia (the maximum) across, so the volume is a little under the real one near the hex and the rim edge is the same. Bearing face outer diameter is taken as the flange diameter. dw min, tolerances on s are single-source (Global Fastener).",
+  "sources": {
+    "fastenit-din1661": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN 1661 Standard Dimensions for hexagon nuts with flange",
+      "url": "https://fasten.it/Norms/Norm/DIN_EN_1661",
+      "retrieved": "2026-11-07",
+      "pages": "table of dimensions (P, m, dc max, c min, s, e min)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "globalfastener-din1661": {
+      "kind": "reference-table",
+      "publisher": "Global Fastener (globalfastener.com)",
+      "title": "DIN EN 1661 - 1998 Hexagon Nuts with Flange",
+      "url": "https://www.globalfastener.com/standards/detail_5221.html",
+      "retrieved": "2026-11-07",
+      "pages": "table of dimensions (c, dc, dw, e, m, s); read as flattened page text",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}

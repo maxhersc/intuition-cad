@@ -1,0 +1,175 @@
+{
+  "id": "din-562-m4",
+  "name": "DIN 562 M4 square thin nut",
+  "aliases": [
+    "M4 DIN 562 thin square nut",
+    "M4 DIN 562 square thin nut",
+    "DIN 562 M4"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN 562 square thin nuts, product grade B, 05-2013 edition as tabulated by fasten.it; Fastenerdata gives no edition",
+  "variants": [],
+  "frame": "Nut axis is Z; the bearing face is Z=0 and the nut extends to +Z.",
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the nut's axis",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-din562",
+        "fastenerdata-din562"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the bearing face; the axis points out of the nut, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-din562",
+        "fastenerdata-din562"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the far face, if it is the one that rests on something",
+      "params": [
+        "across_flats",
+        "thickness"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-din562",
+        "fastenerdata-din562"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "params": {
+    "thread_dia": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din562",
+        "fastenerdata-din562"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din562"
+      ],
+      "status": "single-source"
+    },
+    "across_flats": {
+      "value": 7,
+      "unit": "mm",
+      "tol": [
+        -0.36,
+        0.0
+      ],
+      "source": [
+        "fastenit-din562",
+        "fastenerdata-din562"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fastenerdata-din562"
+      ]
+    },
+    "across_corners_min": {
+      "value": 8.9,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din562"
+      ],
+      "status": "single-source"
+    },
+    "thickness": {
+      "value": 2.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-din562",
+        "fastenerdata-din562"
+      ],
+      "status": "verified"
+    }
+  },
+  "notes": "No body: a square nut is not a cylinder or a hexagonal prism. The seat's outer_dia is across_flats, the side of the square, i.e. the inscribed circle of the bearing face. Fastenerdata's across-corners figures are 1.3 x its nominal s (e.g. 16.6205 at M8) and differ from fasten.it's e min (16.5 at M8, 7 against 6.955 at M3); fasten.it's e min is entered, single-source.",
+  "sources": {
+    "fastenit-din562": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN 562 Standard Dimensions for square thin nuts, product grade B",
+      "url": "https://fasten.it/Norms/Norm/DIN_562",
+      "retrieved": "2026-11-07",
+      "pages": "table of dimensions (P, e min, m max=nom, s max=nom), 05-2013 edition",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fastenerdata-din562": {
+      "kind": "distributor-table",
+      "publisher": "Fastenerdata (fastenerdata.co.uk)",
+      "title": "Metric Coarse Square Thin Nut Grade-4.6 DIN562 - Fastener Specifications",
+      "url": "https://www.fastenerdata.co.uk/metric-coarse-square-thin-nut-grade-46-din562.html",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (D, s max, s min, s nom, e, m max); the page text is read from character 100000 on",
+      "redistribution": "facts",
+      "licence": "A distributor's table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}
