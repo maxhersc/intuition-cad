@@ -1,0 +1,125 @@
+{
+  "id": "iso-2338-d8",
+  "name": "ISO 2338 8 mm parallel pin (unhardened dowel pin)",
+  "aliases": [
+    "8 mm ISO 2338 unhardened dowel pin",
+    "8 mm ISO 2338 parallel pin",
+    "ISO 2338 8 mm dowel"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 2338:1997 (second edition), read from the ISO preview pages; tolerance class m6",
+  "variants": [],
+  "frame": "Pin axis is Z; one flat end is at Z=0 and the pin runs to +Z. Length is not an entry parameter: it is chosen per use.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "dia",
+      "z0": 0,
+      "z1": "length"
+    }
+  ],
+  "params": {
+    "dia": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": [
+        0.006,
+        0.015
+      ],
+      "source": [
+        "iso2338"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "westfield-din7"
+      ]
+    },
+    "chamfer": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso2338"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "tip_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the flat end at the origin, resting on a hole bottom or a shoulder; the axis points out of the pin toward the face it rests on",
+      "params": [
+        "dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "iso2338"
+      ]
+    },
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "dia",
+      "note": "the pin's axis; the pin runs along it to +Z, length chosen per use",
+      "params": [
+        "dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "iso2338"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "iso2338": {
+      "kind": "standard",
+      "publisher": "ISO (International Organization for Standardization)",
+      "title": "ISO 2338:1997 Parallel pins, of unhardened steel and austenitic stainless steel, public preview pages",
+      "url": "https://cdn.standards.iteh.ai/samples/20001/5b26cece48c448b782c0de1eccb5b16c/ISO-2338-1997.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 2, Table 1",
+      "redistribution": "facts",
+      "licence": "ISO copyright; dimensions recorded as facts with the source cited, none of the document reproduced"
+    },
+    "westfield-din7": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Westfield Fasteners Ltd",
+      "title": "Westfield Fasteners Product Specification: DIN 7 - Dowel Pin / Parallel Pin",
+      "url": "https://westfieldfasteners.co.uk/Standards/Pin-Dowel.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "Table 3 (m6 deviations after ISO 286)",
+      "redistribution": "facts",
+      "licence": "Manufacturer's published specification sheet; dimensions recorded as facts with the source cited (owner's decision for this batch, 2026-11-07)"
+    }
+  },
+  "notes": "Unhardened steel or austenitic stainless A1, d 0.6 to 50 mm in the standard, tolerance class m6 or h8 (only m6 is entered; the h8 deviations were not read from a source); only 2 to 10 mm are entered. `dia` is the nominal diameter d (class m6; the tolerance is the ISO 286 m6 deviation read from Westfield's table 3, so it carries tol_source). `chamfer` is the standard's c, an approximate value (the drawing says c ~). The solid is a plain cylinder: the 15 degree end chamfers of c are not modelled (a cone is not a body shape), so its volume is slightly above a real pin's."
+}

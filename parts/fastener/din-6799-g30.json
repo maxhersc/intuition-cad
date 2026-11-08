@@ -1,0 +1,94 @@
+{
+  "id": "din-6799-g30",
+  "name": "DIN 6799 E-clip for a 30 mm groove (retaining washer for shafts)",
+  "aliases": [
+    "DIN 6799 E-clip 30 mm groove",
+    "DIN 6799 retaining washer 30 mm groove",
+    "30 mm DIN 6799 e clip"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN 6799 retaining washer for shafts (E-clip), dimensions as in Westfield's DIN 6799 sheet (edition not stated)",
+  "variants": [],
+  "frame": "Not a solid: the clip and its groove, as dimensions. An E-clip is a flat spring clip; no body is defined (not representable by cylinder and hex prism steps).",
+  "params": {
+    "groove_dia": {
+      "value": 30.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din6799"
+      ],
+      "status": "single-source"
+    },
+    "shaft_dia_min": {
+      "value": 32.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din6799"
+      ],
+      "status": "single-source"
+    },
+    "shaft_dia_max": {
+      "value": 42.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din6799"
+      ],
+      "status": "single-source"
+    },
+    "ring_thickness": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din6799"
+      ],
+      "status": "single-source"
+    },
+    "groove_width": {
+      "value": 2.55,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din6799"
+      ],
+      "status": "single-source"
+    },
+    "edge_margin_min": {
+      "value": 4.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din6799"
+      ],
+      "status": "single-source"
+    },
+    "ring_outer_dia_seated": {
+      "value": 52.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din6799"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "westfield-din6799": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Westfield Fasteners Ltd",
+      "title": "Westfield Fasteners Product Specification: DIN 6799 - E Clips",
+      "url": "https://www.westfieldfasteners.co.uk/Standards/Clip-EClip.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pages 3-4, Tables 1-2",
+      "redistribution": "facts",
+      "licence": "Manufacturer's published specification sheet; dimensions recorded as facts with the source cited (owner's decision for this batch, 2026-11-07)"
+    }
+  },
+  "notes": "An E-clip is sized by its GROOVE diameter (`groove_dia`, d2), not by the shaft: `shaft_dia_min` to `shaft_dia_max` is the range of shaft diameters d1 it is intended for. `ring_thickness` is s, `groove_width` m, `edge_margin_min` n, `ring_outer_dia_seated` d3 the maximum external diameter when seated (Table 2). Tolerances (printed in merged cells), the opening width a and the corner distance g are not entered. Single source (one manufacturer's catalogue); spot checks against two distributors' product pages agreed for the 5 mm groove (shaft 6 to 8, s 0.7), the 6 mm groove (shaft 7 to 9, s 0.7) and the 7 mm groove (s 0.9), but these are not entered as sources."
+}
