@@ -43,8 +43,8 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
     },
@@ -53,8 +53,8 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
     },
@@ -66,8 +66,8 @@
         0.0
       ],
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
     },
@@ -79,8 +79,8 @@
         0.0
       ],
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
     },
@@ -92,12 +92,12 @@
         0.175
       ],
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified",
       "tol_source": [
-        "torqbolt-iso4762"
+        "torqbolt-iso4762-metric-large"
       ]
     },
     "socket_depth_min": {
@@ -105,8 +105,8 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
     }
@@ -134,8 +134,8 @@
       ],
       "status": "verified",
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ]
     },
     {
@@ -160,15 +160,15 @@
       ],
       "status": "verified",
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ]
     }
   ],
   "keepouts": [],
   "notes": "Dimensions are the standard's maxima for the head and nominal for the socket, with the stated tolerance as deviations from that value. The socket's tolerance (s min and s max) is read from torqbolt alone: fasten.it gives only the nominal s.",
   "sources": {
-    "fastenit-iso4762": {
+    "fastenit-iso4762-metric-large": {
       "kind": "reference-table",
       "publisher": "fasten.it",
       "title": "DIN EN ISO 4762 Standard Dimensions for Hexagon socket head cap screws (Key Dimensions and Technical Parameters; publication date 06-2004)",
@@ -178,7 +178,7 @@
       "redistribution": "facts",
       "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
     },
-    "torqbolt-iso4762": {
+    "torqbolt-iso4762-metric-large": {
       "kind": "manufacturer-catalogue",
       "publisher": "TorqBolt",
       "title": "ISO 4762 Socket Head Cap Screws (Dimensions table), TorqBolt, manufacturer and supplier",

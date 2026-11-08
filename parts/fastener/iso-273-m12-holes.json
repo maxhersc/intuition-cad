@@ -20,8 +20,8 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
     },
@@ -30,8 +30,8 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
     },
@@ -40,8 +40,8 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "is1821-iso273",
-        "optimas-tapping"
+        "is1821-iso273-metric-large",
+        "optimas-tapping-metric-large"
       ],
       "status": "verified"
     },
@@ -50,7 +50,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "is1821-iso273"
+        "is1821-iso273-metric-large"
       ],
       "status": "single-source"
     },
@@ -59,7 +59,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "is1821-iso273"
+        "is1821-iso273-metric-large"
       ],
       "status": "single-source"
     },
@@ -68,7 +68,7 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "optimas-tapping"
+        "optimas-tapping-metric-large"
       ],
       "status": "single-source"
     }
@@ -77,7 +77,7 @@
   "keepouts": [],
   "notes": "Series are the standard's: fine (H12), medium (H13), coarse (H14); the standard gives the tolerance fields for information only. Optimas labels the same three columns close, medium and free fit. DISAGREEMENT: for M12 IS 1821 / ISO 273 gives medium 13.5 and coarse 14.5, Optimas prints medium 14 and free 15 (fine, 13, agrees); both are recorded here, the standard's figures are the values, so those two are single-source. tap_drill is Optimas's printed 10.2; the major diameter minus the pitch is 10.25, so it is not entered as a formula.",
   "sources": {
-    "is1821-iso273": {
+    "is1821-iso273-metric-large": {
       "kind": "standard",
       "publisher": "Bureau of Indian Standards (IS 1821:1987, identical with ISO 273-1979)",
       "title": "IS 1821 (1987): Dimensions for clearance holes for bolts and screws, published on law.resource.org",
@@ -87,7 +87,7 @@
       "redistribution": "facts",
       "licence": "A national standard identical with ISO 273-1979, published for public reading. The numbers are recorded as facts with this citation; the standard's text is not reproduced."
     },
-    "optimas-tapping": {
+    "optimas-tapping-metric-large": {
       "kind": "distributor-table",
       "publisher": "Optimas Solutions",
       "title": "Tapping Drill & Clearance Hole Sizes, Optimas Solutions (coarse thread table)",
@@ -97,7 +97,7 @@
       "redistribution": "facts",
       "licence": "A distributor's table of drill sizes. The numbers are recorded as facts with this citation; the page's text is not reproduced."
     },
-    "fastenit-iso4762": {
+    "fastenit-iso4762-metric-large": {
       "kind": "reference-table",
       "publisher": "fasten.it",
       "title": "DIN EN ISO 4762 Standard Dimensions for Hexagon socket head cap screws (Key Dimensions and Technical Parameters; publication date 06-2004)",
@@ -107,7 +107,7 @@
       "redistribution": "facts",
       "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
     },
-    "torqbolt-iso4762": {
+    "torqbolt-iso4762-metric-large": {
       "kind": "manufacturer-catalogue",
       "publisher": "TorqBolt",
       "title": "ISO 4762 Socket Head Cap Screws (Dimensions table), TorqBolt, manufacturer and supplier",

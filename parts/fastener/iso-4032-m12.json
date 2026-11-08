@@ -34,8 +34,8 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "fastenit-iso4032",
-        "torqbolt-iso4032"
+        "fastenit-iso4032-metric-large",
+        "torqbolt-iso4032-metric-large"
       ],
       "status": "verified"
     },
@@ -44,9 +44,9 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "fastenit-iso4032",
-        "fastenit-iso4762",
-        "torqbolt-iso4762"
+        "fastenit-iso4032-metric-large",
+        "fastenit-iso4762-metric-large",
+        "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
     },
@@ -58,12 +58,12 @@
         0.0
       ],
       "source": [
-        "fastenit-iso4032",
-        "torqbolt-iso4032"
+        "fastenit-iso4032-metric-large",
+        "torqbolt-iso4032-metric-large"
       ],
       "status": "verified",
       "tol_source": [
-        "torqbolt-iso4032"
+        "torqbolt-iso4032-metric-large"
       ]
     },
     "across_corners_min": {
@@ -71,8 +71,8 @@
       "unit": "mm",
       "tol": null,
       "source": [
-        "fastenit-iso4032",
-        "torqbolt-iso4032"
+        "fastenit-iso4032-metric-large",
+        "torqbolt-iso4032-metric-large"
       ],
       "status": "verified"
     },
@@ -84,8 +84,8 @@
         0.0
       ],
       "source": [
-        "fastenit-iso4032",
-        "torqbolt-iso4032"
+        "fastenit-iso4032-metric-large",
+        "torqbolt-iso4032-metric-large"
       ],
       "status": "verified"
     }
@@ -113,8 +113,8 @@
       ],
       "status": "verified",
       "source": [
-        "fastenit-iso4032",
-        "torqbolt-iso4032"
+        "fastenit-iso4032-metric-large",
+        "torqbolt-iso4032-metric-large"
       ]
     },
     {
@@ -139,8 +139,8 @@
       ],
       "status": "verified",
       "source": [
-        "fastenit-iso4032",
-        "torqbolt-iso4032"
+        "fastenit-iso4032-metric-large",
+        "torqbolt-iso4032-metric-large"
       ]
     },
     {
@@ -166,15 +166,15 @@
       ],
       "status": "verified",
       "source": [
-        "fastenit-iso4032",
-        "torqbolt-iso4032"
+        "fastenit-iso4032-metric-large",
+        "torqbolt-iso4032-metric-large"
       ]
     }
   ],
   "keepouts": [],
   "notes": "Style 1, product grades A and B. Thickness is the maximum, with the minimum as the tolerance. Across flats is nominal on fasten.it and the maximum on torqbolt, which gives the minimum used as the tolerance. The pitch is read from the fasten.it ISO 4032 table and from the ISO 4762 pages of fasten.it and torqbolt (the torqbolt ISO 4032 page has no pitch column).",
   "sources": {
-    "fastenit-iso4032": {
+    "fastenit-iso4032-metric-large": {
       "kind": "reference-table",
       "publisher": "fasten.it",
       "title": "DIN EN ISO 4032 Standard Dimensions for Hexagon nuts (Style 1, product grades A and B; publication date 04-2013)",
@@ -184,7 +184,7 @@
       "redistribution": "facts",
       "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
     },
-    "torqbolt-iso4032": {
+    "torqbolt-iso4032-metric-large": {
       "kind": "manufacturer-catalogue",
       "publisher": "TorqBolt",
       "title": "ISO 4032 Hexagon Nuts (Dimensions table), TorqBolt, manufacturer and supplier",
@@ -194,7 +194,7 @@
       "redistribution": "facts",
       "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
     },
-    "fastenit-iso4762": {
+    "fastenit-iso4762-metric-large": {
       "kind": "reference-table",
       "publisher": "fasten.it",
       "title": "DIN EN ISO 4762 Standard Dimensions for Hexagon socket head cap screws (Key Dimensions and Technical Parameters; publication date 06-2004)",
@@ -204,7 +204,7 @@
       "redistribution": "facts",
       "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
     },
-    "torqbolt-iso4762": {
+    "torqbolt-iso4762-metric-large": {
       "kind": "manufacturer-catalogue",
       "publisher": "TorqBolt",
       "title": "ISO 4762 Socket Head Cap Screws (Dimensions table), TorqBolt, manufacturer and supplier",

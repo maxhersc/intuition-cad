@@ -37,12 +37,12 @@
         0.14
       ],
       "source": [
-        "fastenit-iso7089",
-        "torqbolt-iso7089"
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
       ],
       "status": "verified",
       "tol_source": [
-        "torqbolt-iso7089"
+        "torqbolt-iso7089-metric-large"
       ]
     },
     "outer_dia": {
@@ -53,12 +53,12 @@
         0.0
       ],
       "source": [
-        "fastenit-iso7089",
-        "torqbolt-iso7089"
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
       ],
       "status": "verified",
       "tol_source": [
-        "torqbolt-iso7089"
+        "torqbolt-iso7089-metric-large"
       ]
     },
     "thickness": {
@@ -69,12 +69,12 @@
         0.05
       ],
       "source": [
-        "fastenit-iso7089",
-        "torqbolt-iso7089"
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
       ],
       "status": "verified",
       "tol_source": [
-        "torqbolt-iso7089"
+        "torqbolt-iso7089-metric-large"
       ]
     }
   },
@@ -101,8 +101,8 @@
       ],
       "status": "verified",
       "source": [
-        "fastenit-iso7089",
-        "torqbolt-iso7089"
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
       ]
     },
     {
@@ -127,8 +127,8 @@
       ],
       "status": "verified",
       "source": [
-        "fastenit-iso7089",
-        "torqbolt-iso7089"
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
       ]
     },
     {
@@ -154,15 +154,15 @@
       ],
       "status": "verified",
       "source": [
-        "fastenit-iso7089",
-        "torqbolt-iso7089"
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
       ]
     }
   ],
   "keepouts": [],
   "notes": "fasten.it labels the bore 'd' and the outside diameter 'd1'; torqbolt follows the standard's d1 (bore) and d2 (outside). Here they are inner_dia and outer_dia. fasten.it gives the nominal values only (bore minimum, outside maximum, thickness nominal); the tolerances are torqbolt's.",
   "sources": {
-    "fastenit-iso7089": {
+    "fastenit-iso7089-metric-large": {
       "kind": "reference-table",
       "publisher": "fasten.it",
       "title": "DIN EN ISO 7089 Standard Dimensions for Flat washers (Grade A; publication date 11/2000)",
@@ -172,7 +172,7 @@
       "redistribution": "facts",
       "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
     },
-    "torqbolt-iso7089": {
+    "torqbolt-iso7089-metric-large": {
       "kind": "manufacturer-catalogue",
       "publisher": "TorqBolt",
       "title": "ISO 7089 Flat Washers 200hv (Dimensions table), TorqBolt, manufacturer and supplier",
