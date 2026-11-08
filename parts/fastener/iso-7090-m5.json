@@ -1,0 +1,185 @@
+{
+  "id": "iso-7090-m5",
+  "name": "ISO 7090 M5 chamfered plain washer",
+  "aliases": [
+    "M5 ISO 7090 chamfered washer",
+    "M5 ISO 7090 plain washer chamfered",
+    "ISO 7090 M5"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7090 plain washer with chamfer, normal series, product grade A (DIN EN ISO 7090, 11/2000 as dated by fasten.it; fasteners.eu lists it as Form B)",
+  "variants": [],
+  "frame": "Washer axis is Z; one face is Z=0 and the washer extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "outer_dia",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "inner_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
+  "params": {
+    "inner_dia": {
+      "value": 5.3,
+      "unit": "mm",
+      "tol": [
+        0,
+        0.18
+      ],
+      "source": [
+        "fastenit-iso7090",
+        "fasteners-eu-iso7090"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7090"
+      ]
+    },
+    "outer_dia": {
+      "value": 10,
+      "unit": "mm",
+      "tol": [
+        -0.36,
+        0
+      ],
+      "source": [
+        "fastenit-iso7090",
+        "fasteners-eu-iso7090"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7090"
+      ]
+    },
+    "thickness": {
+      "value": 1,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "fastenit-iso7090",
+        "fasteners-eu-iso7090"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7090"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "inner_dia",
+      "note": "the washer's axis",
+      "params": [
+        "inner_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7090",
+        "fasteners-eu-iso7090"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "one face; the axis points out of the washer, toward what it rests on",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7090",
+        "fasteners-eu-iso7090"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "the other face",
+      "params": [
+        "outer_dia",
+        "thickness"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7090",
+        "fasteners-eu-iso7090"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-iso7090": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 7090 Flat washers with chamfer (dimension table; publication date 11/2000)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_7090",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d min = nom, D max = nom, h nom)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fasteners-eu-iso7090": {
+      "kind": "distributor-table",
+      "publisher": "fasteners.eu",
+      "title": "ISO 7090 plain washers with chamfer, Form B (fasteners.eu standards page)",
+      "url": "https://www.fasteners.eu/standards/ISO/7090/",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d1 min/max, d2 min/max, h min/max); lists M5 to M12 only",
+      "redistribution": "facts",
+      "licence": "A trade site's table of a standard's dimensions, 'as commonly used in production'. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  },
+  "notes": "fasten.it labels the bore d and the outside diameter D (nominal = limit); fasteners.eu gives d1 min/max, d2 max/min and h as a min-max range, whose midpoint is the nominal thickness. The tolerances are fasteners.eu's alone. The chamfer is not modelled: the solid is a plain ring."
+}

@@ -1,0 +1,144 @@
+{
+  "id": "din-6798-a-m8",
+  "name": "DIN 6798 A M8 toothed lock washer",
+  "aliases": [
+    "M8 DIN 6798 A toothed washer",
+    "M8 DIN 6798 A serrated lock washer",
+    "DIN 6798 A M8"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN 6798 forms A and J (07/1988 as dated by fasten.it; the page marks the standard cancelled)",
+  "variants": [],
+  "frame": "Washer axis is Z; one face is Z=0. A toothed lock washer has no exact form, so there is no solid: the interfaces give its bore and its bearing face only.",
+  "params": {
+    "inner_dia": {
+      "value": 8.4,
+      "unit": "mm",
+      "tol": [
+        0,
+        0.22
+      ],
+      "source": [
+        "fastenit-din6798",
+        "fasteners-eu-din6798a"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-din6798a"
+      ]
+    },
+    "outer_dia": {
+      "value": 15,
+      "unit": "mm",
+      "tol": [
+        -0.43,
+        0
+      ],
+      "source": [
+        "fastenit-din6798",
+        "fasteners-eu-din6798a"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-din6798a"
+      ]
+    },
+    "thickness": {
+      "value": 0.8,
+      "unit": "mm",
+      "source": [
+        "fastenit-din6798",
+        "fasteners-eu-din6798a"
+      ],
+      "status": "verified"
+    },
+    "teeth_min": {
+      "value": 14,
+      "unit": "count",
+      "source": [
+        "fastenit-din6798",
+        "fasteners-eu-din6798a"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "inner_dia",
+      "note": "the washer's axis",
+      "params": [
+        "inner_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-din6798",
+        "fasteners-eu-din6798a"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "one face; the axis points out of the washer, toward what it rests on",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-din6798",
+        "fasteners-eu-din6798a"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-din6798": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN 6798 Serrated lock washers, forms A and J (dimension table; publication date 07/1988, marked cancelled; the page's heading says form V)",
+      "url": "https://fasten.it/norms/norm/din_6798",
+      "retrieved": "2026-11-07",
+      "pages": "dimension tables for forms A and J (d1 min, d2 max, s nom, teeth)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fasteners-eu-din6798a": {
+      "kind": "distributor-table",
+      "publisher": "fasteners.eu",
+      "title": "DIN 6798 A Serrated lock washers, Form A (fasteners.eu standards page)",
+      "url": "https://www.fasteners.eu/standards/DIN/6798-A/",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d1 nominal/min/max, d2 max/min, s1, min number of teeth)",
+      "redistribution": "facts",
+      "licence": "A trade site's table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  },
+  "notes": "fasten.it labels the bore d1 and the outside diameter d2 (min and max); both its A and J tables give the same bore, outside and thickness. fasteners.eu gives d1 min/max, d2 max/min, s1 and the minimum number of teeth; the bore maximum and the outside minimum are its alone. teeth_min is the minimum number of teeth. Form A and form J differ here only in the number of teeth; the entry does not say where the teeth are (a form's geometry is not modelled). The standard also lists an M8 with an 8.2 bore and 14 outside (hexagon screws only); it is not entered."
+}

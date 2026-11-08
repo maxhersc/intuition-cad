@@ -1,0 +1,170 @@
+{
+  "id": "din-127-b-m8",
+  "name": "DIN 127 B M8 spring lock washer",
+  "aliases": [
+    "M8 DIN 127 B spring washer",
+    "M8 DIN 127 spring washer",
+    "M8 DIN 127 split lock washer",
+    "DIN 127 B M8"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN 127 form B, square ends (10/1987 as dated by fasten.it; the page marks the standard cancelled)",
+  "variants": [],
+  "frame": "Washer axis is Z; one face is Z=0. A split spring washer has no exact form, so there is no solid: the interfaces give its bore and its bearing face only.",
+  "params": {
+    "inner_dia": {
+      "value": 8.1,
+      "unit": "mm",
+      "tol": [
+        0,
+        0.4
+      ],
+      "source": [
+        "fastenit-din127",
+        "westfield-din127b"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "westfield-din127b"
+      ]
+    },
+    "outer_dia": {
+      "value": 14.8,
+      "unit": "mm",
+      "source": [
+        "fastenit-din127",
+        "westfield-din127b"
+      ],
+      "status": "verified"
+    },
+    "width": {
+      "value": 3,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "fastenit-din127",
+        "westfield-din127b"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "westfield-din127b"
+      ]
+    },
+    "thickness": {
+      "value": 2,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "fastenit-din127",
+        "westfield-din127b"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "westfield-din127b"
+      ]
+    },
+    "free_height_min": {
+      "value": 4,
+      "unit": "mm",
+      "source": [
+        "fastenit-din127",
+        "westfield-din127b"
+      ],
+      "status": "verified"
+    },
+    "free_height_max": {
+      "value": 4.7,
+      "unit": "mm",
+      "source": [
+        "fastenit-din127",
+        "westfield-din127b"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "inner_dia",
+      "note": "the washer's axis",
+      "params": [
+        "inner_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-din127",
+        "westfield-din127b"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "one face; the axis points out of the washer, toward what it rests on",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-din127",
+        "westfield-din127b"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-din127": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN 127 Split lock washers, tang ends type A and square ends type B (dimension table; publication date 10/1987, marked cancelled)",
+      "url": "https://fasten.it/norms/norm/din_127",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d1 min, d2 max, b, s, h type B min/max)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "westfield-din127b": {
+      "kind": "distributor-table",
+      "publisher": "Westfield Fasteners",
+      "title": "DIN 127 B Rectangular Section Helical Spring Washers (Westfield Fasteners standards page)",
+      "url": "https://www.westfieldfasteners.co.uk/Standards/Washer-SprgRec-M.html",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d1 min/max, d2 max, b and tolerance, s and tolerance, h type B min/max)",
+      "redistribution": "facts",
+      "licence": "A UK fastener stockist's table of a standard's dimensions (page carries no licence text, only E&OE). The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  },
+  "notes": "fasten.it gives d1 min, d2 max, b, s and h (type B); Westfield adds d1 max and the tolerances on b and s, which are Westfield's alone. inner_dia is d1 min, outer_dia is d2 max (the washer's largest diameter), width is the radial section b, thickness is s, free_height_min and free_height_max are h for type B (the height of the unloaded washer)."
+}

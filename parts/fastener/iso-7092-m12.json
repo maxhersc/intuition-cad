@@ -1,0 +1,185 @@
+{
+  "id": "iso-7092-m12",
+  "name": "ISO 7092 M12 small series plain washer",
+  "aliases": [
+    "M12 ISO 7092 small series washer",
+    "M12 ISO 7092 small washer",
+    "ISO 7092 M12"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7092 plain washer, small series, product grade A (DIN EN ISO 7092, 11/2000 as dated by fasten.it)",
+  "variants": [],
+  "frame": "Washer axis is Z; one face is Z=0 and the washer extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "outer_dia",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "inner_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
+  "params": {
+    "inner_dia": {
+      "value": 13,
+      "unit": "mm",
+      "tol": [
+        0,
+        0.27
+      ],
+      "source": [
+        "fastenit-iso7092",
+        "fasteners-eu-iso7092"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7092"
+      ]
+    },
+    "outer_dia": {
+      "value": 20,
+      "unit": "mm",
+      "tol": [
+        -0.52,
+        0
+      ],
+      "source": [
+        "fastenit-iso7092",
+        "fasteners-eu-iso7092"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7092"
+      ]
+    },
+    "thickness": {
+      "value": 2,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "fastenit-iso7092",
+        "fasteners-eu-iso7092"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7092"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "inner_dia",
+      "note": "the washer's axis",
+      "params": [
+        "inner_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7092",
+        "fasteners-eu-iso7092"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "one face; the axis points out of the washer, toward what it rests on",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7092",
+        "fasteners-eu-iso7092"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "the other face",
+      "params": [
+        "outer_dia",
+        "thickness"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7092",
+        "fasteners-eu-iso7092"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-iso7092": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 7092 Plain washers, small series (dimension table; publication date 11-2000)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_7092",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d nom = min, d1 nom = max, s nom)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fasteners-eu-iso7092": {
+      "kind": "distributor-table",
+      "publisher": "fasteners.eu",
+      "title": "ISO 7092 Washers for cheese head screws (fasteners.eu standards page)",
+      "url": "https://www.fasteners.eu/standards/ISO/7092/",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d1 min/max, d2 max/min, h nominal/max/min)",
+      "redistribution": "facts",
+      "licence": "A trade site's table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  },
+  "notes": "fasten.it labels the bore d and the outside diameter d1 (nominal = limit); fasteners.eu gives d1 min/max, d2 max/min and h nominal/max/min. The tolerances are fasteners.eu's alone. The open-source omdl library's ISO 7092 table (read, not cited; no licence stated on its page) gives this size a thickness of 2.3 to 2.7, against 2 (1.8 to 2.2) from both cited sources; the cited sources are kept. Small series: the outside diameter is smaller than ISO 7089's for the same size."
+}
