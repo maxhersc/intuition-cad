@@ -1,0 +1,192 @@
+{
+  "id": "iso-4762-m1.6",
+  "name": "ISO 4762 M1.6 hexagon socket head cap screw",
+  "aliases": [
+    "M1.6 socket head cap screw",
+    "M1.6 cap screw",
+    "M1.6 socket cap screw",
+    "M1.6 SHCS",
+    "M1.6 hex socket head screw",
+    "ISO 4762 M1.6"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 4762 (DIN EN ISO 4762, 2004 edition as dated by fasten.it); product grade A, coarse pitch",
+  "variants": [],
+  "frame": "Screw axis is Z; the underside of the head is Z=0 and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "head_dia",
+      "z0": 0,
+      "z1": "head_height"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-length",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "hex_prism",
+      "across_flats": "hex_socket_size",
+      "z0": "head_height - socket_depth_min",
+      "z1": "head_height"
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.35,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "head_dia": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": [
+        -0.14,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "head_height": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": [
+        -0.14,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "hex_socket_size": {
+      "value": 1.5,
+      "unit": "mm",
+      "tol": [
+        0.02,
+        0.08
+      ],
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso4762"
+      ]
+    },
+    "socket_depth_min": {
+      "value": 0.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia",
+      "note": "the underside of the head; the axis points out of the screw, toward the face it rests on",
+      "params": [
+        "head_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "Dimensions are the standard's maxima for the head and nominal for the socket, with the stated tolerance as deviations from that value. The socket's tolerance (s min and s max) is read from torqbolt alone: fasten.it gives only the nominal s.",
+  "sources": {
+    "fastenit-iso4762": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 4762 Standard Dimensions for Hexagon socket head cap screws (Key Dimensions and Technical Parameters; publication date 06-2004)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_4762",
+      "retrieved": "2026-11-07",
+      "pages": "table 'Key Dimensions and Technical Parameters'",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "torqbolt-iso4762": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ISO 4762 Socket Head Cap Screws (Dimensions table), TorqBolt, manufacturer and supplier",
+      "url": "https://torqbolt.com/iso-4762-socket-head-cap-screws-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "table 'ISO 4762 Socket Head Cap Screws Dimensions'",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}

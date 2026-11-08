@@ -1,0 +1,218 @@
+{
+  "id": "iso-4032-m10",
+  "name": "ISO 4032 M10 hexagon nut",
+  "aliases": [
+    "M10 hex nut",
+    "M10 nut",
+    "M10 hexagon nut",
+    "ISO 4032 M10"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 4032 style 1 (DIN EN ISO 4032, 2013 edition as dated by fasten.it)",
+  "variants": [],
+  "frame": "Nut axis is Z; the bearing face is Z=0 and the nut extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 10.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 1.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4032",
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "across_flats": {
+      "value": 16.0,
+      "unit": "mm",
+      "tol": [
+        -0.27,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso4032"
+      ]
+    },
+    "across_corners_min": {
+      "value": 17.77,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ],
+      "status": "verified"
+    },
+    "thickness": {
+      "value": 8.4,
+      "unit": "mm",
+      "tol": [
+        -0.36,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the nut's axis",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the bearing face; the axis points out of the nut, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the far face, if it is the one that rests on something",
+      "params": [
+        "across_flats",
+        "thickness"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4032",
+        "torqbolt-iso4032"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "Style 1, product grades A and B. Thickness is the maximum, with the minimum as the tolerance. Across flats is nominal on fasten.it and the maximum on torqbolt, which gives the minimum used as the tolerance. The pitch is read from the fasten.it ISO 4032 table and from the ISO 4762 pages of fasten.it and torqbolt (the torqbolt ISO 4032 page has no pitch column).",
+  "sources": {
+    "fastenit-iso4032": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 4032 Standard Dimensions for Hexagon nuts (Style 1, product grades A and B; publication date 04-2013)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_4032",
+      "retrieved": "2026-11-07",
+      "pages": "table 'Key Dimensions and Technical Parameters'",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "torqbolt-iso4032": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ISO 4032 Hexagon Nuts (Dimensions table), TorqBolt, manufacturer and supplier",
+      "url": "https://torqbolt.com/iso-4032-hexagon-nuts-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "table 'ISO 4032 Hexagon Nuts Dimensions'",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fastenit-iso4762": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 4762 Standard Dimensions for Hexagon socket head cap screws (Key Dimensions and Technical Parameters; publication date 06-2004)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_4762",
+      "retrieved": "2026-11-07",
+      "pages": "table 'Key Dimensions and Technical Parameters'",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "torqbolt-iso4762": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ISO 4762 Socket Head Cap Screws (Dimensions table), TorqBolt, manufacturer and supplier",
+      "url": "https://torqbolt.com/iso-4762-socket-head-cap-screws-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "table 'ISO 4762 Socket Head Cap Screws Dimensions'",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}

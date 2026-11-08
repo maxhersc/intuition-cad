@@ -1,0 +1,124 @@
+{
+  "id": "iso-273-m10-holes",
+  "name": "M10 clearance and tap hole sizes (ISO 273)",
+  "aliases": [
+    "M10 clearance hole",
+    "M10 tap drill",
+    "M10 tapping drill",
+    "M10 hole sizes",
+    "M10 clearance and tap hole",
+    "ISO 273 M10"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 273:1979 (read as the identical Indian Standard IS 1821:1987); coarse thread",
+  "variants": [],
+  "frame": "Not a solid: the diameters of the holes for one thread size.",
+  "params": {
+    "thread_dia": {
+      "value": 10.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 1.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762",
+        "torqbolt-iso4762"
+      ],
+      "status": "verified"
+    },
+    "clearance_fine": {
+      "value": 10.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "clearance_medium": {
+      "value": 11.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "clearance_coarse": {
+      "value": 12.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "tap_drill": {
+      "value": 8.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "optimas-tapping"
+      ],
+      "status": "verified",
+      "formula": "thread_dia - pitch"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Series are the standard's: fine (H12), medium (H13), coarse (H14); the standard gives the tolerance fields for information only. Optimas labels the same three columns close, medium and free fit. All three clearance values agree between the two sources. tap_drill is the major diameter minus the pitch, and matches the tapping drill size Optimas prints for this thread.",
+  "sources": {
+    "is1821-iso273": {
+      "kind": "standard",
+      "publisher": "Bureau of Indian Standards (IS 1821:1987, identical with ISO 273-1979)",
+      "title": "IS 1821 (1987): Dimensions for clearance holes for bolts and screws, published on law.resource.org",
+      "url": "https://law.resource.org/pub/in/bis/S01/is.1821.1987.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p. 6 of the PDF, table 2 'Dimensions', fine / medium / coarse series; read from the page rendered as an image",
+      "redistribution": "facts",
+      "licence": "A national standard identical with ISO 273-1979, published for public reading. The numbers are recorded as facts with this citation; the standard's text is not reproduced."
+    },
+    "optimas-tapping": {
+      "kind": "distributor-table",
+      "publisher": "Optimas Solutions",
+      "title": "Tapping Drill & Clearance Hole Sizes, Optimas Solutions (coarse thread table)",
+      "url": "https://optimas.com/technical-resources/tapping-sizes/",
+      "retrieved": "2026-11-07",
+      "pages": "table 'Coarse Thread': Thread Pitch, Tapping Drill Size, Close / Medium / Free Fit",
+      "redistribution": "facts",
+      "licence": "A distributor's table of drill sizes. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fastenit-iso4762": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 4762 Standard Dimensions for Hexagon socket head cap screws (Key Dimensions and Technical Parameters; publication date 06-2004)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_4762",
+      "retrieved": "2026-11-07",
+      "pages": "table 'Key Dimensions and Technical Parameters'",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "torqbolt-iso4762": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ISO 4762 Socket Head Cap Screws (Dimensions table), TorqBolt, manufacturer and supplier",
+      "url": "https://torqbolt.com/iso-4762-socket-head-cap-screws-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "table 'ISO 4762 Socket Head Cap Screws Dimensions'",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}
