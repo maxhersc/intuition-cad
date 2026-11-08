@@ -22,7 +22,7 @@ None has a body or interfaces: LEDs end in a dome, switches and the rest are not
 - Rapid Electronics 78-0286, https://www.rapidonline.com/omron-tactile-pcb-switch-b3f-4000-12x12-flat-type-78-0286 (distributor-table): "12 x 12mm".
 - Kingbright L-7113SRD-E sheet DSAA5804 V.11A, https://static.datasheets.com/doc/2556478-kingbright-l7113srd-e-ds.pdf (copy of the maker's sheet; publisher recorded as Kingbright). Tolerance +-0.25.
 - Kingbright L-934SRD-J sheet DSAB5887 V.3, copy hosted by Conrad (URL in the entry).
-- TowerPro SG90 page http://www.towerpro.com.tw/product/sg90-7/ and Rapid sheet https://static.rapidonline.com/pdf/37-1330t.pdf.
+- TowerPro SG90 page https://towerpro.com.tw/product/sg90-7/ (the http address redirects there) and Rapid sheet https://static.rapidonline.com/pdf/37-1330t.pdf.
 - Adafruit product 326, https://www.adafruit.com/product/326.
 
 ## Disagreements and doubts
