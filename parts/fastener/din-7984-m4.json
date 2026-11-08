@@ -1,0 +1,196 @@
+{
+  "id": "din-7984-m4",
+  "name": "DIN 7984 M4 low head hexagon socket head cap screw",
+  "aliases": [
+    "M4 DIN 7984 low head cap screw",
+    "M4 DIN 7984",
+    "M4 low head socket cap screw DIN 7984",
+    "M4 DIN 7984 low profile socket head screw"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN 7984 (edition not stated by the pages read; a DIN 7984:2022 with reduced loadability exists and was not read); coarse pitch",
+  "variants": [],
+  "frame": "Screw axis is Z; the underside of the head is Z=0 and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "feu-din7984",
+        "westfield-din7984"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "feu-din7984",
+        "westfield-din7984"
+      ],
+      "status": "verified"
+    },
+    "head_dia": {
+      "value": 7,
+      "unit": "mm",
+      "tol": [
+        -0.22,
+        0.0
+      ],
+      "source": [
+        "feu-din7984",
+        "westfield-din7984"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "westfield-din7984"
+      ]
+    },
+    "head_height": {
+      "value": 2.8,
+      "unit": "mm",
+      "tol": [
+        -0.14,
+        0.0
+      ],
+      "source": [
+        "feu-din7984",
+        "westfield-din7984"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "westfield-din7984"
+      ]
+    },
+    "hex_socket_size": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": [
+        0.02,
+        0.1
+      ],
+      "source": [
+        "feu-din7984",
+        "westfield-din7984"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "westfield-din7984"
+      ]
+    },
+    "socket_depth_min": {
+      "value": 2.18,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "feu-din7984",
+        "westfield-din7984"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "feu-din7984",
+        "westfield-din7984"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia",
+      "note": "the underside of the head; the axis points out of the screw, toward the face it rests on",
+      "params": [
+        "head_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "feu-din7984",
+        "westfield-din7984"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "feu-din7984": {
+      "kind": "reference-table",
+      "publisher": "Fasteners.eu",
+      "title": "DIN 7984 low head socket cap screws, dimension table",
+      "url": "https://www.fasteners.eu/standards/DIN/7984/",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced. The page carries a copyright line (all rights reserved) and no reuse licence; only the standard's dimensions are recorded."
+    },
+    "westfield-din7984": {
+      "kind": "distributor-table",
+      "publisher": "Westfield Fasteners",
+      "title": "DIN 7984 low head socket cap screws (Westfield Fasteners product specification, dimensions table)",
+      "url": "https://westfieldfasteners.co.uk/Standards/ScrewBolt-SHCapLow-M.html",
+      "retrieved": "2026-11-07",
+      "pages": "dimensions table",
+      "redistribution": "facts",
+      "licence": "A distributor's product-specification table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced. The page states no reuse terms."
+    }
+  },
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "head_dia",
+      "z0": 0,
+      "z1": "head_height"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-length",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "hex_prism",
+      "across_flats": "hex_socket_size",
+      "z0": "head_height - socket_depth_min",
+      "z1": "head_height"
+    }
+  ],
+  "notes": "Head diameter and height are the standard's maxima, with the minimum as lower deviation (Westfield only). Socket tolerances are Westfield's s min / s max."
+}

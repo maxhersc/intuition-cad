@@ -1,0 +1,197 @@
+{
+  "id": "iso-4026-m5",
+  "name": "ISO 4026 M5 hexagon socket set screw with flat point",
+  "aliases": [
+    "M5 ISO 4026 set screw",
+    "M5 ISO 4026",
+    "M5 DIN 913 grub screw",
+    "M5 flat point set screw",
+    "M5 flat point grub screw"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 4026 (DIN EN ISO 4026, 05-2004 edition as dated by fasten.it); product grade A, coarse pitch; ISO 4026:2026 exists and was not read",
+  "variants": [],
+  "frame": "Screw axis is Z; the tip end is Z=0 and the shank runs to +Z to the drive end. Length is not an entry parameter: it is chosen per use.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": 0,
+      "z1": "length"
+    },
+    {
+      "op": "cut",
+      "shape": "hex_prism",
+      "across_flats": "hex_socket_size",
+      "z0": "length - socket_depth_min",
+      "z1": "length"
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4026",
+        "feu-iso4026",
+        "westfield-iso4026"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4026",
+        "feu-iso4026",
+        "westfield-iso4026"
+      ],
+      "status": "verified"
+    },
+    "point_dia": {
+      "value": 3.5,
+      "unit": "mm",
+      "tol": [
+        -0.3,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso4026",
+        "feu-iso4026",
+        "westfield-iso4026"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "feu-iso4026",
+        "westfield-iso4026"
+      ]
+    },
+    "hex_socket_size": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4026",
+        "feu-iso4026",
+        "westfield-iso4026"
+      ],
+      "status": "verified"
+    },
+    "socket_depth_min": {
+      "value": 2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso4026",
+        "feu-iso4026",
+        "westfield-iso4026"
+      ],
+      "status": "verified",
+      "note": "t min for the shortest screws of the size (Westfield: 't min, shortest lengths')"
+    },
+    "socket_depth_min_long": {
+      "value": 3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-iso4026"
+      ],
+      "status": "single-source",
+      "note": "t min for the other lengths (Westfield only for this standard)"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to +Z from the tip, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4026",
+        "feu-iso4026",
+        "westfield-iso4026"
+      ]
+    },
+    {
+      "name": "tip_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "note": "the tip end of the modelled cylinder (Z=0): the screw bottoms on a flat face here. The real point shape is not modelled",
+      "outer_dia": "point_dia",
+      "params": [
+        "point_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso4026",
+        "feu-iso4026",
+        "westfield-iso4026"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-iso4026": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 4026 Standard Dimensions for hexagon socket set screws (publication date 05-2004)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_4026",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "feu-iso4026": {
+      "kind": "reference-table",
+      "publisher": "Fasteners.eu",
+      "title": "ISO 4026 (DIN 913) socket set screws, dimension table",
+      "url": "https://www.fasteners.eu/standards/ISO/4026/",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced. The page carries a copyright line (all rights reserved) and no reuse licence; only the standard's dimensions are recorded."
+    },
+    "westfield-iso4026": {
+      "kind": "distributor-table",
+      "publisher": "Westfield Fasteners",
+      "title": "DIN 913 | ISO 4026 grub screws (Westfield Fasteners product specification, Table 1)",
+      "url": "https://westfieldfasteners.co.uk/Standards/ScrewBolt-GrubFlat-M.html",
+      "retrieved": "2026-11-07",
+      "pages": "Table 1 'Dimensions & Tolerances'",
+      "redistribution": "facts",
+      "licence": "A distributor's product-specification table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced. The page states no reuse terms."
+    }
+  },
+  "notes": "Flat point (ISO 4026 / DIN 913). Dimensions are the standard's maxima for the point and nominal for the socket. point_dia is dp max with the dp min as lower deviation. The solid is a plain cylinder of the thread diameter minus the hex socket, so the point's shape is NOT modelled (its volume is slightly over the real screw's); the socket depth used is the minimum for the shortest screws. The socket's tolerance is given only where Fasteners.eu and Westfield print the same limits; the other sizes disagree (see parts/notes/set-screws.md)."
+}
