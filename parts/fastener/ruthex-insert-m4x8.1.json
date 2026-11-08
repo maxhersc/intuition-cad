@@ -1,0 +1,176 @@
+{
+  "id": "ruthex-insert-m4x8.1",
+  "name": "ruthex M4 standard heat-set threaded insert",
+  "aliases": [
+    "ruthex M4 standard insert",
+    "ruthex M4 standard threaded insert"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ruthex RX-M4x8.1 as listed on 3DJake's product page, 2026-11-07",
+  "variants": [],
+  "frame": "Insert axis is Z; the top (entry) end is Z=0 and the insert runs to -Z, insert_length long.",
+  "params": {
+    "thread_dia": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-ruthex"
+      ],
+      "status": "single-source"
+    },
+    "insert_length": {
+      "value": 8.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-ruthex"
+      ],
+      "status": "single-source"
+    },
+    "insert_od": {
+      "value": 6.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-ruthex"
+      ],
+      "status": "single-source"
+    },
+    "tip_dia": {
+      "value": 5.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-ruthex"
+      ],
+      "status": "single-source"
+    },
+    "hole_dia": {
+      "value": 5.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-ruthex"
+      ],
+      "status": "single-source"
+    },
+    "min_wall": {
+      "value": 2.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-ruthex"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the insert's own thread, the axis a screw goes along",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "3djake-ruthex"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "insert_od",
+      "note": "the insert's top end; it is installed flush, so this face is put on the plate's surface and the insert runs to -Z. The axis points out of the insert",
+      "params": [
+        "insert_od"
+      ],
+      "status": "single-source",
+      "source": [
+        "3djake-ruthex"
+      ]
+    },
+    {
+      "name": "body",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "hole_dia",
+      "note": "lines the insert up with the recommended hole in the plastic; its knurled outside (insert_od) is larger than that hole, which is how it holds",
+      "params": [
+        "hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "3djake-ruthex"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "insert_od",
+      "z0": "-insert_length",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-insert_length",
+      "z1": 0
+    }
+  ],
+  "sources": {
+    "3djake-ruthex": {
+      "kind": "distributor-table",
+      "publisher": "3DJake (niceshops GmbH)",
+      "title": "ruthex M4 standard threaded insert (product page, technical table)",
+      "url": "https://www.3djake.com/ruthex/threaded-inserts-m4-50-pieces",
+      "retrieved": "2026-11-07",
+      "pages": "technical table",
+      "redistribution": "facts",
+      "licence": "Retailer product page, (c) niceshops GmbH. No reuse terms were read on the page; only the dimensions are recorded as facts, cited, none of the text reproduced (owner decision for manufacturer catalogue and datasheet tables, 2026-11-07)."
+    }
+  },
+  "notes": "The 3DJake page's technical table (columns D1, D2, D3, L, W min; units not printed; the description gives the length in mm) reads D1 6.3, D2 5.5, D3 5.6, L 8.1, W 2.1. The page does not define the symbols; D1 is read as the outer (knurl) diameter, D2 as the centre point of the pilot end and D3 as the hole diameter, by the same table's use on the CNC Kitchen pages, which label them. The ruthex shop (ruthex.de) lists the same size as RX-M4x8.1 in the product name and gives no dimension table, so this is one source. Knurl and the plastic's melt flow are not modelled: the body is a plain cylinder of insert_od with the thread bore cut through, and the thread's helix is not modelled either (a screw's shank overlaps the bore). hole_dia is the maker's recommended hole in the plastic; no hole depth is stated by this source, so none is entered. The solid is a plain cylinder of the outer diameter, so placed in a hole of hole_dia it overlaps it by the knurl interference."
+}

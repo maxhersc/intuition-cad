@@ -1,0 +1,188 @@
+{
+  "id": "generic-heat-set-insert-m5",
+  "name": "Generic M5 brass heat-set insert (distributor sizing table)",
+  "aliases": [
+    "generic M5 heat-set insert",
+    "generic heat-set insert M5 Albany County Fasteners",
+    "M5 heat-set insert sizing table"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "Albany County Fasteners heat-set insert specifications PDF, copyright 2025, read 2026-11-07",
+  "variants": [
+    "insert length 6 to 10 mm, chosen per use"
+  ],
+  "frame": "Insert axis is Z; the top (entry) end is Z=0 and the insert runs to -Z, length chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "albany-heat-set-specs"
+      ],
+      "status": "single-source"
+    },
+    "hole_dia": {
+      "value": 6.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "albany-heat-set-specs"
+      ],
+      "status": "single-source"
+    },
+    "insert_od": {
+      "value": 7.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "albany-heat-set-specs"
+      ],
+      "status": "single-source"
+    },
+    "length_min": {
+      "value": 6.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "albany-heat-set-specs"
+      ],
+      "status": "single-source"
+    },
+    "length_max": {
+      "value": 10.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "albany-heat-set-specs"
+      ],
+      "status": "single-source"
+    },
+    "boss_od_min": {
+      "value": 10.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "albany-heat-set-specs"
+      ],
+      "status": "single-source"
+    },
+    "min_wall": {
+      "value": 1.45,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "albany-heat-set-specs"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the insert's own thread, the axis a screw goes along",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "albany-heat-set-specs"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "insert_od",
+      "note": "the insert's top end, installed flush; the axis points out of the insert",
+      "params": [
+        "insert_od"
+      ],
+      "status": "single-source",
+      "source": [
+        "albany-heat-set-specs"
+      ]
+    },
+    {
+      "name": "body",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "hole_dia",
+      "note": "lines the insert up with the recommended hole; its knurled outside is larger than that hole",
+      "params": [
+        "hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "albany-heat-set-specs"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "insert_od",
+      "z0": "-length",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-length",
+      "z1": 0
+    }
+  ],
+  "sources": {
+    "albany-heat-set-specs": {
+      "kind": "distributor-table",
+      "publisher": "Albany County Fasteners",
+      "title": "Heat-Set Insert Specifications (PDF, 2025)",
+      "url": "https://www.albanycountyfasteners.com/media/64/3d/5a/1764619189/heat-set-insert-specs.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "1",
+      "redistribution": "facts",
+      "licence": "Distributor datasheet, (c) 2025 Albany County Fasteners, all rights reserved. Dimension table recorded as facts, cited, none of the text reproduced (owner decision, 2026-11-07)."
+    }
+  },
+  "notes": "One distributor's generic sizing row for M5: hole 6.4, insert OD 7.1, insert length 6 to 10 (a range, so the length is chosen per use with length_mm and the entry holds length_min and length_max), minimum boss OD 10, minimum wall 1.45. It is a generic table, not one maker's part; it does not match any one maker's insert (see parts/notes/inserts-standoffs.md for the differences). No hole depth is stated, so none is entered. The thread and knurl are not modelled; the solid is a plain cylinder of insert_od with the thread bore cut through."
+}

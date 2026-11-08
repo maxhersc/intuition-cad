@@ -1,0 +1,135 @@
+{
+  "id": "wurth-wa-sstii-m3-sw5-ff",
+  "name": "Wuerth WA-SSTII M3 hex spacer stud, SW 5, female-female",
+  "aliases": [
+    "Wuerth WA-SSTII M3 SW 5 hex standoff female-female",
+    "WA-SSTII M3 SW5 spacer stud",
+    "M3 hex standoff 5 mm across flats Wuerth female-female"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "Wuerth Elektronik WA-SSTII steel spacer stud, metric internal/internal; datasheet revision 001.003 (2022-06-01) where read; product page read 2026-11-07",
+  "variants": [
+    "L 5 mm (970050351)",
+    "L 10 mm (970100351)",
+    "L 15 mm (970150351)",
+    "L 20 mm (970200351)"
+  ],
+  "frame": "Standoff axis is Z; one end is Z=0 and the standoff runs to +Z, length chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wurth-wa-sstii-datasheet-sw5",
+        "wurth-wa-sstii-page"
+      ],
+      "status": "single-source"
+    },
+    "across_flats": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wurth-wa-sstii-datasheet-sw5",
+        "wurth-wa-sstii-page"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the thread, through the whole length (the datasheet's inner thread length equals L); the axis a screw goes along",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-wa-sstii-datasheet-sw5",
+        "wurth-wa-sstii-page"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the end at Z=0; the axis points out of the standoff, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-wa-sstii-datasheet-sw5",
+        "wurth-wa-sstii-page"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "body": [
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "length"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": 0,
+      "z1": "length"
+    }
+  ],
+  "sources": {
+    "wurth-wa-sstii-datasheet-sw5": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Wuerth Elektronik eiSos",
+      "title": "WA-SSTII Steel Spacer Stud datasheet 970100351",
+      "url": "https://www.we-online.com/components/products/datasheet/970100351.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "1",
+      "redistribution": "facts",
+      "licence": "Manufacturer datasheet, (c) Wuerth Elektronik eiSos; no reuse terms beyond its notes. Dimensions recorded as facts, cited, none of the text reproduced (owner decision, 2026-11-07)."
+    },
+    "wurth-wa-sstii-page": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Wuerth Elektronik eiSos",
+      "title": "WA-SSTII Steel Spacer Stud, metric, internal/internal (product page, article table)",
+      "url": "https://www.we-online.com/en/components/products/WA-SSTII_STEEL_SPACER_STUD_METRIC_INTERNAL_INTERNAL",
+      "retrieved": "2026-11-07",
+      "pages": "article table",
+      "redistribution": "facts",
+      "licence": "Manufacturer product page, (c) 2026 Wuerth Elektronik eiSos. Order code, SW and length rows recorded as facts, cited (owner decision, 2026-11-07)."
+    }
+  },
+  "notes": "Datasheet 970100351 (L 10): inner thread M3, inner thread length 10 (through), wrench SW 5, steel, gloss zinc. The product page's article table gives SW 5 for the 970050351, 970100351, 970150351 and 970200351 order codes. The article table lists the orderable lengths (variants); the solid takes any length, chosen per use with length_mm. Only the female-female (internal/internal) series is entered: the male-female series' external thread length was not read from a document, so it is not entered. The thread is not modelled: the bore is a plain cylinder of thread_dia."
+}
