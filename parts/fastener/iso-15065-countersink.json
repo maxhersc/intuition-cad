@@ -1,0 +1,19 @@
+{
+  "id": "iso-15065-countersink",
+  "name": "Countersink for ISO 10642 countersunk socket screws (ISO 15065 / DIN 74)",
+  "aliases": [
+    "ISO 15065 countersink",
+    "DIN 74 countersink",
+    "ISO 10642 countersink",
+    "countersunk screw countersink ISO 15065"
+  ],
+  "category": "fastener",
+  "status": "proposed",
+  "revision": "ISO 15065:2005 (countersinks for countersunk head screws); numbers not read yet",
+  "variants": [],
+  "frame": "Not a solid: the countersink diameter and 90 degree angle that seat a countersunk head.",
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Known by name only. The standard's table is paywalled and no open table with stated terms and the standard's own numbers could be read; see parts/notes/hole-features.md."
+}
