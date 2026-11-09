@@ -562,7 +562,7 @@ section("the module stays out of the kernel and the models")
 text = (ROOT / "parts_library.py").read_text()
 imports = set(re.findall(r"^(?:import|from)\s+(\w+)", text, re.M))
 check("parts_library imports only the standard library",
-      imports <= {"__future__", "ast", "datetime", "json", "math", "re", "sys", "dataclasses", "pathlib"},
+      imports <= {"__future__", "ast", "datetime", "json", "math", "os", "re", "sys", "dataclasses", "pathlib"},
       imports)
 check("  none of the kernel, the pipeline, the checks or the models",
       not ({"kernel_client", "backend", "pipeline", "llm", "design_checks", "research", "openai"} & imports))

@@ -351,6 +351,20 @@ def handle_mesh(request):
             "render_updated": False, "mesh": payload}
 
 
+def handle_part_mesh(request):
+    """A library part's triangles (`mesh.part_scene`), written to `path`.
+    Builds in no document: it acts on no design and needs none."""
+    payload = mesh.part_scene(request.get("spec") or {}, request.get("deflection_mm"))
+    path = request.get("path")
+    if path:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        payload = {"path": path, "bodies": len(payload["bodies"]),
+                   "deflection_mm": payload["deflection_mm"]}
+    return {"status": "success", "stdout": "", "error": None, "state": {},
+            "render_updated": False, "mesh": payload}
+
+
 def handle_measure(request):
     """Answer one measurement (`measure.py`). Reads the design, changes nothing:
     no transaction, no log entry, no history step."""
@@ -466,6 +480,7 @@ HANDLERS = {
     "designs": handle_designs,
     "export": handle_export,
     "mesh": handle_mesh,
+    "part_mesh": handle_part_mesh,
     "measure": handle_measure,
     "render": handle_render,
     "describe": handle_describe,

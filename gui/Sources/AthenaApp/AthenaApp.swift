@@ -159,6 +159,14 @@ struct DesignCommands: Commands {
                 withAnimation(.smooth) { model.sidebarHidden.toggle() }
             }
             .shortcut(.toggleSidebar, in: keys)
+            Button("Library") { model.openLibrary() }
+                .shortcut(.library, in: keys)
+            Button("Add a Part to the Library…") {
+                model.openLibrary()
+                model.library.composing = true
+            }
+            .shortcut(.addLibraryPart, in: keys)
+            .disabled(model.library.adding != nil)
             Divider()
             Menu("Part") {
                 ForEach(DesignPlacement.allCases, id: \.self) { placement in
