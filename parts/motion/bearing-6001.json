@@ -1,0 +1,177 @@
+{
+  "id": "bearing-6001",
+  "name": "6001 deep groove ball bearing (12 x 28 x 8 mm)",
+  "aliases": [
+    "6001 bearing",
+    "6001 ball bearing",
+    "6001 deep groove ball bearing",
+    "ISO 15 6001 bearing"
+  ],
+  "category": "motion",
+  "status": "active",
+  "revision": "ISO 15 boundary dimensions, open single-row deep groove ball bearing, NSK product page and igus table as read 2026-11-07",
+  "variants": [],
+  "frame": "Bearing axis is Z; one side face is Z=0 and the bearing extends to +Z by its width.",
+  "sources": {
+    "nsk-6001": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "NSK Ltd.",
+      "title": "6001 Series (deep groove ball bearing product page, boundary dimensions)",
+      "url": "https://www.nsk.com/engineering/6001-dgbb-sr.html",
+      "retrieved": "2026-11-07",
+      "pages": "boundary dimensions table",
+      "redistribution": "facts",
+      "licence": "NSK product page; dimension facts only, no text or tables reproduced"
+    },
+    "igus-iso15-dimension-table": {
+      "kind": "distributor-table",
+      "publisher": "igus GmbH",
+      "title": "Ball bearing dimension table (wiki)",
+      "url": "https://www.igus.co.uk/ball-bearings/wiki/ball-bearing-dimension-table",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table",
+      "redistribution": "facts",
+      "licence": "ISO 15 boundary dimensions as facts; none of the page reproduced"
+    }
+  },
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "outer_dia",
+      "z0": 0,
+      "z1": "width"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "bore_dia",
+      "z0": 0,
+      "z1": "width"
+    }
+  ],
+  "params": {
+    "bore_dia": {
+      "value": 12.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "nsk-6001",
+        "igus-iso15-dimension-table"
+      ],
+      "status": "verified"
+    },
+    "outer_dia": {
+      "value": 28.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "nsk-6001",
+        "igus-iso15-dimension-table"
+      ],
+      "status": "verified"
+    },
+    "width": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "nsk-6001",
+        "igus-iso15-dimension-table"
+      ],
+      "status": "verified"
+    },
+    "chamfer_min": {
+      "value": 0.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "nsk-6001"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "bore_dia",
+      "note": "the inner ring's bore, the bearing's axis",
+      "params": [
+        "bore_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "nsk-6001",
+        "igus-iso15-dimension-table"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "one side face; the axis points out of the bearing, toward what it rests on",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "nsk-6001",
+        "igus-iso15-dimension-table"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "width"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "the other side face",
+      "params": [
+        "outer_dia",
+        "width"
+      ],
+      "status": "verified",
+      "source": [
+        "nsk-6001",
+        "igus-iso15-dimension-table"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "Modelled as a plain ring: outer cylinder minus bore, balls, races, cage, seals and chamfers are not modelled. Dimensions are those of the open bearing; a shielded (ZZ) or sealed (2RS) version of the same designation has the same d and D and, for most, the same B (check the maker for the exact suffix). chamfer_min is NSK's r (min.) and is single-source; other catalogues list different r values for several of these bearings (see parts/notes/bearings.md)."
+}
