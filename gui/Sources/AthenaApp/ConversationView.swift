@@ -845,6 +845,9 @@ struct Composer: View {
     /// The row of the `@` list under the pointer: the one whose preview shows.
     /// The arrow keys move the highlight only, and put the preview away.
     @State private var hovered: Int?
+    /// The row the arrow keys last moved to: the list scrolls to keep it in
+    /// sight. Never the pointer's row, or the rows would slide under it.
+    @State private var keyboardRow: Int?
     /// The message box's width, which the `@` list and its preview fit in.
     @State private var boxWidth: CGFloat = 0
 
@@ -897,7 +900,7 @@ struct Composer: View {
             PromptEditor(controller: editor, placeholder: placeholder, minLines: minLines,
                          onCommand: command, onDropImage: dropped, hoverContext: hoverContext)
                 .frame(height: editor.height)
-                .onChange(of: editor.plain) { highlighted = 0; hovered = nil }
+                .onChange(of: editor.plain) { highlighted = 0; hovered = nil; keyboardRow = nil }
                 .onChange(of: query) { _, now in if now != nil { loadFiles() } }
 
             HStack(spacing: 14) {
@@ -978,30 +981,16 @@ struct Composer: View {
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.separator, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { boxWidth = $0 }
-        // The @ list floats over the chat, its bottom just above the box, as
-        // Claude Code's does; the box keeps its size while it is open. The
-        // preview of the row under the pointer sits beside it.
+        // The @ list, floating above the box (`MentionPopover`).
         .overlay(alignment: .topLeading) {
-            if !matches.isEmpty {
-                HStack(alignment: .bottom, spacing: 8) {
-                    MentionList(matches: matches, highlighted: highlighted, width: listWidth,
-                                hover: { row in
-                                    hovered = row
-                                    if let row { highlighted = row }
-                                },
-                                choose: { choose($0) })
-                        .frame(width: listWidth)
-                    if let hovered, matches.indices.contains(hovered), showsPreview {
-                        MentionPreview(mention: matches[hovered], context: hoverContext())
-                            .padding(10)
-                            .mentionCard()
-                            .transition(.opacity)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .animation(.easeOut(duration: 0.12), value: hovered)
-                .alignmentGuide(.top) { $0[.bottom] + 8 }
-            }
+            MentionPopover(matches: matches, highlighted: highlighted, hovered: hovered,
+                           width: listWidth, showsPreview: showsPreview, scrollTarget: keyboardRow,
+                           context: hoverContext(),
+                           hover: { row in
+                               hovered = row
+                               if let row { highlighted = row; keyboardRow = nil }
+                           },
+                           choose: { choose($0) })
         }
         .fileImporter(isPresented: $choosingPhoto, allowedContentTypes: [.item, .folder]) { result in
             guard case .success(let url) = result else { return }
@@ -1131,6 +1120,7 @@ struct Composer: View {
     private func moveHighlight(_ step: Int) -> Bool {
         guard !matches.isEmpty else { return false }
         highlighted = (highlighted + step + matches.count) % matches.count
+        keyboardRow = highlighted
         hovered = nil
         return true
     }
@@ -1155,6 +1145,52 @@ struct Composer: View {
     }
 }
 
+/// The `@` list and the preview of the row under the pointer, as the
+/// composer lays them over its top edge. The list floats over the chat, its
+/// bottom 8 pt above the box, as Claude Code's does, and the box keeps its size.
+///
+/// It hangs from a line of no height along the box's top edge, bottom first,
+/// so it can only grow upward. An alignment guide on the list
+/// (`$0[.bottom] + 8`) was ignored inside the `if` in the app, though not in an
+/// offscreen render without one: the list sat inside the box over the
+/// sentence, and being top-anchored, the preview beside it (taller,
+/// bottom-aligned) pushed it down from under the pointer, the preview closed,
+/// the list jumped back, and so on.
+struct MentionPopover: View {
+    let matches: [Mention]
+    let highlighted: Int
+    let hovered: Int?
+    let width: CGFloat
+    let showsPreview: Bool
+    var scrollTarget: Int? = nil
+    let context: MentionContext
+    let hover: (Int?) -> Void
+    let choose: (Mention) -> Void
+
+    static let gap: CGFloat = 8
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            if !matches.isEmpty {
+                HStack(alignment: .bottom, spacing: Self.gap) {
+                    MentionList(matches: matches, highlighted: highlighted, width: width,
+                                scrollTarget: scrollTarget, hover: hover, choose: choose)
+                        .frame(width: width)
+                    if let hovered, matches.indices.contains(hovered), showsPreview {
+                        MentionPreview(mention: matches[hovered], context: context)
+                            .padding(10)
+                            .mentionCard()
+                            .transition(.opacity)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .padding(.bottom, Self.gap)
+            }
+        }
+        .frame(height: 0, alignment: .bottomLeading)
+    }
+}
+
 /// The list that floats above the box on `@`, drawn as Claude Code's is: a
 /// card of rows, each an outlined icon, the name, and where it is in grey,
 /// the highlighted row filled in grey. Clicking a row picks it, as Return does;
@@ -1166,6 +1202,10 @@ struct MentionList: View {
     /// The card's width, from `width(for:)`: a row wider than it is cut short
     /// and says the whole of itself when the pointer rests on it.
     let width: CGFloat
+    /// The row the arrow keys moved to, scrolled into sight. Nil when the
+    /// pointer moved the highlight: scrolling then would slide the rows under
+    /// the pointer and hand the highlight to another row.
+    var scrollTarget: Int? = nil
     /// The pointer is over this row, or (nil) has left the list.
     let hover: (Int?) -> Void
     let choose: (Mention) -> Void
@@ -1255,7 +1295,7 @@ struct MentionList: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: height)
             // The arrow keys can walk past the rows in sight.
-            .onChange(of: highlighted) { _, row in proxy.scrollTo(row) }
+            .onChange(of: scrollTarget) { _, row in if let row { proxy.scrollTo(row) } }
         }
         .onHover { inside in if !inside { hover(nil) } }
         .mentionCard()
