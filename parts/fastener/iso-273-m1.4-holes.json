@@ -1,0 +1,92 @@
+{
+  "id": "iso-273-m1.4-holes",
+  "name": "M1.4 clearance and tap hole sizes (ISO 273)",
+  "aliases": [
+    "M1.4 clearance hole",
+    "M1.4 tap drill",
+    "M1.4 tapping drill",
+    "M1.4 hole sizes",
+    "M1.4 clearance and tap hole",
+    "ISO 273 M1.4"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 273:1979 (read as the identical Indian Standard IS 1821:1987); coarse thread",
+  "variants": [],
+  "frame": "Not a solid: the diameters of the holes for one thread size.",
+  "params": {
+    "thread_dia": {
+      "value": 1.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wikipedia-iso262",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wikipedia-iso262",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "clearance_fine": {
+      "value": 1.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273"
+      ],
+      "status": "single-source"
+    },
+    "clearance_medium": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273",
+        "optimas-tapping"
+      ],
+      "status": "verified"
+    },
+    "clearance_coarse": {
+      "value": 1.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "is1821-iso273"
+      ],
+      "status": "single-source"
+    },
+    "tap_drill": {
+      "value": 1.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "optimas-tapping"
+      ],
+      "status": "verified",
+      "formula": "thread_dia - pitch"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "wikipedia-iso262": {
+      "kind": "reference-table",
+      "publisher": "Wikipedia (Wikimedia Foundation)",
+      "title": "ISO metric screw thread, table 'ISO 262 selected sizes for screws, bolts and nuts' (coarse and fine pitch per nominal diameter)",
+      "url": "https://en.wikipedia.org/wiki/ISO_metric_screw_thread",
+      "retrieved": "2026-11-07",
+      "pages": "section 'Preferred sizes', the ISO 262 table, read from the page's wikitext",
+      "redistribution": "facts",
+      "licence": "CC BY-SA 4.0 page. Pitch numbers of a standard are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  },
+  "notes": "Series are the standard's: fine (H12), medium (H13), coarse (H14); the tolerance fields are given for information only. Clearance values were read from the page of IS 1821:1987 (identical with ISO 273-1979) rendered as an image, and compared with the Optimas coarse-thread table. tap_drill is the major diameter minus the pitch and equals the tapping drill Optimas prints. Optimas gives only the medium column for this size, so fine and coarse rest on the standard alone."
+}

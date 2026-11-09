@@ -1,0 +1,73 @@
+{
+  "id": "iso-261-m14-pitch",
+  "name": "M14 thread pitches, coarse and fine (ISO 261 / ISO 262)",
+  "aliases": [
+    "M14 thread pitch ISO 261",
+    "M14 coarse pitch ISO 261",
+    "M14 fine pitch ISO 261",
+    "M14 pitch ISO 262",
+    "ISO 261 M14"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 262:1998 selected sizes, a subset of ISO 261:1998 (read as a Wikipedia table of the standard, cross-checked against a distributor table)",
+  "variants": [],
+  "frame": "Not a solid: the pitches of one thread size.",
+  "params": {
+    "thread_dia": {
+      "value": 14.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wikipedia-iso262",
+        "optimas-thread-dimensions"
+      ],
+      "status": "verified"
+    },
+    "coarse_pitch": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wikipedia-iso262",
+        "optimas-thread-dimensions"
+      ],
+      "status": "verified"
+    },
+    "fine_pitch": {
+      "value": 1.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wikipedia-iso262",
+        "optimas-thread-dimensions"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "wikipedia-iso262": {
+      "kind": "reference-table",
+      "publisher": "Wikipedia (Wikimedia Foundation)",
+      "title": "ISO metric screw thread, table 'ISO 262 selected sizes for screws, bolts and nuts' (coarse and fine pitch per nominal diameter)",
+      "url": "https://en.wikipedia.org/wiki/ISO_metric_screw_thread",
+      "retrieved": "2026-11-07",
+      "pages": "section 'Preferred sizes', the ISO 262 table, read from the page's wikitext",
+      "redistribution": "facts",
+      "licence": "CC BY-SA 4.0 page. Pitch numbers of a standard are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "optimas-thread-dimensions": {
+      "kind": "distributor-table",
+      "publisher": "Optimas Solutions",
+      "title": "ISO Metric Thread Dimensions, Optimas Solutions (coarse and fine thread tables, M1 to M24; 'for guidance only')",
+      "url": "https://international.optimas.com/technical-resources/metric-thread-dimensions/",
+      "retrieved": "2026-11-07",
+      "pages": "tables 'Coarse Thread (M1 to M24)' and 'Fine Thread (M1 to M24)', column Pitch (p)",
+      "redistribution": "facts",
+      "licence": "A distributor's table of thread dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  },
+  "notes": "Pitches of the ISO 262 selected sizes (a subset of ISO 261). The coarse pitch is the one a bare M14 means. fine_pitch is the larger of the fine pitches the table lists. Optimas's table lists more fine pitches for some sizes than ISO 262 selects; only the ISO 262 ones are entered. Not read from ISO 261 itself (paywalled): the standard's own table was not seen, only a Wikipedia table of it and a distributor table that agree."
+}

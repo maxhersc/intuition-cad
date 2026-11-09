@@ -1,0 +1,59 @@
+{
+  "id": "din-974-1-m8-counterbore",
+  "name": "M8 counterbore for an ISO 4762 socket head cap screw (DIN 974-1)",
+  "aliases": [
+    "M8 counterbore DIN 974",
+    "M8 counterbore DIN 974-1",
+    "M8 socket head counterbore",
+    "M8 cap screw counterbore"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "Counterbore diameters as a distributor chart gives them for DIN 974-1 (not read from the standard, which is paywalled)",
+  "variants": [],
+  "frame": "Not a solid: the diameter and depth of the counterbore that seats one screw head.",
+  "params": {
+    "thread_dia": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "noramark-counterbore"
+      ],
+      "status": "single-source"
+    },
+    "counterbore_dia": {
+      "value": 15.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "noramark-counterbore"
+      ],
+      "status": "single-source"
+    },
+    "depth_flush": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "noramark-counterbore"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "noramark-counterbore": {
+      "kind": "distributor-table",
+      "publisher": "Noramark, Inc.",
+      "title": "Counterbore Dimensions for Socket Head Cap Screws (metric table, ISO 4762 heads; counterbore diameters cited to DIN 974-1)",
+      "url": "https://www.noramark.com/resources/charts/counterbore-dimensions/",
+      "retrieved": "2026-11-07",
+      "pages": "metric table: columns Counterbore dia and Depth (flush head)",
+      "redistribution": "facts",
+      "licence": "A distributor's reference chart of dimensions. No terms of reuse are stated on the page; the numbers are recorded as facts with this citation under the owner's decision for catalogue tables, and the page's text is not reproduced."
+    }
+  },
+  "notes": "counterbore_dia is the hole the head sits in; depth_flush is the depth at which the head top is flush, which the source gives equal to the head height. Deeper than this sinks the head below the surface. Single source: the numbers are NOT checked against DIN 974-1 itself. Another table (MechCodex, not cited: it states no terms) gives the same diameters; the FreeCAD Hole feature's ISO 4762 table gives other values (see parts/notes/hole-features.md), so sources differ in practice and the values are a conventional choice, not a measured fit. The through hole is not here: use the ISO 273 sheet of the size."
+}
