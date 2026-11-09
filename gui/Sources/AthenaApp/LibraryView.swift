@@ -130,7 +130,17 @@ struct LibraryView: View {
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 6)
-                            .background(Ground.chat)
+                            // Solid behind the name, then a fade below it, so cards
+                            // scrolling up under a pinned name dissolve instead of
+                            // being cut off along a line.
+                            .background(alignment: .top) {
+                                VStack(spacing: 0) {
+                                    Ground.chat
+                                    LinearGradient(colors: [Ground.chat, Ground.chat.opacity(0)],
+                                                   startPoint: .top, endPoint: .bottom)
+                                        .frame(height: 14)
+                                }
+                            }
                     }
                 }
             }
