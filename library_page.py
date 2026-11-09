@@ -261,3 +261,27 @@ def mesh_path(spec: dict) -> Path:
     key = json.dumps({"format": MESH_FORMAT, "steps": spec.get("steps")}, sort_keys=True)
     digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
     return folder / f"{spec.get('id', 'part')}-{digest}.json"
+
+
+def previews(lib: pl.Library, catalogue: dict) -> tuple[dict[str, str], list[str]]:
+    """({id: mesh file} for every entry whose preview is already built, [ids
+    of the cards' own previews still to build, in the order they are listed]).
+
+    A card shows its group's middle size (`LibraryGroup.standard` in the app
+    takes the same one), so those are the previews worth building ahead."""
+    built: dict[str, str] = {}
+    for eid, e in lib.entries.items():
+        if e.get("body") and e.get("status") != "proposed":
+            try:
+                path = mesh_path(preview_spec(lib, eid))
+            except pl.PartError:
+                continue
+            if path.exists():
+                built[eid] = str(path)
+    missing = []
+    for c in catalogue["categories"]:
+        for g in c["groups"]:
+            shown = g["items"][len(g["items"]) // 2]
+            if shown["solid"] and shown["id"] not in built:
+                missing.append(shown["id"])
+    return built, missing

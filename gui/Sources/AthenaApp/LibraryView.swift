@@ -69,6 +69,18 @@ struct LibraryView: View {
             .frame(width: 320)
             .background(Ground.raised, in: .rect(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Ground.line))
+            Picker("Preview size", selection: $store.previewSize) {
+                ForEach(LibraryPreviewSize.allCases) { size in
+                    Image(systemName: size.symbol)
+                        .help(size.title + " previews")
+                        .accessibilityLabel(size.title + " previews")
+                        .tag(size)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("How big the parts' previews are")
             Button { store.composing = true } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 15, weight: .medium))
@@ -105,10 +117,13 @@ struct LibraryView: View {
             LazyVStack(alignment: .leading, spacing: 22, pinnedViews: [.sectionHeaders]) {
                 ForEach(shown) { category in
                     Section {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 220), spacing: 12)],
+                        let size = store.previewSize
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: size.cardWidth,
+                                                               maximum: size.cardWidth * 1.3), spacing: 12)],
                                   alignment: .leading, spacing: 12) {
                             ForEach(category.groups) { group in
-                                LibraryCard(group: group, open: store.openGroup == group.id)
+                                LibraryCard(group: group, open: store.openGroup == group.id,
+                                            side: size.pictureSide)
                             }
                         }
                     } header: {
@@ -133,15 +148,17 @@ struct LibraryCard: View {
     @Environment(AppModel.self) private var model
     let group: LibraryGroup
     let open: Bool
+    var side: CGFloat = LibraryPreviewSize.medium.pictureSide
     @State private var hovering = false
 
     var body: some View {
         let shown = group.standard
+        let starred = model.library.isStarred(group)
         Button { model.openLibrary(group: group) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                LibraryPicture(item: shown, side: 120)
+                LibraryPicture(item: shown, side: side)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 120)
+                    .frame(height: side)
                 VStack(alignment: .leading, spacing: 3) {
                     // Two lines kept for every title and one for the line
                     // under it, so every card in a row is the same height.
@@ -172,8 +189,25 @@ struct LibraryCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // The star, in the picture's top right corner: laid over the card,
+        // not inside it, so pressing it stars the part instead of opening it.
+        .overlay(alignment: .topTrailing) {
+            Button { model.library.toggleStar(group) } label: {
+                Image(systemName: starred ? "star.fill" : "star")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(starred ? Color.yellow : Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(4)
+            .opacity(starred || hovering ? 1 : 0.35)
+            .help(starred ? "Remove from Starred" : "Add to Starred")
+            .accessibilityLabel(starred ? "Remove \(group.title) from Starred" : "Add \(group.title) to Starred")
+        }
         .onHover { hovering = $0 }
-        .accessibilityLabel(group.title + (group.sized ? ", \(group.items.count) sizes" : ""))
+        .accessibilityLabel(group.title + (group.sized ? ", \(group.items.count) sizes" : "")
+                            + (starred ? ", starred" : ""))
     }
 }
 
@@ -184,10 +218,13 @@ struct LibraryPicture: View {
     let item: LibraryItem
     let side: CGFloat
 
+    @State private var image: NSImage?
+
     var body: some View {
         let store = model.library
+        let path = store.meshes[item.id]
         Group {
-            if let path = store.meshes[item.id], let image = store.thumbnail(path: path, side: side) {
+            if let image = image ?? path.flatMap({ store.drawnThumbnail(path: $0, side: side) }) {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
@@ -204,6 +241,12 @@ struct LibraryPicture: View {
         .frame(width: side, height: side)
         .onAppear { if item.solid { model.requestLibraryMesh(item.id) } }
         .onChange(of: item.id) { if item.solid { model.requestLibraryMesh(item.id) } }
+        // Drawn off the page's own pass: a card shows its spinner until its
+        // picture is ready, and the next launch reads it from disk.
+        .task(id: "\(path ?? "")@\(Int(side))") {
+            image = nil
+            if let path { image = await store.thumbnailSoon(path: path, side: side) }
+        }
     }
 }
 

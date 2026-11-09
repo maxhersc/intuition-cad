@@ -58,8 +58,10 @@ struct SidebarView: View {
                     }
                 }
                 NavRow(title: "Library", selected: model.showLibrary, icon: {
+                    // Drawn to the size of the two glyphs above it, not the
+                    // text's: at the text's size SF Symbols draws it larger.
                     Image(systemName: "books.vertical")
-                        .font(.system(size: 15, weight: .regular))
+                        .font(.system(size: 14, weight: .regular))
                         .frame(width: 20, height: 20)
                 }) { model.openLibrary() }
                 .help("Library" + model.shortcuts.hint(.library))
@@ -345,6 +347,7 @@ private struct ProjectRow: View {
         .font(sidebarFont)
         .foregroundStyle(.primary)
         .frame(height: DesignRowMetrics.height)
+        .modifier(SidebarRowHighlight(hovering: hovering))
         .contentShape(.rect)
         .onHover { hovering = $0 }
         // Drag a folder to reorder it. The line shows where it will land.
@@ -431,10 +434,31 @@ private struct SidebarSearchField: NSViewRepresentable {
     }
 }
 
+/// The tint a sidebar row is drawn on: the chosen row's grey, and a lighter
+/// one under the pointer. Every row in the sidebar uses it (the chats, the
+/// folders, New design, Search and Library), so they all answer the pointer
+/// the same way.
+struct SidebarRowHighlight: ViewModifier {
+    var selected = false
+    var hovering = false
+
+    func body(content: Content) -> some View {
+        content.background {
+            if selected || hovering {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(selected ? 0.12 : 0.055))
+                    .padding(.leading, -DesignRowMetrics.hoverLeading)
+                    .padding(.trailing, -DesignRowMetrics.hoverTrailing)
+            }
+        }
+    }
+}
+
 private struct NavRow<Icon: View>: View {
     let title: String
     /// Drawn as the chosen row: the page it opens is the one on screen.
     var selected = false
+    @State private var hovering = false
     @ViewBuilder var icon: Icon
     let action: () -> Void
 
@@ -462,9 +486,9 @@ private struct NavRow<Icon: View>: View {
         }
         .buttonStyle(.plain)
         .padding(.vertical, 6)
+        .modifier(SidebarRowHighlight(selected: selected, hovering: hovering))
+        .onHover { hovering = $0 }
         .listItemTint(.monochrome)
-        .listRowBackground(selected ? RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.09))
-                                        .padding(.horizontal, 10) : nil)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -546,14 +570,7 @@ struct DesignRow<MenuItems: View>: View {
         }
         // The selected row is a neutral grey tint (never the system's accent
         // colour); the pointer over any row tints it a shade lighter.
-        .background {
-            if selected || hovering {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(selected ? 0.12 : 0.055))
-                    .padding(.leading, -DesignRowMetrics.hoverLeading)
-                    .padding(.trailing, -DesignRowMetrics.hoverTrailing)
-            }
-        }
+        .modifier(SidebarRowHighlight(selected: selected, hovering: hovering))
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: number != nil)

@@ -304,7 +304,9 @@ final class AppModel {
     /// The Library page fills the window in place of the conversation.
     var showLibrary = false
     /// The parts library the Library page shows (`LibraryModel.swift`).
-    let library = LibraryStore()
+    let library: LibraryStore
+    /// `library` has been asked for once this launch.
+    @ObservationIgnored private var libraryRequested = false
     /// The sidebar is folded away, leaving only the conversation.
     var sidebarHidden = false
     /// The sidebar's search box is open, so the message box must not keep the
@@ -431,6 +433,7 @@ final class AppModel {
         }
         designPlacement = DesignPlacementStore(defaults: live ? .standard : nil)
         shortcuts = ShortcutStore(defaults: live ? .standard : nil)
+        library = LibraryStore(defaults: live ? .standard : nil, diskCache: live)
         keepAwake = UserDefaults.standard.object(forKey: "keepAwake") as? Bool ?? true
         // The CAD picker is gone: a choice it once remembered is not sent.
         if live { UserDefaults.standard.removeObject(forKey: "cadBackend") }
@@ -507,7 +510,16 @@ final class AppModel {
     /// Show the Library in place of the conversation, loading it the first time.
     func openLibrary() {
         showLibrary = true
-        if !library.loaded { bridge.send(["cmd": "library"]) }
+        requestLibrary()
+    }
+
+    /// Ask for the catalogue once: when the pipeline is first ready, so the
+    /// page is there the moment it is opened and its previews are built in
+    /// the meantime, or when it is opened before that.
+    func requestLibrary() {
+        guard !library.loaded, !libraryRequested else { return }
+        libraryRequested = true
+        bridge.send(["cmd": "library"])
     }
 
     /// Open one kind of part in the detail pane, at *item* or its usual size.
@@ -1036,6 +1048,7 @@ final class AppModel {
     }
 
     private func ready(_ e: [String: Any]) {
+        if live { requestLibrary() }
         keyOK = e["key_ok"] as? Bool ?? true
         root = e["root"] as? String ?? ""
         providerInfo(e["provider"] as? [String: Any])

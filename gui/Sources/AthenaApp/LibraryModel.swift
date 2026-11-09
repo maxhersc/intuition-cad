@@ -80,8 +80,81 @@ struct LibraryDetail: Equatable {
     var previewLengthMM: Double?
 }
 
+/// How big the cards' pictures are on the Library page.
+enum LibraryPreviewSize: String, CaseIterable, Identifiable {
+    case small, medium, large
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .small: "Small"
+        case .medium: "Medium"
+        case .large: "Large"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .small: "square.grid.4x3.fill"
+        case .medium: "square.grid.3x3.fill"
+        case .large: "square.grid.2x2.fill"
+        }
+    }
+    /// The narrowest a card is drawn, and the side of its picture.
+    var cardWidth: CGFloat {
+        switch self {
+        case .small: 128
+        case .medium: 168
+        case .large: 236
+        }
+    }
+    var pictureSide: CGFloat {
+        switch self {
+        case .small: 80
+        case .medium: 120
+        case .large: 180
+        }
+    }
+}
+
 @Observable
 final class LibraryStore {
+    static let starredKey = "libraryStarred"
+    static let sizeKey = "libraryPreviewSize"
+    /// The id of the section the starred parts are listed in, first.
+    static let starredSection = "starred"
+
+    @ObservationIgnored private let defaults: UserDefaults?
+    /// Thumbnails are also kept as pictures beside their meshes, so the next
+    /// launch shows them without drawing them again. Off in tests.
+    @ObservationIgnored private let diskCache: Bool
+
+    init(defaults: UserDefaults? = nil, diskCache: Bool = false) {
+        self.defaults = defaults
+        self.diskCache = diskCache
+        starred = Set(defaults?.stringArray(forKey: Self.starredKey) ?? [])
+        previewSize = defaults?.string(forKey: Self.sizeKey).flatMap(LibraryPreviewSize.init) ?? .medium
+    }
+
+    /// The entries the user starred. A card is starred when any of its sizes
+    /// is, and starring a card stars every size of it.
+    private(set) var starred: Set<String>
+    var previewSize: LibraryPreviewSize {
+        didSet { defaults?.set(previewSize.rawValue, forKey: Self.sizeKey) }
+    }
+
+    func isStarred(_ group: LibraryGroup) -> Bool {
+        let whole = self.group(group.id) ?? group
+        return whole.items.contains { starred.contains($0.id) }
+    }
+
+    /// Star or unstar a whole card: every size of it, not only the ones a
+    /// search left showing.
+    func toggleStar(_ group: LibraryGroup) {
+        let ids = (self.group(group.id) ?? group).items.map(\.id)
+        if isStarred(group) { starred.subtract(ids) } else { starred.formUnion(ids) }
+        defaults?.set(starred.sorted(), forKey: Self.starredKey)
+    }
+
     var categories: [LibraryCategory] = []
     var count = 0
     /// Loaded once the bridge has answered `library`.
@@ -114,6 +187,13 @@ final class LibraryStore {
                 id: c["name"] as? String ?? "",
                 label: c["label"] as? String ?? "",
                 groups: (c["groups"] as? [[String: Any]] ?? []).compactMap(Self.group))
+        }
+        // The previews already built come with the catalogue, so the page
+        // draws them at once instead of asking for each.
+        for (id, path) in e["meshes"] as? [String: String] ?? [:] {
+            meshes[id] = path
+            meshProblems[id] = nil
+            meshAsked.insert(id)
         }
         loaded = true
         if let open = openGroup, group(open) == nil {
@@ -230,7 +310,14 @@ final class LibraryStore {
     /// Pi), only those are shown, not the pins and pillow blocks that merely
     /// start with it. Failing that, words that start with what was typed
     /// ("bear"), and failing that, anywhere in a word.
-    var filtered: [LibraryCategory] { Self.filter(categories, by: search) }
+    var filtered: [LibraryCategory] {
+        let found = Self.filter(categories, by: search)
+        // Starred parts first, in a section of their own; they stay in their
+        // own category too.
+        let stars = found.flatMap(\.groups).filter(isStarred)
+        guard !stars.isEmpty else { return found }
+        return [LibraryCategory(id: Self.starredSection, label: "Starred", groups: stars)] + found
+    }
 
     enum Match: CaseIterable { case whole, start, anywhere }
 
@@ -279,23 +366,60 @@ final class LibraryStore {
         }
     }
 
-    var shownCount: Int { filtered.reduce(0) { $0 + $1.groups.reduce(0) { $0 + $1.items.count } } }
+    var shownCount: Int {
+        filtered.filter { $0.id != Self.starredSection }
+            .reduce(0) { $0 + $1.groups.reduce(0) { $0 + $1.items.count } }
+    }
 
     // MARK: Pictures of the parts
 
     @ObservationIgnored private var thumbnails: [String: NSImage] = [:]
 
-    /// A small picture of the part in *path*, drawn once and kept.
+    /// A thumbnail already drawn, or nil: never draws one.
+    func drawnThumbnail(path: String, side: CGFloat) -> NSImage? {
+        thumbnails["\(path)@\(Int(side))"]
+    }
+
+    /// A small picture of the part in *path*, drawn once and kept: in memory,
+    /// and (with the disk cache) as a picture beside the mesh, which the next
+    /// launch reads instead of drawing it again.
     func thumbnail(path: String, side: CGFloat) -> NSImage? {
         let key = "\(path)@\(Int(side))"
         if let hit = thumbnails[key] { return hit }
+        let picture = Self.thumbnailFile(mesh: path, side: side)
+        if diskCache, let saved = NSImage(contentsOf: picture) {
+            saved.size = NSSize(width: side, height: side)
+            thumbnails[key] = saved
+            return saved
+        }
         // Read here, not through `PartMesh.cached`: that keeps the last few
         // meshes for the part on screen, and a page of thumbnails would push
         // the design's own out of it.
         guard let bodies = PartMesh.load(path: path) else { return nil }
         let image = Self.render(bodies, side: side)
         thumbnails[key] = image
+        if diskCache, let image, let tiff = image.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: picture, options: .atomic)
+        }
         return image
+    }
+
+    /// The same, without holding up the page: each picture not yet drawn is
+    /// drawn on its own turn of the main loop, so scrolling and typing in the
+    /// search never wait for a page of them.
+    func thumbnailSoon(path: String, side: CGFloat) async -> NSImage? {
+        if let hit = drawnThumbnail(path: path, side: side) { return hit }
+        await Task.yield()
+        return thumbnail(path: path, side: side)
+    }
+
+    /// Where a thumbnail is kept beside its mesh. The mesh's name holds a hash
+    /// of what was built, so a changed part never shows an old picture.
+    static func thumbnailFile(mesh: String, side: CGFloat) -> URL {
+        let url = URL(fileURLWithPath: mesh)
+        return url.deletingPathExtension()
+            .appendingPathExtension("thumb-\(Int(side)).png")
     }
 
     /// The part on a clear ground, from the review pictures' direction.

@@ -113,8 +113,20 @@ struct SidebarRowTests {
         let menu = try #require(body.range(of: "Menu { menuItems }"))
         #expect(age.lowerBound > hover.lowerBound, "the age is drawn only while the pointer is over the row")
         #expect(menu.lowerBound > hover.lowerBound)
-        #expect(body.contains("if selected || hovering"), "the selected row has its own neutral tint")
-        #expect(body.contains("Color.primary.opacity(selected ? 0.12 : 0.055)"), "grey, never the system accent")
+        #expect(body.contains(".modifier(SidebarRowHighlight(selected: selected, hovering: hovering))"),
+                "the selected row has its own neutral tint, and a lighter one under the pointer")
+        let tint = try #require(sidebar.range(of: "struct SidebarRowHighlight"))
+        let tintBody = String(sidebar[tint.upperBound...].prefix(900))
+        #expect(tintBody.contains("if selected || hovering"))
+        #expect(tintBody.contains("Color.primary.opacity(selected ? 0.12 : 0.055)"), "grey, never the system accent")
+        // New design, Search, Library and the folders answer the pointer as
+        // the chats do: the same tint, from the same modifier.
+        let nav = try #require(sidebar.range(of: "private struct NavRow"))
+        #expect(String(sidebar[nav.upperBound...].prefix(1800))
+            .contains(".modifier(SidebarRowHighlight(selected: selected, hovering: hovering))"))
+        let folder = try #require(sidebar.range(of: "private struct ProjectRow"))
+        #expect(String(sidebar[folder.upperBound...].prefix(2600))
+            .contains(".modifier(SidebarRowHighlight(hovering: hovering))"))
         // The "…" and the right-click menu are the same items.
         #expect(sidebar.components(separatedBy: "menuItems(design)").count - 1 == 2)
     }
