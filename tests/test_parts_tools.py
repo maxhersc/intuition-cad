@@ -29,6 +29,17 @@ import parts_library as pl
 import pipeline
 
 LIB = pl.load()
+# The lookup is held against the first slice's 33 entries (PARTS_LIBRARY.md,
+# step 4): a family added later changes what "M3" or "M3 screw" matches, which
+# is the library growing, not the lookup breaking. Each family's own test checks
+# its own queries against the whole library. `part()` reads `_default`, so the
+# lead's and the one agent's tools below see the same frozen set.
+_FIRST_PREFIXES = ("iso-4762-m", "iso-4032-m", "iso-7089-m", "iso-7380-1-m", "iso-273-m")
+_FIRST_SIZES = {"2", "2.5", "3", "4", "5", "6", "8"}
+LIB.entries = {i: e for i, e in LIB.entries.items()
+               if i.startswith(_FIRST_PREFIXES)
+               and i.rsplit("-m", 1)[1].removesuffix("-holes") in _FIRST_SIZES}
+pl._default = LIB
 S_ = lambda q: pl.search(LIB, q)
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -428,3 +428,43 @@ are not built):
   lead or the one agent writes a correct `mates` line (the grammar is two selectors
   in one string) is untested.
 - The Fusion backend has none of this (frozen, `kernel_only`).
+
+
+## Step 4: populating, family by family
+
+The library grows by families added in parallel, so nothing a family adds is
+shared with another family's change:
+
+- **Entries** go in `parts/<category>/<id>.json` as before.
+- **Sources go inline**, in the entry's own `sources` object (the loader
+  already reads it, `validate_entry` checks it like `sources.json`), never in
+  `parts/sources.json`. A source cited by several entries of one family is
+  repeated in each, and the copies must be IDENTICAL. A copy that differs in
+  anything (another page, another date, another title) is reported as a
+  problem naming the id and the file, and the first copy is kept: give the
+  new one its own id. The first merge of all the families found eight entries
+  whose source id, as loaded, named another page (six ruthex inserts, a
+  Kingbright LED, the SG90) and eight `sources.json` ids re-read under their
+  old id on a later date: first-wins had hidden all of them. The same holds for a project's own
+  `sources.json`: it cannot quietly redefine a built-in source.
+- A `proposed` entry may leave out `params`, `interfaces` and `keepouts`
+  entirely; every whole-library check reads them with a default.
+- **Each family has a note**, `parts/notes/<family>.md`: what was entered, the
+  sources read and when, what the sources disagreed on, what was not entered and
+  why. This section is not edited per family.
+- **Each family has its own test**, `tests/test_parts_<family>.py` (no kernel:
+  the family's numbers checked against themselves and a few pinned by hand, its
+  queries found, a neighbouring size not entered answering none), and
+  `tests/test_kernel_parts_<family>.py` when any of its entries has a `body`.
+- `test_parts_schema` and `test_parts_tools` hold their counts and lookups over
+  the first slice's 33 entries only; every whole-library rule (each alias finds
+  its own entry, every source cited, an ISO retrieval date, `facts` or
+  `permitted`) still covers every family.
+- **Aliases carry the family**: the standard number or the family word, as in
+  "M3 ISO 4026 set screw", never a bare "M3 screw", so two families never claim
+  one alias.
+- A manufacturer's catalogue or datasheet table is a source of kind
+  `manufacturer-catalogue` / `manufacturer-drawing` recorded as `facts` (the
+  owner's answer to Q4 for this step, 2026-11-07). A part whose only source
+  states no terms or forbids reuse is entered `"status": "proposed"`, with no
+  numbers.
