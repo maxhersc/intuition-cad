@@ -45,6 +45,33 @@ struct MessageActionsTests {
         #expect(source.contains(".overlay(alignment: .leading) {\n                        actions"), "outside the bubble's width")
         #expect(source.contains("\"Copy message\"") && source.contains("\"Edit message\""))
         #expect(source.contains("model.editPrompt("))
+        #expect(source.contains("Glyph(shape: CopyShape()") && source.contains("Glyph(shape: PencilShape()"),
+                "the buttons are Athena's own glyphs: two squares, and the new-design pencil")
+        #expect(!source.contains("\"doc.on.doc\"") && !source.contains("\"pencil\""))
+    }
+
+    /// The two glyphs, large, beside the new-design icon they come from.
+    @Test func theGlyphsDraw() throws {
+        let model = AppModel(live: false)
+        for dark in [false, true] {
+            let row = ZStack {
+                Ground.chat
+                HStack(spacing: 28) {
+                    Glyph(shape: NewDesignShape(), width: 64, height: 64)
+                    Glyph(shape: PencilShape(), width: 64, height: 64)
+                    Glyph(shape: CopyShape(), width: 64, height: 64, lineWidth: 5)
+                    HStack(spacing: 2) {
+                        Glyph(shape: CopyShape(), width: 18, height: 18, lineWidth: 1.6)
+                        Glyph(shape: PencilShape(), width: 15, height: 15)
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
+            .frame(width: 440, height: 120)
+            _ = try #require(DesignWindowRenderTests.render(
+                model, as: "message-glyphs\(dark ? "-dark" : "")", dark: dark,
+                size: CGSize(width: 440, height: 120), root: AnyView(row)))
+        }
     }
 
     /// Drawn with the buttons showing, light and dark.

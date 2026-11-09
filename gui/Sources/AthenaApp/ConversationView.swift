@@ -295,12 +295,15 @@ struct UserBubble: View {
     private var actions: some View {
         HStack(spacing: 2) {
             Button(action: copy) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .contentTransition(.symbolEffect(.replace))
+                if copied {
+                    Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
+                } else {
+                    Glyph(shape: CopyShape(), width: 18, height: 18, lineWidth: 1.6)
+                }
             }
             .accessibilityLabel(copied ? "Copied" : "Copy message")
             if let onEdit {
-                Button(action: onEdit) { Image(systemName: "pencil") }
+                Button(action: onEdit) { Glyph(shape: PencilShape(), width: 17, height: 17) }
                     .accessibilityLabel("Edit message")
             }
         }

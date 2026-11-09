@@ -9,10 +9,11 @@ struct Glyph<S: Shape>: View {
     let shape: S
     var width: CGFloat = 16
     var height: CGFloat = 16
+    var lineWidth: CGFloat = 1.2
 
     var body: some View {
         shape
-            .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+            .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
             .frame(width: width, height: height)
             .accessibilityHidden(true)
     }
@@ -48,6 +49,52 @@ nonisolated struct NewDesignShape: Shape {
         path.addLine(to: p(7.4, 9.8))
         path.addLine(to: p(5.6, 10.4))
         path.closeSubpath()
+        return path
+    }
+}
+
+/// The pencil of the new-design icon, alone and filling its frame: a slim body
+/// on the diagonal, its end rounded, and a short point.
+nonisolated struct PencilShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let g = grid(rect, 16, 16)
+        // The new-design icon's pencil, drawn there on its own corner of the
+        // grid, scaled up about its middle to sit in the middle of this one.
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { g((x - 9.75) * 1.5 + 8, (y - 6.25) * 1.5 + 8) }
+        var path = Path()
+        path.move(to: p(6.2, 8.6))
+        path.addLine(to: p(12.4, 2.4))
+        path.addQuadCurve(to: p(13.6, 3.6), control: p(13.9, 2.1))
+        path.addLine(to: p(7.4, 9.8))
+        path.addLine(to: p(5.6, 10.4))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Copy: two rounded squares, the second down and to the right of the first
+/// and overlapping it a good deal. The first is whole; the second is drawn only
+/// where it is outside the first, so its top left runs in under it.
+nonisolated struct CopyShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let p = grid(rect, 16, 16)
+        var path = Path()
+        // The back square, whole.
+        let back = 8.85 / 16
+        path.addRoundedRect(in: CGRect(origin: p(1.9, 1.9),
+                                       size: CGSize(width: back * rect.width, height: back * rect.height)),
+                            cornerSize: CGSize(width: 1.5 / 16 * rect.width, height: 1.5 / 16 * rect.height),
+                            style: .continuous)
+        // The front square, from where its top edge leaves the back one,
+        // round to where its left edge comes out from under it.
+        path.move(to: p(10.75, 5.4))
+        path.addLine(to: p(12.6, 5.4))
+        path.addQuadCurve(to: p(14.1, 6.9), control: p(14.1, 5.4))
+        path.addLine(to: p(14.1, 12.6))
+        path.addQuadCurve(to: p(12.6, 14.1), control: p(14.1, 14.1))
+        path.addLine(to: p(7.0, 14.1))
+        path.addQuadCurve(to: p(5.5, 12.6), control: p(5.5, 14.1))
+        path.addLine(to: p(5.5, 10.75))
         return path
     }
 }
