@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import AthenaApp
 
@@ -342,5 +343,74 @@ struct MentionTests {
         #expect(MentionList.showsDetail(Self.base, among: [Self.base], width: MentionList.width(for: [Self.base])))
         #expect(long.fullText == long.name, "a file says its whole path")
         #expect(Self.base.fullText == "Base Plate · Bracket", "a part says its component")
+    }
+
+    // MARK: Where the list floats
+
+    /// The message box with the `@` list over its top edge, as the composer
+    /// lays it, drawn to a bitmap. The box is the bottom 100 pt of the window.
+    private func drawn(_ matches: [Mention], hovered: Int?) throws -> NSBitmapImageRep {
+        let width = MentionList.width(for: matches)
+        let view = VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            Rectangle().fill(Color.white).frame(height: 100)
+                .overlay(alignment: .topLeading) {
+                    MentionPopover(matches: matches, highlighted: 0, hovered: hovered, width: width,
+                                   showsPreview: true, context: MentionContext(), hover: { _ in }, choose: { _ in })
+                }
+        }
+        .frame(width: 700, height: 500)
+        .background(Color.black)
+        .environment(\.colorScheme, .light)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: view)
+        window.setContentSize(NSSize(width: 700, height: 500))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let content = try #require(window.contentView)
+        let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: rep)
+        return rep
+    }
+
+    /// The pixels of a band of rows, `top..<bottom` in points from the top,
+    /// across the first `width` points.
+    private func band(_ rep: NSBitmapImageRep, _ top: CGFloat, _ bottom: CGFloat, width: CGFloat) -> [String] {
+        let scale = CGFloat(rep.pixelsHigh) / 500
+        var out: [String] = []
+        for y in stride(from: Int(top * scale), to: Int(bottom * scale), by: 2) {
+            for x in stride(from: 0, to: Int(width * scale), by: 3) {
+                out.append(rep.colorAt(x: x, y: y)?.description ?? "")
+            }
+        }
+        return out
+    }
+
+    @Test func theListFloatsAboveTheBoxAndNeverOverIt() throws {
+        let matches = [Self.base, Self.lid, Self.spec]
+        let closed = try drawn([], hovered: nil)
+        let open = try drawn(matches, hovered: nil)
+        // The box (from 400 pt down) is untouched below where the card's soft
+        // shadow reaches (its radius and offset, 24 pt).
+        #expect(band(open, 426, 500, width: 700) == band(closed, 426, 500, width: 700),
+                "the list is drawn over the message box")
+        // And the list is there, above it.
+        #expect(band(open, 300, 390, width: 300) != band(closed, 300, 390, width: 300),
+                "the list is not drawn above the box")
+    }
+
+    @Test func thePreviewDoesNotMoveTheList() throws {
+        let matches = [Self.base, Self.lid, Self.spec]
+        let width = MentionList.width(for: matches)
+        let plain = try drawn(matches, hovered: nil)
+        let previewing = try drawn(matches, hovered: 0)
+        // The preview is taller than three rows; the list must stay where it
+        // was rather than be pushed down from under the pointer.
+        // The preview's shadow falls on the list's right edge; compare the rest.
+        #expect(band(previewing, 0, 400, width: width - 30) == band(plain, 0, 400, width: width - 30),
+                "the list moved when the preview appeared")
+        #expect(band(previewing, 150, 390, width: 700) != band(plain, 150, 390, width: 700),
+                "the preview did not appear")
     }
 }
