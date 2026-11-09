@@ -1,0 +1,108 @@
+{
+  "id": "din-472-d16",
+  "name": "DIN 472 16 mm bore retaining ring (internal circlip)",
+  "aliases": [
+    "DIN 472 circlip 16 mm bore",
+    "DIN 472 retaining ring 16 mm",
+    "16 mm DIN 472 internal circlip"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN 472 internal retaining ring for bores, dimensions as in Westfield's DIN 472 sheet (edition not stated) and Maedler's sheet (stated as DIN 472:2017)",
+  "variants": [],
+  "frame": "Not a solid: the ring and its groove, as dimensions. A ring is a flat spring ring with lugs; no body is defined (not representable by cylinder and hex prism steps).",
+  "params": {
+    "bore_dia": {
+      "value": 16.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din472",
+        "maedler-din472"
+      ],
+      "status": "single-source"
+    },
+    "ring_thickness": {
+      "value": 1.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din472",
+        "maedler-din472"
+      ],
+      "status": "single-source"
+    },
+    "groove_dia": {
+      "value": 16.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din472",
+        "maedler-din472"
+      ],
+      "status": "single-source"
+    },
+    "groove_width": {
+      "value": 1.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din472",
+        "maedler-din472"
+      ],
+      "status": "single-source"
+    },
+    "edge_margin_min": {
+      "value": 1.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din472",
+        "maedler-din472"
+      ],
+      "status": "single-source"
+    },
+    "ring_free_dia": {
+      "value": 17.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din472",
+        "maedler-din472"
+      ],
+      "status": "single-source"
+    },
+    "groove_depth": {
+      "value": 0.4,
+      "unit": "mm",
+      "tol": null,
+      "status": "single-source",
+      "formula": "(groove_dia - bore_dia) / 2"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "westfield-din472": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Westfield Fasteners Ltd",
+      "title": "Westfield Fasteners Product Specification: DIN 472 - Internal Circlip",
+      "url": "https://westfieldfasteners.co.uk/Standards/Clip-CircInt.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pages 2-3, Tables 1-2",
+      "redistribution": "facts",
+      "licence": "Manufacturer's published specification sheet; dimensions recorded as facts with the source cited (owner's decision for this batch, 2026-11-07)"
+    },
+    "maedler-din472": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Maedler GmbH",
+      "title": "Maedler catalogue sheet K43_N79: Retaining Rings DIN 472 for Boreholes",
+      "url": "https://smarthost.maedler.de/datenblaetter/K43_N79_EN.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "sheet K43_N79 table",
+      "redistribution": "facts",
+      "licence": "Manufacturer's published specification sheet; dimensions recorded as facts with the source cited (owner's decision for this batch, 2026-11-07)"
+    }
+  },
+  "notes": "`bore_dia` is d1 (nominal bore diameter); `groove_dia` d2 and `groove_width` m (class H13) describe the groove to cut; `groove_depth` t is derived, (d2 - d1)/2 and checked against the catalogue's own t column. `ring_thickness` is s, `ring_free_dia` d3 is the ring's outside diameter in the free state, `edge_margin_min` n the minimum edge margin. Tolerances on s, d3, d2 and m are not entered (the catalogues print them in merged cells that could not be assigned to rows with certainty). Westfield and Maedler give identical numbers for s, d3, d2, m and n at this size. Both catalogues are manufacturer catalogues, so no value is 'verified' (two kinds are required); the DIN standard itself is paywalled and was not read."
+}

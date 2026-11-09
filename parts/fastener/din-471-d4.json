@@ -1,0 +1,108 @@
+{
+  "id": "din-471-d4",
+  "name": "DIN 471 4 mm shaft retaining ring (external circlip)",
+  "aliases": [
+    "DIN 471 circlip 4 mm shaft",
+    "DIN 471 retaining ring 4 mm",
+    "4 mm DIN 471 external circlip"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "DIN 471 external retaining ring for shafts, dimensions as in Westfield's DIN 471 sheet (edition not stated) and Maedler's sheet (stated as DIN 471:2011)",
+  "variants": [],
+  "frame": "Not a solid: the ring and its groove, as dimensions. A ring is a flat spring ring with lugs; no body is defined (not representable by cylinder and hex prism steps).",
+  "params": {
+    "shaft_dia": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din471",
+        "maedler-din471"
+      ],
+      "status": "single-source"
+    },
+    "ring_thickness": {
+      "value": 0.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din471",
+        "maedler-din471"
+      ],
+      "status": "single-source"
+    },
+    "groove_dia": {
+      "value": 3.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din471",
+        "maedler-din471"
+      ],
+      "status": "single-source"
+    },
+    "groove_width": {
+      "value": 0.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din471",
+        "maedler-din471"
+      ],
+      "status": "single-source"
+    },
+    "edge_margin_min": {
+      "value": 0.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din471",
+        "maedler-din471"
+      ],
+      "status": "single-source"
+    },
+    "ring_free_dia": {
+      "value": 3.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-din471",
+        "maedler-din471"
+      ],
+      "status": "single-source"
+    },
+    "groove_depth": {
+      "value": 0.1,
+      "unit": "mm",
+      "tol": null,
+      "status": "single-source",
+      "formula": "(shaft_dia - groove_dia) / 2"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "westfield-din471": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Westfield Fasteners Ltd",
+      "title": "Westfield Fasteners Product Specification: DIN 471 - External Circlip",
+      "url": "https://westfieldfasteners.co.uk/Standards/Clip-CircExt.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pages 2-3, Tables 1-2",
+      "redistribution": "facts",
+      "licence": "Manufacturer's published specification sheet; dimensions recorded as facts with the source cited (owner's decision for this batch, 2026-11-07)"
+    },
+    "maedler-din471": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Maedler GmbH",
+      "title": "Maedler catalogue sheet 726: Retaining Rings DIN 471 for Shafts",
+      "url": "https://static.mercateo.com/ff/e2d28082af85416a8a9b3a6f8a237259/pdf/K43_726_EN.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "sheet 726 table",
+      "redistribution": "facts",
+      "licence": "Manufacturer's published specification sheet; dimensions recorded as facts with the source cited (owner's decision for this batch, 2026-11-07)"
+    }
+  },
+  "notes": "`shaft_dia` is d1 (nominal shaft diameter); `groove_dia` d2 and `groove_width` m (class H13) describe the groove to cut; `groove_depth` t is derived, (d1 - d2)/2 and checked against the catalogue's own t column. `ring_thickness` is s, `ring_free_dia` d3 is the ring's inside diameter in the free state, `edge_margin_min` n the minimum edge margin. Tolerances on s, d3, d2 and m are not entered (the catalogues print them in merged cells that could not be assigned to rows with certainty). Westfield and Maedler give identical numbers for s, d3, d2, m and n at this size. Both catalogues are manufacturer catalogues, so no value is 'verified' (two kinds are required); the DIN standard itself is paywalled and was not read."
+}

@@ -1,0 +1,170 @@
+{
+  "id": "iso-8752-d1",
+  "name": "ISO 8752 1 mm slotted spring pin, heavy duty",
+  "aliases": [
+    "1 mm ISO 8752 slotted spring pin",
+    "1 mm ISO 8752 roll pin",
+    "ISO 8752 1 mm heavy duty spring pin"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 8752:2009 (third edition), read from the ISO preview pages; heavy duty series",
+  "variants": [],
+  "frame": "Pin axis is Z; one end is at Z=0 and the pin runs to +Z. Length is not an entry parameter: it is chosen per use.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "dia",
+      "z0": 0,
+      "z1": "length"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "dia - 2 * wall",
+      "z0": 0,
+      "z1": "length"
+    }
+  ],
+  "params": {
+    "dia": {
+      "value": 1.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso8752",
+        "westfield-iso8752"
+      ],
+      "status": "verified"
+    },
+    "dia_before_max": {
+      "value": 1.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso8752",
+        "westfield-iso8752"
+      ],
+      "status": "verified"
+    },
+    "dia_before_min": {
+      "value": 1.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso8752",
+        "westfield-iso8752"
+      ],
+      "status": "verified"
+    },
+    "wall": {
+      "value": 0.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso8752",
+        "westfield-iso8752"
+      ],
+      "status": "verified"
+    },
+    "chamfer_max": {
+      "value": 0.35,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso8752",
+        "westfield-iso8752"
+      ],
+      "status": "verified"
+    },
+    "chamfer_min": {
+      "value": 0.15,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso8752",
+        "westfield-iso8752"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "tip_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the flat end at the origin; the axis points out of the pin toward the face it rests on",
+      "params": [
+        "dia"
+      ],
+      "status": "verified",
+      "source": [
+        "iso8752",
+        "westfield-iso8752"
+      ]
+    },
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "dia",
+      "note": "the pin's axis; it runs along it to +Z, length chosen per use. The hole is the nominal diameter, class H12 (ISO 8752 clause 4)",
+      "params": [
+        "dia"
+      ],
+      "status": "verified",
+      "source": [
+        "iso8752",
+        "westfield-iso8752"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "iso8752": {
+      "kind": "standard",
+      "publisher": "ISO (International Organization for Standardization)",
+      "title": "ISO 8752:2009 Spring-type straight pins - Slotted, heavy duty, public preview pages",
+      "url": "https://cdn.standards.iteh.ai/samples/40658/df4caae79e6b4325b3bc70097ffa4274/ISO-8752-2009.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pages 2-3, Table 1",
+      "redistribution": "facts",
+      "licence": "ISO copyright; dimensions recorded as facts with the source cited, none of the document reproduced"
+    },
+    "westfield-iso8752": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Westfield Fasteners Ltd",
+      "title": "Westfield Fasteners Product Specification: ISO 8752 / DIN 1481 - Slotted Spring Pins, Heavy Duty Type",
+      "url": "https://westfieldfasteners.co.uk/Standards/Pin-RollSlot.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 2, Table 1",
+      "redistribution": "facts",
+      "licence": "Manufacturer's published specification sheet; dimensions recorded as facts with the source cited (owner's decision for this batch, 2026-11-07)"
+    }
+  },
+  "notes": "`dia` is the nominal d1, which is the diameter of the hole the pin goes into (H12). `dia_before_max` / `dia_before_min` are the outside diameter BEFORE mounting (the free pin is larger than its hole), `wall` is s, `chamfer_max` / `chamfer_min` are the chamfer a at one or both ends (the standard makes a single chamfer optional from d1 10 mm). The solid is the MOUNTED pin: a tube of outside diameter `dia` and wall `wall`, with the slot closed and no chamfer, so its volume is an upper bound (the real slot removes material). The standard's d2 ('for reference only') and its double-shear strength are not entered. Westfield's printed shear value for 18 mm (22.5 kN) is a typo against the neighbouring rows and is not used."
+}
