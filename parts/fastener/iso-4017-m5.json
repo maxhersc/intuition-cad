@@ -1,0 +1,185 @@
+{
+  "id": "iso-4017-m5",
+  "name": "ISO 4017 M5 hexagon head screw, fully threaded",
+  "aliases": [
+    "M5 ISO 4017 hex head screw",
+    "M5 ISO 4017 hexagon head screw",
+    "M5 ISO 4017 fully threaded hex screw",
+    "ISO 4017 M5"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 4017:2011; product grade A (grade B for nominal lengths over 10d or 150 mm); coarse pitch; dimensions are grade A",
+  "variants": [],
+  "frame": "Bolt axis is Z; the underside of the head is Z=0, the hex head rises to +Z and the shank runs to -Z. Length is not an entry parameter: it is chosen per use.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "head_height"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-length",
+      "z1": 0
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4017",
+        "westfield4017"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4017",
+        "westfield4017"
+      ],
+      "status": "verified"
+    },
+    "across_flats": {
+      "value": 8,
+      "unit": "mm",
+      "tol": [
+        -0.22,
+        0.0
+      ],
+      "source": [
+        "iso4017",
+        "westfield4017"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "iso4017",
+        "westfield4017"
+      ]
+    },
+    "across_corners_min": {
+      "value": 8.79,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4017",
+        "westfield4017"
+      ],
+      "status": "verified"
+    },
+    "head_height": {
+      "value": 3.5,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "iso4017",
+        "westfield4017"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "iso4017",
+        "westfield4017"
+      ]
+    },
+    "bearing_dia_min": {
+      "value": 6.88,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "iso4017",
+        "westfield4017"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the bolt's axis; the shank runs along it to -Z, length chosen per use. Modelled at the nominal thread diameter (the thread is not modelled)",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "iso4017",
+        "westfield4017"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "bearing_dia_min",
+      "note": "the underside of the head; the axis points out of the bolt, toward the face it rests on. The bearing circle is the minimum diameter of the flat bearing face",
+      "params": [
+        "bearing_dia_min"
+      ],
+      "status": "verified",
+      "source": [
+        "iso4017",
+        "westfield4017"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "westfield4017": {
+      "kind": "distributor-table",
+      "publisher": "Westfield Fasteners",
+      "title": "ScrewBolt HexHd4017 M THRfull (ISO 4017 metric hexagon head screws, specification page)",
+      "url": "https://www.westfieldfasteners.co.uk/Standards/ScrewBolt-HexHd4017-M-THRfull.html",
+      "retrieved": "2026-11-07",
+      "pages": "Table 1",
+      "redistribution": "facts",
+      "licence": "A distributor's table of a standard's dimensions. Dimensions recorded as facts with this citation; none of the document's text is reproduced."
+    },
+    "iso4017": {
+      "kind": "standard",
+      "publisher": "ISO",
+      "title": "ISO 4017:2011(E) Hexagon head screws - Product grades A and B (free sample copy as hosted by fpg-co.com)",
+      "url": "https://fpg-co.com/Standards/ISO%204017-2011%20Hexagon%20head%20screws%20%E2%80%94%20Product%20grades%20A%20and%20B.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "Table 1, preferred threads (pp. 3-4)",
+      "redistribution": "facts",
+      "licence": "A standard's dimension table. Dimensions recorded as facts with this citation; none of the document's text is reproduced. The ISO document is copyright protected."
+    }
+  },
+  "notes": "Head dimensions are the standard's grade A values: across_flats and head_height are the nominal (maximum s, nominal k) with the tolerance as deviations to the grade A minima (s) and to k min/k max; across_corners_min and bearing_dia_min are minimum values (the standard gives no maximum). The shank is threaded to the head, so there is no thread length parameter. The body is a plain cylinder of the nominal thread diameter under a hexagonal head; the thread itself is not modelled, so a tapped hole reads as an overlap. Grade B minima (used for nominal lengths over 10d or 150 mm) are slightly smaller and are not entered. Not DIN 933: DIN 933 has larger heads at M10 and M12 (17 and 19 mm across flats)."
+}
