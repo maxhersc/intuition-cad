@@ -39,13 +39,7 @@ struct LibraryView: View {
     private func header(_ store: LibraryStore) -> some View {
         @Bindable var store = store
         return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Library").font(.system(size: 22, weight: .semibold))
-                Text(store.loaded ? "\(store.count) parts, each number from the page it was read from"
-                                  : "Loading…")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+            Text("Library").font(.system(size: 22, weight: .semibold))
             Spacer(minLength: 16)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
