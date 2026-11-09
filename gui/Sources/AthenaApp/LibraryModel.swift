@@ -99,6 +99,13 @@ enum LibraryPreviewSize: String, CaseIterable, Identifiable {
         case .large: "square.grid.2x2.fill"
         }
     }
+    /// The size after this one, back to the first after the last: what the
+    /// header's one size button goes to.
+    var next: LibraryPreviewSize {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+
     /// The narrowest a card is drawn, and the side of its picture.
     var cardWidth: CGFloat {
         switch self {

@@ -69,18 +69,22 @@ struct LibraryView: View {
             .frame(width: 320)
             .background(Ground.raised, in: .rect(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Ground.line))
-            Picker("Preview size", selection: $store.previewSize) {
-                ForEach(LibraryPreviewSize.allCases) { size in
-                    Image(systemName: size.symbol)
-                        .help(size.title + " previews")
-                        .accessibilityLabel(size.title + " previews")
-                        .tag(size)
-                }
+            // One button: each press goes to the next size, and its icon is
+            // the size the grid is at now.
+            Button {
+                withAnimation(.smooth(duration: 0.2)) { store.previewSize = store.previewSize.next }
+            } label: {
+                Image(systemName: store.previewSize.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 32, height: 32)
+                    .background(Ground.raised, in: .rect(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Ground.line))
+                    .contentShape(.rect)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .help("How big the parts' previews are")
+            .buttonStyle(.plain)
+            .help("\(store.previewSize.title) previews: click for \(store.previewSize.next.title.lowercased())")
+            .accessibilityLabel("Preview size")
+            .accessibilityValue(store.previewSize.title)
             Button { store.composing = true } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 15, weight: .medium))

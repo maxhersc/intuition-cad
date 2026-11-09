@@ -315,6 +315,24 @@ struct LibraryTests {
         #expect(LibraryStore().starred.isEmpty, "with no defaults (tests) nothing is read or kept")
     }
 
+    @Test func theSizeButtonGoesRoundTheSizes() throws {
+        #expect(LibraryPreviewSize.small.next == .medium)
+        #expect(LibraryPreviewSize.medium.next == .large)
+        #expect(LibraryPreviewSize.large.next == .small, "after the largest, back to the smallest")
+        let s = LibraryStore(defaults: Self.suite())
+        var seen: [LibraryPreviewSize] = []
+        for _ in 0..<3 {
+            s.previewSize = s.previewSize.next
+            seen.append(s.previewSize)
+        }
+        #expect(Set(seen).count == 3, "three presses visit every size")
+        let view = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AthenaApp/LibraryView.swift"), encoding: .utf8)
+        #expect(!view.contains("Picker(\"Preview size\""), "one button, not a picker of three")
+        #expect(view.contains("store.previewSize = store.previewSize.next"))
+    }
+
     @Test func previewSizesGrowInOrder() {
         let sizes = LibraryPreviewSize.allCases
         #expect(sizes == [.small, .medium, .large])
