@@ -258,4 +258,119 @@ struct LibraryTests {
         #expect(AppCommand.ID(rawValue: AppCommand.ID.library.rawValue) == .library)
         #expect(AppCommand.ID(rawValue: AppCommand.ID.addLibraryPart.rawValue) == .addLibraryPart)
     }
+
+    // MARK: Starred
+
+    static func suite() -> UserDefaults {
+        let name = "athena-library-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    @Test func starredPartsComeFirstAndStayInTheirOwnCategory() {
+        let s = LibraryStore(defaults: Self.suite())
+        s.takeCatalogue(Self.catalogue)
+        #expect(s.filtered.first?.id != LibraryStore.starredSection, "no section until something is starred")
+        let pi = s.group("rpi-5-b")!
+        s.toggleStar(pi)
+        #expect(s.isStarred(pi))
+        #expect(s.filtered.first?.id == LibraryStore.starredSection)
+        #expect(s.filtered.first?.label == "Starred")
+        #expect(s.filtered.first?.groups.map(\.id) == ["rpi-5-b"])
+        #expect(s.filtered.first { $0.id == "board" }?.groups.contains { $0.id == "rpi-5-b" } == true,
+                "it is still in Boards too")
+        #expect(s.shownCount == 5, "a starred part is not counted twice")
+        s.toggleStar(pi)
+        #expect(!s.isStarred(pi))
+        #expect(s.filtered.first?.id == "fastener", "unstarring the last part removes the section")
+    }
+
+    @Test func starringACardStarsEverySizeEvenWhenASearchShowsOne() {
+        let s = LibraryStore(defaults: Self.suite())
+        s.takeCatalogue(Self.catalogue)
+        s.search = "m3"
+        let narrowed = s.filtered.flatMap(\.groups).first { $0.id == "iso-4762" }!
+        #expect(narrowed.items.count == 1)
+        s.toggleStar(narrowed)
+        #expect(s.starred == ["iso-4762-m2", "iso-4762-m3", "iso-4762-m4"])
+        s.search = "m2"
+        #expect(s.filtered.first?.id == LibraryStore.starredSection, "the search applies to Starred too")
+        #expect(s.filtered.first?.groups.first?.items.map(\.id) == ["iso-4762-m2"])
+        s.search = "pi"
+        #expect(s.filtered.first?.id != LibraryStore.starredSection, "a starred part the search misses is not shown")
+    }
+
+    @Test func starsAndThePreviewSizeAreRemembered() {
+        let defaults = Self.suite()
+        let s = LibraryStore(defaults: defaults)
+        s.takeCatalogue(Self.catalogue)
+        s.toggleStar(s.group("user-nano")!)
+        s.previewSize = .large
+        let again = LibraryStore(defaults: defaults)
+        again.takeCatalogue(Self.catalogue)
+        #expect(again.isStarred(again.group("user-nano")!))
+        #expect(again.previewSize == .large)
+        #expect(LibraryStore().previewSize == .medium, "medium until chosen")
+        #expect(LibraryStore().starred.isEmpty, "with no defaults (tests) nothing is read or kept")
+    }
+
+    @Test func previewSizesGrowInOrder() {
+        let sizes = LibraryPreviewSize.allCases
+        #expect(sizes == [.small, .medium, .large])
+        #expect(zip(sizes, sizes.dropFirst()).allSatisfy { $0.pictureSide < $1.pictureSide && $0.cardWidth < $1.cardWidth })
+        #expect(sizes.allSatisfy { $0.pictureSide < $0.cardWidth }, "a picture fits in its card")
+    }
+
+    // MARK: Loading fast
+
+    @Test func previewsAlreadyBuiltComeWithTheCatalogue() {
+        let s = LibraryStore()
+        var catalogue = Self.catalogue
+        catalogue["meshes"] = ["iso-4762-m3": "/tmp/m3.json"]
+        s.takeCatalogue(catalogue)
+        #expect(s.meshes["iso-4762-m3"] == "/tmp/m3.json")
+        #expect(s.meshAsked.contains("iso-4762-m3"), "so the card does not ask for it again")
+    }
+
+    @Test func theCatalogueIsAskedForOnce() {
+        let model = AppModel(live: false)
+        model.openLibrary()
+        model.openLibrary()
+        model.requestLibrary()
+        // A second request would be a second `library` on the bridge; the
+        // flag is what stops it, and opening still shows the page.
+        #expect(model.showLibrary)
+        model.apply(Self.catalogue)
+        #expect(model.library.loaded)
+    }
+
+    @Test func aThumbnailIsKeptOnDiskAndReadBackNextLaunch() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("athena-thumb-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let mesh = folder.appendingPathComponent("iso-4762-m3-abc.json")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: try PartTests.fixture()), to: mesh)
+        let first = LibraryStore(diskCache: true)
+        #expect(first.thumbnail(path: mesh.path, side: 64) != nil)
+        let file = LibraryStore.thumbnailFile(mesh: mesh.path, side: 64)
+        #expect(FileManager.default.fileExists(atPath: file.path), "drawn once, kept beside its mesh")
+        #expect(file.lastPathComponent == "iso-4762-m3-abc.thumb-64.png")
+        // The next launch reads the picture: with the mesh gone it can only
+        // have come from the file.
+        try FileManager.default.removeItem(at: mesh)
+        let next = LibraryStore(diskCache: true)
+        let read = try #require(next.thumbnail(path: mesh.path, side: 64))
+        #expect(read.size == NSSize(width: 64, height: 64))
+        #expect(LibraryStore().thumbnail(path: mesh.path, side: 64) == nil, "without the disk cache, nothing is read")
+    }
+
+    @Test func aThumbnailSoonIsTheSamePicture() async throws {
+        let path = try PartTests.fixture()
+        let s = LibraryStore()
+        #expect(s.drawnThumbnail(path: path, side: 48) == nil, "nothing is drawn by looking")
+        let soon = try #require(await s.thumbnailSoon(path: path, side: 48))
+        #expect(s.drawnThumbnail(path: path, side: 48) === soon)
+    }
 }

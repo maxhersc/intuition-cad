@@ -146,6 +146,34 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         os.environ.pop(lp.CACHE_ENV, None)
 
+section("previews already built go with the catalogue; the cards' missing ones are listed")
+with tempfile.TemporaryDirectory() as tmp:
+    os.environ[lp.CACHE_ENV] = tmp
+    try:
+        built, missing = lp.previews(LIB, CAT)
+        standards = [g["items"][len(g["items"]) // 2] for g in groups()]
+        card_solids = [i["id"] for i in standards if i["solid"]]
+        check("with nothing built, every card with a solid is to build, in the order listed",
+              built == {} and missing == card_solids, (len(missing), len(card_solids)))
+        screws = group_of("iso-4762-m3")["items"]
+        middle = screws[len(screws) // 2]["id"]
+        check("a card's preview is its middle size, the one the app shows (`standard`)",
+              middle in missing and not any(i["id"] in missing for i in screws if i["id"] != middle),
+              (middle, [i for i in missing if i.startswith("iso-4762")]))
+        check("a part with no solid is never queued", "rpi-5-b" not in missing)
+        target = lp.mesh_path(lp.preview_spec(LIB, missing[0]))
+        target.write_text("{}")
+        other = lp.mesh_path(lp.preview_spec(LIB, "iso-4762-m2"))
+        other.write_text("{}")
+        built, missing2 = lp.previews(LIB, CAT)
+        check("a built preview is sent with its file, and is no longer to build",
+              built.get(missing[0]) == str(target) and missing[0] not in missing2)
+        check("a built preview of a size no card shows is still sent",
+              built.get("iso-4762-m2") == str(other))
+        check("the rest are still to build", missing2 == missing[1:])
+    finally:
+        os.environ.pop(lp.CACHE_ENV, None)
+
 section("the user's own library")
 check("the suite never reads the developer's own library",
       os.environ.get(pl.USER_PARTS_ENV) and "athena-test-parts" in os.environ[pl.USER_PARTS_ENV],
@@ -378,12 +406,16 @@ class Bridge:
 
 section("the bridge answers every library command")
 with tempfile.TemporaryDirectory() as cache:
-    b = Bridge({"AI_CAD_BACKEND": "fusion", lp.CACHE_ENV: cache})
+    # No kernel on this Mac, as on a fresh clone: the kernel half is
+    # `test_kernel_library`.
+    b = Bridge({"AI_CAD_BACKEND": "fusion", lp.CACHE_ENV: cache,
+                "AI_CAD_KERNEL": str(Path(cache) / "no-kernel-here")})
     try:
         b.send({"cmd": "library"})
         ev = b.wait_for("library")
         check("`library` answers with the grouped catalogue",
               ev and ev.get("count") == len(LIB.entries) and ev.get("categories"), ev and ev.get("count"))
+        check("and the previews already built (none yet)", ev and ev.get("meshes") == {}, ev and ev.get("meshes"))
         b.send({"cmd": "library_item", "id": "iso-7089-m5"})
         ev = b.wait_for("library_item")
         check("`library_item` answers with the entry's numbers",
@@ -397,8 +429,9 @@ with tempfile.TemporaryDirectory() as cache:
               ev and ev.get("ok") is False and "no solid" in (ev.get("message") or ""), ev)
         b.send({"cmd": "library_mesh", "id": "iso-4762-m3"})
         ev = b.wait_for("library_mesh", id="iso-4762-m3")
-        check("on Fusion, a preview says the kernel is what draws it",
-              ev and ev.get("ok") is False and "Athena's own CAD" in (ev.get("message") or ""), ev)
+        check("with no kernel installed, a preview says the kernel is what draws it",
+              ev and ev.get("ok") is False and "Athena's own CAD" in (ev.get("message") or "")
+              and "installed" in (ev.get("message") or ""), ev)
         check("and nothing was written to the cache", not list(Path(cache).rglob("*.json")))
         b.send({"cmd": "library_add", "description": "  "})
         ev = b.wait_for("library_added")
@@ -407,4 +440,4 @@ with tempfile.TemporaryDirectory() as cache:
     finally:
         b.close()
 
-raise SystemExit(report(min_checks=80))
+raise SystemExit(report(min_checks=90))

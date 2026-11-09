@@ -99,16 +99,20 @@ Commands (app -> bridge), one object per line:
                                           -> library: every parts-library
                                              entry, grouped as the Library
                                              page lists them
-                                             (`library_page.catalogue`).
+                                             (`library_page.catalogue`), and
+                                             `meshes`, the previews already
+                                             built; the cards' missing ones
+                                             are then built ahead of time.
     {"cmd": "library_item", "id": str, "project": path|null}
                                           -> library_item: one entry's
                                              numbers, each with its sources.
     {"cmd": "library_mesh", "id": str}    -> library_mesh {id, ok, path,
                                              message}: the entry's solid as a
-                                             mesh file, built by the kernel in
-                                             no document and kept, so it is
-                                             built once. Queued; the newest
-                                             request is built first.
+                                             mesh file, built in no document
+                                             by a kernel of the Library's own
+                                             (never the design's) and kept, so
+                                             it is built once. Queued; the
+                                             newest request is built first.
     {"cmd": "library_add", "description": str, "project": path|null}
                                           -> library_progress (each step),
                                              library_added {ok, id, message,
@@ -137,9 +141,11 @@ never reads a half-written one.
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -190,6 +196,8 @@ SUMMARY_CHARS = 6000
 LEDGER_ROWS = 60
 #: The triangles the app draws the part from, on Athena's own kernel.
 MESH_PATH = ROOT / "latest_mesh.json"
+#: How long the Library's own preview kernel is kept with nothing to build.
+PREVIEW_KERNEL_IDLE_SECONDS = 120
 #: A placeholder is a key someone was told to replace. Reading it as a key
 #: would let the app say "ready" and then fail every agent call.
 PLACEHOLDER_KEYS = {"", "nvapi-your-key-here"}
@@ -214,8 +222,11 @@ class Bridge:
         #: The Library page's 3-D previews, built one at a time on a thread of
         #: their own so a slow one never holds up a Stop.
         self._library_jobs: list[str] = []
+        #: Previews built ahead of time, in the order the page lists them.
+        self._library_warm: list[str] = []
         self._library_ready = threading.Condition()
         self._library_thread: threading.Thread | None = None
+        self._preview: kernel_client.Kernel | None = None
 
     # ── output ───────────────────────────────────────────────────────────
 
@@ -829,8 +840,15 @@ class Bridge:
         return parts_library.library(project if isinstance(project, str) and project else None)
 
     def library(self, cmd: dict) -> None:
-        """Every entry, grouped as the page lists them. Reads, never writes."""
-        self.send("library", **library_page.catalogue(self._parts(cmd)))
+        """Every entry, grouped as the page lists them, with the previews
+        already built (`meshes`: id to file), so the page draws them at once.
+        Then the cards' previews that are not built yet are queued, so they
+        are made before anyone scrolls to them. Reads the library only."""
+        lib = self._parts(cmd)
+        catalogue = library_page.catalogue(lib)
+        built, missing = library_page.previews(lib, catalogue)
+        self.send("library", meshes=built, **catalogue)
+        self._queue_previews(missing, warm=True)
 
     def library_item(self, cmd: dict) -> None:
         """One entry's numbers and sources, for the page's detail pane."""
@@ -842,29 +860,63 @@ class Bridge:
     def library_mesh(self, cmd: dict) -> None:
         """Queue one entry's 3-D preview; `library_mesh` answers when built."""
         eid = str(cmd.get("id") or "")
-        if not eid:
-            return
+        if eid:
+            self._queue_previews([eid], warm=False)
+
+    def _queue_previews(self, ids: list[str], warm: bool) -> None:
+        """Asked for (a card on screen, a size chosen) goes first, newest
+        first; warming up (every card's, in the order they are listed) after."""
         with self._library_ready:
-            if eid not in self._library_jobs:
-                self._library_jobs.append(eid)
+            for eid in ids:
+                if warm:
+                    if eid not in self._library_jobs and eid not in self._library_warm:
+                        self._library_warm.append(eid)
+                elif eid not in self._library_jobs:
+                    self._library_jobs.append(eid)
             self._library_ready.notify_all()
-            if self._library_thread is None:
+            if self._library_thread is None and ids:
                 self._library_thread = threading.Thread(target=self._library_loop, daemon=True)
                 self._library_thread.start()
 
     def _library_loop(self) -> None:
         while True:
             with self._library_ready:
-                while not self._library_jobs:
-                    self._library_ready.wait()
-                # Newest first: the row just scrolled to or clicked.
-                eid = self._library_jobs.pop()
+                if not self._library_jobs and not self._library_warm:
+                    # Nothing left: the preview kernel is let go after a
+                    # while, and started again by the next request.
+                    self._library_ready.wait(timeout=PREVIEW_KERNEL_IDLE_SECONDS)
+                    if not self._library_jobs and not self._library_warm:
+                        self._stop_preview_kernel()
+                        continue
+                eid = (self._library_jobs.pop() if self._library_jobs
+                       else self._library_warm.pop(0))
             try:
                 ok, path, message = self._build_preview(eid)
             except Exception as exc:  # noqa: BLE001 — one preview must not end the others
                 traceback.print_exc()
                 ok, path, message = False, None, f"{type(exc).__name__}: {exc}"
             self.send("library_mesh", id=eid, ok=ok, path=path, message=message)
+
+    def _preview_kernel(self) -> kernel_client.Kernel | None:
+        """The kernel previews are built in: one of their OWN, not the one a
+        design is built in, so a preview never waits behind a replay or a
+        running build, and never depends on which CAD the designs use. None
+        when no kernel is installed. Started by its first request."""
+        if self._preview is None:
+            if kernel_client.find_kernel() is None:
+                return None
+            folder = Path(tempfile.gettempdir()) / f"athena-library-kernel-{os.getpid()}"
+            folder.mkdir(parents=True, exist_ok=True)
+            self._preview = kernel_client.Kernel(
+                autosave=folder / "preview.FCStd", log_path=folder / "kernel.log",
+                home=kernel_client.private_home().parent / "kernel-home-library")
+            atexit.register(self._stop_preview_kernel)
+        return self._preview
+
+    def _stop_preview_kernel(self) -> None:
+        kernel = self._preview
+        if kernel is not None and kernel.running():
+            kernel.stop()
 
     def _build_preview(self, eid: str) -> tuple[bool, str | None, str]:
         lib = parts_library.library()
@@ -875,15 +927,13 @@ class Bridge:
         path = library_page.mesh_path(spec)
         if path.exists():
             return True, str(path), ""
-        if not backend.is_kernel():
-            return False, None, "3-D previews are drawn by Athena's own CAD, which isn't running."
+        kernel = self._preview_kernel()
+        if kernel is None:
+            return False, None, ("3-D previews are drawn by Athena's own CAD, which isn't "
+                                 "installed on this Mac.")
         path.parent.mkdir(parents=True, exist_ok=True)
         scratch = path.with_suffix(".writing.json")
-        try:
-            reply = llm.send_request_to_fusion("part_mesh", spec=spec, path=str(scratch),
-                                               timeout=60)
-        except pipeline.PipelineCancelled:
-            return False, None, "Stopped."
+        reply = kernel.request("part_mesh", spec=spec, path=str(scratch), timeout=60)
         if reply.get("status") != "success" or not scratch.exists():
             return False, None, str(reply.get("error") or "The kernel built no preview.")
         os.replace(scratch, path)

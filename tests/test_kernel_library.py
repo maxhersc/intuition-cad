@@ -91,6 +91,71 @@ reply = K.request("part_mesh", spec={}, timeout=60)
 check("an empty spec is refused with the builder's own sentence",
       reply["status"] == "failure" and "no solid" in (reply.get("error") or ""), reply.get("error"))
 
+section("the bridge builds previews in a kernel of its own, ahead of time")
+import json  # noqa: E402
+import os  # noqa: E402
+import queue  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+from _harness import ROOT  # noqa: E402
+
+
+def bridge_session(cache):
+    """A real bridge with FUSION chosen for designs: previews must not care."""
+    proc = subprocess.Popen(
+        [sys.executable, str(ROOT / "gui_bridge.py")], cwd=str(ROOT),
+        env=dict(os.environ, PYTHONUNBUFFERED="1", AI_CAD_BACKEND="fusion", **{lp.CACHE_ENV: cache}),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    events = queue.Queue()
+    threading.Thread(target=lambda: [events.put(json.loads(line)) for line in proc.stdout],
+                     daemon=True).start()
+
+    def send(cmd):
+        proc.stdin.write(json.dumps(cmd) + "\n")
+        proc.stdin.flush()
+
+    def take(kind, n=1, timeout=120):
+        got, end = [], time.monotonic() + timeout
+        while len(got) < n and time.monotonic() < end:
+            try:
+                ev = events.get(timeout=1)
+            except queue.Empty:
+                continue
+            if ev.get("kind") == kind:
+                got.append(ev)
+        return got
+    return proc, send, take
+
+
+with tempfile.TemporaryDirectory() as cache:
+    proc, send, take = bridge_session(cache)
+    started = time.monotonic()
+    send({"cmd": "library"})
+    catalogue = take("library")[0]
+    cards = [g["items"][len(g["items"]) // 2]["id"] for c in catalogue["categories"]
+             for g in c["groups"] if g["items"][len(g["items"]) // 2]["solid"]]
+    warmed = take("library_mesh", len(cards))
+    took = time.monotonic() - started
+    check("every card's preview is built without being asked, with Fusion chosen for designs",
+          len(warmed) == len(cards) and all(e["ok"] for e in warmed),
+          (len(warmed), len(cards), [e.get("message") for e in warmed if not e["ok"]][:2]))
+    check("in a few seconds, cold", took < 30, round(took, 1))
+    check("each is kept in the cache", all(Path(e["path"]).parent == Path(cache) for e in warmed))
+    proc.stdin.close()
+    proc.wait(timeout=30)
+
+    proc, send, take = bridge_session(cache)
+    send({"cmd": "library"})
+    again = take("library")[0]
+    check("the next launch's catalogue carries them all, nothing to build",
+          all(i in again["meshes"] for i in cards), len(again["meshes"]))
+    check("and no preview is sent again", take("library_mesh", 1, timeout=3) == [])
+    proc.stdin.close()
+    proc.wait(timeout=30)
+
 if kh.SLOW:
     print("slow requests:", kh.SLOW)
-raise SystemExit(report(min_checks=10))
+raise SystemExit(report(min_checks=15))
