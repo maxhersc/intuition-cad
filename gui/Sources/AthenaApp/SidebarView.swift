@@ -57,6 +57,12 @@ struct SidebarView: View {
                         model.searchActive = true
                     }
                 }
+                NavRow(title: "Library", selected: model.showLibrary, icon: {
+                    Image(systemName: "books.vertical")
+                        .font(.system(size: 15, weight: .regular))
+                        .frame(width: 20, height: 20)
+                }) { model.openLibrary() }
+                .help("Library" + model.shortcuts.hint(.library))
             }
 
             // One list, no headers: every design is in a project, so the
@@ -427,8 +433,18 @@ private struct SidebarSearchField: NSViewRepresentable {
 
 private struct NavRow<Icon: View>: View {
     let title: String
+    /// Drawn as the chosen row: the page it opens is the one on screen.
+    var selected = false
     @ViewBuilder var icon: Icon
     let action: () -> Void
+
+    init(title: String, selected: Bool = false, @ViewBuilder icon: () -> Icon,
+         action: @escaping () -> Void) {
+        self.title = title
+        self.selected = selected
+        self.icon = icon()
+        self.action = action
+    }
 
     var body: some View {
         Button(action: action) {
@@ -447,6 +463,9 @@ private struct NavRow<Icon: View>: View {
         .buttonStyle(.plain)
         .padding(.vertical, 6)
         .listItemTint(.monochrome)
+        .listRowBackground(selected ? RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.09))
+                                        .padding(.horizontal, 10) : nil)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

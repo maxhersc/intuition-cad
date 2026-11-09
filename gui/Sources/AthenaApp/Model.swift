@@ -297,7 +297,14 @@ final class AppModel {
             UserDefaults.standard.set(projectSort.rawValue, forKey: "projectSort")
         }
     }
-    var selection: Design.ID?
+    var selection: Design.ID? {
+        // Choosing a design (even the one already chosen) leaves the Library.
+        didSet { if selection != nil { showLibrary = false } }
+    }
+    /// The Library page fills the window in place of the conversation.
+    var showLibrary = false
+    /// The parts library the Library page shows (`LibraryModel.swift`).
+    let library = LibraryStore()
     /// The sidebar is folded away, leaving only the conversation.
     var sidebarHidden = false
     /// The sidebar's search box is open, so the message box must not keep the
@@ -495,6 +502,73 @@ final class AppModel {
         bridge.send(command)
     }
 
+    // MARK: The Library page
+
+    /// Show the Library in place of the conversation, loading it the first time.
+    func openLibrary() {
+        showLibrary = true
+        if !library.loaded { bridge.send(["cmd": "library"]) }
+    }
+
+    /// Open one kind of part in the detail pane, at *item* or its usual size.
+    func openLibrary(group: LibraryGroup, item: LibraryItem.ID? = nil) {
+        library.openGroup = group.id
+        let chosen = item ?? group.standard.id
+        library.openItem = chosen
+        loadLibraryItem(chosen)
+    }
+
+    /// Ask for one entry's numbers and, when it has a solid, its picture.
+    func loadLibraryItem(_ id: LibraryItem.ID) {
+        if library.details[id] == nil { bridge.send(["cmd": "library_item", "id": id]) }
+        if let item = library.group(containing: id)?.items.first(where: { $0.id == id }), item.solid {
+            requestLibraryMesh(id)
+        }
+    }
+
+    /// The 3-D picture of an entry, built by the kernel once and kept.
+    func requestLibraryMesh(_ id: LibraryItem.ID) {
+        guard !library.meshAsked.contains(id) else { return }
+        library.meshAsked.insert(id)
+        bridge.send(["cmd": "library_mesh", "id": id])
+    }
+
+    /// Have Athena research a part and add it to the user's own library.
+    func addLibraryItem(_ description: String) {
+        let words = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        library.composing = false
+        if library.adding != nil {
+            library.outcome = (false, "Athena is still adding \(library.adding ?? "a part"). Wait for it to finish.")
+            return
+        }
+        guard busySession == nil else {
+            library.outcome = (false, "\(busyDesign?.name ?? "A design") is running. Add the part once it has finished.")
+            return
+        }
+        library.outcome = nil
+        library.adding = words
+        library.progress = "Starting…"
+        bridge.send(["cmd": "library_add", "description": words])
+    }
+
+    private func libraryEvent(_ kind: String, _ e: [String: Any]) {
+        switch kind {
+        case "library":
+            library.takeCatalogue(e)
+            library.openPending()
+            if let id = library.openItem { loadLibraryItem(id) }
+        case "library_item": library.takeDetail(e)
+        case "library_mesh": library.takeMesh(e)
+        case "library_progress": library.takeProgress(e)
+        case "library_added":
+            library.takeAdded(e)
+            // A new entry's numbers may have been asked for before it existed.
+            if let id = e["id"] as? String { library.details[id] = nil }
+        default: break
+        }
+    }
+
     // MARK: Lookups
 
     var selected: Design? {
@@ -519,6 +593,7 @@ final class AppModel {
     func newDesign(in project: Project.ID? = nil) {
         let target = project ?? selected.flatMap { self.project(of: $0)?.id } ?? orderedProjects.first?.id
         selection = nil
+        showLibrary = false
         draftProject = target
         composerNotice = nil
         if target == nil { NotificationCenter.default.post(name: .newFolder, object: nil) }
@@ -529,6 +604,12 @@ final class AppModel {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         composerNotice = nil
+        // `/part <what>`: a new item for the library, not a message to a design.
+        if mentions.isEmpty, let description = PartCommand.description(in: text) {
+            openLibrary()
+            if description.isEmpty { library.composing = true } else { addLibraryItem(description) }
+            return
+        }
         // The sentence as plain words, each reference as its name: for the
         // name a design is given, and for an answer to a question.
         let words = MentionText.plain(text, mentions: mentions)
@@ -933,6 +1014,8 @@ final class AppModel {
         case "run_state": runState(e)
         case "provider":
             providerInfo(e["provider"] as? [String: Any])
+        case "library", "library_item", "library_mesh", "library_progress", "library_added":
+            libraryEvent(kind, e)
         case "cad":
             // The answer to `cadRequest`. A refusal changes nothing here: its
             // reason arrives as a notice and the status follows.

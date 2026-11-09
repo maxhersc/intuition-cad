@@ -24,12 +24,28 @@ import ast
 import datetime
 import json
 import math
+import os
 import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / "parts"
+#: The user's own library: items they asked Athena to add (`library_add.py`),
+#: kept on this Mac rather than in any one project. `AI_CAD_USER_PARTS`
+#: relocates it, and the test suite points it at an empty folder.
+USER_PARTS_ENV = "AI_CAD_USER_PARTS"
+
+
+def user_parts_dir() -> Path:
+    """Where the user's own entries live (`USER_PARTS_ENV`, else Athena's
+    support folder)."""
+    named = os.environ.get(USER_PARTS_ENV)
+    if named:
+        return Path(named).expanduser()
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Athena" / "parts"
+    return Path.home() / ".local" / "share" / "Athena" / "parts"
 SOURCES_FILE = "sources.json"
 
 CATEGORIES = ("board", "device", "connector", "fastener", "motion", "power",
@@ -446,6 +462,9 @@ class Library:
     problems: list[str] = field(default_factory=list)
     #: Entry ids that came from the project folder, not the built-in set.
     private: set[str] = field(default_factory=set)
+    #: Entry ids from the user's own library (`user_parts_dir`): added by the
+    #: user through Athena, on this Mac, in no project.
+    mine: set[str] = field(default_factory=set)
 
 
 def _read_json(path: Path, root: Path, problems: list[str]):
@@ -479,7 +498,7 @@ def _add_source(table: dict, sid: str, src: dict, where: str, problems: list[str
                         f"(the first is kept; give the new one its own id)")
 
 
-def _load_folder(root: Path, lib: Library, private: bool) -> None:
+def _load_folder(root: Path, lib: Library, private: bool, mine: bool = False) -> None:
     if not root.is_dir():
         return
     table = lib.sources
@@ -512,20 +531,25 @@ def _load_folder(root: Path, lib: Library, private: bool) -> None:
             continue
         lib.entries[eid] = entry
         lib.private.discard(eid)
+        lib.mine.discard(eid)
         if private:
-            lib.private.add(eid)
+            (lib.mine if mine else lib.private).add(eid)
         for sid, src in (entry.get("sources") or {}).items():
             _add_source(table, sid, src, path.name, lib.problems)
 
 
-def load(project_dir: str | Path | None = None, root: Path | None = None) -> Library:
-    """The built-in library, with the project's own `parts/` merged over it.
+def load(project_dir: str | Path | None = None, root: Path | None = None,
+         user_dir: str | Path | None = None) -> Library:
+    """The built-in library, with the user's own entries (*user_dir*) and then
+    the project's own `parts/` merged over it.
 
     Data only: reading it needs no kernel and no network. A file that fails
     validation is left out and named in `problems`; the rest still loads.
     """
     lib = Library()
     _load_folder(Path(root) if root else ROOT, lib, private=False)
+    if user_dir:
+        _load_folder(Path(user_dir), lib, private=True, mine=True)
     if project_dir:
         _load_folder(Path(project_dir) / "parts", lib, private=True)
     for bad in validate_all(lib.entries):
@@ -644,6 +668,8 @@ def render_entry(lib: Library, eid: str) -> str:
         lines.append(f"Frame: {e['frame']}")
     if eid in lib.private:
         lines.append("From this project's own parts folder (private to the project).")
+    if eid in lib.mine:
+        lines.append("From the user's own library: added through Athena, from the sources below.")
     if e.get("status") == "proposed":
         lines.append("STATUS PROPOSED: this part is known by name and has NO numbers in the library. "
                      "Nothing here may be used as a dimension.")
@@ -712,13 +738,21 @@ _default: Library | None = None
 
 
 def library(project_dir: str | Path | None = None) -> Library:
-    """The built-in library (loaded once) with the project's parts over it."""
+    """The built-in library and the user's own entries (loaded once), with the
+    project's parts over them."""
     global _default
     if project_dir:
-        return load(project_dir)
+        return load(project_dir, user_dir=user_parts_dir())
     if _default is None:
-        _default = load()
+        _default = load(user_dir=user_parts_dir())
     return _default
+
+
+def forget() -> None:
+    """Drop the loaded library, so the next `library()` reads the folders
+    again: after the user's own library gained an entry."""
+    global _default
+    _default = None
 
 
 def part(query: str, project_dir: str | Path | None = None, research: bool = True) -> str:

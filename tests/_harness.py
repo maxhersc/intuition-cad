@@ -32,6 +32,15 @@ if not os.environ.get("AI_CAD_LOG_DIR"):
     os.environ["AI_CAD_LOG_DIR"] = _log_dir
     atexit.register(shutil.rmtree, _log_dir, ignore_errors=True)
 
+# The user's own parts library (`parts_library.user_parts_dir`) is read by every
+# lookup. A test must never read the developer's real one, so it is an empty
+# folder of the suite's own unless a module names another.
+if not os.environ.get("AI_CAD_USER_PARTS"):
+    _user_parts = tempfile.mkdtemp(prefix="athena-test-parts-")
+    os.environ["AI_CAD_USER_PARTS"] = _user_parts
+    atexit.register(shutil.rmtree, _user_parts, ignore_errors=True)
+
+
 def install_script_builder() -> str:
     """Register the test-only script-writing builder and return its name.
 

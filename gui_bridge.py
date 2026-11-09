@@ -95,6 +95,29 @@ Commands (app -> bridge), one object per line:
                                              A refusal is `ok` false with the
                                              reason, and the part is unchanged.
 
+    {"cmd": "library", "project": path|null}
+                                          -> library: every parts-library
+                                             entry, grouped as the Library
+                                             page lists them
+                                             (`library_page.catalogue`).
+    {"cmd": "library_item", "id": str, "project": path|null}
+                                          -> library_item: one entry's
+                                             numbers, each with its sources.
+    {"cmd": "library_mesh", "id": str}    -> library_mesh {id, ok, path,
+                                             message}: the entry's solid as a
+                                             mesh file, built by the kernel in
+                                             no document and kept, so it is
+                                             built once. Queued; the newest
+                                             request is built first.
+    {"cmd": "library_add", "description": str, "project": path|null}
+                                          -> library_progress (each step),
+                                             library_added {ok, id, message,
+                                             left_out}, then library again.
+                                             A new item for the user's own
+                                             library (`library_add.py`):
+                                             researched, every number from a
+                                             page that states it.
+
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
 `run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `exported`,
@@ -149,7 +172,10 @@ import install_action_runner_addin as installer  # noqa: E402
 import keepawake  # noqa: E402
 import kernel_client  # noqa: E402
 import ledger  # noqa: E402
+import library_add  # noqa: E402
+import library_page  # noqa: E402
 import llm  # noqa: E402
+import parts_library  # noqa: E402
 import pipeline  # noqa: E402
 import session as design_session  # noqa: E402
 import mentions as mentions_mod  # noqa: E402
@@ -185,6 +211,11 @@ class Bridge:
         #: their results are copied into once the turn is over.
         self._run_dirs: list[Path] = []
         self._project: str | None = None
+        #: The Library page's 3-D previews, built one at a time on a thread of
+        #: their own so a slow one never holds up a Stop.
+        self._library_jobs: list[str] = []
+        self._library_ready = threading.Condition()
+        self._library_thread: threading.Thread | None = None
 
     # ── output ───────────────────────────────────────────────────────────
 
@@ -552,6 +583,14 @@ class Bridge:
             self.edit_history(cmd)
         elif name == "hand_edit":
             self.hand_edit(cmd)
+        elif name == "library":
+            self.library(cmd)
+        elif name == "library_item":
+            self.library_item(cmd)
+        elif name == "library_mesh":
+            self.library_mesh(cmd)
+        elif name == "library_add":
+            self.library_add(cmd)
         else:
             self.send("notice", text=f"Unknown command {name!r}.")
 
@@ -778,6 +817,111 @@ class Bridge:
                 self.session = None
                 self.worker = None
                 self.send("run_state", state="idle", session=session)
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
+    # ── the Library page ─────────────────────────────────────────────────
+
+    @staticmethod
+    def _parts(cmd: dict) -> parts_library.Library:
+        project = cmd.get("project")
+        return parts_library.library(project if isinstance(project, str) and project else None)
+
+    def library(self, cmd: dict) -> None:
+        """Every entry, grouped as the page lists them. Reads, never writes."""
+        self.send("library", **library_page.catalogue(self._parts(cmd)))
+
+    def library_item(self, cmd: dict) -> None:
+        """One entry's numbers and sources, for the page's detail pane."""
+        eid = str(cmd.get("id") or "")
+        found = library_page.item(self._parts(cmd), eid)
+        self.send("library_item", id=eid, ok=found is not None, item=found,
+                  message="" if found else f"The library has no entry {eid!r}.")
+
+    def library_mesh(self, cmd: dict) -> None:
+        """Queue one entry's 3-D preview; `library_mesh` answers when built."""
+        eid = str(cmd.get("id") or "")
+        if not eid:
+            return
+        with self._library_ready:
+            if eid not in self._library_jobs:
+                self._library_jobs.append(eid)
+            self._library_ready.notify_all()
+            if self._library_thread is None:
+                self._library_thread = threading.Thread(target=self._library_loop, daemon=True)
+                self._library_thread.start()
+
+    def _library_loop(self) -> None:
+        while True:
+            with self._library_ready:
+                while not self._library_jobs:
+                    self._library_ready.wait()
+                # Newest first: the row just scrolled to or clicked.
+                eid = self._library_jobs.pop()
+            try:
+                ok, path, message = self._build_preview(eid)
+            except Exception as exc:  # noqa: BLE001 — one preview must not end the others
+                traceback.print_exc()
+                ok, path, message = False, None, f"{type(exc).__name__}: {exc}"
+            self.send("library_mesh", id=eid, ok=ok, path=path, message=message)
+
+    def _build_preview(self, eid: str) -> tuple[bool, str | None, str]:
+        lib = parts_library.library()
+        try:
+            spec = library_page.preview_spec(lib, eid)
+        except parts_library.PartError as exc:
+            return False, None, str(exc)
+        path = library_page.mesh_path(spec)
+        if path.exists():
+            return True, str(path), ""
+        if not backend.is_kernel():
+            return False, None, "3-D previews are drawn by Athena's own CAD, which isn't running."
+        path.parent.mkdir(parents=True, exist_ok=True)
+        scratch = path.with_suffix(".writing.json")
+        try:
+            reply = llm.send_request_to_fusion("part_mesh", spec=spec, path=str(scratch),
+                                               timeout=60)
+        except pipeline.PipelineCancelled:
+            return False, None, "Stopped."
+        if reply.get("status") != "success" or not scratch.exists():
+            return False, None, str(reply.get("error") or "The kernel built no preview.")
+        os.replace(scratch, path)
+        return True, str(path), ""
+
+    def library_add(self, cmd: dict) -> None:
+        """Make a new item for the user's own library (`library_add.py`).
+
+        On the bridge's one worker, as a run is: it researches pages and calls
+        a model. Its events are stamped with the session `library`, which is
+        no design's, so nothing it says lands in a conversation."""
+        description = str(cmd.get("description") or "")
+        if self.worker is not None:
+            self.send("library_added", ok=False, id="", description=description,
+                      message="A design is running. Add the part once it has finished.")
+            return
+        self.session = "library"
+
+        def work() -> None:
+            try:
+                result = library_add.make(
+                    description, progress=lambda text: self.send(
+                        "library_progress", description=description, text=text))
+                self.send("library_added", ok=result.ok, id=result.id, path=result.path,
+                          description=description, message=result.message,
+                          left_out=result.left_out)
+                if result.ok:
+                    self.library(cmd)
+            except pipeline.PipelineCancelled:
+                self.send("library_added", ok=False, id="", description=description,
+                          message="Stopped. Nothing was added.")
+            except Exception as exc:  # noqa: BLE001 — worker guard
+                traceback.print_exc()
+                self.send("library_added", ok=False, id="", description=description,
+                          message=f"{type(exc).__name__}: {exc}")
+            finally:
+                self.session = None
+                self.worker = None
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()

@@ -82,28 +82,15 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            DesignSplit {
-                Group {
-                    if let design = model.selected {
-                        ConversationView(design: design)
-                    } else {
-                        NewDesignView()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Ground.chat)
+            if model.showLibrary {
+                LibraryView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .toolbar(removing: .title)
+                    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            } else {
+                designDetail
             }
-            .toolbar(removing: .title)
-            .toolbar {
-                DesignToolbar()
-            }
-            // The title bar is the chat's own colour, as in Claude Code: the
-            // toolbar draws no background of its own and the chat's colour runs
-            // up under it (`DesignSplit`). Not `toolbarBackground`: that paints
-            // a band across the whole window, over the sidebar too.
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
-
         // A design is opened from its file when it is selected (once per
         // launch), and again if the pipeline reports Athena's CAD late.
         .onChange(of: model.selection) {
@@ -131,6 +118,29 @@ struct ContentView: View {
             }
             .sharedBackgroundVisibility(.hidden)
         }
+    }
+
+    private var designDetail: some View {
+        DesignSplit {
+            Group {
+                if let design = model.selected {
+                    ConversationView(design: design)
+                } else {
+                    NewDesignView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Ground.chat)
+        }
+        .toolbar(removing: .title)
+        .toolbar {
+            DesignToolbar()
+        }
+        // The title bar is the chat's own colour, as in Claude Code: the
+        // toolbar draws no background of its own and the chat's colour runs
+        // up under it (`DesignSplit`). Not `toolbarBackground`: that paints
+        // a band across the whole window, over the sidebar too.
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }
 }
 

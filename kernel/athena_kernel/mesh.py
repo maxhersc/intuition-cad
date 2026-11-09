@@ -138,7 +138,12 @@ def body_mesh(obj, deflection, faces=None):
     face of the solid, in the order of `Shape.Faces`, with the run of
     triangles that is that face's (a face that could not be meshed has none).
     """
-    shape = model.shape_of(obj)
+    return shape_mesh(model.shape_of(obj), deflection, faces)
+
+
+def shape_mesh(shape, deflection, faces=None):
+    """`body_mesh` of a bare shape, one that belongs to no document: a
+    library part shown on its own (`part_scene`)."""
     vertices, normals, triangles = [], [], []
     for face in shape.Faces:
         try:
@@ -204,3 +209,26 @@ def scene(deflection=None):
             "faces": faces,
         })
     return {"deflection_mm": deflection, "bodies": out}
+
+
+def part_scene(spec, deflection=None):
+    """One library part's mesh, built from its numbers (`parts.build`) in no
+    document at all, so no design open in the kernel is touched, activated or
+    saved. The same payload as `scene`, with one body, in the part's own frame.
+    """
+    from . import parts
+    shape = parts.build(spec)
+    deflection = deflection or deflection_for([shape])
+    faces = []
+    vertices, normals, triangles, lines = shape_mesh(shape, deflection, faces)
+    return {"deflection_mm": deflection, "bodies": [{
+        "name": str(spec.get("name") or spec.get("id") or "part"),
+        "component": None,
+        "material": None,
+        "colour": [int(c) for c in TINTS[0]],
+        "vertices": [round(c, 4) for v in vertices for c in v],
+        "normals": [round(c, 4) for n in normals for c in n],
+        "triangles": [i for t in triangles for i in t],
+        "edges": [[round(c, 4) for p in line for c in p] for line in lines],
+        "faces": faces,
+    }]}
