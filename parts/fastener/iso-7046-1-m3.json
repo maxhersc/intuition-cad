@@ -1,0 +1,147 @@
+{
+  "id": "iso-7046-1-m3",
+  "name": "ISO 7046-1 M3 cross recessed countersunk head screw",
+  "aliases": [
+    "M3 ISO 7046-1",
+    "M3 ISO 7046-1 cross recessed countersunk screw",
+    "M3 ISO 7046-1 countersunk Phillips screw",
+    "M3 ISO 7046-1 countersunk head screw type H"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7046-1 as tabulated by fasten.it (DIN EN ISO 7046-1, 12/2011 edition); product grade A, steel property class 4.8, common head style, type H or Z recess",
+  "variants": [],
+  "frame": "Screw axis is Z; the head's flat top is Z=0 and the screw runs to -Z, so a screw set flush has its top in the surface and the cone below it. Length is not an entry parameter: it is chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7046-1",
+        "wuerth-iso7046-1-m3"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7046-1",
+        "wuerth-iso7046-1-m3"
+      ],
+      "status": "verified"
+    },
+    "head_dia": {
+      "value": 5.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7046-1",
+        "wuerth-iso7046-1-m3"
+      ],
+      "status": "verified",
+      "note": "dk nominal = max: the diameter of the head's top face"
+    },
+    "head_height": {
+      "value": 1.65,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7046-1",
+        "wuerth-iso7046-1-m3"
+      ],
+      "status": "verified",
+      "note": "k nominal = max, from the top face down to the shank"
+    },
+    "recess_no": {
+      "value": 1,
+      "unit": "count",
+      "tol": null,
+      "source": [
+        "fastenit-iso7046-1"
+      ],
+      "status": "single-source",
+      "note": "cross recess number (type H or Z); the Wuerth page for this size shows no internal drive"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7046-1",
+        "wuerth-iso7046-1-m3"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia",
+      "note": "a conical seat, NOT a flat one: the screw sits in a countersink whose cone meets the surface at this diameter; the axis points out of the screw, into the part it is countersunk in. The head angle was not found in a fetched page, so none is recorded",
+      "params": [
+        "head_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7046-1",
+        "wuerth-iso7046-1-m3"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-iso7046-1": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 7046-1 Standard Dimensions for Cross recessed countersunk flat head screws, common head style, type H or Z (publication 12/2011, replaces 10/1994)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_7046_1",
+      "retrieved": "2026-11-07",
+      "pages": "table: d, P, k nom/max, dk nom=max, recess Nr., m ref type H and Z",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "wuerth-iso7046-1-m3": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Wuerth",
+      "title": "Wuerth eshop product page: countersunk head screw with recessed head H, ISO 7046-1, steel 4.8, zinc-plated, M3 (data sheet fields dk, k1, pitch)",
+      "url": "https://eshop.wuerth.de/Countersunk-head-screw-with-recessed-head-H-ISO-7046-1-steel-48-zinc-plated-blue-passivated-A2K-SCR-CS-ISO7046-1-48-H1-A2K-M3X10/5104003010.sku/en/US/EUR",
+      "retrieved": "2026-11-07",
+      "pages": "product data fields on the page",
+      "redistribution": "facts",
+      "licence": "A manufacturer's product data page of a standard's dimensions. The numbers are recorded as facts with this citation; the page is not reproduced."
+    }
+  },
+  "notes": "No body: a cone is not a cylinder or a hexagonal prism. The cross-recess reference depth m (type H and Z) is not entered: the pages that list it disagree with each other. fasteners.eu and Westfield publish a different table under this heading that is the old DIN 965 data (M4 dk 7.5, k 2.2); it is not used, and ISO 7046-1 enlarged the head (M4 dk 8.4, k 2.7, which Wuerth's product page also states)."
+}

@@ -1,0 +1,204 @@
+{
+  "id": "iso-10642-m5",
+  "name": "ISO 10642 M5 hexagon socket countersunk head screw",
+  "aliases": [
+    "M5 ISO 10642",
+    "M5 ISO 10642 countersunk socket screw",
+    "M5 ISO 10642 hex socket countersunk head screw",
+    "M5 ISO 10642 flat head socket cap screw"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 10642 as tabulated by fasten.it (DIN EN ISO 10642, 02/2020 edition) and Westfield Fasteners (edition not stated); product grade A, coarse pitch, 90 degree head",
+  "variants": [],
+  "frame": "Screw axis is Z; the head's flat top is Z=0 and the screw runs to -Z, so a screw set flush has its top in the surface and the 90 degree cone below it. Length is not an entry parameter: it is chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 0.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ],
+      "status": "verified"
+    },
+    "head_dia_theoretical": {
+      "value": 11.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ],
+      "status": "verified",
+      "note": "the sharp-edged diameter where the 90 degree cone would meet the surface it is flush with (dk theoretical max); the real head top is smaller, see head_dia_actual_min"
+    },
+    "head_dia_actual_min": {
+      "value": 9.43,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ],
+      "status": "verified",
+      "note": "the smallest diameter of the head's flat top (dk actual min)"
+    },
+    "head_dia_actual_max": {
+      "value": 10.07,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "westfield-iso10642"
+      ],
+      "status": "single-source",
+      "note": "the largest diameter of the head's flat top (dk actual max); fasten.it lists no such column"
+    },
+    "head_height": {
+      "value": 3.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ],
+      "status": "verified",
+      "note": "k reference (max): the cone from the top face down to the shank"
+    },
+    "hex_socket_size": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": [
+        0.02,
+        0.08
+      ],
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "westfield-iso10642"
+      ]
+    },
+    "socket_depth_min": {
+      "value": 1.75,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ],
+      "status": "verified"
+    },
+    "hex_socket_across_corners_min": {
+      "value": 3.443,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ],
+      "status": "verified"
+    },
+    "countersink_angle": {
+      "value": 90.0,
+      "unit": "deg",
+      "tol": null,
+      "source": [
+        "fastenit-iso10642"
+      ],
+      "status": "single-source",
+      "note": "the table column reads 'alpha +2 degrees' with 90 on every row; the sign and meaning of the +2 were not read as a tolerance, so none is recorded"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "shank",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the screw's axis; the shank runs along it to -Z, length chosen per use",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ]
+    },
+    {
+      "name": "head_seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "head_dia_theoretical",
+      "note": "a 90 degree conical seat, NOT a flat one: the screw sits in a countersink whose cone meets the surface at this diameter; the axis points out of the screw, into the part it is countersunk in",
+      "params": [
+        "head_dia_theoretical"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso10642",
+        "westfield-iso10642"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-iso10642": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 10642 Standard Dimensions for Hexagon socket countersunk head screws (edition 02/2020 shown; the page also lists 04/2013 and 06/2004)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_10642",
+      "retrieved": "2026-11-07",
+      "pages": "table 'Key Dimensions and Technical Parameters' (columns d, P, b, dk, dk min, k, alpha, t, s, e)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "westfield-iso10642": {
+      "kind": "distributor-table",
+      "publisher": "Westfield Fasteners Limited",
+      "title": "Product specification 'ScrewBolt SHCsk M': Hexagon socket countersunk head screws, ISO 10642 (replacing DIN 7991), Table 1 (edition not stated on the page)",
+      "url": "https://www.westfieldfasteners.co.uk/Standards/ScrewBolt_SHCsk_M.html",
+      "retrieved": "2026-11-07",
+      "pages": "Table 1, rows p, dk theor/actual, ds, e, k, s, t",
+      "redistribution": "facts",
+      "licence": "A supplier's catalogue page of a standard's dimensions. The numbers are recorded as facts with this citation; the page is not reproduced."
+    }
+  },
+  "notes": "No body: a cone is not a cylinder or a hexagonal prism, so the solid is not defined and place_part cannot build it. The interfaces and numbers are for fit checks and countersink sizing. The socket tolerance is the Westfield table's s min and s max as deviations from the nominal. fasteners.eu publishes a different table for the same standard number that is the old DIN 7991 data (M3 dk 6, not 6.72); it is not used."
+}
