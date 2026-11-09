@@ -121,6 +121,8 @@ enum MentionPreviewLoader {
 struct MentionPreview: View {
     let mention: Mention
     let context: MentionContext
+    /// What is written under the picture, when it is not the mention's own name.
+    var caption: String?
     @State private var content: MentionPreviewContent?
 
     static let size = CGSize(width: 220, height: 190)
@@ -158,7 +160,7 @@ struct MentionPreview: View {
             .frame(width: Self.size.width, height: Self.size.height - 22)
             .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 8))
             .clipShape(.rect(cornerRadius: 8))
-            Text(mention.title)
+            Text(caption ?? mention.title)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -182,10 +184,8 @@ struct MentionPreview: View {
                 .map(MentionPreviewContent.image) ?? .info("A part of this design")
             return
         }
-        if mention.kind == .marked, let number = mention.markedNumber,
-           context.drawings.indices.contains(number - 1) {
+        if mention.kind == .marked, let page = context.drawing(for: mention) {
             // Drawn here, as it will be sent, from the page itself.
-            let page = context.drawings[number - 1]
             content = CanvasRender.png(page, maxEdge: MentionPreviewLoader.thumbnailSide)
                 .flatMap { NSImage(data: $0) }.map(MentionPreviewContent.image)
                 ?? .info("This drawing could not be pictured.")

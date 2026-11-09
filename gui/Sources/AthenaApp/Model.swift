@@ -747,7 +747,7 @@ final class AppModel {
     var mentionableRenders: [Mention] {
         currentCanvases.filter { !$0.isBlank }.enumerated()
             .filter { $0.element.mode == .annotate }
-            .map { Mention.marked($0.offset + 1) }
+            .map { Mention.marked($0.offset + 1, title: $0.element.title) }
     }
 
     /// The pictures the next message carries, in the order of the sheet: what a

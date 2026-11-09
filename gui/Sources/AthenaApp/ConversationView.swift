@@ -983,6 +983,7 @@ struct Composer: View {
                     ForEach(model.currentCanvases) { document in
                         CanvasChip(document: document,
                                    open: { model.editCanvas(document.id) },
+                                   rename: { model.renameCanvas(document.id, to: $0) },
                                    remove: { model.removeCanvas(document.id) })
                     }
                 }
@@ -1144,6 +1145,9 @@ struct Composer: View {
         .onChange(of: model.sheetCanvases.map(\.id)) { before, now in
             if !Set(before).isSubset(of: Set(now)) { editor.flattenMarked() }
         }
+        // Naming a marked render changes what `@` calls it, so a pill for it
+        // would no longer be the name of anything: it goes back to words.
+        .onChange(of: model.sheetCanvases.map(\.title)) { editor.flattenMarked() }
         // Searching takes the keyboard; closing the search gives it back.
         .onChange(of: model.searchActive) { _, active in
             if active { editor.blur() } else { editor.focus() }

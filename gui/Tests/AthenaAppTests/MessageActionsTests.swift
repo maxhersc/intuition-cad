@@ -94,4 +94,78 @@ struct MessageActionsTests {
             #expect(rep.pixelsWide >= 640)
         }
     }
+
+    // MARK: A marked render in the box: preview and rename
+
+    @Test func aMarkedRenderCanBeNamedAndIsThenCalledByItsName() throws {
+        let model = try PartDrawingTests.model()
+        model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        model.addPartStroke([CanvasPoint(10, 10), CanvasPoint(80, 60)])
+        model.partMoved()
+        model.partStageSize = CGSize(width: 400, height: 300)
+        model.addPartStrokePoint(CGPoint(x: 0.2, y: 0.2))
+        model.addPartStrokePoint(CGPoint(x: 0.6, y: 0.5))
+        model.finishPartStroke()
+        model.partMoved()
+        let first = try #require(model.sheetCanvases.first?.id)
+        let second = try #require(model.sheetCanvases.last?.id)
+        #expect(model.mentionableRenders.map(\.name) == ["render 1", "render 2"])
+        model.renameCanvas(first, to: "  Roof  ")
+        #expect(model.mentionableRenders.map(\.name) == ["Roof", "render 2"])
+        let roof = model.mentionableRenders[0]
+        #expect(roof.title == "Roof" && roof.inlineToken == "[marked Roof]" && roof.markedNumber == nil)
+        #expect(roof.wire == ["kind": "marked", "name": "Roof"])
+        let context = MentionContext(drawings: model.sheetCanvases)
+        #expect(context.drawing(for: roof)?.id == first, "found by the name it was given")
+        #expect(context.drawing(for: Mention.marked(2))?.id == second, "and the other by its number")
+        model.renameCanvas(second, to: "Roof")
+        #expect(model.mentionableRenders.map(\.name) == ["Roof", "Roof 2"], "two never share a name")
+        model.renameCanvas(first, to: "")
+        #expect(model.mentionableRenders.map(\.name) == ["render 1", "Roof 2"], "an empty name takes it away")
+    }
+
+    @Test func aRightClickCatcherAnswersOnlyARightClick() throws {
+        var asked = 0
+        let catcher = RightClickArea.Catcher(frame: NSRect(x: 0, y: 0, width: 40, height: 20))
+        catcher.action = { asked += 1 }
+        #expect(catcher.hitTest(NSPoint(x: 10, y: 10)) == nil, "movement and left clicks pass through")
+        let event = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: NSPoint(x: 10, y: 10), modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        catcher.rightMouseDown(with: event)
+        #expect(asked == 1)
+        let left = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 10, y: 10), modifierFlags: [.control], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        catcher.mouseDown(with: left)
+        #expect(asked == 2, "control-click is a right click")
+    }
+
+    @Test func theChipPreviewsOnHoverAndRenamesOnRightClick() throws {
+        let source = try PartDrawingTests.source("CanvasView.swift")
+        let chip = try #require(source.range(of: "struct CanvasChip"))
+        let body = String(source[chip.lowerBound...])
+        #expect(body.contains(".popover(isPresented: $previewing") && body.contains("MentionPreview("))
+        #expect(body.contains(".popover(isPresented: $naming") && body.contains(".overlay { RightClickArea"))
+        #expect(body.contains("milliseconds(350)"), "not at once: the wait the pills' preview has")
+        #expect(!body.contains(".help(\"Open this drawing\")"), "the preview replaces the tooltip")
+        #expect(try PartDrawingTests.source("ConversationView.swift").contains("model.renameCanvas("))
+    }
+
+    /// The preview a chip opens: the page itself, under its name.
+    @Test func thePreviewDrawsThePage() throws {
+        let model = try PartDrawingTests.model()
+        model.toggleDrawingOnPart(stage: CGSize(width: 400, height: 300))
+        model.addPartStroke([CanvasPoint(10, 10), CanvasPoint(120, 90)])
+        model.partMoved()
+        let page = try #require(model.sheetCanvases.first)
+        let box = ZStack {
+            Ground.chat
+            MentionPreview(mention: Mention.marked(1), context: MentionContext(drawings: [page]), caption: "Roof")
+                .padding(10)
+        }
+        .frame(width: 260, height: 240)
+        _ = try #require(DesignWindowRenderTests.render(
+            model, as: "chip-preview", size: CGSize(width: 260, height: 240), root: AnyView(box)))
+    }
 }

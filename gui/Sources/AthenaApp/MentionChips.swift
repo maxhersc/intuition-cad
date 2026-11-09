@@ -17,6 +17,16 @@ nonisolated struct MentionContext {
     /// The drawings that go with the next message, in the order of their sheet:
     /// a marked render's number counts in these.
     var drawings: [CanvasDocument] = []
+
+    /// The drawing a marked render names: by its number, or by the name it was
+    /// given.
+    func drawing(for mention: Mention) -> CanvasDocument? {
+        guard mention.kind == .marked else { return nil }
+        if let number = mention.markedNumber {
+            return drawings.indices.contains(number - 1) ? drawings[number - 1] : nil
+        }
+        return drawings.first { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == mention.name }
+    }
 }
 
 /// The blue the mentions are drawn in. Fixed, not the system's accent colour:

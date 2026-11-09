@@ -359,11 +359,20 @@ struct CanvasEditorView: View {
     }
 }
 
-/// A drawing in the composer, as a small picture of itself.
+/// A drawing in the composer, as a small picture of itself. The pointer resting
+/// on it opens a preview of the page, as the `@` list's does; a right click
+/// opens a small box to name it.
 struct CanvasChip: View {
     let document: CanvasDocument
     let open: () -> Void
+    var rename: (String) -> Void = { _ in }
     let remove: () -> Void
+
+    @State private var previewing = false
+    @State private var naming = false
+    @State private var draft = ""
+    @State private var waiting: Task<Void, Never>?
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -381,7 +390,6 @@ struct CanvasChip: View {
                 }
             }
             .buttonStyle(.plain)
-            .help("Open this drawing")
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
             }
@@ -393,6 +401,45 @@ struct CanvasChip: View {
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
         .background(.fill.tertiary, in: .rect(cornerRadius: 8))
+        .overlay { RightClickArea { startNaming() } }
+        .onHover { over in
+            waiting?.cancel()
+            if over && !naming {
+                // Not at once: a pointer passing over it is not asking.
+                waiting = Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    if !Task.isCancelled { previewing = true }
+                }
+            } else {
+                previewing = false
+            }
+        }
+        .popover(isPresented: $previewing, arrowEdge: .top) {
+            MentionPreview(mention: Mention.marked(1), context: MentionContext(drawings: [document]), caption: label)
+                .padding(10)
+        }
+        .popover(isPresented: $naming, arrowEdge: .top) {
+            TextField("Name this drawing", text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .focused($nameFocused)
+                .frame(width: 200)
+                .padding(10)
+                .onSubmit { commitName() }
+                .onAppear { nameFocused = true }
+        }
+        .accessibilityAction(named: "Rename") { startNaming() }
+    }
+
+    private func startNaming() {
+        waiting?.cancel()
+        previewing = false
+        draft = document.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        naming = true
+    }
+
+    private func commitName() {
+        rename(draft)
+        naming = false
     }
 
     private var label: String {
@@ -400,4 +447,34 @@ struct CanvasChip: View {
         if !title.isEmpty { return title }
         return document.mode == .annotate ? "Marked render" : "Sketch"
     }
+}
+
+/// Catches a right click (or a control-click) on what it covers and lets every
+/// other click and movement through to what is under it.
+struct RightClickArea: NSViewRepresentable {
+    let action: () -> Void
+
+    final class Catcher: NSView {
+        var action: () -> Void = {}
+
+        private var asking: Bool {
+            guard let event = NSApp.currentEvent else { return false }
+            return event.type == .rightMouseDown
+                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { asking ? super.hitTest(point) : nil }
+        override func rightMouseDown(with event: NSEvent) { action() }
+        override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control) { action() } else { super.mouseDown(with: event) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Catcher {
+        let view = Catcher()
+        view.action = action
+        return view
+    }
+
+    func updateNSView(_ view: Catcher, context: Context) { view.action = action }
 }

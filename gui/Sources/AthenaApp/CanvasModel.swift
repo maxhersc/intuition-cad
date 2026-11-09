@@ -78,6 +78,26 @@ extension AppModel {
         canvasEditing = nil
     }
 
+    /// Name a drawing of the message. It is the caption on the sheet and what
+    /// `@` calls it; no two of a message share one, so a number is added to a
+    /// name already taken. An empty name takes the name away.
+    func renameCanvas(_ id: CanvasDocument.ID, to name: String) {
+        var documents = currentCanvases
+        guard let i = documents.firstIndex(where: { $0.id == id }) else { return }
+        let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let taken = Set(documents.indices.filter { $0 != i }
+            .map { documents[$0].title.trimmingCharacters(in: .whitespacesAndNewlines) })
+        var title = base
+        var n = 2
+        while !title.isEmpty, taken.contains(title) {
+            title = "\(base) \(n)"
+            n += 1
+        }
+        guard documents[i].title != title else { return }
+        documents[i].title = title
+        store(documents)
+    }
+
     func removeCanvas(_ id: CanvasDocument.ID) {
         if partShownPage == id { partShownPage = nil }
         store(currentCanvases.filter { $0.id != id })

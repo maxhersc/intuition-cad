@@ -89,10 +89,13 @@ class Resolved:
     notes: list[str] = field(default_factory=list)
 
 
-def _marked_number(name: str) -> str:
-    """The n of ``render <n>``; the name itself when it has no number."""
-    last = name.split()[-1] if name.split() else ""
-    return last if last.isdigit() else name
+def _marked_caption(name: str) -> str:
+    """How the sheet captions a marked render: ``VIEW n`` for ``render <n>``,
+    else the name the user gave it, in capitals (the sheet's own caption)."""
+    parts = name.split()
+    if len(parts) == 2 and parts[0] == "render" and parts[1].isdigit():
+        return f"VIEW {parts[1]}"
+    return f'"{name.upper()}"'
 
 
 def _inside(root: Path, candidate: Path) -> Path | None:
@@ -198,9 +201,8 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
         elif kind == "marked":
             lines.append(f"- {token('marked', key)}: a render of the part with the user's "
                          "marks drawn over it, one picture of the annotation attached to "
-                         "this message (the one captioned VIEW "
-                         f"{_marked_number(key)} when it holds several, else the picture "
-                         "itself); you are shown the picture.")
+                         f"this message (the one captioned {_marked_caption(key)} when it "
+                         "holds several, else the picture itself); you are shown the picture.")
         elif kind in ("file", "folder"):
             if root is None:
                 out.notes.append(f"@{key} was not used: this design has no project folder.")

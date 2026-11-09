@@ -31,20 +31,25 @@ nonisolated struct Mention: Identifiable, Hashable {
     var title: String {
         switch kind {
         case .part, .photo: name
-        case .marked: "Marked " + name
+        case .marked: markedNumber != nil ? "Marked " + name : name
         case .file, .folder: (name as NSString).lastPathComponent
         }
     }
 
-    /// The marked render a mention points at: the n-th picture of the drawing
-    /// that goes with the message (the caption `VIEW n` on its sheet), 1 for
-    /// the first. Nil for anything else, or a name with no number.
+    /// The marked render a mention points at, when it is called by its number:
+    /// the n-th picture of the drawing that goes with the message (the caption
+    /// `VIEW n` on its sheet), 1 for the first. Nil for anything else, and for
+    /// a render the user has named (it is then called by that name).
     var markedNumber: Int? {
-        guard kind == .marked, let n = Int(name.split(separator: " ").last ?? "") else { return nil }
+        guard kind == .marked, name.hasPrefix("render "), let n = Int(name.dropFirst("render ".count)) else { return nil }
         return n > 0 ? n : nil
     }
 
-    static func marked(_ number: Int) -> Mention { Mention(kind: .marked, name: "render \(number)") }
+    /// A marked render: by the name the user gave it, else by its number.
+    static func marked(_ number: Int, title: String = "") -> Mention {
+        let given = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Mention(kind: .marked, name: given.isEmpty ? "render \(number)" : given)
+    }
 
     /// How it is written into the sentence that is sent: `[part Lid]`,
     /// `[file notes/spec.md]`, `[photo ref.png]`. `mentions.py`'s `token` is the
