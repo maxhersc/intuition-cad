@@ -1,0 +1,126 @@
+{
+  "id": "wurth-wa-sstii-m2.5-sw5-ff",
+  "name": "Wuerth WA-SSTII M2.5 hex spacer stud, SW 5, female-female",
+  "aliases": [
+    "Wuerth WA-SSTII M2.5 SW 5 hex standoff female-female",
+    "WA-SSTII M2.5 spacer stud",
+    "M2.5 hex standoff 5 mm across flats Wuerth female-female"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "Wuerth Elektronik WA-SSTII steel spacer stud, metric internal/internal; datasheet revision 001.003 (2022-06-01) where read; product page read 2026-11-07",
+  "variants": [
+    "L 5 mm (970050151)",
+    "L 10 mm (970100151)",
+    "L 11 mm (970110151)",
+    "L 12 mm (970120151)",
+    "L 15 mm (970150151)",
+    "L 17 mm (970170151)",
+    "L 18 mm (970180151)",
+    "L 20 mm (970200151)",
+    "L 22 mm (970220151)"
+  ],
+  "frame": "Standoff axis is Z; one end is Z=0 and the standoff runs to +Z, length chosen per use.",
+  "params": {
+    "thread_dia": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wurth-wa-sstii-page"
+      ],
+      "status": "single-source"
+    },
+    "across_flats": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "wurth-wa-sstii-page"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the thread, through the whole length (the datasheet's inner thread length equals L); the axis a screw goes along",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-wa-sstii-page"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the end at Z=0; the axis points out of the standoff, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-wa-sstii-page"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "body": [
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "length"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": 0,
+      "z1": "length"
+    }
+  ],
+  "sources": {
+    "wurth-wa-sstii-page": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Wuerth Elektronik eiSos",
+      "title": "WA-SSTII Steel Spacer Stud, metric, internal/internal (product page, article table)",
+      "url": "https://www.we-online.com/en/components/products/WA-SSTII_STEEL_SPACER_STUD_METRIC_INTERNAL_INTERNAL",
+      "retrieved": "2026-11-07",
+      "pages": "article table",
+      "redistribution": "facts",
+      "licence": "Manufacturer product page, (c) 2026 Wuerth Elektronik eiSos. Order code, SW and length rows recorded as facts, cited (owner decision, 2026-11-07)."
+    }
+  },
+  "notes": "From the product page's article table only (nine rows, M2.5, SW 5, L 5 to 22). Its datasheet was fetched but its text layer could not be read here, so no drawing was read for this size, and the through-thread is assumed from the M3 datasheets, which state it; the M2.5 bore is therefore not marked verified. The article table lists the orderable lengths (variants); the solid takes any length, chosen per use with length_mm. Only the female-female (internal/internal) series is entered: the male-female series' external thread length was not read from a document, so it is not entered. The thread is not modelled: the bore is a plain cylinder of thread_dia."
+}

@@ -1,0 +1,176 @@
+{
+  "id": "cnc-kitchen-insert-m2.5x4",
+  "name": "CNC Kitchen M2.5 standard heat-set threaded insert",
+  "aliases": [
+    "CNC Kitchen M2.5 standard insert",
+    "CNC Kitchen M2.5 standard threaded insert"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "CNC Kitchen standard-range insert as listed in 3DJake's comparison table, 2026-11-07",
+  "variants": [],
+  "frame": "Insert axis is Z; the top (entry) end is Z=0 and the insert runs to -Z, insert_length long.",
+  "params": {
+    "thread_dia": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-cnc-kitchen"
+      ],
+      "status": "single-source"
+    },
+    "insert_length": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-cnc-kitchen"
+      ],
+      "status": "single-source"
+    },
+    "insert_od": {
+      "value": 4.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-cnc-kitchen"
+      ],
+      "status": "single-source"
+    },
+    "tip_dia": {
+      "value": 3.9,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-cnc-kitchen"
+      ],
+      "status": "single-source"
+    },
+    "hole_dia": {
+      "value": 4.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-cnc-kitchen"
+      ],
+      "status": "single-source"
+    },
+    "min_wall": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "3djake-cnc-kitchen"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the insert's own thread, the axis a screw goes along",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "3djake-cnc-kitchen"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "insert_od",
+      "note": "the insert's top end; it is installed flush, so this face is put on the plate's surface and the insert runs to -Z. The axis points out of the insert",
+      "params": [
+        "insert_od"
+      ],
+      "status": "single-source",
+      "source": [
+        "3djake-cnc-kitchen"
+      ]
+    },
+    {
+      "name": "body",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "hole_dia",
+      "note": "lines the insert up with the recommended hole in the plastic; its knurled outside (insert_od) is larger than that hole, which is how it holds",
+      "params": [
+        "hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "3djake-cnc-kitchen"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "insert_od",
+      "z0": "-insert_length",
+      "z1": 0
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": "-insert_length",
+      "z1": 0
+    }
+  ],
+  "sources": {
+    "3djake-cnc-kitchen": {
+      "kind": "distributor-table",
+      "publisher": "3DJake (niceshops GmbH)",
+      "title": "CNC Kitchen Threaded Inserts M3 Standard (product page, comparison table)",
+      "url": "https://www.3djake.com/cnc-kitchen/threaded-inserts-m3-standard?sai=15445",
+      "retrieved": "2026-11-07",
+      "pages": "technical table",
+      "redistribution": "facts",
+      "licence": "Retailer product page, (c) niceshops GmbH. No reuse terms were read on the page; only the dimensions are recorded as facts, cited, none of the text reproduced (owner decision for manufacturer catalogue and datasheet tables, 2026-11-07)."
+    }
+  },
+  "notes": "3DJake's table (its columns D1 insert diameter, D2 centre point, D3 hole diameter, L length, W min wall; units are not printed, millimetres by the page's text) lists this row as M2.5 standard: L 4, D1 4.6, D2 3.9, D3 4, W 1.6. tip_dia is D2 (the centre point of the pilot end); min_wall is W. thread_dia is the designation's nominal size. CNC Kitchen's blog says it found its datasheet hole sizes sometimes too tight to seat the insert; this entry records the published table, not a tested fit. Knurl and the plastic's melt flow are not modelled: the body is a plain cylinder of insert_od with the thread bore cut through, and the thread's helix is not modelled either (a screw's shank overlaps the bore). hole_dia is the maker's recommended hole in the plastic; no hole depth is stated by this source, so none is entered. The solid is a plain cylinder of the outer diameter, so placed in a hole of hole_dia it overlaps it by the knurl interference."
+}
