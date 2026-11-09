@@ -1,0 +1,162 @@
+{
+  "id": "omron-b3f-4000",
+  "name": "Omron B3F-4000 12x12 mm tactile switch",
+  "category": "device",
+  "aliases": [
+    "12x12 tactile switch Omron B3F",
+    "12x12 tactile switch",
+    "Omron B3F-4000",
+    "B3F-4000 tactile switch"
+  ],
+  "status": "active",
+  "revision": "Omron B3F-4000 (12 x 12 mm, standard flat plunger without ground terminal, 1.27 N), as drawn in the B3F catalogue read 2026-11-07",
+  "frame": "Not placed: no body and no interfaces; the numbers are the switch's outline and its PCB drilling.",
+  "sources": {
+    "om": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Omron Corporation",
+      "title": "B3F Tactile Switch catalogue (Omron Electronic Components), Dimensions and Characteristics pages",
+      "url": "https://omronfs.omron.com/en_US/ecb/products/pdf/en-b3f.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pp. 1, 3, 4, 6 (list of models, operating characteristics, dimensions of 6 x 6 and 12 x 12 mm models)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's published dimensions, recorded as facts with this citation; none of the document is reproduced."
+    },
+    "rp": {
+      "kind": "distributor-table",
+      "publisher": "Rapid Electronics",
+      "title": "Omron Tactile PCB Switch B3F-4000 12x12 (Flat Type), product 78-0286",
+      "url": "https://www.rapidonline.com/omron-tactile-pcb-switch-b3f-4000-12x12-flat-type-78-0286",
+      "retrieved": "2026-11-07",
+      "pages": "specification list",
+      "redistribution": "facts",
+      "licence": "A distributor's published listing, recorded as facts with this citation; none of the page is reproduced."
+    }
+  },
+  "params": {
+    "body_width": {
+      "value": 12,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "om",
+        "rp"
+      ],
+      "status": "verified"
+    },
+    "body_depth": {
+      "value": 12,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "om",
+        "rp"
+      ],
+      "status": "verified"
+    },
+    "height": {
+      "value": 4.3,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ],
+      "note": "Catalogue side view. Rapid lists '4.3mm actuator' while other distributors list a 0.8 mm actuator length: the listings disagree among themselves, so only the catalogue is cited."
+    },
+    "plunger_dia": {
+      "value": 7.1,
+      "unit": "mm",
+      "tol": [
+        -0.4,
+        0.4
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ]
+    },
+    "pcb_hole_pitch_x": {
+      "value": 12.5,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ],
+      "note": "'PCB Processing Dimensions' (reference only), PCB thickness 1.6."
+    },
+    "pcb_hole_pitch_y": {
+      "value": 5,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.1
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ]
+    },
+    "pcb_hole_dia": {
+      "value": 1.2,
+      "unit": "mm",
+      "tol": [
+        -0.05,
+        0.05
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ],
+      "note": "'Four, 1.2+-0.05 dia.'"
+    },
+    "pretravel": {
+      "value": 0.3,
+      "unit": "mm",
+      "tol": [
+        -0.1,
+        0.2
+      ],
+      "source": [
+        "om"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "om"
+      ],
+      "note": "PT 0.3 +0.2/-0.1 mm for the 12 x 12 mm models."
+    }
+  },
+  "notes": "Omron's own catalogue is read from the rendered drawing pages. Unless otherwise specified, the catalogue gives a tolerance of +-0.4 mm on every dimension. The two 1.8 mm positioning-boss holes of the drawing are not entered (their offset from the terminal holes is not clear enough in the drawing). Operating force 1.27 N is not entered (no unit in this schema). Projected-plunger and ground-terminal variants are not entered.",
+  "variants": [],
+  "interfaces": [],
+  "keepouts": []
+}

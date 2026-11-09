@@ -1,0 +1,73 @@
+{
+  "id": "towerpro-sg90",
+  "name": "TowerPro SG90 micro servo",
+  "category": "motion",
+  "aliases": [
+    "SG90 micro servo TowerPro",
+    "SG90 servo",
+    "TowerPro SG90",
+    "9g micro servo SG90"
+  ],
+  "status": "active",
+  "revision": "TowerPro SG90 (analog, 9 g), the maker's product page and Rapid Electronics 37-1330 sheet (Version 1 October 2013)",
+  "frame": "Not placed: no body and no interfaces.",
+  "sources": {
+    "tp": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Tower Pro Pte Ltd",
+      "title": "TowerPro SG90 Digital product page: Specifications 'Dimension: 23x12.2x29mm'",
+      "url": "https://towerpro.com.tw/product/sg90-7/",
+      "retrieved": "2026-11-07",
+      "pages": "Specifications list",
+      "redistribution": "facts",
+      "licence": "A manufacturer's published dimensions, recorded as facts with this citation; none of the document is reproduced."
+    },
+    "rp-towerpro-sg90": {
+      "kind": "distributor-table",
+      "publisher": "Rapid Electronics",
+      "title": "Tower Pro SG90 Mini Servo, 37-1330 data sheet: 'Dimensions - 23 x 12.2 x 29mm'",
+      "url": "https://static.rapidonline.com/pdf/37-1330t.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p. 1",
+      "redistribution": "facts",
+      "licence": "A distributor's published listing, recorded as facts with this citation; none of the page is reproduced."
+    }
+  },
+  "params": {
+    "listed_length": {
+      "value": 23,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp",
+        "rp-towerpro-sg90"
+      ],
+      "status": "verified",
+      "note": "First of the three listed dimensions; neither source says which axis or whether the mounting tabs and output spline are inside it."
+    },
+    "listed_width": {
+      "value": 12.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp",
+        "rp-towerpro-sg90"
+      ],
+      "status": "verified"
+    },
+    "listed_height": {
+      "value": 29,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp",
+        "rp-towerpro-sg90"
+      ],
+      "status": "verified"
+    }
+  },
+  "notes": "Only the one 'Dimension' line is entered. The TowerPro page also has a table with columns A to F (30.3, 22.7, 27, 12.2, 32.3, 17 mm) but the letters refer to a drawing that was not seen, so none is entered: the mounting tab span, tab hole diameter and spacing and the spline position and height are NOT entered. The product page is for 'SG90 Digital'; Rapid's sheet is the analogue SG90; both give the same line. Many resellers print other sizes (22 x 11.5 x 27, 22.2 x 11.8 x 31): they are not sources.",
+  "variants": [],
+  "interfaces": [],
+  "keepouts": []
+}
