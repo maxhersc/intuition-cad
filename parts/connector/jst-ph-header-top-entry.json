@@ -1,0 +1,155 @@
+{
+  "id": "jst-ph-header-top-entry",
+  "name": "JST PH series 2.0 mm pitch header, top entry, through-hole (B*B-PH-K-S)",
+  "aliases": [
+    "JST PH header",
+    "JST PH 2.0 mm pitch header",
+    "JST PH B2B-PH-K-S header",
+    "PH 2.0 mm wire-to-board header JST"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "JST PH CONNECTOR datasheet (ePH), through-hole top entry type",
+  "variants": [
+    "2 to 16 circuits"
+  ],
+  "frame": "Origin at the centre of circuit 1's post at the PCB's top surface, +X along the row (toward circuit 2), +Y across it, +Z up. The mating housing comes down along -Z onto the header (axis +Z points out of the header, toward the housing).",
+  "params": {
+    "pitch": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": [
+        -0.05,
+        0.05
+      ],
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "jst-ph"
+      ]
+    },
+    "edge_margin": {
+      "value": 3.9,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source"
+    },
+    "body_depth": {
+      "value": 4.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source"
+    },
+    "body_height": {
+      "value": 6.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source"
+    },
+    "tail_length": {
+      "value": 3.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source"
+    },
+    "mated_height": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source"
+    },
+    "housing_edge_margin": {
+      "value": 3.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source"
+    },
+    "housing_depth": {
+      "value": 4.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source"
+    },
+    "housing_height": {
+      "value": 6.85,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-ph"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "mating_housing",
+      "kind": "port",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "params": [
+        "housing_edge_margin",
+        "housing_depth",
+        "housing_height",
+        "pitch"
+      ],
+      "status": "single-source",
+      "source": [
+        "jst-ph"
+      ],
+      "note": "The mating housing (PHR) lands on the header from +Z. Its envelope is housing_depth deep and housing_height tall and, for n circuits, (n-1) * pitch + housing_edge_margin wide, along the row.",
+      "plug_envelope": {
+        "shape": "box",
+        "width_formula": "(n-1)*pitch + housing_edge_margin",
+        "depth": "housing_depth",
+        "height": "housing_height"
+      }
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "jst-ph": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "J.S.T. Mfg. Co., Ltd.",
+      "title": "PH CONNECTOR, 2.0 mm pitch wire-to-board connectors, crimp style and mating style (JST product datasheet ePH), pages 1 and 3",
+      "url": "https://www.jst-mfg.com/product/pdf/eng/ePH.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pages 1, 3",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. HOUSING WIDTH FORMULA: for n circuits the header's overall width is B = (n-1) * pitch + edge_margin = (n-1) * 2.0 + 3.9 mm (printed table, 2 to 16 circuits: B2B-PH-K-S 5.9 ... B16B-PH-K-S 33.9); the mating housing is A + 3.8 (PHR-2 5.8 ... PHR-16 33.8). mated_height 8 is the datasheet's stated 'mounting height of 8 mm'; tail_length 3.4 and the 6 mm height are as drawn (bracketed figures are the drawing's reference figures). The post size is not given in the text read and is not entered. Side-entry and SMT headers are not entered. The pitch tolerance +-0.05 is the one the datasheet prints for the PCB hole pitch."
+}

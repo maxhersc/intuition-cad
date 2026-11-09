@@ -1,0 +1,165 @@
+{
+  "id": "jst-xh-header-top-entry",
+  "name": "JST XH series 2.5 mm pitch header, top entry, through-hole (B*B-XH-A)",
+  "aliases": [
+    "JST XH header",
+    "JST XH 2.5 mm pitch header",
+    "JST XH B4B-XH-A header",
+    "XH 2.5 mm wire-to-board header JST"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "JST XH CONNECTOR datasheet (eXH), top entry type, 'A' without boss",
+  "variants": [
+    "2 to 16 circuits",
+    "20 circuits"
+  ],
+  "frame": "Origin at the centre of circuit 1's post at the PCB's top surface, +X along the row (toward circuit 2), +Y across it, +Z up. The mating housing comes down along -Z onto the header (axis +Z points out of the header, toward the housing).",
+  "params": {
+    "pitch": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": [
+        -0.05,
+        0.05
+      ],
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "jst-xh"
+      ]
+    },
+    "edge_margin": {
+      "value": 4.9,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    },
+    "body_depth": {
+      "value": 5.75,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    },
+    "body_height": {
+      "value": 7.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    },
+    "tail_length": {
+      "value": 3.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    },
+    "post_square": {
+      "value": 0.64,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    },
+    "mated_height": {
+      "value": 9.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    },
+    "housing_edge_margin": {
+      "value": 4.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    },
+    "housing_depth": {
+      "value": 5.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    },
+    "housing_height": {
+      "value": 7.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "jst-xh"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "mating_housing",
+      "kind": "port",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "params": [
+        "housing_edge_margin",
+        "housing_depth",
+        "housing_height",
+        "pitch"
+      ],
+      "status": "single-source",
+      "source": [
+        "jst-xh"
+      ],
+      "note": "The mating housing (XHP) lands on the header from +Z. Its envelope is housing_depth deep and housing_height tall and, for n circuits, (n-1) * pitch + housing_edge_margin wide, along the row.",
+      "plug_envelope": {
+        "shape": "box",
+        "width_formula": "(n-1)*pitch + housing_edge_margin",
+        "depth": "housing_depth",
+        "height": "housing_height"
+      }
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "jst-xh": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "J.S.T. Mfg. Co., Ltd.",
+      "title": "XH CONNECTOR, 2.5 mm pitch wire-to-board connectors, crimp style and mating style (JST product datasheet eXH), pages 1, 4 and 5",
+      "url": "https://www.jst-mfg.com/product/pdf/eng/eXH.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pages 1, 4, 5",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. HOUSING WIDTH FORMULA: for n circuits the header's overall width is B = (n-1) * pitch + edge_margin = (n-1) * 2.5 + 4.9 mm (the table prints A = (n-1) * 2.5 and B = A + 4.9, for 2 to 16 and 20 circuits: B2B-XH-A 7.4, B4B-XH-A 12.4, B16B-XH-A 42.4, B20B-XH-A 52.4); the mating housing's width is A + 4.8 (XHP-2 7.3 ... XHP-20 52.3). Values in brackets on the JST drawing (7, 3.4, 9.8) are its reference figures. n is not a parameter: the entry is for the family, and the formula is checked against the printed table in tests/test_parts_connectors.py. Side-entry and SMT headers are not entered. body_depth 5.75 is the header's drawn depth and housing_depth 5.7 the housing's: two different figures on two drawings, kept as printed. The pitch tolerance +-0.05 is the one the drawing prints for the PCB hole pitch."
+}

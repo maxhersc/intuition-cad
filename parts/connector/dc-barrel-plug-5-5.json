@@ -1,0 +1,18 @@
+{
+  "id": "dc-barrel-plug-5-5",
+  "name": "DC barrel plug, 5.5 mm outside diameter",
+  "aliases": [
+    "DC barrel plug 5.5 mm",
+    "DC power plug 5.5 mm barrel"
+  ],
+  "category": "connector",
+  "status": "proposed",
+  "revision": "none",
+  "variants": [],
+  "frame": "Not entered.",
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {},
+  "notes": "proposed: no numbers. Only the outside diameter (5.5, in the PJ-002A datasheet's mating-plug sketch) is sourced, and it is entered on the jack. No maker drawing of a plug body (overmould length, cable exit) was read."
+}

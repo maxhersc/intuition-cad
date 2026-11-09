@@ -1,0 +1,164 @@
+{
+  "id": "wurth-61300411121-pin-header-2-54",
+  "name": "Würth Elektronik WR-PHD 2.54 mm pin header 61300411121 (1 row x 4 pins, straight)",
+  "aliases": [
+    "2.54 mm pin header",
+    "pin header 2.54 mm Wurth 61300411121",
+    "WR-PHD 2.54 mm pin header 61300411121",
+    "0.1 inch pin header Wurth WR-PHD"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "datasheet revision 003.000, 2023-01-08",
+  "variants": [],
+  "frame": "Origin at pin 1's centre at the plastic's bottom face (the PCB's top surface); +X along the row, +Z up the pins.",
+  "params": {
+    "pitch": {
+      "value": 2.54,
+      "unit": "mm",
+      "tol": [
+        -0.05,
+        0.05
+      ],
+      "source": [
+        "wurth-61300411121"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-61300411121"
+      ]
+    },
+    "post_square": {
+      "value": 0.64,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-61300411121"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-61300411121"
+      ]
+    },
+    "plastic_height": {
+      "value": 2.54,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-61300411121"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-61300411121"
+      ]
+    },
+    "mating_pin_length": {
+      "value": 6.0,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-61300411121"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-61300411121"
+      ]
+    },
+    "tail_length": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-61300411121"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-61300411121"
+      ]
+    },
+    "overall_pin_height": {
+      "value": 11.54,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "wurth-61300411121"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-61300411121"
+      ]
+    },
+    "hole_dia": {
+      "value": 1.1,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-61300411121"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-61300411121"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "pins",
+      "kind": "face",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "params": [
+        "pitch",
+        "plastic_height",
+        "mating_pin_length"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-61300411121"
+      ],
+      "note": "The face the plastic stands on; the pins rise from it along +Z. Reached from the top (entry from above), as CONNECTORS' 'pin header'."
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "wurth-61300411121": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Würth Elektronik eiSos GmbH & Co. KG",
+      "title": "WR-PHD Pin Header 2.54 mm, order code 61300411121 (datasheet, revision 003.000, 2023-01-08)",
+      "url": "https://www.we-online.com/components/products/datasheet/61300411121.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 1 of 6 (Dimensions)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. The drawing is for the 4-pin part (L = 10.16, pin-to-pin 7.62); the length of a row of n pins is n * pitch and the first-to-last pin distance (n-1) * pitch, the datasheet's own L and Pl for n = 4. overall_pin_height 11.54 = tail 3.0 + plastic 2.54 + mating pin 6.0. Longer or two-row headers of the same series are not entered. The pitch tolerance +-0.05 is the drawing's own."
+}

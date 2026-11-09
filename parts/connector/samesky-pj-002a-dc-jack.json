@@ -1,0 +1,145 @@
+{
+  "id": "samesky-pj-002a-dc-jack",
+  "name": "Same Sky (formerly CUI Devices) PJ-002A DC power jack, 2.0 mm centre pin, right-angle through-hole",
+  "aliases": [
+    "DC barrel jack CUI PJ-002A",
+    "DC power jack PJ-002A",
+    "barrel jack 5.5 mm PJ-002A",
+    "DC barrel jack Same Sky PJ-002A"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "datasheet dated 2025-03-11 (revision history to 1.10)",
+  "variants": [],
+  "frame": "Plug goes in toward +X; origin at the centre of the barrel opening on the front face; Y across, Z up.",
+  "params": {
+    "body_width": {
+      "value": 9.0,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "samesky-pj-002a"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "samesky-pj-002a"
+      ]
+    },
+    "body_height": {
+      "value": 11.0,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "samesky-pj-002a"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "samesky-pj-002a"
+      ]
+    },
+    "body_depth": {
+      "value": 14.4,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "samesky-pj-002a"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "samesky-pj-002a"
+      ]
+    },
+    "barrel_hole_dia": {
+      "value": 6.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "samesky-pj-002a"
+      ],
+      "status": "single-source"
+    },
+    "centre_pin_dia": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "samesky-pj-002a"
+      ],
+      "status": "single-source"
+    },
+    "plug_od": {
+      "value": 5.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "samesky-pj-002a"
+      ],
+      "status": "single-source"
+    },
+    "insertion_depth": {
+      "value": 9.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "samesky-pj-002a"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "barrel",
+      "kind": "port",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "params": [
+        "barrel_hole_dia",
+        "plug_od",
+        "insertion_depth"
+      ],
+      "status": "single-source",
+      "source": [
+        "samesky-pj-002a"
+      ],
+      "note": "The plug goes in toward the part along -X. The plug envelope is the cylinder of the mating plug's outside diameter and the jack insertion depth, the datasheet's own figures.",
+      "plug_envelope": {
+        "shape": "cylinder",
+        "dia": "plug_od",
+        "depth": "insertion_depth"
+      }
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "samesky-pj-002a": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Same Sky (formerly CUI Devices)",
+      "title": "PJ-002A DC power jack datasheet, mechanical drawing, page 2 of 3, date 03/11/2025",
+      "url": "https://jp.sameskydevices.com/product/resource/pj-002a.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pages 1-2",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. The datasheet gives the centre pin as 2.0 mm, not 2.1 mm: this entry does not claim the jack is a '5.5 x 2.1' jack and has no alias saying so (the sibling PJ-102A datasheet also reads 2.0 mm). plug_od 5.5 and insertion_depth 9.5 are the datasheet's 'mating plug' sketch and 'jack insertion depth'. Stated tolerances: .XX +-0.20 mm (used for the 2-decimal body figures); barrel_hole_dia 6.5 carries none (the drawing shows 6.50 with a +-0.10 on a different dimension, not entered)."
+}

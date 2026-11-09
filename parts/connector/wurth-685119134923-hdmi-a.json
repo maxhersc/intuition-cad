@@ -1,0 +1,117 @@
+{
+  "id": "wurth-685119134923-hdmi-a",
+  "name": "Würth Elektronik WR-COM HDMI Type A receptacle 685119134923 (horizontal SMT, 19 pins)",
+  "aliases": [
+    "HDMI type A receptacle",
+    "HDMI type A receptacle Wurth 685119134923",
+    "HDMI receptacle WR-COM 685119134923"
+  ],
+  "category": "connector",
+  "status": "active",
+  "revision": "datasheet revision 001.002, 2022-09-13",
+  "variants": [],
+  "frame": "Mating face toward +X; origin at the centre of the mating face; Y across the connector, Z up from the PCB.",
+  "params": {
+    "shell_width": {
+      "value": 14.5,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-685119134923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119134923"
+      ]
+    },
+    "shell_height": {
+      "value": 5.55,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-685119134923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119134923"
+      ]
+    },
+    "overall_width": {
+      "value": 15.0,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-685119134923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119134923"
+      ]
+    },
+    "body_depth": {
+      "value": 11.6,
+      "unit": "mm",
+      "tol": [
+        -0.15,
+        0.15
+      ],
+      "source": [
+        "wurth-685119134923"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "wurth-685119134923"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "receptacle",
+      "kind": "port",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "params": [
+        "shell_width",
+        "shell_height"
+      ],
+      "status": "single-source",
+      "source": [
+        "wurth-685119134923"
+      ],
+      "note": "The mating opening faces +X. The plug's own envelope (overmould) is NOT in this entry: the connector standards that give it (USB-IF, HDMI) restrict reuse and no maker drawing of a plug was read. The opening a case needs is therefore at least the receptacle's shell outline below plus the user's clearance, never less."
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "wurth-685119134923": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Würth Elektronik eiSos GmbH & Co. KG",
+      "title": "WR-COM HDMI Horizontal SMT, Type A, order code 685119134923 (datasheet, revision 001.002, 2022-09-13)",
+      "url": "https://www.we-online.com/components/products/datasheet/685119134923.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 1 of 7 (Dimensions)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet drawing. The dimensions are recorded as facts with this citation (the owner's decision for this batch, PARTS_LIBRARY.md step 4); the drawing itself is not reproduced."
+    }
+  },
+  "notes": "single-source. shell_width 14.5 and shell_height 5.55 are the front-view outline of the shell; overall_width 15 is the width over the shell tabs; body_depth 11.6 is the plan-view depth (the drawing also gives 12.15). The side view's height figures (6.13, 1.75) could not be attributed with certainty and are not entered, so there is no height above the PCB."
+}
