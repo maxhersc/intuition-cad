@@ -1,0 +1,185 @@
+{
+  "id": "iso-7093-1-m10",
+  "name": "ISO 7093-1 M10 large series plain washer",
+  "aliases": [
+    "M10 ISO 7093-1 large washer",
+    "M10 ISO 7093 large series washer",
+    "ISO 7093-1 M10"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7093-1 plain washer, large series, product grade A (DIN EN ISO 7093-1, 11-2000 as dated by fasten.it)",
+  "variants": [],
+  "frame": "Washer axis is Z; one face is Z=0 and the washer extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "outer_dia",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "inner_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
+  "params": {
+    "inner_dia": {
+      "value": 10.5,
+      "unit": "mm",
+      "tol": [
+        0,
+        0.27
+      ],
+      "source": [
+        "fastenit-iso7093-1",
+        "fasteners-eu-iso7093"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7093"
+      ]
+    },
+    "outer_dia": {
+      "value": 30,
+      "unit": "mm",
+      "tol": [
+        -0.52,
+        0
+      ],
+      "source": [
+        "fastenit-iso7093-1",
+        "fasteners-eu-iso7093"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7093"
+      ]
+    },
+    "thickness": {
+      "value": 2.5,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "fastenit-iso7093-1",
+        "fasteners-eu-iso7093"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fasteners-eu-iso7093"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "inner_dia",
+      "note": "the washer's axis",
+      "params": [
+        "inner_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7093-1",
+        "fasteners-eu-iso7093"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "one face; the axis points out of the washer, toward what it rests on",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7093-1",
+        "fasteners-eu-iso7093"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "the other face",
+      "params": [
+        "outer_dia",
+        "thickness"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7093-1",
+        "fasteners-eu-iso7093"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "fastenit-iso7093-1": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 7093-1 Plain washers, large series (dimension table; publication date 11-2000)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_7093-1",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d nom = min, d1 nom = max and min, s nom and min)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fasteners-eu-iso7093": {
+      "kind": "distributor-table",
+      "publisher": "fasteners.eu",
+      "title": "ISO 7093 Plain washer, outer diameter about 3 d (fasteners.eu standards page; its table is captioned 'according to DIN 9021')",
+      "url": "https://www.fasteners.eu/standards/iso/7093/",
+      "retrieved": "2026-11-07",
+      "pages": "dimension table (d1 min/max, d2 max/min, h nominal/max/min)",
+      "redistribution": "facts",
+      "licence": "A trade site's table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  },
+  "notes": "fasten.it labels the bore d and the outside diameter d1 (nominal = limit, with a minimum); fasteners.eu's table is captioned 'according to DIN 9021' and gives d1 min/max, d2 max/min and h nominal/max/min. The bore maximum and the outside minimum are fasteners.eu's (the outside minimum is fasten.it's too)."
+}
