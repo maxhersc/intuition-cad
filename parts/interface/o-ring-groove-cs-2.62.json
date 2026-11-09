@@ -1,0 +1,201 @@
+{
+  "id": "o-ring-groove-cs-2.62",
+  "name": "O-ring groove sheet, cross-section 2.62 mm (AS568 0.103 in)",
+  "aliases": [
+    "O-ring groove 2.62 mm",
+    "O-ring groove 0.103",
+    "AS568 O-ring groove 2.62"
+  ],
+  "category": "interface",
+  "status": "active",
+  "revision": "Minnesota Rubber & Plastics 'Recommended Starting Dimensions' and Apple Rubber gland guide Section 4, as read 2026-11-07; static seals only",
+  "variants": [],
+  "frame": "Not a solid: recommended groove (gland) dimensions for a static O-ring seal of this cross-section, face seal and radial.",
+  "params": {
+    "cross_section": {
+      "value": 2.62,
+      "unit": "mm",
+      "tol": [
+        -0.08,
+        0.08
+      ],
+      "source": [
+        "mnrubber-groove",
+        "trelleborg-as568",
+        "sealanddesign-as568"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "mnrubber-groove",
+        "trelleborg-as568",
+        "sealanddesign-as568"
+      ]
+    },
+    "static_gland_depth": {
+      "value": 2.08,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "mnrubber-groove"
+      ],
+      "status": "single-source",
+      "note": "published as 0.082 in / 2.08 mm; the page labels it 'static gland depth C' and does not split radial from face seals"
+    },
+    "static_groove_width": {
+      "value": 2.92,
+      "unit": "mm",
+      "tol": [
+        0.0,
+        0.13
+      ],
+      "source": [
+        "mnrubber-groove"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "mnrubber-groove"
+      ],
+      "note": "published as 0.115 in +0.005/-0.000 / 2.92 mm +0.13/-0.00"
+    },
+    "static_squeeze": {
+      "value": 0.54,
+      "unit": "mm",
+      "tol": null,
+      "status": "single-source",
+      "formula": "cross_section - static_gland_depth"
+    },
+    "radial_gland_depth_min": {
+      "value": 2.032,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "applerubber-gland"
+      ],
+      "status": "single-source",
+      "note": "published as 0.080 in; converted here x 25.4 and rounded to 0.001 mm"
+    },
+    "radial_gland_depth_max": {
+      "value": 2.184,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "applerubber-gland"
+      ],
+      "status": "single-source",
+      "note": "published as 0.086 in; converted here x 25.4 and rounded to 0.001 mm"
+    },
+    "axial_gland_depth_min": {
+      "value": 1.905,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "applerubber-gland"
+      ],
+      "status": "single-source",
+      "note": "published as 0.075 in; converted here x 25.4 and rounded to 0.001 mm"
+    },
+    "axial_gland_depth_max": {
+      "value": 2.057,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "applerubber-gland"
+      ],
+      "status": "single-source",
+      "note": "published as 0.081 in; converted here x 25.4 and rounded to 0.001 mm"
+    },
+    "groove_width_no_backup": {
+      "value": 3.708,
+      "unit": "mm",
+      "tol": [
+        -0.127,
+        0.127
+      ],
+      "source": [
+        "applerubber-gland"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "applerubber-gland"
+      ],
+      "note": "published as 0.146 in +/-0.005; converted x 25.4 (tolerance 0.005 in = 0.127 mm)"
+    },
+    "face_seal_groove_width": {
+      "value": 4.318,
+      "unit": "mm",
+      "tol": [
+        0.0,
+        0.254
+      ],
+      "source": [
+        "applerubber-gland"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "applerubber-gland"
+      ],
+      "note": "Apple Table B column G, published as 0.170 in +0.010/-0.000; converted x 25.4"
+    },
+    "face_seal_groove_depth": {
+      "value": 1.905,
+      "unit": "mm",
+      "tol": [
+        0.0,
+        0.127
+      ],
+      "source": [
+        "applerubber-gland"
+      ],
+      "status": "single-source",
+      "tol_source": [
+        "applerubber-gland"
+      ],
+      "note": "Apple Table B column H, published as 0.075 in +0.005/-0.000; converted x 25.4"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "mnrubber-groove": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Minnesota Rubber & Plastics",
+      "title": "Groove Design: O-Ring Seals, table 'Recommended Starting Dimensions' (inch and mm)",
+      "url": "https://www.mnrubber.com/tools-resources/design-guide/rubber-standard-parts/groove-design-o-ring-seals/",
+      "retrieved": "2026-11-07",
+      "pages": "table 'Recommended Starting Dimensions'",
+      "redistribution": "facts",
+      "licence": "A manufacturer's design-guide table. The page states no terms of use beyond a copyright footer; the numbers are recorded as facts with this citation and the page's text is not reproduced."
+    },
+    "trelleborg-as568": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Trelleborg Sealing Solutions",
+      "title": "AS568 O-Rings catalogue, Edition July 2022, Table 3: AS568 / ISO 3601-1 Class A O-Rings, inch and metric (read from a copy of the catalogue hosted at seauto.es; the cover and page footers are Trelleborg's)",
+      "url": "https://seauto.es/wp-content/uploads/2023/12/trelleborg-AS568_o-rings_en.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "pp. 8-12, Table 3",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The page footer says the catalogue may not be reproduced without permission; the numbers are recorded as facts with this citation and none of the catalogue's text or layout is reproduced (owner's decision, PARTS_LIBRARY.md step 4)."
+    },
+    "sealanddesign-as568": {
+      "kind": "distributor-table",
+      "publisher": "Seal & Design, Inc.",
+      "title": "O-Ring Sizes (AS568 size table: nominal and actual inch and millimetre ID and cross-section with tolerances)",
+      "url": "https://www.sealanddesign.com/?p=22726",
+      "retrieved": "2026-11-07",
+      "pages": "the page's AS568 size table",
+      "redistribution": "facts",
+      "licence": "A distributor's table of a standard's dimensions. The page states only a copyright notice and no terms of use; the numbers are recorded as facts with this citation and the page's text is not reproduced."
+    },
+    "applerubber-gland": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Apple Rubber Products",
+      "title": "Seal Types & Gland Design (Section 4), p. 17 'O-Ring Gland Design For Static Seals' and Table B 'Static Axial Seal Gland Dimensions' (inch)",
+      "url": "https://www.applerubber.com/src/pdf/section4-seal-types-and-gland-design-tables.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "printed pp. 17-22 (Table A static columns, Table B)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's design-guide tables. No terms of use were found in the document text read; the numbers are recorded as facts with this citation and none of the document's text is reproduced."
+    }
+  },
+  "notes": "Groove (gland) sheet for the AS568 -102 to -178 (the 100 series), cross-section 0.103 in / 2.62 mm. Two publishers, kept apart because they do not agree on width. Minnesota Rubber & Plastics (mm as printed): static gland depth 2.08 mm and static groove width 2.92 mm (+0.13/-0.00); static_squeeze is the cross-section minus that depth, 20.6% of the cross-section at nominal sizes. Apple Rubber (inch, converted here, each value says so): radial gland depth 0.080-0.086 in, axial gland depth 0.075-0.081 in, squeeze radial 0.014-0.026 in (14-25 %) and axial 0.019-0.031 in (19-29 %) (not parameters: a percentage has no unit here), maximum diametrical clearance .005 in, groove width with no back-up ring 0.146 in +/-0.005, and Table B's face-seal groove width 0.170 in and gland depth 0.075 in. DISAGREEMENT, not averaged: Minnesota's static groove width 2.92 mm (0.115 in) is much narrower than Apple's 3.708 mm (0.146 in) and Table B's 4.318 mm; Apple's own Table A and Table B also differ from each other. Minnesota's depth 0.082 in is inside Apple's radial depth range and outside Apple's axial depth range. Which width to use depends on the fill rule chosen: Apple says the maximum ring volume should not exceed 90% of the minimum gland void and the groove width may be widened for void, so a design is checked by volume, not taken from one column. The cross-section is the AS568 series value (Trelleborg and Seal & Design agree with Minnesota). Other cross-sections (5.33 mm, 6.99 mm) are not entered. Starting dimensions only: Minnesota says they suit normal lubricants when tolerances are well controlled, and they are not a substitute for a squeeze and fill check."
+}
