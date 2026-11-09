@@ -1,0 +1,447 @@
+{
+  "id": "rpi-4-b",
+  "name": "Raspberry Pi 4 Model B",
+  "aliases": [
+    "Pi 4",
+    "RPi 4",
+    "Raspberry Pi 4",
+    "Raspberry Pi 4B",
+    "Pi 4B"
+  ],
+  "category": "board",
+  "status": "active",
+  "revision": "Raspberry Pi 4 Model B, drawing RP-008343-DS-1 (dated 2019-05-20)",
+  "variants": [],
+  "frame": "Origin at the board corner where the X and Y edges meet (the corner nearest the first mounting hole), X along the length, Y along the width, Z out of the component side, as agents.design_knowledge.Board does. Z=0 is the PCB plane; the PCB thickness and component heights are not recorded.",
+  "params": {
+    "length": {
+      "value": 85,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "width": {
+      "value": 56,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "hole_x0": {
+      "value": 3.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "hole_y0": {
+      "value": 3.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "hole_dx": {
+      "value": 58,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "hole_dy": {
+      "value": 49,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "hole_x1": {
+      "value": 61.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source",
+      "formula": "hole_x0 + hole_dx"
+    },
+    "hole_y1": {
+      "value": 52.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source",
+      "formula": "hole_y0 + hole_dy"
+    },
+    "hole_dia": {
+      "value": 2.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "corner_radius": {
+      "value": 3.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "port_usb_lower_y": {
+      "value": 9.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "port_usb_upper_y": {
+      "value": 27.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "port_ethernet_y": {
+      "value": 45.75,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "port_usb_c_power_x": {
+      "value": 11.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "port_hdmi_0_x": {
+      "value": 26.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    },
+    "port_hdmi_1_x": {
+      "value": 39.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "hole_00",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_x0",
+          "hole_y0",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "note": "mounting hole through the PCB; axis out of the component side",
+      "params": [
+        "hole_x0",
+        "hole_y0",
+        "hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "dia": "hole_dia"
+    },
+    {
+      "name": "hole_01",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_x0",
+          "hole_y1",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "note": "mounting hole through the PCB; axis out of the component side",
+      "params": [
+        "hole_x0",
+        "hole_y1",
+        "hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "dia": "hole_dia"
+    },
+    {
+      "name": "hole_10",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_x1",
+          "hole_y0",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "note": "mounting hole through the PCB; axis out of the component side",
+      "params": [
+        "hole_x1",
+        "hole_y0",
+        "hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "dia": "hole_dia"
+    },
+    {
+      "name": "hole_11",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_x1",
+          "hole_y1",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "note": "mounting hole through the PCB; axis out of the component side",
+      "params": [
+        "hole_x1",
+        "hole_y1",
+        "hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ],
+      "dia": "hole_dia"
+    },
+    {
+      "name": "usb_lower",
+      "kind": "port",
+      "connector": "USB-A stacked pair",
+      "facing": "+x",
+      "frame": {
+        "origin": [
+          "length",
+          "port_usb_lower_y",
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "note": "centre of the connector along its edge, from the drawing; height above the PCB and plug envelope are not recorded",
+      "params": [
+        "length",
+        "port_usb_lower_y"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ]
+    },
+    {
+      "name": "usb_upper",
+      "kind": "port",
+      "connector": "USB-A stacked pair",
+      "facing": "+x",
+      "frame": {
+        "origin": [
+          "length",
+          "port_usb_upper_y",
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "note": "centre of the connector along its edge, from the drawing; height above the PCB and plug envelope are not recorded",
+      "params": [
+        "length",
+        "port_usb_upper_y"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ]
+    },
+    {
+      "name": "ethernet",
+      "kind": "port",
+      "connector": "RJ45 Ethernet",
+      "facing": "+x",
+      "frame": {
+        "origin": [
+          "length",
+          "port_ethernet_y",
+          0
+        ],
+        "axis": [
+          1,
+          0,
+          0
+        ]
+      },
+      "note": "centre of the connector along its edge, from the drawing; height above the PCB and plug envelope are not recorded",
+      "params": [
+        "length",
+        "port_ethernet_y"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ]
+    },
+    {
+      "name": "usb_c_power",
+      "kind": "port",
+      "connector": "USB-C",
+      "facing": "-y",
+      "frame": {
+        "origin": [
+          "port_usb_c_power_x",
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ]
+      },
+      "note": "centre of the connector along its edge, from the drawing; height above the PCB and plug envelope are not recorded",
+      "params": [
+        "port_usb_c_power_x"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ]
+    },
+    {
+      "name": "hdmi_0",
+      "kind": "port",
+      "connector": "micro-HDMI",
+      "facing": "-y",
+      "frame": {
+        "origin": [
+          "port_hdmi_0_x",
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ]
+      },
+      "note": "centre of the connector along its edge, from the drawing; height above the PCB and plug envelope are not recorded",
+      "params": [
+        "port_hdmi_0_x"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ]
+    },
+    {
+      "name": "hdmi_1",
+      "kind": "port",
+      "connector": "micro-HDMI",
+      "facing": "-y",
+      "frame": {
+        "origin": [
+          "port_hdmi_1_x",
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          -1,
+          0
+        ]
+      },
+      "note": "centre of the connector along its edge, from the drawing; height above the PCB and plug envelope are not recorded",
+      "params": [
+        "port_hdmi_1_x"
+      ],
+      "status": "single-source",
+      "source": [
+        "rpi-pi4-mech"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "rpi-pi4-mech": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Raspberry Pi Ltd",
+      "title": "Raspberry Pi 4 Model B mechanical drawing (RP-008343-DS-1)",
+      "url": "https://datasheets.raspberrypi.com/rpi4/raspberry-pi-4-mechanical-drawing.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "single page, top view",
+      "redistribution": "facts",
+      "licence": "The Pi 4 drawing carries no licence or terms text at all. Dimensions are recorded as facts, cited, per the owner's decision for manufacturer drawings; none of the drawing is reproduced."
+    }
+  },
+  "notes": "Single source. Corner radius 3.0 mm is stated on the drawing. The 3.5 mm audio jack that BOARDS lists is not dimensioned on this drawing and is left out. The drawing prints Z heights (up to 16.0) whose reference plane it does not state, so no height is recorded. Hole diameter 2.7 and pad 6 are read from the two diameter dimensions at the lower right hole."
+}
