@@ -1,0 +1,16 @@
+{
+  "id": "kp08-pillow-block",
+  "name": "KP08 pillow block bearing",
+  "aliases": [
+    "KP08 pillow block bearing",
+    "KP08 bearing block"
+  ],
+  "category": "motion",
+  "status": "proposed",
+  "revision": "KP08, proposed",
+  "variants": [],
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "No source was read at all. No source read this session gives the dimensions in a usable, citable form (see parts/notes/motion.md), so the entry carries no numbers."
+}

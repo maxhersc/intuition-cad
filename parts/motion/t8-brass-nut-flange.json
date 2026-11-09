@@ -1,0 +1,16 @@
+{
+  "id": "t8-brass-nut-flange",
+  "name": "T8 brass lead screw nut, flange",
+  "aliases": [
+    "T8 brass nut flange",
+    "T8 lead screw nut"
+  ],
+  "category": "motion",
+  "status": "proposed",
+  "revision": "T8 flange nut, proposed",
+  "variants": [],
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Listings give 22 mm flange and 16 mm hole pitch but disagree on tapped M3 versus 3.5 mm clearance holes, and no drawing was read. No source read this session gives the dimensions in a usable, citable form (see parts/notes/motion.md), so the entry carries no numbers."
+}

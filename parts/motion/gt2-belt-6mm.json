@@ -1,0 +1,81 @@
+{
+  "id": "gt2-belt-6mm",
+  "name": "GT2 timing belt, 2 mm pitch, 6 mm wide",
+  "aliases": [
+    "GT2 timing belt 6 mm",
+    "GT2 6mm belt",
+    "GT2 belt 2 mm pitch"
+  ],
+  "category": "motion",
+  "status": "active",
+  "revision": "GT2 (2GT) profile as listed by Handson Technology's datasheet and Adafruit",
+  "variants": [],
+  "frame": "A belt has no frame; the numbers are its section.",
+  "params": {
+    "pitch": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "handson-gt2-belt",
+        "adafruit-1184"
+      ],
+      "status": "single-source"
+    },
+    "width": {
+      "value": 6.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "handson-gt2-belt",
+        "adafruit-1184"
+      ],
+      "status": "single-source"
+    },
+    "belt_height": {
+      "value": 1.38,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "handson-gt2-belt"
+      ],
+      "status": "single-source",
+      "note": "total belt thickness; another retailer's listing (seen in a search result, not fetched) gives 1.52 mm, so makers differ"
+    },
+    "tooth_height": {
+      "value": 0.75,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "handson-gt2-belt"
+      ],
+      "status": "single-source",
+      "note": "a retailer listing seen in a search result gives 0.76 mm"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "sources": {
+    "handson-gt2-belt": {
+      "kind": "distributor-table",
+      "publisher": "Handson Technology",
+      "title": "Datasheet: GT2 Timing Belt - Open Ended (SKU MCH-1123)",
+      "url": "https://naylampmechatronics.com/img/cms/000117/000117%20gt2-belt-B.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 1, Brief Data",
+      "redistribution": "facts",
+      "licence": "A distributor's datasheet. The numbers are recorded as facts with this citation; no text is reproduced."
+    },
+    "adafruit-1184": {
+      "kind": "distributor-table",
+      "publisher": "Adafruit Industries",
+      "title": "Timing Belt GT2 Profile - 2mm pitch - 6mm wide 1164mm long (product 1184)",
+      "url": "https://www.adafruit.com/products/1184",
+      "retrieved": "2026-11-07",
+      "pages": "product description",
+      "redistribution": "facts",
+      "licence": "A distributor's product page. The numbers are recorded as facts with this citation; no text is reproduced."
+    }
+  },
+  "notes": "Both sources are distributors, so nothing is `verified`. The 9 mm width and the belt thickness a Gates PowerGrip GT2 would have are not entered: no manufacturer drawing was read."
+}

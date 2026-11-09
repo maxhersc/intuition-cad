@@ -1,0 +1,16 @@
+{
+  "id": "gt2-pulley-16t-5mm",
+  "name": "GT2 16 tooth pulley, 5 mm bore",
+  "aliases": [
+    "GT2 16 tooth pulley 5 mm bore",
+    "GT2 16T pulley"
+  ],
+  "category": "motion",
+  "status": "proposed",
+  "revision": "GT2 16T, proposed",
+  "variants": [],
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Vendors' outer diameters disagree (12, 13, 14, 16 mm in search results) and no drawing was read. No source read this session gives the dimensions in a usable, citable form (see parts/notes/motion.md), so the entry carries no numbers."
+}

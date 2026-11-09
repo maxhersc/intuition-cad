@@ -1,0 +1,16 @@
+{
+  "id": "lm10uu",
+  "name": "LM10UU linear ball bearing",
+  "aliases": [
+    "LM10UU linear bearing",
+    "LM10UU linear ball bearing"
+  ],
+  "category": "motion",
+  "status": "proposed",
+  "revision": "LM10UU, proposed",
+  "variants": [],
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "No source read this session gives the dimensions in a usable, citable form (see parts/notes/motion.md), so the entry carries no numbers."
+}

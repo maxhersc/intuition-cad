@@ -1,0 +1,16 @@
+{
+  "id": "kfl08-pillow-block",
+  "name": "KFL08 flange pillow block bearing",
+  "aliases": [
+    "KFL08 pillow block bearing",
+    "KFL08 flange bearing"
+  ],
+  "category": "motion",
+  "status": "proposed",
+  "revision": "KFL08, proposed",
+  "variants": [],
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "A retailer lists 36 mm hole spacing, but listings disagree on size and none gives the centre height. No source read this session gives the dimensions in a usable, citable form (see parts/notes/motion.md), so the entry carries no numbers."
+}

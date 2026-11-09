@@ -1,0 +1,150 @@
+{
+  "id": "lm8uu",
+  "name": "LM8UU linear ball bearing",
+  "aliases": [
+    "LM8UU linear bearing",
+    "LM8UU linear ball bearing",
+    "LM8UU bushing"
+  ],
+  "category": "motion",
+  "status": "active",
+  "revision": "LM8UU, 8 x 15 x 24 mm, double rubber seals, as listed by Probots",
+  "variants": [],
+  "frame": "Axis is Z, centred; the part sits from Z=0 to its overall_length.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "outer_dia",
+      "z0": 0,
+      "z1": "overall_length"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "bore_dia",
+      "z0": 0,
+      "z1": "overall_length"
+    }
+  ],
+  "params": {
+    "bore_dia": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "probots-lm8uu"
+      ],
+      "status": "single-source"
+    },
+    "outer_dia": {
+      "value": 15.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "probots-lm8uu"
+      ],
+      "status": "single-source"
+    },
+    "overall_length": {
+      "value": 24.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "probots-lm8uu"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "bore_dia",
+      "params": [
+        "bore_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "probots-lm8uu"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "probots-lm8uu"
+      ],
+      "note": "one end face; the axis points out of the bearing, toward what it rests on"
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "overall_length"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "params": [
+        "outer_dia",
+        "overall_length"
+      ],
+      "status": "single-source",
+      "source": [
+        "probots-lm8uu"
+      ],
+      "note": "the other end face"
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "probots-lm8uu": {
+      "kind": "distributor-table",
+      "publisher": "Probots",
+      "title": "Linear ball bearing LM8UU for RepRap 3D printer robot",
+      "url": "https://probots.co.in/linear-ball-bearing-lm8uu-for-rep-rap-3d-printer-robot.html",
+      "retrieved": "2026-11-07",
+      "pages": "product description",
+      "redistribution": "facts",
+      "licence": "A distributor's product page (footer: all rights reserved; terms page not read). The numbers are recorded as facts with this citation; no text is reproduced."
+    }
+  },
+  "notes": "The body is the ENVELOPE (a tube): the two circlip grooves and the seals are not modelled because no source gave their position, width or depth. Single distributor page fetched; other retailers (seen in search results, not fetched) agree on 8 x 15 x 24. LM8LUU is the 45 mm long variant, not this entry."
+}

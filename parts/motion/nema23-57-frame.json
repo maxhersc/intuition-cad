@@ -1,0 +1,259 @@
+{
+  "id": "nema23-57-frame",
+  "name": "NEMA 23 stepper motor, 57 mm frame (mounting face)",
+  "aliases": [
+    "NEMA 23 stepper motor",
+    "NEMA 23 motor frame",
+    "NEMA 23 56 mm stepper mounting face"
+  ],
+  "category": "motion",
+  "status": "active",
+  "revision": "NEMA 23 mounting face as drawn on ATO's FY56 sheet; Designparams agrees",
+  "variants": [],
+  "frame": "Z=0 is the mounting face with the pilot boss standing up to +Z; the body extends to -Z; the face is centred on X and Y.",
+  "params": {
+    "body_square": {
+      "value": 56.4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ato-nema23",
+        "designparams-nema"
+      ],
+      "status": "verified"
+    },
+    "hole_spacing": {
+      "value": 47.1,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "ato-nema23",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "ato-nema23"
+      ]
+    },
+    "hole_half": {
+      "value": 23.55,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ato-nema23",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "formula": "hole_spacing / 2"
+    },
+    "hole_minus_half": {
+      "value": -23.55,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ato-nema23",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "formula": "0 - hole_spacing / 2"
+    },
+    "mount_hole_dia": {
+      "value": 5.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ato-nema23"
+      ],
+      "status": "single-source",
+      "note": "drawn 4-\u00d85: clearance holes through the flange, not tapped"
+    },
+    "pilot_dia": {
+      "value": 38.1,
+      "unit": "mm",
+      "tol": [
+        -0.05,
+        0.05
+      ],
+      "source": [
+        "ato-nema23",
+        "designparams-nema"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "ato-nema23"
+      ]
+    },
+    "pilot_height": {
+      "value": 1.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "ato-nema23"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "pilot",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "pilot_dia",
+      "params": [
+        "pilot_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "ato-nema23",
+        "designparams-nema"
+      ],
+      "note": "the centring boss on the mounting face"
+    },
+    {
+      "name": "mount_hole_1",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_half",
+          "hole_half",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "mount_hole_dia",
+      "params": [
+        "hole_half",
+        "hole_minus_half",
+        "mount_hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "ato-nema23"
+      ],
+      "note": "mounting face is Z=0; the hole runs into the motor, -Z (\u00d85 clearance)"
+    },
+    {
+      "name": "mount_hole_2",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_minus_half",
+          "hole_half",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "mount_hole_dia",
+      "params": [
+        "hole_half",
+        "hole_minus_half",
+        "mount_hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "ato-nema23"
+      ],
+      "note": "mounting face is Z=0; the hole runs into the motor, -Z (\u00d85 clearance)"
+    },
+    {
+      "name": "mount_hole_3",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_minus_half",
+          "hole_minus_half",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "mount_hole_dia",
+      "params": [
+        "hole_half",
+        "hole_minus_half",
+        "mount_hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "ato-nema23"
+      ],
+      "note": "mounting face is Z=0; the hole runs into the motor, -Z (\u00d85 clearance)"
+    },
+    {
+      "name": "mount_hole_4",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_half",
+          "hole_minus_half",
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "mount_hole_dia",
+      "params": [
+        "hole_half",
+        "hole_minus_half",
+        "mount_hole_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "ato-nema23"
+      ],
+      "note": "mounting face is Z=0; the hole runs into the motor, -Z (\u00d85 clearance)"
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "ato-nema23": {
+      "kind": "manufacturer-drawing",
+      "publisher": "ATO (Automation Technologies Online)",
+      "title": "Nema 23 Stepper Motor specification sheet (FY56 series)",
+      "url": "https://cdn.shopify.com/s/files/1/0647/7702/7824/files/nema-23-stepper-motor-specs.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "page 1, dimensions drawing (unit mm)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's datasheet (ato.com Conditions of Use cover orders and data protection only); its terms (read 2026-11-07) say nothing about reusing dimensions, and the page carries an all-rights-reserved notice. The numbers are recorded as facts with this citation, per the owner's decision for step 4; no text or drawing is reproduced."
+    },
+    "designparams-nema": {
+      "kind": "reference-table",
+      "publisher": "Designparams",
+      "title": "NEMA (Designparams parts: motors)",
+      "url": "https://designparams.com/parts/motors/nema-17/",
+      "retrieved": "2026-11-07",
+      "pages": "NEMA Size Comparison table",
+      "redistribution": "facts",
+      "licence": "A third-party table of NEMA frame dimensions; no terms stated beyond an all-rights notice. The numbers are recorded as facts with this citation; no text is reproduced."
+    }
+  },
+  "notes": "ONE ENTRY FOR THE FRAME, NOT A MOTOR. The shaft is NOT entered: the ATO drawing shows only 'Dh7' (its listed shafts are 6.35 and 8 mm) and Designparams says 6.35 / 8.0. Body length, shaft length and D-flat are the maker's. The mounting holes are ATO's \u00d85 clearance holes; Designparams says the thread is M4 / M5, which is not drawn on ATO's sheet, so no thread is entered. Hole spacing 47.1 (ATO, Designparams); a reference table with unstated terms (not cited) gives 47.14, and a distributor listing seen only in search results gave 46.2 for one other motor, so a maker's motor may differ: check its own drawing. No body: a square motor is not a cylinder or hex prism."
+}
