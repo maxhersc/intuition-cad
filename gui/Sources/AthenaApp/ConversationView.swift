@@ -842,6 +842,18 @@ struct Composer: View {
     @State private var highlighted = 0
     /// The `@` that Escape closed, so it stays closed while it is being typed.
     @State private var dismissedAt: Int?
+    /// The row of the `@` list under the pointer: the one whose preview shows.
+    /// The arrow keys move the highlight only, and put the preview away.
+    @State private var hovered: Int?
+    /// The message box's width, which the `@` list and its preview fit in.
+    @State private var boxWidth: CGFloat = 0
+
+    /// The `@` list is as wide as its longest row, never wider than the box.
+    private var listWidth: CGFloat { max(min(MentionList.width(for: matches), boxWidth), 0) }
+    /// The preview only shows where it fits beside the list.
+    private var showsPreview: Bool {
+        boxWidth >= listWidth + 8 + MentionPreview.size.width + 20
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -880,26 +892,12 @@ struct Composer: View {
                     }
                 }
             }
-            // In the box's own layout, above the text, rather than floating:
-            // the box sits at the bottom of the window, so the window makes
-            // room for the list by growing the box upward, and it can never
-            // run off the edge. A floating list did.
-            if !matches.isEmpty {
-                HStack(alignment: .top, spacing: 12) {
-                    MentionList(matches: matches, highlighted: highlighted,
-                                hover: { highlighted = $0 }, choose: { choose($0) })
-                    if matches.indices.contains(highlighted) {
-                        MentionPreview(mention: matches[highlighted], context: hoverContext())
-                            .padding(.top, 6)
-                    }
-                }
-            }
             // Typing stays open while Athena works, so the next message can be
             // written ahead; it is sent once the run is over.
             PromptEditor(controller: editor, placeholder: placeholder, minLines: minLines,
                          onCommand: command, onDropImage: dropped, hoverContext: hoverContext)
                 .frame(height: editor.height)
-                .onChange(of: editor.plain) { highlighted = 0 }
+                .onChange(of: editor.plain) { highlighted = 0; hovered = nil }
                 .onChange(of: query) { _, now in if now != nil { loadFiles() } }
 
             HStack(spacing: 14) {
@@ -979,6 +977,32 @@ struct Composer: View {
         .background(Ground.raised, in: .rect(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.separator, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { boxWidth = $0 }
+        // The @ list floats over the chat, its bottom just above the box, as
+        // Claude Code's does; the box keeps its size while it is open. The
+        // preview of the row under the pointer sits beside it.
+        .overlay(alignment: .topLeading) {
+            if !matches.isEmpty {
+                HStack(alignment: .bottom, spacing: 8) {
+                    MentionList(matches: matches, highlighted: highlighted, width: listWidth,
+                                hover: { row in
+                                    hovered = row
+                                    if let row { highlighted = row }
+                                },
+                                choose: { choose($0) })
+                        .frame(width: listWidth)
+                    if let hovered, matches.indices.contains(hovered), showsPreview {
+                        MentionPreview(mention: matches[hovered], context: hoverContext())
+                            .padding(10)
+                            .mentionCard()
+                            .transition(.opacity)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .animation(.easeOut(duration: 0.12), value: hovered)
+                .alignmentGuide(.top) { $0[.bottom] + 8 }
+            }
+        }
         .fileImporter(isPresented: $choosingPhoto, allowedContentTypes: [.item, .folder]) { result in
             guard case .success(let url) = result else { return }
             // A picture is the reference photo; a file or folder of the project
@@ -1085,7 +1109,7 @@ struct Composer: View {
 
     private var matches: [Mention] {
         guard let query else { return [] }
-        return MentionText.rank(candidates, query: query.text)
+        return MentionText.rank(candidates, query: query.text, limit: MentionList.limit)
     }
 
     private func loadFiles() {
@@ -1107,6 +1131,7 @@ struct Composer: View {
     private func moveHighlight(_ step: Int) -> Bool {
         guard !matches.isEmpty else { return false }
         highlighted = (highlighted + step + matches.count) % matches.count
+        hovered = nil
         return true
     }
 
@@ -1130,47 +1155,157 @@ struct Composer: View {
     }
 }
 
-/// The list that opens at the top of the box on `@`: one row per part or file,
-/// the highlighted one filled. Clicking a row picks it, as Return does.
+/// The list that floats above the box on `@`, drawn as Claude Code's is: a
+/// card of rows, each an outlined icon, the name, and where it is in grey,
+/// the highlighted row filled in grey. Clicking a row picks it, as Return does;
+/// the pointer over a row takes the highlight, as the arrow keys do, and the
+/// composer shows that row's preview beside the card.
 struct MentionList: View {
     let matches: [Mention]
     let highlighted: Int
-    /// The pointer is over this row; it takes the highlight, as the arrow keys do.
-    let hover: (Int) -> Void
+    /// The card's width, from `width(for:)`: a row wider than it is cut short
+    /// and says the whole of itself when the pointer rests on it.
+    let width: CGFloat
+    /// The pointer is over this row, or (nil) has left the list.
+    let hover: (Int?) -> Void
     let choose: (Mention) -> Void
 
+    /// How many matches the list holds; it scrolls past `visibleRows`.
+    static let limit = 40
+    static let visibleRows = 9
+    static let rowHeight: CGFloat = 32
+    static let inset: CGFloat = 6
+    /// A row's own side padding, inside the card's `inset`. The icon starts
+    /// `inset + rowPadding` from the card's left edge, and the longest row's
+    /// text ends the same distance from its right edge.
+    static let rowPadding: CGFloat = 10
+    static let iconWidth: CGFloat = 18
+    static let gap: CGFloat = 10
+    static let fontSize: CGFloat = 14
+    /// The widest the card grows; a longer row is cut short.
+    static let maxWidth: CGFloat = 420
+    static let minWidth: CGFloat = 160
+
+    /// The least of a row's folder or component worth showing; with less room
+    /// than this it is left out, rather than shown as a letter or two.
+    static let minDetail: CGFloat = 48
+
+    nonisolated private static func measure(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize)]).width)
+    }
+
+    /// The width of one row's icon and name.
+    nonisolated static func nameWidth(_ mention: Mention, among matches: [Mention]) -> CGFloat {
+        iconWidth + gap + measure(mention.label(among: matches))
+    }
+
+    /// The width of one row's icon and words, unshortened.
+    nonisolated static func rowWidth(_ mention: Mention, among matches: [Mention]) -> CGFloat {
+        var width = nameWidth(mention, among: matches)
+        if !mention.detail.isEmpty { width += gap + measure(mention.detail) }
+        return width
+    }
+
+    /// Whether a row's grey folder or component is drawn in a card this wide:
+    /// not when the name leaves less than `minDetail` for it.
+    nonisolated static func showsDetail(_ mention: Mention, among matches: [Mention], width: CGFloat) -> Bool {
+        guard !mention.detail.isEmpty else { return false }
+        let room = width - 2 * (rowPadding + inset)
+        return nameWidth(mention, among: matches) + gap + min(minDetail, measure(mention.detail)) <= room
+    }
+
+    /// The card's width: the longest row with the same space either side,
+    /// within `minWidth...maxWidth`.
+    nonisolated static func width(for matches: [Mention]) -> CGFloat {
+        let widest = matches.map { rowWidth($0, among: matches) }.max() ?? 0
+        return min(max(widest + 2 * (rowPadding + inset), minWidth), maxWidth)
+    }
+
+    /// Whether the row is cut short in a card this wide.
+    nonisolated static func isCut(_ mention: Mention, among matches: [Mention], width: CGFloat) -> Bool {
+        rowWidth(mention, among: matches) + 2 * (rowPadding + inset) > width + 0.5
+    }
+
+    private var height: CGFloat {
+        CGFloat(min(matches.count, Self.visibleRows)) * Self.rowHeight + Self.inset * 2
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(matches.enumerated()), id: \.element.id) { row, mention in
-                Button { choose(mention) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: mention.symbol)
-                            .frame(width: 18)
-                            .foregroundStyle(.secondary)
-                        Text(mention.label(among: matches)).lineLimit(1)
-                        if !mention.detail.isEmpty {
-                            Text(mention.detail)
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                                .truncationMode(.head)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(matches.enumerated()), id: \.element.id) { row, mention in
+                        Button { choose(mention) } label: {
+                            MentionRow(mention: mention, label: mention.label(among: matches),
+                                       showsDetail: Self.showsDetail(mention, among: matches, width: width),
+                                       highlighted: row == highlighted)
                         }
-                        Spacer(minLength: 0)
+                        .buttonStyle(.plain)
+                        .id(row)
+                        .onHover { inside in if inside { hover(row) } }
+                        // A row cut short says all of itself under the pointer.
+                        .help(Self.isCut(mention, among: matches, width: width) ? mention.fullText : "")
+                        .accessibilityLabel("\(mention.kind.rawValue) \(mention.name)")
+                        .accessibilityAddTraits(row == highlighted ? .isSelected : [])
                     }
-                    .font(.system(size: 14.5))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .contentShape(.rect)
-                    .background(row == highlighted ? Color.mention.opacity(0.18) : .clear,
-                                in: .rect(cornerRadius: 7))
                 }
-                .buttonStyle(.plain)
-                .onHover { inside in if inside { hover(row) } }
-                .accessibilityLabel("\(mention.kind.rawValue) \(mention.name)")
+                .padding(Self.inset)
+            }
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: height)
+            // The arrow keys can walk past the rows in sight.
+            .onChange(of: highlighted) { _, row in proxy.scrollTo(row) }
+        }
+        .onHover { inside in if !inside { hover(nil) } }
+        .mentionCard()
+    }
+}
+
+/// One row of the `@` list.
+struct MentionRow: View {
+    let mention: Mention
+    let label: String
+    var showsDetail = true
+    let highlighted: Bool
+
+    var body: some View {
+        // No trailing Spacer: the stack's spacing would put a gap before it
+        // that `MentionList.width(for:)` does not count, and cut the longest row.
+        HStack(spacing: MentionList.gap) {
+            Image(systemName: mention.symbol)
+                .font(.system(size: 14, weight: .regular))
+                .frame(width: MentionList.iconWidth)
+                .foregroundStyle(.primary.opacity(0.75))
+            Text(label)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
+            if showsDetail {
+                Text(mention.detail)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
             }
         }
-        .padding(.horizontal, -6)
-        .padding(.bottom, 2)
-        .padding(.bottom, 6)
+        .font(.system(size: MentionList.fontSize))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, MentionList.rowPadding)
+        .frame(height: MentionList.rowHeight)
+        .contentShape(.rect)
+        .background(highlighted ? Color.primary.opacity(0.08) : .clear, in: .rect(cornerRadius: 8))
+    }
+}
+
+extension View {
+    /// The `@` list's card and its preview's: the box's own ground, a hairline
+    /// edge and a soft shadow, so it reads as floating over the chat.
+    func mentionCard() -> some View {
+        background(Ground.raised, in: .rect(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Ground.line, lineWidth: 0.5))
+            .clipShape(.rect(cornerRadius: 14))
+            .shadow(color: .black.opacity(0.14), radius: 18, y: 6)
     }
 }
 

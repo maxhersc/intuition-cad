@@ -315,4 +315,32 @@ struct MentionTests {
         #expect(UserBubble.photo(for: "/Users/me/Pictures/ref.png") == Mention(kind: .photo, name: "ref.png"))
         #expect(UserBubble.photo(for: nil) == nil)
     }
+
+    // MARK: How wide the list is
+
+    @Test func theListIsAsWideAsItsLongestRow() {
+        let short = [Self.lid]
+        let longer = [Self.lid, Self.base]
+        let pad = 2 * (MentionList.rowPadding + MentionList.inset)
+        // The longest row, with the same space either side of it.
+        let fitted = MentionList.rowWidth(Self.base, among: longer) + pad
+        #expect(MentionList.width(for: longer) == max(fitted, MentionList.minWidth))
+        #expect(MentionList.width(for: longer) >= MentionList.width(for: short), "a longer row widens it")
+        #expect(MentionList.width(for: short) == MentionList.minWidth, "a short list keeps a usable width")
+        #expect(!MentionList.isCut(Self.base, among: longer, width: MentionList.width(for: longer)))
+    }
+
+    @Test func aLongRowIsCutAndSaysItsWholeSelf() {
+        let long = Mention(kind: .file, name: "drawings/customer/a very long file name for the enclosure lid revision c.step")
+        let rows = [Self.lid, long]
+        let width = MentionList.width(for: rows)
+        #expect(width == MentionList.maxWidth, "the card stops growing")
+        #expect(MentionList.isCut(long, among: rows, width: width))
+        #expect(!MentionList.isCut(Self.lid, among: rows, width: width), "only the long row says itself")
+        #expect(!MentionList.showsDetail(long, among: rows, width: width),
+                "its folder is left out, not shown as a letter or two")
+        #expect(MentionList.showsDetail(Self.base, among: [Self.base], width: MentionList.width(for: [Self.base])))
+        #expect(long.fullText == long.name, "a file says its whole path")
+        #expect(Self.base.fullText == "Base Plate · Bracket", "a part says its component")
+    }
 }

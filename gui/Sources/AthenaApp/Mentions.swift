@@ -74,6 +74,16 @@ nonisolated struct Mention: Identifiable, Hashable {
         }
     }
 
+    /// All of it, for a row too long to show whole: a file's or folder's path
+    /// in the project, a part with its component.
+    var fullText: String {
+        switch kind {
+        case .part: component.map { "\(name) · \($0)" } ?? name
+        case .photo, .marked: title
+        case .file, .folder: name
+        }
+    }
+
     /// The component a part is filed in, when it is in one.
     var component: String?
 
