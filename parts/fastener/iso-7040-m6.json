@@ -1,0 +1,219 @@
+{
+  "id": "iso-7040-m6",
+  "name": "ISO 7040 M6 prevailing torque nylon insert hex nut",
+  "aliases": [
+    "M6 nyloc lock nut ISO 7040",
+    "M6 ISO 7040 nyloc nut",
+    "ISO 7040 M6",
+    "M6 ISO 7040 prevailing torque nut"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7040 style 1 (regular), as tabulated for DIN EN ISO 7040 (04/2013) by fasten.it and for ISO 7040:1997 by Global Fastener; ISO 7040:2025 exists and was not read",
+  "variants": [],
+  "frame": "Nut axis is Z; the bearing face is Z=0 and the nut extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "height"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": 0,
+      "z1": "height"
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 6.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7040",
+        "globalfastener-iso7040",
+        "torqbolt-iso7040"
+      ],
+      "status": "verified"
+    },
+    "pitch": {
+      "value": 1.0,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7040",
+        "torqbolt-iso7040"
+      ],
+      "status": "verified"
+    },
+    "across_flats": {
+      "value": 10,
+      "unit": "mm",
+      "tol": [
+        -0.22,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso7040",
+        "globalfastener-iso7040",
+        "torqbolt-iso7040"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "globalfastener-iso7040",
+        "torqbolt-iso7040"
+      ]
+    },
+    "across_corners_min": {
+      "value": 11.05,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-iso7040",
+        "globalfastener-iso7040",
+        "torqbolt-iso7040"
+      ],
+      "status": "verified"
+    },
+    "height": {
+      "value": 8.0,
+      "unit": "mm",
+      "tol": [
+        -0.58,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso7040",
+        "globalfastener-iso7040",
+        "torqbolt-iso7040"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "fastenit-iso7040",
+        "globalfastener-iso7040"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the nut's axis",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7040",
+        "globalfastener-iso7040",
+        "torqbolt-iso7040"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the bearing face; the axis points out of the nut, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7040",
+        "globalfastener-iso7040",
+        "torqbolt-iso7040"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "height"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the far face, if it is the one that rests on something",
+      "params": [
+        "across_flats",
+        "height"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7040",
+        "globalfastener-iso7040",
+        "torqbolt-iso7040"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "Nylon-insert (Nyloc) lock nut, style 1, property classes 5, 8 and 10. Height is h max, the whole nut including the insert collar; it is modelled as a plain hex prism that tall, so the rounded collar and the insert are not shown and the top is a hex face. Across flats and height tolerances are the minimums from Global Fastener (and fasten.it for height). Entries are not DIN 982/DIN 985: DIN 982 heights differ at M5, M10 and M12, DIN 985 is the low type.",
+  "sources": {
+    "fastenit-iso7040": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 7040 Standard Dimensions for prevailing torque type hexagon regular nuts (with non-metallic insert)",
+      "url": "https://fasten.it/Norms/Norm/DIN_EN_ISO_7040",
+      "retrieved": "2026-11-07",
+      "pages": "table of dimensions (P, s max, h min-max, m min, e min)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "globalfastener-iso7040": {
+      "kind": "reference-table",
+      "publisher": "Global Fastener (globalfastener.com)",
+      "title": "ISO 7040 - 1997 Prevailing Torque Type Hexagon Nuts (with non-metallic insert), Style 1",
+      "url": "https://www.globalfastener.com/standards/detail.php?sid=NDEz",
+      "retrieved": "2026-11-07",
+      "pages": "table of dimensions (s, e, h, m min, dw); read as flattened page text",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "torqbolt-iso7040": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ISO 7040 Nylon Insert Lock Nuts / Nylock Nuts Dimensions",
+      "url": "https://torqbolt.com/iso-7040-nylon-insert-lock-nuts-nylock-nuts-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "table 'ISO 7040 Dimensions' (M5 to M24)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}
