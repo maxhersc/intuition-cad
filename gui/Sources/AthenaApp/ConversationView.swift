@@ -1317,24 +1317,24 @@ struct MentionList: View {
     let choose: (Mention) -> Void
 
     /// How many matches the list holds; it scrolls past `visibleRows`.
-    static let limit = 40
-    static let visibleRows = 9
-    static let rowHeight: CGFloat = 32
-    static let inset: CGFloat = 6
+    nonisolated static let limit = 40
+    nonisolated static let visibleRows = 9
+    nonisolated static let rowHeight: CGFloat = 32
+    nonisolated static let inset: CGFloat = 6
     /// A row's own side padding, inside the card's `inset`. The icon starts
     /// `inset + rowPadding` from the card's left edge, and the longest row's
     /// text ends the same distance from its right edge.
-    static let rowPadding: CGFloat = 10
-    static let iconWidth: CGFloat = 18
-    static let gap: CGFloat = 10
-    static let fontSize: CGFloat = 14
+    nonisolated static let rowPadding: CGFloat = 10
+    nonisolated static let iconWidth: CGFloat = 18
+    nonisolated static let gap: CGFloat = 10
+    nonisolated static let fontSize: CGFloat = 14
     /// The widest the card grows; a longer row is cut short.
-    static let maxWidth: CGFloat = 420
-    static let minWidth: CGFloat = 160
+    nonisolated static let maxWidth: CGFloat = 420
+    nonisolated static let minWidth: CGFloat = 160
 
     /// The least of a row's folder or component worth showing; with less room
     /// than this it is left out, rather than shown as a letter or two.
-    static let minDetail: CGFloat = 48
+    nonisolated static let minDetail: CGFloat = 48
 
     nonisolated private static func measure(_ text: String) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize)]).width)
