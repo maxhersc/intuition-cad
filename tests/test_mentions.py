@@ -139,6 +139,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a marked render says which page of the marked-up picture it is, no project needed",
           "- [marked render 2]:" in got.text and "VIEW 2" in got.text and "marks" in got.text
           and not got.notes, got.text)
+    got = mentions.resolve([{"kind": "marked", "name": "Roof view"}], None)
+    check("a marked render the user named is told by the sheet's own caption, its name in capitals",
+          '- [marked Roof view]:' in got.text and '"ROOF VIEW"' in got.text and "VIEW 1" not in got.text, got.text)
     got = mentions.resolve([{"kind": "marked", "name": "render 2"},
                             {"kind": "marked", "name": "render 2"}], None)
     check("the same marked render twice is told once", got.text.count("- [marked render 2]") == 1)
