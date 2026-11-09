@@ -1,0 +1,124 @@
+{
+  "id": "tslot-motedis-i8-4040-2nvs",
+  "name": "Motedis 40x40 2NVS I-type slot 8 T-slot extrusion",
+  "aliases": [
+    "Motedis 40x40 2NVS I-type slot 8",
+    "4040 I-type slot 8 extrusion Motedis 2NVS",
+    "40x40 T-slot extrusion Motedis slot 8"
+  ],
+  "category": "structure",
+  "status": "active",
+  "revision": "Motedis I-type, slot 8, M8 core (40x40 2NVS)",
+  "variants": [],
+  "frame": "Not a solid: the cross-section lies in the XY plane, centred on the origin (side_face is the face on +Y, half of outer_y from the axis, pointing out), X the first number of the name and Y the second; the length runs along Z.",
+  "params": {
+    "outer_x": {
+      "value": 40,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-i8-4040"
+      ],
+      "status": "single-source"
+    },
+    "outer_y": {
+      "value": 40,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-i8-4040"
+      ],
+      "status": "single-source"
+    },
+    "slot_opening": {
+      "value": 8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-i8-4040"
+      ],
+      "status": "single-source"
+    },
+    "slot_depth": {
+      "value": 12,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-i8-4040"
+      ],
+      "status": "single-source"
+    },
+    "core_thread_dia": {
+      "value": 8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-i8-4040"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "center_bore",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "core_thread_dia",
+      "params": [
+        "core_thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "str-motedis-i8-4040"
+      ]
+    },
+    {
+      "name": "side_face",
+      "kind": "face",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          1,
+          0
+        ]
+      },
+      "params": [
+        "outer_y"
+      ],
+      "status": "single-source",
+      "source": [
+        "str-motedis-i8-4040"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "The page prints 'Groove Width: 8mm', 'Groove Depth: 12 mm' and that the core suits an M8 thread (nominal size, not a bore diameter). 2NVS names this variant's groove layout (the page's own designation); a web search summary said Motedis's 40x40 3N slot 8 page gives the same 8 and 12 but that page was not read, so it is not cited.",
+  "sources": {
+    "str-motedis-i8-4040": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Motedis SL",
+      "title": "Profile 40x40 2NVS I-Type slot 8",
+      "url": "https://www.motedis.com/en/Profile-40x40-2NVS-I-Type-slot-8",
+      "retrieved": "2026-11-07",
+      "pages": "product data",
+      "redistribution": "facts",
+      "licence": "Dimensions recorded as facts with this citation; none of the page is reproduced. Owner's decision for step 4: manufacturer catalogue tables are facts."
+    }
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "id": "tnut-motedis-b6-hd-m4",
+  "name": "Motedis M4 heavy duty steel T-nut, B-type slot 6",
+  "aliases": [
+    "M4 T-nut for slot 6 B-type Motedis",
+    "M4 heavy duty steel T-nut B-type slot 6",
+    "M4 hammer nut B-type slot 6 Motedis"
+  ],
+  "category": "structure",
+  "status": "active",
+  "revision": "Motedis art. S6BHESNM4",
+  "variants": [],
+  "frame": "Not a solid: a T-nut of length 12, width 11.5 and height 4 (the page's L, W, H; its text does not say which runs along the slot); the thread is the nominal size.",
+  "params": {
+    "length": {
+      "value": 12,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-tnut-m4"
+      ],
+      "status": "single-source"
+    },
+    "width": {
+      "value": 11.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-tnut-m4"
+      ],
+      "status": "single-source"
+    },
+    "height": {
+      "value": 4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-tnut-m4"
+      ],
+      "status": "single-source"
+    },
+    "thread_dia": {
+      "value": 4,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "str-motedis-tnut-m4"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "The page prints 'Size: 12 x 11,5 x 4 mm (L x W x H)' on the M4, M5 and M6 pages alike, and the thread from its 'Design' line; its data header and text disagree about which sizes exist ([M3/M4/M5] against M4, M5 and M6), so the M4 and M6 numbers carry that doubt and are not verified. No weight given.",
+  "sources": {
+    "str-motedis-tnut-m4": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Motedis SL",
+      "title": "T-nut heavy duty steel B-Type slot 6 [M4] (art. S6BHESNM4)",
+      "url": "https://www.motedis.com/en/T-nut-heavy-duty-steel-B-Type-slot-6-M4?products_id=7419",
+      "retrieved": "2026-11-07",
+      "pages": "product data",
+      "redistribution": "facts",
+      "licence": "Dimensions recorded as facts with this citation; none of the page is reproduced. Owner's decision for step 4: manufacturer catalogue tables are facts."
+    }
+  }
+}
