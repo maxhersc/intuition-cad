@@ -1,0 +1,186 @@
+{
+  "id": "iso-7089-m10",
+  "name": "ISO 7089 M10 plain washer",
+  "aliases": [
+    "M10 washer",
+    "M10 flat washer",
+    "M10 plain washer",
+    "ISO 7089 M10"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ISO 7089 normal series, product grade A (DIN EN ISO 7089, 11/2000 as dated by fasten.it)",
+  "variants": [],
+  "frame": "Washer axis is Z; one face is Z=0 and the washer extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "outer_dia",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "inner_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
+  "params": {
+    "inner_dia": {
+      "value": 10.5,
+      "unit": "mm",
+      "tol": [
+        0.0,
+        0.27
+      ],
+      "source": [
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso7089-metric-large"
+      ]
+    },
+    "outer_dia": {
+      "value": 20.0,
+      "unit": "mm",
+      "tol": [
+        -0.52,
+        0.0
+      ],
+      "source": [
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso7089-metric-large"
+      ]
+    },
+    "thickness": {
+      "value": 2.0,
+      "unit": "mm",
+      "tol": [
+        -0.2,
+        0.2
+      ],
+      "source": [
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "torqbolt-iso7089-metric-large"
+      ]
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "inner_dia",
+      "note": "the washer's axis",
+      "params": [
+        "inner_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "one face; the axis points out of the washer, toward what it rests on",
+      "params": [
+        "outer_dia"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "outer_dia",
+      "note": "the other face",
+      "params": [
+        "outer_dia",
+        "thickness"
+      ],
+      "status": "verified",
+      "source": [
+        "fastenit-iso7089-metric-large",
+        "torqbolt-iso7089-metric-large"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "fasten.it labels the bore 'd' and the outside diameter 'd1'; torqbolt follows the standard's d1 (bore) and d2 (outside). Here they are inner_dia and outer_dia. fasten.it gives the nominal values only (bore minimum, outside maximum, thickness nominal); the tolerances are torqbolt's.",
+  "sources": {
+    "fastenit-iso7089-metric-large": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "DIN EN ISO 7089 Standard Dimensions for Flat washers (Grade A; publication date 11/2000)",
+      "url": "https://fasten.it/norms/norm/din_en_iso_7089",
+      "retrieved": "2026-11-07",
+      "pages": "table 'Key Dimensions and Technical Parameters'",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "torqbolt-iso7089-metric-large": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ISO 7089 Flat Washers 200hv (Dimensions table), TorqBolt, manufacturer and supplier",
+      "url": "https://torqbolt.com/iso-7089-flat-washers-200hv-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "table 'ISO 7089 Flat Washers 200hv Dimensions'",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}
