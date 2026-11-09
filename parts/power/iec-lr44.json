@@ -1,0 +1,182 @@
+{
+  "id": "iec-lr44",
+  "name": "LR44 alkaline button cell",
+  "category": "power",
+  "status": "active",
+  "aliases": [
+    "LR44 button cell",
+    "LR44 battery",
+    "LR44 coin cell",
+    "A76 button cell",
+    "SR44 button cell",
+    "SR44 silver oxide cell",
+    "AG13 button cell"
+  ],
+  "revision": "IEC designation LR44 (alkaline), ANSI/NEDA 1166A, maximum envelope as in Energizer's A76 datasheet; the same size as SR44 (silver oxide)",
+  "variants": [
+    "SR44",
+    "A76",
+    "AG13"
+  ],
+  "frame": "The cell's axis is Z; the flat can end is Z=0 and the cell extends to +Z. The solid is the maximum envelope, a plain cylinder.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "dia",
+      "z0": 0,
+      "z1": "height"
+    }
+  ],
+  "params": {
+    "dia": {
+      "value": 11.6,
+      "unit": "mm",
+      "tol": [
+        -0.35,
+        0.0
+      ],
+      "source": [
+        "pwr-energizer-a76",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "pwr-energizer-a76"
+      ],
+      "note": "maximum diameter; the drawing's lower limit is 11.25"
+    },
+    "height": {
+      "value": 5.4,
+      "unit": "mm",
+      "tol": [
+        -0.5,
+        0.0
+      ],
+      "source": [
+        "pwr-energizer-a76",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "pwr-energizer-a76"
+      ],
+      "note": "maximum height; the drawing's lower limit is 4.9"
+    },
+    "mass_typ": {
+      "value": 2.4,
+      "unit": "g",
+      "tol": null,
+      "source": [
+        "pwr-energizer-a76"
+      ],
+      "status": "single-source",
+      "note": "Energizer typical weight of the A76"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the flat end at z=0 (the flat can end); the axis points out of the cell, toward what it rests on",
+      "params": [
+        "dia"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-energizer-a76",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "height"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the other flat end, at the cell's full height",
+      "params": [
+        "dia",
+        "height"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-energizer-a76",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    },
+    {
+      "name": "shaft",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "dia",
+      "note": "the cell's own axis: it lines up with a round pocket or tube it sits in (the cell is the maximum envelope, so a real cell is a little smaller)",
+      "params": [
+        "dia"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-energizer-a76",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "pwr-energizer-a76": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Energizer",
+      "title": "Energizer A76 (LR44) miniature alkaline product datasheet (copy hosted by acdcshop.gr)",
+      "url": "https://www.acdcshop.gr/content/a76.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p.1, Industry standard dimensions drawing; typical weight",
+      "redistribution": "facts",
+      "licence": "product datasheet (A76 / LR44); 'Contents herein do not constitute a warranty'; dimensions recorded as facts, none of the document reproduced; the file was read from the hosting URL given"
+    },
+    "pwr-wikipedia-battery-sizes": {
+      "kind": "reference-table",
+      "publisher": "Wikimedia Foundation",
+      "title": "List of battery sizes (Wikipedia), tables of IEC-designated cell sizes",
+      "url": "https://en.wikipedia.org/wiki/List_of_battery_sizes",
+      "retrieved": "2026-11-07",
+      "pages": "the table row of the cell; the page gives no tolerances",
+      "redistribution": "facts",
+      "licence": "CC BY-SA 4.0 page; only the dimension figures are recorded, cited, none of the text"
+    }
+  },
+  "notes": "Dimensions from Energizer's A76 (LR44) datasheet and Wikipedia's table, which lists LR44 and SR44 in one row at 11.6 x 5.4. The SR44 alias rests on that Wikipedia row only: no SR44 datasheet with readable dimensions was read (Energizer's 357 SR44 sheet draws them as an image). Weight differs by chemistry and maker (Energizer 357 SR44: 2.3 g)."
+}

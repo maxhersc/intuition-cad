@@ -1,0 +1,148 @@
+{
+  "id": "molicel-inr21700-p42a",
+  "name": "Molicel INR-21700-P42A lithium-ion cell",
+  "category": "power",
+  "status": "active",
+  "aliases": [
+    "Molicel P42A 21700 cell",
+    "INR21700-P42A cell",
+    "INR-21700-P42A battery",
+    "P42A 21700 battery"
+  ],
+  "revision": "Molicel INR-21700-P42A product data sheet (V4), unprotected cell",
+  "variants": [],
+  "frame": "The cell's axis is Z; the negative end is Z=0 and the cell extends to +Z. Maximum envelope, a plain cylinder: the button's step is not modelled.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "dia",
+      "z0": 0,
+      "z1": "overall_length"
+    }
+  ],
+  "params": {
+    "dia": {
+      "value": 21.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pwr-molicel-p42a"
+      ],
+      "status": "single-source",
+      "note": "maximum"
+    },
+    "overall_length": {
+      "value": 70.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "pwr-molicel-p42a"
+      ],
+      "status": "single-source",
+      "note": "maximum"
+    },
+    "mass_max": {
+      "value": 70.0,
+      "unit": "g",
+      "tol": null,
+      "source": [
+        "pwr-molicel-p42a"
+      ],
+      "status": "single-source",
+      "note": "maximum"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the flat end at z=0 (the negative end); the axis points out of the cell, toward what it rests on",
+      "params": [
+        "dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "pwr-molicel-p42a"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "overall_length"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the other flat end, at the cell's full height",
+      "params": [
+        "dia",
+        "overall_length"
+      ],
+      "status": "single-source",
+      "source": [
+        "pwr-molicel-p42a"
+      ]
+    },
+    {
+      "name": "shaft",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "dia",
+      "note": "the cell's own axis: it lines up with a round pocket or tube it sits in (the cell is the maximum envelope, so a real cell is a little smaller)",
+      "params": [
+        "dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "pwr-molicel-p42a"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "pwr-molicel-p42a": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Molicel",
+      "title": "INR-21700-P42A Product Data Sheet (copy hosted by rcscomponents.kiev.ua)",
+      "url": "https://www.rcscomponents.kiev.ua/datasheets/INR21700P42A-V4-80092.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p.1, Physical Characteristics: Diameter, Height, Weight (Max)",
+      "redistribution": "facts",
+      "licence": "product data sheet; dimensions recorded as facts, none of the document reproduced"
+    }
+  },
+  "notes": "One source only, so single-source. Molicel gives maxima; sellers quote 21.2 mm and 71.7 mm for nominal figures that disagree with each other, and the data sheet maxima are used."
+}

@@ -1,0 +1,176 @@
+{
+  "id": "iec-lr6-aa",
+  "name": "AA alkaline cell LR6",
+  "category": "power",
+  "status": "active",
+  "aliases": [
+    "AA battery LR6",
+    "AA cell LR6",
+    "LR6 AA alkaline battery",
+    "AA alkaline battery",
+    "AA battery"
+  ],
+  "revision": "IEC designation LR6 (AA), maximum envelope as in Energizer E91 (AA, IEC-LR6) datasheet",
+  "variants": [],
+  "frame": "The cell's axis is Z; the flat negative end is Z=0 and the cell extends to +Z. The solid is the maximum envelope, a plain cylinder of the overall length: the positive button's step is not modelled.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "dia",
+      "z0": 0,
+      "z1": "overall_length"
+    }
+  ],
+  "params": {
+    "dia": {
+      "value": 14.5,
+      "unit": "mm",
+      "tol": [
+        -1.0,
+        0.0
+      ],
+      "source": [
+        "pwr-energizer-e91",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "pwr-energizer-e91"
+      ],
+      "note": "maximum diameter; lower limit from the drawing"
+    },
+    "overall_length": {
+      "value": 50.5,
+      "unit": "mm",
+      "tol": [
+        -1.0,
+        0.0
+      ],
+      "source": [
+        "pwr-energizer-e91",
+        "pwr-wikipedia-battery-sizes"
+      ],
+      "status": "verified",
+      "tol_source": [
+        "pwr-energizer-e91"
+      ],
+      "note": "maximum overall length, positive button included; lower limit from the drawing"
+    },
+    "mass_typ": {
+      "value": 23.0,
+      "unit": "g",
+      "tol": null,
+      "source": [
+        "pwr-energizer-e91"
+      ],
+      "status": "single-source",
+      "note": "Energizer typical weight"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the flat end at z=0 (the flat negative end); the axis points out of the cell, toward what it rests on",
+      "params": [
+        "dia"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-energizer-e91",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "overall_length"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "dia",
+      "note": "the other flat end, at the cell's full height",
+      "params": [
+        "dia",
+        "overall_length"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-energizer-e91",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    },
+    {
+      "name": "shaft",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "dia",
+      "note": "the cell's own axis: it lines up with a round pocket or tube it sits in (the cell is the maximum envelope, so a real cell is a little smaller)",
+      "params": [
+        "dia"
+      ],
+      "status": "verified",
+      "source": [
+        "pwr-energizer-e91",
+        "pwr-wikipedia-battery-sizes"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "sources": {
+    "pwr-energizer-e91": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "Energizer",
+      "title": "Energizer E91 (AA, IEC-LR6) alkaline product datasheet (copy hosted at the URL given)",
+      "url": "https://cdn.connectec.uk/Files/Products/Batteries/energizer_batteries/e91_aa_battery_datasheet.pdf",
+      "retrieved": "2026-11-07",
+      "pages": "p.1, Industry Standard Dimensions drawing (limits), Typical Weight",
+      "redistribution": "facts",
+      "licence": "product datasheet (E91); 'Contents herein do not constitute a warranty'; dimensions recorded as facts, none of the document reproduced; the file was read from the hosting URL given"
+    },
+    "pwr-wikipedia-battery-sizes": {
+      "kind": "reference-table",
+      "publisher": "Wikimedia Foundation",
+      "title": "List of battery sizes (Wikipedia), tables of IEC-designated cell sizes",
+      "url": "https://en.wikipedia.org/wiki/List_of_battery_sizes",
+      "retrieved": "2026-11-07",
+      "pages": "the table row of the cell; the page gives no tolerances",
+      "redistribution": "facts",
+      "licence": "CC BY-SA 4.0 page; only the dimension figures are recorded, cited, none of the text"
+    }
+  },
+  "notes": "Energizer's drawing gives upper and lower limits for diameter and length; the upper limit is the value, the lower sets the tolerance. Wikipedia's table agrees on both upper limits. The datasheet states its physical values are for reference purposes. Other makers' cells differ within the IEC limits."
+}

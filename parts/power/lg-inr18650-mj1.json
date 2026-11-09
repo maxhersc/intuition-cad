@@ -1,0 +1,17 @@
+{
+  "id": "lg-inr18650-mj1",
+  "name": "LG Chem INR18650 MJ1 lithium-ion cell",
+  "aliases": [
+    "LG MJ1 18650 cell",
+    "INR18650-MJ1 cell",
+    "LG INR18650-MJ1 battery"
+  ],
+  "category": "power",
+  "status": "proposed",
+  "revision": "LG Chem INR18650 MJ1 3500mAh, no revision read",
+  "variants": [],
+  "params": {},
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "The only copy of the specification that was read is an LG Chem document marked CONFIDENTIAL (2014-08-22); its terms do not allow the figures to be recorded, so the entry waits for a public datasheet."
+}
