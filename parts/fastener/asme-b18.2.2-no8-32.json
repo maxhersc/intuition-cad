@@ -1,0 +1,215 @@
+{
+  "id": "asme-b18.2.2-no8-32",
+  "name": "ASME B18.2.2 #8-32 UNC small pattern hex machine screw nut",
+  "aliases": [
+    "#8-32 hex nut ASME B18.2.2",
+    "#8-32 hexagon nut ASME B18.2.2",
+    "#8-32 nut inch ASME B18.2.2",
+    "ASME B18.2.2 #8-32"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "ASME B18.2.2 (2010 as dated by fasten.it), table 1-2 small pattern hex machine screw nuts",
+  "variants": [],
+  "frame": "Nut axis is Z; the bearing face is Z=0 and the nut extends to +Z.",
+  "body": [
+    {
+      "op": "add",
+      "shape": "hex_prism",
+      "across_flats": "across_flats",
+      "z0": 0,
+      "z1": "thickness"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "thread_dia",
+      "z0": 0,
+      "z1": "thickness"
+    }
+  ],
+  "params": {
+    "thread_dia": {
+      "value": 4.1656,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "torqbolt-asme-b18-3"
+      ],
+      "status": "single-source"
+    },
+    "tpi": {
+      "value": 32,
+      "unit": "count",
+      "tol": null,
+      "source": [
+        "fastenit-asme-b18-3-1a",
+        "trfastenings-tapping",
+        "wikipedia-drill-tap"
+      ],
+      "status": "verified"
+    },
+    "across_flats": {
+      "value": 8.7376,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-asme-b18-2-2-t1-2"
+      ],
+      "status": "single-source"
+    },
+    "across_corners_min": {
+      "value": 9.6012,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "fastenit-asme-b18-2-2-t1-2"
+      ],
+      "status": "single-source"
+    },
+    "thickness": {
+      "value": 3.302,
+      "unit": "mm",
+      "tol": [
+        -0.3302,
+        0.0
+      ],
+      "source": [
+        "fastenit-asme-b18-2-2-t1-2"
+      ],
+      "status": "single-source"
+    }
+  },
+  "interfaces": [
+    {
+      "name": "bore",
+      "kind": "bore",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "thread_dia",
+      "note": "the nut's axis",
+      "params": [
+        "thread_dia"
+      ],
+      "status": "single-source",
+      "source": [
+        "torqbolt-asme-b18-3"
+      ]
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the bearing face; the axis points out of the nut, toward the face it rests on",
+      "params": [
+        "across_flats"
+      ],
+      "status": "single-source",
+      "source": [
+        "fastenit-asme-b18-2-2-t1-2"
+      ]
+    },
+    {
+      "name": "seat_top",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "outer_dia": "across_flats",
+      "note": "the far face, if it is the one that rests on something",
+      "params": [
+        "across_flats",
+        "thickness"
+      ],
+      "status": "single-source",
+      "source": [
+        "fastenit-asme-b18-2-2-t1-2"
+      ]
+    }
+  ],
+  "keepouts": [],
+  "notes": "Inch figures converted exactly as inch x 25.4 (mm to 4 decimals). across_flats is the basic/maximum F 0.344 in; fasten.it prints no minimum F for this size, so there is no tolerance. across_corners_min is G min 0.378 in. thickness is H max 0.13 in with H min 0.117 in as the tolerance. thread_dia from 0.164 in as TorqBolt's basic screw diameter (the nut page itself prints major diameter only for 1/4 to 1/2). Coarse (UNC) thread count. Single source: no second publisher's table for the small-pattern sizes was reached.",
+  "sources": {
+    "fastenit-asme-b18-2-2-t1-2": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "ASME B18.2.2 TABLE 1-2 Standard Dimensions for Hexagon nuts, inch series: small pattern hex machine screw nuts (publication date 2010)",
+      "url": "https://fasten.it/en/productoverview/ASME_B18.2.2_TABLE_1-2",
+      "retrieved": "2026-11-07",
+      "pages": "table 1-2 rows 2 to 10 (F basic, G min, H min/max)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "fastenit-asme-b18-3-1a": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "ASME B18.3 TABLE 1A Standard Dimensions for Socket Head Cap Screws, inch series (publication date 2003)",
+      "url": "https://www.fasten.it/en/norms/norm/asme_b18.3_table_1a",
+      "retrieved": "2026-11-07",
+      "pages": "table 1A (columns dk max, k max, t min, S nom, UNC)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced. Its own inch-to-mm column is not used (it has errors)."
+    },
+    "torqbolt-asme-b18-3": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ASME B18.3 Hexagon Socket Head Cap Screws (Dimensions tables, inch and mm), TorqBolt, manufacturer and supplier",
+      "url": "https://torqbolt.com/asme-b18-3-hexagon-socket-head-cap-screws-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "tables of inch and mm dimensions (basic screw dia, head dia A, head height H, socket width J)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "trfastenings-tapping": {
+      "kind": "distributor-table",
+      "publisher": "TR Fastenings (Trifast plc)",
+      "title": "Tapping sizes and clearance holes (Knowledge Base, Unified threads section)",
+      "url": "https://www.trfastenings.com/Knowledge-Base/Engineering-Data/tapping-sizes-and-clearance-holes",
+      "retrieved": "2026-11-07",
+      "pages": "Unified threads table (TPI, tap drill, close and free clearance drill designations)",
+      "redistribution": "facts",
+      "licence": "A distributor's engineering-data table of recommended drill sizes. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "wikipedia-drill-tap": {
+      "kind": "reference-table",
+      "publisher": "Wikipedia",
+      "title": "List of drill and tap sizes (Chart section)",
+      "url": "https://en.wikipedia.org/wiki/Drill_and_tap_size_chart",
+      "retrieved": "2026-11-07",
+      "pages": "Chart: drill bit diameter, tap size, clearance close fit and free fit",
+      "redistribution": "permitted",
+      "licence": "Creative Commons Attribution-ShareAlike 4.0 (stated on the page); the values are cited here, none of the page text is reproduced."
+    }
+  }
+}

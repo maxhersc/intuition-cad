@@ -1,0 +1,113 @@
+{
+  "id": "asme-b1.1-3-8-16-holes",
+  "name": "3/8-16 UNC clearance and tap hole sizes",
+  "aliases": [
+    "3/8-16 clearance hole",
+    "3/8-16 tap drill",
+    "3/8-16 tapping drill",
+    "3/8-16 hole sizes inch",
+    "3/8-16 UNC clearance and tap hole"
+  ],
+  "category": "fastener",
+  "status": "active",
+  "revision": "Unified coarse thread; drill sizes as tabulated by the two sources",
+  "variants": [],
+  "frame": "Not a solid: the diameters of the holes for one thread size.",
+  "params": {
+    "thread_dia": {
+      "value": 9.525,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "torqbolt-asme-b18-3"
+      ],
+      "status": "single-source"
+    },
+    "tpi": {
+      "value": 16,
+      "unit": "count",
+      "tol": null,
+      "source": [
+        "fastenit-asme-b18-3-1a",
+        "trfastenings-tapping",
+        "wikipedia-drill-tap"
+      ],
+      "status": "verified"
+    },
+    "clearance_close": {
+      "value": 9.8044,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "trfastenings-tapping",
+        "wikipedia-drill-tap"
+      ],
+      "status": "verified"
+    },
+    "clearance_free": {
+      "value": 10.0838,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "trfastenings-tapping",
+        "wikipedia-drill-tap"
+      ],
+      "status": "verified"
+    },
+    "tap_drill": {
+      "value": 7.9375,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "trfastenings-tapping",
+        "wikipedia-drill-tap"
+      ],
+      "status": "verified"
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Drills: tap 5/16, close-fit clearance W, free-fit clearance X (designations match in both sources for every size). Decimal inches are Wikipedia's (0.3125, 0.386, 0.397 in), converted exactly as inch x 25.4. tap_drill is the drill for roughly 75% thread (TR Fastenings' aluminium/brass/plastic column; its ferrous column is a larger drill and is not entered). Other charts disagree on the clearance drills (an engineering-school chart lists #6 close as No. 28 and #8 close as No. 19, not these) - those charts state no reuse terms and are not cited, and the values here are the two cited sources' that agree.",
+  "sources": {
+    "trfastenings-tapping": {
+      "kind": "distributor-table",
+      "publisher": "TR Fastenings (Trifast plc)",
+      "title": "Tapping sizes and clearance holes (Knowledge Base, Unified threads section)",
+      "url": "https://www.trfastenings.com/Knowledge-Base/Engineering-Data/tapping-sizes-and-clearance-holes",
+      "retrieved": "2026-11-07",
+      "pages": "Unified threads table (TPI, tap drill, close and free clearance drill designations)",
+      "redistribution": "facts",
+      "licence": "A distributor's engineering-data table of recommended drill sizes. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    },
+    "wikipedia-drill-tap": {
+      "kind": "reference-table",
+      "publisher": "Wikipedia",
+      "title": "List of drill and tap sizes (Chart section)",
+      "url": "https://en.wikipedia.org/wiki/Drill_and_tap_size_chart",
+      "retrieved": "2026-11-07",
+      "pages": "Chart: drill bit diameter, tap size, clearance close fit and free fit",
+      "redistribution": "permitted",
+      "licence": "Creative Commons Attribution-ShareAlike 4.0 (stated on the page); the values are cited here, none of the page text is reproduced."
+    },
+    "fastenit-asme-b18-3-1a": {
+      "kind": "reference-table",
+      "publisher": "fasten.it",
+      "title": "ASME B18.3 TABLE 1A Standard Dimensions for Socket Head Cap Screws, inch series (publication date 2003)",
+      "url": "https://www.fasten.it/en/norms/norm/asme_b18.3_table_1a",
+      "retrieved": "2026-11-07",
+      "pages": "table 1A (columns dk max, k max, t min, S nom, UNC)",
+      "redistribution": "facts",
+      "licence": "A third-party table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced. Its own inch-to-mm column is not used (it has errors)."
+    },
+    "torqbolt-asme-b18-3": {
+      "kind": "manufacturer-catalogue",
+      "publisher": "TorqBolt",
+      "title": "ASME B18.3 Hexagon Socket Head Cap Screws (Dimensions tables, inch and mm), TorqBolt, manufacturer and supplier",
+      "url": "https://torqbolt.com/asme-b18-3-hexagon-socket-head-cap-screws-dimensions-standards-specifications",
+      "retrieved": "2026-11-07",
+      "pages": "tables of inch and mm dimensions (basic screw dia, head dia A, head height H, socket width J)",
+      "redistribution": "facts",
+      "licence": "A manufacturer's catalogue table of a standard's dimensions. The numbers are recorded as facts with this citation; the page's text is not reproduced."
+    }
+  }
+}
