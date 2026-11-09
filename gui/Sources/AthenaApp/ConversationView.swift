@@ -196,7 +196,11 @@ struct ItemView: View {
         case .user:
             UserBubble(text: item.text, image: item.image, faces: item.faces ?? [],
                        mentions: item.mentions ?? [],
-                       project: model.project(of: design)?.url, mesh: model.latestMesh)
+                       project: model.project(of: design)?.url, mesh: model.latestMesh,
+                       onEdit: {
+                           let edit = UserBubble.editable(text: item.text, mentions: (item.mentions ?? []).map(\.mention))
+                           model.editPrompt(text: edit.text, mentions: edit.mentions)
+                       })
         case .text:
             // Athena's replies are set like what the user types in the
             // message box (17 pt); everything else in the conversation keeps
@@ -246,8 +250,65 @@ struct UserBubble: View {
     /// What the previews need to find what the names refer to.
     var project: URL?
     var mesh: String?
+    /// Edit puts the message back in the message box. Nil: no Edit button.
+    var onEdit: (() -> Void)?
+    /// Drawn with the buttons showing, for a picture of them.
+    var startsHovered = false
+
+    @State private var hovering = false
+    @State private var copied = false
 
     private var shown: [Mention] { mentions.map(\.mention) }
+
+    /// The sentence as the message box takes it back: the parts, files and
+    /// folders stay pills; a photo or a marked render belonged to that message
+    /// (the photo is gone from the box, the drawing was spent), so it is
+    /// written as its name.
+    static func editable(text: String, mentions: [Mention]) -> (text: String, mentions: [Mention]) {
+        var out = text
+        var kept: [Mention] = []
+        for mention in mentions {
+            if mention.kind == .photo || mention.kind == .marked {
+                out = out.replacingOccurrences(of: mention.inlineToken, with: mention.title)
+            } else {
+                kept.append(mention)
+            }
+        }
+        return (out, kept)
+    }
+
+    /// The words of the message, each reference as its name.
+    var plainText: String { MentionText.plain(text, mentions: shown) }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(plainText, forType: .string)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            copied = false
+        }
+    }
+
+    /// Copy and Edit, to the left of the message and drawn only while the
+    /// pointer is anywhere along its row.
+    private var actions: some View {
+        HStack(spacing: 2) {
+            Button(action: copy) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .accessibilityLabel(copied ? "Copied" : "Copy message")
+            if let onEdit {
+                Button(action: onEdit) { Image(systemName: "pencil") }
+                    .accessibilityLabel("Edit message")
+            }
+        }
+        .buttonStyle(MessageActionStyle())
+        .opacity(hovering ? 1 : 0)
+        .allowsHitTesting(hovering)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
 
     private var context: MentionContext {
         MentionContext(project: project, mesh: mesh, photo: image)
@@ -305,7 +366,38 @@ struct UserBubble: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(.fill.tertiary, in: .rect(cornerRadius: 18))
+                    // Beside the message, outside its width, so the sentence wraps
+                    // where it always did (the row keeps 120 pt free on this side).
+                    .overlay(alignment: .leading) {
+                        actions.fixedSize().alignmentGuide(.leading) { $0[.trailing] + 8 }
+                    }
             }
+        }
+        .contentShape(.rect)
+        .onHover { hovering = $0 }
+        .onAppear { if startsHovered { hovering = true } }
+    }
+}
+
+/// The small round buttons beside a message: a muted icon that darkens and
+/// gets a soft ground under the pointer.
+struct MessageActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        MessageActionLabel(configuration: configuration)
+    }
+
+    private struct MessageActionLabel: View {
+        let configuration: Configuration
+        @State private var over = false
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(over ? .primary : .secondary)
+                .frame(width: 28, height: 28)
+                .background(over ? Color.primary.opacity(0.08) : .clear, in: .circle)
+                .opacity(configuration.isPressed ? 0.6 : 1)
+                .contentShape(.circle)
+                .onHover { over = $0 }
         }
     }
 }
@@ -1027,6 +1119,13 @@ struct Composer: View {
         .onAppear { editor.focus() }
         // A drawing on the part was just made: the caret comes here.
         .onChange(of: model.composerFocusTick) { editor.focus() }
+        // Edit on a sent message: its sentence comes back here, pills and all.
+        .onChange(of: model.promptToEdit) { _, draft in
+            guard let draft else { return }
+            editor.load(SentSentence.attributed(draft.text, mentions: draft.mentions))
+            editor.focus()
+            model.promptToEdit = nil
+        }
         // Hand the caret back when a run ends.
         .onChange(of: isWorking) { _, working in if !working { editor.focus() } }
         // A part or file belongs to the design and project it was picked in, so

@@ -394,6 +394,16 @@ final class PromptController {
         refresh()
     }
 
+    /// Put a sentence in the box in place of what is there, the caret at its end.
+    func load(_ sentence: NSAttributedString) {
+        guard let view = textView, let storage = view.textStorage else { return }
+        storage.setAttributedString(sentence)
+        view.typingAttributes = view.baseAttributes
+        view.setSelectedRange(NSRange(location: storage.length, length: 0))
+        view.undoManager?.removeAllActions()
+        refresh()
+    }
+
     /// Replace the `@query` being typed with a pill.
     func insert(_ mention: Mention, label: String, replacing query: MentionText.Query) {
         guard let view = textView, let caret,
