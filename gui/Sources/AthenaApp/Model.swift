@@ -335,6 +335,21 @@ final class AppModel {
     var partShownPage: CanvasDocument.ID?
     /// Bumped to put the caret in the message box.
     var composerFocusTick = 0
+    /// A sent message put back in the message box to be changed (Edit beside a
+    /// message). The box takes it in and clears this.
+    var promptToEdit: PromptDraft?
+
+    struct PromptDraft: Equatable {
+        var id = UUID()
+        var text: String
+        var mentions: [Mention]
+    }
+
+    /// Edit a sent message: its words and the references that still mean
+    /// something go back in the message box.
+    func editPrompt(text: String, mentions: [Mention]) {
+        promptToEdit = PromptDraft(text: text, mentions: mentions)
+    }
     /// The part view on screen, for the picture the drawing is made over.
     @ObservationIgnored let partSnapshotter = PartSnapshotter()
     /// The size the part is drawn at in its pane, for a drawing's page.
