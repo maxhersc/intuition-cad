@@ -61,7 +61,7 @@ struct SidebarView: View {
                     // Drawn to the size of the two glyphs above it, not the
                     // text's: at the text's size SF Symbols draws it larger.
                     Image(systemName: "books.vertical")
-                        .font(.system(size: 14, weight: .regular))
+                        .font(.system(size: 13, weight: .regular))
                         .frame(width: 20, height: 20)
                 }) { model.openLibrary() }
                 .help("Library" + model.shortcuts.hint(.library))
