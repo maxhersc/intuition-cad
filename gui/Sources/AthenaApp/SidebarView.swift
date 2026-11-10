@@ -57,14 +57,14 @@ struct SidebarView: View {
                         model.searchActive = true
                     }
                 }
-                NavRow(title: "Library", selected: model.showLibrary, icon: {
+                NavRow(title: "Project", selected: model.showProject, icon: {
                     // Drawn to the size of the two glyphs above it, not the
                     // text's: at the text's size SF Symbols draws it larger.
-                    Image(systemName: "books.vertical")
+                    Image(systemName: "arrow.triangle.branch")
                         .font(.system(size: 13, weight: .regular))
                         .frame(width: 20, height: 20)
-                }) { model.openLibrary() }
-                .help("Library" + model.shortcuts.hint(.library))
+                }) { model.openProject() }
+                .help("Project: versions, branches and GitHub" + model.shortcuts.hint(.project))
             }
 
             // One list, no headers: every design is in a project, so the

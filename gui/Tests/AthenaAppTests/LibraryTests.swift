@@ -134,15 +134,6 @@ struct LibraryTests {
         #expect(d.params.first?.value == 3.0)
         #expect(d.params.first?.sources.first?.publisher == "fasten.it")
         #expect(d.previewLengthMM == 15.0)
-        #expect(LibraryFormat.value(d.params[0]) == "3 mm ± 0.1")
-        var p = d.params[0]
-        p.tol = [0.02, 0.08]
-        #expect(LibraryFormat.value(p) == "3 mm (+0.02 / +0.08)", "both deviations carry their sign")
-        p.tol = [-0.18, 0]
-        #expect(LibraryFormat.value(p) == "3 mm (-0.18 / +0)")
-        p.unit = "count"
-        p.tol = nil
-        #expect(LibraryFormat.value(p) == "3")
         s.takeDetail(["ok": false, "message": "no such entry"])
         #expect(s.details.count == 1, "a refusal adds nothing")
     }
@@ -199,20 +190,20 @@ struct LibraryTests {
         #expect(PartCommand.description(in: "a bracket") == nil)
     }
 
-    @Test func typingPartOpensTheLibraryAndStartsAnAdd() {
+    @Test func typingPartStartsAnAddAndSaysSoUnderTheMessageBox() {
         let model = AppModel(live: false)
         model.send("/part 608-2RS bearing")
-        #expect(model.showLibrary)
         #expect(model.library.adding == "608-2RS bearing")
+        #expect(model.composerNotice?.contains("608-2RS bearing") == true)
+        #expect(!model.showProject, "the Library page is gone and nothing opens in its place")
         #expect(model.designs.isEmpty, "no design is made for it")
     }
 
-    @Test func partAloneOpensTheAddBox() {
+    @Test func partAloneSaysWhatToType() {
         let model = AppModel(live: false)
         model.send("/part")
-        #expect(model.showLibrary)
-        #expect(model.library.composing)
         #expect(model.library.adding == nil)
+        #expect(model.composerNotice?.contains("/part") == true)
     }
 
     @Test func aSecondAddWaitsForTheFirst() {
@@ -223,22 +214,19 @@ struct LibraryTests {
         #expect(model.library.outcome?.ok == false)
     }
 
-    // MARK: The page and the window
+    // MARK: The Project page took the Library's place (GITHUB.md §9, Q3)
 
-    @Test func theLibraryTakesTheWindowAndADesignTakesItBack() {
+    @Test func theProjectPageTakesTheWindowAndADesignTakesItBack() {
         let model = AppModel(live: false)
-        model.openLibrary()
-        #expect(model.showLibrary)
+        model.openProject()
+        #expect(model.showProject)
         model.newDesign()
-        #expect(!model.showLibrary, "New Design leaves the Library")
-        model.openLibrary()
+        #expect(!model.showProject, "New Design leaves the Project page")
+        model.openProject()
         let design = Design(name: "Bracket")
         model.designs.append(design)
         model.selection = design.id
-        #expect(!model.showLibrary, "choosing a design leaves it")
-        model.openLibrary()
-        model.selection = design.id
-        #expect(!model.showLibrary, "choosing the design already chosen leaves it too")
+        #expect(!model.showProject, "choosing a design leaves it")
     }
 
     @Test func theCatalogueReachesThePageThroughTheModel() {
@@ -252,11 +240,10 @@ struct LibraryTests {
         #expect(model.library.outcome?.text == "Stopped.")
     }
 
-    @Test func theLibraryHasAKeyThatCanBeChanged() {
-        let command = AppCommand.find(.library)
+    @Test func theProjectPageHasTheLibrarysKey() {
+        let command = AppCommand.find(.project)
         #expect(command.defaultCombo == KeyCombo("l", [.command, .shift]))
-        #expect(AppCommand.ID(rawValue: AppCommand.ID.library.rawValue) == .library)
-        #expect(AppCommand.ID(rawValue: AppCommand.ID.addLibraryPart.rawValue) == .addLibraryPart)
+        #expect(AppCommand.ID(rawValue: AppCommand.ID.project.rawValue) == .project)
     }
 
     // MARK: Starred
@@ -315,7 +302,7 @@ struct LibraryTests {
         #expect(LibraryStore().starred.isEmpty, "with no defaults (tests) nothing is read or kept")
     }
 
-    @Test func theSizeButtonGoesRoundTheSizes() throws {
+    @Test func theSizeButtonGoesRoundTheSizes() {
         #expect(LibraryPreviewSize.small.next == .medium)
         #expect(LibraryPreviewSize.medium.next == .large)
         #expect(LibraryPreviewSize.large.next == .small, "after the largest, back to the smallest")
@@ -326,11 +313,6 @@ struct LibraryTests {
             seen.append(s.previewSize)
         }
         #expect(Set(seen).count == 3, "three presses visit every size")
-        let view = try String(contentsOf: URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/AthenaApp/LibraryView.swift"), encoding: .utf8)
-        #expect(!view.contains("Picker(\"Preview size\""), "one button, not a picker of three")
-        #expect(view.contains("store.previewSize = store.previewSize.next"))
     }
 
     @Test func previewSizesGrowInOrder() {
@@ -349,18 +331,6 @@ struct LibraryTests {
         s.takeCatalogue(catalogue)
         #expect(s.meshes["iso-4762-m3"] == "/tmp/m3.json")
         #expect(s.meshAsked.contains("iso-4762-m3"), "so the card does not ask for it again")
-    }
-
-    @Test func theCatalogueIsAskedForOnce() {
-        let model = AppModel(live: false)
-        model.openLibrary()
-        model.openLibrary()
-        model.requestLibrary()
-        // A second request would be a second `library` on the bridge; the
-        // flag is what stops it, and opening still shows the page.
-        #expect(model.showLibrary)
-        model.apply(Self.catalogue)
-        #expect(model.library.loaded)
     }
 
     @Test func aThumbnailIsKeptOnDiskAndReadBackNextLaunch() throws {
