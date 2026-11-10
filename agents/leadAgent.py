@@ -107,6 +107,8 @@ Cheap tools. You may use up to two of these before your final call:
       change is written against its numbers. Name `actions` to see the slots
       of ones the part was not built with, to add one.
 
+  {"thought": "...", "tool": "git", "action": "commit|branch|push|pull_request|status", "message": "..."}
+
 Runs. Choose ONE; it ends your turn and the harness reports the result.
   {"thought": "...", "tool": "start_design", "brief": "<one-paragraph brief>"}
       A new object, from the beginning. Use it for a different part, or when

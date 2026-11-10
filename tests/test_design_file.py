@@ -62,11 +62,15 @@ check("the brief, spec, plan, material and recipe round-trip",
       and back["plan"]["parameters"] == [{"name": "h", "value_mm": 95}]
       and back["materials_plan"] == {"material": "PLA"}
       and back["recipe"] == SESSION.recipe)
-check("it names the design, the format and when it was saved",
+check("it names the design and the format, and holds no time (GITHUB.md §3: "
+      "a time would make every design changed on two branches conflict)",
       back["id"] == "abc" and back["name"] == "Mug"
-      and back["format"] == df.FORMAT_VERSION and back["saved"])
+      and back["format"] == df.FORMAT_VERSION and "saved" not in back)
+check("two saves of the same design are byte for byte the same file",
+      json.dumps(df.contents(SESSION.to_dict(), name="Mug"))
+      == json.dumps(df.contents(SESSION.to_dict(), name="Mug")))
 check("it is exactly those fields and nothing else",
-      sorted(back) == sorted(["format", "id", "name", "saved", *df.FIELDS]),
+      sorted(back) == sorted(["format", "id", "name", *df.FIELDS]),
       sorted(back))
 check("no conversation, no path of this Mac, no run state",
       not {"history", "reference_image", "file", "notes", "sync", "snapshot",
@@ -84,7 +88,7 @@ section("The same design saved twice is the same design")
 
 a = df.contents(SESSION.to_dict(), name="Mug")
 b = dict(a, saved="2030-01-01T00:00:00+00:00")
-check("two saves that differ only in the time are the same design",
+check("an old file that carries a save time is the same design as a new one",
       df.same_design(a, b))
 check("a changed recipe is not", not df.same_design(a, dict(b, recipe=[])))
 check("a changed plan is not",

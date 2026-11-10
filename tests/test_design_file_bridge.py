@@ -276,7 +276,7 @@ run_src = inspect.getsource(gui_bridge.Bridge._run)
 finally_part = run_src[run_src.index("finally:"):]
 check("the app's turn ends by saving the design, after the project export, "
       "never for the scripted demo",
-      "self._save_design(session, project)" in finally_part
+      "self._save_design(session, project, request=text)" in finally_part
       and finally_part.index("_export_to_project") < finally_part.index("_save_design")
       and "if not demo:" in finally_part.split("_save_design")[0].splitlines()[-2],
       finally_part[:400])

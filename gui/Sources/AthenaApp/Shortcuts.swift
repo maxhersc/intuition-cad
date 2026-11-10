@@ -147,7 +147,7 @@ enum ShortcutScope: String {
 struct AppCommand: Identifiable, Hashable {
     enum ID: Hashable, RawRepresentable {
         case newDesign, newFolder, attach, removePhoto, openBoard, showRunFolder, export(ExportFormat)
-        case toggleSidebar, library, addLibraryPart
+        case toggleSidebar, project
         case designHidden, designSide, designFull, designWindow
         case selectFaces, markUp, resetPartView
         case pause, stop, keepAwake, demo
@@ -207,8 +207,7 @@ struct AppCommand: Identifiable, Hashable {
         list += ExportFormat.allCases.map { AppCommand(.export($0), "Export \($0.title)", "File") }
         list += [
             AppCommand(.toggleSidebar, "Show or Hide Sidebar", "View", .menu, KeyCombo("b")),
-            AppCommand(.library, "Library", "View", .menu, KeyCombo("l", [.command, .shift])),
-            AppCommand(.addLibraryPart, "Add a Part to the Library…", "View"),
+            AppCommand(.project, "Project", "View", .menu, KeyCombo("l", [.command, .shift])),
             AppCommand(.designHidden, "Hide the Part", "View", .menu, KeyCombo("0", [.command, .option])),
             AppCommand(.designSide, "Part Beside the Chat", "View", .menu, KeyCombo("1", [.command, .option])),
             AppCommand(.designFull, "Part Fills the Window", "View", .menu, KeyCombo("2", [.command, .option])),

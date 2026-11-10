@@ -82,8 +82,8 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            if model.showLibrary {
-                LibraryView()
+            if model.showProject {
+                ProjectView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .toolbar(removing: .title)
                     .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -391,6 +391,7 @@ struct DesignToolbar: ToolbarContent {
                 .fixedSize()
                 .disabled(!model.canExport)
                 .help("Export the part as STEP, STL or 3MF")
+                CommitToolbarButton()
             }
         }
         .sharedBackgroundVisibility(.hidden)

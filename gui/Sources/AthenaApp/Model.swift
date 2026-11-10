@@ -298,11 +298,18 @@ final class AppModel {
         }
     }
     var selection: Design.ID? {
-        // Choosing a design (even the one already chosen) leaves the Library.
-        didSet { if selection != nil { showLibrary = false } }
+        // Choosing a design (even the one already chosen) leaves the Project page.
+        didSet { if selection != nil { showProject = false } }
     }
-    /// The Library page fills the window in place of the conversation.
-    var showLibrary = false
+    /// The Project page (GITHUB.md) fills the window in place of the conversation.
+    var showProject = false
+    /// The project picked on the Project page, when it is not the selected design's.
+    var gitProjectID: Project.ID?
+    /// The project as a git repository and its GitHub side (`ProjectModel.swift`).
+    let git = ProjectStore()
+    /// Designs whose files git rewrote: replayed from the file, not reused,
+    /// the next time they are opened.
+    var reloadOnOpen: Set<Design.ID> = []
     /// The parts library the Library page shows (`LibraryModel.swift`).
     let library: LibraryStore
     /// `library` has been asked for once this launch.
@@ -494,7 +501,9 @@ final class AppModel {
     /// design that has none yet (it gets one when its next turn ends).
     func openCommand(for design: Design) -> [String: Any]? {
         guard let file = design.file else { return nil }
-        return ["cmd": "open_design", "session": design.id.uuidString, "file": file]
+        var command: [String: Any] = ["cmd": "open_design", "session": design.id.uuidString, "file": file]
+        if reloadOnOpen.contains(design.id) { command["reload"] = true }
+        return command
     }
 
     /// Called when a design is selected. Only on Athena's own CAD (a design
@@ -505,16 +514,11 @@ final class AppModel {
               !openedThisLaunch.contains(design.id), let command = openCommand(for: design)
         else { return }
         openedThisLaunch.insert(design.id)
+        reloadOnOpen.remove(design.id)
         bridge.send(command)
     }
 
     // MARK: The Library page
-
-    /// Show the Library in place of the conversation, loading it the first time.
-    func openLibrary() {
-        showLibrary = true
-        requestLibrary()
-    }
 
     /// Ask for the catalogue once: when the pipeline is first ready, so the
     /// page is there the moment it is opened and its previews are built in
@@ -575,9 +579,12 @@ final class AppModel {
             if let id = library.openItem { loadLibraryItem(id) }
         case "library_item": library.takeDetail(e)
         case "library_mesh": library.takeMesh(e)
-        case "library_progress": library.takeProgress(e)
+        case "library_progress":
+            library.takeProgress(e)
+            if !library.progress.isEmpty { composerNotice = library.progress }
         case "library_added":
             library.takeAdded(e)
+            composerNotice = library.outcome?.text
             // A new entry's numbers may have been asked for before it existed.
             if let id = e["id"] as? String { library.details[id] = nil }
         default: break
@@ -608,7 +615,7 @@ final class AppModel {
     func newDesign(in project: Project.ID? = nil) {
         let target = project ?? selected.flatMap { self.project(of: $0)?.id } ?? orderedProjects.first?.id
         selection = nil
-        showLibrary = false
+        showProject = false
         draftProject = target
         composerNotice = nil
         if target == nil { NotificationCenter.default.post(name: .newFolder, object: nil) }
@@ -620,9 +627,15 @@ final class AppModel {
         guard !text.isEmpty else { return }
         composerNotice = nil
         // `/part <what>`: a new item for the library, not a message to a design.
+        // The Library page is gone (GITHUB.md §9, Q3): what it is doing is
+        // said under the message box instead.
         if mentions.isEmpty, let description = PartCommand.description(in: text) {
-            openLibrary()
-            if description.isEmpty { library.composing = true } else { addLibraryItem(description) }
+            if description.isEmpty {
+                composerNotice = "Say what to add after /part, such as /part 608-2RS bearing."
+            } else {
+                addLibraryItem(description)
+                composerNotice = library.outcome?.text ?? "Adding \(description) to the parts library…"
+            }
             return
         }
         // The sentence as plain words, each reference as its name: for the
@@ -1031,6 +1044,8 @@ final class AppModel {
             providerInfo(e["provider"] as? [String: Any])
         case "library", "library_item", "library_mesh", "library_progress", "library_added":
             libraryEvent(kind, e)
+        case "git", "git_part", "git_designs_changed":
+            gitEvent(kind, e)
         case "cad":
             // The answer to `cadRequest`. A refusal changes nothing here: its
             // reason arrives as a notice and the status follows.
@@ -1051,7 +1066,6 @@ final class AppModel {
     }
 
     private func ready(_ e: [String: Any]) {
-        if live { requestLibrary() }
         keyOK = e["key_ok"] as? Bool ?? true
         root = e["root"] as? String ?? ""
         providerInfo(e["provider"] as? [String: Any])
