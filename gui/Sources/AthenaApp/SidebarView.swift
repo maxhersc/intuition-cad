@@ -77,6 +77,7 @@ struct SidebarView: View {
                 Button(action: addProject) {
                     Image(systemName: "folder.badge.plus")
                         .font(.system(size: 18))
+                        .frame(height: SidebarPinned.buttonHeight)
                 }
                 .buttonStyle(.plain)
                 .help("New Folder" + model.shortcuts.hint(.newFolder))
@@ -86,7 +87,7 @@ struct SidebarView: View {
                 .padding(.trailing, 25 + SidebarPinned.inset)
             }
             .padding(.top, 8)
-            .padding(.bottom, 8)
+            .padding(.bottom, SidebarPinned.belowButton)
             .zIndex(1)
 
             // No `selection:` binding: the list would draw the system's accent
@@ -126,18 +127,23 @@ struct SidebarView: View {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             // Rows fade out at the top edge as they scroll under the pinned
-            // buttons, over a short stretch rather than a hard cut. The list
-            // starts `fade` higher, behind the buttons, with its first row
+            // buttons, over exactly the new-folder button's height. The list
+            // starts level with that button, behind it, with its first row
             // pushed back down, so at rest nothing sits inside the fade.
-            .safeAreaPadding(.top, SidebarPinned.fade)
+            .safeAreaPadding(.top, SidebarPinned.fade + SidebarPinned.belowButton)
             .mask(alignment: .top) {
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    // Fully hidden behind the button's upper part, then a steep
+                    // ramp, so the rows are not seen through the button.
+                    LinearGradient(stops: [.init(color: .clear, location: 0),
+                                           .init(color: .clear, location: 0.45),
+                                           .init(color: .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
                         .frame(height: SidebarPinned.fade)
                     Color.black
                 }
             }
-            .padding(.top, -SidebarPinned.fade)
+            .padding(.top, -(SidebarPinned.fade + SidebarPinned.belowButton))
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 SettingsLink {
                     Label("Settings", systemImage: "gearshape")
@@ -642,8 +648,11 @@ enum SidebarPinned {
     /// The side margin the `List` gives its rows (measured: 16 pt), so the
     /// pinned rows above it sit on the same lines.
     static let inset: CGFloat = 16
-    /// How far down the rows fade in under the pinned buttons.
-    static let fade: CGFloat = 30
+    /// The new-folder button's height, and the space under it.
+    static let buttonHeight: CGFloat = 22
+    static let belowButton: CGFloat = 8
+    /// The rows fade in over the button's own height.
+    static let fade: CGFloat = buttonHeight
 }
 
 /// How far the hover tint reaches past a row's content, to line up with the
