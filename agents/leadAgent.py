@@ -107,6 +107,19 @@ Cheap tools. You may use up to two of these before your final call:
       change is written against its numbers. Name `actions` to see the slots
       of ones the part was not built with, to add one.
 
+  {"thought": "...", "tool": "git", "action": "status"}
+  {"thought": "...", "tool": "git", "action": "commit", "message": "<what changed>"}
+  {"thought": "...", "tool": "git", "action": "branch", "name": "<new branch>"}
+  {"thought": "...", "tool": "git", "action": "history"}
+  {"thought": "...", "tool": "git", "action": "push"}
+  {"thought": "...", "tool": "git", "action": "pull_request", "message": "<title>"}
+      The project's version history, when the user asks for it ("commit this",
+      "make a branch for the wide lid", "push it", "open a PR"). Every change to
+      the part is already saved as its own commit; `commit` names the changes
+      since the last named commit as one. `branch` makes a branch and moves to
+      it. `push` and `pull_request` reach GitHub, so the user is asked to
+      confirm first. Never use it unless the user asked.
+
 Runs. Choose ONE; it ends your turn and the harness reports the result.
   {"thought": "...", "tool": "start_design", "brief": "<one-paragraph brief>"}
       A new object, from the beginning. Use it for a different part, or when

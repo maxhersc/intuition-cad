@@ -559,14 +559,40 @@ class DesignStatusPrinter:
 _active_design: str | None = None
 
 
+_design_local = threading.local()
+
+
 def use_design(design: str | None) -> None:
-    """Direct kernel requests at *design* from here on. None undirects them."""
+    """Direct kernel requests at *design* from here on. None undirects them.
+
+    Inside `scoped_design` it changes only this thread's design, so a replay
+    on another kernel (a past version drawn for the Project page) never moves
+    the design a run on another thread is building."""
+    if getattr(_design_local, "scoped", False):
+        _design_local.design = str(design) if design else None
+        return
     global _active_design
     _active_design = str(design) if design else None
 
 
 def active_design() -> str | None:
+    if getattr(_design_local, "scoped", False):
+        return _design_local.design
     return _active_design
+
+
+class scoped_design:
+    """`with llm.scoped_design():` — this thread's `use_design` is its own."""
+
+    def __enter__(self):
+        self._before = (getattr(_design_local, "scoped", False),
+                        getattr(_design_local, "design", None))
+        _design_local.scoped, _design_local.design = True, None
+        return self
+
+    def __exit__(self, *exc):
+        _design_local.scoped, _design_local.design = self._before
+        return False
 
 
 def send_request_to_fusion(request_type: str, script: str | None = None,
@@ -618,7 +644,7 @@ def _kernel_request(request_type: str, script: str | None = None,
     fields = dict(extra)
     if script is not None:
         fields["script"] = script
-    design = fields.pop("design", None) or _active_design
+    design = fields.pop("design", None) or active_design()
     if design:
         fields["design"] = design
     if request_type == "execute_script":
