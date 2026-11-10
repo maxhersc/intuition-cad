@@ -11157,7 +11157,8 @@ def _lead_git(decision: dict) -> str:
             message = str(decision.get("message") or "").strip() or git_repo.draft_message(folder)
             return git_repo.commit_named(folder, message)
         if action == "branch":
-            return git_repo.create_branch(folder, str(decision.get("name") or ""))
+            return git_repo.create_branch(folder, str(decision.get("name")
+                                                      or decision.get("message") or ""))
         what = ("push this branch to GitHub" if action == "push"
                 else "open a pull request on GitHub for this branch")
         answer = ask_user(f"Should I {what}? (yes / no)")
