@@ -1,6 +1,6 @@
 """design_file.py — a design as one plain JSON file, `<name>.athena`.
 
-    {"format": 1, "id": ..., "name": ..., "saved": ...,
+    {"format": 1, "id": ..., "name": ...,
      "brief": ..., "requirements": ..., "plan": ..., "materials_plan": ...,
      "recipe": [...]}
 
@@ -28,7 +28,6 @@ import json
 import os
 import re
 import uuid
-from datetime import datetime
 from pathlib import Path
 
 #: The file's extension, beside the hidden `.athena/` folder of run papers.
@@ -102,19 +101,20 @@ def default_folder() -> Path:
 def contents(design: dict, *, name: str) -> dict:
     """The file's contents for a session given as a dict (`to_dict()`).
 
-    Only `FIELDS` are taken. `saved` is the time and is the one thing that
-    differs between two saves of the same design (`same_design` ignores it).
+    Only `FIELDS` are taken. There is no time in the file: the commit that
+    holds it says when, and a time would make every design changed on two
+    git branches conflict on that one line (GITHUB.md §3). Files written
+    before this carry `saved`; `same_design` still ignores it.
     """
     out = {"format": FORMAT_VERSION, "id": str(design.get("id") or ""),
-           "name": str(name or UNTITLED),
-           "saved": datetime.now().astimezone().isoformat(timespec="seconds")}
+           "name": str(name or UNTITLED)}
     for key in FIELDS:
         out[key] = design.get(key)
     return out
 
 
 def same_design(a: dict | None, b: dict | None) -> bool:
-    """Whether two files hold the same design (all but the time saved)."""
+    """Whether two files hold the same design (all but an old file's `saved`)."""
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
     return ({k: v for k, v in a.items() if k != "saved"}
