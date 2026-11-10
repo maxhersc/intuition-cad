@@ -396,6 +396,9 @@ final class AppModel {
     var cad = CADStatus()
     /// Which models the pipeline is using, for Settings to show.
     var providerShort = ""
+    /// The reasoning model and the host it is called on, for Settings > Models.
+    var providerModel = ""
+    var providerHost = ""
     /// Whether the models in use can look at a picture. When they cannot, a
     /// photo or a drawing is not used at all. True until the pipeline says
     /// otherwise, so nothing warns before it has answered.
@@ -1068,6 +1071,8 @@ final class AppModel {
     private func providerInfo(_ p: [String: Any]?) {
         guard let p else { return }
         providerShort = p["short"] as? String ?? providerShort
+        providerModel = p["model"] as? String ?? providerModel
+        providerHost = p["host"] as? String ?? providerHost
         // `vision_model` is null (not absent) when the provider has none.
         if p.keys.contains("vision_model") {
             hasVision = !((p["vision_model"] as? String) ?? "").isEmpty

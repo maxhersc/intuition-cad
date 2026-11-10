@@ -69,10 +69,28 @@ struct SettingsSearchTests {
         for pane in SettingsPane.allCases {
             #expect(source.contains("case .\(pane.rawValue):"), "\(pane) is drawn")
         }
-        #expect(source.contains(".searchable(text: $query, placement: .sidebar"), "the search is at the top of the side")
+        #expect(source.contains("SettingsSearchField(text: $query)"), "the search is at the top of the side")
         #expect(!source.contains("TabView"), "panes are down the side, not tabs along the top")
         let shortcuts = try String(contentsOf: ShortcutTests.sources.appendingPathComponent("ShortcutSettings.swift"),
                                    encoding: .utf8)
         #expect(shortcuts.contains("SettingsIndex.matches(SettingsIndex.shortcut($0), query)"))
+    }
+
+    /// Settings is in the ink colour: no accent anywhere in its sources, no
+    /// green status marks, and no pane whose only content is a read-out.
+    @Test func settingsHasNoAccentColourAndNoCADPane() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AthenaApp")
+        for name in ["SettingsView.swift", "ShortcutSettings.swift"] {
+            let text = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
+            for accent in ["accentColor", ".green", ".blue", ".searchable", "selection: $pane"] {
+                #expect(!text.contains(accent), "\(name) uses \(accent)")
+            }
+        }
+        let view = try String(contentsOf: dir.appendingPathComponent("SettingsView.swift"), encoding: .utf8)
+        #expect(view.contains(".tint(.primary)"))
+        #expect(SettingsPane.allCases.map(\.rawValue) == ["general", "models", "shortcuts"])
+        #expect(SettingsIndex.results("kernel").map(\.pane) == [.general], "the CAD status is in General")
     }
 }
