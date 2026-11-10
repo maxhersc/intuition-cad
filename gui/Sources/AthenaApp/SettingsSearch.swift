@@ -3,7 +3,7 @@ import Foundation
 /// The panes of Settings, listed down its side the way Codex's, Claude Code's
 /// and System Settings' are.
 enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
-    case general, models, cad, shortcuts
+    case general, models, shortcuts
 
     var id: String { rawValue }
 
@@ -11,7 +11,6 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: "General"
         case .models: "Models"
-        case .cad: "CAD"
         case .shortcuts: "Keyboard Shortcuts"
         }
     }
@@ -20,7 +19,6 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: "gearshape"
         case .models: "sparkles"
-        case .cad: "cube"
         case .shortcuts: "keyboard"
         }
     }
@@ -65,9 +63,9 @@ enum SettingsIndex {
                                            keywords: ["provider", "llm", "nvidia", "nemotron", "vision"])
     static let apiKey = SettingsEntry(pane: .models, title: "NVIDIA API key",
                                       keywords: ["token", "nvapi", "secret", "credentials", "env"])
-    static let kernel = SettingsEntry(pane: .cad, title: "Athena's CAD",
-                                      keywords: ["kernel", "freecad", "installed", "backend", "build"])
-    static let fusion = SettingsEntry(pane: .cad, title: "Fusion add-in",
+    static let kernel = SettingsEntry(pane: .general, title: "Athena's CAD",
+                                      keywords: ["kernel", "freecad", "installed", "backend", "build", "cad"])
+    static let fusion = SettingsEntry(pane: .general, title: "Fusion add-in",
                                       keywords: ["autodesk", "fusion 360", "install", "watching"])
 
     /// One entry per command in the shortcut registry, found by its name, its
