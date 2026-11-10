@@ -74,17 +74,13 @@ struct SidebarView: View {
 
             HStack {
                 Spacer()
-                Button(action: addProject) {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 18))
-                        .frame(height: SidebarPinned.buttonHeight)
-                }
-                .buttonStyle(.plain)
-                .help("New Folder" + model.shortcuts.hint(.newFolder))
-                .accessibilityLabel("New project")
-                // Its left edge lines up with the left edge of the ages
-                // ("53w") in the rows below.
-                .padding(.trailing, 25 + SidebarPinned.inset)
+                NewFolderButton(action: addProject)
+                    .help("New Folder" + model.shortcuts.hint(.newFolder))
+                    .accessibilityLabel("New project")
+                    // The folder's left edge lines up with the left edge of the
+                    // ages ("53w", 72 pt in: the row's 16 pt margin, the 24 pt
+                    // "…" button, 2 pt, and the 30 pt the age is wide).
+                    .padding(.trailing, 72 - NewFolderGlyph.size.width)
             }
             .padding(.top, 8)
             .padding(.bottom, SidebarPinned.belowButton)
@@ -678,6 +674,85 @@ struct FolderGlyph: View {
         FolderShape(open: open)
             .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
             .frame(width: 21, height: 17)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The new-folder button: the icon, with the tint under the pointer that a
+/// sidebar row gets, reaching as far past the icon as a row's reaches past its
+/// content.
+private struct NewFolderButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            NewFolderGlyph()
+                .frame(height: SidebarPinned.buttonHeight)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background {
+                    if hovering {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(0.055))
+                    }
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        // Padding grows the tint, not the button's place in the layout.
+        .padding(.horizontal, -6)
+        .padding(.vertical, -4)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The new-folder button's icon: the project folders' shut folder, in the
+/// same stroke, with a filled circle on its top right corner and a + cut out of it. The folder's
+/// outline is cut away round the circle so the two do not run together.
+struct NewFolderGlyph: View {
+    static let size = CGSize(width: 26, height: 22)
+    private let badge = CGPoint(x: 18.5, y: 9)
+    private let radius: CGFloat = 5.2
+    private let line: CGFloat = 1.2
+
+    var body: some View {
+        FolderShape(open: false)
+            .stroke(style: StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+            .frame(width: 21, height: 17)
+            .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomLeading)
+            .mask {
+                Rectangle()
+                    .overlay {
+                        Circle()
+                            .frame(width: (radius + 2) * 2, height: (radius + 2) * 2)
+                            .position(badge)
+                            .blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+            }
+            .overlay(alignment: .topLeading) {
+                // A filled disc with the + cut out of it.
+                Circle()
+                    .frame(width: radius * 2, height: radius * 2)
+                    .mask {
+                        Rectangle()
+                            .overlay {
+                                Path { p in
+                                    p.move(to: CGPoint(x: radius - 2.6, y: radius))
+                                    p.addLine(to: CGPoint(x: radius + 2.6, y: radius))
+                                    p.move(to: CGPoint(x: radius, y: radius - 2.6))
+                                    p.addLine(to: CGPoint(x: radius, y: radius + 2.6))
+                                }
+                                .stroke(style: StrokeStyle(lineWidth: line + 0.2, lineCap: .round))
+                                .blendMode(.destinationOut)
+                            }
+                            .compositingGroup()
+                    }
+                    .offset(x: badge.x - radius, y: badge.y - radius)
+            }
+            .frame(width: Self.size.width, height: Self.size.height)
             .accessibilityHidden(true)
     }
 }
