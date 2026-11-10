@@ -32,10 +32,12 @@ struct SidebarView: View {
 
     var body: some View {
         @Bindable var model = model
-        // No `selection:` binding: the list would draw the system's accent
-        // colour on the chosen row. The row draws its own (`DesignRow`).
-        List {
-            Section {
+        // The top buttons and the new-folder button stay put; only the
+        // projects and their designs scroll (the `List` below).
+        VStack(spacing: 0) {
+            // Laid out as the `List` laid these rows out: its 16 pt side
+            // margins, 4 pt above and below each row, 10 pt below the title bar.
+            VStack(spacing: 8) {
                 NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape(), width: 20, height: 20) }) { model.newDesign() }
                 if searching {
                     HStack(spacing: 8) {
@@ -66,56 +68,102 @@ struct SidebarView: View {
                 }) { model.openLibrary() }
                 .help("Library" + model.shortcuts.hint(.library))
             }
+            .padding(.horizontal, SidebarPinned.inset)
+            .padding(.top, 14)
+            .zIndex(1)
 
-            // One list, no headers: every design is in a project, so the
-            // sidebar is the projects, each with its designs under it.
-            Section {
-                ForEach(visibleProjects) { project in
-                    ProjectRow(
-                        project: project,
-                        toggle: { model.setExpanded(project.id, !project.expanded) },
-                        newDesign: { model.newDesign(in: project.id) },
-                        showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([project.url]) },
-                        rename: {
-                            newName = project.name
-                            renamingProject = project.id
-                        },
-                        remove: { removingProject = project },
-                        dropped: { model.moveProject($0, onto: project.id) })
-                    if project.expanded || !model.search.isEmpty {
-                        let designs = inProject(project)
-                        ForEach(designs) { row($0).padding(.leading, DesignRowMetrics.nameInset) }
-                        if designs.isEmpty && model.search.isEmpty {
-                            Text("No designs")
-                                .font(sidebarFont)
-                                .foregroundStyle(.tertiary)
-                                .padding(.leading, DesignRowMetrics.nameInset + 4)
-                                .frame(height: DesignRowMetrics.height)
+            HStack {
+                Spacer()
+                Button(action: addProject) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 18))
+                }
+                .buttonStyle(.plain)
+                .help("New Folder" + model.shortcuts.hint(.newFolder))
+                .accessibilityLabel("New project")
+                // Its left edge lines up with the left edge of the ages
+                // ("53w") in the rows below.
+                .padding(.trailing, 25 + SidebarPinned.inset)
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+            .zIndex(1)
+
+            // No `selection:` binding: the list would draw the system's accent
+            // colour on the chosen row. The row draws its own (`DesignRow`).
+            List {
+                // One list, no headers: every design is in a project, so the
+                // sidebar is the projects, each with its designs under it.
+                Section {
+                    ForEach(visibleProjects) { project in
+                        ProjectRow(
+                            project: project,
+                            toggle: { model.setExpanded(project.id, !project.expanded) },
+                            newDesign: { model.newDesign(in: project.id) },
+                            showInFinder: { NSWorkspace.shared.activateFileViewerSelecting([project.url]) },
+                            rename: {
+                                newName = project.name
+                                renamingProject = project.id
+                            },
+                            remove: { removingProject = project },
+                            dropped: { model.moveProject($0, onto: project.id) })
+                        if project.expanded || !model.search.isEmpty {
+                            let designs = inProject(project)
+                            ForEach(designs) { row($0).padding(.leading, DesignRowMetrics.nameInset) }
+                            if designs.isEmpty && model.search.isEmpty {
+                                Text("No designs")
+                                    .font(sidebarFont)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.leading, DesignRowMetrics.nameInset + 4)
+                                    .frame(height: DesignRowMetrics.height)
+                            }
                         }
                     }
+                    // A design from before projects were required, with none.
+                    ForEach(yours) { row($0) }
                 }
-                // A design from before projects were required, with none.
-                ForEach(yours) { row($0) }
-            } header: {
-                // Just the icon, on the right just above the chats, as the
-                // Projects header carried it: new project.
-                HStack {
-                    Spacer()
-                    Button(action: addProject) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 18))
-                    }
-                    .buttonStyle(.plain)
-                    .help("New Folder" + model.shortcuts.hint(.newFolder))
-                    .accessibilityLabel("New project")
-                    // Its left edge lines up with the left edge of the ages
-                    // ("53w") in the rows below.
-                    .padding(.trailing, 25)
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            // Rows fade out at the top edge as they scroll under the pinned
+            // buttons, over a short stretch rather than a hard cut. The list
+            // starts `fade` higher, behind the buttons, with its first row
+            // pushed back down, so at rest nothing sits inside the fade.
+            .safeAreaPadding(.top, SidebarPinned.fade)
+            .mask(alignment: .top) {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: SidebarPinned.fade)
+                    Color.black
                 }
-                .padding(.bottom, 8)
+            }
+            .padding(.top, -SidebarPinned.fade)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                SettingsLink {
+                    Label("Settings", systemImage: "gearshape")
+                        .font(.system(size: 15))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
+                // The rows scroll under this bar. It is the sidebar's own
+                // background laid over them, solid behind the button and fading to
+                // nothing upward, so they never run into its label.
+                .background(alignment: .bottom) {
+                    BehindWindowBlur(material: sidebarMaterial, state: .active)
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
+                                                     .init(color: .black, location: 0.55),
+                                                     .init(color: .black, location: 1)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .frame(height: 96)
+                        .allowsHitTesting(false)
+                }
             }
         }
-        .listStyle(.sidebar)
+        // A little transparent: the desktop shows through, blurred.
+        .background(BehindWindowBlur(material: sidebarMaterial, state: .active).ignoresSafeArea())
         // Holding ⌘ shows each row's Go key, as Claude Code does.
         .onAppear {
             modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
@@ -131,32 +179,6 @@ struct SidebarView: View {
         .onReceive(NotificationCenter.default.publisher(for: .newFolder)) { _ in addProject() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             model.commandHeld = false
-        }
-        // A little transparent: the desktop shows through, blurred.
-        .scrollContentBackground(.hidden)
-        .background(BehindWindowBlur(material: sidebarMaterial, state: .active).ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            SettingsLink {
-                Label("Settings", systemImage: "gearshape")
-                    .font(.system(size: 15))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
-            // The rows scroll under this bar. It is the sidebar's own
-            // background laid over them, solid behind the button and fading to
-            // nothing upward, so they never run into its label.
-            .background(alignment: .bottom) {
-                BehindWindowBlur(material: sidebarMaterial, state: .active)
-                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
-                                                 .init(color: .black, location: 0.55),
-                                                 .init(color: .black, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .frame(height: 96)
-                    .allowsHitTesting(false)
-            }
         }
         .alert("Rename project", isPresented: Binding(get: { renamingProject != nil },
                                                        set: { if !$0 { renamingProject = nil } })) {
@@ -614,6 +636,14 @@ struct NumberKey: View {
             .fixedSize()
             .accessibilityLabel("Command \(text)")
     }
+}
+
+enum SidebarPinned {
+    /// The side margin the `List` gives its rows (measured: 16 pt), so the
+    /// pinned rows above it sit on the same lines.
+    static let inset: CGFloat = 16
+    /// How far down the rows fade in under the pinned buttons.
+    static let fade: CGFloat = 30
 }
 
 /// How far the hover tint reaches past a row's content, to line up with the
