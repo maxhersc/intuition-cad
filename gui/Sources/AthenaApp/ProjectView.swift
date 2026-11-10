@@ -81,9 +81,15 @@ private struct ProjectHeader: View {
                 HStack(spacing: 8) {
                     FolderGlyph(open: false).frame(width: 22, height: 18)
                     Text(project.name).font(.system(size: 22, weight: .semibold))
+                    // Says the name is a menu of the other projects.
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 2)
                 }
             }
             .menuStyle(.button)
+            .menuIndicator(.hidden)
             .buttonStyle(.plain)
             .fixedSize()
 
