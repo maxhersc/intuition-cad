@@ -159,7 +159,7 @@ struct DesignCommands: Commands {
                 withAnimation(.smooth) { model.sidebarHidden.toggle() }
             }
             .shortcut(.toggleSidebar, in: keys)
-            Button("Project") { model.openProject() }
+            Button("Git") { model.openProject() }
                 .shortcut(.project, in: keys)
             Divider()
             Menu("Part") {

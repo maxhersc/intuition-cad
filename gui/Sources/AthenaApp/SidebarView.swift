@@ -59,14 +59,10 @@ struct SidebarView: View {
                         model.searchActive = true
                     }
                 }
-                NavRow(title: "Project", selected: model.showProject, icon: {
-                    // Drawn to the size of the two glyphs above it, not the
-                    // text's: at the text's size SF Symbols draws it larger.
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 13, weight: .regular))
-                        .frame(width: 20, height: 20)
+                NavRow(title: "Git", selected: model.showProject, icon: {
+                    Glyph(shape: PullRequestShape(), width: 20, height: 20)
                 }) { model.openProject() }
-                .help("Project: versions, branches and GitHub" + model.shortcuts.hint(.project))
+                .help("Git: versions, branches and GitHub" + model.shortcuts.hint(.project))
             }
             .padding(.horizontal, SidebarPinned.inset)
             .padding(.top, 14)
