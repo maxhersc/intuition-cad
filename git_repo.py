@@ -586,7 +586,9 @@ def branches(project) -> list[dict]:
             continue
         ref, short, sha, up, track, author, date, subject, mark = f[:9]
         remote = ref.startswith("refs/remotes/")
-        if remote and short.endswith("/HEAD"):
+        # origin/HEAD only says which branch GitHub opens on; git shortens
+        # it to plain "origin", so it is told by its full name.
+        if remote and (ref.endswith("/HEAD") or "/" not in short):
             continue
         if not remote:
             local.add(short)
