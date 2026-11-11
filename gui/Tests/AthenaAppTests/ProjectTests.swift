@@ -1,4 +1,6 @@
 import Foundation
+import SceneKit
+import SwiftUI
 import Testing
 @testable import AthenaApp
 
@@ -109,6 +111,105 @@ import Testing
                      "message": "This project is not on GitHub yet. Publish it first."])
         #expect(model.git.outcome == nil, "no banner for a convenience")
         #expect(model.git.designPulls.isEmpty)
+    }
+
+    /// The fixture mug, and the same mug 1.5 times as tall.
+    static func beforeAndAfter() throws -> (before: String, after: String) {
+        let before = try PartTests.fixture()
+        var root = try #require(JSONSerialization.jsonObject(
+            with: Data(contentsOf: URL(fileURLWithPath: before))) as? [String: Any])
+        var bodies = try #require(root["bodies"] as? [[String: Any]])
+        for i in bodies.indices {
+            var v = (bodies[i]["vertices"] as? [NSNumber] ?? []).map(\.doubleValue)
+            for k in stride(from: 2, to: v.count, by: 3) { v[k] *= 1.5 }
+            bodies[i]["vertices"] = v
+        }
+        root["bodies"] = bodies
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("taller-\(UUID().uuidString).json")
+        try JSONSerialization.data(withJSONObject: root).write(to: url)
+        return (before, url.path)
+    }
+
+    @MainActor @Test func theTwoPartsOfAPairTurnTogether() async throws {
+        let (a, b) = try Self.beforeAndAfter()
+        let first = try #require(PartMesh.load(path: a)), second = try #require(PartMesh.load(path: b))
+        let frame = PartFrame([first, second])
+        let link = PartLink()
+        let views = [SCNView(), SCNView()]
+        for (view, bodies) in zip(views, [first, second]) {
+            let scene = PartMesh.scene(bodies, scale: frame.scale, centre: frame.centre)
+            view.scene = scene
+            view.pointOfView = scene.rootNode.childNode(withName: "camera", recursively: false)
+            link.add(view)
+        }
+        #expect(frame.reach >= PartFrame([first]).reach, "the pair is framed by the larger part")
+        // Turn the first as the trackpad does, then let the link follow.
+        views[0].defaultCameraController.rotateBy(x: 80, y: 20)
+        views[0].pointOfView?.camera?.orthographicScale = 123
+        link.moved(from: views[0])
+        try await Task.sleep(for: .milliseconds(200))
+        let turned = try #require(views[0].pointOfView), followed = try #require(views[1].pointOfView)
+        #expect(SCNMatrix4EqualToMatrix4(turned.transform, followed.transform), "the other took its camera")
+        #expect(followed.camera?.orthographicScale == 123)
+    }
+
+    @Test func aPullRequestShowsItsDesignBeforeAndAfterAsParts() throws {
+        let model = AppModel(live: false)
+        let (a, b) = try Self.beforeAndAfter()
+        let project = Project(name: "Mugs", path: Self.folder)
+        for (sha, mesh) in [("base1", a), ("head1", b)] {
+            model.apply(["kind": "git_part", "project": Self.folder, "sha": sha, "path": "Mug.athena",
+                         "ok": true, "mesh": mesh])
+        }
+        let view = PartCompare(project: project, path: "Mug.athena", before: "base1", after: "head1", height: 300)
+            .padding(16).frame(width: 760)
+        for dark in [false, true] {
+            let rep = try #require(DesignWindowRenderTests.render(
+                model, as: "pull-compare\(dark ? "-dark" : "")", dark: dark,
+                size: CGSize(width: 760, height: 340), root: AnyView(view)))
+            #expect(rep.pixelsWide >= 760)
+        }
+    }
+
+    @Test func theGitPageDrawsAPullRequestWithItsPartsBeforeAndAfter() throws {
+        let model = AppModel(live: false)
+        let (a, b) = try Self.beforeAndAfter()
+        let project = Project(name: "Mugs", path: Self.folder)
+        model.projects.append(project)
+        model.gitProjectID = project.id
+        model.apply(Self.status())
+        model.apply(["kind": "git", "op": "pulls", "project": Self.folder, "ok": true, "message": "",
+                     "data": ["pulls": [["number": 7, "title": "Taller mug", "state": "open", "head": "taller",
+                                         "base": "main", "author": ["login": "sam"]],
+                                        ["number": 4, "title": "Wide lid", "state": "merged", "head": "wide-lid",
+                                         "base": "main", "author": ["login": "sam"]]]]])
+        model.apply(["kind": "git", "op": "pull_detail", "project": Self.folder, "ok": true, "message": "",
+                     "data": ["number": 7, "title": "Taller mug", "state": "open", "head": "taller", "base": "main",
+                              "head_sha": "head1", "base_sha": "base1", "author": ["login": "sam"],
+                              "designs": [["path": "Mug.athena", "status": "modified", "design": true, "name": "Mug",
+                                           "summary": "h 90 → 135", "lines": ["h 90 → 135"]]]]])
+        for (sha, mesh) in [("base1", a), ("head1", b)] {
+            model.apply(["kind": "git_part", "project": Self.folder, "sha": sha, "path": "Mug.athena",
+                         "ok": true, "mesh": mesh])
+        }
+        model.git.section = .pulls
+        model.git.openPull = 7
+        model.showProject = true
+        for dark in [false, true] {
+            let rep = try #require(DesignWindowRenderTests.render(model, as: "git-page\(dark ? "-dark" : "")",
+                                                                  dark: dark, size: CGSize(width: 1300, height: 900)))
+            #expect(rep.pixelsWide >= 1300)
+        }
+    }
+
+    @Test func theChangesTabHasItsOwnPlusMinusAndPullsHaveTwoSeparateButtons() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AthenaApp/ProjectView.swift"), encoding: .utf8)
+        #expect(source.contains("PlusMinusShape()"))
+        #expect(source.contains("PullStateButtons(state: $store.pullState)"))
+        #expect(!source.contains("Picker(\"\", selection: $store.pullState)"), "no segmented control for pulls")
+        #expect(source.contains("interactive: true"), "a pull request's designs are 3D parts")
     }
 
     @Test func theCommitButtonSitsRightOfExport() throws {

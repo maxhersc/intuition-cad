@@ -815,16 +815,25 @@ enum CommandHold {
 }
 
 
+/// The colours of a pull request's states, one set for the sidebar's badge and
+/// the Git page's lists: green open, purple merged, grey a draft.
+enum PullPalette {
+    static let open = Color(red: 0.25, green: 0.68, blue: 0.35)
+    static let merged = Color(red: 0.55, green: 0.38, blue: 0.87)
+
+    static func colour(state: String, draft: Bool = false) -> Color {
+        if state == "merged" { return merged }
+        if state == "open" { return draft ? .secondary : open }
+        return .secondary
+    }
+}
+
 /// A pull request's icon and number, coloured as GitHub's own states are:
 /// green open, purple merged, grey a draft.
 struct PullBadge: View {
     let pull: DesignPull
 
-    private var colour: Color {
-        if pull.draft && pull.state == "open" { return .secondary }
-        return pull.state == "merged" ? Color(red: 0.55, green: 0.38, blue: 0.87)
-                                      : Color(red: 0.25, green: 0.68, blue: 0.35)
-    }
+    private var colour: Color { PullPalette.colour(state: pull.state, draft: pull.draft) }
 
     private var word: String {
         pull.state == "merged" ? "merged" : (pull.draft ? "draft" : "open")

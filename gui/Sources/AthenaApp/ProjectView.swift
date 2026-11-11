@@ -86,7 +86,10 @@ private struct ProjectHeader: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.leading, 2)
+                        .frame(width: 22, height: 28)
                 }
+                // The whole line is the button, the arrow and the gaps too.
+                .contentShape(Rectangle())
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
@@ -208,6 +211,8 @@ private struct SectionBar: View {
                         // the one the sidebar's Git row has.
                         if s == .pulls {
                             Glyph(shape: PullRequestShape(), width: 16, height: 16, lineWidth: 1.3)
+                        } else if s == .changes {
+                            Glyph(shape: PlusMinusShape(), width: 16, height: 16, lineWidth: 1.9)
                         } else {
                             Image(systemName: s.symbol)
                         }
@@ -270,8 +275,24 @@ private struct DesignDiff: View {
     let before: String?
     let after: String
     var side: CGFloat = 132
+    /// The part before and after as 3D parts that turn together, under the
+    /// words (a pull request), instead of two small pictures beside them.
+    var interactive = false
 
     var body: some View {
+        if interactive && change.isDesign {
+            VStack(alignment: .leading, spacing: 12) {
+                details
+                PartCompare(project: project, path: change.path,
+                            before: change.status == "added" || change.status == "untracked" ? nil : before,
+                            after: change.status == "deleted" ? nil : after)
+            }
+        } else {
+            plain
+        }
+    }
+
+    private var plain: some View {
         HStack(alignment: .top, spacing: 16) {
             if change.isDesign {
                 HStack(spacing: 8) {
@@ -286,22 +307,27 @@ private struct DesignDiff: View {
             } else {
                 Image(systemName: "doc").font(.system(size: 22)).foregroundStyle(.secondary).frame(width: 40)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(change.name).font(.system(size: 15, weight: .semibold))
-                    StatusChip(status: change.status)
-                }
-                if !change.summary.isEmpty, change.lines.isEmpty {
-                    Text(change.summary).foregroundStyle(.secondary)
-                }
-                ForEach(change.lines.prefix(8), id: \.self) { line in
-                    Text("• " + line).font(.system(size: 13)).foregroundStyle(.secondary)
-                }
-                if change.lines.count > 8 {
-                    Text("and \(change.lines.count - 8) more").font(.system(size: 13)).foregroundStyle(.tertiary)
-                }
-            }
+            details
             Spacer(minLength: 0)
+        }
+    }
+
+    /// What changed, in words.
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(change.name).font(.system(size: 15, weight: .semibold))
+                StatusChip(status: change.status)
+            }
+            if !change.summary.isEmpty, change.lines.isEmpty {
+                Text(change.summary).foregroundStyle(.secondary)
+            }
+            ForEach(change.lines.prefix(8), id: \.self) { line in
+                Text("• " + line).font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            if change.lines.count > 8 {
+                Text("and \(change.lines.count - 8) more").font(.system(size: 13)).foregroundStyle(.tertiary)
+            }
         }
     }
 }
@@ -891,11 +917,8 @@ private struct PullsSection: View {
                 Notice(symbol: "exclamationmark.triangle", title: "GitHub", text: problem)
             }
             HStack {
-                Picker("", selection: $store.pullState) {
-                    Text("Open").tag("open"); Text("Closed").tag("closed")
-                }
-                .pickerStyle(.segmented).frame(width: 180).labelsHidden()
-                .onChange(of: store.pullState) { model.refreshProject() }
+                PullStateButtons(state: $store.pullState)
+                    .onChange(of: store.pullState) { model.refreshProject() }
                 Spacer()
                 Button("New Pull Request") { creating = true }.buttonStyle(BarCapsuleStyle())
             }
@@ -909,8 +932,8 @@ private struct PullsSection: View {
                         ListRow(title: "#\(p.number) \(p.title)",
                                 subtitle: "\(p.head) → \(p.base) · \(p.author) · \(GitDates.ago(p.updated))",
                                 symbol: p.state == "merged" ? "arrow.triangle.merge" : "arrow.triangle.pull",
-                                tint: p.state == "merged" ? .purple : p.state == "open" ? .green : .secondary,
-                                selected: store.openPull == p.number) {
+                                tint: PullPalette.colour(state: p.state, draft: p.draft),
+                                selected: store.openPull == p.number, pullState: p.state) {
                             store.openPull = p.number
                             model.gitSend("pull_detail", project: project, ["number": p.number])
                         }
@@ -927,17 +950,64 @@ private struct PullsSection: View {
     }
 }
 
+/// Open and Closed as two buttons of their own, not one segmented control.
+private struct PullStateButtons: View {
+    @Binding var state: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            button("Open", tag: "open") {
+                Glyph(shape: PullRequestShape(), width: 15, height: 15, lineWidth: 1.3)
+            }
+            button("Closed", tag: "closed") {
+                Image(systemName: "checkmark.circle").font(.system(size: 13, weight: .regular))
+            }
+        }
+    }
+
+    private func button<Icon: View>(_ title: String, tag: String, @ViewBuilder icon: () -> Icon) -> some View {
+        let chosen = state == tag
+        return Button { state = tag } label: {
+            HStack(spacing: 6) {
+                icon()
+                Text(title)
+            }
+            .font(.system(size: 14, weight: chosen ? .semibold : .regular))
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .background(Capsule().fill(chosen ? Color.primary.opacity(0.09) : .clear))
+            .overlay(Capsule().strokeBorder(chosen ? Color.clear : Ground.line))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(chosen ? .primary : .secondary)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 private struct ListRow: View {
     let title: String
     let subtitle: String
     let symbol: String
     let tint: Color
     let selected: Bool
+    /// A pull request's state, drawn with Athena's own pull-request or merge icon.
+    var pullState: String?
     let tap: () -> Void
     var body: some View {
         Button(action: tap) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: symbol).foregroundStyle(tint).frame(width: 18)
+                Group {
+                    if let pullState {
+                        if pullState == "merged" {
+                            Glyph(shape: MergeShape(), width: 16, height: 16, lineWidth: 1.3)
+                        } else {
+                            Glyph(shape: PullRequestShape(), width: 16, height: 16, lineWidth: 1.3)
+                        }
+                    } else {
+                        Image(systemName: symbol)
+                    }
+                }
+                .foregroundStyle(tint).frame(width: 18)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                     Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
@@ -1029,7 +1099,7 @@ private struct PullDetail: View {
                 Text("No design changes in this pull request.").foregroundStyle(.secondary)
             }
             ForEach(pr.designs) { d in
-                Card { DesignDiff(project: project, change: d, before: pr.baseSHA, after: pr.headSHA, side: 150) }
+                Card { DesignDiff(project: project, change: d, before: pr.baseSHA, after: pr.headSHA, side: 150, interactive: true) }
             }
             SectionTitle(text: "Conversation")
             Timeline(entries: pr.timeline)
@@ -1104,7 +1174,7 @@ private struct IssuesSection: View {
                         ListRow(title: "#\(i.number) \(i.title)",
                                 subtitle: "\(i.author) · \(GitDates.ago(i.updated))" + (i.comments > 0 ? " · \(i.comments) comments" : ""),
                                 symbol: i.state == "open" ? "exclamationmark.circle" : "checkmark.circle",
-                                tint: i.state == "open" ? .green : .purple,
+                                tint: i.state == "open" ? PullPalette.open : PullPalette.merged,
                                 selected: store.openIssue == i.number) {
                             store.openIssue = i.number
                             model.gitSend("issue_detail", project: project, ["number": i.number])

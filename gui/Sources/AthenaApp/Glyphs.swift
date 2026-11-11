@@ -158,6 +158,18 @@ nonisolated struct MergeShape: Shape {
     }
 }
 
+/// Changes: a plus above a minus, the sign of what was added and taken away.
+nonisolated struct PlusMinusShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let p = grid(rect, 16, 16)
+        var path = Path()
+        path.move(to: p(3.6, 4.6)); path.addLine(to: p(12.4, 4.6))
+        path.move(to: p(8, 0.4)); path.addLine(to: p(8, 8.8))
+        path.move(to: p(3.6, 13.4)); path.addLine(to: p(12.4, 13.4))
+        return path
+    }
+}
+
 /// A window with a column down one side: the sidebar (leading) or the part
 /// beside the chat (trailing). The column's side is ruled off and marked with
 /// two short lines, its contents.
