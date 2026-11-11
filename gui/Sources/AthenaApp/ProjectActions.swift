@@ -30,6 +30,7 @@ extension AppModel {
     func refreshProject() {
         guard let project = gitProject else { return }
         gitSend("status", project: project)
+        gitSend("design_pulls", project: project)
         switch git.section {
         case .changes: break
         case .history: gitSend("log", project: project)
@@ -47,12 +48,18 @@ extension AppModel {
         gitSend("status", project: project)
     }
 
+    /// Ask each project which pull request its designs are in, for the
+    /// sidebar's badges. A project that is not on GitHub answers quietly.
+    func refreshDesignPulls() {
+        for project in projects { gitSend("design_pulls", project: project) }
+    }
+
     func gitSend(_ op: String, project: Project?, _ extra: [String: Any] = [:]) {
         guard let project else { return }
         var command: [String: Any] = ["cmd": "git", "op": op, "project": project.path]
         command.merge(extra) { _, new in new }
         if !["status", "log", "branches", "pulls", "issues", "releases", "people", "part",
-             "commit_detail", "pull_detail", "issue_detail", "merge_preview"].contains(op) {
+             "commit_detail", "pull_detail", "issue_detail", "merge_preview", "design_pulls"].contains(op) {
             git.working.insert(op)
             git.outcome = nil
         }
@@ -88,6 +95,9 @@ extension AppModel {
                 if showProject, git.section == .branches { gitSend("branches", project: p) }
                 if op == "pull_merge" { gitSend("pulls", project: p, ["state": git.pullState]) }
             }
+            if op == "pull_create" || op == "pull_merge", let p = projects.first(where: {
+                ProjectStore.normal($0.path) == ProjectStore.normal(project ?? "")
+            }) { gitSend("design_pulls", project: p) }
             if op == "pull_create" || op == "pull_merge" || op == "review" || op == "comment",
                let n = git.openPull, let p = gitProject {
                 gitSend("pull_detail", project: p, ["number": n])

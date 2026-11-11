@@ -198,5 +198,19 @@ pipeline.use_project(None)
 check("with no project there is no history",
       pipeline._lead_git({"action": "status"}).startswith("REFUSED"))
 
+section("the pull request a design shows in the sidebar")
+prs = [{"number": 9, "state": "closed", "title": "Dropped", "url": "u9"},
+       {"number": 8, "state": "merged", "title": "Taller", "url": "u8"},
+       {"number": 7, "state": "open", "title": "Wide lid", "url": "u7", "draft": True},
+       {"number": 3, "state": "merged", "title": "Old", "url": "u3"}]
+shown = git_bridge.designs_in_pulls(prs, {9: ["Mug.athena"], 8: ["Mug.athena", "Lid.athena", "README.md"],
+                                          7: ["Mug.athena"], 3: ["Lid.athena", "Cup.athena"]})
+check("an open pull request wins over a newer merged one", shown["Mug.athena"]["number"] == 7)
+check("a draft is said to be one", shown["Mug.athena"]["draft"] is True)
+check("with none open, the newest merged one", shown["Lid.athena"]["number"] == 8)
+check("an older merged one still marks a design nothing newer touches", shown["Cup.athena"]["number"] == 3)
+check("a closed, unmerged one is nobody's badge", all(v["number"] != 9 for v in shown.values()))
+check("only designs get a badge", "README.md" not in shown)
+
 shutil.rmtree(TMP, ignore_errors=True)
 raise SystemExit(report(min_checks=40))

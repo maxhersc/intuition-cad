@@ -93,6 +93,24 @@ import Testing
         #expect(model.openCommand(for: design)?["reload"] as? Bool == true || model.openedThisLaunch.contains(design.id))
     }
 
+    @Test func aDesignShowsThePullRequestItsFileIsIn() {
+        let model = AppModel(live: false)
+        model.apply(["kind": "git", "op": "design_pulls", "project": Self.folder, "ok": true, "message": "",
+                     "data": ["designs": ["Mug.athena": ["number": 7, "state": "open", "title": "Wide lid"]]]])
+        let pull = model.git.pull(for: Self.folder + "/Mug.athena", in: Self.folder)
+        #expect(pull?.number == 7 && pull?.state == "open")
+        #expect(model.git.pull(for: Self.folder + "/Lid.athena", in: Self.folder) == nil, "a design no pull touches")
+        #expect(model.git.pull(for: "/elsewhere/Mug.athena", in: Self.folder) == nil, "a file outside the project")
+    }
+
+    @Test func aProjectNotOnGitHubSaysNothingAboutBadges() {
+        let model = AppModel(live: false)
+        model.apply(["kind": "git", "op": "design_pulls", "project": Self.folder, "ok": false,
+                     "message": "This project is not on GitHub yet. Publish it first."])
+        #expect(model.git.outcome == nil, "no banner for a convenience")
+        #expect(model.git.designPulls.isEmpty)
+    }
+
     @Test func theCommitButtonSitsRightOfExport() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

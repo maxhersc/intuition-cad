@@ -217,7 +217,8 @@ struct SidebarView: View {
     private func row(_ design: Design) -> some View {
         DesignRow(design: design, working: model.busySession == design.id,
                   selected: model.selection == design.id,
-                  number: model.commandHeld ? model.goToKey(design.id) : nil) {
+                  number: model.commandHeld ? model.goToKey(design.id) : nil,
+                  pull: model.git.pull(for: design.file, in: model.project(of: design)?.path)) {
             menuItems(design)
         }
         .onTapGesture { model.selection = design.id }
@@ -524,15 +525,18 @@ struct DesignRow<MenuItems: View>: View {
     var selected = false
     /// The Go key that opens it ("⌘1"), while ⌘ is held. Nil otherwise.
     var number: String?
+    /// The pull request this design's file is in, shown at the row's end.
+    var pull: DesignPull?
     @ViewBuilder var menuItems: MenuItems
     @State private var hovering: Bool
 
     init(design: Design, working: Bool, selected: Bool = false, number: String? = nil,
-         hovering: Bool = false, @ViewBuilder menuItems: () -> MenuItems) {
+         pull: DesignPull? = nil, hovering: Bool = false, @ViewBuilder menuItems: () -> MenuItems) {
         self.design = design
         self.working = working
         self.selected = selected
         self.number = number
+        self.pull = pull
         self.menuItems = menuItems()
         _hovering = State(initialValue: hovering)
     }
@@ -555,6 +559,13 @@ struct DesignRow<MenuItems: View>: View {
                     }
                 }
             Spacer(minLength: 6)
+            // Left of the Go key's place, so ⌘ held brings the key in beside
+            // it and nothing moves; under the age and the "…" on hover.
+            if let pull {
+                PullBadge(pull: pull)
+                    .padding(.trailing, 26)
+                    .opacity(hovering ? 0 : 1)
+            }
             statusMark
         }
         .font(sidebarFont)
@@ -800,5 +811,35 @@ enum CommandHold {
     static func shows(_ flags: NSEvent.ModifierFlags) -> Bool {
         let held = flags.intersection([.command, .option, .control, .shift])
         return held == .command
+    }
+}
+
+
+/// A pull request's icon and number, coloured as GitHub's own states are:
+/// green open, purple merged, grey a draft.
+struct PullBadge: View {
+    let pull: DesignPull
+
+    private var colour: Color {
+        if pull.draft && pull.state == "open" { return .secondary }
+        return pull.state == "merged" ? Color(red: 0.55, green: 0.38, blue: 0.87)
+                                      : Color(red: 0.25, green: 0.68, blue: 0.35)
+    }
+
+    private var word: String {
+        pull.state == "merged" ? "merged" : (pull.draft ? "draft" : "open")
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if pull.state == "merged" {
+                Glyph(shape: MergeShape(), width: 16, height: 16, lineWidth: 1.3).foregroundStyle(colour)
+            } else {
+                Glyph(shape: PullRequestShape(), width: 16, height: 16, lineWidth: 1.3).foregroundStyle(colour)
+            }
+            Text("\(pull.number)").foregroundStyle(.secondary).monospacedDigit()
+        }
+        .help("Pull request \(pull.number), \(word): \(pull.title)")
+        .accessibilityLabel("Pull request \(pull.number), \(word)")
     }
 }

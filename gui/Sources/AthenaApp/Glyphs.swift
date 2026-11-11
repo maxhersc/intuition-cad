@@ -139,6 +139,25 @@ nonisolated struct PullRequestShape: Shape {
     }
 }
 
+/// A merged pull request: a line between two rings on the left, and a ring on
+/// the right that the line curves into.
+nonisolated struct MergeShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let p = grid(rect, 16, 16)
+        let r = 1.9 / 16 * min(rect.width, rect.height)
+        var path = Path()
+        for c in [p(4.4, 3.4), p(4.4, 12.6), p(11.6, 8.6)] {
+            path.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+        }
+        path.move(to: p(4.4, 3.4 + 1.9))
+        path.addLine(to: p(4.4, 12.6 - 1.9))
+        path.move(to: p(4.4, 5.6))
+        path.addQuadCurve(to: p(7.4, 8.6), control: p(4.6, 8.6))
+        path.addLine(to: p(11.6 - 1.9, 8.6))
+        return path
+    }
+}
+
 /// A window with a column down one side: the sidebar (leading) or the part
 /// beside the chat (trailing). The column's side is ruled off and marked with
 /// two short lines, its contents.
