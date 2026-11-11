@@ -491,14 +491,33 @@ private struct Timeline: View {
             ForEach(entries) { t in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text(t.author).font(.system(size: 13, weight: .semibold))
+                        AuthorName(login: t.author)
                         Text(t.kind == "review" ? t.verb : "commented").foregroundStyle(.secondary)
                         if let path = t.path { Text("on \((path as NSString).lastPathComponent)").foregroundStyle(.tertiary) }
                         Text(GitDates.ago(t.date)).foregroundStyle(.tertiary)
                     }
                     .font(.system(size: 13))
-                    if !t.body.isEmpty { Text(t.body).textSelection(.enabled) }
+                    if !t.body.isEmpty { MarkdownBody(text: t.body) }
                 }
+            }
+        }
+    }
+}
+
+/// A login as GitHub shows it: an app's `name[bot]` is its name and a
+/// small "bot" tag.
+private struct AuthorName: View {
+    let login: String
+    var body: some View {
+        let bot = login.hasSuffix("[bot]")
+        HStack(spacing: 5) {
+            Text(bot ? String(login.dropLast(5)) : login).font(.system(size: 13, weight: .semibold))
+            if bot {
+                Text("bot")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .overlay(Capsule().strokeBorder(Ground.line))
             }
         }
     }
@@ -1221,7 +1240,7 @@ private struct PullDetail: View {
             }
             Text("\(pr.author) wants to merge \(pr.head) into \(pr.base) · \(pr.state)")
                 .foregroundStyle(.secondary)
-            if !pr.body.isEmpty { Text(pr.body).textSelection(.enabled) }
+            if !pr.body.isEmpty { MarkdownBody(text: pr.body) }
             if !pr.checks.isEmpty {
                 HStack(spacing: 10) {
                     ForEach(Array(pr.checks.enumerated()), id: \.offset) { _, c in
@@ -1326,7 +1345,7 @@ private struct IssuesSection: View {
                             GitHubLinkButton(url: issue.url)
                         }
                         Text("\(issue.author) · \(issue.state)").foregroundStyle(.secondary)
-                        if !issue.body.isEmpty { Text(issue.body).textSelection(.enabled) }
+                        if !issue.body.isEmpty { MarkdownBody(text: issue.body) }
                         Timeline(entries: issue.timeline)
                         ReplyBox(placeholder: "Comment", buttons: [
                             ("Comment", { t in model.gitSend("comment", project: project, ["number": issue.number, "body": t]) }),
@@ -1404,7 +1423,7 @@ private struct ReleasesSection: View {
                             Text(GitDates.ago(r.date)).foregroundStyle(.tertiary)
                             GitHubLinkButton(url: r.url)
                         }
-                        if !r.body.isEmpty { Text(r.body).foregroundStyle(.secondary) }
+                        if !r.body.isEmpty { MarkdownBody(text: r.body, secondary: true) }
                         ForEach(Array(r.assets.enumerated()), id: \.offset) { _, a in
                             Button { model.openGitHub(a.url) } label: { Label(a.name, systemImage: "shippingbox") }
                                 .buttonStyle(.link)
