@@ -562,7 +562,7 @@ EXAMPLE — the shape of the output, not a plan to reuse
 """ + json.dumps(EXAMPLE_PLAN, indent=1, ensure_ascii=False) + """
 
 Write the steps in plain engineering language, not code. The geometryAgent
-translates each step into the Fusion API.
+builds each step with the catalog actions.
 
 A STEP THAT MAKES A SOLID HAS TO SAY WHAT ITS OUTLINE IS, in numbers — see
 THE PROFILE IS THE DESIGN above. Every solid here starts as a 2-D outline, so

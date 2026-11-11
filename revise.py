@@ -572,27 +572,8 @@ def plan_edit(request: str, parameters: list[dict],
                 why=why)
 
 
-#: The script that applies an `Edit`. Rendered with `edit_script()` rather than
-#: formatted at the call site, so the one place that builds it is testable
-#: without Fusion — the discipline `llm.FRESH_DOCUMENT_SCRIPT` already follows,
-#: and the reason `fusion_selftest.py` can drive the shipped constant instead
-#: of a copy that has drifted from it.
-#:
-#: It sets `expression`, not `value`: an expression is what Fusion stores and
-#: what the state exports, and assigning the value silently drops the unit.
-EDIT_SCRIPT = '''\
-p = design.userParameters.itemByName({name!r})
-if p is None:
-    raise RuntimeError("no user parameter named {name!r} in this design")
-before = p.expression
-p.expression = {new!r}
-print("set {name!s}: " + str(before) + " -> " + str(p.expression))
-'''
 
 
-def edit_script(edit: Edit) -> str:
-    """The Fusion script for *edit*. One assignment; Fusion recomputes."""
-    return EDIT_SCRIPT.format(name=edit.name, new=edit.new)
 
 
 def moved(before: dict | None, after: dict | None) -> bool | None:

@@ -88,7 +88,6 @@ from pathlib import Path
 
 
 import budget as run_budget
-import backend
 import convergence
 import design_checks
 import edit_record
@@ -1962,16 +1961,9 @@ def _qa_block(qa: list[tuple[str, str]]) -> str:
 
 
 def _instructions(agent_name: str) -> str:
-    """The agent's standing instructions for the CAD this run builds in.
-
-    Only the two builders differ by backend: they are the agents that write
-    for the CAD, and a Fusion cheatsheet handed to a builder driving the
-    kernel is 60 KB teaching an API that is not there.
-    """
-    module = agents.AGENTS[agent_name]
-    if backend.is_kernel():
-        return getattr(module, "KERNEL_INSTRUCTIONS", module.INSTRUCTIONS)
-    return module.INSTRUCTIONS
+    """The agent's standing instructions. One set per agent since Fusion
+    was removed: its builders' cheatsheet taught an API that is not there."""
+    return agents.AGENTS[agent_name].INSTRUCTIONS
 
 
 def _standing_text(agent_name: str) -> str:
@@ -4480,61 +4472,8 @@ FRESH_DOCUMENT = os.environ.get(
     "AI_CAD_FRESH_DOCUMENT", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
-#: Whether a run checks the RUNNING add-in before it builds anything.
-#: `AI_CAD_CHECK_ADDIN=0` for someone deliberately on an older bridge.
-CHECK_ADDIN = os.environ.get("AI_CAD_CHECK_ADDIN", "1").strip().lower() \
-              in {"1", "true", "yes", "on"}
 
 
-def check_addin_current() -> None:
-    """Fail fast when the RUNNING add-in is behind this checkout.
-
-    `ensure_fusion_ready` only checks that `fusion_response.json` EXISTS — that
-    the add-in ran at some point, not that the copy Fusion is holding is the
-    one this checkout expects. The difference is a whole error class:
-    `missing_injected_helper` is purely reactive, firing only after a script
-    has already failed, and `HELPER_PROBE` has always been able to answer this
-    outright but lived in `fusion_selftest.py`, which no run calls.
-
-    The record carries **18 `NameError: poly / profile_of` failures across 6
-    runs**, each discovered one wasted build step at a time at a measured
-    60-1000 s per step. That is the cheap half of the cost. The expensive half
-    is silent: a stale bridge also omits `bbox_fill` and `base_footprint_mm2`
-    from the state it exports, which makes **D4 and D6 inert** — the run goes
-    on reporting a design-check coverage it no longer has, and 7/9 MEASURED
-    quietly becomes 5/9. CLAUDE.md already calls this one root cause that looks
-    like three bugs; nothing made a run look.
-
-    RAISES rather than warning, which is not this file's usual bargain. A
-    missing file picker costs a dialog and a missing `caffeinate` costs a sleep
-    timer, so both degrade; a stale bridge costs the whole run and the fix is
-    ten seconds of Stop/Run. Warning instead would put the notice on screen and
-    then spend the next 36-61 minutes anyway, since the user cannot repair the
-    add-in without stopping the run they just started.
-
-    SILENT whenever the probe cannot actually tell, and the two cases are
-    deliberately different: `[]` means asked-and-fine, `None` means no answer
-    came back. Only a positive report of missing names stops a run — a bridge
-    error here is left to `refresh_state` a moment later, which says something
-    more useful about it than this function could.
-    """
-    if not CHECK_ADDIN or backend.is_kernel():
-        # The kernel runs this checkout's own `kernel/`, loaded when the
-        # process starts: there is no second copy to be behind.
-        return
-    names = sorted(llm.FUSION_SCRIPT_GLOBALS)
-    try:
-        response = run_script_in_fusion(llm.HELPER_PROBE_SCRIPT % (names,))
-    except PipelineCancelled:
-        raise
-    except Exception:               # noqa: BLE001 — a bridge fault is not this
-        return                      # function's to diagnose; see the docstring
-    if response.get("status") != "success":
-        return
-    missing = llm.missing_bridge_helpers(response.get("stdout", ""))
-    if not missing:                 # [] is fine, None is "could not tell"
-        return
-    raise PipelineError(llm.stale_addin_note(missing[0]))
 
 
 def start_in_clean_document(ctx: PipelineContext) -> str:
@@ -4568,79 +4507,15 @@ def start_in_clean_document(ctx: PipelineContext) -> str:
     if not FRESH_DOCUMENT:
         return ""
     leftovers = llm.document_leftovers(ctx.state)
-    if backend.is_kernel():
-        # The kernel has no startup document to inherit and no design intent
-        # to switch: a new design is one request, and it cannot fail to become
-        # the active one.
-        if not leftovers:
-            return ""
-        llm.send_request_to_fusion("new_document")
-        ctx.refresh_state()
-        return (f"Started a new design: the open one already held "
-                f"{', '.join(leftovers)}.")
+    # The kernel has no startup document to inherit and no design intent
+    # to switch: a new design is one request, and it cannot fail to become
+    # the active one.
     if not leftovers:
-        # EMPTY IS NOT THE SAME AS USABLE. Fusion 2705 opens its startup document
-        # with Part intent, which refuses a second component, and a run that found
-        # it empty used to build straight into it: 20260915_164001's make_component
-        # failed "Part Design documents can only contain one component", taking
-        # every hinge, filed part and joint with it. The switch costs one bridge
-        # round trip and says nothing when the design is already fine.
-        return _intent_note(run_script_in_fusion(llm.HYBRID_INTENT_SCRIPT))
-
-    response = run_script_in_fusion(llm.FRESH_DOCUMENT_SCRIPT)
-    if response.get("status") != "success":
-        # Not fatal: the build can still proceed, it just inherits the mess.
-        # Say so plainly rather than letting a silent failure look like a
-        # clean sheet, which is the exact confusion this function exists for.
-        return ("Could not open a clean document — this run will build on top "
-                f"of {', '.join(leftovers)} already in the design, and names "
-                "and parameters may collide with them.")
-
-    if "COULD NOT ACTIVATE" in (response.get("stdout") or ""):
-        # The script ran without raising, but Fusion never brought the new
-        # document forward even after FRESH_DOCUMENT_SCRIPT's own bounded
-        # retry -- found live, and intermittent: the identical call activates
-        # immediately on some runs and not on others. Reported honestly
-        # rather than as the clean sheet this function's whole job is to
-        # guarantee.
-        return ("Fusion created a new document but never made it active — "
-                f"this run will build on top of {', '.join(leftovers)} "
-                "already in the design, and names and parameters may "
-                "collide with them.")
-
-    # The add-in exports state from the design handle it captured BEFORE the
-    # script ran, so this response still describes the old document. Re-read.
-    ctx.refresh_state()
-    note = (f"Started a new Fusion document: the open one already held "
-            f"{', '.join(leftovers)}, and building on top of that collides "
-            f"with its parameter and body names. Nothing there was deleted.")
-    extra = _intent_note(response)
-    return note + (" " + extra if extra else "")
-
-
-def _intent_note(response: dict) -> str:
-    """What the design-intent switch did, for the user — or "" when nothing needed saying.
-
-    Silent when the design was already Hybrid or Assembly, or on a Fusion with no
-    design intent at all. A switch that did not take is reported, because a Part
-    design then refuses the first `make_component` forty minutes into the run.
-    """
-    out = (response or {}).get("stdout") or ""
-    if "DESIGN INTENT: Part -> Hybrid" in out:
-        return ("Switched the design from Part to Hybrid intent, so parts can be "
-                "filed and jointed.")
-    if "DESIGN INTENT STILL PART" in out or "DESIGN INTENT NOT CHANGED" in out:
-        return ("This document has Part design intent and could not be switched to "
-                "Hybrid — filing parts or adding joints will fail in it. Open a new "
-                "design and run again.")
-    if (response or {}).get("status") not in (None, "success"):
         return ""
-    return ""
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Builder loop (geometryAgent)
-# ═══════════════════════════════════════════════════════════════════════════
+    llm.send_request_to_fusion("new_document")
+    ctx.refresh_state()
+    return (f"Started a new design: the open one already held "
+            f"{', '.join(leftovers)}.")
 
 def _pieces_block(ctx: PipelineContext) -> str:
     """What solids this plan makes, and which of them are in the document now.
@@ -5504,11 +5379,13 @@ _FINISHING_LADDER = (
 def _finishing_failure(script: str) -> bool:
     """The failing script was breaking edges — a fillet or a chamfer.
 
-    Read off the Fusion collection the script calls, which is what every
-    catalog finishing template and every hand-written fillet or chamfer has in
-    common, rather than off the error text, which varies.
+    Read off the kernel operation the script calls (`ops.fillet_edges`,
+    `ops.chamfer_edges`; a hand-written script's `makeFillet` / `makeChamfer`),
+    rather than off the error text, which varies. It read Fusion's
+    `filletFeatures` until Fusion was removed, and so never fired on the kernel.
     """
-    return any(m in (script or "") for m in ("filletFeatures", "chamferFeatures"))
+    return any(m in (script or "") for m in (
+        "ops.fillet_edges", "ops.chamfer_edges", ".makeFillet(", ".makeChamfer("))
 
 
 def _retry_block(steps: list[dict], state: dict | None = None,
@@ -8008,11 +7885,11 @@ def stage_materials_planning(ctx: PipelineContext, log=None,
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _canonical_material(name: str) -> str:
-    """The plan's material spelt as Fusion's library spells it, when it is one
+    """The plan's material spelt as the kernel's list spells it, when it is one
     of the names the planner was offered. Anything else is passed through
-    untouched: the library may hold it even though the shortlist does not."""
+    untouched: `ops.set_material` matches loosely and names the closest."""
     wanted = " ".join(str(name).split()).casefold()
-    for known in agents.AGENTS["materialsPlanningAgent"].FUSION_MATERIALS:
+    for known in agents.AGENTS["materialsPlanningAgent"].KERNEL_MATERIALS:
         if known.casefold() == wanted:
             return known
     return str(name).strip()
@@ -8027,44 +7904,7 @@ def _material_script(name: str) -> str:
     five minutes, first on a library name it had guessed wrong and then on a
     material that did not exist, and never called `done`.
     """
-    if backend.is_kernel():
-        return f"ops.set_material(material={name!r})"
-    return (
-        f"target = {json.dumps(name)}\n"
-        "found = None\n"
-        "for i in range(app.materialLibraries.count):\n"
-        "    found = app.materialLibraries.item(i).materials.itemByName(target)\n"
-        "    if found is not None:\n"
-        "        break\n"
-        "if found is None:\n"
-        "    import difflib\n"
-        "    names = {}\n"
-        "    for i in range(app.materialLibraries.count):\n"
-        "        lib = app.materialLibraries.item(i)\n"
-        "        for j in range(lib.materials.count):\n"
-        "            names[lib.materials.item(j).name] = lib.materials.item(j)\n"
-        "    near = difflib.get_close_matches(target, list(names), n=1, cutoff=0.9)\n"
-        "    if not near:\n"
-        "        raise RuntimeError('no material named ' + repr(target) + "
-        "' in any Fusion material library')\n"
-        "    found = names[near[0]]\n"
-        "    print('NOTE: no material named ' + repr(target) + "
-        "'; using the nearest, ' + repr(near[0]))\n"
-        "bodies = list(root.bRepBodies)\n"
-        "for occ in root.allOccurrences:\n"
-        "    bodies.extend(occ.component.bRepBodies)\n"
-        "seen = set()\n"
-        "for body in bodies:\n"
-        "    if body.entityToken in seen:\n"
-        "        continue\n"
-        "    seen.add(body.entityToken)\n"
-        "    body.material = found\n"
-        "    if body.material is None or body.material.name != found.name:\n"
-        "        raise RuntimeError('the material did not take on ' + body.name)\n"
-        "    print('Applied ' + found.name + ' to ' + body.name)\n"
-        "if not seen:\n"
-        "    raise RuntimeError('there is no body to give a material to')\n"
-    )
+    return f"ops.set_material(material={name!r})"
 
 
 def stage_materials(ctx: PipelineContext, log) -> None:
@@ -8098,8 +7938,7 @@ def stage_materials(ctx: PipelineContext, log) -> None:
     # success there is the read-back. Fusion's assignment can fail silently,
     # which is why the script prints what each body holds afterwards and the
     # stage believes only that.
-    ok = status == "success" and (backend.is_kernel()
-                                  or "Applied" in stdout_text)
+    ok = status == "success"
     emit("script_result", ok=ok, stdout=stdout_text,
          error=response.get("error"))
     emit("state", state=ctx.state, state_text=ctx.state_text)
@@ -8609,80 +8448,14 @@ def try_parametric_edit(request: str,
         if replayed is not None:
             return replayed
 
-    if backend.is_kernel():
-        # Said BEFORE a run is announced. Athena's own CAD models directly: a
-        # parameter is a recorded number and no solid is recomputed from it,
-        # so setting one changes nothing (CAD_BACKEND.md, decision 5). Left to
-        # fall through, this announced a run, failed preflight on a script
-        # written for Fusion, and the full pipeline then announced a second.
-        emit("note", text=f"{edit.why}. Athena's own CAD cannot change one "
-                          f"parameter and recompute the part yet, so the part "
-                          f"is being rebuilt with {edit.name} = {edit.new}.")
-        return None
-
-    emit("pipeline_start", brief=request)
-    _stage_banner("Editing parameter", "harness")
-    emit("note", text=f"{edit.why}. Setting {edit.name} = {edit.new} "
-                      f"(was {edit.old}).")
-
-    before = state
-    run_dir = llm.create_run_log_dir(request)
-    script = revise.edit_script(edit)
-    problem = llm.check_script(script)
-    if problem:
-        # The script is a constant with one substituted name, so this should be
-        # unreachable — but a preflight that is never consulted is a preflight
-        # that silently stops covering the one script nobody reviews.
-        emit("note", text=f"The edit script did not pass preflight: {problem}")
-        return None
-
-    response = run_script_in_fusion(script)
-    if response.get("status") != "success":
-        emit("note", text="The parameter change failed in Fusion — running the "
-                          "full pipeline instead.")
-        _write_edit_log(run_dir, request, edit, "failed",
-                        str(response.get("error", "")))
-        return None
-
-    after_state = get_fusion_state().get("state", {})
-    state_text = format_state_for_prompt(after_state)
-    emit("state", state=after_state, state_text=state_text)
-    if response.get("render_updated"):
-        emit("render")
-
-    notes: list[str] = []
-    if revise.moved(before, after_state) is False:
-        notes.append(f"WARNING: {edit.name} changed but the geometry did not — "
-                     f"no feature in this design uses that parameter, so the "
-                     f"part is unchanged. Ask again and the full pipeline will "
-                     f"rebuild it.")
-
-    # `blocking_texts`, not `render`: that one formats for a PROMPT and appends
-    # the instruction telling an agent what to do about a FAIL, which is not
-    # something to put in front of a user.
-    findings = design_checks.check_geometry(None, after_state, requirements)
-    blocking = design_checks.blocking_texts(findings)
-    notes.extend(blocking)
-
-    for note in notes:
-        emit("note", text=note)
-
-    summary = (f"Set {edit.name} to {edit.new} (was {edit.old}) and recomputed "
-               f"— no rebuild needed.")
-    if blocking:
-        summary += (f" {len(blocking)} measured check(s) now fail; say what to "
-                    f"change, or ask for a rebuild.")
-    _write_edit_log(run_dir, request, edit, "applied", "\n".join(notes))
-    if session is not None:
-        moved = design_session.compare(design_session.snapshot(before),
-                                       after_state).parameters
-        session.plan, lines = design_session.fold_parameters(session.plan, moved)
-        session.add_note(f"fast edit: {edit.name} {edit.old} -> {edit.new} "
-                         f"(\"{request.strip()[:80]}\")")
-        session.snapshot = design_session.snapshot(after_state)
-        design_session.save(session, run_dir)
-    emit("pipeline_done", summary=summary)
-    return summary
+    # Said BEFORE a run is announced. Athena's own CAD models directly: a
+    # parameter is a recorded number and no solid is recomputed from it, so
+    # setting one changes nothing (CAD_BACKEND.md, decision 5). A recipe that
+    # reads the parameter is replayed above; anything else is rebuilt.
+    emit("note", text=f"{edit.why}. Athena's own CAD cannot change one "
+                      f"parameter and recompute the part yet, so the part "
+                      f"is being rebuilt with {edit.name} = {edit.new}.")
+    return None
 
 
 _MM_VALUE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*mm\s*$")
@@ -8933,7 +8706,7 @@ def _replay_edit(request: str, edit: "revise.Edit",
         response = run_script_in_fusion(_material_script(material))
         after_state = response.get("state") or after_state
         if not (response.get("status") == "success"
-                and (backend.is_kernel() or "Applied" in (response.get("stdout") or ""))):
+                ):
             notes.append(f"{material} could not be applied to the rebuilt "
                          f"bodies; they have the default material.")
 
@@ -9108,11 +8881,6 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
     try:
         if reference_image is not None and Path(reference_image).exists():
             emit("note", text=_using_reference_note(ctx))
-        # BEFORE any document is created or any agent is called: a run against
-        # a stale bridge is not the run that was asked for, and every minute
-        # spent finding that out one failed script at a time is a minute the
-        # user does not get back. See check_addin_current.
-        check_addin_current()
         ctx.refresh_state()
         # Before the first `state` event, deliberately: the GUI records its
         # revert baseline from that event, so it has to describe the document
@@ -9773,8 +9541,7 @@ def build_amendment(ctx: PipelineContext, base_plan: dict, base_recipe: list,
 def _apply_material(material: str) -> bool:
     """Give the bodies *material* again, as a replay leaves new bodies bare."""
     response = run_script_in_fusion(_material_script(material))
-    return (response.get("status") == "success"
-            and (backend.is_kernel() or "Applied" in (response.get("stdout") or "")))
+    return response.get("status") == "success"
 
 
 def _dry_render(entry: dict, plan: dict, state: dict) -> str:

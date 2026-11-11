@@ -61,7 +61,7 @@ struct SettingsSearchTests {
     @Test func thePanesDrawTheIndexesTitles() throws {
         let source = try String(contentsOf: ShortcutTests.sources.appendingPathComponent("SettingsView.swift"),
                                 encoding: .utf8)
-        for name in ["projectFolder", "python", "restart", "keepAwake", "modelsInUse", "apiKey", "kernel", "fusion"] {
+        for name in ["projectFolder", "python", "restart", "keepAwake", "modelsInUse", "apiKey", "kernel"] {
             #expect(source.contains("SettingsIndex.\(name).title"), "\(name)'s row is drawn from the index")
             #expect(source.contains(".\(name)]") || source.contains(".\(name),") || source.contains("entry: .\(name)"),
                     "\(name)'s row is hidden by the search")

@@ -11,6 +11,7 @@ Sections in this file:
 - A transient gateway failure does not kill a run
 - The reference photo had no way in, and everything built on it ran empty
 - A provider is not a model name
+- The NVIDIA provider
 
 
 ## The Mac app
@@ -636,3 +637,77 @@ asks once more on it. A model that always answers empty fails the second
 sample with the same diagnosis as before. One that did it once gets its
 answer, at the cost of one call. `test_model_contract` drives both through a
 fake client, and a single attempt fails it.
+
+## The NVIDIA provider
+
+Moved here verbatim from `CLAUDE.md` on 2026-11-11, when Claude became the
+default for every agent and NVIDIA an opt-in (`AI_CAD_PROVIDER=nvidia`).
+
+
+Provider is NVIDIA's free, OpenAI-compatible endpoint (`build.nvidia.com`), via
+the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
+
+- `NVIDIA_API_KEY` — required, `nvapi-...`
+- `NVIDIA_MODEL` — reasoning agents (default `nvidia/nemotron-3.5-super-vl-120b-a12b`,
+  a **reasoning** model; see **The loop has to close** below for what settled
+  it). `NVIDIA_NO_THINK` defaults on and sends a `/no_think` turn, which **this
+  model ignores**: it reasons on every call either way (measured 2026-10-08 on
+  its predecessor, 10,487 of a planner call's 11,875 output tokens; measured
+  2026-10-23 on this one, 15,287 of 17,015 with the turn and 14,355 of 16,754
+  without it). Read whether a run reasoned
+  from the reasoning column of `summary.txt`'s cost table and the ledger's
+  `reasoning_tokens`, never from the flag; see **The no-think turn never
+  switched reasoning off** in `docs/notes/budgets-and-measurement.md`. The
+  default was `nvidia/nemotron-3-super-120b-a12b` until 2026-10-23, when it
+  began answering 404 `Function ...: Not found for account` on the project's
+  key (it had worked on 10-21). That is the not-enabled failure below, not a
+  410, so the replacement is the same-size model the account can reach:
+  `model_bench.py` passes it 3/3 on the plan checks and the other reachable
+  candidates were `nemotron-3-ultra-550b-a55b` (2/3, bigger) and
+  `nemotron-3.5-lightning-30b-a3b` (smaller). Its reasoning arrives in
+  `reasoning_content`, separate from `content`, unlike its predecessor, which
+  reasoned in prose inside `content`. `chat_template_kwargs={"enable_thinking":
+  False}` does switch it off (611 tokens, 5 s, against 16,754 tokens, 124 s on
+  the same planner call); nothing sends it yet
+- `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent),
+  default: same as `NVIDIA_MODEL` (see below for why)
+- `NVIDIA_VISION_MODEL` — review agents that see the render
+  (default `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`). Probed on 2026-10-14
+  with a test image: `meta/llama-3.2-90b-vision-instruct` and
+  `meta/llama-3.2-11b-vision-instruct` also answered correctly on the free key,
+  but the omni model had the steadiest latency. Still not benchmarked on a real
+  render — see **The vision model was never benchmarked** below, and
+  `python model_bench.py --vision`.
+- `NVIDIA_BASE_URL` — override the endpoint
+
+The free tier is **flaky and slow**: requests can queue for minutes and the
+gateway sometimes returns 504. The code already handles this — client retries
+are bumped, and a failed vision call **falls back to a text-only review** rather
+than aborting the run. Don't treat slowness as a bug by default.
+
+NVIDIA also **retires models outright** — a retired model returns HTTP 410
+Gone with an explicit end-of-life date, not a slow/flaky response. If you see
+a 410, the model itself is gone, not just unreachable: pick a replacement from
+https://build.nvidia.com and update the relevant env var default in `llm.py`
+(and `.env.example` / README).
+
+A **different** failure looks like `404 - {"detail": "Function '<uuid>': Not
+found for account '<id>'"}`. This means the model exists and is documented,
+but isn't enabled for the calling account — being listed on
+build.nvidia.com/docs doesn't guarantee every free-tier account can actually
+invoke it. Don't treat this the same as a 410; the fix isn't "find the
+successor," it's "find a model this account can actually reach" (check the
+account's own build.nvidia.com dashboard).
+
+`NVIDIA_CODE_MODEL` **no longer has a hardcoded coder-model default**, because
+chasing NVIDIA's newest flagship coder release for it kept failing: 
+`qwen/qwen2.5-coder-32b-instruct` (EOL) → `qwen/qwen3-coder-480b-a35b-instruct`
+(EOL'd 2026-06-11 after only ~a month as the default here) →
+`moonshotai/kimi-k2.6` (documented, but 404'd — not enabled for the account
+this was tested against). It now defaults to whatever `NVIDIA_MODEL` is set
+to, since that one is known to work. If you want code-specialization back,
+set `NVIDIA_CODE_MODEL` to a coder model *you've confirmed your own account
+can reach* — don't just swap in another new-looking name from the catalog
+without a way to verify it actually works, since docs existence isn't
+sufficient (see above).
+

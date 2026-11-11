@@ -446,35 +446,9 @@ check("a session with no design reads nothing at all",
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-section("the real fast path folds its edit into the session")
-
-pipeline._sessions.clear()
-edit_state = {**STATE, "parameters": [{"name": "body_height", "value_mm": 95.0,
-                                       "expression": "95 mm"}]}
-after_state = {**STATE, "bodies": [{**STATE["bodies"][0], "volume_cm3": 111.0}],
-               "parameters": [{"name": "body_height", "value_mm": 115.0,
-                               "expression": "115 mm"}]}
-states = iter([edit_state, after_state])
-pipeline.get_fusion_state = lambda *a, **k: {"state": next(states)}
-pipeline.run_script_in_fusion = lambda script: {"status": "success", "stdout": "",
-                                                "render_updated": False}
-fast = pipeline.get_session("gui-1")
-calls = {"n": 0}
-real_decision = pipeline.get_agent_decision
-pipeline.get_agent_decision = lambda *a, **k: calls.__setitem__("n", calls["n"] + 1)
-history: list = []
-pipeline.handle_input("make it 20 mm taller", history, session="gui-1")
-pipeline.get_agent_decision = real_decision
-check("the edit cost no agent call", calls["n"] == 0)
-check("the session's plan carries the new value",
-      fast.plan["parameters"][0]["value_mm"] == 115.0, fast.plan["parameters"])
-check("  and its snapshot is the edited document",
-      fast.snapshot["parameters"]["body_height"]["value_mm"] == 115.0)
-check("  and it was saved into the edit's own run directory",
-      (logs / fast.last_run / "summary.txt").read_text().startswith("PARAMETRIC EDIT")
-      and (logs / fast.last_run / "context.json").exists())
-check("  so a restart sees it",
-      S.load("gui-1", logs).plan["parameters"][0]["value_mm"] == 115.0)
+# The fast path that set one Fusion parameter and recomputed was removed with
+# Fusion; on the kernel an edit replays the recipe (`test_rewind`,
+# `test_kernel_pipeline`), which this module's recipe section below covers.
 check("the one-global memory it replaces is gone",
       not hasattr(pipeline, "_last_requirements"))
 

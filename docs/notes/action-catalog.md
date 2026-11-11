@@ -99,23 +99,25 @@ be true and so "succeeded" having done nothing.
 - **The catalog defines what the system can build.** Seeding it thinly makes
   the machine reliable and narrow, and that trade is the reason the bounce path
   exists at all: it is how you find out which action to write next. It now
-  holds thirty-seven: `user_parameters`, `extrude_rectangle`, `extrude_polygon`,
-  `shell_body`, `fillet_edges`, `chamfer_edges`, `hole`,
-  `cut_pocket`, `slot_cut`, `groove`, `flute_band`,
-  `counterbore`, `combine`, `pattern_rectangular`, `loft`,
-  `make_component`, `unfile_component`, `joint`, `joint_limit`, `pin_socket`,
-  `extrude_outline`, `revolve_outline`, `extrude_ellipse`, `face_pocket`,
-  `emboss_text`, `pattern_circular`, `perforate_surface`, `radial_ribs`,
-  `angled_cut`, `rod`, `hinge`, `delete_bodies`, `spur_gear`, `motion_link`,
-  `gear_train`, `stack_gear`, `assemble_gears`.
+  holds fifty-one: `user_parameters`, `extrude_rectangle`, `extrude_polygon`,
+  `shell_body`, `sweep`, `extrude_profile`, `revolve_section`,
+  `loft_sections`, `drill`, `mirror`, `transform`, `split`, `pattern_along`,
+  `offset_body`, `thicken`, `draft`, `text_on_face`, `place_part`,
+  `fillet_edges`, `chamfer_edges`, `hole`, `cut_pocket`, `slot_cut`, `groove`,
+  `flute_band`, `counterbore`, `combine`, `delete_bodies`,
+  `pattern_rectangular`, `loft`, `make_component`, `unfile_component`,
+  `joint`, `joint_limit`, `pin_socket`, `rod`, `hinge`, `extrude_outline`,
+  `revolve_outline`, `extrude_ellipse`, `face_pocket`, `emboss_text`,
+  `pattern_circular`, `perforate_surface`, `radial_ribs`, `angled_cut`,
+  `spur_gear`, `stack_gear`, `motion_link`, `gear_train`, `assemble_gears`.
   **This list is checked against `fusion_actions.ids()` by
   `test_contracts`**, because it went stale twice — once at six actions and
   once at thirteen — and both times the prose was the only record of what the
   system could build, so nothing noticed.
-  **Fusion is frozen (MAX-57):** the thirty-seven above are the last actions
-  that get a Fusion template. A later one is `kernel_only` and appears only
-  when the backend is the kernel, so `fusion_actions.ids()` on Fusion stays at
-  thirty-seven; `tests/test_fusion_freeze.py` pins the set.
+  **Fusion was removed on 2026-11-11 (CAD_BACKEND.md section 11):** every
+  action is one call into the kernel's `ops.py`, and none has a Fusion
+  template any more (`test_backend` pins that). Fusion had been frozen at
+  thirty-seven actions since MAX-57.
 - **revolve_curved_profile is the only action that can build a CURVE.**
   Until it landed the whole buildable vocabulary was straight-sided —
   revolve_profile renders a four-point frustum and `loft` blends two circles
@@ -497,10 +499,13 @@ went stale is the point:
 
 | | when `_trim_recipes` landed | actions-only, 2026-10-07 |
 |---|---|---|
-| the cheatsheet | 42,405 | **10,911** |
-| the whole builder prompt, prose plan | 42,405 | **41,709** (was 46,046 until the vessel makers left on 2026-10-28, 48,973 before the old sweep_handle left on 2026-10-27; 103,176 on 2026-10-02) |
-| fully marked | 27,879 (**34%** off) | 41,709 (was 46,046 before the vessel makers were removed, 48,973 before the old sweep_handle was, 82,856 on 2026-10-02; every slot of every action is shown) |
+| the cheatsheet | 42,405 | **11,329** |
+| the whole builder prompt, prose plan | 42,405 | **58,382** (41,709 on Fusion's 37 actions until 2026-11-11, when the kernel's 51 became the only catalog; was 46,046 until the vessel makers left on 2026-10-28, 48,973 before the old sweep_handle left on 2026-10-27; 103,176 on 2026-10-02) |
+| fully marked | 27,879 (**34%** off) | 58,382 (41,709 on Fusion's 37 actions until 2026-11-11; was 46,046 before the vessel makers were removed, 48,973 before the old sweep_handle was, 82,856 on 2026-10-02; every slot of every action is shown) |
 | the share no rule could cut | about a third | no longer applies — nothing is trimmed |
+
+The cheatsheet was 10,911 on Fusion's 37 actions until 2026-11-11, when the
+kernel's catalog became the only one.
 
 The actions-only column was 9,885 / 43,568 / 43,568 until 2026-10-09, when
 the builder was taught `rewind` and the all-or-nothing batch, and 46,373 until

@@ -180,7 +180,6 @@ private struct GeneralSettings: View {
     @Environment(\.settingsQuery) private var query
     @AppStorage("projectPath") private var projectPath = ""
     @AppStorage("pythonPath") private var pythonPath = ""
-    @State private var confirmInstall = false
 
     var body: some View {
         @Bindable var model = model
@@ -238,45 +237,8 @@ private struct GeneralSettings: View {
                     }
                 }
             }
-            if !model.cad.isKernel && SettingsIndex.any([.fusion], query) {
-                fusionSection
-            }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Point Fusion's add-in at this folder?", isPresented: $confirmInstall) {
-            Button("Install Add-in") { model.installAddin() }
-        } message: {
-            Text("This replaces the installed Athena Action Runner with the copy in \(model.root).")
-        }
-    }
-
-    /// Only while the pipeline is building in Fusion because the kernel is
-    /// missing: Fusion is frozen and on its way out (`CAD_BACKEND.md` §11).
-    private var fusionSection: some View {
-        Section {
-            row("Add-in installed", model.fusion.installed)
-            row("Watching this project folder", model.fusion.matches)
-            row("Fusion has answered", model.fusion.responded)
-            if !model.fusion.watching.isEmpty && !model.fusion.matches {
-                SettingLine("Watching", detail: model.fusion.watching.joined(separator: ", "))
-            }
-            HStack {
-                Button("Check Again") { model.refreshStatus() }
-                Spacer()
-                Button("Point the Add-in Here…") { confirmInstall = true }
-            }
-            if let output = model.installOutput {
-                Text(output)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-        } header: {
-            Text(SettingsIndex.fusion.title)
-        } footer: {
-            Text("Until Athena's CAD is on this Mac, designs are built in Fusion. In Fusion, choose Utilities > Add-Ins, select Athena Action Runner, then Stop and Run.")
-                .foregroundStyle(.secondary)
-        }
     }
 
     private func row(_ title: String, _ ok: Bool) -> some View {

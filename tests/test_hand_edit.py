@@ -103,8 +103,6 @@ check("a value that is not a number is refused",
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("a body moved by a vector")
-check("on Fusion (frozen, no `transform`) it is refused in words, not as a catalog error",
-      is_refusal(he.move(RECIPE, PLAN, STATE, "Lid", 5), "kernel", "frozen"))
 os.environ["AI_CAD_BACKEND"] = "kernel"
 got = he.move(RECIPE, PLAN, STATE, "Lid", 5, 0, -2.5)
 change = got.changes[0] if isinstance(got, he.Plan) else {}

@@ -74,7 +74,6 @@ import types
 from dataclasses import dataclass, field
 
 import anthropic_client as AC
-import backend
 import contract as contract_mod
 import delegate
 import kernel_pool
@@ -634,9 +633,6 @@ class Tree:
                         f"cap is {self.caps.live}. `wait` for one to finish."), True
             needs_member = role == LEAD or kind in delegate.KERNEL_KINDS
             if needs_member:
-                if not backend.is_kernel():
-                    return ("REFUSED: a lead, a build, a component or a diagnose "
-                            "needs Athena's own CAD."), True
                 if self.holders >= self.pool().size:
                     return (f"REFUSED: all {self.pool().size} pool kernels are "
                             f"held by running agents (AI_CAD_KERNEL_POOL "

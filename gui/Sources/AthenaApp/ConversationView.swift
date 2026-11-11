@@ -867,12 +867,11 @@ struct DetailRow: View {
 // MARK: - Status
 
 /// The one thing standing between the user and a working run, if anything:
-/// the pipeline process, the API key, or Fusion. One banner at a time.
+/// the pipeline process, the API key, or the CAD kernel. One banner at a time.
 struct StatusBanner: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
-    @State private var confirmInstall = false
 
     var body: some View {
         if let problem {
@@ -890,11 +889,6 @@ struct StatusBanner: View {
             .font(.system(size: 15))
             .padding(12)
             .card()
-            .confirmationDialog("Point Fusion's add-in at this folder?", isPresented: $confirmInstall) {
-                Button("Install Add-in") { model.installAddin() }
-            } message: {
-                Text("This replaces the installed Athena Action Runner with the copy in \(model.root). Afterwards, in Fusion choose Utilities > Add-Ins, select Athena Action Runner, then Stop and Run.")
-            }
         }
     }
 
@@ -903,7 +897,7 @@ struct StatusBanner: View {
         var symbol: String
         var title: String
         var detail: String
-        enum Kind { case bridge, key, addinElsewhere, addinMissing, fusionSilent }
+        enum Kind { case bridge, key, kernelMissing }
     }
 
     private var problem: Problem? {
@@ -924,19 +918,10 @@ struct StatusBanner: View {
                            title: "Add your Anthropic API key to run designs",
                            detail: "Get a key at console.anthropic.com, or try the demo.")
         }
-        if !model.fusion.matches {
-            if model.fusion.installed {
-                return Problem(kind: .addinElsewhere, symbol: "cube",
-                               title: "Fusion's add-in is watching another folder",
-                               detail: model.fusion.watching.joined(separator: ", "))
-            }
-            return Problem(kind: .addinMissing, symbol: "cube",
-                           title: "The Fusion add-in isn't installed", detail: "")
-        }
-        if !model.fusion.responded {
-            return Problem(kind: .fusionSilent, symbol: "cube",
-                           title: "Fusion hasn't answered yet",
-                           detail: "Open Fusion, then Utilities > Add-Ins > Athena Action Runner > Run.")
+        if !model.cad.kernelFound {
+            return Problem(kind: .kernelMissing, symbol: "cube",
+                           title: "Athena's CAD isn't on this Mac",
+                           detail: model.cad.hint)
         }
         return nil
     }
@@ -949,9 +934,7 @@ struct StatusBanner: View {
         case .key:
             Button { model.runDemo() } label: { Text("Try the Demo").font(baseFont) }
             Button { openSettings() } label: { Text("Open Settings").font(baseFont) }
-        case .addinElsewhere, .addinMissing:
-            Button { confirmInstall = true } label: { Text("Point It Here…").font(baseFont) }
-        case .fusionSilent:
+        case .kernelMissing:
             Button { model.refreshStatus() } label: { Text("Check Again").font(baseFont) }
         case nil:
             EmptyView()

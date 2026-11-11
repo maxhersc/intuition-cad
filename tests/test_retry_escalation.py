@@ -87,34 +87,6 @@ out_pre = pipeline._retry_block(pre)
 check(f"{STUCK} preflight rejections escalate too",
       "SAME error" in out_pre or "in a row" in out_pre)
 
-section("a missing injected helper is not the agent's mistake to fix")
-# self_correction_logs/20260727_125220 asked for a 20 mm cube. Step 06 called
-# profile_of() — a helper check_script permits, because FUSION_SCRIPT_GLOBALS
-# says the bridge injects it — and Fusion answered NameError, because the
-# INSTALLED add-in predated it. Retrying cannot get past that, so the agent has
-# to be told to route around the helper rather than to fix its own code.
-stale = [{"tool": "run_script", "status": "failure",
-          "error": "Traceback (most recent call last):\n"
-                   '  File "<fusion_script>", line 2, in <module>\n'
-                   "NameError: name 'profile_of' is not defined"}]
-out_stale = pipeline._retry_block(stale)
-check("the block says the helper is unavailable, not mistyped",
-      "IS NOT AVAILABLE" in out_stale)
-check("  ...and that retrying will not help",
-      "Retrying will fail again" in out_stale)
-check("  ...and tells it to write the step without that helper",
-      "WITHOUT" in out_stale and "profile_of" in out_stale)
-check("  ...and that the user has been told, so it does not ask",
-      "user has been told" in out_stale)
-
-# An ordinary typo must still get the ordinary correction — blaming the add-in
-# for every NameError would send the agent chasing an install problem it does
-# not have.
-ordinary = [{"tool": "run_script", "status": "failure",
-             "error": "NameError: name 'ext' is not defined"}]
-check("an ordinary NameError is not blamed on the add-in",
-      "IS NOT AVAILABLE" not in pipeline._retry_block(ordinary))
-
 section("taking the advice must not silence the advice")
 # self_correction_logs/20260728_224517. The escalation above tells the agent to
 # "call get_state and read what actually exists right now". get_state is
@@ -419,55 +391,6 @@ check("  ...and records a length on every script step",
 # nothing to change, and all three below were retried verbatim in logged runs.
 # The explanation goes in _retry_block — the point of decision — rather than
 # into _condense_error, which is also the repeat-detection signature.
-section("cryptic errors are translated at the point of decision")
-
-# `param name is not valid` is the single largest failure class in this
-# project's history: 74 of 217. It is what userParameters.add() says when the
-# name is ALREADY TAKEN, which is what happens on every run after the first in
-# a document nothing ever cleared. Run 20260626_013931 met it 31 times in a row.
-PARAM_STATE = {"parameters": [{"name": "width"}, {"name": "height"},
-                              {"name": "depth"}]}
-PARAM_SCRIPT = ("userParams = design.userParameters\n"
-                "userParams.add('width', val_mm(50), 'mm', 'Bottle width')\n")
-param = llm.explain_fusion_error(
-    tb("RuntimeError: 3 : param name is not valid"), PARAM_SCRIPT, PARAM_STATE)
-check("'param name is not valid' is explained as a name COLLISION",
-      "ALREADY EXISTS" in param)
-check("  ...listing the names already taken, which Fusion never says",
-      "width, height, depth" in param)
-check("  ...and naming the fix, which is to assign, not to add",
-      "expression" in param and "itemByName" in param)
-
-# `Bad index parameter` for a body that a Join operation had already merged
-# away — run 20260728_224517 then spent five steps combining a body with
-# itself, with its own edges, and with a collection containing only itself.
-idx = llm.explain_fusion_error(
-    'Traceback (most recent call last):\n'
-    '  File "<fusion_script>", line 2, in <module>\n'
-    '  File "/x/adsk/fusion.py", line 15573, in item\n'
-    '    return _fusion.BRepBodies_item(self, index)\n'
-    'RuntimeError: 3 : Bad index parameter',
-    "body = root.bRepBodies.itemByName('MugBody')\n"
-    "handle = root.bRepBodies.item(1)\n",
-    {"bodies": [{"name": "MugBody"}]})
-check("a bad body index reports how many bodies there actually are",
-      "1 body(ies)" in idx and "MugBody" in idx)
-check("  ...and names the cause: a Join merges rather than adding a body",
-      "MERGES" in idx)
-
-# A property called as a method. The preflight catches this now, but the
-# explanation still has to work for the calls the preflight cannot know about.
-prop = llm.explain_fusion_error(
-    tb("TypeError: 'Point3D' object is not callable", 4),
-    "body = root.bRepBodies.item(0)\n"
-    "edges = adsk.core.ObjectCollection.create()\n"
-    "for e in body.edges:\n"
-    "    p = e.pointOnEdge(0.5)\n")
-check("'object is not callable' is explained as a PROPERTY call",
-      "PROPERTY" in prop)
-check("  ...identifying the member from the failing line",
-      "pointOnEdge" in prop)
-
 section("the failing line of the agent's own script is quoted back")
 # A traceback gives a line NUMBER for a script Fusion has no file for, so the
 # agent has to count through its own source — and in the observed run it did
@@ -485,214 +408,6 @@ check("nothing is invented for an error that is already clear",
                                "x = 1", {}) == "")
 check("an empty error explains nothing", llm.explain_fusion_error("", "x = 1") == "")
 
-section("the explanation reaches the builder through _retry_block")
-# Asserted through _retry_block rather than by calling the helper directly:
-# the bug being guarded is a wiring one, and a helper nobody calls passes its
-# own unit test perfectly.
-wired = pipeline._retry_block(
-    [{"tool": "run_script", "status": "failure", "script": PARAM_SCRIPT,
-      "error": tb("RuntimeError: 3 : param name is not valid")}],
-    PARAM_STATE)
-check("the builder is told what the error means", "ALREADY EXISTS" in wired)
-check("  ...and still gets the ordinary 'fix this cause' instruction",
-      "Fix this specific cause" in wired)
-check("_retry_block still works with no state, for callers that have none",
-      "param name is not valid" in pipeline._retry_block(
-          [{"tool": "run_script", "status": "failure", "script": PARAM_SCRIPT,
-            "error": tb("RuntimeError: 3 : param name is not valid")}]))
-
-# The explanation is subject to the same get_state blindness the rest of this
-# block was fixed for: steps[-1] is a get_state whenever the agent has just
-# followed the escalation's own advice, and a get_state step carries neither
-# `error` nor `script`. Wired off the last SCRIPT, so it survives that.
-check("the explanation survives a get_state after the failure",
-      "ALREADY EXISTS" in pipeline._retry_block(
-          [{"tool": "run_script", "status": "failure", "script": PARAM_SCRIPT,
-            "error": tb("RuntimeError: 3 : param name is not valid")},
-           state()],
-          PARAM_STATE),
-      "explain_fusion_error read steps[-1] and would go silent here")
-
-section("the RECEIVER answer reaches the builder on the first failure")
-# Every mechanism in this file that answers an error is only worth what it
-# renders into the prompt, and `_retry_block` is the one place that happens.
-# Driven here rather than at `explain_fusion_error`, which is the trap this
-# suite keeps recording: a check written one level down passes with the call
-# site deleted.
-#
-# The answer itself is new. Both Fusion's own "Did you mean" and the difflib
-# near-miss search WITHIN the class that failed, so they can only offer a
-# differently-spelled member of the WRONG OBJECT — and on
-# `'Component' object has no attribute 'userParameters'` Fusion's suggestion,
-# `modelParameters`, is a different collection that cannot add a parameter at
-# all. The harness was repeating that suggestion back.
-import fusion_api_surface  # noqa: E402
-
-if fusion_api_surface.load() is None:
-    print("SKIP  no generated API surface on this machine — run "
-          "`python fusion_api_probe.py` with Fusion open")
-else:
-    receiver = pipeline._retry_block([fail(tb(
-        "AttributeError: 'Design' object has no attribute 'features'"))])
-    check("the first failure already carries the explanation",
-          "Fix this specific cause" in receiver and "in a row" not in receiver)
-    check("  ...and it names the class that HAS the member",
-          "adsk.fusion.Component" in receiver, receiver[-260:])
-    check("  ...saying the receiver is what is wrong, not the spelling",
-          "wrong receiver" in receiver, receiver[-260:])
-
-    # The case where the harness was actively unhelpful: it echoed Fusion's own
-    # wrong near-miss instead of correcting it.
-    params = pipeline._retry_block([fail(tb(
-        "AttributeError: 'Component' object has no attribute 'userParameters'."
-        " Did you mean: 'modelParameters'?"))])
-    check("a wrong suggestion from Fusion is corrected, not amplified",
-          "adsk.fusion.Design" in params, params[-260:])
-    check("  ...and the harness does not repeat `modelParameters` as the fix",
-          "closest real member is `modelParameters`" not in params,
-          params[-260:])
-
-
-section("`no body named X` is a LIE once a part has been filed")
-# 15 of the 22 catalog actions find their body with `root.bRepBodies`, and
-# `make_component` moves it out — so after a part is filed every one of them
-# reports "no body named X" about a body that is very much still in the
-# design. The obvious reading is "it was never built", and the recovery that
-# follows is to build it again and leave a duplicate.
-#
-# It bites hardest where it costs most: `build_and_review` runs analysis, then
-# critique, then REBUILDS on the same document, so every rebuild of a design
-# that has filed its parts meets this.
-_FILED_STATE = {"bodies": [
-    {"name": "Lid", "component": "LidUnit"},
-    {"name": "Base", "component": "BaseUnit"},
-    {"name": "Scratch", "component": None},
-]}
-filed = llm.explain_fusion_error("ValueError: no body named 'Lid'",
-                                 state=_FILED_STATE)
-check("the harness says the body EXISTS rather than repeating the error",
-      "THE BODY EXISTS" in filed, filed[:200])
-check("  ...and names the part it is inside",
-      "inside the part 'LidUnit'" in filed, filed[:200])
-check("  ...and says not to build it again",
-      "duplicate, not a fix" in filed, filed[:300])
-check("  ...and names the way back",
-      "unfile_component" in filed, filed[:300])
-check("  ...and lists what IS reachable, so the next step has somewhere to go",
-      "Scratch" in filed, filed[:400])
-# The direction that matters most: a design with no assembly in it must read
-# exactly as it always did. Every logged run in the record is that design.
-plain = llm.explain_fusion_error(
-    "ValueError: no body named 'Mug'",
-    state={"bodies": [{"name": "Mug", "component": None}]})
-check("a design with nothing filed says nothing new",
-      "THE BODY EXISTS" not in plain, plain[:200])
-check("  ...and neither does one from an add-in that cannot report parts",
-      "THE BODY EXISTS" not in llm.explain_fusion_error(
-          "ValueError: no body named 'Mug'",
-          state={"bodies": [{"name": "Mug"}]}))
-# Answered from the STATE rather than by parsing the message, which is what
-# makes it general — `pin_socket` and `combine` word their failure completely
-# differently and both get the same answer.
-for _phrasing in ("pin_socket needs two EXISTING bodies in the root; the "
-                  "design holds ['Scratch']. Missing: Lid",
-                  "make_component needs bodies that are loose in the root; "
-                  "['Lid'] are not there"):
-    check("  ...whatever wording the action used",
-          "THE BODY EXISTS" in llm.explain_fusion_error(
-              _phrasing, state=_FILED_STATE), _phrasing[:60])
-# An unrelated error must not pick this up just because a filed body exists.
-check("an error that names no filed body is left alone",
-      "THE BODY EXISTS" not in llm.explain_fusion_error(
-          "RuntimeError: 3 : Bad index parameter", state=_FILED_STATE))
-# AND THE CASE THAT MAKES THE SCOPING FALSIFIABLE. The check above passes with
-# the phrasing scope deleted outright, because that error names no body at
-# all. What separates them is a failure that DOES name a filed body and is not
-# a lookup failure — a fillet that could not be applied to a part that is
-# perfectly reachable. Without the scope this answers "THE BODY EXISTS" to a
-# builder whose problem is the radius, which is a confident wrong diagnosis.
-check("a real failure ON a filed body is not re-read as a lookup failure",
-      "THE BODY EXISTS" not in llm.explain_fusion_error(
-          "RuntimeError: 3 : the fillet radius is too large for the edges "
-          "selected on 'Lid'", state=_FILED_STATE),
-      "only a body LOOKUP failure means the body is out of reach")
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# "Bad index parameter" on a PROFILE says nothing about the sketch
-#
-# It is the same word a body lookup gets: an index, no sketch, and nothing
-# about the gap. The state now carries `open_ends` per sketch, so the answer
-# is on disk BEFORE the error arrives — the push bargain
-# `param name is not valid` already makes, and the reason this costs no agent
-# call.
-# ═══════════════════════════════════════════════════════════════════════════
-
-section("a profile lookup that found nothing")
-
-_OPEN_STATE = {"sketches": [
-    {"name": "BaseProfile", "profile_count": 0, "open_ends": 2},
-    {"name": "Handle", "profile_count": 1, "open_ends": 0},
-    # A sketch that HAS a profile and still carries loose ends: a closed
-    # circle beside an open sweep path is exactly that, and it is a perfectly
-    # good sketch. The profile lookup did not fail because of this one, so
-    # naming it sends the builder to fix something that is not broken — the
-    # mutation that reports every sketch was MISSED until this entry existed.
-    {"name": "PathAndCircle", "profile_count": 1, "open_ends": 2},
-]}
-_note = llm.explain_fusion_error("RuntimeError: 3 : Bad index parameter",
-                                 "prof = sk.profiles.item(0)", _OPEN_STATE)
-check("an index error on a profile is explained as a sketch that does not close",
-      "DO NOT CLOSE" in _note.upper(), _note[:200])
-check("  ...naming the sketch and how many ends are loose",
-      "'BaseProfile'" in _note and "2 loose end" in _note, _note[:220])
-check("  ...and never a sketch that is fine",
-      "'Handle'" not in _note and "'PathAndCircle'" not in _note, _note[:260])
-check("  ...warning against the corner-to-corner 'fix' that made the cone",
-      "line across the shape" in _note, _note[:400])
-check("  ...and naming the helpers that cannot leave the gap",
-      "arc_poly()" in _note and "profile_of(sketch)" in _note, _note[-300:])
-
-# A sketch whose curves DO meet and still close into nothing is a different
-# defect with a different fix, and reading it as an open loop sends the
-# builder chasing an endpoint that is already right.
-_FLAT_STATE = {"sketches": [{"name": "Flat", "profile_count": 0,
-                             "open_ends": 0}]}
-_flat = llm.explain_fusion_error("RuntimeError: 3 : Bad index parameter",
-                                 "prof = sk.profiles.item(0)", _FLAT_STATE)
-check("a closed loop enclosing no area is told apart from an open one",
-      "encloses no area" in _flat and "DO NOT CLOSE" not in _flat.upper(),
-      _flat[:220])
-
-# An older add-in sends no open_ends at all, and guessing which of the two it
-# is would be worse than saying neither.
-_note = llm.explain_fusion_error("RuntimeError: 3 : Bad index parameter",
-                                 "prof = sk.profiles.item(0)", {})
-check("with nothing to read, it says what to read instead",
-      "sketch.profiles.count" in _note and "loose end" not in _note,
-      _note[:220])
-
-# SCOPED TO A PROFILE LOOKUP, the lesson the filed-body diagnosis records: a
-# design that happens to hold an empty sketch fails at plenty of other things,
-# and answering all of them with "your sketch does not close" tells a builder
-# whose problem is something else to go and fix a sketch that is fine.
-check("a BODY index error on the same state is not answered about sketches",
-      "loose end" not in llm.explain_fusion_error(
-          "RuntimeError: 3 : in method 'BRepBodies_item' : Bad index parameter",
-          "b = root.bRepBodies.item(3)", _OPEN_STATE))
-check("  ...nor an unrelated failure that merely mentions an index",
-      llm.explain_fusion_error(
-          "RuntimeError: 2 : InternalValidationError", "x = 1",
-          _OPEN_STATE) == "")
-# The SWIG method name is the other way in, for a script that reached the
-# profiles through a name this diagnosis cannot see.
-check("the SWIG method name alone is enough to recognise it",
-      "loose end" in llm.explain_fusion_error(
-          "RuntimeError: 3 : in method 'Profiles_item' : Bad index parameter",
-          "", _OPEN_STATE))
-
-
-# ═════════════════════════════════════════════════════════════════════════════
 section("a stuck OPERATION is not a stuck spelling")
 # ═════════════════════════════════════════════════════════════════════════════
 # Both escalation rungs above were entirely about the API — "you are guessing
@@ -827,8 +542,8 @@ _CHAMFER_ERR = tb(
     "ValueError: the chamfer added no faces, so nothing was cut: 12 edges "
     "were selected at 0.5 mm and the count stayed at 34. The distance is "
     "probably larger than an adjacent face — reduce it, or narrow `where`", 44)
-_CHAMFER_SCRIPT = ("body = root.bRepBodies.itemByName('Box')\n"
-                   "ch = root.features.chamferFeatures\n")
+_CHAMFER_SCRIPT = ("ops.chamfer_edges(body_name='Box', distance_mm=0.5, "
+                   "where='bottom', edges=None)\n")
 
 
 def _finish_fail(err=_CHAMFER_ERR, script=_CHAMFER_SCRIPT):
@@ -845,7 +560,7 @@ check("  ...nor handed the shape-decomposition questions",
       "THE APPROACH IS" not in _fin2 and "WHAT IS THE VOID" not in _fin2)
 check("  ...and is told the exit rule 10 gives it",
       "call \"done\" naming the edges" in _fin2)
-_fil_script = "f = root.features.filletFeatures\n"
+_fil_script = "ops.fillet_edges(body_name='Box', radius_mm=2.0)\n"
 _fin3 = pipeline._retry_block([
     _finish_fail(tb("RuntimeError: 3 : fillet failed"), _fil_script),
     _finish_fail(tb("ValueError: the fillet added no faces"), _fil_script),
@@ -859,9 +574,10 @@ _cut2 = pipeline._retry_block([fail(tb("RuntimeError: 3 : No target body")),
 check("a repeated failure on anything else still gets the strategy ladder",
       "THE APPROACH IS" in _cut2 and "FINISHING OPERATION" not in _cut2)
 check("  ...judged off the SCRIPT'S collection, not the error's wording",
-      pipeline._finishing_failure("x = root.features.chamferFeatures")
-      and pipeline._finishing_failure("x = root.features.filletFeatures")
-      and not pipeline._finishing_failure("x = root.features.extrudeFeatures"))
+      pipeline._finishing_failure("ops.chamfer_edges(body_name='Box')")
+      and pipeline._finishing_failure("ops.fillet_edges(body_name='Box')")
+      and pipeline._finishing_failure("s = s.makeFillet(1.0, edges)")
+      and not pipeline._finishing_failure("ops.extrude_rectangle(body_name='Box')"))
 
 # And through the REAL builder, for the reason the section above gives.
 FIN_PROMPTS: list[str] = []

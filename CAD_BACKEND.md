@@ -804,6 +804,45 @@ Each step is its own commit or PR, suite green per commit.
    Add-Ins panel lists it as **Athena Action Runner**; stop it and remove it
    there.
 
+### Done — 2026-11-11
+
+The owner asked to switch it all over to the native CAD, with no Fusion. That
+decision is theirs and it overrides step 3's gate: **the fillet gap was not
+measured first**, and the removal did not wait for K against A. Steps 1, 2, 4,
+5 and 6 are done:
+
+- `backend.name()` is always `kernel`. `AI_CAD_BACKEND=fusion`, `/cad fusion`
+  and the app's `backend` command get `backend.FUSION_GONE`, which says to
+  export STEP to take a part into Fusion.
+- Deleted: `fusion_addin/` (both add-ins), `install_action_runner_addin.py`,
+  `install_fusion_addin.py`, `fusion_selftest.py`, `fusion_api_surface.py`,
+  `fusion_api_probe.py`, `command_variables.py`, `test_fusion_watch.py`,
+  `instructions.py`; every action's Fusion template and the gear macros'
+  Fusion expansions; in `llm.py` the request/response files, the add-in
+  checks, the Fusion script preflight (about 1,600 lines) and the
+  single-agent `/design` loop (step 4: retired, the one agent is its
+  successor); every `is_kernel()` branch collapsed to its kernel side.
+- Tests deleted: `test_addin_helpers`, `test_selftest`, `test_unattended_fusion`,
+  `test_installer`, `test_api_surface`, `test_bridge_ack`, `test_fusion_freeze`,
+  `test_preflight` (the Fusion preflight), `test_cheatsheet`, `test_actions`
+  (the Fusion templates; the kernel operations are driven by the
+  `test_kernel*` modules). The Fusion cases in the rest were removed or turned
+  into kernel cases, and each floor re-set to what still runs.
+- The Mac app: the Fusion banners, the Settings add-in section and the install
+  command are gone; the key it asks for is Anthropic's.
+- Kept: the bridge functions' names (`send_request_to_fusion` and the rest,
+  the protocol), `FUSION_SCRIPT_GLOBALS` (so the kernel preflight can say a
+  name is Fusion's), the `AI_CAD_*` names, every ledger row with `cad=fusion`,
+  and `docs/notes/fusion-live-runs.md` as history. The brand mark moved from
+  the add-in to `docs/brand/mark.svg`.
+- Two facts were read off the Fusion templates and are now stated:
+  `fusion_actions._SCOPES` and `design_checks._ASSEMBLY_BUILDS_MATERIAL`.
+- A bug the removal exposed: `pipeline._finishing_failure` read Fusion's
+  `filletFeatures` in a failing script, so on the kernel a stuck fillet never
+  got the finishing advice. It now reads `ops.fillet_edges` / `ops.chamfer_edges`.
+
+Not verified: a live run on the kernel after the removal; the fillet gap.
+
 ### What is lost, and what covers it
 
 | Lost | Covered by |

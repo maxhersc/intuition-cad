@@ -1,20 +1,16 @@
-"""Which CAD a run builds in.
+"""Which CAD a run builds in: Athena's own, and only that.
 
-Two backends sit behind the same bridge protocol, the same state dict and the
-same action catalog:
+Athena builds every design in its own hidden kernel (`kernel/`,
+`kernel_client.py`, CAD_BACKEND.md). Autodesk Fusion 360 was a second backend
+behind the same bridge protocol until 2026-11-11, when it was removed
+(CAD_BACKEND.md section 11): its add-in, templates and preflight are gone, and
+a part goes to Fusion only as a STEP file (`/export`).
 
-    fusion   Autodesk Fusion 360, through the add-in. The default until the
-             kernel has passed a live run.
-    kernel   Athena's own hidden kernel (`kernel/`, `kernel_client.py`).
-
-`AI_CAD_BACKEND` chooses, and it is read at CALL time, not at import: a test
-switches it for one case and a front end may switch it between runs. See
-CAD_BACKEND.md.
-
-`choose()` is that switch, and BOTH front ends go through it: the Mac app's
-picker (by way of `gui_bridge.py`) and the terminal's `/cad`. The refusals
-live here once, for the reason `tui.run_cad` exists: a rule written out
-per front end is a rule the two will come to disagree about.
+`AI_CAD_BACKEND` is still read, so a `.env` that says `fusion` gets a sentence
+instead of being silently ignored, but nothing it says changes the CAD:
+`name()` is always `kernel`. `choose()` is the one place both front ends ask
+(the terminal's `/cad`, the Mac app's `backend` command), so the refusal is
+worded once.
 
 No model and no CAD, like `design_checks.py`.
 """
@@ -23,44 +19,53 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-FUSION = "fusion"
 KERNEL = "kernel"
+#: Kept as a word so a request for it can be answered, never as a backend.
+FUSION = "fusion"
 
+#: When Fusion stopped being a backend, for the sentence that says so.
+FUSION_REMOVED = "2026-11-11"
 
-def name() -> str:
-    """`kernel` when asked for by name; anything else is `fusion`."""
-    value = os.environ.get("AI_CAD_BACKEND", "").strip().lower()
-    return KERNEL if value == KERNEL else FUSION
-
-
-def is_kernel() -> bool:
-    return name() == KERNEL
-
-
-def label() -> str:
-    """What to call the CAD in a message a person reads."""
-    return "the CAD kernel" if is_kernel() else "Fusion"
-
-
-# ── choosing ────────────────────────────────────────────────────────────────
-
-#: What a person may type, or a front end may send, for each CAD. The first
-#: word of each is the one the terminal shows.
+#: What a person may type, or a front end may send, for the CAD. The first
+#: word is the one the terminal shows.
 WORDS: dict[str, tuple[str, ...]] = {
     KERNEL: ("athena", "kernel", "native", "own", "builtin", "built-in"),
     FUSION: ("fusion", "fusion360", "autodesk"),
 }
 
-#: What each CAD is called where a person chooses between them. `label()` is
-#: for the middle of a sentence; this is for a menu.
-TITLES: dict[str, str] = {
-    KERNEL: "Athena's own CAD",
-    FUSION: "Autodesk Fusion",
-}
+#: What the CAD is called in a menu. `label()` is for the middle of a sentence.
+TITLES: dict[str, str] = {KERNEL: "Athena's own CAD"}
+
+#: Said when anything asks for Fusion.
+FUSION_GONE = (
+    f"Fusion was removed as a CAD on {FUSION_REMOVED}: Athena builds every "
+    f"design in its own CAD. To take a part into Fusion, export it as STEP "
+    f"(/export step, or File > Export in the app) and open that in Fusion.")
+
+
+def name() -> str:
+    """Always `kernel`. See the module docstring."""
+    return KERNEL
+
+
+def is_kernel() -> bool:
+    """Always True; kept so the callers that once asked still read plainly."""
+    return True
+
+
+def fusion_requested() -> bool:
+    """Whether the environment still asks for Fusion (`AI_CAD_BACKEND=fusion`):
+    a front end says `FUSION_GONE` once rather than ignoring it."""
+    return resolve(os.environ.get("AI_CAD_BACKEND", "")) == FUSION
+
+
+def label() -> str:
+    """What to call the CAD in a message a person reads."""
+    return "the CAD kernel"
 
 
 def resolve(word: object) -> str | None:
-    """The backend *word* names, or None when it names neither."""
+    """The CAD *word* names (`kernel` or `fusion`), or None for neither."""
     wanted = str(word or "").strip().lower()
     for which, words in WORDS.items():
         if wanted in words:
@@ -69,35 +74,21 @@ def resolve(word: object) -> str | None:
 
 
 def title(which: str | None = None) -> str:
-    """What to call a CAD in a menu. The one in use when none is named."""
-    return TITLES.get(which or name(), TITLES[FUSION])
+    """What to call the CAD in a menu."""
+    return TITLES[KERNEL]
 
 
 def choices() -> list[dict]:
-    """The rows of a CAD picker: id, title, and whether it is on this machine.
-
-    Named here so the Mac app's menu, its Settings and the terminal's `/cad`
-    call each CAD the same thing. Athena's own is listed FIRST and listed
-    even when it is missing: a picker that hides it also hides that there is
-    a choice. Fusion is always available as far as this can tell; whether
-    its add-in is running is the run's own start-up check, not a probe here.
-    """
+    """The rows of a CAD picker: one, Athena's own, and whether it is on this
+    machine. Listed even when it is missing, so a front end can say so."""
     import kernel_client  # here, not at import: this module starts no CAD
-    found = kernel_client.find_kernel() is not None
-    return [{"id": which, "title": title(which),
-             "available": found if which == KERNEL else True}
-            for which in (KERNEL, FUSION)]
+    return [{"id": KERNEL, "title": title(KERNEL),
+             "available": kernel_client.find_kernel() is not None}]
 
 
 @dataclass(frozen=True)
 class Choice:
-    """What came of asking for a CAD.
-
-    `backend` is the one in force AFTER the call, whether or not it changed,
-    so a front end can redraw its picker from the answer alone. `changed` is
-    separate from `ok` because asking for the CAD already in use is not a
-    refusal and is not a switch either.
-    """
+    """What came of asking for a CAD. `backend` is always `kernel`."""
     ok: bool
     backend: str
     message: str
@@ -105,34 +96,21 @@ class Choice:
 
 
 def choose(word: object, running: bool = False) -> Choice:
-    """Build the next design in the CAD *word* names.
+    """Answer a request to build in the CAD *word* names.
 
-    Three refusals, and nothing is changed by any of them:
-
-    * *running*. A run cannot move between CADs: the part it has half built
-      is in one of them. And `ledger.row` stamps ONE configuration at the
-      end, so the row would name a CAD half the run never used. The reason a
-      model switch is refused mid-run.
-    * a word that names neither CAD.
-    * Athena's own CAD, on a machine that has none. Refused here with where
-      to put one, rather than accepted and failed at the first build step.
-      Fusion is not probed: whether its add-in is running is a question the
-      run's own start-up check already answers, with a better message.
+    Athena's own is already in use; Fusion is refused with `FUSION_GONE`; a
+    word naming neither is refused by name. Nothing is ever changed.
     """
-    current = name()
-    if running:
-        return Choice(False, current, "Stop the run before switching the CAD.")
     which = resolve(word)
+    if which == FUSION:
+        return Choice(False, KERNEL, FUSION_GONE)
     if which is None:
-        return Choice(False, current,
-                      f"Unknown CAD {str(word or '').strip()!r}. "
-                      f"Choose `{WORDS[KERNEL][0]}` or `{WORDS[FUSION][0]}`.")
-    if which == current:
-        return Choice(True, current, f"Already building in {title(current)}.")
-    if which == KERNEL:
-        import kernel_client  # here, not at import: this module starts no CAD
-        if kernel_client.find_kernel() is None:
-            return Choice(False, current, kernel_client.install_hint())
-    os.environ["AI_CAD_BACKEND"] = which
-    return Choice(True, which, f"Designs are now built in {title(which)}.",
-                  changed=True)
+        return Choice(False, KERNEL,
+                      f"Unknown CAD {str(word or '').strip()!r}. Athena builds "
+                      f"in its own CAD (`{WORDS[KERNEL][0]}`).")
+    if running:
+        return Choice(True, KERNEL, f"Already building in {title()}.")
+    import kernel_client  # here, not at import: this module starts no CAD
+    if kernel_client.find_kernel() is None:
+        return Choice(False, KERNEL, kernel_client.install_hint())
+    return Choice(True, KERNEL, f"Already building in {title()}.")

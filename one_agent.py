@@ -60,7 +60,6 @@ import json
 import acceptance
 import agent_tree
 import anthropic_client as AC
-import backend
 import delegate
 import design_checks
 import fusion_actions
@@ -499,8 +498,6 @@ class _Run:
         problem = guarded_script.check_declaration(expect)
         if problem:
             return f"REFUSED: {problem}", True
-        if not backend.is_kernel():
-            return llm.SCRIPT_NEEDS_KERNEL, True
         code, _ = llm.normalise_script(code)
         problem = llm.check_script(code)
         if problem:
@@ -573,10 +570,7 @@ class _Run:
 
 
 def _measure(query: str, **args):
-    """`llm.measure` for the acceptance list: where the CAD has no such
-    measurement (Fusion) the item is NOT MEASURED, not failed."""
-    if not backend.is_kernel():
-        raise acceptance.Unavailable(llm.MEASURE_NEEDS_KERNEL)
+    """`llm.measure` for the acceptance list."""
     return llm.measure(query, **args)
 
 

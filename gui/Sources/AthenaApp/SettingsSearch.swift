@@ -35,7 +35,6 @@ struct SettingsEntry: Identifiable, Hashable {
     static let modelsInUse = SettingsIndex.modelsInUse
     static let apiKey = SettingsIndex.apiKey
     static let kernel = SettingsIndex.kernel
-    static let fusion = SettingsIndex.fusion
 
     let pane: SettingsPane
     let title: String
@@ -60,13 +59,11 @@ enum SettingsIndex {
     static let keepAwake = SettingsEntry(pane: .general, title: "Keep the Mac awake while a design runs",
                                          keywords: ["sleep", "caffeinate", "lid", "battery"])
     static let modelsInUse = SettingsEntry(pane: .models, title: "Models in use",
-                                           keywords: ["provider", "llm", "nvidia", "nemotron", "vision"])
+                                           keywords: ["provider", "llm", "claude", "anthropic", "haiku", "sonnet", "opus", "vision"])
     static let apiKey = SettingsEntry(pane: .models, title: "Anthropic API key",
                                       keywords: ["token", "anthropic", "claude", "secret", "credentials", "env"])
     static let kernel = SettingsEntry(pane: .general, title: "Athena's CAD",
                                       keywords: ["kernel", "freecad", "installed", "backend", "build", "cad"])
-    static let fusion = SettingsEntry(pane: .general, title: "Fusion add-in",
-                                      keywords: ["autodesk", "fusion 360", "install", "watching"])
 
     /// One entry per command in the shortcut registry, found by its name, its
     /// menu section and its key as drawn.
@@ -77,7 +74,7 @@ enum SettingsIndex {
     }
 
     static var entries: [SettingsEntry] {
-        [projectFolder, python, restart, keepAwake, modelsInUse, apiKey, kernel, fusion]
+        [projectFolder, python, restart, keepAwake, modelsInUse, apiKey, kernel]
             + AppCommand.all.map(shortcut)
     }
 

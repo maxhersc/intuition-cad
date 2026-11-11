@@ -214,7 +214,8 @@ if _model_default:
     shipped = _model_default.group(1)
     check("  ...and it is what llm actually resolved", llm.MODEL == shipped
           or "NVIDIA_MODEL" in os.environ, shipped)
-    for doc in ("README.md", ".env.example", "CLAUDE.md"):
+    # The NVIDIA history moved from CLAUDE.md to the notes on 2026-11-11.
+    for doc in ("README.md", ".env.example", "docs/notes/runtime-and-ui.md"):
         check(f"  ...and {doc} names that model, not a retired one",
               shipped in (ROOT / doc).read_text(), shipped)
 

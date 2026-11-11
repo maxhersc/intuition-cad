@@ -21,7 +21,7 @@ if [ ! -f requirements.txt ]; then
   exit 0
 fi
 
-# requirements.txt pins openai/python-dotenv/rich as required, and
+# requirements.txt pins anthropic/openai/python-dotenv/rich as required, and
 # prompt_toolkit/pillow as optional enhancements the code already degrades
 # without (per CLAUDE.md: tui.py's pinned input box, llm.py's review sheet).
 # Installing everything anyway is what lets --demo run with the real TUI and
@@ -30,47 +30,37 @@ fi
 
 "$PYTHON_BIN" - <<'PYEOF'
 import importlib.util
-missing = [m for m in ("openai", "dotenv", "rich") if importlib.util.find_spec(m) is None]
+missing = [m for m in ("anthropic", "openai", "dotenv", "rich") if importlib.util.find_spec(m) is None]
 if missing:
     raise SystemExit(f"session-start: still missing required modules after install: {missing}")
-print("session-start: Athena's required dependencies (openai, python-dotenv, rich) are installed.")
+print("session-start: Athena's required dependencies (anthropic, openai, python-dotenv, rich) are installed.")
 for m in ("prompt_toolkit", "PIL"):
     if importlib.util.find_spec(m) is None:
         print(f"session-start: optional dependency {m!r} not installed — Athena degrades gracefully without it.")
 PYEOF
 
-# .env is gitignored (it holds NVIDIA_API_KEY) so it never exists on a fresh
-# checkout, local or remote. .env.example is written to be copied verbatim
-# ("Copy to .env and fill in your free key") — scaffold it once so the only
-# thing left to do is paste in a real key, never overwriting one that's
-# already there.
+# .env is gitignored (it holds ANTHROPIC_API_KEY) so it never exists on a
+# fresh checkout, local or remote. .env.example is written to be copied
+# verbatim — scaffold it once so the only thing left to do is paste in a real
+# key, never overwriting one that's already there.
 if [ ! -f .env ] && [ -f .env.example ]; then
   cp .env.example .env
-  echo "session-start: created .env from .env.example — add your NVIDIA_API_KEY to it (free key: https://build.nvidia.com)."
+  echo "session-start: created .env from .env.example — add your ANTHROPIC_API_KEY to it (https://console.anthropic.com)."
 fi
 
-if [ -f .env ] && grep -qE '^NVIDIA_API_KEY=nvapi-your-key-here\s*$' .env; then
-  echo "session-start: NVIDIA_API_KEY in .env is still the placeholder — python3 pipeline.py will run but can't call any model until a real key is set."
-elif [ -n "${NVIDIA_API_KEY:-}${NVIDIA_API_TOKEN:-}" ] || { [ -f .env ] && grep -qE '^(NVIDIA_API_KEY|NVIDIA_API_TOKEN)=nvapi-' .env; }; then
-  echo "session-start: NVIDIA_API_KEY is configured."
+if [ -f .env ] && grep -qE '^ANTHROPIC_API_KEY=sk-ant-your-key-here\s*$' .env; then
+  echo "session-start: ANTHROPIC_API_KEY in .env is still the placeholder — python3 pipeline.py will run but can't call any model until a real key is set."
+elif [ -n "${ANTHROPIC_API_KEY:-}" ] || { [ -f .env ] && grep -qE '^ANTHROPIC_API_KEY=sk-ant-' .env; }; then
+  echo "session-start: ANTHROPIC_API_KEY is configured."
 else
-  echo "session-start: no NVIDIA_API_KEY found (env var or .env) — add one before running python3 pipeline.py for real."
+  echo "session-start: no ANTHROPIC_API_KEY found (env var or .env) — add one before running python3 pipeline.py for real."
 fi
 
-# run_pipeline() calls ensure_fusion_ready() before anything else (even before
-# the planner's first call), so the real pipeline needs Fusion 360 open with
-# the Nurbs Action Runner add-in running — this is a real desktop app with a
-# GUI and a license, which cannot exist in a cloud sandbox at all. Only check
-# for it locally, where it's actually possible to have it.
+# Every design is built in Athena's own CAD kernel (Fusion was removed on
+# 2026-11-11). It is a headless FreeCAD 1.1 that Athena starts itself; the
+# kernel test modules skip when none is installed.
 if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
-  if [ -f fusion_response.json ]; then
-    echo "session-start: fusion_response.json exists — the Fusion add-in has run in this checkout before."
-  else
-    echo "session-start: fusion_response.json not found yet — the Fusion add-in has never responded here."
-  fi
-  if [ -f install_action_runner_addin.py ]; then
-    "$PYTHON_BIN" install_action_runner_addin.py --dry-run 2>&1 | sed 's/^/session-start: [fusion add-in] /'
-  fi
+  "$PYTHON_BIN" -c "import kernel_client as k; f = k.find_kernel(); print('session-start: CAD kernel found at ' + str(f) if f else 'session-start: no CAD kernel found — ' + k.install_hint())" 2>/dev/null || true
 fi
 
-echo "session-start: ready — run 'python3 tests/run_tests.py' or 'python3 pipeline.py --demo' with no key or Fusion needed. 'python3 pipeline.py' for a real design run additionally needs a real NVIDIA_API_KEY in .env and Fusion 360 open locally with the add-in running (see the [fusion add-in] lines above)."
+echo "session-start: ready — run 'python3 tests/run_tests.py' or 'python3 pipeline.py --demo' with no key or CAD needed. 'python3 pipeline.py' for a real design run additionally needs a real ANTHROPIC_API_KEY in .env and the CAD kernel."

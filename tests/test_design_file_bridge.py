@@ -124,10 +124,6 @@ check("a turn that changed nothing says it wrote nothing",
 EVENTS.clear()
 bridge._save_design("NO-RECIPE", str(PROJECT))
 check("a design with no recipe yet is silent, not an error", EVENTS == [], EVENTS)
-os.environ["AI_CAD_BACKEND"] = "fusion"
-bridge._save_design("APP-1", str(PROJECT))
-os.environ["AI_CAD_BACKEND"] = "kernel"
-check("on Fusion nothing is saved and nothing is said", EVENTS == [], EVENTS)
 
 bridge.worker = object()
 bridge.handle({"cmd": "save_design", "session": "APP-1", "project": str(PROJECT)})

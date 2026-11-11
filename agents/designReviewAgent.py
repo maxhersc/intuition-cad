@@ -138,7 +138,7 @@ Rules of engagement:
   may not be recoverable. When a real defect is present, reject.
 - At most 5 issues, ordered by impact. Lead with anything that changes the
   form; drop anything a user would never notice.
-- Do NOT write Fusion code, and do NOT rewrite the plan yourself.
+- Do NOT write CAD code, and do NOT rewrite the plan yourself.
 """ + f"""
 ────────────────────────────────────────────────────────────
 REVIEW RUBRIC — what counts as a real defect

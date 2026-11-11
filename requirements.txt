@@ -1,3 +1,7 @@
+# The native Anthropic SDK: every agent runs on Claude (providers.py).
+anthropic
+# openai serves only the NVIDIA opt-in (AI_CAD_PROVIDER=nvidia), but llm.py
+# imports it at load, so it stays required.
 openai
 python-dotenv
 rich
@@ -6,7 +10,7 @@ rich
 # terminal and re-renders both on resize — the one thing rich's line-based
 # input cannot do. Without it you get a plain box that scrolls with the rest.
 prompt_toolkit
-# pillow stitches the Fusion ortho views into one contact sheet for design
+# pillow stitches the kernel's ortho views into one contact sheet for design
 # review. Without it, reviewers fall back to the single ISO render.
 pillow>=10.1
 # certifi is the CA bundle research.py verifies https with when Python's own
@@ -15,8 +19,3 @@ pillow>=10.1
 # depends on it); without it the system bundle is used, and without either a
 # web lookup fails its certificate check and says so.
 certifi
-# The native Anthropic SDK, for the Anthropic provider and the one agent
-# (AI_CAD_AGENT=one, FRONTIER.md section 5). Optional: NVIDIA is the default
-# and the pipeline never imports it; a run that selects it without the package
-# is told to install it.
-anthropic

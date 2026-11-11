@@ -758,7 +758,7 @@ assembled, however correct its shape.
         that merely touch have no stated relationship at all.
     Exactly ONE part is grounded — the base, the body, the frame. Everything
         else is positioned relative to it.
-    A JOINT MAKES NOTHING YOU CAN PRINT. It tells Fusion how two parts may
+    A JOINT MAKES NOTHING YOU CAN PRINT. It tells the CAD how two parts may
         move; it adds no material. A hinged lid is a joint AND the hinge itself
         — knuckles on each part and a pin through them, or a pin standing out
         of one part into a socket in the other — and the hinge is geometry

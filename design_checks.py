@@ -5798,24 +5798,24 @@ def _envelope_findings(envelope: dict, fam_name, fam, pinned: bool,
     return findings
 
 
-#: Catalog collections that put material on or take it off. An assembly action
-#: whose template touches none of them moves no material.
-_MATERIAL_FEATURES = ("extrudeFeatures", "revolveFeatures", "sweepFeatures",
-                      "loftFeatures", "combineFeatures", "shellFeatures",
-                      "filletFeatures", "chamferFeatures", "holeFeatures",
-                      "PatternFeatures", "patternFeatures")
 
 
 def _moves_no_material() -> set[str]:
     """Assembly actions that file, joint or bound parts and build nothing.
 
-    DERIVED FROM THE CATALOG, the rule `_root_scoped_actions` follows: the
-    `assembly` tag alone is not enough, because `pin_socket` carries it and
-    extrudes a pin and bores a socket — finishing has to follow that one.
+    The `assembly` tag alone is not enough, because `pin_socket` and `hinge`
+    carry it and build material (a pin, a socket, knuckles) — finishing has to
+    follow those. This was read off each action's Fusion template; Fusion was
+    removed (CAD_BACKEND.md section 11), so the actions that build material
+    are named here, and an assembly action not named builds nothing.
     """
-    return {a.id for a in fusion_actions.ACTIONS
-            if "assembly" in a.tags and a.expand is None
-            and not any(m in a.template for m in _MATERIAL_FEATURES)}
+    return {a.id for a in fusion_actions.available()
+            if "assembly" in a.tags and a.id not in _ASSEMBLY_BUILDS_MATERIAL}
+
+
+#: Assembly-tagged actions that add or remove material.
+_ASSEMBLY_BUILDS_MATERIAL = frozenset({"pin_socket", "hinge", "gear_train",
+                                       "assemble_gears"})
 
 
 #: The same steps written in PROSE: filing a part, stating a joint, bounding

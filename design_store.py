@@ -27,7 +27,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import backend
 import design_file
 import exports
 import llm
@@ -59,9 +58,6 @@ class Opened:
 
 
 def _needs_kernel() -> str | None:
-    if not backend.is_kernel():
-        return ("Design files need Athena's own CAD. Switch to it (/cad athena "
-                "in the terminal, Design > Build In in the app) first.")
     return None
 
 

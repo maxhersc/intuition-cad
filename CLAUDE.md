@@ -10,36 +10,37 @@ specific to the old name — and the naming history: the six names killed by
 collision screening before `Nurbs` was chosen, and the 16 px test any new mark
 has to pass.
 
-Two things deliberately kept the old name, and both would break installs if
-changed: the Fusion add-in **directory and manifest `id`**
-(`ai_CAD_action_runner` — renaming it leaves the old add-in installed and
-running, so two bridges race on the same `fusion_request.json`) and the
-**`AI_CAD_*` environment variables** (renaming them silently ignores existing
-`.env` files). The manifest's display `name` *is* `Athena Action Runner`, and
-that is what Fusion's Add-Ins panel lists — so every instruction telling a user
-what to click must say that, not the directory name.
+One thing deliberately kept the old name, because changing it would break
+installs: the **`AI_CAD_*` environment variables** (renaming them silently
+ignores existing `.env` files). The Fusion add-in, whose directory and
+manifest `id` also kept it (`ai_CAD_action_runner`, shown in Fusion as
+`Athena Action Runner`), was deleted with Fusion on 2026-11-11.
 
-Natural-language → parametric CAD. A user describes a part in plain English; a
-pipeline of LLM agents plans it, writes Autodesk Fusion 360 API Python, executes
-it inside Fusion, reads back the resulting geometry + a render, and iterates
+Natural-language → parametric CAD. A user describes a part in plain English;
+LLM agents (Claude) plan it, build it in Athena's own CAD kernel from a catalog
+of typed operations, read back the resulting geometry + a render, and iterate
 until the design is correct.
 
 ## The two runtimes
 
-There are **two independent pipelines** that both drive the same Fusion bridge:
+There are **two runtimes** that both drive the same CAD bridge:
 
-1. **Single-agent loop** — `llm.py`. One LLM iterates with three tools
-   (`run_script`, `get_state`, `done`). Run: `python llm.py`, then `/design <request>`.
-2. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Ten specialized agents.
+1. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Ten specialized agents.
    This is the primary system, and the only one with a UI over it (below).
    The user talks to `leadAgent`, which starts runs from any stage, and builds
    a change onto the part as it stands (`rewind`: the lead writes changes to the
    part's recipe and the harness replays it with no model, see `REWIND.md`; or
    `amend`, see `CHANGES.md`); see
    **The lead agent** below.
+2. **One agent** — `one_agent.py`, `AI_CAD_AGENT=one`. One Claude model with
+   native tool use and the catalog as typed tools (see **Layout**).
 
-`llm.py` also holds the **shared infrastructure** both use — Fusion IPC, state
-formatting, the NVIDIA client, logging, the Rich console. `pipeline.py` imports
+The single-agent loop that wrote Fusion API scripts (`python llm.py`,
+`instructions.py`) was retired with Fusion on 2026-11-11; `python llm.py` now
+only says where to go.
+
+`llm.py` also holds the **shared infrastructure** — the CAD bridge, state
+formatting, the model client, logging, the Rich console. `pipeline.py` imports
 these from `llm.py`; don't duplicate them.
 
 ## Entry points
@@ -48,132 +49,68 @@ these from `llm.py`; don't duplicate them.
 |---|---|
 | `gui/build-app.sh` | **The app.** Builds and opens `Athena.app`, the SwiftUI front end over the multi-agent pipeline. Primary UX. |
 | `python pipeline.py [--demo] [-v]` | The same pipeline in the terminal (`tui.py`). |
-| `python llm.py` | Original single-agent loop (`/design ...`) |
+| `AI_CAD_AGENT=one python pipeline.py` | The one agent instead of the pipeline. |
 
-`/cad` chooses the CAD a design is built in (Athena's own, or Fusion) in the
-terminal. The Mac app offers no choice: it asks for Athena's own CAD each time
-the pipeline starts (`AppModel.cadRequest`). See **The Mac app** below.
+`/cad` says which CAD a design is built in (Athena's own; asking for Fusion is
+answered with `backend.FUSION_GONE`). The Mac app asks for Athena's own CAD
+each time the pipeline starts (`AppModel.cadRequest`). See **The Mac app** below.
 
-The models always run on NVIDIA's hosted endpoint. A local mode (`/local`,
-Ollama) existed until 2026-10-21 and was removed; the `Provider` object it
-forced is kept, and `docs/notes/runtime-and-ui.md` (**A provider is not a model
-name**) says why. The client is the `openai` SDK against an OpenAI-compatible
-`/v1`, so a second host is a new `Provider`, not a second integration.
+The models run on Claude, through the native `anthropic` SDK
+(`anthropic_client.py`), for every agent in both runtimes (since 2026-11-11).
+`AI_CAD_EFFORT` picks the model from `providers.ANTHROPIC_MODELS` (low / medium
+/ high = Haiku / Sonnet / Opus 5.5; default low) and `AI_CAD_MODEL` pins one.
+NVIDIA's free endpoint, which everything before 2026-11 was measured on, is
+reached only by `AI_CAD_PROVIDER=nvidia` (the pipeline only; the one agent
+needs native tool use). A local mode (`/local`, Ollama) existed until
+2026-10-21 and was removed; the `Provider` object it forced is kept, and
+`docs/notes/runtime-and-ui.md` (**A provider is not a model name**) says why.
 
-`--demo` runs a **scripted pipeline with no NVIDIA key or Fusion needed** — use it
+`--demo` runs a **scripted pipeline with no API key or CAD needed** — use it
 to exercise/verify either front end (the Mac app's **Design > Run a Demo Design**
 is the same script). Both front ends are thin layers over `pipeline.py`'s event
 stream; see **The Mac app** below.
 
-## LLM provider — NVIDIA (not Gemini/Ollama)
+## LLM provider — Claude; NVIDIA only as an opt-in
 
-Provider is NVIDIA's free, OpenAI-compatible endpoint (`build.nvidia.com`), via
-the `openai` SDK. Configured in `.env` (see `.env.example`). Env vars:
+`ANTHROPIC_API_KEY` is required. Calls go through `call_text_model` /
+`call_anthropic_text` and, for a render, `pipeline.call_vision_model`
+(`AI_CAD_VISION_MODEL`, Sonnet 5.5 by default); a failed vision call **falls
+back to a text-only review** rather than aborting the run. Nothing sends
+`budget_tokens`, sampling parameters or a forced `tool_choice`: each is a 400 on
+these models (`anthropic_client.py` says which).
 
-- `NVIDIA_API_KEY` — required, `nvapi-...`
-- `NVIDIA_MODEL` — reasoning agents (default `nvidia/nemotron-3.5-super-vl-120b-a12b`,
-  a **reasoning** model; see **The loop has to close** below for what settled
-  it). `NVIDIA_NO_THINK` defaults on and sends a `/no_think` turn, which **this
-  model ignores**: it reasons on every call either way (measured 2026-10-08 on
-  its predecessor, 10,487 of a planner call's 11,875 output tokens; measured
-  2026-10-23 on this one, 15,287 of 17,015 with the turn and 14,355 of 16,754
-  without it). Read whether a run reasoned
-  from the reasoning column of `summary.txt`'s cost table and the ledger's
-  `reasoning_tokens`, never from the flag; see **The no-think turn never
-  switched reasoning off** in `docs/notes/budgets-and-measurement.md`. The
-  default was `nvidia/nemotron-3-super-120b-a12b` until 2026-10-23, when it
-  began answering 404 `Function ...: Not found for account` on the project's
-  key (it had worked on 10-21). That is the not-enabled failure below, not a
-  410, so the replacement is the same-size model the account can reach:
-  `model_bench.py` passes it 3/3 on the plan checks and the other reachable
-  candidates were `nemotron-3-ultra-550b-a55b` (2/3, bigger) and
-  `nemotron-3.5-lightning-30b-a3b` (smaller). Its reasoning arrives in
-  `reasoning_content`, separate from `content`, unlike its predecessor, which
-  reasoned in prose inside `content`. `chat_template_kwargs={"enable_thinking":
-  False}` does switch it off (611 tokens, 5 s, against 16,754 tokens, 124 s on
-  the same planner call); nothing sends it yet
-- `NVIDIA_CODE_MODEL` — the agents that **write Fusion code** (geometryAgent),
-  default: same as `NVIDIA_MODEL` (see below for why)
-- `NVIDIA_VISION_MODEL` — review agents that see the render
-  (default `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`). Probed on 2026-10-14
-  with a test image: `meta/llama-3.2-90b-vision-instruct` and
-  `meta/llama-3.2-11b-vision-instruct` also answered correctly on the free key,
-  but the omni model had the steadiest latency. Still not benchmarked on a real
-  render — see **The vision model was never benchmarked** below, and
-  `python model_bench.py --vision`.
-- `NVIDIA_BASE_URL` — override the endpoint
+The NVIDIA provider (`llm.CLOUD`, `AI_CAD_PROVIDER=nvidia`) and everything
+measured on it — the model history, the no-think turn, the 410 / 404 failure
+kinds, the coder-model chase — is in `docs/notes/runtime-and-ui.md` under
+**The NVIDIA provider**, moved there verbatim on 2026-11-11.
 
-The free tier is **flaky and slow**: requests can queue for minutes and the
-gateway sometimes returns 504. The code already handles this — client retries
-are bumped, and a failed vision call **falls back to a text-only review** rather
-than aborting the run. Don't treat slowness as a bug by default.
+## Fusion was removed (2026-11-11)
 
-NVIDIA also **retires models outright** — a retired model returns HTTP 410
-Gone with an explicit end-of-life date, not a slow/flaky response. If you see
-a 410, the model itself is gone, not just unreachable: pick a replacement from
-https://build.nvidia.com and update the relevant env var default in `llm.py`
-(and `.env.example` / README).
+**Athena builds in its own CAD kernel only** (`CAD_BACKEND.md` §11). The
+Fusion add-in, its installer, the self-test, the Fusion API surface and probe,
+every action's Fusion template, the Fusion script preflight and the
+single-agent loop were deleted. `backend.name()` is always `kernel`;
+`AI_CAD_BACKEND=fusion` is read only to answer it (`backend.FUSION_GONE`, also
+what `/cad fusion` and the app's `backend` command get). A part goes to Fusion
+as a STEP file (`/export step`). The bridge functions keep their old names
+(`send_request_to_fusion`, `run_script_in_fusion`, `get_fusion_state`): they
+are the protocol, every test scripts the CAD at them, and they talk to the
+kernel. `FUSION_SCRIPT_GLOBALS` is kept only so the kernel preflight can say a
+name is Fusion's rather than a typo. Two things were READ OFF THE TEMPLATES and
+are now stated outright: an action's scope (`fusion_actions._SCOPES`) and which
+assembly actions build material (`design_checks._ASSEMBLY_BUILDS_MATERIAL`).
 
-A **different** failure looks like `404 - {"detail": "Function '<uuid>': Not
-found for account '<id>'"}`. This means the model exists and is documented,
-but isn't enabled for the calling account — being listed on
-build.nvidia.com/docs doesn't guarantee every free-tier account can actually
-invoke it. Don't treat this the same as a 410; the fix isn't "find the
-successor," it's "find a model this account can actually reach" (check the
-account's own build.nvidia.com dashboard).
+## The CAD kernel
 
-`NVIDIA_CODE_MODEL` **no longer has a hardcoded coder-model default**, because
-chasing NVIDIA's newest flagship coder release for it kept failing: 
-`qwen/qwen2.5-coder-32b-instruct` (EOL) → `qwen/qwen3-coder-480b-a35b-instruct`
-(EOL'd 2026-06-11 after only ~a month as the default here) →
-`moonshotai/kimi-k2.6` (documented, but 404'd — not enabled for the account
-this was tested against). It now defaults to whatever `NVIDIA_MODEL` is set
-to, since that one is known to work. If you want code-specialization back,
-set `NVIDIA_CODE_MODEL` to a coder model *you've confirmed your own account
-can reach* — don't just swap in another new-looking name from the catalog
-without a way to verify it actually works, since docs existence isn't
-sufficient (see above).
-
-## The Fusion bridge (critical mental model)
-
-**Fusion is frozen (MAX-57, `CAD_BACKEND.md` §11).** It is being removed as a
-backend, so nothing new gets a Fusion template: not an action, the core API,
-the editor or the parts library. A new catalog action is a kernel operation
-(`kernel/athena_kernel/ops.py`) marked `Action.kernel_only=True`; Fusion
-neither lists nor renders it. `tests/test_fusion_freeze.py` pins the 37
-actions that still have a template and fails when another gains one. A Fusion
-bug is fixed only if it blocks the fillet measurement (§11, step 3).
-
-`pipeline.py`/`llm.py` never call Fusion directly. They write
-`fusion_request.json`; a Fusion **add-in** (`fusion_addin/ai_CAD_action_runner/`)
-watches for it, runs the script on Fusion's main thread, and writes
-`fusion_response.json` + `latest_render.png`. See `fusion_addin/CLAUDE.md`.
-
-Two gotchas that bite constantly:
-- **Fusion internal units are centimetres.** Scripts must use the injected
-  helpers `mm()`, `p3d()`, `val_mm()`, `val_deg()` (all take mm). This is
-  drilled into the agent instructions.
-- **The add-in that runs is the *installed* copy**, not the repo copy. After
-  editing anything under `fusion_addin/`, run `python install_action_runner_addin.py`
-  and re-run the add-in in Fusion, or your change has no effect.
-  That installer **deletes and replaces** the installed directory and repoints
-  Fusion at whichever checkout it is run from. Run it from a worktree and Fusion
-  silently starts driving the worktree — which has happened. Use
-  `--dry-run` to see what it would change first; it reports the checkout an
-  existing install points at, and warns when the path it found is only a guess.
-
-## The CAD kernel — Fusion's replacement, behind `AI_CAD_BACKEND=kernel`
-
-Athena is moving off Fusion 360. `CAD_BACKEND.md` is the design note: why
+Athena moved off Fusion 360 onto its own kernel. `CAD_BACKEND.md` is the design note: why
 FreeCAD, why the kernel is hidden inside Athena, how Athena stays closed
 source, what the spike measured, and (section 10) what is built and what is
 not verified. Read it before touching anything under `kernel/`.
 
-With `AI_CAD_BACKEND=kernel` the same pipeline builds in a headless
-FreeCAD 1.1 that Athena starts itself. Fusion is still the default. Nothing
-has to be opened or installed into: `llm.ensure_fusion_ready()` starts the
-process, and every bridge function (`run_script_in_fusion`,
-`get_fusion_state`, `api_lookup`) is routed to it by `backend.is_kernel()`.
+The pipeline builds in a headless FreeCAD 1.1 that Athena starts itself.
+Nothing has to be opened or installed into: `llm.ensure_fusion_ready()` starts
+the process, and every bridge function (`run_script_in_fusion`,
+`get_fusion_state`, `api_lookup`) talks to it.
 
 Three contracts are held fixed, which is why everything above the bridge runs
 unchanged: the bridge protocol (execute_script / get_state / revert and the
@@ -191,8 +128,8 @@ What is different underneath, and each of these is load-bearing:
 - **An action is a function, not a script template.** On the kernel
   `fusion_actions.render` returns ONE call, `ops.<id>(slot=literal, ...)`,
   into `kernel/athena_kernel/ops.py`. The outcome guards live there as real
-  code, executed against the real kernel on every run of the suite. The
-  Fusion templates are untouched and still what Fusion gets.
+  code, executed against the real kernel on every run of the suite. No
+  action has a Fusion template any more.
 - **Direct modelling.** Each body is one named solid; an operation replaces
   its shape. There is no feature tree, so there are no sketches left behind:
   `state["sketches"]` is always `[]`, and the two checks that read sketches
@@ -276,8 +213,8 @@ on a signal, and check the tree after any interrupted run.
 
 One line per module. The long per-module reasoning (the TUI chip, the keepawake release, the ledger columns) is in `docs/notes/layout.md`, verbatim — read it before changing that module.
 
-- `backend.py` / `kernel_client.py` / `kernel/` — which CAD a run builds in (`fusion` or `kernel`), Athena's side of the kernel, and the code that runs inside it. `kernel/athena_kernel/pick.py` — selectors: faces, edges and bodies picked by geometry, adjacency and the operation that made them (`docs/notes/action-catalog.md`, last section). `kernel/athena_kernel/core.py` — the general core operations (a profile on any plane or face, extruded, revolved or lofted; holes of every kind; mirror, move, split, offset, thicken, draft, text on a face), none of them knowing what is being made (`docs/notes/action-catalog.md`, **The core operations**).
-- `llm.py` — single-agent loop **and the shared infra** (Fusion IPC, state formatting, NVIDIA client, logging, Rich console, review sheet, `check_script` preflight). `pipeline.py` imports from it; never duplicate.
+- `backend.py` / `kernel_client.py` / `kernel/` — which CAD a run builds in (always `kernel`; `fusion` is answered with a refusal), Athena's side of the kernel, and the code that runs inside it. `kernel/athena_kernel/pick.py` — selectors: faces, edges and bodies picked by geometry, adjacency and the operation that made them (`docs/notes/action-catalog.md`, last section). `kernel/athena_kernel/core.py` — the general core operations (a profile on any plane or face, extruded, revolved or lofted; holes of every kind; mirror, move, split, offset, thicken, draft, text on a face), none of them knowing what is being made (`docs/notes/action-catalog.md`, **The core operations**).
+- `llm.py` — **the shared infra** (the CAD bridge, state formatting, the model client, logging, Rich console, review sheet, the kernel `check_script` preflight). `pipeline.py` imports from it; never duplicate.
 - `anthropic_client.py` / `one_agent.py` — FRONTIER.md §5. The native `anthropic` SDK behind the `Provider` object (tool_use blocks, image blocks, cache breakpoints on the tools and system prompt, streaming, none of `budget_tokens`/sampling/forced `tool_choice`), and ONE agent that takes a turn in place of the lead and the stages when `AI_CAD_AGENT=one`: tools `state`, `accept`, one typed tool per catalog action, `check`, `rewind`, `ask_user`, `done` (refused while an acceptance item fails, below), inside `_metered_run` (budget, log, ledger condition `B` and the model). The model table is `providers.ANTHROPIC_MODELS` (`AI_CAD_EFFORT` low/medium/high picks haiku/sonnet/opus-5-5). NVIDIA and the pipeline stay the default. **No live Anthropic run has been made**: `tests/test_anthropic.py` and `tests/test_one_agent.py` drive a scripted client at the SDK boundary.
 - `acceptance.py` — FRONTIER.md §6.2.1 (MAX-44): the acceptance list that gates the one agent's `done`. The agent declares checkable items with numbers (`accept`); the harness checks each against the state and, for a gap, an overlap or a wall, the read-only kernel measurements; `done` is refused while a measured item fails, naming the item and its number, unless the agent names it in `give_up` with a reason, and a run that gives one up (or builds and never says `done`) ends `not done` in `summary.txt`, the ledger (`items`, `items_passed`, `items_given_up`) and the UI, never `completed`. A `stated` item (a judgement) and a measurement the backend cannot make read NOT MEASURED, never passed and never failed; a re-declared item is reported REVISED with what it first said. Pure functions, no model and no CAD; `tests/test_acceptance.py`, the loop in `test_one_agent`, real kernel numbers in `test_kernel_one_agent`. The pipeline declares no list and is unchanged.
 - `athena_mcp.py` / `mcp_stdio.py` — FRONTIER.md §6.3 (MAX-46): Athena's one-agent toolset as a stdio MCP server, so any MCP client can drive the kernel under the harness's guards (acceptance list for `done`, guarded `script`, `rewind`). The tool specs are `one_agent.tools()` and the handlers `one_agent._Run` (no second copy); `ask_user` is left out, `begin` and `render` are added; a run is `pipeline._metered_run`, ending at an accepted `done` or at disconnect. Kernel only, no API key. `mcp_stdio.py` is the protocol (no `mcp` package), shared with condition K's `benchmark/kernel_mcp.py`. Register it as `python3 athena_mcp.py` in a client's MCP config (FRONTIER.md §6.3). `tests/test_athena_mcp.py`, `test_kernel_athena_mcp.py`.
@@ -288,12 +225,10 @@ One line per module. The long per-module reasoning (the TUI chip, the keepawake 
 - `shadow.py` — CURSOR.md 3.3 (MAX-52): the shadow workspace for the no-model recipe edits (rewind changes, face edits, hand edits; all `run_from("rewind")`). `pipeline._run_rewind` calls `shadow.preview` before `build_rewind`: the changed recipe is built on a `kernel_pool` copy (`kernel_client.using`, so the real `_replay_entries` runs there) and the blocking checks (new `design_checks` findings, acceptance items that held) are read off it; a step that fails or a finding the change brings refuses the edit in words and the real design is never touched. A copy that cannot be made or crashes is one note and the edit goes ahead as before; Fusion is skipped. `AI_CAD_SHADOW=0` stops it (default on: +0.06 to 0.4 s warm). Nothing for agent-written edits. `tests/test_shadow.py`, `test_kernel_shadow.py`.
 - `kernel_pool.py` — FRONTIER.md §6.6 (MAX-30, part): a small pool of `Kernel` processes (cap `AI_CAD_KERNEL_POOL`, default 3), each with its own settings, autosave and render paths, and `fork(design)`, a copy of a design in one of them via `save_document` / `open_document`; only `delegate.py` uses it and `kernel_client.shared()` is untouched (`CAD_BACKEND.md` §10, **Kernel pool**). `tests/test_kernel_pool.py`.
 - `delegate.py` — FRONTIER.md §6.6 (MAX-30, step 1–2): condition B2. With `AI_CAD_AGENT=one` and `AI_CAD_DELEGATE=1` (`providers.delegate_selected`, which also decides the ledger label, so tool and label cannot disagree) the one agent gets a `delegate(tasks)` tool: bounded jobs (research, variant, component, diagnose, extract) run in parallel threads, each a small tool loop on a Haiku-class worker (`providers.worker_model`) with a RESTRICTED toolset (no `done`, `ask_user`, `rewind`, `script`, `accept`) on a `kernel_pool` FORK of the part, so nothing a worker does reaches the lead's design; it changes only when the lead runs a returned recipe fragment through its own action tools. Capped by the pool size, `MAX_TURNS`, `SECONDS` and `MAX_TASKS_PER_RUN`; a crash, timeout or full pool is a one-line failure. Research facts are marked VERIFIED only by a quote found in a page the worker fetched. Worker tokens are metered as `worker:<kind>` in the run's usage table (so in the budget) and the ledger row gets `delegated`, `worker_model`, `worker_tokens`, `worker_calls`. **No live run has been made and nothing says B2 beats or loses to B**: that needs the baseline (MAX-38) and a key. `tests/test_delegate.py` (scripted), `test_kernel_delegate.py` (real kernel and pool).
-- `instructions.py` — the single-agent system prompt (Fusion API cheatsheet).
 - `pipeline.py` — multi-agent harness: agents, review loops, events, pauses, `handle_input`, the lead agent, `run_from`.
 - `agents/` — one file per agent (`INSTRUCTIONS` string) plus shared `design_knowledge.py`. See `agents/CLAUDE.md`.
 - `design_checks.py` — the design rules as arithmetic over a plan dict and a state dict. No model, no Fusion.
-- `fusion_actions.py` — the action catalog: typed slots plus a template per operation.
-- `fusion_api_surface.py` / `fusion_api_probe.py` — the Fusion API surface as data (optional, generated, gitignored).
+- `fusion_actions.py` — the action catalog: typed slots per operation, each rendered as ONE `ops.<id>(...)` call into `kernel/athena_kernel/ops.py`.
 - `convergence.py` — whether a reviewer's objection is one it already made, which is what lets a redesign loop end; pure functions over strings. See **Redesign loops did not end, and a part could pass without working** in `docs/notes/design-checks.md`. `plan_repair.py` — fixes, without a model call, the plan defects whose fix is certain (filing before geometry, finishing after `[hinge]`, the access also listed as closed, an unmarked parameters step) on every plan the planner returns, so the gate never spends a round on them. It lays out no object: a board's posts and ports, and the openings a spec places, are the planner's and builder's to write and cut (OBJECT_TOOLS.md, step 1; the notes that describe the removed layouts are history); see **Plans in an order that cannot run are repaired, not reviewed** in `docs/notes/design-checks.md`. `plan_diff.py` — an amendment as edits to the plan (insert, replace, remove, set a parameter) applied without a model, so the steps a change does not name cannot move; see `CHANGES.md`. `rewind_edit.py` — a change as numbers, additions and removals on the recipe's actions, applied to the recipe and the plan together without a model; see `REWIND.md`. `research.py` — fetch, extract and **verify** facts from the internet. `revise.py` — the parametric fast path. `session.py` — the design a conversation is about. `budget.py` — wall-clock/token/call ceilings. `lessons.py` — cross-run lessons mined from the logs. `ledger.py` — one JSONL row per run. `providers.py` — the model configuration as one object. `filepicker.py` — `/image`. `keepawake.py` — `/awake`. `projects.py` — what a project folder gets. `exports.py` — `/export` and File > Export: the part as STEP, STL or 3MF, named after the design in its project folder (else the working directory, or a save panel in the app), refused on Fusion and whenever the kernel holds another design's part; it reaches the CAD only through `llm.export_part`. `project_rules.py` — MAX-55 (CURSOR.md 3.6): `ATHENA.md` in the project folder, the user's own markdown (printer, nozzle, material, preferred wall, "no supports"), read on every request and given to the lead, the one agent and every stage (`pipeline._rules_block`, in `_lead_prompt`, `_brief_block` and `one_agent._context_text`) as a labelled block of preferences. It can never silence a blocking check: `design_checks` does not import it, and a line asking to skip checks is dropped. A line that contradicts a table (a wall under `MIN_WALL`, outside a named family's wall range, a handle opening under `MIN_OPENING`) is left out of the block and reported to the user as a `note`, once per turn. Read only from inside the project folder (symlinks resolved) and size-bounded. Beside it, `ATHENA-answers.md` holds `- question :: answer` lines: `pipeline.ask_user` returns a remembered answer instead of pausing, and records a new one, but only for a standing-preference question (`DURABLE`: material, printer, nozzle, tolerance, colour...), never one about a single part; hand-written lines are offered whatever they ask. The front end points it at the folder each turn with `pipeline.use_project`; with no folder nothing changes. `tests/test_project_rules.py`. `mentions.py` — what a pill in the Mac app's message box becomes for the lead. A part, a marked render (a page of the drawing that goes with the message, `[marked render n]`, n counting as the sheet's `VIEW n` caption does, or `[marked Name]` once the user has named it: a right click on its chip in the message box opens a rename box, `AppModel.renameCanvas`, the name being the sheet's caption; resting the pointer on the chip opens the same preview `@` shows; a pill goes back to words if a page is removed or renamed), project file or the reference photo is picked with `@` (or the + photo is dragged in) and sits IN the sentence; it is sent written out in place as `[kind name]`, and `mentions.py` leads each entry of the attached block with the same token (a part named, a project file's text read only from inside the project folder and bounded in size, a picture as the reference photo) under a header telling the lead the tokens mark where the user pointed. The editor is `gui/Sources/AthenaApp/PromptEditor.swift`, the list `Mentions.swift`. `faces.py` — the faces a user picked on the part in the Mac app, rebuilt from a whitelist and said in words and millimetres for the lead; see `CANVAS.md`. `face_origin.py` — which recipe action made a picked face, by comparing the action's own position and size slots with the face's (a hole's centres, a block's box, a pocket's rectangle, a fillet's radius), claiming nothing it cannot match exactly; the lead is shown it as "action N made this face" and `rewind` can `split` a multi-centre hole so one can change alone; see `CANVAS.md`. All have no model and no Fusion.
 - `parts_library.py` / `parts/` — FRONTIER.md §6.9 (MAX-22, first slice; `PARTS_LIBRARY.md`, "Step 2 done"): real parts as sourced JSON (`parts/<category>/<id>.json`, `parts/sources.json`), the loader (a project's own `parts/` merged over it, private to the project), the validator and the lookup `part(query)` (no model, no kernel, no network). NO DIMENSION COMES FROM MEMORY: every value cites a source id (kind, publisher, URL, retrieval date, redistribution note) or is a formula over values that do; `verified` needs two source kinds from two publishers; a source whose terms say nothing about redistribution cannot be cited. The query is matched against names and aliases, a word with a digit in it must appear in the entry (an M7 nut is not an M6), several matches ask, none says so and offers `research`. Read-only tool for the lead (`part`, a cheap tool) and the one agent (`part`). The first slice's 33 fastener entries (ISO 4762, 7380-1, 4032, 7089, 273; M2 to M8), and the families added since, each with its own note in `parts/notes/` and its own `tests/test_parts_<family>.py` (PARTS_LIBRARY.md, step 4); an entry's sources are inline in the entry. Not built: boards, connectors, the `BOARDS` / `CONNECTORS` migration (`place_part` / `fit` for the fasteners below). `python3 parts_library.py [query]`. `tests/test_parts_schema.py`, `test_parts_tools.py`.
 - `library_page.py` / `library_add.py` — the Mac app's Library page (sidebar row `books.vertical`, View > Library, ⇧⌘L; it takes the window's place, `gui/Sources/AthenaApp/LibraryView.swift` and `LibraryModel.swift`). `library_page` shapes the library for a person: every entry once, by category, sizes of one kind folded into one row by comparing the words of their names (a Pi 5 is never a size of a Pi 4), one entry's numbers each with its sources, and `preview_spec`, which the bridge builds with the kernel's `part_mesh` (in no document, so no open design is touched; all 223 solids in about 2 s) and keeps under `library-meshes/` by what was built. Previews are built by a kernel of the Library's OWN (`Bridge._preview_kernel`, its own settings folder, let go after `PREVIEW_KERNEL_IDLE_SECONDS` idle), never the design's, so they neither wait behind a replay or a build nor depend on which CAD designs use; the app asks for the catalogue when the pipeline is first ready, the catalogue carries every preview already built (`library_page.previews`), and the cards' missing ones are built ahead of time (38 in under 2 s cold). Thumbnails are drawn one per turn of the main loop and kept as `*.thumb-<side>.png` beside their mesh. Stars (a card stars every size of it; a Starred section first) and the preview size (small, medium, large) are kept in UserDefaults. `library_add` is the + button and `/part <name>` in any message box: the pipeline's own research pass, then ONE model call that names the part and picks VERIFIED facts by index (it never writes a number), then the harness writes the entry (a value is the fact's own; `verified` only for two pages of different kinds and publishers) and `validate_entry` must pass; it is saved in the user's own library (`parts_library.user_parts_dir`, `AI_CAD_USER_PARTS`, merged as `Library.mine`), never the built-in set, and with no checked fact nothing is saved. Numbers only: no solid is written. The bridge's `library`, `library_item`, `library_mesh` and `library_add`. No live add has been made (needs the network and a model). `tests/test_library_page.py`, `test_kernel_library.py`, `gui/Tests/AthenaAppTests/LibraryTests.swift`.
@@ -308,8 +243,6 @@ One line per module. The long per-module reasoning (the TUI chip, the keepawake 
 - `gui/Sources/AthenaApp/DesignView.swift` / `DesignPlacement.swift` / `Shortcuts.swift` / `ShortcutSettings.swift` / `SettingsSearch.swift` — Settings is panes down the side under a search field (`SettingsIndex`: every word must begin a word of a row's name, keywords or pane); the panes are General (folder, Python, keep awake, and the CAD's status line, with the Fusion add-in only while the pipeline has fallen back to it), Models (model, host, vision, the API key) and Keyboard Shortcuts, and none of it is in the system's accent colour (the chosen pane a grey tint as the sidebar's rows are, switches and buttons tinted with the ink colour, status marks never green, no focus ring: `SettingsSearchTests` pins it); the part's pane is the part and nothing else: no header row, no buttons, no parameters (`ParameterList` is no longer drawn anywhere: the owner removed it from above the message box too, so parameters are edited only through the lead and the recipe); its commands are the View menu and the keyboard, and MOVING THE POINTER OVER IT WITH SHIFT HELD draws, no press (`AppModel.updateShiftDrawing`, driven by `ShiftWatcher` and the pane's hover; the pointer's places come from the part's own view, `PartSceneView.mouseMoved`, as 0...1 across and down, `AppModel.addPartStrokePoint`; a stroke is lightly smoothed, `PartStroke.smooth`). The marks are drawn over the LIVE part (`PartDrawingSurface`, never taking a click or scroll) and are one page of the design's annotation each; letting go of shift puts the caret in the message box (`composerFocusTick`), where Return sends a drawing on its own; TURNING, SLIDING OR ZOOMING THE PART (`PartSceneView.onMove`, `AppModel.partMoved`) or resetting its view puts the drawing away from over the part but keeps it with the message, and the next shift is a new page, so there can be several. Two fingers turn the part, shift and two fingers slide it across and up and down, a pinch zooms, twisting two fingers does nothing (`PartSceneView.rotate(with:)` is empty), a drag does not turn it, and no tooltip or hint is drawn over it. Clicking a face picks it, in blue as Fusion's selection is (`PartMesh.accent`; picking is on from the start, `pickingFaces`; View > Select Faces turns it off), ⌘-click adds a face; ⌘Z undoes a stroke, no bar under the part; Beside the chat and filling the window are ONE pane (`DesignSplit`): a hairline between it and the chat, no card and no glass (`PlacementState.inset` is 0), on `Ground.chat`, a near-black grey in dark mode (`Ground.raised` lifts the message box off it); filling grows it to the left from its fixed right edge, with `PlacementState.animation`, over a chat that keeps its width (`PlacementState.chatWidth`) and fades. The title bar is Codex's: taller (`.unified`), the design's name in 17 pt with its project's folder icon muted beside it, an outlined "Export" capsule (a menu of STEP, STL and 3MF) at the trailing end, the folder ICON (no name) beside the title being the button that opens the project's folder in Finder, and the part's toggle, a hairline under it across the chat and the part, and it draws no background of its own (`toolbarBackgroundVisibility(.hidden)`), so the chat's colour runs up under it without a band over the sidebar; once messages scroll up under it, `TitleBarGlass` lays a `.hudWindow` blur tinted with `Ground.chat` at 0.75 over it (the sidebar's material alone made the bar lighter); the sidebar is `.underWindowBackground` glass kept active, 17 pt text and larger icons, no mark on a failed design, and ONE list with no headers: the projects, each with its designs under it, the design titles on the same line as the folder names (`DesignRowMetrics.nameInset`). The list has no `selection:` binding, so the system never paints its accent colour on a chat: `DesignRow` draws its own grey selection and a tap sets `model.selection`. Only a folder's icon and name fold it; its "…" and new-design buttons are its own. Every design is in a project (`AppModel.newDesign` picks one, `send` refuses and opens the folder dialog when there is none); the runs the pipeline recorded before the app (`imported`) are no longer listed. A design row never changes size under the pointer (`DesignRow`: the age, "…" and Go key are an overlay, the name fades under them). `Ground.chat` is 0.085 grey, `Ground.line` the visible hairline. Draw (`PartDrawing.swift`) freezes the part as seen (`PartSnapshotter`, the live SceneKit view; the latest picture on Fusion) and the marks are drawn on it in the part's own pane, no editor window: they are the design's annotation, sent with the next message and spent by it (`partMarks`), with Undo and Clear under them. The sidebar's and title bar's icons are Athena's own, drawn like the folder (`Glyphs.swift`). File > New Folder… (⇧⌘N) is in the registry. Sidebar rows are drawn as Claude Code's chats (`DesignRow`): the age and a "…" with the row's menu only under the pointer, a hover tint lighter than the selection, and the Go key without its ⌘, in a small key-cap box ("1", `NumberKey`; `AppModel.goToKey`, from the registry) on the first nine rows while ⌘ alone is held (`CommandHold`); the chat's trailing margin gives up the grip's width beside the panel so the message box is as far from it as from the sidebar (`ChatMargins`). `SidebarRowTests`. the design view and the keys. ONE persistent view of the selected design's latest part per window (the live mesh on the kernel, the latest picture on Fusion; turning, double-click reset, Select Faces, Mark Up, the picked faces and the parameter list), placed hidden, beside the chat (trailing, a drag on its left edge resizes it, width written only by a drag), filling the window (Esc or the same command goes back) or in a window of its own (`Window` id `design`; closing it puts the part back beside the chat). `PlacementState` is the state machine (pure), `DesignPlacementStore` keeps it per app in UserDefaults. The chat carries no part card any more: a render item is one "Part updated · run N · time" line that brings the part into sight. The camera survives the move between windows and a new mesh (`PartCameraMemory`, per design). Every command's key is in ONE registry (`AppCommand.all`, `ShortcutStore`): menus, the message box and the board read their key from it, Settings > Shortcuts lists every command with recording, conflict and system-key refusal, reset one and reset all, and only the user's changes are stored. `ShortcutTests`, `DesignViewTests` (state machine, width, persistence, camera, renders of each placement).
 - `gui/Sources/AthenaApp/ThinkingCharacter.swift` / `CharacterGeometry.swift` / `CharacterActivity.swift` / `CharacterProps.swift` / `tools/trace_character.py` — MAX-21: the logo's mascot as the app's loader, doing what the agent is doing. The outline is three traced cubic-Bezier pieces (body, hammer, eyes; `CharacterGeometry.swift` is GENERATED by the script from `tools/character.png`, never edited by hand). `CharacterActivity.of(stage:agent:)` maps a stage (the names `tui._STAGE_NAMES` gives them, and the agent) to thinking, researching, planning, building or inspecting; `CharacterMotion`/`CharacterPhases` give each its loop (building: two hammer blows and a blink per 1.8 s) and `CharacterProps` what it holds, each facing the character (laptop in profile with the fist on its keys, a sheet and a pencil in the fist, a magnifier held over its own eyes, a thought bubble) with a gap cut round it so it does not merge into the body. `CharacterRender.paths` is the one drawing routine the view and `CharacterTests` share. `ThinkingCharacter(activity:)` is the loop on a `TimelineView` (Reduce Motion: standing still, fading); used in `ThinkingRow` (thinking) and inside `RunSpinner`, the ring that heads the live `StageCard`. The card is a compact checklist, as Claude Code's task list is (`StageCardTests`): the chat's full width, a 10 pt continuous corner and a hairline edge (`Ground.line`), no shadow. One line names the stage it is in (the spinner round the mascot), what it is doing in grey beside it (`Stage.live`), the stage in progress having no row of its own while it runs (the header is its row, so it is never named twice and only one spinner turns); a hairline, then the last five OTHER stages as rows, each a small plain status mark (a tick, an orange triangle for issues, a red cross), the name in a fixed column and the result in grey beside it; no chevrons: a stage with steps tints under the pointer and opens when clicked, "Show N earlier" brings the rest. When it ends the line is a plain green tick "Done" (red cross "Failed", grey "Stopped" or "Paused" otherwise, no ring) and the rows stay. It shows no time, no +/− counts and no Open run button. There are no approve, pause or stop buttons on it: the composer's button stops a run. Its motion and timing have never been seen running. A sent message (`UserBubble`) shows Copy and Edit to its left while the pointer is anywhere along its row (`MessageActionStyle`): Copy puts its words on the pasteboard with each pill as its name, Edit puts the sentence back in the message box with its part, file and folder pills (`AppModel.editPrompt`, `PromptController.load`); a photo or marked render pill comes back as its name (`UserBubble.editable`).
 - `tui.py` — the terminal UI and the only thing that decides what a user sees; `gui_bridge.py` — JSON Lines bridge for the Mac app; `gui/` — the SwiftUI app.
-- `fusion_addin/ai_CAD_action_runner/` — the current Fusion add-in (see `fusion_addin/CLAUDE.md`); `fusion_addin/ai_CAD/`, `command_variables.py`, `test_fusion_watch.py` are legacy, do not build on them.
-- `install_action_runner_addin.py` — installs the add-in into Fusion (see **The Fusion bridge**: it repoints Fusion at the checkout it runs from; use `--dry-run`).
 - `tests/` — standalone scripts plus `run_tests.py`. `self_correction_logs/{timestamp}/` — per-run logs (primary debugging tool; `AI_CAD_LOG_DIR` relocates them, and the test suite sets it).
 
 ## Where the history lives (docs/notes/)
@@ -332,15 +265,13 @@ Several test modules pin figures stated in those notes (catalog size and id list
 
 ## Conventions & workflow
 
-- **Python 3.14.** Deps in `requirements.txt`: `openai`, `python-dotenv`, `rich`,
+- **Python 3.14.** Deps in `requirements.txt`: `anthropic`, `openai`, `python-dotenv`, `rich`,
   and `pillow` (optional — only the review sheet needs it).
-- **Lint before done:** `python -m ruff check . --select F,E9 --exclude fusion_addin`
-  (the add-in `import adsk`, which only exists inside Fusion, so it can't be
-  imported/linted standalone — but it must still `python -c "import ast; ast.parse(...)"` cleanly).
-- **Tests:** `python tests/run_tests.py` (or `... run_tests.py preflight` to
+- **Lint before done:** `python -m ruff check . --select F,E9`.
+- **Tests:** `python tests/run_tests.py` (or `... run_tests.py backend` to
   filter). **A fresh clone must `pip install -r requirements.txt` first, and
   the runner now says so instead of failing 24 modules.** It refuses to start
-  when `openai`, `python-dotenv` or `rich` is missing and exits **2** — one
+  when `anthropic`, `openai`, `python-dotenv` or `rich` is missing and exits **2** — one
   means the code is wrong, two means the machine is not set up, and the two
   want completely different responses. Before this it ran all 29 modules and
   reported 24 FAILED with a `ModuleNotFoundError` apiece, which at a glance is
@@ -353,14 +284,13 @@ Several test modules pin figures stated in those notes (catalog size and id list
   `requirements.txt` is classified as one or the other, because a package in
   neither set is not pre-checked and brings the 24-red-modules failure
   straight back. Plain scripts, no pytest — the project has no test deps and these
-  need none. They mock the LLM/Fusion layers at `get_agent_decision` /
+  need none. They mock the LLM/CAD layers at `get_agent_decision` /
   `get_fusion_state` / `run_script_in_fusion`, and every case in them is a
   regression that actually happened; read the module docstring before changing
   one. `test_design_checks` is the exception to "every case actually happened":
   half of it is **false-positive** coverage, driving every corner of every
   family range through `check_plan` and demanding silence — because a check
-  that rejects correct geometry is the failure mode that matters most there. `test_addin_helpers` exec's helper bodies out of the add-in **source**
-  (it can't be imported outside Fusion), so it breaks if you rename them.
+  that rejects correct geometry is the failure mode that matters most there.
   `test_review_sheet` skips without Pillow.
 - **Prompts are checked against the harness, not just against each other.**
   A prompt is the only place a claim about the system can be wrong without
@@ -373,14 +303,12 @@ Several test modules pin figures stated in those notes (catalog size and id list
   blocklist of claims that were actually wrong here — there is no mechanical way
   to verify prose against a harness, so it guards regressions rather than
   proving correctness.
-- **`test_contracts` is the one that earns its keep without Fusion.** The
-  add-in and the Python side can never run together in a test, but their
-  agreements are facts about the source: injected globals vs
-  `FUSION_SCRIPT_GLOBALS` (drift makes `check_script` reject *valid* scripts),
-  render filenames (drift silently disables the contact sheet forever),
-  `AGENT_TOOL_SPECS` vs the registry, contact-sheet cell order vs what
-  `analysisAgent` is told to expect. Each was verified to fail when the
-  contract is deliberately broken.
+- **`test_contracts` is the one that earns its keep without a model.** Its
+  agreements are facts about the source: `AGENT_TOOL_SPECS` vs the registry,
+  contact-sheet cell order vs what `analysisAgent` is told to expect, the
+  prompts against the harness, the docs against the code. (Its add-in
+  contracts went with Fusion.) Each was verified to fail when the contract is
+  deliberately broken.
   **It now also pins that `pipeline.py` EMITS and never DRAWS**, which the
   file above states as a rule and nothing enforced. `run_builder` called
   `llm._print_script_panel(script)` on the line directly above
@@ -390,25 +318,18 @@ Several test modules pin figures stated in those notes (catalog size and id list
   Reported twice. The first fix "confirmed" itself by grepping `pipeline.py`
   for `console.print`, which came back clean because the call is spelled
   `llm._print_*` — a presentation helper belonging to `llm.py`'s own
-  single-agent REPL, where it is still correct. **`--demo` cannot reach this
+  single-agent REPL (retired with Fusion; the check now forbids the call
+  shape whether or not any helper is left). **`--demo` cannot reach this
   at all**: `run_demo` scripts the event stream directly and never enters
   `run_builder`, so the documented way of verifying the UI is blind to
   anything only the real build loop does. The check reads `llm.py`'s own
   `_print_*` definitions rather than a hardcoded list, so a new helper is
   covered the day it is added, and `console.input` in `ask_user` is the one
   sanctioned exception because it collects an answer rather than drawing.
-- **`test_cheatsheet` checks the code the builders copy**, in both
-  `geometryAgent.INSTRUCTIONS` and `instructions.py` — the snippets get
-  reproduced almost verbatim, so a mistake there is a bug in every build.
-  Its extractor is **deliberately indentation-agnostic**: it takes the longest
-  run of lines that parses as Python *and calls something*. Indentation was
-  the wrong signal twice — grouping by indented region dropped
-  geometryAgent's REVOLVE example (prose and code share an indent there), and
-  then found almost nothing in `instructions.py`, whose cheatsheet sits at
-  column 0, so the block count passed on JSON fragments while the real code
-  went unchecked. **When adding a check here, break the thing on purpose and
-  confirm the test fails** — four checks in this file passed vacuously at
-  first, and a test that cannot fail on its own subject is worse than none.
+- **`test_cheatsheet` was deleted with Fusion** (2026-11-11): it checked the
+  Fusion snippets the builders copied, and no builder is shown one any more.
+  Its lesson stays: **when adding a check, break the thing on purpose and
+  confirm the test fails** — four checks in it passed vacuously at first.
 - **Every module declares an assertion floor** via `report(min_checks=N)`, and
   `run_tests.py` prints the per-module count. This exists because the vacuity
   above was *silent*: a check driven by a loop over something the extractor
@@ -457,6 +378,8 @@ Several test modules pin figures stated in those notes (catalog size and id list
   red chip, one green one, and a footer reading `+5 −1`.
 - **Git:** work on a branch, PR to `main`. Commit messages end with a
   `Co-Authored-By:` trailer. Don't commit `.env`, `self_correction_logs/`, or the
-  `fusion_*.json` / `latest_render.png` runtime files (all gitignored).
-- When touching anything LLM/model-related, keep it provider-agnostic through the
-  `openai` client in `llm.py` — there is no Gemini/Ollama code left; don't reintroduce it.
+  `latest_render*.png` / `latest_mesh.json` runtime files (all gitignored).
+- When touching anything LLM/model-related, go through the `Provider` object
+  (`providers.py`) and `llm`'s call paths: Claude through `anthropic_client.py`
+  is the default, the `openai` client only serves the NVIDIA opt-in. There is
+  no Gemini/Ollama code left; don't reintroduce it.

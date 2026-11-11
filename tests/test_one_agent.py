@@ -24,6 +24,7 @@ import fusion_actions
 import guarded_script
 import ledger
 import llm
+import acceptance
 import one_agent
 import pipeline
 import providers
@@ -443,8 +444,14 @@ try:
     check("  ...and only done and check asked the kernel (done, check, done), never a build step",
           len(seen) == 3 and seen[0] == ("clearance", {"a": "Box", "b": "Box"}),
           str(seen))
-    result, client, sess = run(reply(GAP, BOX), reply(("done", {"summary": "x"})),
-                               sess_id="oa-gap-nokernel")
+    def _cannot(q, **a):
+        raise acceptance.Unavailable("the CAD kernel cannot measure that here")
+    one_agent._measure = _cannot
+    try:
+        result, client, sess = run(reply(GAP, BOX), reply(("done", {"summary": "x"})),
+                                   sess_id="oa-gap-nokernel")
+    finally:
+        one_agent._measure = real_measure
     check("with no kernel to measure it the item is NOT MEASURED, and done is not blocked",
           "NOT MEASURED gap" in result.text and sess.ended == "completed", result.text)
 
@@ -563,14 +570,6 @@ try:
             check(f"{what}: refused, with a reason naming it",
                   res[2].get("is_error") is True and word in res[2]["content"], str(res[2]))
         check("  ...and none of them reached the kernel", GUARDED == [])
-        os.environ["AI_CAD_BACKEND"] = "fusion"
-        result, client, sess = run(reply(ACC, BOX), reply(SCRIPT),
-                                   reply(("done", {"summary": "box"})), sess_id="oa-script-fusion")
-        res = tool_results(client)
-        check("on Fusion (frozen) the tool says it needs Athena's own CAD",
-              res[2].get("is_error") is True and "Athena's own CAD" in res[2]["content"]
-              and GUARDED == [], str(res[2]))
-        os.environ["AI_CAD_BACKEND"] = "kernel"
 
         # Replay: rewind, undo and a reopened file run the script again, guarded.
         pipeline.run_script_in_fusion = fake_script
@@ -651,4 +650,4 @@ finally:
     llm._client = None
     os.environ.pop("AI_CAD_AGENT", None)
 
-raise SystemExit(report(min_checks=82))
+raise SystemExit(report(min_checks=81))

@@ -34,7 +34,7 @@ resolved to a confidently wrong parameter before it was fixed:
 from _harness import check, report, section
 
 import revise
-from revise import Edit, Refusal, edit_script, looks_like_edit, moved, plan_edit
+from revise import Edit, Refusal, looks_like_edit, moved, plan_edit
 
 #: A mug as the builders actually leave one: a plain body dimension, a compound
 #: one that shares its keyword, a derived expression, and a short name.
@@ -343,38 +343,6 @@ for request in ["design a coffee mug", "hello", "what did you build?",
 
 
 # ══════════════════════════════════════════════════════════════════════════
-section("the script the edit becomes")
-
-edit = resolved("make it 20 mm taller")
-script = edit_script(edit)
-check("the script names the parameter", "'height'" in script)
-check("the script sets the new expression", "'115 mm'" in script)
-# expression, not value: an expression is what Fusion stores and what the state
-# exports, and assigning .value silently drops the unit.
-check("the script assigns .expression", "p.expression =" in script)
-check("the script does not assign .value",
-      "p.value =" not in script and "p.value=" not in script)
-# It must raise rather than pass silently when the parameter is gone, or a
-# missing parameter reads exactly like a successful edit.
-check("the script raises when the parameter is missing", "raise" in script)
-
-# It has to survive the same preflight every generated script does — a script
-# nobody reviews is the one that most needs the check.
-import llm                                                     # noqa: E402
-check("the edit script passes check_script", llm.check_script(script) is None,
-      str(llm.check_script(script)))
-# ...which is only meaningful if the names it uses are ones the add-in injects.
-check("`design` is an injected global", "design" in llm.FUSION_SCRIPT_GLOBALS)
-
-# A quote in a parameter name would break out of the literal. Fusion allows a
-# limited character set, but the script is built by formatting and repr is what
-# makes that safe rather than the assumption that it never happens.
-weird = Edit(name="it's", old="1 mm", new="2 mm", why="")
-check("names are repr'd, not interpolated raw",
-      '"it\'s"' in edit_script(weird) or "\\'" in edit_script(weird))
-
-
-# ══════════════════════════════════════════════════════════════════════════
 section("moved(): did the geometry actually change?")
 
 def state(*volumes):
@@ -476,7 +444,9 @@ pipeline.get_fusion_state = _fake_state
 pipeline.run_script_in_fusion = _fake_script
 pipeline.get_agent_decision = _fake_agent
 pipeline.run_pipeline = _fake_pipeline
-pipeline.set_event_sink(lambda ev: None)
+NOTES: list[str] = []
+pipeline.set_event_sink(lambda ev: NOTES.append(str(ev.get("text", "")))
+                        if ev.get("kind") == "note" else None)
 
 
 _drive_n = [0]
@@ -492,6 +462,7 @@ def drive(text):
     calls["agent"] = calls["pipeline"] = calls["state_reads"] = 0
     calls["scripts"] = []
     calls["raised"] = ""
+    NOTES.clear()
     # A fresh session per turn. The lead reads the document before deciding
     # anything when its session already HAS a design (`sync_session`), which
     # is a deliberate read; what this module measures is the fast path's
@@ -504,15 +475,16 @@ def drive(text):
     return calls
 
 
+# Athena's own CAD models directly: a parameter is a recorded number and no
+# solid is recomputed from it, so with no recipe to replay (this session has
+# none) the edit is RESOLVED, said, and handed on rather than scripted.
 got = drive("make it 20 mm taller")
-check("an edit runs exactly one script", len(got["scripts"]) == 1,
+check("an edit with no recipe runs no script", not got["scripts"],
       f"{len(got['scripts'])} scripts")
-check("...which is the parameter assignment",
-      got["scripts"] and "p.expression = '115 mm'" in got["scripts"][0])
-# The whole point: no model call, not even the lead's.
-check("...with NO agent call at all, triage included", got["agent"] == 0,
-      f"{got['agent']} agent calls")
-check("...and without entering the full pipeline", got["pipeline"] == 0)
+check("...says which parameter it resolved and to what",
+      any("height = 115" in n for n in NOTES), NOTES)
+check("...and goes on to the lead rather than raising",
+      got["agent"] == 1 and not got["raised"], got["raised"])
 
 got = drive("design a coffee mug")
 check("a new design still reaches the pipeline", got["pipeline"] == 1)
@@ -586,7 +558,7 @@ check("_part_names reads the spec's part",
 # commonest phrasing of the commonest edit and nothing else notices.
 got = drive("make the mug 20 mm taller")
 check("part_names reaches plan_edit from the live state",
-      len(got["scripts"]) == 1, f"{got['scripts']}")
+      any("height = 115" in n for n in NOTES), NOTES)
 
 section("replay: which steps read a parameter, and what a parameters step sets")
 # The kernel half of replay is driven end to end in test_kernel_pipeline. These

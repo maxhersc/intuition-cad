@@ -188,7 +188,7 @@ struct DesignPane: View {
                     }
                 }
                 .help(model.cad.isKernel ? "Latest picture of the part · double-click to open"
-                                         : "Latest render from Fusion · double-click to open")
+                                         : "Latest render · double-click to open")
                 .accessibilityLabel("Render of the part")
         } else {
             DesignEmptyState(working: model.busySession == design.id && design.isActive, hasDesign: true)

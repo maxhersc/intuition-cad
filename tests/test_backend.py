@@ -16,7 +16,6 @@ and the caller never asks it.
 real kernel underneath.
 """
 import os
-from pathlib import Path
 
 from _harness import check, report, section
 
@@ -72,29 +71,28 @@ def with_fake(fake):
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The default is Fusion, and only the word `kernel` changes it")
+section("The CAD is always Athena's own; asking for Fusion is answered")
 
-check("unset, the backend is fusion", backend.name() == "fusion")
-for value in ("", "fusion", "Fusion", "freecad", "1", "true"):
+check("unset, the backend is the kernel", backend.name() == "kernel")
+for value in ("", "fusion", "Fusion", "freecad", "1", "kernel"):
     os.environ["AI_CAD_BACKEND"] = value
-    check(f"AI_CAD_BACKEND={value!r} is still fusion",
-          backend.name() == "fusion" and not backend.is_kernel())
-for value in ("kernel", "KERNEL", " kernel "):
-    os.environ["AI_CAD_BACKEND"] = value
-    check(f"AI_CAD_BACKEND={value!r} selects the kernel", backend.is_kernel())
+    check(f"AI_CAD_BACKEND={value!r} is still the kernel",
+          backend.name() == "kernel" and backend.is_kernel())
+os.environ["AI_CAD_BACKEND"] = "fusion"
+check("a .env still asking for Fusion is noticed, so it can be answered",
+      backend.fusion_requested())
 os.environ.pop("AI_CAD_BACKEND")
-check("it is read at call time, not at import", backend.name() == "fusion")
+check("  ...and nothing else is", not backend.fusion_requested())
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The catalog: all of it on Fusion, the ported part on the kernel")
 
-ALL = [a.id for a in fusion_actions.ACTIONS if not a.kernel_only]   # Fusion lists no kernel-only action
-check("on Fusion the catalog is every action", fusion_actions.ids() == ALL
-      and len(ALL) == 37, len(fusion_actions.ids()))
-check("on Fusion an action renders its Fusion template",
-      "root." in fusion_actions.render(
-          fusion_actions.get("shell_body"),
-          {"body_name": "Mug", "wall_mm": 3.5, "open_face": "top"}))
+ALL = [a.id for a in fusion_actions.ACTIONS]
+check("the catalog is every action the kernel has", fusion_actions.ids() == ALL,
+      len(fusion_actions.ids()))
+check("no action carries a Fusion template any more",
+      not [a.id for a in fusion_actions.ACTIONS if a.template], 
+      [a.id for a in fusion_actions.ACTIONS if a.template])
 check("every ported id is a real catalog action",
       fusion_actions.KERNEL_PORTED <= {a.id for a in fusion_actions.ACTIONS},
       sorted(fusion_actions.KERNEL_PORTED
@@ -230,16 +228,11 @@ try:
             said = str(exc)
         check("its slots are validated like any action's",
               "plain name" in said, said)
-    check("on Fusion it is still one script of every piece",
-          "Shell" in fusion_actions.render(_MACRO, {"body_name": "Box"})
-          and "ops." not in fusion_actions.render(_MACRO, {"body_name": "Box"}))
 finally:
     fusion_actions.ACTIONS = _SAVED_ACTIONS
     for _gone in (_MACRO.id, _UNPORTED.id):
         fusion_actions._BY_ID.pop(_gone, None)
 
-check("back on Fusion the whole catalog is there again",
-      fusion_actions.get("hinge") is not None and len(fusion_actions.ids()) == 37)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("Preflight: a kernel script is checked as a kernel script")
@@ -251,9 +244,6 @@ GOOD = ("shape = body('Mug')\n"
         "set_body('Mug', shape)\n"
         "ops.fillet_edges(body_name='Mug', radius_mm=1.0, where='top')\n"
         "print(round(bbox(shape).ZLength, 1), math.pi)")
-
-check("on Fusion, a kernel script is rejected: those names are not Fusion's",
-      "`body` is not defined" in (llm.check_script(GOOD) or ""))
 
 with on_kernel():
     check("a correct kernel script passes", llm.check_script(GOOD) is None,
@@ -329,34 +319,24 @@ with on_kernel():
 
 fusion_actions.KERNEL_PORTED = REAL_PORTED
 
-check("on Fusion the script names are Fusion's",
-      llm.script_globals() is llm.FUSION_SCRIPT_GLOBALS)
-check("on Fusion a missing injected helper is still a stale add-in",
-      llm.missing_injected_helper("NameError: name 'poly' is not defined")
-      == "poly")
+check("the script names are the kernel's everywhere",
+      llm.script_globals() is llm.KERNEL_SCRIPT_GLOBALS)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("On Fusion, `no_render` puts render: false on the request")
+section("`no_render` asks the kernel for no render")
 
-_sent_fusion = []
-_real_send = llm.send_request_to_fusion
-llm.send_request_to_fusion = lambda kind, **k: _sent_fusion.append((kind, k)) or {}
+_sent = []
+_real_kreq = llm._kernel_request
+llm._kernel_request = lambda kind, script=None, **k: _sent.append((kind, k)) or {}
 try:
     llm.run_script_in_fusion("x = 1")
     with llm.no_render():
         llm.run_script_in_fusion("x = 2")
 finally:
-    llm.send_request_to_fusion = _real_send
-check("an ordinary script carries no render field: an old add-in sees no change",
-      "render" not in _sent_fusion[0][1], _sent_fusion)
+    llm._kernel_request = _real_kreq
+check("an ordinary script carries no render field", "render" not in _sent[0][1], _sent)
 check("inside no_render the request says render: False",
-      _sent_fusion[1][1].get("render") is False, _sent_fusion)
-_addin = (Path(__file__).resolve().parent.parent / "fusion_addin" / "ai_CAD_action_runner"
-          / "ai_CAD_action_runner.py").read_text(encoding="utf-8")
-_handler = _addin[_addin.index("def handle_execute_script"):]
-_handler = _handler[:_handler.index("\ndef ", 1)]
-check("  ...and the add-in's execute handler is what reads it",
-      'request.get("render", True) is not False' in _handler, _handler[-600:])
+      _sent[1][1].get("render") is False, _sent)
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("The bridge: the same functions, the kernel underneath")
@@ -405,24 +385,8 @@ try:
         llm.ensure_fusion_ready()
         check("being ready means STARTING the kernel, not checking a file",
               fake.started == 1)
-        # A receipt naming a dead Fusion process: on Fusion that means the
-        # add-in is gone, and a state read is skipped. On the kernel there is
-        # no add-in to be gone, whatever file is lying about.
-        import json as _json
-        import tempfile as _tempfile
-        from pathlib import Path as _Path
-        stale = _Path(_tempfile.mkdtemp()) / "fusion_ack.json"
-        stale.write_text(_json.dumps({"request_id": "x", "pid": 2 ** 22 + 7}))
-        real_ack, llm.ACK_PATH = llm.ACK_PATH, stale
-        try:
-            check("the add-in is never reported gone on the kernel",
-                  llm.addin_gone() is False)
-            os.environ.pop("AI_CAD_BACKEND")
-            check("...where the same receipt on Fusion says it is",
-                  llm.addin_gone() is True)
-            os.environ["AI_CAD_BACKEND"] = "kernel"
-        finally:
-            llm.ACK_PATH = real_ack
+        check("the CAD is never reported gone: the kernel restarts on demand",
+              llm.addin_gone() is False)
 
         fake.reply = {"status": "success", "answer": "ops.shell_body(...)"}
         check("an API lookup is answered by the kernel",
@@ -464,13 +428,6 @@ try:
               "AI_CAD_KERNEL" in said, said)
         fake.error = None
 
-    before = len(fake.requests)
-    try:
-        llm.send_request_to_fusion("get_state", timeout=0)
-    except llm.PipelineError:
-        pass
-    check("on Fusion nothing is sent to the kernel",
-          len(fake.requests) == before)
 finally:
     kernel_client.shared = real
 
@@ -479,9 +436,6 @@ section("The pipeline's own call sites")
 
 geometry = agents.AGENTS["geometryAgent"]
 materials = agents.AGENTS["scriptBuilderAgent"]
-check("on Fusion the builders get the Fusion sheet",
-      pipeline._instructions("geometryAgent") is geometry.INSTRUCTIONS
-      and pipeline._instructions("scriptBuilderAgent") is materials.INSTRUCTIONS)
 with on_kernel():
     check("on the kernel the geometry builder gets the kernel sheet",
           pipeline._instructions("geometryAgent") is geometry.KERNEL_INSTRUCTIONS)
@@ -494,10 +448,6 @@ with on_kernel():
           and "stainless steel" in planning.KERNEL_INSTRUCTIONS
           and "Fusion" not in planning.KERNEL_INSTRUCTIONS,
           planning.KERNEL_INSTRUCTIONS[-700:])
-    check("and on Fusion it picks from Fusion's own library names, not the kernel's",
-          "Fusion's own\nlibrary names" in planning.INSTRUCTIONS
-          and "ABS Plastic" in planning.INSTRUCTIONS
-          and "stainless steel" not in planning.INSTRUCTIONS)
     check("an agent with no kernel sheet keeps its own",
           pipeline._instructions("designPlannerAgent")
           is agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)
@@ -549,9 +499,6 @@ with on_kernel():
     pipeline.get_fusion_state = lambda *a, **k: {
         "state": {"bodies": [], "timeline": [], "parameters": []}}
     try:
-        pipeline.check_addin_current()
-        check("the add-in probe is not sent: the kernel has no second copy",
-              sent == [], sent)
         ctx = pipeline.PipelineContext(brief="a mug")
         ctx.state = {"bodies": [], "timeline": [], "parameters": []}
         note = pipeline.start_in_clean_document(ctx)
@@ -624,54 +571,42 @@ kernel_client.find_kernel = lambda: "/somewhere/freecadcmd"
 for word in ("athena", "kernel", "native", "Athena ", "KERNEL"):
     check(f"{word!r} names Athena's own CAD", backend.resolve(word) == backend.KERNEL)
 for word in ("fusion", "Fusion", "autodesk"):
-    check(f"{word!r} names Fusion", backend.resolve(word) == backend.FUSION)
+    check(f"{word!r} still names Fusion, so it can be answered",
+          backend.resolve(word) == backend.FUSION)
 for word in ("", None, "plasticine", "kern", "fusion kernel"):
     check(f"{word!r} names neither", backend.resolve(word) is None)
 check("the first word for each is one it answers to itself",
       all(backend.resolve(words[0]) == which for which, words in backend.WORDS.items()))
-check("every CAD that can be chosen has a title",
-      set(backend.TITLES) == set(backend.WORDS) == {backend.KERNEL, backend.FUSION})
+check("only Athena's own CAD has a menu title", set(backend.TITLES) == {backend.KERNEL})
 
 choice = backend.choose("athena")
-check("choosing Athena's own CAD switches to it",
-      choice.ok and choice.changed and choice.backend == backend.KERNEL
-      and backend.is_kernel(), choice)
-again = backend.choose("kernel")
-check("choosing the CAD already in use is neither a refusal nor a switch",
-      again.ok and not again.changed and again.backend == backend.KERNEL
-      and "Already" in again.message, again)
-busy = backend.choose("fusion", running=True)
-check("under a run the switch is refused and nothing moves",
-      not busy.ok and busy.backend == backend.KERNEL and backend.is_kernel()
-      and "Stop the run" in busy.message, busy)
+check("asking for Athena's own CAD is answered: already in use",
+      choice.ok and not choice.changed and choice.backend == backend.KERNEL
+      and "Already" in choice.message, choice)
+gone = backend.choose("fusion")
+check("asking for Fusion is refused with when it went and how to take a part there",
+      not gone.ok and gone.backend == backend.KERNEL
+      and gone.message == backend.FUSION_GONE and "STEP" in gone.message, gone)
+check("  ...whether or not a run is going",
+      backend.choose("fusion", running=True).message == backend.FUSION_GONE)
 unknown = backend.choose("plasticine")
-check("a CAD it has never heard of is refused, and the answer names both real ones",
-      not unknown.ok and backend.is_kernel() and "Unknown CAD" in unknown.message
-      and "athena" in unknown.message and "fusion" in unknown.message, unknown)
-back = backend.choose("fusion")
-check("choosing Fusion switches back",
-      back.ok and back.changed and backend.name() == backend.FUSION, back)
+check("a CAD it has never heard of is refused, naming the one there is",
+      not unknown.ok and "Unknown CAD" in unknown.message
+      and "athena" in unknown.message, unknown)
 
 kernel_client.find_kernel = lambda: None
 missing = backend.choose("athena")
-check("Athena's own CAD is refused on a machine that has none, with where to put one",
-      not missing.ok and missing.backend == backend.FUSION
-      and backend.name() == backend.FUSION
-      and missing.message == kernel_client.install_hint(), missing)
-check("  and Fusion is still offered there: it is never probed",
-      backend.choose("fusion").ok)
+check("on a machine with no kernel the answer says where to put one",
+      not missing.ok and missing.message == kernel_client.install_hint(), missing)
 rows = backend.choices()
-check("with no kernel the picker still lists Athena's own CAD, marked as not here",
-      [r["id"] for r in rows] == [backend.KERNEL, backend.FUSION]
-      and rows[0]["available"] is False, rows)
-check("  and Fusion is offered as available all the same",
-      rows[1]["available"] is True, rows)
+check("with no kernel the picker lists Athena's own CAD, marked as not here",
+      [r["id"] for r in rows] == [backend.KERNEL] and rows[0]["available"] is False,
+      rows)
 kernel_client.find_kernel = lambda: "/somewhere/freecadcmd"
 rows = backend.choices()
-check("with a kernel both rows are available, under the titles a menu shows",
-      [r["available"] for r in rows] == [True, True]
-      and [r["title"] for r in rows] == [backend.title(backend.KERNEL),
-                                         backend.title(backend.FUSION)], rows)
+check("with a kernel its one row is available, under its menu title",
+      rows == [{"id": backend.KERNEL, "title": backend.title(),
+                "available": True}], rows)
 
 
 def said(renderable) -> str:
@@ -679,34 +614,16 @@ def said(renderable) -> str:
 
 
 check("/cad is offered in the terminal", "/cad" in tui.COMMANDS, list(tui.COMMANDS))
-check("  and its blurb names both words to type",
-      "/cad athena" in tui.COMMANDS["/cad"] and "/cad fusion" in tui.COMMANDS["/cad"],
-      tui.COMMANDS["/cad"])
 asked = said(tui.run_cad("", running=False))
-check("bare /cad says which CAD is in use and changes nothing",
-      "Autodesk Fusion" in asked.splitlines()[0] and backend.name() == backend.FUSION,
-      asked)
-check("  and how to get the other one", "/cad athena" in asked, asked)
-moved = said(tui.run_cad(" athena", running=False))
-check("/cad athena switches, and says nothing else has to be open",
-      backend.is_kernel() and "now building in Athena's own CAD" in moved
-      and "nothing else has to be open" in moved, moved)
-asked = said(tui.run_cad("", running=False))
-check("bare /cad then names Athena's own CAD and offers Fusion",
-      "Athena's own CAD" in asked.splitlines()[0] and "/cad fusion" in asked, asked)
-held = said(tui.run_cad("fusion", running=True))
-check("/cad is refused mid-run, saying what is still in use",
-      backend.is_kernel() and "not switched" in held and "Stop the run" in held
-      and "still building in Athena's own CAD" in held, held)
+check("bare /cad says which CAD is in use",
+      "Athena's own CAD" in asked.splitlines()[0], asked)
+held = said(tui.run_cad("fusion", running=False))
+check("/cad fusion is refused with the reason",
+      "not switched" in held and "Fusion was removed" in held, held)
 check("/cad with a word it does not know is refused the same way",
-      "not switched" in said(tui.run_cad("plasticine", running=False))
-      and backend.is_kernel())
-moved = said(tui.run_cad("fusion", running=False))
-check("/cad fusion switches back, and says what has to be open",
-      backend.name() == backend.FUSION and "now building in Autodesk Fusion" in moved
-      and "Athena Action Runner" in moved, moved)
-check("/cad fusion again says so rather than reporting a switch",
-      "already building in Autodesk Fusion" in said(tui.run_cad("fusion", running=False)))
+      "not switched" in said(tui.run_cad("plasticine", running=False)))
+check("/cad athena says it is already in use",
+      "already building in Athena's own CAD" in said(tui.run_cad("athena", running=False)))
 
 # The call sites. Every check above passes with `/cad` wired to nothing, so
 # both front ends are driven: the plain loop here, the bridge in
@@ -727,9 +644,8 @@ try:
     printed = tui.console.file.getvalue()
 finally:
     tui.console = _real_console
-check("typed at the plain prompt, /cad athena switches the CAD",
-      keep_going is not False and backend.is_kernel()
-      and "now building in Athena's own CAD" in printed, printed)
+check("typed at the plain prompt, /cad athena answers",
+      keep_going is not False and "Athena's own CAD" in printed, printed)
 import inspect  # noqa: E402
 
 check("the full-screen shell dispatches /cad to the same function",
@@ -739,14 +655,11 @@ check("the full-screen shell dispatches /cad to the same function",
 banner = tui._banner_renderable(80).plain
 check("the banner says which CAD builds the part",
       "builds in Athena's own CAD" in banner, banner[-200:])
-os.environ.pop("AI_CAD_BACKEND", None)
-check("  read fresh, so it follows a switch",
-      "builds in Autodesk Fusion" in tui._banner_renderable(80).plain)
 check("  and dropped where it does not fit, like the line above it",
       "builds in" not in tui._banner_renderable(24).plain)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("Measurements: asked of the kernel, refused on Fusion (MAX-43)")
+section("Measurements: asked of the kernel (MAX-43)")
 
 fake = FakeKernel(reply={"status": "success", "stdout": "", "error": None,
                          "state": {}, "render_updated": False,
@@ -763,14 +676,6 @@ try:
           got == {"min_mm": 2.0, "summary": "ok"}, got)
     check("  ...with a wait that suits a measurement, not the default",
           wait == llm.MEASURE_TIMEOUT_SECONDS, wait)
-    fake.requests.clear()
-    try:
-        llm.measure("distance", a="A", b="B")
-        said = ""
-    except llm.PipelineError as exc:
-        said = str(exc)
-    check("on Fusion it refuses, says what to switch to, and sends nothing",
-          "needs Athena's own CAD" in said and fake.requests == [], said)
     fake.reply = {"status": "failure", "stdout": "", "state": {},
                   "error": "Traceback...\nKernelError: no body named 'Nope'",
                   "render_updated": False}
@@ -791,4 +696,4 @@ os.environ.pop("AI_CAD_BACKEND", None)
 if SAVED is not None:
     os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=150))
+raise SystemExit(report(min_checks=129))

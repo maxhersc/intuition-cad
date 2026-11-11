@@ -271,15 +271,6 @@ check("AI_CAD_SHADOW=1 starts it", shadow.enabled())
 os.environ.pop("AI_CAD_SHADOW")
 check("unset, it follows DEFAULT_ON", shadow.enabled() == shadow.DEFAULT_ON)
 
-os.environ["AI_CAD_BACKEND"] = "fusion"
-shadow._said.clear()
-pool = Pool()
-out = preview(World(state(body("A")), state(body("A"))), pool)
-check("on Fusion: no copy is made (there is no pool), one line says why, the edit goes ahead",
-      out == "" and pool.forks == [] and any("Fusion" in n for n in NOTES), (out, NOTES))
-out = preview(World(state(body("A")), state(body("A"))), pool)
-check("and it does not say it again on every edit", NOTES == [], NOTES)
-os.environ["AI_CAD_BACKEND"] = "kernel"
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("the copy is a thread's kernel, and never anyone else's")
