@@ -1080,6 +1080,7 @@ final class AppModel {
                                   watching: f["watching"] as? [String] ?? [],
                                   matches: f["matches"] as? Bool ?? false)
         }
+        refreshDesignPulls()
     }
 
     private func providerInfo(_ p: [String: Any]?) {

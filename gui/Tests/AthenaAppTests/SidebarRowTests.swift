@@ -142,13 +142,18 @@ struct SidebarRowTests {
                 DesignRow(design: design, working: false, hovering: true) { Button("Rename…") {} }
                 DesignRow(design: design, working: false, selected: true, hovering: true) { Button("Rename…") {} }
                 DesignRow(design: design, working: false, number: "1") { Button("Rename…") {} }
+                DesignRow(design: design, working: false, pull: DesignPull(["number": 3, "state": "merged"])) { Button("Rename…") {} }
+                DesignRow(design: design, working: false, number: "2", pull: DesignPull(["number": 3, "state": "merged"])) { Button("Rename…") {} }
+                DesignRow(design: design, working: false, pull: DesignPull(["number": 12, "state": "open"])) { Button("Rename…") {} }
+                DesignRow(design: design, working: false, pull: DesignPull(["number": 12, "state": "open", "draft": true])) { Button("Rename…") {} }
+                DesignRow(design: design, working: false, pull: DesignPull(["number": 3, "state": "merged"]), hovering: true) { Button("Rename…") {} }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(width: 280)
             // The boxes side by side, to compare.
             let rep = try #require(DesignWindowRenderTests.render(model, as: "sidebar-rows\(dark ? "-dark" : "")",
-                                                                  dark: dark, size: CGSize(width: 280, height: 150),
+                                                                  dark: dark, size: CGSize(width: 280, height: 340),
                                                                   root: AnyView(rows)))
             #expect(rep.pixelsWide >= 280)
         }

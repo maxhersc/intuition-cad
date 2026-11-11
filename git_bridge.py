@@ -39,6 +39,31 @@ WRITES_FILES = {"switch", "merge", "pull", "restore", "resolve", "discard",
 EXPORT_SUFFIXES = (".step", ".stp", ".stl", ".3mf")
 
 
+#: How many of a repository's newest pull requests the sidebar looks through.
+PULLS_LOOKED_AT = 20
+
+
+def designs_in_pulls(pulls: list[dict], files: dict[int, list[str]]) -> dict[str, dict]:
+    """The pull request each design file belongs to, for the sidebar's badge.
+
+    *pulls* is newest first. A design in an open pull request shows that one
+    (a draft too); with none open, the newest merged one. A closed one that
+    was never merged is nobody's badge.
+    """
+    best: dict[str, tuple[int, dict]] = {}
+    for pr in pulls:
+        rank = {"open": 0, "merged": 1}.get(pr.get("state"))
+        if rank is None:
+            continue
+        for path in files.get(pr["number"], []):
+            if not git_repo.is_design(path) or (path in best and best[path][0] <= rank):
+                continue
+            best[path] = (rank, {"number": pr["number"], "state": pr["state"],
+                                 "draft": bool(pr.get("draft")), "url": pr.get("url"),
+                                 "title": pr.get("title") or ""})
+    return {path: pr for path, (_, pr) in best.items()}
+
+
 def mesh_dir() -> Path:
     return kernel_client.private_home().parent / "git-meshes"
 
@@ -49,6 +74,9 @@ class GitBridge:
         self._jobs: queue.Queue = queue.Queue()
         self._parts: queue.Queue = queue.Queue()
         self._pending_parts: set[str] = set()
+        #: A pull request's files by (repository, number, head commit): the
+        #: same commit is asked about once.
+        self._pr_files: dict[tuple, list[str]] = {}
         threading.Thread(target=self._loop, args=(self._jobs, self._run_op),
                          daemon=True, name="athena-git").start()
         threading.Thread(target=self._loop, args=(self._parts, self._build_part),
@@ -352,6 +380,18 @@ class GitBridge:
         note = (f" with {len(files)} exported file{'s' if len(files) != 1 else ''}" if files
                 else " (no exports in the project folder to attach: use Export first)")
         self.reply(cmd, True, f"Released {tag}{note}.", made)
+
+    def op_design_pulls(self, cmd):
+        """Which pull request each design file is in, for the sidebar."""
+        owner, repo = self._gh(cmd)
+        prs = github_api.pulls(owner, repo, "all")[:PULLS_LOOKED_AT]
+        files: dict[int, list[str]] = {}
+        for pr in prs:
+            key = (owner, repo, pr["number"], pr["head_sha"])
+            if key not in self._pr_files:
+                self._pr_files[key] = [f["path"] for f in github_api.pull_files(owner, repo, pr["number"])]
+            files[pr["number"]] = self._pr_files[key]
+        self.reply(cmd, True, "", {"designs": designs_in_pulls(prs, files)})
 
     def op_people(self, cmd):
         owner, repo = self._gh(cmd)

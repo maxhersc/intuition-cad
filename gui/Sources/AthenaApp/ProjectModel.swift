@@ -372,6 +372,23 @@ enum ProjectSection: String, CaseIterable, Identifiable {
     var needsGitHub: Bool { [.pulls, .issues, .releases, .people].contains(self) }
 }
 
+/// The pull request a design file is in, for the sidebar's badge.
+struct DesignPull: Equatable {
+    var number: Int
+    var state: String
+    var draft: Bool
+    var url: URL?
+    var title: String
+
+    init(_ d: [String: Any]) {
+        number = d["number"] as? Int ?? 0
+        state = d["state"] as? String ?? "open"
+        draft = d["draft"] as? Bool ?? false
+        url = (d["url"] as? String).flatMap(URL.init(string:))
+        title = d["title"] as? String ?? ""
+    }
+}
+
 @Observable
 final class ProjectStore {
     /// Statuses by project folder: the Commit button reads the selected
@@ -390,6 +407,9 @@ final class ProjectStore {
     var releases: [String: [GitRelease]] = [:]
     var people: [String: [GitPerson]] = [:]
     var mergePreview: (branch: String, designs: [GitDesignChange])?
+    /// Each project's design files and the pull request one is in, by
+    /// project folder and then path relative to it.
+    var designPulls: [String: [String: DesignPull]] = [:]
     /// Pictures by "sha|path" (sha "" is the file on disk).
     var pictures: [String: GitPicture] = [:]
     @ObservationIgnored var askedPictures: Set<String> = []
@@ -406,6 +426,15 @@ final class ProjectStore {
     var openIssue: Int?
 
     static func key(_ sha: String, _ path: String) -> String { "\(sha)|\(path)" }
+
+    /// The pull request *file* (a design's `.athena` path) is in, if any.
+    func pull(for file: String?, in project: String?) -> DesignPull? {
+        guard let file, let project else { return nil }
+        let root = Self.normal(project)
+        let path = Self.normal(file)
+        guard path.hasPrefix(root + "/") else { return nil }
+        return designPulls[root]?[String(path.dropFirst(root.count + 1))]
+    }
 
     func status(for project: String?) -> GitStatus? {
         guard let project else { return nil }
@@ -425,9 +454,12 @@ final class ProjectStore {
         let project = Self.normal(e["project"] as? String ?? "")
         let data = e["data"]
         working.remove(op)
+        // The sidebar's badges are a convenience: a project that is not on
+        // GitHub, or a sign-in that is missing, is not worth a word anywhere.
+        if op == "design_pulls", !ok { return op }
         let quiet: Set<String> = ["status", "log", "branches", "commit_detail", "pulls", "pull_detail",
                                   "issues", "issue_detail", "releases", "people", "merge_preview",
-                                  "committed", "compare", "me"]
+                                  "committed", "compare", "me", "design_pulls"]
         if !ok, let section = Self.section(of: op) {
             problems[section] = message
         }
@@ -451,6 +483,8 @@ final class ProjectStore {
                             (d["designs"] as? [[String: Any]] ?? []).map(GitDesignChange.init))
         case "merge", "pull":
             conflicts = d["conflicts"] as? [String] ?? []
+        case "design_pulls":
+            designPulls[project] = (d["designs"] as? [String: [String: Any]] ?? [:]).mapValues(DesignPull.init)
         case "pulls":
             problems[.pulls] = nil
             pulls[project] = (d["pulls"] as? [[String: Any]] ?? []).map(GitPull.init)

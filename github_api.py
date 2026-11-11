@@ -156,11 +156,15 @@ def pulls(owner: str, repo: str, state: str = "open") -> list[dict]:
     return [_pr(p) for p in data or []]
 
 
+def pull_files(owner: str, repo: str, number: int) -> list[dict]:
+    files = request("GET", f"{_repo(owner, repo)}/pulls/{number}/files?per_page=100") or []
+    return [{"path": f["filename"], "status": f["status"]} for f in files]
+
+
 def pull(owner: str, repo: str, number: int) -> dict:
     base = f"{_repo(owner, repo)}"
     p = _pr(request("GET", f"{base}/pulls/{number}"))
-    files = request("GET", f"{base}/pulls/{number}/files?per_page=100") or []
-    p["files"] = [{"path": f["filename"], "status": f["status"]} for f in files]
+    p["files"] = pull_files(owner, repo, number)
     reviews = request("GET", f"{base}/pulls/{number}/reviews?per_page=100") or []
     comments = request("GET", f"{base}/issues/{number}/comments?per_page=100") or []
     line_comments = request("GET", f"{base}/pulls/{number}/comments?per_page=100") or []
