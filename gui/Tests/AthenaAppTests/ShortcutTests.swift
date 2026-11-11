@@ -100,7 +100,6 @@ struct ShortcutTests {
         #expect(keys.combo(.designFull)?.display == "⌥⌘2")
         #expect(keys.combo(.designWindow)?.display == "⌥⌘3")
         #expect(keys.combo(.designHidden)?.display == "⌥⌘0")
-        #expect(keys.combo(.selectFaces)?.display == "⇧⌘F")
         #expect(keys.combo(.demo) == nil, "a command can start with no key and still have a row")
         #expect(keys.shortcut(.newDesign) == KeyboardShortcut("n"))
         #expect(keys.shortcut(.send) == KeyboardShortcut(.return, modifiers: .command))

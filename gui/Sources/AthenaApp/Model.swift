@@ -90,9 +90,6 @@ struct Item: Identifiable, Codable, Hashable {
     var mesh: String?
     var run: Run?
     var answered = false
-    /// What the user had picked on the part when they sent this message, in
-    /// words. Optional so designs saved before faces could be picked still decode.
-    var faces: [String]?
     /// The `@` references in a user message that named something real, as they
     /// were written, so the bubble can draw them apart. Optional so designs
     /// saved before @ existed still decode.
@@ -331,10 +328,6 @@ final class AppModel {
     var draftCanvases: [CanvasDocument] = []
     /// The board made in the new-design composer, before a design exists.
     var draftBoard: Board?
-    /// The faces picked on the part on screen, and whether clicks pick them.
-    /// Not saved, and dropped when the mesh they were picked on is replaced.
-    var faceSelection: FaceSelection?
-    var pickingFaces = true
     /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
     var drawingOnPart = false
     /// The stroke being drawn (points in the page's own coordinates): grown by
@@ -697,9 +690,7 @@ final class AppModel {
         // What goes with this message: the drawings as one picture, else the
         // photo. Decided here, once, so the bubble shows exactly what is sent.
         let reference = reference(forDesignAt: i)
-        let picked = pickedFaces(forDesignAt: i)
-        var bubble = Item(kind: .user, text: text, image: reference?.path,
-                          faces: picked.isEmpty ? nil : picked.map(\.face.label))
+        var bubble = Item(kind: .user, text: text, image: reference?.path)
         if !mentions.isEmpty { bubble.mentions = mentions.map(Mention.Wire.init) }
         designs[i].items.append(bubble)
         openedThisLaunch.insert(designs[i].id)
@@ -709,7 +700,7 @@ final class AppModel {
         designs[i].status = .running
         busySession = designs[i].id
         var command = inputCommand(text: text, history: designs[i].history, demo: demo,
-                                   session: designs[i].id, reference: reference, picked: picked,
+                                   session: designs[i].id, reference: reference,
                                    board: designs[i].board)
         if let project = project(of: designs[i]) { command["project"] = project.path }
         if !mentions.isEmpty { command["mentions"] = mentions.map(\.wire) }
@@ -1428,9 +1419,6 @@ final class AppModel {
         } catch {
             return
         }
-        // A new mesh renumbers the faces: what was picked on the old one is
-        // not a statement about this one.
-        faceSelection = nil
         var existing: UUID?
         mutateRun(i) { existing = $0.renderItem }
         if let existing, let r = designs[i].items.firstIndex(where: { $0.id == existing }) {

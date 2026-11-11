@@ -338,7 +338,6 @@ struct DesignViewTests {
         #expect(replayed.latestImagePath == items.first?.image)
         #expect(replayed.renderCaption(try #require(items.first)).hasPrefix("Run 1 · "))
         #expect(model.markUpImage == items.first?.image, "Mark Up draws on the latest picture")
-        #expect(!model.canPickFaces, "a picture has no faces to pick")
     }
 
     @Test func anOldRenderItemWithoutATimeStillReads() throws {

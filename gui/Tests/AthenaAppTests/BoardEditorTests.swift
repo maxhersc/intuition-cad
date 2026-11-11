@@ -1230,7 +1230,7 @@ struct BoardSendTests {
         #expect(reference.kind == "annotation")
         #expect(model.designs[i].canvases == nil, "spent by being sent")
         let command = model.inputCommand(text: "move it here", history: [], demo: false,
-                                         session: UUID(), reference: reference, picked: [],
+                                         session: UUID(), reference: reference,
                                          board: model.designs[i].board)
         #expect(command["image_kind"] as? String == "annotation")
         #expect((command["board"] as? [String: Any])?["items"] as? [[String: Any]] != nil,
@@ -1256,7 +1256,7 @@ struct BoardSendTests {
         let (model, i) = Self.modelWithDesign(board: Board())
         #expect(model.reference(forDesignAt: i) == nil)
         let command = model.inputCommand(text: "hi", history: [], demo: false, session: UUID(),
-                                         reference: nil, picked: [], board: Board())
+                                         reference: nil, board: Board())
         #expect(command["board"] == nil)
     }
 
@@ -1370,7 +1370,7 @@ struct BoardSendTests {
     static func sent(_ board: Board) throws -> [String: Any] {
         let model = AppModel(live: false)
         let command = model.inputCommand(text: "x", history: [], demo: false, session: UUID(),
-                                         reference: nil, picked: [], board: board)
+                                         reference: nil, board: board)
         return try #require(command["board"] as? [String: Any])
     }
 
