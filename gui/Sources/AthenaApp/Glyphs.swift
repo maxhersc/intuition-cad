@@ -113,6 +113,32 @@ nonisolated struct SearchShape: Shape {
     }
 }
 
+/// A pull request: a ring at the top and one at the bottom of a line on the
+/// left, a ring at the bottom of a line on the right that climbs and turns
+/// left into an arrowhead.
+nonisolated struct PullRequestShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let p = grid(rect, 16, 16)
+        let r = 1.9 / 16 * min(rect.width, rect.height)
+        var path = Path()
+        for c in [p(4.4, 3.4), p(4.4, 12.6), p(11.6, 12.6)] {
+            path.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+        }
+        // The left line, between its two rings.
+        path.move(to: p(4.4, 3.4 + 1.9))
+        path.addLine(to: p(4.4, 12.6 - 1.9))
+        // The right line up from its ring, turning left, with its arrowhead.
+        path.move(to: p(11.6, 12.6 - 1.9))
+        path.addLine(to: p(11.6, 6.2))
+        path.addQuadCurve(to: p(9.6, 4.2), control: p(11.6, 4.2))
+        path.addLine(to: p(7.6, 4.2))
+        path.move(to: p(8.9, 2.9))
+        path.addLine(to: p(7.6, 4.2))
+        path.addLine(to: p(8.9, 5.5))
+        return path
+    }
+}
+
 /// A window with a column down one side: the sidebar (leading) or the part
 /// beside the chat (trailing). The column's side is ruled off and marked with
 /// two short lines, its contents.

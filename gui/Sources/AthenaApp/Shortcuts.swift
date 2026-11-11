@@ -207,7 +207,7 @@ struct AppCommand: Identifiable, Hashable {
         list += ExportFormat.allCases.map { AppCommand(.export($0), "Export \($0.title)", "File") }
         list += [
             AppCommand(.toggleSidebar, "Show or Hide Sidebar", "View", .menu, KeyCombo("b")),
-            AppCommand(.project, "Project", "View", .menu, KeyCombo("l", [.command, .shift])),
+            AppCommand(.project, "Git", "View", .menu, KeyCombo("l", [.command, .shift])),
             AppCommand(.designHidden, "Hide the Part", "View", .menu, KeyCombo("0", [.command, .option])),
             AppCommand(.designSide, "Part Beside the Chat", "View", .menu, KeyCombo("1", [.command, .option])),
             AppCommand(.designFull, "Part Fills the Window", "View", .menu, KeyCombo("2", [.command, .option])),

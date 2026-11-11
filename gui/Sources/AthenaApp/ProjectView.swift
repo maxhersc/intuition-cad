@@ -201,7 +201,17 @@ private struct SectionBar: View {
         HStack(spacing: 4) {
             ForEach(ProjectSection.allCases) { s in
                 Button { store.section = s } label: {
-                    Label(s.title, systemImage: s.symbol)
+                    Label {
+                        Text(s.title)
+                    } icon: {
+                        // Pull Requests wears Athena's own pull-request icon,
+                        // the one the sidebar's Git row has.
+                        if s == .pulls {
+                            Glyph(shape: PullRequestShape(), width: 16, height: 16, lineWidth: 1.3)
+                        } else {
+                            Image(systemName: s.symbol)
+                        }
+                    }
                         .font(.system(size: 14, weight: store.section == s ? .semibold : .regular))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
