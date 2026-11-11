@@ -219,12 +219,5 @@ reply = ok(call)
 check("the rendered call runs and logs a SweepFeature",
       any(t["entity_type"] == "SweepFeature" for t in reply["state"]["timeline"]))
 
-os.environ["AI_CAD_BACKEND"] = "fusion"
-try:
-    check("Fusion does not list it", fusion_actions.get("sweep") is None
-          and "sweep" not in fusion_actions.ids())
-finally:
-    os.environ["AI_CAD_BACKEND"] = "kernel"
-
 check("nothing in this module ran slowly", not SLOW, SLOW)
 raise SystemExit(report(min_checks=37))

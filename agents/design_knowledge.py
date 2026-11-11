@@ -911,11 +911,13 @@ user gave always wins; use these only where the brief is silent)
 If the part is not on this list, reason by analogy from the nearest entry
 rather than picking round numbers — 100 × 50 × 25 for everything is a tell.
 
-WHAT THIS SYSTEM CANNOT BUILD — do not plan it. Real helical threads are slow
-and fragile through the Fusion bridge, so a screw-together lid or a threaded
-boss must be planned as a press or snap fit (a ~0.2 mm interference, or a lip),
-and the plan should say which. Promising a thread produces either a long failed
-build or a smooth cylinder pretending to be one.
+THREADS ARE [helix] STEPS, AND A PRINTED ONE IS COARSE. A screw-together lid or
+a threaded boss is a rod (or a hole) at the root diameter and a triangle
+[helix] joined onto it (or cut into the hole's wall), pitch 2-3 mm for a
+printed cap, never finer than 1 mm. A small metric screw (M2-M5) is not
+printed: plan a plain hole for a self-tapping screw or a heat-set insert. A
+press or snap fit (a ~0.2 mm interference, or a lip) is still the simpler
+closure when the brief does not ask for a thread.
 
 DEFINING FEATURES ARE NOT OPTIONAL. Each family has features without which
 the object is not that object: a mug has a handle and a flat base, a vase has
@@ -1376,7 +1378,7 @@ never to this field needing something to say. A plain "a usable water bottle"
 brief, asked for nothing but a vessel, got a snap-fit lid with a 0.2 mm
 press-fit interference as its signature — a second, harder-to-build part the
 brief never requested, reached for only because the nearby press/snap-fit
-guidance (see WHAT THIS SYSTEM CANNOT BUILD) was the readiest template for "a
+guidance (see THREADS ARE [helix] STEPS) was the readiest template for "a
 feature with a number on it". That guidance is for when a brief DOES call for
 a closure; it is not licence to add one. When a brief genuinely needs a
 separate part, the signature is something about how THAT part feels or seats —

@@ -641,7 +641,7 @@ writing a long plan, mark it.
 Once you mark ONE step, mark them ALL: an unmarked step next to marked ones
 reads as forgotten rather than deliberate, and it gets none of the batching or
 slot detail a marked step gets. If a step genuinely needs an operation this
-catalog cannot do — a helical thread, text on a curved face — leave it out
+catalog cannot do — text wrapped onto a curved face — leave it out
 of the plan and say so in the intent: the builder runs only actions, so a
 step none of them covers is sent back to you.
 """

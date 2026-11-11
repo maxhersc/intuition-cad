@@ -4602,7 +4602,7 @@ def _marker_coverage_findings(plan: dict | None) -> list[Finding]:
     for whatever topic region the hole belongs to, with nothing saying so.
 
     `[manual]` is the declared opt-out for a step the catalog genuinely
-    cannot build — a helical thread, text wrapped onto a curved face. It is
+    cannot build — text wrapped onto a curved face. It is
     not a real action id; `fusion_actions.actions_named` reports it exactly
     like a real marker, so writing it here is enough to clear this check
     without also tripping `_action_findings`' "invented action" finding.

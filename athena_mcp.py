@@ -56,8 +56,10 @@ import one_agent  # noqa: E402
 import pipeline  # noqa: E402
 from mcp_stdio import StdioServer, main_stdio, text_block  # noqa: E402
 
-#: The tools the model has in `one_agent` that a client cannot offer.
-LEFT_OUT = ("ask_user",)
+#: The tools the model has in `one_agent` that a client cannot offer, or that
+#: this server offers in MCP's own shape (`look` is `render` here: an MCP
+#: image, not an Anthropic image block).
+LEFT_OUT = ("ask_user", "look")
 
 BEGIN = {
     "name": "begin",

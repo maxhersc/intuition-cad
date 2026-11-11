@@ -1012,8 +1012,9 @@ check("  ...and the knowledge says how it is actually achieved",
       "HOW DRAFT GETS BUILT" in PROCESS_RULES)
 check("  ...by tapering the profile, which the cheatsheet does cover",
       "tapered" in PROCESS_RULES)
-check("threads are ruled out where the plan is made",
-      "CANNOT BUILD" in PROPORTION_LIBRARY and "thread" in PROPORTION_LIBRARY.lower())
+check("threads are planned with the action that builds them",
+      "[helix]" in PROPORTION_LIBRARY and "thread" in PROPORTION_LIBRARY.lower()
+      and _marker_catalog.get("helix") is not None)
 # The builder is actions-only now, so a counterbore is the catalog action
 # rather than a recipe in its sheet.
 import fusion_actions as _fa_cb  # noqa: E402

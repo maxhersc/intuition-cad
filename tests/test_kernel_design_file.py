@@ -421,23 +421,6 @@ check("a file that is not there", not opened.ok and "is not there" in opened.mes
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("Design files are for Athena's own CAD")
-
-os.environ["AI_CAD_BACKEND"] = "fusion"
-try:
-    on_fusion_save = design_store.save(sess, folder=PROJECT)
-    on_fusion_open = design_store.open_file(FILE)
-finally:
-    os.environ["AI_CAD_BACKEND"] = "kernel"
-check("on Fusion a save is refused with what to do",
-      not on_fusion_save.ok and "Athena's own CAD" in on_fusion_save.message,
-      on_fusion_save.message)
-check("on Fusion an open is refused, and reads nothing",
-      not on_fusion_open.ok and "Athena's own CAD" in on_fusion_open.message
-      and on_fusion_open.session is None, on_fusion_open.message)
-
-
-# ═════════════════════════════════════════════════════════════════════════════
 section("The longest recipe reopens as the same part")
 
 pi5 = json.loads((Path(__file__).parent / "fixtures"

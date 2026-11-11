@@ -81,6 +81,11 @@ RESULT_CHARS = 1800
 
 HISTORY_TURNS = 8
 
+#: The sides `look` draws the part from (the kernel's render views).
+LOOK_VIEWS = ("iso", "front", "right", "top")
+#: A render of a large assembly is the slow one; a box draws in under a second.
+LOOK_SECONDS = 120
+
 SYSTEM = """\
 You are Athena's design agent: you build parametric CAD parts in millimetres, in
 a CAD kernel you drive through tools. One person is talking to you; they want a
@@ -93,6 +98,11 @@ HOW YOU WORK
   happens or it is refused and the part is unchanged, and a refusal says why.
   Copy body names exactly. Every length is mm. Give `why` (one short line) so the
   recipe reads as a plan.
+- `measure` answers what a number settles and a picture does not: the distance
+  or clearance between two bodies, faces or points, the volume two bodies share,
+  the thinnest wall, a cross-section, how a placed part fits. It reads and never
+  changes anything. `look` shows you the part (iso, front, right or top) for
+  what only an eye judges: proportion, whether it reads as the object asked for.
 - A screw, nut, washer or hole size is read with `part`, which gives sourced
   numbers; never write such a dimension from memory. If `part` finds nothing,
   ask the person for the figure or say that yours is an assumption.
@@ -204,6 +214,40 @@ def core_tools() -> list[dict]:
              "query": {"type": "string",
                        "description": "a part, a standard, a size"}},
              "required": ["query"]}},
+        {"name": "measure",
+         "description": "Measure the part as it stands, from its exact solids; "
+                        "reads and changes nothing. A target is a body name, a "
+                        "point [x, y, z], or a face: {\"body\": \"Case\", "
+                        "\"face\": \"+z\"} (the flat face reaching furthest "
+                        "that way; top/bottom too) or its index. Queries and "
+                        "their args:\n"
+                        "- distance: a, b (two targets) - the gap and the "
+                        "nearest points\n"
+                        "- clearance: a, b (bodies; b optional = every other "
+                        "body), required_mm - the gap with a verdict\n"
+                        "- interference: a, b (bodies, both optional) - the "
+                        "volume they share\n"
+                        "- wall_thickness: body, min_mm, region - the thinnest "
+                        "wall and where (sampled: it can read a wall thicker "
+                        "than it is, never thinner)\n"
+                        "- section: plane ({\"z\": 10} or {\"point\": [...], "
+                        "\"normal\": [...]}), bodies - area and outline\n"
+                        "- fit: body (a placed library part), "
+                        "min_engagement_mm, min_clearance_mm",
+         "input_schema": {"type": "object", "properties": {
+             "query": {"type": "string", "enum": [
+                 "distance", "clearance", "interference", "wall_thickness",
+                 "section", "fit"]},
+             "args": {"type": "object",
+                      "description": "the query's arguments, as listed"}},
+             "required": ["query"]}},
+        {"name": "look",
+         "description": "A shaded picture of the part as it stands, from one "
+                        "side. For what only an eye judges; read numbers from "
+                        "`state` and `measure`.",
+         "input_schema": {"type": "object", "properties": {
+             "view": {"type": "string", "enum": ["iso", "front", "right", "top"],
+                      "description": "default iso"}}}},
         {"name": "accept",
          "description": "Declare the ACCEPTANCE LIST: what the part must be, as "
                         "items the harness measures. Call it before building, "
@@ -310,6 +354,7 @@ class _Run:
         self.summary = ""
         self.finished = False
         self.refusals = 0
+        self.picture = None
         self.settled: list = []
         #: The acceptance list, the same list object the context and the
         #: session hold, so what is declared is what is saved.
@@ -327,6 +372,45 @@ class _Run:
     def state(self, _args):
         self.ctx.refresh_state()
         return self.ctx.state_text, False
+
+    def measure(self, args):
+        query = str(args.get("query") or "").strip()
+        given = args.get("args") or {}
+        if not isinstance(given, dict):
+            return "`args` is an object of the query's arguments.", True
+        try:
+            answer = llm.measure(query, **given)
+        except llm.PipelineCancelled:
+            raise
+        except llm.PipelineError as exc:
+            return f"Could not measure: {exc}", True
+        return json.dumps(answer, default=str), False
+
+    def look(self, args):
+        view = str(args.get("view") or "iso").strip().lower()
+        if view not in LOOK_VIEWS:
+            return f"view is one of {', '.join(LOOK_VIEWS)}.", True
+        if not (self.ctx.state or {}).get("bodies"):
+            return "There is nothing to look at yet: the design has no body.", True
+        path = llm.LOG_DIR / f"look-{self.calls}-{view}.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        try:
+            reply = llm.send_request_to_fusion("render", render={view: str(path)},
+                                               timeout=LOOK_SECONDS)
+        except llm.PipelineCancelled:
+            raise
+        except llm.PipelineError as exc:
+            return f"No picture: {exc}", True
+        if not path.exists():
+            return f"No picture: {reply.get('error') or 'the CAD drew none'}", True
+        self.picture = path
+        return f"The part from the {view}, as it stands.", False
+
+    def take_picture(self):
+        """The picture `look` just drew, once: it goes into that tool result."""
+        picture, self.picture = self.picture, None
+        return picture
 
     def part(self, args):
         return parts_library.part(args.get("query"), self.pl._project_folder,
@@ -554,6 +638,7 @@ class _Run:
             except Exception as exc:    # noqa: BLE001 — a tool's bug is the model's result
                 return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
+                   "measure": self.measure, "look": self.look,
                    "script": self.script, "delegate": self.delegate,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
@@ -754,7 +839,8 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
             results.append(AC.tool_result(call.id, _clip(
                 text, delegate.RESULT_CHARS if call.name == "delegate"
                 else agent_tree.RESULT_CHARS if call.name in agent_tree.TOOL_NAMES
-                else RESULT_CHARS), bad))
+                else RESULT_CHARS), bad,
+                image_path=state.take_picture() if call.name == "look" else None))
         messages.append({"role": "user", "content": results})
     if not state.finished:
         state.summary = (f"Stopped after {state.calls} model call(s) without "

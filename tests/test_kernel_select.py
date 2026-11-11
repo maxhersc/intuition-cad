@@ -712,31 +712,6 @@ check("the guide the builder is shown names every filter the kernel has",
       not missing, missing)
 check("...and every option", all(o in guide for o in ("count", "tol_deg")))
 
-os.environ["AI_CAD_BACKEND"] = "fusion"
-try:
-    try:
-        fusion_actions.render(fil, {"body_name": "B", "radius_mm": 2,
-                                    "edges": 'edges(parallel="z")'})
-        refusal = ""
-    except fusion_actions.ActionError as exc:
-        refusal = str(exc)
-    check("on Fusion a kernel-only slot is refused, in words",
-          "exists only on Athena's own CAD kernel" in refusal, refusal)
-    try:
-        fusion_actions.render(shell, {"body_name": "B", "wall_mm": 2})
-        missing_msg = ""
-    except fusion_actions.ActionError as exc:
-        missing_msg = str(exc)
-    check("on Fusion open_face is still required", "open_face" in missing_msg,
-          missing_msg)
-    check("on Fusion the builder is not shown the selector slot or guide",
-          "edges:" not in fusion_actions.builder_view({"fillet_edges"})
-          and "SELECTORS" not in fusion_actions.builder_view({"fillet_edges"}))
-    script = fusion_actions.render(fil, {"body_name": "B", "radius_mm": 2})
-    check("...and Fusion's template renders as it always did",
-          "filletFeatures" in script)
-finally:
-    os.environ["AI_CAD_BACKEND"] = backend_was or "kernel"
 
 check("nothing in this module ran slowly", not SLOW, SLOW)
 raise SystemExit(report(min_checks=170))

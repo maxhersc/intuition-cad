@@ -613,7 +613,8 @@ def render(action: Action, args: dict) -> str:
 KERNEL_PORTED = frozenset({
     "user_parameters", "extrude_rectangle", "shell_body",
     "sweep", "extrude_profile", "revolve_section", "loft_sections", "drill",
-    "mirror", "transform", "split", "pattern_along", "offset_body", "thicken",
+    "mirror", "transform", "primitive", "scale_body", "helix", "split",
+    "pattern_along", "offset_body", "thicken",
     "draft", "text_on_face",
     "fillet_edges", "chamfer_edges", "hole", "cut_pocket",
     "combine", "delete_bodies",
@@ -1148,8 +1149,8 @@ def hinge_opens_positive(edge: str) -> bool | None:
 
 
 #: The declared escape hatch for a step this catalog genuinely cannot build
-#: (a helical thread, text wrapped onto a curved face, a cut on a revolved
-#: side) — not a real action id. `focus_from_plan` already drops anything
+#: (text wrapped onto a curved face, a cut on a revolved side; a helical
+#: thread was one until [helix], 2026-11-11) — not a real action id. `focus_from_plan` already drops anything
 #: outside `_BY_ID` on its own, so this needs no special-casing there; the
 #: one place it matters is `_action_findings` in design_checks.py, which must
 #: not read it as an INVENTED action rather than a deliberate opt-out.
@@ -1703,6 +1704,134 @@ ACTIONS: tuple[Action, ...] = (
             Slot("about_z_mm", "coord", "...z", required=False, default=0.0),
             Slot("copy_as", "name", "make the moved copy under this name "
                  "and keep the original", required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="primitive",
+        purpose="A sphere, a cone (or frustum) or a torus: a new body, or "
+                "joined to or cut from one. Knobs, domes, ball ends, "
+                "countersinks, tapers, O-ring grooves, rings.",
+        planner_note="sphere: centred on the point, dia_mm across. cone: its "
+                     "base circle (dia_mm) centred on the point, rising "
+                     "height_mm along the axis to top_dia_mm (0 is a point). "
+                     "torus: centred on the point, round the axis; dia_mm is "
+                     "across the ring's CENTRE LINE and tube_dia_mm across the "
+                     "tube. operation join or cut acts on the existing body "
+                     "named body_name. A hemisphere is a sphere then [split].",
+        expect="a PrimitiveFeature; the body weighs its arithmetic volume",
+        tags=("primitive", "body", "revolve"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join it to or cut it from"),
+            Slot("shape", "enum", "which solid",
+                 choices=("sphere", "cone", "torus")),
+            Slot("dia_mm", "mm", "sphere: its diameter; cone: the base; "
+                 "torus: across the ring's centre line"),
+            Slot("center_x_mm", "coord", "the centre (cone: of its base): x",
+                 required=False, default=0.0),
+            Slot("center_y_mm", "coord", "...y", required=False, default=0.0),
+            Slot("center_z_mm", "coord", "...z", required=False, default=0.0),
+            Slot("axis", "enum", "cone and torus: the axis they are round",
+                 choices=("x", "y", "z"), required=False, default="z"),
+            Slot("height_mm", "mm", "cone: base to top along the axis",
+                 required=False, default=None),
+            Slot("top_dia_mm", "coord", "cone: the top's diameter, 0 for a "
+                 "point", required=False, default=0.0),
+            Slot("tube_dia_mm", "mm", "torus: the tube's diameter",
+                 required=False, default=None),
+            Slot("operation", "enum", "new body, or join onto / cut out of "
+                 "the existing body_name", choices=("new", "join", "cut"),
+                 required=False, default="new"),
+        ),
+        template="",
+    ),
+    Action(
+        id="scale_body",
+        purpose="Make a body bigger or smaller: by one factor, or by a "
+                "factor per axis, about a point. In place, or as a scaled "
+                "copy.",
+        planner_note="factor scales every axis alike (exact); factor_x / "
+                     "factor_y / factor_z stretch one axis at a time (an "
+                     "axis left out keeps its size; circles become ellipses). "
+                     "Give one form, not both. It scales about the middle of "
+                     "the body's box unless about_x/y/z_mm is given. Every "
+                     "size scales with it, holes and walls included: to keep "
+                     "a hole's size, cut it after the scale.",
+        expect="a ScaleFeature; the body weighs its old volume times the "
+               "factors",
+        tags=("scale", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name", "the body to scale"),
+            Slot("factor", "num", "one factor for every axis (2 doubles it)",
+                 required=False, default=None),
+            Slot("factor_x", "num", "the factor along x", required=False,
+                 default=None),
+            Slot("factor_y", "num", "the factor along y", required=False,
+                 default=None),
+            Slot("factor_z", "num", "the factor along z", required=False,
+                 default=None),
+            Slot("about_x_mm", "coord", "the point that stays put: x "
+                 "(default the middle of the body's box)", required=False,
+                 default=None),
+            Slot("about_y_mm", "coord", "...y", required=False, default=None),
+            Slot("about_z_mm", "coord", "...z", required=False, default=None),
+            Slot("copy_as", "name", "make the scaled copy under this name "
+                 "and keep the original", required=False, default=None),
+        ),
+        template="",
+    ),
+    Action(
+        id="helix",
+        purpose="A section carried round a helix: a spring, a coil, a screw "
+                "thread, a worm, an auger flight. A new body, or joined to or "
+                "cut from one.",
+        planner_note="The helix starts at start_x/y/z_mm on the axis and "
+                     "climbs pitch_mm per turn for `turns` turns; the "
+                     "section's centre runs radius_mm from the axis. The "
+                     "section lies in the plane through the axis: a circle "
+                     "(a spring's wire) or a square of profile_size_mm, or a "
+                     "60-degree TRIANGLE whose base (profile_size_mm, along "
+                     "the axis) faces the axis and whose tip points away; its "
+                     "base is 0.433 x profile_size_mm inside radius_mm and its "
+                     "tip as far outside. AN EXTERNAL THREAD: a [rod] at the "
+                     "root diameter, then a triangle helix JOINED with "
+                     "radius_mm = root radius + 0.3 x profile_size_mm, so the "
+                     "base sits just INSIDE the rod (a base that only touches "
+                     "it is refused). AN INTERNAL THREAD (a nut, a screw "
+                     "cap): a hole at the root diameter, then a triangle "
+                     "helix CUT with the same radius_mm, so its tips cut into "
+                     "the wall. "
+                     "profile_size_mm a little under the pitch; the pitch "
+                     "must be larger than it.",
+        expect="a HelixFeature; the coil weighs its section's area times "
+               "the length its centroid travels",
+        tags=("helix", "sweep", "body"),
+        kernel_only=True,
+        slots=(
+            Slot("body_name", "name",
+                 "the new body, or the body to join it to or cut it from"),
+            Slot("radius_mm", "mm", "from the axis to the section's centre"),
+            Slot("pitch_mm", "mm", "how far it climbs per turn"),
+            Slot("turns", "num", "how many turns (need not be whole)"),
+            Slot("profile", "enum", "the section", choices=(
+                "circle", "square", "triangle"), required=False,
+                default="circle"),
+            Slot("profile_size_mm", "mm", "circle: its diameter; square: its "
+                 "side; triangle: its base along the axis"),
+            Slot("start_x_mm", "coord", "where the helix starts, on its axis: "
+                 "x", required=False, default=0.0),
+            Slot("start_y_mm", "coord", "...y", required=False, default=0.0),
+            Slot("start_z_mm", "coord", "...z", required=False, default=0.0),
+            Slot("axis", "enum", "the axis it climbs", choices=("x", "y", "z"),
+                 required=False, default="z"),
+            Slot("hand", "enum", "right- or left-handed", choices=(
+                "right", "left"), required=False, default="right"),
+            Slot("operation", "enum", "new body, or join onto / cut out of "
+                 "the existing body_name", choices=("new", "join", "cut"),
+                 required=False, default="new"),
         ),
         template="",
     ),

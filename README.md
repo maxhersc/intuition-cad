@@ -473,24 +473,35 @@ The design and the reasoning come from [Meta-Harness](https://arxiv.org/abs/2603
 
 ## Supported Operations
 
-The pipeline builds through `fusion_actions.py`'s **catalog** of 37 typed,
-self-verifying operations. The builder names an action and fills its slots, and
-each action checks its own outcome and raises rather than reporting success on a
-shell that shelled nothing or a join that left two bodies.
+The pipeline builds through `fusion_actions.py`'s **catalog** of 54 typed,
+self-verifying operations, each one call into the kernel's `ops.py`. The
+builder names an action and fills its slots, and each action checks its own
+outcome and raises rather than reporting success on a shell that shelled
+nothing or a join that left two bodies. Every action is an operation, a
+feature or a mechanism; none makes one particular kind of object
+(`OBJECT_TOOLS.md`).
 
-- **Bodies**: revolve (straight, stepped and curved profiles, and outlines),
-  extrude (rectangle, polygon, ellipse, arbitrary outline), loft, sweep a handle,
-  rods and shelled bodies
-- **Cuts & features**: hole, pocket (cut and face), slot, groove, flute band,
-  counterbore, void clearing, angled cut, perforated surfaces, radial ribs, chamfer,
-  fillet, engraved or raised text
-- **Patterns**: rectangular and circular
+- **Profiles on any plane or face**: extrude, revolve and loft a circle,
+  rectangle, slot, ellipse, outline with arcs, or spline; regular polygons;
+  arbitrary outlines; sweep along a 3-D path
+- **Solids**: rods, spheres, cones and frustums, tori
+- **Helices**: springs, coils, and external and internal screw threads
+- **Cuts & features**: holes of every kind (simple, counterbore, countersink,
+  tapped), pockets, slots, grooves, flute bands, perforated surfaces, radial
+  ribs, angled cuts, draft, thicken, offset, text on a face, chamfer, fillet,
+  shell
+- **Moving and sizing**: move and turn, mirror, scale (uniform or per axis),
+  split
+- **Patterns**: rectangular, circular and along a path
 - **Booleans and bodies**: combine (union, subtract, intersect), delete bodies
 - **Assembly**: `make_component`, `unfile_component`, `joint`, `joint_limit`,
   `pin_socket`, hinges, motion links: a lid that opens, not one evolving solid
 - **Gears**: spur and stacked gears, gear trains, and assembled gear sets
+- **Parts library**: real screws, nuts and washers placed by what they mate with
 - **Parameters**: user parameters
 
+The one agent also has `measure` (distance, clearance, interference, wall
+thickness, sections, fit; read-only) and `look` (a picture of the part).
 For anything the catalog cannot yet express, the one agent has a guarded
 `script` tool (kernel Python whose declared outcome the kernel checks inside
 the script's own transaction; `guarded_script.py`).

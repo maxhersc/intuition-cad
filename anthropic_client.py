@@ -222,9 +222,13 @@ def block_dicts(content: list) -> list[dict]:
     return out
 
 
-def tool_result(call_id: str, text: str, is_error: bool = False) -> dict:
-    """A `tool_result` block answering the call *call_id*."""
-    block = {"type": "tool_result", "tool_use_id": call_id, "content": text}
+def tool_result(call_id: str, text: str, is_error: bool = False,
+                image_path: Path | str | None = None) -> dict:
+    """A `tool_result` block answering the call *call_id*: its text, and the
+    picture at *image_path* before it when there is one that reads."""
+    picture = image_block(image_path) if image_path else None
+    content = [picture, {"type": "text", "text": text}] if picture else text
+    block = {"type": "tool_result", "tool_use_id": call_id, "content": content}
     if is_error:
         block["is_error"] = True
     return block
