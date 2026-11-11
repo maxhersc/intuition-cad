@@ -73,10 +73,11 @@ struct SidebarView: View {
                 NewFolderButton(action: addProject)
                     .help("New Folder" + model.shortcuts.hint(.newFolder))
                     .accessibilityLabel("New project")
-                    // The folder's left edge lines up with the left edge of the
-                    // ages ("53w", 72 pt in: the row's 16 pt margin, the 24 pt
-                    // "…" button, 2 pt, and the 30 pt the age is wide).
-                    .padding(.trailing, 72 - NewFolderGlyph.size.width)
+                    // The badge's right edge lines up with the right edge of
+                    // the pull request marks on the chats: the row's 16 pt
+                    // margin plus the 26 pt the mark is held in from it.
+                    .padding(.trailing, SidebarPinned.inset + DesignRowMetrics.pullTrailing
+                             - NewFolderGlyph.rightSlack)
             }
             .padding(.top, 8)
             .padding(.bottom, SidebarPinned.belowButton)
@@ -563,7 +564,7 @@ struct DesignRow<MenuItems: View>: View {
             // it and nothing moves; under the age and the "…" on hover.
             if let pull {
                 PullBadge(pull: pull)
-                    .padding(.trailing, 26)
+                    .padding(.trailing, DesignRowMetrics.pullTrailing)
                     .opacity(hovering ? 0 : 1)
             }
             statusMark
@@ -668,6 +669,9 @@ enum DesignRowMetrics {
     /// folder names above it: the folder (21) and the gap after it (8), less
     /// the row's own 4.
     static let nameInset: CGFloat = 25
+    /// How far in from the row's trailing end a pull request's mark is held,
+    /// left of the Go key's place.
+    static let pullTrailing: CGFloat = 26
 }
 
 /// A project's folder: shut while its designs are folded away, open while they
@@ -721,6 +725,8 @@ struct NewFolderGlyph: View {
     static let size = CGSize(width: 26, height: 22)
     private let badge = CGPoint(x: 18.5, y: 9)
     private let radius: CGFloat = 5.2
+    /// Empty room between the badge's right edge and the glyph's.
+    static let rightSlack: CGFloat = 26 - (18.5 + 5.2)
     private let line: CGFloat = 1.2
 
     var body: some View {
