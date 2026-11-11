@@ -611,8 +611,7 @@ struct DesignRow<MenuItems: View>: View {
 
     @ViewBuilder private var statusMark: some View {
         switch design.status {
-        case .running where working:
-            ProgressView().controlSize(.mini)
+        // A running design shows nothing here: its conversation says so.
         case .waiting where working:
             Circle().fill(.blue).frame(width: 7, height: 7)
                 .help("Needs your answer")

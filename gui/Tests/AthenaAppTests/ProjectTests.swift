@@ -209,6 +209,8 @@ import Testing
         #expect(source.contains("PlusMinusShape()"))
         #expect(source.contains("PullStateButtons(state: $store.pullState)"))
         #expect(!source.contains("Picker(\"\", selection: $store.pullState)"), "no segmented control for pulls")
+        #expect(source.contains("PullStateButtons(state: $store.issueState, issues: true)"))
+        #expect(!source.contains("Picker(\"\", selection: $store.issueState)"), "none for issues either")
         #expect(source.contains("interactive: true"), "a pull request's designs are 3D parts")
     }
 

@@ -550,7 +550,7 @@ struct StageCard: View {
             header
                 .padding(.horizontal, StageCard.padding - 6)
                 .padding(.vertical, 9)
-            if !run.stages.isEmpty {
+            if !listed.isEmpty {
                 Rectangle().fill(Ground.line).frame(height: 1)
                 VStack(alignment: .leading, spacing: 0) {
                     if hidden > 0 {
@@ -598,21 +598,30 @@ struct StageCard: View {
             .frame(width: StageCard.markColumn)
             Text(headline)
                 .fontWeight(.medium)
-                .foregroundStyle(ticking ? .secondary : .primary)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .layoutPriority(1)
+            // What the stage in progress is doing, in the header it is named in.
+            if let working = running, !working.live.isEmpty {
+                Text(working.live)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             Spacer(minLength: 8)
         }
         .font(.system(size: 14))
         .frame(minHeight: 24)
     }
 
-    private var liveStage: Stage? { run.liveIndex.map { run.stages[$0] } ?? run.stages.last }
+    /// The stage in progress, while the run is. The header is its row: its name
+    /// and what it is doing, so it is not listed a second time underneath.
+    private var running: Stage? { ticking ? run.liveIndex.map { run.stages[$0] } : nil }
 
     private var headline: String {
         if run.stages.isEmpty { return ticking ? "Starting…" : "No stages" }
-        // The stage it is in; the row under it says what it is doing.
-        if ticking, let stage = liveStage { return stage.name }
+        if ticking { return running?.name ?? "Working…" }
         switch endState {
         case .done: return "Done"
         case .failed: return "Failed"
@@ -633,8 +642,15 @@ struct StageCard: View {
 
     // MARK: The rows
 
-    private var hidden: Int { max(0, run.stages.count - Self.visibleRows) }
-    private var rows: [Stage] { showAll ? run.stages : Array(run.stages.suffix(Self.visibleRows)) }
+    /// The stages that have a row: all but the one the header is.
+    private var listed: [Stage] {
+        guard ticking, let live = run.liveIndex else { return run.stages }
+        var stages = run.stages
+        stages.remove(at: live)
+        return stages
+    }
+    private var hidden: Int { max(0, listed.count - Self.visibleRows) }
+    private var rows: [Stage] { showAll ? listed : Array(listed.suffix(Self.visibleRows)) }
 }
 
 /// A ring with the mascot in it and a short arc going round while it works.
