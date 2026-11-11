@@ -15,7 +15,7 @@ design built in Fusion keeps living in its Fusion document.
 **`<Design name>.athena`: one plain JSON file.** `design_file.py`.
 
 ```json
-{"format": 1, "id": "…", "name": "Lid plate", "saved": "2026-10-27T…",
+{"format": 1, "id": "…", "name": "Lid plate",
  "brief": "…", "requirements": {…}, "plan": {…, "parameters": […]},
  "materials_plan": {…}, "recipe": [ {"action": …, "args": …, …}, … ]}
 ```
@@ -33,6 +33,10 @@ design built in Fusion keeps living in its Fusion document.
 - `format` is a number. A file with a higher one is refused with the version it
   needs (`TooNew`), never guessed at; one that is not JSON, has no id or no
   recipe, or holds a field of the wrong type is refused with a sentence.
+- **No time in the file** (since 2026-11-10): a project is a git repository
+  (`GITHUB.md`), the commit says when, and a time would make every design
+  changed on two branches conflict on that line. An older file's `saved` is
+  read and ignored.
 - **Written atomically**: a temporary file in the same folder, flushed, then
   renamed over the target, so a crash leaves the old file or the new one.
 
@@ -50,8 +54,7 @@ shells in `tui.py` save the file once it returns. `/save` and the bridge's
 
 - It goes to the design's file if it has one, else the project folder, else
   `~/Documents/Athena/` (made on first use) for a design in no project.
-- It writes nothing when the file already holds exactly this design (all but the
-  time), so a turn that changed nothing leaves the file, and a synced folder,
+- It writes nothing when the file already holds exactly this design, so a turn that changed nothing leaves the file, and a synced folder,
   alone. A design with no recipe yet is not saved.
 - Refused on Fusion and mid-run.
 

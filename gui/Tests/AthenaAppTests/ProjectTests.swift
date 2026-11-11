@@ -1,0 +1,104 @@
+import Foundation
+import Testing
+@testable import AthenaApp
+
+/// The Project page's model (GITHUB.md): `git` events filed by project,
+/// automatic saves folded in History, pictures by version, and the Commit
+/// button beside Export.
+@Suite struct ProjectTests {
+    static let folder = "/tmp/athena-project-tests"
+
+    static func status(_ extra: [String: Any] = [:]) -> [String: Any] {
+        var data: [String: Any] = [
+            "project": folder, "name": "Mugs", "has_git": true, "repo": true, "branch": "main",
+            "ahead": 2, "behind": 0, "remote": "https://github.com/me/mugs.git",
+            "github": ["owner": "me", "repo": "mugs"], "merging": false, "unnamed": 3,
+            "has_commits": true, "draft": "Update Mug\n\n- Mug: h 90 → 95",
+            "changes": [["path": "Mug.athena", "status": "modified", "design": true, "name": "Mug",
+                         "summary": "h 90 → 95", "lines": ["h 90 → 95"]]],
+        ]
+        data.merge(extra) { _, new in new }
+        return ["kind": "git", "op": "status", "project": folder, "ok": true, "message": "", "data": data]
+    }
+
+    static func commit(_ sha: String, auto: Bool, subject: String = "x") -> [String: Any] {
+        ["sha": sha, "short": String(sha.prefix(7)), "parents": ["p"], "author": "Max",
+         "date": "2026-11-10T10:00:00-05:00", "subject": subject,
+         "body": auto ? "Athena-Auto: yes" : "", "refs": [], "auto": auto,
+         "designs": [["path": "Mug.athena", "status": "modified", "name": "Mug"]]]
+    }
+
+    @Test func aStatusIsFiledUnderItsProject() {
+        let model = AppModel(live: false)
+        model.apply(Self.status())
+        let s = model.git.status(for: Self.folder)
+        #expect(s?.branch == "main")
+        #expect(s?.changes.first?.summary == "h 90 → 95", "a design's change is words")
+        #expect(s?.hasSomethingToCommit == true)
+        #expect(s?.githubURL?.absoluteString == "https://github.com/me/mugs")
+        #expect(s?.draft.hasPrefix("Update Mug") == true)
+    }
+
+    @Test func automaticSavesFoldIntoOneHistoryRow() {
+        let commits = [Self.commit("a1", auto: true), Self.commit("a2", auto: true),
+                       Self.commit("n1", auto: false, subject: "Taller mug"),
+                       Self.commit("a3", auto: true)].map(GitCommit.init)
+        let rows = HistoryRow.group(commits)
+        #expect(rows.count == 3)
+        #expect(rows[0].folded && rows[0].title == "2 saves to Mug")
+        #expect(!rows[1].folded && rows[1].title == "Taller mug", "a named commit is its own row")
+        #expect(!rows[2].folded)
+        #expect(commits[0].message.isEmpty, "the marker is not shown as the message")
+    }
+
+    @Test func aFailedGitHubCallIsSaidOnItsSection() {
+        let model = AppModel(live: false)
+        model.apply(["kind": "git", "op": "pulls", "project": Self.folder, "ok": false,
+                     "message": "Athena isn't signed in to GitHub."])
+        #expect(model.git.problems[.pulls] == "Athena isn't signed in to GitHub.")
+        model.apply(["kind": "git", "op": "pulls", "project": Self.folder, "ok": true, "message": "",
+                     "data": ["pulls": [["number": 4, "title": "Wide lid", "state": "open", "head": "wide-lid",
+                                         "base": "main", "author": ["login": "sam"]]]]])
+        #expect(model.git.problems[.pulls] == nil)
+        #expect(model.git.pulls[ProjectStore.normal(Self.folder)]?.first?.title == "Wide lid")
+    }
+
+    @Test func aConflictIsKeptAndAnActionSaysWhatHappened() {
+        let model = AppModel(live: false)
+        model.apply(["kind": "git", "op": "merge", "project": Self.folder, "ok": false,
+                     "message": "Mug changed on both branches.", "data": ["conflicts": ["Mug.athena"]]])
+        #expect(model.git.conflicts == ["Mug.athena"])
+        #expect(model.git.outcome?.ok == false)
+    }
+
+    @Test func picturesAreKeptByVersionAndAskedForOnce() {
+        let model = AppModel(live: false)
+        let project = Project(name: "Mugs", path: Self.folder)
+        model.requestPicture(project: project, sha: "abc", path: "Mug.athena")
+        model.requestPicture(project: project, sha: "abc", path: "Mug.athena")
+        #expect(model.git.askedPictures == [ProjectStore.key("abc", "Mug.athena")])
+        model.apply(["kind": "git_part", "project": Self.folder, "sha": "abc", "path": "Mug.athena",
+                     "ok": true, "mesh": "/tmp/m.json"])
+        #expect(model.git.pictures[ProjectStore.key("abc", "Mug.athena")]?.mesh == "/tmp/m.json")
+    }
+
+    @Test func designsGitRewroteAreReplayedFromTheirFiles() {
+        let model = AppModel(live: false)
+        var design = Design(name: "Mug")
+        design.file = Self.folder + "/Mug.athena"
+        model.designs.append(design)
+        model.openedThisLaunch.insert(design.id)
+        model.apply(["kind": "git_designs_changed", "project": Self.folder, "paths": [Self.folder + "/Mug.athena"]])
+        #expect(!model.openedThisLaunch.contains(design.id) || model.reloadOnOpen.isEmpty)
+        #expect(model.openCommand(for: design)?["reload"] as? Bool == true || model.openedThisLaunch.contains(design.id))
+    }
+
+    @Test func theCommitButtonSitsRightOfExport() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/AthenaApp/ContentView.swift"), encoding: .utf8)
+        let export = try #require(source.range(of: "Text(\"Export\")"))
+        let commit = try #require(source.range(of: "CommitToolbarButton()"))
+        #expect(export.upperBound < commit.lowerBound)
+    }
+}

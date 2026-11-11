@@ -439,6 +439,7 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_TREE_ROOT_MODEL` | — | The root's model, over `AI_CAD_MODEL` / `AI_CAD_EFFORT`. |
 | `AI_CAD_TREE_LEAD_MODEL` | `claude-sonnet-5-5` | The section leads' model (workers use `AI_CAD_WORKER_MODEL`). |
 | `AI_CAD_FUSION_MCP_URL` | `http://127.0.0.1:27182/mcp` | Where Autodesk's local Fusion MCP server answers, for `baseline_run.py` (condition A, `BASELINE_BRIEFS.md`). Fusion must be running with Preferences > General > API > Fusion MCP Server checked. |
+| `AI_CAD_GIT` | (bundled, else system) | The git the Project page runs (`GITHUB.md`, `git_repo.py`): this path, else `vendor/git/bin/git` beside the pipeline, else the system's. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
 | `AI_CAD_BACKEND` | `fusion` | Which CAD a run builds in. `kernel` builds in Athena's own kernel, which Athena starts itself. See `CAD_BACKEND.md`. |

@@ -95,6 +95,13 @@ Commands (app -> bridge), one object per line:
                                              A refusal is `ok` false with the
                                              reason, and the part is unchanged.
 
+    {"cmd": "git", "op": str, "project": path, ...}
+                                          -> git {op, project, ok, message, data}
+        The Project page (GITHUB.md, `git_bridge.py`): status, log, commit,
+        branches, merge, push, pull, publish, pull requests, issues,
+        releases, people; `op: "part"` -> git_part {sha, path, mesh} draws a
+        design as it was at a commit. A switch, pull or merge that changed
+        design files is followed by git_designs_changed {paths}.
     {"cmd": "library", "project": path|null}
                                           -> library: every parts-library
                                              entry, grouped as the Library
@@ -173,6 +180,7 @@ import design_store  # noqa: E402
 import edit_record  # noqa: E402
 import exports  # noqa: E402
 import filepicker  # noqa: E402
+import git_bridge  # noqa: E402
 import hand_edit  # noqa: E402
 import install_action_runner_addin as installer  # noqa: E402
 import keepawake  # noqa: E402
@@ -227,6 +235,8 @@ class Bridge:
         self._library_ready = threading.Condition()
         self._library_thread: threading.Thread | None = None
         self._preview: kernel_client.Kernel | None = None
+        #: The Project page's git and GitHub (`git_bridge.py`), on threads of its own.
+        self.git = git_bridge.GitBridge(self)
 
     # ── output ───────────────────────────────────────────────────────────
 
@@ -481,7 +491,7 @@ class Bridge:
             self.keeper.stop()
             self._export_to_project(session)
             if not demo:
-                self._save_design(session, project)
+                self._save_design(session, project, request=text)
             self.session = None
             self.worker = None
             self.send("run_state", state="idle", session=session)
@@ -518,7 +528,7 @@ class Bridge:
             else:
                 self.send("project_export", session=session, dir=str(saved))
 
-    def _save_design(self, session: str, project: str | None) -> None:
+    def _save_design(self, session: str, project: str | None, request: str = "") -> None:
         """Write the design's `.athena` file when the turn that just ended left
         a part (DESIGN_FILES.md). Runs in `_run`'s `finally`, like the project
         export beside it, which is where every turn's design state is saved
@@ -538,6 +548,21 @@ class Bridge:
         self._report_saved(session, saved)
         if saved.wrote:
             design_session.save_current(sess, llm.LOG_DIR)
+            self._commit_design(session, sess, saved.path, project, request)
+
+    def _commit_design(self, session: str, sess, file: str | None,
+                       project: str | None, request: str) -> None:
+        """The automatic commit after a change (GITHUB.md §9, Q5). Only in a
+        project that is tracked; a failure is a notice and never ends a turn."""
+        try:
+            sha = git_bridge.auto_commit(sess, file, project, request)
+        except Exception as exc:  # noqa: BLE001 — a commit must not end the turn
+            self.send("notice", session=session, text=f"Could not commit the change: {exc}")
+            return
+        if sha:
+            self.send("git", op="committed", project=project, ok=True, message="",
+                      data={"sha": sha, "file": file})
+            self.git.handle({"op": "status", "project": project})
 
     def _report_saved(self, session: str, saved) -> None:
         self.send("design_saved", session=session, ok=saved.ok,
@@ -602,6 +627,8 @@ class Bridge:
             self.library_mesh(cmd)
         elif name == "library_add":
             self.library_add(cmd)
+        elif name == "git":
+            self.git.handle(cmd)
         else:
             self.send("notice", text=f"Unknown command {name!r}.")
 
@@ -712,7 +739,9 @@ class Bridge:
                 self.send("design_opening", session=session, file=file)
                 # `reuse`: selecting a design the kernel already holds is not
                 # a reason to replay it.
-                opened = design_store.open_file(file, reuse=True)
+                # `reload`: the file changed under it (a git switch, pull or
+                # merge), so the design is replayed from the file again.
+                opened = design_store.open_file(file, reuse=not cmd.get("reload"))
                 self.send("design_opened", session=opened.session or session,
                           ok=opened.ok, message=opened.message, path=opened.path,
                           name=opened.name, reused=opened.reused,
@@ -779,7 +808,8 @@ class Bridge:
                 # The part going back emitted its own `state`, which the sink
                 # follows with the mesh; the design file is rewritten here.
                 if result.ok and decision != edit_record.ACCEPT:
-                    self._save_design(session, project)
+                    self._save_design(session, project,
+                                      request=f"{decision} the last change")
             except Exception as exc:  # noqa: BLE001 — worker guard
                 traceback.print_exc()
                 self.send("edit_decided", session=session, edit=edit,

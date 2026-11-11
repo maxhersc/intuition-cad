@@ -74,7 +74,9 @@ struct ShortcutSettings: View {
                         .frame(minWidth: 92)
                 }
                 .buttonStyle(.bordered)
-                .tint(isRecording ? .accentColor : nil)
+                .tint(.primary)
+                // Recording is shown by a ring in the ink colour, not the accent.
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary, lineWidth: isRecording ? 1.5 : 0))
                 .accessibilityLabel("Shortcut for \(command.title)")
                 .accessibilityValue(keys.combo(command.id)?.display ?? "None")
             }
