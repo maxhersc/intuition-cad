@@ -18,8 +18,10 @@ struct ProjectView: View {
                 Rectangle().fill(Ground.line).frame(height: 1)
                 ScrollView {
                     content(project, store.status(for: project.path))
-                        .frame(maxWidth: 980, alignment: .leading)
-                        .frame(maxWidth: .infinity)
+                        // Lined up with the name and the tabs above it, not
+                        // floating in the middle of a wide window.
+                        .frame(maxWidth: 1120, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 28)
                         .padding(.vertical, 22)
                 }
@@ -175,22 +177,17 @@ private struct SyncButtons: View {
                 }
                 .buttonStyle(BarCapsuleStyle())
                 .disabled(working.contains("push"))
-                if let url = status.githubURL {
-                    Button { model.openGitHub(url) } label: { Image(systemName: "arrow.up.right.square") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .help("Open on github.com")
-                }
+                if let url = status.githubURL { GitHubLinkButton(url: url) }
             }
             Button {
                 model.refreshProject()
                 if status.remote != nil { model.gitSend("fetch", project: project) }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                Image(systemName: "arrow.clockwise").frame(width: 16, height: 20)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Refresh")
+            .buttonStyle(BarCapsuleStyle())
+            .help("Refresh, and fetch what is new on GitHub")
+            .accessibilityLabel("Refresh")
         }
         .fixedSize()
     }
@@ -205,7 +202,18 @@ private struct SectionBar: View {
             ForEach(ProjectSection.allCases) { s in
                 Button { store.section = s } label: {
                     Label {
-                        Text(s.title)
+                        HStack(spacing: 6) {
+                            Text(s.title)
+                            if let n = count(s), n > 0 {
+                                Text("\(n)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                            }
+                        }
                     } icon: {
                         // Pull Requests wears Athena's own pull-request icon,
                         // the one the sidebar's Git row has.
@@ -231,9 +239,60 @@ private struct SectionBar: View {
         .padding(.horizontal, 22)
         .padding(.bottom, 10)
     }
+
+    /// How many a tab holds, where the page knows: the changes not yet
+    /// committed, and the open pull requests and issues once they are loaded.
+    private func count(_ section: ProjectSection) -> Int? {
+        guard let project = model.gitProject else { return nil }
+        let key = ProjectStore.normal(project.path)
+        switch section {
+        case .changes: return model.git.status(for: project.path)?.changes.count
+        case .pulls: return model.git.pullState == "open" ? model.git.pulls[key]?.count : nil
+        case .issues: return model.git.issueState == "open" ? model.git.issues[key]?.count : nil
+        default: return nil
+        }
+    }
 }
 
 // MARK: - Shared pieces
+
+/// Opens something on github.com: the same outlined arrow everywhere on the
+/// page, the header's included.
+private struct GitHubLinkButton: View {
+    @Environment(AppModel.self) private var model
+    let url: URL?
+
+    var body: some View {
+        Button { model.openGitHub(url) } label: {
+            Image(systemName: "arrow.up.right").frame(width: 16, height: 20)
+        }
+        .buttonStyle(BarCapsuleStyle())
+        .help("Open on github.com")
+        .accessibilityLabel("Open on github.com")
+        .disabled(url == nil)
+    }
+}
+
+/// Rows in one card, a hairline between each, as a list is drawn on this
+/// page (rather than a card of its own for every row).
+private struct RowList<Data: RandomAccessCollection, Row: View>: View where Data.Element: Identifiable {
+    let data: Data
+    @ViewBuilder let row: (Data.Element) -> Row
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(data.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { Rectangle().fill(Ground.line).frame(height: 1) }
+                row(item)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ground.raised))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Ground.line))
+    }
+}
 
 /// A design as it was at one version (sha "" is the file on disk now).
 struct GitPartPicture: View {
@@ -396,8 +455,12 @@ private struct NameField: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.headline)
             TextField(placeholder, text: $text).textFieldStyle(.roundedBorder).frame(width: 260).onSubmit(go)
-            HStack { Spacer(); Button(action, action: go).keyboardShortcut(.defaultAction)
-                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty) }
+            HStack {
+                Spacer()
+                Button(action, action: go).keyboardShortcut(.defaultAction)
+                    .buttonStyle(BarCapsuleStyle())
+                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
         }
         .padding(16)
     }
@@ -444,20 +507,50 @@ private struct Timeline: View {
 private struct ReplyBox: View {
     let placeholder: String
     @State private var text = ""
+    /// The first is the send arrow inside the box; any others (a review's
+    /// Approve and Request Changes) are buttons under it.
     let buttons: [(String, (String) -> Void)]
+
+    private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
-            TextField(placeholder, text: $text, axis: .vertical)
-                .lineLimit(2...8).textFieldStyle(.plain).padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
-            HStack {
-                ForEach(Array(buttons.enumerated()), id: \.offset) { i, b in
-                    Button(b.0) { b.1(text); text = "" }
-                        .buttonStyle(BarCapsuleStyle())
-                        .disabled(i == 0 && text.trimmingCharacters(in: .whitespaces).isEmpty)
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .lineLimit(2...8)
+                    .textFieldStyle(.plain)
+                    .onSubmit(send)
+                if let first = buttons.first {
+                    Button(action: send) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Ground.chat)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Color.primary.opacity(empty ? 0.25 : 1)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(empty)
+                    .help(first.0)
+                    .accessibilityLabel(first.0)
+                }
+            }
+            .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+            if buttons.count > 1 {
+                HStack {
+                    ForEach(Array(buttons.dropFirst().enumerated()), id: \.offset) { _, b in
+                        Button(b.0) { b.1(text); text = "" }
+                            .buttonStyle(BarCapsuleStyle())
+                    }
                 }
             }
         }
+    }
+
+    private func send() {
+        guard !empty, let first = buttons.first else { return }
+        first.1(text)
+        text = ""
     }
 }
 
@@ -526,32 +619,63 @@ private struct ChangesSection: View {
                 Notice(symbol: "checkmark.circle", title: "Everything is committed",
                        text: "Changes to designs are saved as versions by themselves. See them in History.")
             } else {
-                CommitBox(project: project, status: status)
-                if status.unnamed > 0 {
-                    Text("\(status.unnamed) automatic save\(status.unnamed == 1 ? "" : "s") since the last named commit. "
-                         + "Commit names \(status.unnamed == 1 ? "it" : "them") as one.")
-                        .foregroundStyle(.secondary)
-                }
                 let pending = status.changes.filter { $0.status != "conflicted" }
-                if !pending.isEmpty {
-                    SectionTitle(text: "Not yet saved as a version")
-                    ForEach(pending) { change in
-                        Card {
-                            VStack(alignment: .leading, spacing: 10) {
-                                DesignDiff(project: project, change: change, before: "HEAD", after: "")
-                                HStack {
-                                    Spacer()
-                                    Button("Discard") {
-                                        model.gitSend("discard", project: project, ["path": change.path])
-                                    }
-                                    .buttonStyle(BarCapsuleStyle())
-                                }
+                Card {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(pending.count == 1 ? "Commit 1 change" : "Commit \(pending.count) changes")
+                                .font(.system(size: 16, weight: .semibold))
+                            if status.unnamed > 0 {
+                                Text("Includes \(status.unnamed) automatic save\(status.unnamed == 1 ? "" : "s"), "
+                                     + "named here as one version.")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.secondary)
                             }
+                        }
+                        CommitBox(project: project, status: status)
+                    }
+                }
+                if !pending.isEmpty {
+                    SectionTitle(text: "Not yet in a version")
+                    RowList(data: pending) { change in
+                        HStack(alignment: .top, spacing: 12) {
+                            DesignDiff(project: project, change: change, before: "HEAD", after: "", side: 88)
+                            DiscardButton(project: project, change: change)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/// Throwing a design's changes away cannot be undone, so it asks first.
+private struct DiscardButton: View {
+    @Environment(AppModel.self) private var model
+    let project: Project
+    let change: GitDesignChange
+    @State private var asking = false
+
+    var body: some View {
+        Button("Discard…") { asking = true }
+            .buttonStyle(.plain)
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+            .help("Throw away the changes to \(change.name) since the last version")
+            .confirmationDialog(dialogTitle, isPresented: $asking) {
+                Button(change.status == "untracked" || change.status == "added" ? "Delete \(change.name)" : "Discard Changes",
+                       role: .destructive) {
+                    model.gitSend("discard", project: project, ["path": change.path])
+                }
+            } message: {
+                Text("This can't be undone.")
+            }
+    }
+
+    private var dialogTitle: String {
+        change.status == "untracked" || change.status == "added"
+            ? "Delete the new design \(change.name)?"
+            : "Discard the changes to \(change.name)?"
     }
 }
 
@@ -798,18 +922,26 @@ private struct BranchesSection: View {
     let status: GitStatus
     @State private var name = ""
     @State private var preview: String?
+    @State private var naming = false
 
     var body: some View {
         let branches = model.git.branches[ProjectStore.normal(project.path)] ?? []
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                TextField("New branch name", text: $name).textFieldStyle(.roundedBorder).frame(width: 260)
-                    .onSubmit(create)
-                Button("Create Branch", action: create).buttonStyle(BarCapsuleStyle())
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                Spacer()
+                Button("New Branch") { naming = true }
+                    .buttonStyle(BarCapsuleStyle())
+                    .popover(isPresented: $naming, arrowEdge: .bottom) {
+                        NameField(title: "New branch from \(status.branch)", placeholder: "wide-lid", text: $name,
+                                  action: "Create", go: create)
+                    }
             }
-            ForEach(branches) { b in
-                Card {
+            // GitHub's copy of a branch that is here too is the same branch,
+            // not one "only on GitHub": it is left out.
+            let local = Set(branches.filter { !$0.remote }.map(\.name))
+            let shown = branches.filter { !$0.remote || (!local.contains($0.shortName) && $0.name.contains("/")) }
+                .sorted { $0.current && !$1.current }
+            RowList(data: shown) { b in
                     HStack(spacing: 12) {
                         Image(systemName: b.remote ? "icloud" : "arrow.triangle.branch").foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 3) {
@@ -829,23 +961,22 @@ private struct BranchesSection: View {
                         if !b.current {
                             Button("Switch") { model.gitSend("switch", project: project, ["name": b.name]) }
                                 .buttonStyle(BarCapsuleStyle())
-                            Button("Merge into \(status.branch)…") {
+                            Button("Merge into \(status.branch)") {
                                 preview = b.name
                                 model.git.mergePreview = nil
                                 model.gitSend("merge_preview", project: project, ["branch": b.name])
                             }
                             .buttonStyle(BarCapsuleStyle())
-                            if !b.remote {
-                                Menu {
-                                    Button("Delete \(b.name)", role: .destructive) {
-                                        model.gitSend("branch_delete", project: project, ["name": b.name])
-                                    }
-                                } label: { Image(systemName: "ellipsis") }
-                                    .menuStyle(.button).buttonStyle(.plain).fixedSize()
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        if !b.remote && !b.current {
+                            Button("Delete \(b.name)", role: .destructive) {
+                                model.gitSend("branch_delete", project: project, ["name": b.name])
                             }
                         }
                     }
-                }
             }
         }
         .sheet(item: Binding(get: { preview.map { IdentifiedString(value: $0) } }, set: { preview = $0?.value })) { item in
@@ -854,8 +985,10 @@ private struct BranchesSection: View {
     }
 
     private func create() {
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         model.gitSend("branch_create", project: project, ["name": name])
         name = ""
+        naming = false
     }
 }
 
@@ -888,12 +1021,13 @@ private struct MergeSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+                Button("Cancel", action: close).keyboardShortcut(.cancelAction).buttonStyle(BarCapsuleStyle())
                 Button("Merge") {
                     model.gitSend("merge", project: project, ["branch": branch])
                     close()
                 }
                 .keyboardShortcut(.defaultAction)
+                .buttonStyle(BarCapsuleStyle())
             }
         }
         .padding(22)
@@ -1055,7 +1189,7 @@ private struct NewPull: View {
                     .textFieldStyle(.roundedBorder)
                 HStack {
                     Spacer()
-                    Button("Cancel", action: close)
+                    Button("Cancel", action: close).buttonStyle(BarCapsuleStyle())
                     Button("Open Pull Request") {
                         model.gitSend("pull_create", project: project,
                                       ["title": title, "body": body_, "head": status.branch, "base": base])
@@ -1080,11 +1214,10 @@ private struct PullDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center) {
                 Text("#\(pr.number) \(pr.title)").font(.system(size: 18, weight: .semibold)).textSelection(.enabled)
                 Spacer()
-                Button { model.openGitHub(pr.url) } label: { Image(systemName: "arrow.up.right.square") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Open on github.com")
+                GitHubLinkButton(url: pr.url)
             }
             Text("\(pr.author) wants to merge \(pr.head) into \(pr.base) · \(pr.state)")
                 .foregroundStyle(.secondary)
@@ -1160,7 +1293,7 @@ private struct IssuesSection: View {
                         TextField("Describe it", text: $text, axis: .vertical).lineLimit(3...8).textFieldStyle(.roundedBorder)
                         HStack {
                             Spacer()
-                            Button("Cancel") { creating = false }
+                            Button("Cancel") { creating = false }.buttonStyle(BarCapsuleStyle())
                             Button("Open Issue") {
                                 model.gitSend("issue_create", project: project, ["title": title, "body": text])
                                 title = ""; text = ""; creating = false
@@ -1187,11 +1320,10 @@ private struct IssuesSection: View {
                 .frame(width: 360)
                 if let n = store.openIssue, let issue = store.issueDetails[n] {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .firstTextBaseline) {
+                        HStack(alignment: .center) {
                             Text("#\(issue.number) \(issue.title)").font(.system(size: 18, weight: .semibold))
                             Spacer()
-                            Button { model.openGitHub(issue.url) } label: { Image(systemName: "arrow.up.right.square") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                            GitHubLinkButton(url: issue.url)
                         }
                         Text("\(issue.author) · \(issue.state)").foregroundStyle(.secondary)
                         if !issue.body.isEmpty { Text(issue.body).textSelection(.enabled) }
@@ -1223,6 +1355,7 @@ private struct ReleasesSection: View {
     @State private var tag = ""
     @State private var name = ""
     @State private var notes = ""
+    @State private var creating = false
 
     var body: some View {
         let releases = model.git.releases[ProjectStore.normal(project.path)] ?? []
@@ -1230,6 +1363,13 @@ private struct ReleasesSection: View {
             if let problem = model.git.problems[.releases] {
                 Notice(symbol: "exclamationmark.triangle", title: "GitHub", text: problem)
             }
+            HStack {
+                Text(releases.isEmpty ? "No releases yet." : "")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("New Release") { creating = true }.buttonStyle(BarCapsuleStyle())
+            }
+            if creating {
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("New release").font(.system(size: 15, weight: .semibold))
@@ -1242,14 +1382,17 @@ private struct ReleasesSection: View {
                     TextField("What's in it", text: $notes, axis: .vertical).lineLimit(2...6).textFieldStyle(.roundedBorder)
                     HStack {
                         Spacer()
+                        Button("Cancel") { creating = false }.buttonStyle(BarCapsuleStyle())
                         Button("Publish Release") {
                             model.gitSend("release_create", project: project, ["tag": tag, "name": name, "body": notes])
                             tag = ""; name = ""; notes = ""
+                            creating = false
                         }
                         .buttonStyle(BarCapsuleStyle())
                         .disabled(tag.isEmpty || model.git.working.contains("release_create"))
                     }
                 }
+            }
             }
             ForEach(releases) { r in
                 Card {
@@ -1259,8 +1402,7 @@ private struct ReleasesSection: View {
                             Text(r.tag).foregroundStyle(.secondary)
                             Spacer()
                             Text(GitDates.ago(r.date)).foregroundStyle(.tertiary)
-                            Button { model.openGitHub(r.url) } label: { Image(systemName: "arrow.up.right.square") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                            GitHubLinkButton(url: r.url)
                         }
                         if !r.body.isEmpty { Text(r.body).foregroundStyle(.secondary) }
                         ForEach(Array(r.assets.enumerated()), id: \.offset) { _, a in
@@ -1289,26 +1431,38 @@ private struct PeopleSection: View {
                 Notice(symbol: "exclamationmark.triangle", title: "GitHub", text: problem)
             }
             HStack {
-                TextField("GitHub username", text: $login).textFieldStyle(.roundedBorder).frame(width: 240)
-                Picker("", selection: $role) {
-                    Text("Can edit").tag("write"); Text("Can view").tag("read"); Text("Admin").tag("admin")
+                TextField("GitHub username", text: $login)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .overlay(Capsule().strokeBorder(.separator, lineWidth: 1))
+                    .frame(width: 240)
+                Menu {
+                    Picker("", selection: $role) {
+                        Text("Can edit").tag("write"); Text("Can view").tag("read"); Text("Admin").tag("admin")
+                    }
+                    .pickerStyle(.inline).labelsHidden()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(role == "write" ? "Can edit" : role == "read" ? "Can view" : "Admin")
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .labelsHidden().frame(width: 130)
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(BarCapsuleStyle()).fixedSize()
                 Button("Invite") {
                     model.gitSend("invite", project: project, ["login": login, "role": role])
                     login = ""
                 }
                 .buttonStyle(BarCapsuleStyle()).disabled(login.isEmpty)
             }
-            ForEach(people) { p in
-                Card {
-                    HStack {
-                        Image(systemName: "person.crop.circle").font(.system(size: 22)).foregroundStyle(.secondary)
-                        Text(p.login).font(.system(size: 15, weight: .semibold))
-                        Spacer()
-                        Text(p.role == "write" ? "Can edit" : p.role == "read" ? "Can view" : p.role.capitalized)
-                            .foregroundStyle(.secondary)
-                    }
+            RowList(data: people) { p in
+                HStack {
+                    Image(systemName: "person.crop.circle").font(.system(size: 22)).foregroundStyle(.secondary)
+                    Text(p.login).font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    Text(p.role == "write" ? "Can edit" : p.role == "read" ? "Can view" : p.role.capitalized)
+                        .foregroundStyle(.secondary)
                 }
             }
         }

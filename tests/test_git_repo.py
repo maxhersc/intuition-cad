@@ -173,6 +173,18 @@ check("branches are listed, a pushed one once", names.count("main") == 1 and "wi
 check("the merged branch can be deleted", "Deleted" in g.delete_branch(proj, "wide-lid"))
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("GitHub's own HEAD is not listed as a branch")
+bare = TMP / "remote.git"
+subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+g.run(proj, "remote", "add", "origin", str(bare), check=False)
+g.run(proj, "push", "-q", "origin", "--all")
+g.run(proj, "fetch", "-q", "origin")
+g.run(proj, "remote", "set-head", "origin", "-a", check=False)
+names = [b["name"] for b in g.branches(proj)]
+check("origin/HEAD (shortened by git to plain 'origin') is left out", "origin" not in names, names)
+check("a pushed branch is shown once, as the local one", names.count("main") == 1 and "origin/main" not in names, names)
+g.run(proj, "remote", "remove", "origin", check=False)
+
 section("Two saves of one design do not conflict on a time")
 
 a = design_file.contents({"id": "a", "recipe": []}, name="X")
