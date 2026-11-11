@@ -950,14 +950,20 @@ private struct PullsSection: View {
     }
 }
 
-/// Open and Closed as two buttons of their own, not one segmented control.
+/// Open and Closed as two buttons of their own, not one segmented control:
+/// for pull requests, and (`issues`) for issues.
 private struct PullStateButtons: View {
     @Binding var state: String
+    var issues = false
 
     var body: some View {
         HStack(spacing: 8) {
             button("Open", tag: "open") {
-                Glyph(shape: PullRequestShape(), width: 15, height: 15, lineWidth: 1.3)
+                if issues {
+                    Image(systemName: "smallcircle.filled.circle").font(.system(size: 13, weight: .regular))
+                } else {
+                    Glyph(shape: PullRequestShape(), width: 15, height: 15, lineWidth: 1.3)
+                }
             }
             button("Closed", tag: "closed") {
                 Image(systemName: "checkmark.circle").font(.system(size: 13, weight: .regular))
@@ -1142,11 +1148,8 @@ private struct IssuesSection: View {
                 Notice(symbol: "exclamationmark.triangle", title: "GitHub", text: problem)
             }
             HStack {
-                Picker("", selection: $store.issueState) {
-                    Text("Open").tag("open"); Text("Closed").tag("closed")
-                }
-                .pickerStyle(.segmented).frame(width: 180).labelsHidden()
-                .onChange(of: store.issueState) { model.refreshProject() }
+                PullStateButtons(state: $store.issueState, issues: true)
+                    .onChange(of: store.issueState) { model.refreshProject() }
                 Spacer()
                 Button("New Issue") { creating = true }.buttonStyle(BarCapsuleStyle())
             }

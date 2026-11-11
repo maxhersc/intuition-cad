@@ -105,7 +105,7 @@ def _refusal(exc: urllib.error.HTTPError) -> str:
         return "GitHub refused the sign-in. " + SIGN_IN_HELP
     if exc.code == 404:
         return "GitHub says that isn't there, or this account can't see it."
-    return f"GitHub said: {message}" + (f" ({errors})" if errors else "") + "."
+    return f"{message}" + (f" ({errors})" if errors else "") + "."
 
 
 def _repo(owner: str, repo: str) -> str:
