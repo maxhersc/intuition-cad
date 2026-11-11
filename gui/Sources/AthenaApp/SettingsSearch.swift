@@ -61,8 +61,8 @@ enum SettingsIndex {
                                          keywords: ["sleep", "caffeinate", "lid", "battery"])
     static let modelsInUse = SettingsEntry(pane: .models, title: "Models in use",
                                            keywords: ["provider", "llm", "nvidia", "nemotron", "vision"])
-    static let apiKey = SettingsEntry(pane: .models, title: "NVIDIA API key",
-                                      keywords: ["token", "nvapi", "secret", "credentials", "env"])
+    static let apiKey = SettingsEntry(pane: .models, title: "Anthropic API key",
+                                      keywords: ["token", "anthropic", "claude", "secret", "credentials", "env"])
     static let kernel = SettingsEntry(pane: .general, title: "Athena's CAD",
                                       keywords: ["kernel", "freecad", "installed", "backend", "build", "cad"])
     static let fusion = SettingsEntry(pane: .general, title: "Fusion add-in",

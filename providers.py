@@ -1,8 +1,9 @@
 """
 providers.py — where the models come from, as one object.
 
-There is one configuration, NVIDIA's hosted endpoint, which is everything this
-project has ever measured. It is still a `Provider` rather than four module
+The default configuration is Claude through the native `anthropic` SDK
+(`anthropic_provider`); NVIDIA's hosted endpoint, which everything before
+2026-11 was measured on, is kept as an opt-in. It is a `Provider` rather than four module
 constants because the pieces move together: CLAUDE.md's own worked example is
 `NVIDIA_MODEL` and `NVIDIA_NO_THINK`, which "are one configuration and
 changing one without the other lands on a combination nothing has run". Every
@@ -26,9 +27,10 @@ measures a 24x latency spread on identical work an hour apart to justify it.
 says the call path is the native `anthropic` SDK (`anthropic_client.py`), not an
 OpenAI-compatible `/v1`: native tool use, image blocks, prompt caching. It is
 the same object with the same fields, so `llm.use_provider`, the ledger's
-`config_now` and the banner need no second code path. NVIDIA stays the default;
-nothing selects Anthropic except `AI_CAD_AGENT=one`, the one agent that needs it. `ModelTable` is the one place the Anthropic model ids live: the
-agent per effort level, research extraction, and vision.
+`config_now` and the banner need no second code path. ANTHROPIC IS THE DEFAULT
+for every agent in both runtimes (`provider_selected`); NVIDIA is reached only by
+`AI_CAD_PROVIDER=nvidia`. `ModelTable` is the one place the Anthropic model ids
+live: the agent per effort level, research extraction, and vision.
 
 No model is asked anything here and Fusion is not involved, like
 `design_checks.py`, `budget.py` and `filepicker.py`.
@@ -321,11 +323,28 @@ def effort_selected(raw: str | None = None) -> str:
     return value if value in EFFORTS else DEFAULT_EFFORT
 
 
+#: Which host serves the models. Claude (Anthropic) is the default for every
+#: agent, in both runtimes; `nvidia` is the old free endpoint, kept only as an
+#: explicit opt-in until its code is deleted.
+PROVIDER_ENV = "AI_CAD_PROVIDER"
+ANTHROPIC = "anthropic"
+NVIDIA = "nvidia"
+
+
+def provider_selected(raw: str | None = None) -> str:
+    """`AI_CAD_PROVIDER` as `anthropic` or `nvidia`; Anthropic for anything else.
+
+    Only the word `nvidia` moves a run off Claude: a typo in `.env` must not be
+    what silently puts a run back on the old endpoint.
+    """
+    raw = os.environ.get("AI_CAD_PROVIDER") if raw is None else raw
+    return NVIDIA if (raw or "").strip().lower() == NVIDIA else ANTHROPIC
+
+
 def anthropic_wanted() -> bool:
-    """True when the environment asks for the Anthropic provider: the one agent
-    is the only thing that selects it, so the pipeline's models never move by
-    accident."""
-    return agent_selected() == "one"
+    """True unless the environment names the NVIDIA endpoint outright. The one
+    agent needs native tool use, so it is always on Anthropic."""
+    return provider_selected() == ANTHROPIC or agent_selected() == "one"
 
 
 def anthropic_key_set() -> bool:

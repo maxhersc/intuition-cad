@@ -186,6 +186,8 @@ _OTHER = dataclasses.replace(llm.CLOUD, name="other", host="Other", model="other
 
 _saved = llm.ACTIVE
 try:
+    # NVIDIA's endpoint, the host every row before 2026-11 was recorded on.
+    llm.use_provider(llm.CLOUD)
     cloud_config = ledger.config_now()
     llm.use_provider(_OTHER)
     local_config = ledger.config_now()

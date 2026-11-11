@@ -25,6 +25,10 @@ from _harness import ROOT, check, report, section
 
 import llm
 import model_bench
+
+# This module measures the OpenAI-compatible (NVIDIA) call path, which is no
+# longer the default (Claude is): put it in force for the whole module.
+llm.use_provider(llm.CLOUD)
 import pipeline
 from _harness import install_script_builder  # noqa: E402
 install_script_builder()  # a test-only builder that writes run_script

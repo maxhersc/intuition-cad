@@ -921,8 +921,8 @@ struct StatusBanner: View {
         }
         if !model.keyOK {
             return Problem(kind: .key, symbol: "key",
-                           title: "Add your NVIDIA API key to run designs",
-                           detail: "Get a free key at build.nvidia.com, or try the demo.")
+                           title: "Add your Anthropic API key to run designs",
+                           detail: "Get a key at console.anthropic.com, or try the demo.")
         }
         if !model.fusion.matches {
             if model.fusion.installed {

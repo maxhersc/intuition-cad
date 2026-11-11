@@ -326,7 +326,7 @@ private struct ModelSettings: View {
                                 detail: model.keyOK ? "A key is set." : "No key yet. Paste one below to start designing.") {
                         StatusMark(ok: model.keyOK)
                     }
-                    SecureField("New key", text: $apiKey, prompt: Text("nvapi-…"))
+                    SecureField("New key", text: $apiKey, prompt: Text("sk-ant-…"))
                     HStack {
                         if let saved { Text(saved).foregroundStyle(.secondary) }
                         Spacer()
@@ -334,10 +334,10 @@ private struct ModelSettings: View {
                             saved = model.saveAPIKey(apiKey)
                             apiKey = ""
                         }
-                        .disabled(!apiKey.hasPrefix("nvapi-"))
+                        .disabled(!apiKey.hasPrefix("sk-ant-"))
                     }
                 } footer: {
-                    Text("Saved to the .env file in the project folder, where the pipeline reads it. Get a free key at build.nvidia.com.")
+                    Text("Saved to the .env file in the project folder, where the pipeline reads it. Get a key at console.anthropic.com.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -355,8 +355,8 @@ extension AppModel {
         let url = URL(fileURLWithPath: projectPath).appendingPathComponent(".env")
         var lines = (try? String(contentsOf: url, encoding: .utf8))?
             .components(separatedBy: "\n") ?? []
-        let entry = "NVIDIA_API_KEY=\(trimmed)"
-        if let i = lines.firstIndex(where: { $0.hasPrefix("NVIDIA_API_KEY=") }) {
+        let entry = "ANTHROPIC_API_KEY=\(trimmed)"
+        if let i = lines.firstIndex(where: { $0.hasPrefix("ANTHROPIC_API_KEY=") }) {
             lines[i] = entry
         } else {
             lines.insert(entry, at: 0)

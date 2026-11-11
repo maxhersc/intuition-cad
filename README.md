@@ -423,8 +423,9 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | Seconds the harness waits before each of its own retries of a call refused for a transient reason (429/502/503/504, no connection), on top of the SDK's. `off` turns it off. |
 | `AI_CAD_MODEL_RETRIES` | `2` | The model client's own retries of a call, before the harness layer above. |
 | `AI_CAD_MODEL_TIMEOUT` | `300` (NVIDIA), `600` (Anthropic) | Seconds a single attempt may take. |
-| `AI_CAD_AGENT` | `pipeline` | Which runtime: the ten-agent `pipeline` on NVIDIA, or `one`, ONE agent with native tool use on the Anthropic provider (`FRONTIER.md` §5). `one` needs `ANTHROPIC_API_KEY` and switches the provider for the process. |
-| `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high` picks the one agent's model from the table in `providers.py`: `claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`. Fixed for the whole run. |
+| `AI_CAD_PROVIDER` | `anthropic` | Which host serves the models. Claude (Anthropic, `ANTHROPIC_API_KEY`) for every agent; only the word `nvidia` puts the ten-agent pipeline back on NVIDIA's endpoint (`NVIDIA_*` settings). The one agent is always on Claude. |
+| `AI_CAD_AGENT` | `pipeline` | Which runtime: the ten-agent `pipeline`, or `one`, ONE agent with native tool use (`FRONTIER.md` §5). Both run on Claude. |
+| `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high` picks every agent's model from the table in `providers.py`: `claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`. Fixed for the whole run. |
 | `AI_CAD_MODEL` | — | Pins the one agent's model outright, over `AI_CAD_EFFORT`. |
 | `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The Anthropic model research extraction runs on. |
 | `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The Anthropic model that judges a render. |

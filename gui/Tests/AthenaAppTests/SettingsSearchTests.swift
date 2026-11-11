@@ -14,7 +14,7 @@ struct SettingsSearchTests {
     }
 
     @Test func wordsFindTheSettingsTheyName() {
-        #expect(Self.titles("nvid key") == ["NVIDIA API key"])
+        #expect(Self.titles("anth key") == ["Anthropic API key"])
         #expect(Self.titles("python") == ["Python"])
         #expect(Self.titles("PYTHÖN") == ["Python"], "case and accents do not matter")
         #expect(Self.titles("sleep") == ["Keep the Mac awake while a design runs"])

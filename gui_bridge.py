@@ -208,7 +208,7 @@ MESH_PATH = ROOT / "latest_mesh.json"
 PREVIEW_KERNEL_IDLE_SECONDS = 120
 #: A placeholder is a key someone was told to replace. Reading it as a key
 #: would let the app say "ready" and then fail every agent call.
-PLACEHOLDER_KEYS = {"", "nvapi-your-key-here"}
+PLACEHOLDER_KEYS = {"", "nvapi-your-key-here", "sk-ant-your-key-here"}
 
 
 class Bridge:

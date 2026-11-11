@@ -701,7 +701,7 @@ try:
               pipeline.model_for(name))
 finally:
     llm.MODEL, llm.CODE_MODEL, llm.REVIEW_MODEL = _saved_models
-check("the sentinels are put back", llm.MODEL == llm.CLOUD.model)
+check("the sentinels are put back", llm.MODEL == llm.ACTIVE.model)
 
 # The mutation that would silently undo all of the above: `MODEL = llm.MODEL`
 # back at the top of pipeline.py. Every sentinel check here passes with it in

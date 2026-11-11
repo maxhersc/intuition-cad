@@ -142,7 +142,7 @@ check("and which folders the installed add-in watches",
       isinstance(fusion.get("watching"), list))
 check("and whether that includes this one", isinstance(fusion.get("matches"), bool))
 provider = ready.get("provider") or {}
-check("it names the active model provider", provider.get("name") in {"cloud", "local"})
+check("it names the active model provider", provider.get("name") in {"anthropic", "cloud"})
 cad = ready.get("cad") or {}
 check("it names the CAD a run builds in, and says whether Athena's own "
       "kernel is on this machine",

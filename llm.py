@@ -276,7 +276,8 @@ CLOUD = providers.Provider(
 
 #: The provider in force. Read it, never assign it — `use_provider` also has to
 #: drop the cached client, and a bare assignment would leave the next call going
-#: to the old base URL with the new model's name on it.
+#: to the old base URL with the new model's name on it. Claude is the default
+#: (`providers.anthropic_wanted`); it is put in force just below `use_provider`.
 ACTIVE = CLOUD
 
 
@@ -302,6 +303,13 @@ def use_provider(provider: providers.Provider) -> providers.Provider:
     NO_THINK = provider.no_think
     _client = None
     return provider
+
+
+# Claude for every agent unless `AI_CAD_PROVIDER=nvidia` (providers.py). The
+# NVIDIA names above still build `CLOUD`, the opt-in, so nothing that reads
+# them breaks.
+if providers.anthropic_wanted():
+    use_provider(providers.anthropic_provider())
 MAX_TOOL_CALLS           = 100       # max LLM tool invocations per /design
 RESPONSE_TIMEOUT_SECONDS = 90       # max wait for Fusion to respond
 #: Extra wait for each piece of a MACRO script (`── action i/N` lines). One
