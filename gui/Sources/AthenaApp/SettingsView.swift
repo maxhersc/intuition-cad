@@ -30,19 +30,7 @@ struct SettingsView: View {
         NavigationSplitView {
             // No `selection:` binding: the list would paint the chosen row in
             // the accent colour. `PaneRow` draws its own grey.
-            List {
-                if let back {
-                    BackRow(action: back)
-                        .listRowSeparator(.hidden)
-                }
-                SettingsSearchField(text: $query)
-                    .listRowSeparator(.hidden)
-                ForEach(panes) { item in
-                    PaneRow(pane: item, selected: item == (pane ?? .general)) { pane = item }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Ground.window.ignoresSafeArea())
+            SettingsSidebar(panes: panes, pane: $pane, query: $query, back: back)
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 240)
             .toolbar(removing: .sidebarToggle)
         } detail: {
@@ -86,51 +74,86 @@ struct SettingsView: View {
     }
 }
 
-/// The side list's first row: back to the design.
-private struct BackRow: View {
+/// The side list: back to the design, the search field and the panes.
+/// A plain stack, not a `List`: a list insets each kind of row differently and
+/// tints its icons with the accent colour. Every row starts its icon at the
+/// same left edge.
+struct SettingsSidebar: View {
+    let panes: [SettingsPane]
+    @Binding var pane: SettingsPane?
+    @Binding var query: String
+    var back: (() -> Void)?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                if let back { BackRow(action: back) }
+                SettingsSearchField(text: $query)
+                    .padding(.vertical, 6)
+                ForEach(panes) { item in
+                    PaneRow(pane: item, selected: item == (pane ?? .general)) { pane = item }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+        }
+        .background(Ground.window.ignoresSafeArea())
+    }
+}
+
+/// One row of the side list: an icon in a fixed 18 pt box and a name, a grey
+/// tint when chosen and a fainter one under the pointer. The back row, the
+/// search field and the panes all use it, so their icons line up.
+private struct SideRow: View {
+    let title: String
+    let symbol: String
+    var selected = false
+    var muted = false
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Label("Back to app", systemImage: "chevron.left")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13))
+                    .foregroundStyle(muted || !selected ? .secondary : .primary)
+                    .frame(width: SideRowMetrics.icon)
+                Text(title)
+                    .foregroundStyle(muted ? .secondary : .primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, SideRowMetrics.inset)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(selected ? 0.09 : hovering ? 0.045 : 0))
+            )
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .listRowBackground(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(hovering ? 0.045 : 0))
-                .padding(.horizontal, 6)
-        )
         .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// A pane in the side list: its icon and name, a grey tint when chosen and a
-/// fainter one under the pointer, as the main sidebar's rows are.
+enum SideRowMetrics {
+    /// The icon's box, and how far in from the row's edge it starts.
+    static let icon: CGFloat = 18
+    static let inset: CGFloat = 8
+}
+
+private struct BackRow: View {
+    let action: () -> Void
+    var body: some View { SideRow(title: "Back to app", symbol: "chevron.left", muted: true, action: action) }
+}
+
+/// A pane in the side list.
 private struct PaneRow: View {
     let pane: SettingsPane
     let selected: Bool
     let choose: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: choose) {
-            Label(pane.title, systemImage: pane.symbol)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .listRowBackground(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(selected ? 0.09 : hovering ? 0.045 : 0))
-                .padding(.horizontal, 6)
-        )
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
+    var body: some View { SideRow(title: pane.title, symbol: pane.symbol, selected: selected, action: choose) }
 }
 
 /// The side's search field: a plain text field with a magnifier, and none of
@@ -139,8 +162,10 @@ private struct SettingsSearchField: View {
     @Binding var text: String
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                .font(.system(size: 13))
+                .frame(width: SideRowMetrics.icon)
             TextField("Search", text: $text)
                 .textFieldStyle(.plain)
                 .focusEffectDisabled()
@@ -152,8 +177,8 @@ private struct SettingsSearchField: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, SideRowMetrics.inset)
+        .frame(height: 30)
         .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 6, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ground.line, lineWidth: 1))
     }
