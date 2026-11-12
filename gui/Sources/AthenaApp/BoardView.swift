@@ -804,7 +804,9 @@ struct BoardSurface: View {
     @State private var fitted = false
     @State private var pointer: CGPoint?
 
-    static let accent = NSColor.controlAccentColor.cgColor
+    /// Selection, hover, handles and dots are drawn in ink, never in the
+    /// system's accent colour: the app is monochrome (`AthenaApp.swift`).
+    static var accent: CGColor { NSColor.labelColor.cgColor }
 
     /// The pale grey the composer's + and board buttons are filled with
     /// (`ContextRing.restingFill`), laid over the window as they are: on
@@ -1505,7 +1507,7 @@ extension BoardSurface {
                                 : side.dot(of: item.frame, gap: BoardEditor.dotGap / scale)
                 let dot = CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)
                     .insetBy(dx: lit ? -1.5 / scale : 0, dy: lit ? -1.5 / scale : 0)
-                cg.setFillColor(lit ? accent : CGColor(gray: 1, alpha: 1))
+                cg.setFillColor(lit ? accent : NSColor.textBackgroundColor.cgColor)
                 cg.fillEllipse(in: dot)
                 cg.setStrokeColor(accent)
                 cg.setLineWidth(1.5 / scale)
