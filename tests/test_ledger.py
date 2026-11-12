@@ -139,15 +139,18 @@ check("config_now reads the four roles, the switch, the provider, the CAD "
 
 # Which CAD built the run is part of what a row is a row OF.
 import os as _os  # noqa: E402
-_on_fusion = ledger.config_now()
-_os.environ["AI_CAD_BACKEND"] = "kernel"
+_on_kernel = ledger.config_now()
+# Fusion was removed on 2026-11-11; a Fusion configuration now exists only as
+# a row recorded before then, which is what this stands for.
+_on_fusion = dict(_on_kernel, cad="fusion")
+_os.environ["AI_CAD_BACKEND"] = "fusion"
 try:
-    _on_kernel = ledger.config_now()
+    _still_kernel = ledger.config_now()
 finally:
     _os.environ.pop("AI_CAD_BACKEND")
-check("config_now names the CAD in force",
-      _on_fusion["cad"] == "fusion" and _on_kernel["cad"] == "kernel",
-      f"{_on_fusion['cad']} / {_on_kernel['cad']}")
+check("config_now names the CAD in force, whatever .env still says",
+      _on_kernel["cad"] == "kernel" and _still_kernel["cad"] == "kernel",
+      f"{_on_kernel['cad']} / {_still_kernel['cad']}")
 check("the same models on a different CAD are a different configuration",
       ledger.config_key(_on_fusion) != ledger.config_key(_on_kernel))
 check("  ...and the two rows do not merge",
@@ -186,6 +189,8 @@ _OTHER = dataclasses.replace(llm.CLOUD, name="other", host="Other", model="other
 
 _saved = llm.ACTIVE
 try:
+    # NVIDIA's endpoint, the host every row before 2026-11 was recorded on.
+    llm.use_provider(llm.CLOUD)
     cloud_config = ledger.config_now()
     llm.use_provider(_OTHER)
     local_config = ledger.config_now()

@@ -30,7 +30,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import backend
 import llm
 import projects
 import session as design_session
@@ -142,8 +141,6 @@ def export(fmt: object, *, sess: "design_session.DesignSession | None",
     if which is None:
         return Exported(False, f"Athena exports STEP, STL or 3MF, not "
                                f"{str(fmt).strip()!r}.")
-    if not backend.is_kernel():
-        return Exported(False, llm.EXPORT_NEEDS_KERNEL, format=which)
     if running:
         return Exported(False, "Wait for the run to finish, or stop it, "
                                "before exporting: the part is half built.",

@@ -25,6 +25,10 @@ from _harness import ROOT, check, report, section
 
 import llm
 import model_bench
+
+# This module measures the OpenAI-compatible (NVIDIA) call path, which is no
+# longer the default (Claude is): put it in force for the whole module.
+llm.use_provider(llm.CLOUD)
 import pipeline
 from _harness import install_script_builder  # noqa: E402
 install_script_builder()  # a test-only builder that writes run_script
@@ -210,7 +214,8 @@ if _model_default:
     shipped = _model_default.group(1)
     check("  ...and it is what llm actually resolved", llm.MODEL == shipped
           or "NVIDIA_MODEL" in os.environ, shipped)
-    for doc in ("README.md", ".env.example", "CLAUDE.md"):
+    # The NVIDIA history moved from CLAUDE.md to the notes on 2026-11-11.
+    for doc in ("README.md", ".env.example", "docs/notes/runtime-and-ui.md"):
         check(f"  ...and {doc} names that model, not a retired one",
               shipped in (ROOT / doc).read_text(), shipped)
 

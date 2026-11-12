@@ -135,28 +135,23 @@ ready = ready or {}
 check("it carries the protocol version", ready.get("version") == 1)
 check("it names the folder the pipeline runs from", ready.get("root") == str(ROOT))
 check("it says whether a usable API key is set", isinstance(ready.get("key_ok"), bool))
-fusion = ready.get("fusion") or {}
-check("it says whether Fusion has ever answered",
-      isinstance(fusion.get("responded"), bool))
-check("and which folders the installed add-in watches",
-      isinstance(fusion.get("watching"), list))
-check("and whether that includes this one", isinstance(fusion.get("matches"), bool))
+check("it carries no Fusion add-in status: Fusion was removed",
+      "fusion" not in ready, sorted(ready))
 provider = ready.get("provider") or {}
-check("it names the active model provider", provider.get("name") in {"cloud", "local"})
+check("it names the active model provider", provider.get("name") in {"anthropic", "cloud"})
 cad = ready.get("cad") or {}
 check("it names the CAD a run builds in, and says whether Athena's own "
       "kernel is on this machine",
-      cad.get("backend") in {"fusion", "kernel"}
+      cad.get("backend") == "kernel"
       and isinstance(cad.get("kernel_found"), bool), cad)
 check("with no kernel it says where to put one; with one, where it is",
       bool(cad.get("hint")) != bool(cad.get("kernel")), cad)
 rows = cad.get("choices") or []
-check("it names the picker's rows: Athena's own CAD and Fusion, in that order",
-      [r.get("id") for r in rows] == ["kernel", "fusion"]
+check("it names the picker's one row: Athena's own CAD",
+      [r.get("id") for r in rows] == ["kernel"]
       and all(isinstance(r.get("title"), str) and r["title"] for r in rows), rows)
-check("  Fusion is always offered, and Athena's own only when it is on this machine",
-      rows and rows[1].get("available") is True
-      and rows[0].get("available") is cad.get("kernel_found"), rows)
+check("  available only when it is on this machine",
+      rows and rows[0].get("available") is cad.get("kernel_found"), rows)
 ledger_ev = s.wait_for("ledger", timeout=30)
 check("the ledger follows", ledger_ev is not None)
 check("with a list of rows", isinstance((ledger_ev or {}).get("rows"), list))
@@ -260,28 +255,24 @@ s.send({"cmd": "backend", "which": "plasticine"})
 refused = s.wait_for("cad", timeout=10)
 check("a CAD it has never heard of is answered as refused, naming the one still in use",
       refused is not None and refused.get("ok") is False
-      and refused.get("backend") in {"fusion", "kernel"}, refused)
+      and refused.get("backend") == "kernel", refused)
 answer = s.wait_for("notice", timeout=10)
 check("  and the reason is put in front of the user",
       answer is not None and "Unknown CAD" in answer.get("text", ""))
 check("  and the status follows, so the picker is put back",
       s.wait_for("ready", timeout=30) is not None)
 s.send({"cmd": "backend", "which": "fusion"})
-accepted = s.wait_for("cad", timeout=10)
-check("choosing Fusion is answered as accepted",
-      accepted is not None and accepted.get("ok") is True
-      and accepted.get("backend") == "fusion", accepted)
+gone = s.wait_for("cad", timeout=10)
+check("asking for Fusion is answered as refused, the kernel still in use",
+      gone is not None and gone.get("ok") is False
+      and gone.get("backend") == "kernel", gone)
+said = s.wait_for("notice", timeout=10)
+check("  and the user is told Fusion was removed and how to take a part there",
+      said is not None and "Fusion was removed" in said.get("text", "")
+      and "STEP" in said.get("text", ""), said)
 back = s.wait_for("ready", timeout=30)
 check("  and with the status again",
-      (back or {}).get("cad", {}).get("backend") == "fusion", back)
-s.send({"cmd": "input", "session": "s5", "text": "a bracket", "demo": True})
-s.wait_for("pause", timeout=30, session="s5")
-s.send({"cmd": "backend", "which": "kernel"})
-busy = s.wait_for("notice", timeout=10)
-check("the CAD cannot be switched under a run",
-      busy is not None and "Stop the run" in busy.get("text", ""), busy)
-s.send({"cmd": "stop"})
-s.wait_for("run_state", timeout=30, state="idle", session="s5")
+      (back or {}).get("cad", {}).get("backend") == "kernel", back)
 
 s.close()
 not_json = [line for line in s.lines if not line.strip().startswith("{")]
@@ -308,8 +299,6 @@ DRAW = (
     "b.sink({'kind': 'state', 'state': llm.get_fusion_state()})\n"
     "llm.run_script_in_fusion(\"add_body('Cyl', Part.makeCylinder(10, 20))\")\n"
     "b.sink({'kind': 'state', 'state': llm.get_fusion_state()})\n"
-    "os.environ['AI_CAD_BACKEND'] = 'fusion'\n"
-    "b.sink({'kind': 'state', 'state': {}})\n"
     "kernel_client.stop_shared()\n")
 mesh_file = ROOT / "latest_mesh.json"
 done = subprocess.run([sys.executable, "-c", DRAW], cwd=str(ROOT),
@@ -317,9 +306,8 @@ done = subprocess.run([sys.executable, "-c", DRAW], cwd=str(ROOT),
 events = [json.loads(line) for line in done.stdout.splitlines()
           if line.strip().startswith("{")]
 kinds = [e["kind"] for e in events]
-check("every state on the kernel is followed by a mesh, and a state on "
-      "Fusion is not",
-      kinds == ["state", "mesh", "state", "mesh", "state"],
+check("every state is followed by a mesh",
+      kinds == ["state", "mesh", "state", "mesh"],
       (kinds, done.stderr[-400:]))
 meshes = [e for e in events if e["kind"] == "mesh"]
 check("an empty design is sent as an empty mesh, so the app can clear",

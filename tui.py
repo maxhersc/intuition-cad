@@ -1218,16 +1218,12 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
 
     step(0.6, {"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"})
     step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_script", "step": 1})
-    step(0.3, {"kind": "thought", "text": "Sketch the base rectangle and extrude it."})
+    step(0.3, {"kind": "thought", "text": "Draw the base rectangle and extrude it."})
     step(0.3, {"kind": "script", "agent": "geometryAgent",
-               "code": "sk = root.sketches.add(root.xYConstructionPlane)\n"
-                       "sk.sketchCurves.sketchLines.addTwoPointRectangle(p3d(0,0), p3d(40,20))\n"
-                       "prof = sk.profiles.item(0)\n"
-                       "ext = root.features.extrudeFeatures\n"
-                       "ei = ext.createInput(prof, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)\n"
-                       "ei.setDistanceExtent(False, val_mm(5))\n"
-                       "ext.add(ei).bodies.item(0).name = 'Bracket'"})
-    step(0.8, {"kind": "script_result", "ok": True, "stdout": "Extruded: Bracket", "error": None})
+               "code": "plate = Part.makeBox(40, 20, 5)\n"
+                       "add_body('Bracket', plate)\n"
+                       "print('Extruded:', body_names())"})
+    step(0.8, {"kind": "script_result", "ok": True, "stdout": "Extruded: ['Bracket']", "error": None})
     step(0.2, {"kind": "state", "state": state2, "state_text": ""})
     step(0.2, {"kind": "render"})
 
@@ -1267,16 +1263,16 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
     # Five in a row is not a round number chosen for the demo: it is
     # pipeline.STALL_CONSECUTIVE_FAILURES, measured off the run logs.
     hole_errors = [
-        "RuntimeError: 3 : Bad index parameter",
-        "AttributeError: 'BRepFace' object has no attribute 'normal'",
-        "TypeError: in method 'ExtrudeFeatures_createInput', argument 2 of "
-        "type 'adsk::fusion::FeatureOperations'",
-        "RuntimeError: 2 : InternalValidationError : xlTool",
-        "RuntimeError: 3 : Some input argument is invalid.",
+        "KernelError: the hole removed no material: the circle at (15, 0) lies "
+        "outside 'Bracket'",
+        "AttributeError: 'Face' object has no attribute 'normal'",
+        "TypeError: makeCylinder() argument 3 must be Base.Vector, not tuple",
+        "KernelError: the cut left 'Bracket' in 2 pieces",
+        "KernelError: the hole removed no material",
     ]
     # A failed script does not always leave the timeline where it found it:
-    # attempt 1 gets its sketch in before the cut fails, and the add-in's
-    # rollback on attempt 2 takes that stray sketch back out again. That fall
+    # attempt 1 logs a step before the cut fails, and the rollback on attempt
+    # 2 takes that stray step back out again. That fall
     # is the only thing that produces a red row, so the demo has to contain one
     # — otherwise the removal half of the UI can be broken without --demo
     # showing it.
@@ -1286,13 +1282,12 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
         step(0.25, {"kind": "tool", "agent": "geometryAgent",
                     "tool": "run_script", "step": i})
         step(0.15, {"kind": "script", "agent": "geometryAgent",
-                    "code": "hs = root.sketches.add(root.xYConstructionPlane)\n"
-                            "hs.sketchCurves.sketchCircles.addByCenterRadius("
-                            f"p3d(15,0), mm(2))   # attempt {i - 1}\n"
-                            "ci = ext.createInput(hs.profiles.item(1), "
-                            "adsk.fusion.FeatureOperations.CutFeatureOperation)"})
+                    "code": "tool = Part.makeCylinder(2, 200, V(15, 0, -50))"
+                            f"   # attempt {i - 1}\n"
+                            "shape = body('Bracket').cut(tool)\n"
+                            "set_body('Bracket', shape)"})
         step(0.3, {"kind": "script_result", "ok": False, "stdout": "",
-                   "error": f'  File "<fusion_script>", line 3\n{err}'})
+                   "error": f'  File "<script>", line 2\n{err}'})
         if i in rolled:
             step(0.15, {"kind": "state", "state": timeline(*rolled[i]),
                         "state_text": ""})
@@ -1312,10 +1307,8 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
     step(0.6, {"kind": "stage", "label": "Re-building geometry", "agent": "geometryAgent"})
     step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_script", "step": 1})
     step(0.3, {"kind": "script", "agent": "geometryAgent",
-               "code": "hs = root.sketches.add(root.xYConstructionPlane)\n"
-                       "hs.sketchCurves.sketchCircles.addByCenterRadius(p3d(-15,0), mm(2))\n"
-                       "ci = ext.createInput(hs.profiles.item(0), adsk.fusion.FeatureOperations.CutFeatureOperation)\n"
-                       "ci.setDistanceExtent(False, val_mm(200)); ext.add(ci)"})
+               "code": "ops.hole(body_name='Bracket', center_x_mm=-15.0, "
+                       "center_y_mm=0.0, dia_mm=4.0, more_centers_mm=None)"})
     step(0.7, {"kind": "script_result", "ok": True, "stdout": "Second hole cut.", "error": None})
     step(0.2, {"kind": "state", "state": timeline(
         "Base", "Extrude1", "HoleSketch2", "Cut1"), "state_text": ""})
@@ -1326,16 +1319,13 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
     step(0.6, {"kind": "verdict", "phase": "geometry", "passed": True, "issues": []})
 
     step(0.6, {"kind": "stage", "label": "Material planning", "agent": "materialsPlanningAgent"})
-    step(0.5, {"kind": "materials_plan", "material": "PLA Plastic", "process": "3d_print",
+    step(0.5, {"kind": "materials_plan", "material": "PLA", "process": "3d_print",
                "rationale": "Light non-structural bracket; PLA prints cleanly at 5 mm walls."})
 
     step(0.6, {"kind": "stage", "label": "Building materials", "agent": "materialsPlanningAgent"})
     step(0.3, {"kind": "script", "agent": "materialsPlanningAgent",
-               "code": "target = 'PLA Plastic'\n"
-                       "for i in range(app.materialLibraries.count):\n"
-                       "    found = app.materialLibraries.item(i).materials.itemByName(target)\n"
-                       "for b in root.bRepBodies: b.material = found"})
-    step(0.6, {"kind": "script_result", "ok": True, "stdout": "Applied PLA Plastic to Bracket", "error": None})
+               "code": "ops.set_material(material='PLA')"})
+    step(0.6, {"kind": "script_result", "ok": True, "stdout": "Bracket: PLA (pla, 1.24 g/cm3) — 4.9 g", "error": None})
     step(0.3, {"kind": "render"})
 
     # A change to the finished part, shown as the diff it is (`edit_record`):
@@ -1421,7 +1411,7 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
 
 COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
-    "/cad":   "build in Athena's own CAD or in Fusion — /cad athena, /cad fusion",
+    "/cad":   "which CAD builds the part (Athena's own)",
     "/export": "save the part as a file — /export step, /export stl, /export 3mf",
     "/save":  "save the design as a .athena file — /save, or /save <folder>",
     "/open":  "open a .athena file and rebuild it — /open Mug.athena",
@@ -1612,9 +1602,8 @@ def release_awake(keeper: keepawake.Keeper) -> Text | None:
     return _line(result.message) if result.changed else None
 
 
-# `/cad` is the terminal's half of the picker the Mac app has in its message
-# box. One command with an argument, as often typed to ASK which of the two
-# CADs is in use as to change it. Bare `/cad` answers that and changes nothing.
+# `/cad` says which CAD builds the part. There is one, Athena's own; asking
+# for Fusion is answered with `backend.FUSION_GONE`.
 
 def run_cad(arg: str, running: bool) -> Text:
     """Apply `/cad`, and return the lines that report it.
@@ -1626,11 +1615,7 @@ def run_cad(arg: str, running: bool) -> Text:
     """
     words = arg.split()
     if not words:
-        other = backend.FUSION if backend.is_kernel() else backend.KERNEL
-        return (_line(f"building in {backend.title()}", NORM)
-                .append("\n" + " " * (_INDENT + 2)
-                        + f"/cad {backend.WORDS[other][0]} builds in "
-                        f"{backend.title(other)} instead", style=FAINT))
+        return _line(f"building in {backend.title()}", NORM)
     choice = backend.choose(words[0], running=running)
     if not choice.ok:
         return (Text(" " * (_INDENT + 2))
@@ -1638,17 +1623,7 @@ def run_cad(arg: str, running: bool) -> Text:
                 .append(" " * (_INDENT + 2)
                         + f"still building in {backend.title(choice.backend)}",
                         style=FAINT))
-    if not choice.changed:
-        return _line(f"already building in {backend.title(choice.backend)}.")
-    line = _line(f"now building in {backend.title(choice.backend)}", NORM)
-    # What the switch asks of the user, which is the one thing that differs:
-    # one CAD needs nothing opened and the other needs Fusion and its add-in.
-    line.append("\n" + " " * (_INDENT + 2)
-                + ("nothing else has to be open."
-                   if choice.backend == backend.KERNEL else
-                   "open Fusion and run the Athena Action Runner add-in."),
-                style=FAINT)
-    return line
+    return _line(f"already building in {backend.title(choice.backend)}.")
 
 
 # `/export` writes the part beside where the user is: there is no project
@@ -1696,7 +1671,7 @@ def save_after_turn(pipeline_module) -> Text | None:
     """
     try:
         sess = pipeline_module.get_session()
-        if not backend.is_kernel() or not sess.recipe:
+        if not sess.recipe:
             return None
         result = design_store.save(sess)
     except Exception as exc:        # noqa: BLE001 — a save must not end the turn
@@ -2265,8 +2240,7 @@ def _banner_renderable(width: int):
     host = llm.ACTIVE.short()
     if width >= len(host) + _INDENT * 2:
         body.append(" " * _INDENT + host + "\n", style=FAINT)
-    # And which CAD builds the part, for the same reason: with `/cad` there
-    # are two answers, and one of them needs Fusion open.
+    # And which CAD builds the part, for the same reason.
     cad = "builds in " + backend.title()
     if width >= len(cad) + _INDENT * 2:
         body.append(" " * _INDENT + cad + "\n", style=FAINT)
@@ -2360,7 +2334,7 @@ def main(pipeline=None) -> None:
 
     parser = argparse.ArgumentParser(description="Athena — natural-language CAD")
     parser.add_argument("--demo", action="store_true",
-                        help="scripted run — no NVIDIA key or Fusion needed")
+                        help="scripted run — no API key or CAD needed")
     parser.add_argument("--verbose", "-v", action="store_true",
                         help="show agent names, thoughts, scripts and errors")
     args = parser.parse_args()

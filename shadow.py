@@ -51,7 +51,6 @@ import time
 from dataclasses import dataclass, field
 
 import acceptance
-import backend
 import design_checks
 import kernel_client
 import kernel_pool
@@ -186,9 +185,6 @@ def preview(p, sess, ctx, base_recipe: list, rewound) -> str:
 def run(p, sess, ctx, base_recipe: list, rewound) -> Verdict:
     if not enabled():
         return Verdict()
-    if not backend.is_kernel():
-        return _skipped("the copy is made by Athena's own CAD, and this design is in Fusion",
-                        once=True)
     start = rewound.first
     old_tail = [dict(e) for e in base_recipe[start:]]
     began = time.monotonic()

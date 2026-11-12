@@ -1272,3 +1272,222 @@ def sweep_path(points, style):
     top = max(kappas)
     return wire, pts[0], edge.tangentAt(lo), turning, \
         (1.0 / top if top > 1e-9 else math.inf), [wire.Length], [edge]
+
+
+# ── solids, scale and the helix (2026-11-11) ────────────────────────────────
+#
+# Three general operations the catalog lacked. A sphere, a cone and a torus
+# could only be reached through a revolve the agent had to draw itself; a part
+# could not be made bigger or smaller at all; and a thread, a spring or a coil
+# was something the knowledge told the planner it CANNOT BUILD. None of them
+# knows what is being made.
+
+_AXIS = {"x": V(1, 0, 0), "y": V(0, 1, 0), "z": V(0, 0, 1)}
+
+
+def _axis_vector(axis):
+    if axis not in _AXIS:
+        raise KernelError(f"axis is x, y or z, not {axis!r}")
+    return V(_AXIS[axis].x, _AXIS[axis].y, _AXIS[axis].z)
+
+
+def primitive(body_name, shape, dia_mm, center_x_mm=0.0, center_y_mm=0.0,
+              center_z_mm=0.0, axis="z", height_mm=None, top_dia_mm=0.0,
+              tube_dia_mm=None, operation="new"):
+    """A sphere, a cone (or frustum) or a torus: a new body, or joined to or
+    cut from one.
+
+    sphere  centred on the point, of diameter dia_mm.
+    cone    its base circle (dia_mm) centred on the point, rising height_mm
+            along the axis to a top circle of top_dia_mm (0 is a point).
+    torus   centred on the point, round the axis: dia_mm across the ring's
+            centre line, tube_dia_mm across the tube.
+    """
+    centre = V(float(center_x_mm), float(center_y_mm), float(center_z_mm))
+    d = float(dia_mm)
+    if d <= 0:
+        raise KernelError(f"dia_mm must be positive, got {d}")
+    if shape == "sphere":
+        r = d / 2.0
+        tool = Part.makeSphere(r, centre)
+        expected = 4.0 / 3.0 * math.pi * r ** 3
+        what = f"a sphere Ø{d:g}"
+    elif shape == "cone":
+        if height_mm is None or float(height_mm) <= 0:
+            raise KernelError("a cone needs height_mm, the distance from its "
+                              "base to its top along the axis")
+        h, r1, r2 = float(height_mm), d / 2.0, float(top_dia_mm or 0.0) / 2.0
+        if r2 < 0:
+            raise KernelError("top_dia_mm cannot be negative; 0 is a point")
+        if abs(r1 - r2) < 1e-9:
+            raise KernelError("a cone with the same diameter at both ends is "
+                              "a cylinder: use rod (or extrude_profile)")
+        tool = Part.makeCone(r1, r2, h, centre, _axis_vector(axis))
+        expected = math.pi * h / 3.0 * (r1 * r1 + r1 * r2 + r2 * r2)
+        what = f"a cone Ø{d:g} to Ø{2 * r2:g} over {h:g}"
+    elif shape == "torus":
+        if tube_dia_mm is None or float(tube_dia_mm) <= 0:
+            raise KernelError("a torus needs tube_dia_mm, the diameter of the "
+                              "tube that goes round")
+        big, small = d / 2.0, float(tube_dia_mm) / 2.0
+        if small >= big:
+            raise KernelError(
+                f"the tube (Ø{2 * small:g}) is as wide as the ring it goes "
+                f"round (Ø{d:g} across its centre line), so the ring has no "
+                f"hole and the solid folds into itself. Make tube_dia_mm "
+                f"smaller than dia_mm")
+        tool = Part.makeTorus(big, small, centre, _axis_vector(axis))
+        expected = 2.0 * math.pi ** 2 * big * small ** 2
+        what = f"a torus Ø{d:g} with a Ø{2 * small:g} tube"
+    else:
+        raise KernelError(f"shape is sphere, cone or torus, not {shape!r}")
+    return merge(body_name, tool, operation, what, "PrimitiveFeature",
+                 expected=expected, shape=shape)
+
+
+def scale_body(body_name, factor=None, factor_x=None, factor_y=None,
+               factor_z=None, about_x_mm=None, about_y_mm=None,
+               about_z_mm=None, copy_as=None):
+    """Make a body bigger or smaller: by one factor, or by a factor per axis,
+    about a point (the middle of its box unless one is given). In place, or
+    as a scaled copy under a new name."""
+    each = (factor_x, factor_y, factor_z)
+    if factor is not None and any(f is not None for f in each):
+        raise KernelError("give `factor` for the same scale on every axis, "
+                          "OR factor_x / factor_y / factor_z, not both")
+    if factor is None and all(f is None for f in each):
+        raise KernelError("give a scale: `factor`, or factor_x / factor_y / "
+                          "factor_z (an axis left out keeps its size)")
+    fx, fy, fz = ((float(factor),) * 3 if factor is not None
+                  else tuple(1.0 if f is None else float(f) for f in each))
+    for label, f in zip("xyz", (fx, fy, fz)):
+        if f <= 0:
+            raise KernelError(f"the {label} factor must be positive, got {f:g}"
+                              f" (to flip a body use mirror)")
+    if max(abs(fx - 1), abs(fy - 1), abs(fz - 1)) < 1e-9:
+        raise KernelError("every factor is 1, so this changes nothing")
+    obj = model.get_body(body_name)
+    shape = model.shape_of(obj)
+    box = model.bbox(shape)
+    about = V(box.Center.x if about_x_mm is None else float(about_x_mm),
+              box.Center.y if about_y_mm is None else float(about_y_mm),
+              box.Center.z if about_z_mm is None else float(about_z_mm))
+    out = shape.copy()
+    if abs(fx - fy) < 1e-12 and abs(fy - fz) < 1e-12:
+        out.scale(fx, about)
+    else:
+        out.translate(-about)
+        m = App.Matrix()
+        m.scale(fx, fy, fz)
+        out = out.transformGeometry(m)
+        out.translate(about)
+    out = need_solid(out, "the scale")
+    want = shape.Volume * fx * fy * fz
+    # Exact for one factor. A factor per axis goes through B-spline geometry
+    # (a circle stretched is no longer a circle), measured 0.8 % off on a
+    # cone squashed to half its height: 2 % is the bound for that, not slack.
+    uniform = abs(fx - fy) < 1e-12 and abs(fy - fz) < 1e-12
+    if abs(out.Volume - want) > (0.005 if uniform else 0.02) * want + 1e-6:
+        raise KernelError(f"the scaled body weighs {out.Volume:.1f} mm3 where "
+                          f"{fx:g} x {fy:g} x {fz:g} of {shape.Volume:.1f} is "
+                          f"{want:.1f}")
+    b = model.bbox(out)
+    print(f"scale {body_name} by {fx:g}, {fy:g}, {fz:g} about ({about.x:g}, "
+          f"{about.y:g}, {about.z:g}): {box.XLength:.2f} x {box.YLength:.2f} "
+          f"x {box.ZLength:.2f} -> {b.XLength:.2f} x {b.YLength:.2f} x "
+          f"{b.ZLength:.2f} mm, volume {shape.Volume:.1f} -> "
+          f"{out.Volume:.1f} mm3")
+    if copy_as:
+        if model.find_body(copy_as) is not None:
+            raise KernelError(f"a body named {copy_as!r} already exists")
+        model.add_body(copy_as, out)
+        model.log("ScaleFeature", base="Scale", body=copy_as, source=body_name)
+        return out
+    model.set_shape(obj, out)
+    model.log("ScaleFeature", base="Scale", body=body_name)
+    return out
+
+
+def _helix_profile(profile, size, radius):
+    """The section, in the plane through the axis (XZ), centred at x=radius;
+    with its area and the radius its centroid sits at."""
+    s = float(size)
+    if profile == "circle":
+        edge = Part.Circle(V(radius, 0, 0), V(0, 1, 0), s / 2.0).toShape()
+        return Part.Wire([edge]), math.pi * s * s / 4.0, radius
+    if profile == "square":
+        h = s / 2.0
+        pts = [V(radius - h, 0, -h), V(radius + h, 0, -h),
+               V(radius + h, 0, h), V(radius - h, 0, h)]
+        return Part.makePolygon(pts + [pts[0]]), s * s, radius
+    if profile == "triangle":
+        # A 60-degree thread form: its base along the axis, its tip pointing
+        # away from it. size is the base; the height is size x sqrt(3)/2.
+        h = s * math.sqrt(3.0) / 2.0
+        pts = [V(radius - h / 2.0, 0, -s / 2.0), V(radius + h / 2.0, 0, 0),
+               V(radius - h / 2.0, 0, s / 2.0)]
+        return (Part.makePolygon(pts + [pts[0]]), s * h / 2.0,
+                radius - h / 2.0 + h / 3.0)
+    raise KernelError(f"profile is circle, square or triangle, not {profile!r}")
+
+
+def helix(body_name, radius_mm, pitch_mm, turns, profile_size_mm,
+          profile="circle", start_x_mm=0.0, start_y_mm=0.0,
+          start_z_mm=0.0, axis="z", hand="right", operation="new"):
+    """A section carried round a helix: a spring, a coil, a thread, an auger
+    flight. A new body, or joined to or cut from one.
+
+    The helix starts at the point and climbs the axis by pitch_mm per turn
+    for `turns` turns; the section's centre runs radius_mm from the axis. The
+    section lies in the plane through the axis: a circle or square of
+    profile_size_mm, or a 60-degree triangle whose base (profile_size_mm,
+    along the axis) faces the axis and whose tip points away — an external
+    thread joined onto a rod, or, cut, the groove of one.
+    """
+    r, p, n = float(radius_mm), float(pitch_mm), float(turns)
+    if r <= 0 or p <= 0 or n <= 0:
+        raise KernelError("radius_mm, pitch_mm and turns must all be positive")
+    if profile_size_mm is None or float(profile_size_mm) <= 0:
+        raise KernelError("give profile_size_mm: the circle's diameter, the "
+                          "square's side, or the triangle's base along the "
+                          "axis")
+    size = float(profile_size_mm)
+    if size >= p:
+        raise KernelError(
+            f"the section is {size:g} mm along the axis and the pitch is "
+            f"{p:g} mm, so each turn would run into the next. Make the pitch "
+            f"larger than profile_size_mm")
+    reach = size / 2.0 if profile != "triangle" else size * math.sqrt(3.0) / 4.0
+    if reach >= r:
+        raise KernelError(
+            f"the section reaches {reach:g} mm from its centre, past the axis "
+            f"{r:g} mm away: make radius_mm larger or the section smaller")
+    if hand not in ("right", "left"):
+        raise KernelError(f"hand is right or left, not {hand!r}")
+    wire, area, centroid_r = _helix_profile(profile, size, r)
+    path = Part.makeHelix(p, p * n, r, 0.0, hand == "left")
+    try:
+        tool = Part.Wire(path).makePipeShell([wire], True, True)
+    except Exception as exc:  # noqa: BLE001 — OCC's own words are not a sentence
+        raise KernelError(f"the kernel could not sweep the section round the "
+                          f"helix ({type(exc).__name__}): try fewer turns or a "
+                          f"smaller section") from None
+    tool = need_solid(tool, "the helix")
+    if tool.Volume < 0:
+        tool.reverse()
+    expected = area * 2.0 * math.pi * centroid_r * n
+    if abs(abs(tool.Volume) - expected) > 0.03 * expected:
+        raise KernelError(
+            f"the coil came out {abs(tool.Volume):.1f} mm3 where its section "
+            f"carried round {n:g} turns makes {expected:.1f}: the sweep "
+            f"twisted. Try fewer turns or a larger pitch")
+    if axis == "x":
+        tool.rotate(V(0, 0, 0), V(0, 1, 0), 90)
+    elif axis == "y":
+        tool.rotate(V(0, 0, 0), V(1, 0, 0), -90)
+    elif axis != "z":
+        raise KernelError(f"axis is x, y or z, not {axis!r}")
+    tool.translate(V(float(start_x_mm), float(start_y_mm), float(start_z_mm)))
+    return merge(body_name, tool, operation,
+                 f"a {profile} coil of {n:g} turns", "HelixFeature",
+                 expected=None, turns=n, pitch_mm=p)

@@ -7,7 +7,7 @@ import SwiftUI
 ///     app icon, and the name types in.
 ///  2. See it work — a design runs in miniature: the brief types itself, the
 ///     stages tick through, and a mug draws itself as it is "built".
-///  3. Connect — the two things a real run needs (models and Fusion), each
+///  3. Connect — the two things a real run needs (models and the CAD), each
 ///     with a live status that turns green on its own.
 ///  4. Start — pick a first design, type one, or watch the demo.
 ///
@@ -181,7 +181,7 @@ struct WelcomeScene: View {
 
             VStack(spacing: 6) {
                 Text("Describe a part in plain English.")
-                Text("Watch it get designed, built and checked in Fusion.")
+                Text("Watch it get designed, built and checked.")
             }
             .font(.system(size: 19))
             .foregroundStyle(Color(white: 0.28))
@@ -296,7 +296,7 @@ struct PreviewScene: View {
             VStack(spacing: 6) {
                 Text("You describe it. Athena builds it.")
                     .font(.system(size: 32, weight: .regular))
-                Text("It plans the part, checks the design, writes it into Fusion, and looks at the result.")
+                Text("It plans the part, checks the design, builds it in its own CAD, and looks at the result.")
                     .font(.system(size: 17))
                     .foregroundStyle(Color(white: 0.3))
             }
@@ -380,7 +380,7 @@ struct PreviewScene: View {
                     .opacity(solid ? 0.35 : 1)
             }
             .frame(width: 170, height: 170)
-            Text(solid ? "Rendered in Fusion" : built > 0 ? "Building…" : "Waiting for a plan")
+            Text(solid ? "Built" : built > 0 ? "Building…" : "Waiting for a plan")
                 .font(.system(size: 14))
                 .foregroundStyle(Color(white: 0.45))
                 .contentTransition(.opacity)
@@ -456,19 +456,19 @@ struct ConnectScene: View {
             HStack(alignment: .top, spacing: 18) {
                 SetupCard(number: 1, title: "Models", symbol: "sparkles", done: modelsReady) {
                     if modelsReady {
-                        Text("Your NVIDIA key is set. Models run in the cloud.")
+                        Text("Your Anthropic key is set. Claude does the thinking.")
                             .foregroundStyle(Color(white: 0.35))
                     } else {
-                        Text("Paste a free NVIDIA API key.")
+                        Text("Paste an Anthropic API key.")
                             .foregroundStyle(Color(white: 0.35))
-                        SecureField("nvapi-…", text: $key)
+                        SecureField("sk-ant-…", text: $key)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit(saveKey)
                         HStack {
-                            Link("Get a key", destination: URL(string: "https://build.nvidia.com")!)
+                            Link("Get a key", destination: URL(string: "https://console.anthropic.com/settings/keys")!)
                             Spacer()
                             Button(action: saveKey) { Text("Save").font(baseFont) }
-                                .disabled(!key.hasPrefix("nvapi-"))
+                                .disabled(!key.hasPrefix("sk-ant-"))
                         }
                         if let message = keyMessage {
                             Text(message).font(.system(size: 14)).foregroundStyle(.orange)
@@ -508,7 +508,7 @@ struct ConnectScene: View {
     private var allSet: Bool { modelsReady && cadReady }
 
     private func saveKey() {
-        guard key.hasPrefix("nvapi-") else { return }
+        guard key.hasPrefix("sk-ant-") else { return }
         keyMessage = model.saveAPIKey(key)
         key = ""
     }

@@ -254,7 +254,7 @@ is not in the rubric, PASS. The prompt tells you which review attempt this is
 and how many remain; on the final attempt, fail only for defects that make the
 part wrong or unusable, not for refinements.
 
-Do NOT write Fusion code and do NOT propose fixes — that is the critiqueAgent's
+Do NOT write CAD code and do NOT propose fixes — that is the critiqueAgent's
 job. You only judge pass or fail and name the problems.
 """ + f"""
 ────────────────────────────────────────────────────────────

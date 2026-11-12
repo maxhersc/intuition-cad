@@ -105,26 +105,6 @@ def folder(name):
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The bridge function: Fusion refuses, and sends nothing")
-
-sent = []
-real_send = llm.send_request_to_fusion
-llm.send_request_to_fusion = lambda *a, **k: sent.append((a, k)) or {}
-try:
-    llm.export_part(WORK / "x.step")
-    refusal = None
-except llm.PipelineError as exc:
-    refusal = str(exc)
-llm.send_request_to_fusion = real_send
-check("on Fusion an export is refused", refusal is not None)
-check("with the plain message: it needs Athena's own CAD",
-      refusal == llm.EXPORT_NEEDS_KERNEL
-      and "Athena's own CAD" in (refusal or ""), refusal)
-check("and nothing was sent to Fusion: there is no template to run", sent == [],
-      sent)
-check("nor written to the target folder", list(WORK.iterdir()) == [])
-
-# ═════════════════════════════════════════════════════════════════════════════
 section("The bridge function on the kernel: written beside, moved into place")
 
 with on_kernel():
@@ -209,10 +189,6 @@ section("exports.export: where the file goes, and every refusal")
 
 out = folder("project")
 fake = with_fake(FakeKernel())
-result = exports.export("step", sess=mug_session(), folder=out, name="Mug")
-check("on Fusion it is refused with the same message", not result.ok
-      and result.message == llm.EXPORT_NEEDS_KERNEL, result)
-check("and the kernel is not asked anything", fake.requests == [], fake.kinds())
 
 with on_kernel():
     result = exports.export("step", sess=mug_session(), folder=out, name="Mug",
@@ -296,9 +272,6 @@ check("/export is offered in the terminal", "/export" in tui.COMMANDS
       and "/export stl" in tui.COMMANDS["/export"], tui.COMMANDS.get("/export"))
 
 fake = with_fake(FakeKernel())
-check("on Fusion it says why nothing was written",
-      said(tui.run_export(" stl", False, mug_session()))
-      == "not exported — " + llm.EXPORT_NEEDS_KERNEL)
 
 with on_kernel():
     cwd = os.getcwd()
@@ -349,14 +322,6 @@ app_dir = folder("app project")
 pipeline._sessions["APP-1"] = mug_session("APP-1")
 
 fake = with_fake(FakeKernel())
-bridge.handle({"cmd": "export", "session": "APP-1", "format": "step",
-               "name": "Mug", "project": str(app_dir)})
-ev = events[-1] if events else {}
-check("on Fusion the app is answered with a refusal",
-      ev.get("kind") == "exported" and ev.get("ok") is False
-      and ev.get("message") == llm.EXPORT_NEEDS_KERNEL and ev.get("path") is None,
-      ev)
-check("stamped with the design it is about", ev.get("session") == "APP-1")
 
 with on_kernel():
     bridge.handle({"cmd": "export", "session": "APP-1", "format": "3mf",
@@ -367,6 +332,7 @@ with on_kernel():
           and (app_dir / "Mug.3mf").is_file(), ev)
     check("and the event names the format and the size",
           ev.get("format") == "3mf" and ev.get("bytes") > 0, ev)
+    check("stamped with the design it is about", ev.get("session") == "APP-1")
 
     panel = folder("app save panel")
     bridge.handle({"cmd": "export", "session": "APP-1", "format": "stl",
@@ -473,4 +439,4 @@ finally:
     if SAVED is not None:
         os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=77))
+raise SystemExit(report(min_checks=70))

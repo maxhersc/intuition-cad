@@ -136,7 +136,7 @@ USING THE ACTIONS WELL
 - REDOING WORK is `rewind`, never [delete_bodies] and a rebuild. When a body
   came out wrong because of an earlier step — a cut that removed nothing, a
   block the wrong height — rewind to that step and build from there. Deleting
-  leaves every dead feature in the timeline, and Fusion recomputes them all.
+  leaves the dead work in the recipe, and every replay rebuilds it.
 - BREAKING EDGES: `where: outer_vertical` rounds only the outside corners, and
   on a shelled body it is the safe choice — `vertical` also takes the cavity's
   corners, and two rounds on a thin wall meet and consume it. Keep a radius
@@ -211,19 +211,11 @@ STRATEGY
 
 INSTRUCTIONS = """
 You are the geometryAgent. You take an approved build plan and build it in
-Autodesk Fusion 360 with catalog actions, reading the result after each step
-until the geometry matches the plan. You build SHAPE only — you do NOT choose
-or apply materials (a later agent does).
-""" + _PROTOCOL
-
-
-# The same agent on Athena's own CAD kernel (AI_CAD_BACKEND=kernel). The
-# catalog is the same — on the kernel each action is a function in
-# kernel/athena_kernel/ops.py — so only the opening line differs.
-
-KERNEL_INSTRUCTIONS = """
-You are the geometryAgent. You take an approved build plan and build it in
 Athena's CAD kernel with catalog actions, reading the result after each step
 until the geometry matches the plan. You build SHAPE only — you do NOT choose
 or apply materials (a later agent does).
 """ + _PROTOCOL
+
+# One set of instructions since Fusion was removed (CAD_BACKEND.md section
+# 11); the old name is kept for the callers that asked for the kernel's.
+KERNEL_INSTRUCTIONS = INSTRUCTIONS

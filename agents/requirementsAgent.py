@@ -279,6 +279,6 @@ RESEARCH vs. PAUSE vs. ASSUME
   family with a typical size is an ASSUME, not a question. Save pauses for
   what genuinely changes the part.
 
-Do NOT plan build steps and do NOT write Fusion code — later agents do that.
+Do NOT plan build steps and do NOT write CAD code — later agents do that.
 Your only job is to nail down what to build.
 """

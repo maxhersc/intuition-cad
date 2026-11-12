@@ -1,12 +1,12 @@
 # Athena
 
-Natural-language agentic CAD, powered by NVIDIA-hosted LLMs.
+Natural-language agentic CAD, powered by Claude.
 
 Describe what you want. A pipeline of LLM agents plans the part, builds it as
 parametric solids from a catalog of typed operations, reads back the resulting
 geometry and a render, and iterates until the design is correct. It builds in
-**Autodesk Fusion 360** through its API, or in **Athena's own headless kernel**
-(FreeCAD 1.1, started and stopped by Athena) — see [Running without Fusion](#running-without-fusion).
+**Athena's own headless kernel** (FreeCAD 1.1, started and stopped by Athena) —
+see [The CAD](#the-cad-athenas-own-kernel).
 
 ---
 
@@ -14,8 +14,8 @@ geometry and a render, and iterates until the design is correct. It builds in
 
 `pipeline.py` is the primary system: nine specialized agents, and the only one
 with a UI over it (see [The Mac app](#the-mac-app)). `llm.py` is the original
-single-agent loop, kept for direct experimentation, and also holds the shared
-infrastructure (CAD bridge, state formatting, the NVIDIA client) that
+holds the shared infrastructure (CAD bridge, state formatting, the model
+client) that
 `pipeline.py` imports rather than duplicates. Neither calls a CAD API directly:
 both go through the backend.
 
@@ -35,102 +35,67 @@ pipeline.py — run_pipeline(brief)
       │
       ├── geometryAgent        plan → build           ─┐
       │                                                │  the action catalog:
-      │   Fusion:  fusion_request.json / fusion_response.json  ← Athena Action Runner
-      │   Kernel:  the same protocol, answered by Athena's own kernel
-      │         (state + stdout + render.png)           ─┘  42 typed operations
+      │   Athena's own kernel: one ops.<action>(...) call
+      │         per step (state + stdout + render.png) ─┘  typed operations
       │                                                    in fusion_actions.py
       ├── GEOMETRY REVIEW      analysisAgent → critiqueAgent → rebuild
       └── materialsPlanningAgent → one fixed script applies the material
 ```
 
 `geometryAgent` builds by naming a catalog action (`run_action` / `run_actions`).
-The catalog, `fusion_actions.py`, holds a typed slot list and a template per
-operation, so the agent fills in numbers instead of writing raw API calls:
-units, face-picking and collection construction live in the template, once.
-Every script is checked before it reaches the CAD (`check_script` on Fusion),
+The catalog, `fusion_actions.py`, holds a typed slot list per operation, and
+each operation is a function in `kernel/athena_kernel/ops.py`, so the agent
+fills in numbers instead of writing raw CAD calls. Every script is checked
+before it reaches the CAD (`check_script`),
 and every action verifies its own outcome afterward, so a step cannot report
 success without proving what it built.
 
 ---
 
-## Running without Fusion
+## The CAD: Athena's own kernel
 
-Athena's own CAD kernel is a headless FreeCAD 1.1 that Athena starts and stops
-itself, with no window and nothing to install into. `CAD_BACKEND.md` is the
-design note and records what is built and what is not yet verified.
-
-**Choosing the CAD.** In the Mac app, the **Build In** switcher in the window's
-top right corner (also **Design > Build In**, and **Settings > CAD**) switches
-between Athena's own CAD and Autodesk Fusion. In the terminal, `/cad` says which
-is in use, and `/cad athena` or `/cad fusion` switches. The choice cannot be
-changed while a design is running. To start in Athena's own CAD:
-
-```bash
-AI_CAD_BACKEND=kernel python pipeline.py
-```
+Every design is built in Athena's own CAD kernel, a headless FreeCAD 1.1 that
+Athena starts and stops itself, with no window and nothing to install into.
+`CAD_BACKEND.md` is the design note and records what is built and what is not
+yet verified. **Autodesk Fusion was removed as a CAD on 2026-11-11**
+(`CAD_BACKEND.md` section 11): to take a part into Fusion, export it as STEP
+(`/export step`, or **File > Export** in the app) and open that. An installed
+**Athena Action Runner** add-in left in Fusion watches a file nothing writes
+any more; stop it and remove it in Fusion's Add-Ins panel.
 
 The kernel is looked for under `~/Library/Application Support/Athena/kernel`,
-then in `/Applications`; `AI_CAD_KERNEL` names one directly. Fusion remains the
-default. On the kernel there is no CAD window, so the Mac app draws the part
-itself, and the review pictures are drawn by the kernel and written to the same
-`latest_render*.png` files.
+then in `/Applications`; `AI_CAD_KERNEL` names one directly. There is no CAD
+window, so the Mac app draws the part itself, and the review pictures are drawn
+by the kernel and written to the `latest_render*.png` files. `/cad` in the
+terminal says which CAD is in use.
 
-All 37 catalog actions that have a Fusion template have a kernel implementation;
-`gear_train` and `assemble_gears` expand into kernel operations. The kernel test modules (`tests/test_kernel*.py`)
-drive a real kernel and skip when none is installed.
+Every catalog action is one call into the kernel's `ops.py`. The kernel test
+modules (`tests/test_kernel*.py`) drive a real kernel and skip when none is
+installed.
 
 ---
 
 ## Quick Start
 
-### 1. Install the Fusion add-in
+### 1. The models: an Anthropic key
+
+Every agent runs on Claude. Copy `.env.example` to `.env` and set
+`ANTHROPIC_API_KEY` (from https://console.anthropic.com). `AI_CAD_EFFORT`
+picks the model: `low` (Haiku 5.5, the default), `medium` (Sonnet 5.5) or
+`high` (Opus 5.5).
+
+### 2. The CAD: FreeCAD 1.1, unpacked where Athena looks
+
+Unpack FreeCAD 1.1's `FreeCAD.app` under
+`~/Library/Application Support/Athena/kernel`, or set `AI_CAD_KERNEL` to its
+`freecadcmd`. Athena starts it itself; nothing is opened.
+
+### 3. Check that it works
 
 ```bash
-python install_action_runner_addin.py
+python pipeline.py --demo     # scripted run: no key or CAD needed
+python tests/run_tests.py     # the suite; the kernel modules drive a real kernel
 ```
-
-This installs the add-in and points Fusion at this checkout. To see what it would
-change first, run it with `--dry-run`. Then enable it in Fusion:
-
-1. Open Autodesk Fusion and open or create a design.
-2. Go to **Utilities > Add-Ins > Scripts and Add-Ins**.
-3. Open the **Add-Ins** tab.
-4. Select `Athena Action Runner`.
-5. Enable **Run on Startup** and click **Run**.
-
-The add-in writes `fusion_response.json` on startup. `llm.py` checks for this
-file and raises a clear error if it is missing.
-
-### 2. Check that it works
-
-```bash
-python fusion_selftest.py     # on a scratch design
-```
-
-This builds throwaway bodies in the active design, executes every catalog action
-against Fusion, verifies the injected helpers and the state fields the review
-agents rely on, then removes them. To see what it would check without opening
-Fusion at all, run `python fusion_selftest.py --coverage`.
-
-### Optional: read your Fusion's API surface
-
-```bash
-python fusion_api_probe.py       # Fusion open, add-in running
-```
-
-This reads every class and member out of the running Fusion (attribute
-introspection only, creating nothing) and writes `fusion_api_surface.json`.
-The preflight (`llm.check_script`) then also rejects two mistakes it otherwise
-can only partly catch: a Fusion **property called as a method**
-(`edge.pointOnEdge(0.5)`), and a **member that does not exist**, for which it
-suggests the real name. The table also reaches the builders two ways: when Fusion
-reports `X has no attribute 'y'`, the reply carries what `X` really has; and a
-`lookup_api` tool lets a builder query the table before it writes, capped by
-`MAX_API_LOOKUPS`.
-
-This is optional. With no table, the preflight is exactly what it was without
-one. Re-run the probe after updating Fusion: the table records the build it was
-read from, and `fusion_selftest.py` reports when that no longer matches.
 
 ---
 
@@ -151,16 +116,15 @@ gui/make-dmg.sh               # gui/build/Athena.dmg, a drag-to-Applications ins
 ```
 
 The first launch walks through a short onboarding: what Athena does, a demo
-build, connecting a model key and Fusion, and a first brief. **Help > Welcome to
+build, connecting a model key and the CAD, and a first brief. **Help > Welcome to
 Athena** shows it again. `make-dmg.sh` arranges the installer window through
 Finder, so its first run asks for permission to control Finder.
 
 The build writes this checkout's path and the `python3` on your PATH into the
-app; change either in **Settings > General**. Paste your NVIDIA key in
-**Settings > Models** (it is saved to this checkout's `.env`). If Fusion's add-in
-is watching a different checkout, the app says so and **Point It Here…**
-reinstalls it from this one; then Stop and Run it in Fusion's Add-Ins panel.
-**Design > Run a Demo Design** runs the scripted demo with no key and no Fusion.
+app; change either in **Settings > General**. Paste your Anthropic key in
+**Settings > Models** (it is saved to this checkout's `.env`). If Athena's CAD
+is not on this Mac, the app says so and where to put it.
+**Design > Run a Demo Design** runs the scripted demo with no key and no CAD.
 
 Designs are saved in `~/Library/Application Support/Athena/`, and runs made from
 the terminal appear under **Earlier runs**. **Window > Pipeline Log** shows
@@ -173,14 +137,14 @@ everything the pipeline prints.
 The same pipeline in the terminal.
 
 ```bash
-python pipeline.py            # the terminal UI (needs an NVIDIA key, and Fusion unless AI_CAD_BACKEND=kernel)
-python pipeline.py --demo     # scripted run: no key or Fusion needed
+python pipeline.py            # the terminal UI (needs an Anthropic key)
+python pipeline.py --demo     # scripted run: no key or CAD needed
 python pipeline.py -v         # agent names, thoughts, scripts and errors
 ```
 
 The default view is one line per stage, updating in place, with the spinner on
-the agent currently working. The elapsed column matters: the free NVIDIA tier can
-queue for minutes, and a working run looks the same as a hung one without it.
+the agent currently working. The elapsed column matters: a long model call or a
+slow boolean looks the same as a hung run without it.
 `+14 −2` is the net feature change read off the CAD timeline, with additions and
 removals shown separately. The token count is the provider's own figure where it
 reports one, and an estimate where it does not.
@@ -213,109 +177,39 @@ box and a single-view render instead of the pinned box and the contact sheet.
 
 ---
 
-## IPC Protocol
+## The bridge
 
-The CAD bridge is a pair of JSON files and render images in the project root.
-
-| File | Direction | Description |
-|---|---|---|
-| `fusion_request.json` | Python → CAD | Request object (`execute_script` or `get_state`) |
-| `fusion_response.json` | CAD → Python | State dict, stdout, error, render flag |
-| `latest_render.png` | CAD → Python | Isometric view after script execution |
-| `latest_render_{front,right,top}.png` | CAD → Python | Orthographic views, stitched into a review contact sheet |
-
-### Request Format
+`llm.send_request_to_fusion` (the name is the protocol's, kept from when
+Fusion was the other backend) sends one request to the kernel process
+(`kernel_client.py`) and returns its response. The request types are
+`execute_script`, `get_state`, `revert`, `measure`, `export`, `mesh`,
+`lookup` and `new_document`. A response carries:
 
 ```json
 {
-  "request_id": "uuid4",
-  "type": "execute_script",
-  "script": "# Python code\nuserParams = design.userParameters\nuserParams.add('diameter', val_mm(100), 'mm')"
-}
-```
-
-or
-
-```json
-{
-  "request_id": "uuid4",
-  "type": "get_state"
-}
-```
-
-### Response Format
-
-```json
-{
-  "request_id": "uuid4",
   "status": "success",
   "stdout": "print() output captured here",
   "error": null,
   "render_updated": true,
   "state": {
     "design_name": "Untitled",
-    "bodies": [
-      {
-        "name": "Body1",
-        "volume_cm3": 392.70,
-        "is_solid": true,
-        "face_count": 3,
-        "edge_count": 2,
-        "bounding_box_mm": {
-          "min": [0.0, 0.0, 0.0],
-          "max": [100.0, 100.0, 50.0]
-        }
-      }
-    ],
-    "sketches": [...],
-    "parameters": [...],
-    "timeline": [...]
-  },
-  "timestamp": "2026-06-26T12:34:56"
+    "bodies": [{"name": "Body1", "volume_cm3": 392.70, "is_solid": true,
+                "bounding_box_mm": {"min": [0, 0, 0], "max": [100, 100, 50]}}],
+    "sketches": [],
+    "parameters": [],
+    "timeline": []
+  }
 }
 ```
 
-The kernel answers the same protocol. Its `sketches` list is always empty, because
-it is a direct-modelling kernel with no feature tree; `timeline` is its own
-operation log.
+`sketches` is always empty, because the kernel models directly with no feature
+tree; `timeline` is its own operation log. A catalog action is rendered as ONE
+call, `ops.<id>(slot=literal, ...)`; a script runs inside a transaction, so a
+raise changes nothing.
 
----
-
-## Single-Agent Loop (`python llm.py`)
-
-The original loop: one LLM drives the whole build with three tools. Each response
-is a single JSON object (no markdown fences):
-
-```json
-{
-  "thought": "I'll create a parametric sketch and extrude it",
-  "tool": "run_script",
-  "script": "userParams = design.userParameters\nuserParams.add('diameter', val_mm(100), 'mm')\n..."
-}
-```
-
-`get_state` and `done` take the same shape, with `done` carrying a `summary`.
-Prompts without `/design` are answered as normal chat with the LLM.
-
-### Pre-Injected Script Context
-
-Every `run_script` script runs with these already available (no imports needed):
-
-| Name | Type | Description |
-|---|---|---|
-| `adsk` | module | adsk.core and adsk.fusion |
-| `app` | Application | Running Fusion instance |
-| `ui` | UserInterface | Fusion UI handle |
-| `design` | Design | Active Fusion design |
-| `root` | Component | Root component |
-| `mm(v)` | function | mm → cm (Fusion internal): `mm(50) == 0.5` |
-| `p3d(x,y,z=0)` | function | Point3D from mm coords: `p3d(25, 0) → Point3D(0.25,0,0)` |
-| `val_mm(v)` | function | ValueInput from mm: `val_mm(50) → "50 mm"` |
-| `val_deg(d)` | function | ValueInput from degrees: `val_deg(360) → "360 deg"` |
-
-**Fusion's internal units are centimetres.** Always use the helpers (`mm()`,
-`p3d()`, `val_mm()`, `val_deg()`). `instructions.py` carries the full cheatsheet
-injected into every single-agent prompt.
+`python llm.py` used to be a single-agent loop that wrote Fusion API scripts.
+It was retired with Fusion; its kernel-native successor is the one agent,
+`AI_CAD_AGENT=one python pipeline.py`, which has the catalog as typed tools.
 
 ---
 
@@ -394,12 +288,15 @@ as an image. Without Pillow the whole thing switches off.
 
 ## Configuration
 
-The LLM provider is NVIDIA's free, OpenAI-compatible [build.nvidia.com](https://build.nvidia.com)
-endpoint. Configure it in `.env` (see `.env.example`):
+Every agent runs on Claude, through the native `anthropic` SDK
+(`anthropic_client.py`). Configure it in `.env` (see `.env.example`). The
+`NVIDIA_*` rows below matter only with `AI_CAD_PROVIDER=nvidia`, the old free
+endpoint, kept as an opt-in for the pipeline until its code is deleted.
 
 | Env var | Default | Description |
 |---|---|---|
-| `NVIDIA_API_KEY` | — (required) | Your free key from build.nvidia.com (`nvapi-...`). `NVIDIA_API_TOKEN` is accepted as an alias. |
+| `ANTHROPIC_API_KEY` | — (required) | Your key from console.anthropic.com (`sk-ant-...`). |
+| `NVIDIA_API_KEY` | — | Only with `AI_CAD_PROVIDER=nvidia`: a key from build.nvidia.com (`nvapi-...`). `NVIDIA_API_TOKEN` is accepted as an alias. |
 | `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | General model for the reasoning agents. **The setting that decides whether a run finishes.** See [Choosing models](#choosing-models). |
 | `NVIDIA_CODE_MODEL` | same as `NVIDIA_MODEL` | Code model for the agents that write CAD code (geometry, materials) |
 | `NVIDIA_VISION_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` | Vision model for the review agents. Must be vision-capable. Benchmark it on your account first: `python model_bench.py --vision`. |
@@ -411,8 +308,7 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_SEARCH_URL` | DuckDuckGo lite, then its HTML endpoint, then Bing | Search endpoint, `{q}` is the url-encoded query. Keyless by default. Set it and only that endpoint is tried. |
 | `AI_CAD_RESEARCH_TIMEOUT` | `12` | Seconds allowed for one page fetch. |
 | `AI_CAD_RESEARCH_IMAGES` | `1` | Fetch the product photo off the page and show it to the researcher. Needs Pillow; switches itself off without it. |
-| `AI_CAD_CHECK_ADDIN` | `1` | Check the **running** Fusion add-in before a run builds anything. A stale add-in fails with `NameError` and silently drops design checks. Stops the run with the fix rather than warning. |
-| `AI_CAD_FRESH_DOCUMENT` | `1` | Start each design run in a new, empty Fusion document when the open one isn't empty. Nothing is deleted; the old document stays open in its own tab. |
+| `AI_CAD_FRESH_DOCUMENT` | `1` | Start each design run in a new, empty design when the open one isn't empty. Nothing is deleted. |
 | `AI_CAD_MAX_RUN_SECONDS` | `5400` | Wall-clock budget for one design run (90 min). A run that spends it stops itself and writes its summary. Time spent waiting on your answer isn't charged. `0` removes the ceiling. |
 | `AI_CAD_MAX_RUN_TOKENS` | off | Token ceiling for one run. |
 | `AI_CAD_MAX_RUN_CALLS` | off | Agent-call ceiling for one run. |
@@ -423,9 +319,10 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_GATEWAY_RETRY_WAITS` | `30,90` | Seconds the harness waits before each of its own retries of a call refused for a transient reason (429/502/503/504, no connection), on top of the SDK's. `off` turns it off. |
 | `AI_CAD_MODEL_RETRIES` | `2` | The model client's own retries of a call, before the harness layer above. |
 | `AI_CAD_MODEL_TIMEOUT` | `300` (NVIDIA), `600` (Anthropic) | Seconds a single attempt may take. |
-| `AI_CAD_AGENT` | `pipeline` | Which runtime: the ten-agent `pipeline` on NVIDIA, or `one`, ONE agent with native tool use on the Anthropic provider (`FRONTIER.md` §5). `one` needs `ANTHROPIC_API_KEY` and switches the provider for the process. |
-| `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high` picks the one agent's model from the table in `providers.py`: `claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`. Fixed for the whole run. |
-| `AI_CAD_MODEL` | — | Pins the one agent's model outright, over `AI_CAD_EFFORT`. |
+| `AI_CAD_PROVIDER` | `anthropic` | Which host serves the models. Claude (Anthropic, `ANTHROPIC_API_KEY`) for every agent; only the word `nvidia` puts the ten-agent pipeline back on NVIDIA's endpoint (`NVIDIA_*` settings). The one agent is always on Claude. |
+| `AI_CAD_AGENT` | `pipeline` | Which runtime: the ten-agent `pipeline`, or `one`, ONE agent with native tool use (`FRONTIER.md` §5). Both run on Claude. |
+| `AI_CAD_EFFORT` | `low` | `low` / `medium` / `high` picks every agent's model from the table in `providers.py`: `claude-haiku-5-5` / `claude-sonnet-5-5` / `claude-opus-5-5`. Fixed for the whole run. |
+| `AI_CAD_MODEL` | — | Pins every agent's model outright, over `AI_CAD_EFFORT`. |
 | `AI_CAD_RESEARCH_MODEL` | `claude-haiku-5-5` | The Anthropic model research extraction runs on. |
 | `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The Anthropic model that judges a render. |
 | `AI_CAD_DELEGATE` | — | `1` with `AI_CAD_AGENT=one` is condition B2 (`FRONTIER.md` §6.6): the agent gets a `delegate` tool that hands bounded jobs to cheap workers on copies of the part, and the ledger row is `B2`. Kernel only. |
@@ -442,47 +339,29 @@ endpoint. Configure it in `.env` (see `.env.example`):
 | `AI_CAD_GIT` | (bundled, else system) | The git the Project page runs (`GITHUB.md`, `git_repo.py`): this path, else `vendor/git/bin/git` beside the pipeline, else the system's. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
-| `AI_CAD_BACKEND` | `fusion` | Which CAD a run builds in. `kernel` builds in Athena's own kernel, which Athena starts itself. See `CAD_BACKEND.md`. |
+| `AI_CAD_BACKEND` | — | Read only to answer it: `fusion` gets a notice that Fusion was removed on 2026-11-11. Every design is built in Athena's own kernel (`CAD_BACKEND.md`). |
 | `AI_CAD_KERNEL` | *(searched for)* | Where Athena's own CAD kernel is: a FreeCAD 1.1 `freecadcmd`, or a `FreeCAD.app`. Unset, it is looked for under `~/Library/Application Support/Athena/kernel` and then `/Applications`. |
 
 ### Choosing models
 
-- **Model IDs are namespaced** (`publisher/model`) on build.nvidia.com. To swap
-  models, set `NVIDIA_MODEL` to any ID from the catalog. Check the change with a
-  real run, not just a bench: `python ledger.py` prints the comparison by
-  configuration, and `python model_bench.py --candidates` proves only the
-  mechanical contract every agent depends on.
-- **`NVIDIA_REVIEW_MODEL` is worth setting.** The design gate reviews a plan on the
-  same model that wrote it, so it shares that model's blind spots. A different
-  model is the cheapest way to find out whether the reviewer can be made to reject
-  anything. It only affects text calls; with a render attached, the analysis and
-  critique agents use `NVIDIA_VISION_MODEL`.
-- **The default model reasons on every call**, and `NVIDIA_NO_THINK` does not stop
-  it. Whether a run reasoned shows in the reasoning column of its `summary.txt` cost
-  table and in the ledger's `reasoning_tokens`. Benchmark a candidate the way the
-  pipeline will call it with `python model_bench.py --candidates --no-think`.
-- **`NVIDIA_CODE_MODEL` has no hardcoded coder-model default.** Coder models have
-  been retired, or not enabled for every account. Set it only to a model your own
-  account can reach.
-- **Retired and disabled models fail differently.** HTTP 410 Gone means the model
-  is retired: pick a replacement from build.nvidia.com and update the env var. A 404
-  mentioning "Function" and "account" means the model exists but is not enabled for
-  your account: pick one your dashboard shows.
-- **Grade plans, not just JSON.** `python model_bench.py --design` runs the real
-  planner prompt on three briefs and scores each plan with `design_checks`, the
-  same arithmetic the design gate uses. Those are the search set, which the prompt
-  was tuned against. `--design --final` also grades three held-out briefs; run it
-  once, at the end.
+- **`AI_CAD_EFFORT` picks the model** for every agent from one table
+  (`providers.ANTHROPIC_MODELS`): `low` Haiku 5.5 (the default), `medium`
+  Sonnet 5.5, `high` Opus 5.5. `AI_CAD_MODEL` pins one outright. The model is
+  fixed for the whole run, so a ledger row names the model it measured.
+- **Vision is its own role.** The reviewers judge the render on
+  `AI_CAD_VISION_MODEL` (Sonnet 5.5 by default); a failed vision call falls
+  back to a text-only review rather than ending the run.
+- **Compare with a real run, not a guess:** `python ledger.py` prints the
+  comparison by configuration.
 
 Other knobs (edit `llm.py` / `pipeline.py`):
 
 | Setting | Default | Description |
 |---|---|---|
-| `MAX_TOOL_CALLS` | 100 | Max LLM iterations per single-agent `/design` |
 | `MAX_REVIEW_ITERATIONS` | 2 | Analysis passes per review loop before escalating |
 | `MAX_BUILDER_STEPS` | 60 | Build steps per builder attempt |
 | `MAX_PHASE_BUILDER_STEPS` | 90 | Build steps across every attempt in one phase. This is the cap that binds. |
-| `RESPONSE_TIMEOUT_SECONDS` | 90 | Max wait for Fusion to respond |
+| `RESPONSE_TIMEOUT_SECONDS` | 90 | Max wait for the CAD kernel to answer one request |
 
 ### The run budget
 
@@ -503,7 +382,7 @@ waiting for you to answer a clarifying question is not charged.
 `AI_CAD_LESSONS` carries failures that happened in **more than one** previous run
 into the builder's prompt, so a run begins knowing what the ones before it learned
 the hard way. No model is asked what was learned. A lesson is a count over what
-the harness recorded (Fusion's error strings and the preflight's objections), and
+the harness recorded (the CAD's error strings and the preflight's objections), and
 each one names the runs behind it. Two distinct runs is the bar; a failure that
 repeated inside a single run is one piece of evidence.
 
@@ -559,17 +438,16 @@ The design and the reasoning come from [Meta-Harness](https://arxiv.org/abs/2603
 ## System Requirements
 
 - **Python 3.14**
-- A free **NVIDIA build.nvidia.com API key** (`nvapi-...`)
-- **Autodesk Fusion 360** (2024+), *or* none at all if you build in Athena's own kernel
-- **macOS 26 or later** for the Mac app; the terminal UI runs on macOS or Windows
-  (Linux is not tested with Fusion)
+- An **Anthropic API key** (`sk-ant-...`)
+- **FreeCAD 1.1** where Athena looks for its kernel (see [Quick Start](#quick-start))
+- **macOS 26 or later** for the Mac app; the terminal UI runs on macOS
 
 ### Installation
 
-1. Get a free API key at https://build.nvidia.com (open any model → "Get API Key").
+1. Get an API key at https://console.anthropic.com (Settings > API keys).
 2. Configure it:
    ```bash
-   cp .env.example .env      # then set NVIDIA_API_KEY=nvapi-...
+   cp .env.example .env      # then set ANTHROPIC_API_KEY=sk-ant-...
    ```
 3. Install Python dependencies:
    ```bash
@@ -589,56 +467,58 @@ The design and the reasoning come from [Meta-Harness](https://arxiv.org/abs/2603
    ```
    It makes each check return nothing in turn and reports any the suite does not
    notice. It is slow, so use it when you write a check, not as a gate.
-5. Set up the Fusion add-in (see [Quick Start](#quick-start)), or skip it and build
-   in Athena's own kernel.
+5. Put the CAD kernel where Athena looks (see [Quick Start](#quick-start)).
 
 ---
 
 ## Supported Operations
 
-The pipeline builds through `fusion_actions.py`'s **catalog** of 37 typed,
-self-verifying operations. The builder names an action and fills its slots, and
-each action checks its own outcome and raises rather than reporting success on a
-shell that shelled nothing or a join that left two bodies.
+The pipeline builds through `fusion_actions.py`'s **catalog** of 54 typed,
+self-verifying operations, each one call into the kernel's `ops.py`. The
+builder names an action and fills its slots, and each action checks its own
+outcome and raises rather than reporting success on a shell that shelled
+nothing or a join that left two bodies. Every action is an operation, a
+feature or a mechanism; none makes one particular kind of object
+(`OBJECT_TOOLS.md`).
 
-- **Bodies**: revolve (straight, stepped and curved profiles, and outlines),
-  extrude (rectangle, polygon, ellipse, arbitrary outline), loft, sweep a handle,
-  rods and shelled bodies
-- **Cuts & features**: hole, pocket (cut and face), slot, groove, flute band,
-  counterbore, void clearing, angled cut, perforated surfaces, radial ribs, chamfer,
-  fillet, engraved or raised text
-- **Patterns**: rectangular and circular
+- **Profiles on any plane or face**: extrude, revolve and loft a circle,
+  rectangle, slot, ellipse, outline with arcs, or spline; regular polygons;
+  arbitrary outlines; sweep along a 3-D path
+- **Solids**: rods, spheres, cones and frustums, tori
+- **Helices**: springs, coils, and external and internal screw threads
+- **Cuts & features**: holes of every kind (simple, counterbore, countersink,
+  tapped), pockets, slots, grooves, flute bands, perforated surfaces, radial
+  ribs, angled cuts, draft, thicken, offset, text on a face, chamfer, fillet,
+  shell
+- **Moving and sizing**: move and turn, mirror, scale (uniform or per axis),
+  split
+- **Patterns**: rectangular, circular and along a path
 - **Booleans and bodies**: combine (union, subtract, intersect), delete bodies
 - **Assembly**: `make_component`, `unfile_component`, `joint`, `joint_limit`,
   `pin_socket`, hinges, motion links: a lid that opens, not one evolving solid
 - **Gears**: spur and stacked gears, gear trains, and assembled gear sets
+- **Parts library**: real screws, nuts and washers placed by what they mate with
 - **Parameters**: user parameters
 
-Both agentic loops fall back to raw Python for anything the catalog cannot yet
-express. `instructions.py` (single-agent) and `geometryAgent.py` (multi-agent)
-carry the working examples.
+The one agent also has `measure` (distance, clearance, interference, wall
+thickness, sections, fit; read-only) and `look` (a picture of the part).
+For anything the catalog cannot yet express, the one agent has a guarded
+`script` tool (kernel Python whose declared outcome the kernel checks inside
+the script's own transaction; `guarded_script.py`).
 
 ---
 
 ## Troubleshooting
 
-### "Fusion has not started the Athena Action Runner add-in yet"
-- Ensure Fusion is open with an active design.
-- Enable the add-in: **Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins > Athena Action Runner > Run**.
-- Check that `fusion_response.json` exists in the project root.
-- If the add-in is watching a different checkout, run `python install_action_runner_addin.py --dry-run` to see what it points at, then reinstall from this one.
+### "Athena's CAD kernel was not found"
+- Unpack FreeCAD 1.1's `FreeCAD.app` under `~/Library/Application Support/Athena/kernel`, or set `AI_CAD_KERNEL` to its `freecadcmd`.
 
-### Stale add-in: `NameError`, or design checks missing
-- Fusion keeps the add-in in memory until it is stopped and re-run. After changing anything under `fusion_addin/`, run `python install_action_runner_addin.py`, then Stop and Run the add-in in Fusion.
-- `AI_CAD_CHECK_ADDIN=1` (the default) stops a run with this message before it builds anything.
-
-### Script execution fails with "Timed out after 90s"
-- Fusion may be busy or the add-in may have crashed. Check Fusion's error logs.
-- Increase `RESPONSE_TIMEOUT_SECONDS` in `llm.py`.
+### Script execution fails with "Timed out ... waiting for the CAD kernel"
+- One operation this slow is usually a boolean over hundreds of faces; build it in smaller pieces.
+- A Mac that sleeps freezes the kernel: keep the lid open during long runs.
 
 ### A model call hangs or returns 504
-- The free NVIDIA tier queues for minutes and sometimes returns 504. Retries are built in, and a failed vision call falls back to a text-only review. Wait before assuming a bug.
-- A 410 or a 404 means the model needs changing; see [Choosing models](#choosing-models).
+- Retries are built in (the SDK's own, then the harness's longer waits for a 429/5xx), and a failed vision call falls back to a text-only review. Wait before assuming a bug.
 
 ### LLM produces invalid JSON
 - The system automatically attempts one repair.
@@ -656,7 +536,7 @@ carry the working examples.
 **Athena** is the product name.
 
 **The mark** is an isometric solid with its top face resolved and the rest still
-an open outline. It ships as `fusion_addin/*/AddInIcon.svg` (white on ink, rounded
+an open outline. It ships as `docs/brand/mark.svg` (white on ink, rounded
 square), as the favicon of the app, and as the ink the terminal UI accents with.
 Anything new carrying the mark should be checked at **16 px** before adoption: a
 mark that reads well large can become an unrelated glyph at small size.
@@ -670,13 +550,11 @@ it is `--surface-2` (`#e7e3d9`).
 (model name, dimensions, status metadata), in a monospace stack, because this is a
 measuring instrument and its numbers should read like one.
 
-**Names that stay.** The Fusion add-in *directory* and manifest `id` remain
-`ai_CAD_action_runner`, and the `AI_CAD_*` environment variables are unchanged.
-Renaming either would leave an installed copy running alongside the new one (two
-bridges racing on the same `fusion_request.json`), or silently ignore existing
-`.env` files. The add-in's display name is `Athena Action Runner`, which is what
-Fusion's Add-Ins panel lists, so instructions that tell you what to click use that
-name.
+**Names that stay.** The `AI_CAD_*` environment variables are unchanged:
+renaming them would silently ignore existing `.env` files. The Fusion add-in
+(directory `ai_CAD_action_runner`, shown as `Athena Action Runner`) was
+deleted with Fusion on 2026-11-11; a copy still installed in Fusion is inert and
+can be removed from Fusion's Add-Ins panel.
 
 ---
 
@@ -688,14 +566,11 @@ name.
 entry points are:
 
 - `python pipeline.py`: the multi-agent pipeline, with the terminal UI (`tui.py`)
-- `python llm.py`: the single-agent loop
+- `AI_CAD_AGENT=one python pipeline.py`: one agent with the catalog as tools
 - `gui/build-app.sh`: the Mac app, which runs the same pipeline
 
 **Dev tools**, run outside a design session:
-- **model_bench.py**: times the configured models against the contract every agent depends on (`--vision`, `--local`, `--design`, `--design --final`).
-- **fusion_api_probe.py**: reads the Fusion API surface out of a running Fusion.
-- **fusion_selftest.py**: builds and removes throwaway bodies in Fusion, executing every catalog action against it.
-- **install_action_runner_addin.py**: installs `fusion_addin/ai_CAD_action_runner/` into Fusion and repoints Fusion at the checkout it is run from. `--dry-run` shows what it would change.
+- **model_bench.py**: times the NVIDIA models (opt-in, `AI_CAD_PROVIDER=nvidia`) against the contract every agent depends on (`--vision`, `--design`, `--design --final`).
 
 
 ### Tests
@@ -719,6 +594,5 @@ MIT
 
 - [ ] Multi-design session context: a follow-up still re-derives the part from one sentence rather than building on the run before it
 - [ ] Finish verifying the kernel backend. `CAD_BACKEND.md` §10 lists what is built and what is not yet verified.
-- [ ] Export to STEP/STL
 - [ ] Web UI for easier interaction
-- [ ] Support for other CAD systems (Fusion on Linux is untested)
+- [ ] STEP import, so a part can come back from another CAD

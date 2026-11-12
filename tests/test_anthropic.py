@@ -118,8 +118,13 @@ check("research and vision come from the table, and can be overridden",
 check("it is an anthropic-kind provider with its own key and no /no_think turn",
       p.kind == "anthropic" and p.key_env == ("ANTHROPIC_API_KEY",)
       and p.no_think is False and p.needs_key)
-check("the NVIDIA provider is still an openai-kind one and still the start",
-      CLOUD.kind == "openai" and llm.ACTIVE is CLOUD)
+check("the NVIDIA provider is still an openai-kind one, and Claude is the start",
+      CLOUD.kind == "openai" and llm.ACTIVE.kind == "anthropic"
+      and llm.ACTIVE.model == providers.anthropic_provider().model)
+check("only the word nvidia moves a run off Claude",
+      providers.provider_selected("") == "anthropic"
+      and providers.provider_selected("nvdia") == "anthropic"
+      and providers.provider_selected(" NVIDIA ") == "nvidia")
 check("the runtime is the pipeline unless clearly asked for 'one'",
       providers.agent_selected("") == "pipeline"
       and providers.agent_selected("pipelnie") == "pipeline"

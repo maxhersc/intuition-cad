@@ -458,15 +458,6 @@ try:
 finally:
     kernel_client.shared = real_shared
 
-os.environ.pop("AI_CAD_BACKEND", None)
-try:
-    llm.measure("distance", a="A", b="B")
-    said = ""
-except llm.PipelineError as exc:
-    said = str(exc)
-check("on Fusion there is nothing to ask: it says so and sends nothing",
-      "needs Athena's own CAD" in said, said)
-
 # ═════════════════════════════════════════════════════════════════════════════
 section("A request names its design, as every other request does")
 

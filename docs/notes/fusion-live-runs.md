@@ -1,5 +1,8 @@
 # Athena design notes — fusion-live-runs
 
+**Fusion was removed as a CAD on 2026-11-11** (`CAD_BACKEND.md` section 11,
+"Done"). Everything below is history.
+
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 
 Sections in this file:

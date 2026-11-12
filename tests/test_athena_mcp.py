@@ -31,8 +31,8 @@ def rpc(method, params=None, msg_id=1):
 section("One source of truth for the tools")
 offered = {t["name"]: t for t in athena_mcp.mcp_tools()}
 agent = {t["name"]: t for t in one_agent.tools()}
-check("every one-agent tool but ask_user is offered",
-      set(agent) - set(offered) == {"ask_user"}, set(agent) - set(offered))
+check("every one-agent tool but ask_user and look is offered (look is render here)",
+      set(agent) - set(offered) == {"ask_user", "look"}, set(agent) - set(offered))
 check("the only additions are begin and render",
       set(offered) - set(agent) == {"begin", "render"}, set(offered) - set(agent))
 check("descriptions and schemas are the one agent's, verbatim",
@@ -49,7 +49,8 @@ check("every tool has an object input schema",
 check("begin asks for the brief", offered["begin"]["inputSchema"]["required"] == ["brief"])
 listed = rpc("tools/list")["result"]["tools"]
 check("tools/list serves them in the one agent's order",
-      [t["name"] for t in listed] == ["begin"] + [n for n in agent if n != "ask_user"]
+      [t["name"] for t in listed] == ["begin"] + [n for n in agent
+                                                 if n not in ("ask_user", "look")]
       + ["render"], [t["name"] for t in listed][:8])
 
 section("The instructions a client reads")

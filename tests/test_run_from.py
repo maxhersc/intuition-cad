@@ -89,6 +89,11 @@ pipeline.get_agent_decision = fake_decision
 pipeline.ensure_fusion_ready = lambda: None
 pipeline.get_fusion_state = lambda *a, **k: {"state": STATE}
 pipeline.run_script_in_fusion = fake_script
+# A new design is a `new_document` request to the kernel, not a script: stub
+# the bridge so no real kernel is started, and record what was asked.
+REQUESTS: list[str] = []
+llm.send_request_to_fusion = lambda kind, *a, **k: REQUESTS.append(kind) or {
+    "status": "success", "state": {}}
 EVENTS: list[dict] = []
 pipeline.emit = lambda kind, **kw: EVENTS.append({"kind": kind, **kw})
 pipeline.ask_user = lambda q: "accept"
@@ -101,6 +106,7 @@ def reset():
     PROMPTS.clear()
     CALLS.clear()
     SCRIPTS.clear()
+    REQUESTS.clear()
     EVENTS.clear()
 
 
@@ -116,7 +122,7 @@ def built_session(sid: str) -> S.DesignSession:
 
 
 def fresh_document_sent() -> bool:
-    return llm.FRESH_DOCUMENT_SCRIPT in SCRIPTS
+    return "new_document" in REQUESTS
 
 
 def run_dirs() -> set:
@@ -203,7 +209,7 @@ check("the new plan was GATED before the build",
 check("the build ran in a fresh document", fresh_document_sent())
 check("the materials chosen before were re-applied, not re-chosen",
       "materialsPlanningAgent" not in CALLS
-      and any("PETG" in s and "bodies" in s for s in SCRIPTS))
+      and any("set_material" in s and "PETG" in s for s in SCRIPTS))
 check("the session holds the new plan", sess.plan["parameters"][0]["value_mm"] == 115)
 check("  and the gate's record moved with it", sess.gated != gated_before
       and sess.gated == pipeline._plan_substance(sess.plan))

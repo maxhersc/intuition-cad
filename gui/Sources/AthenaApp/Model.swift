@@ -265,19 +265,10 @@ enum ExportFormat: String, CaseIterable, Identifiable {
 
 // MARK: - App state
 
-struct FusionStatus: Equatable {
-    var responded = false
-    var installed = false
-    var watching: [String] = []
-    var matches = false
-}
-
-/// The CAD a run builds in, from the bridge's `ready` event. The app always
-/// asks for Athena's own (`kernel`); there is no choice to make in it. The
-/// pipeline still answers `fusion` on a Mac without the kernel, and says why.
+/// The CAD a run builds in, from the bridge's `ready` event: always Athena's
+/// own (`kernel`). Fusion was removed (CAD_BACKEND.md section 11).
 struct CADStatus: Equatable {
-    /// `kernel` for Athena's own, or `fusion` while the kernel is missing.
-    var backend = "fusion"
+    var backend = "kernel"
     /// Whether Athena's own CAD is on this machine at all.
     var kernelFound = false
     /// Where to put it, when it is not.
@@ -399,7 +390,6 @@ final class AppModel {
 
     // Bridge status, from its `ready` event.
     var keyOK = true
-    var fusion = FusionStatus()
     var cad = CADStatus()
     /// Which models the pipeline is using, for Settings to show.
     var providerShort = ""
@@ -411,7 +401,6 @@ final class AppModel {
     /// otherwise, so nothing warns before it has answered.
     var hasVision = true
     var root = ""
-    var installOutput: String?
     /// Help > Welcome to Athena replays the onboarding.
     var showWelcome = false
 
@@ -755,11 +744,6 @@ final class AppModel {
         selected?.attachment ?? (selection == nil ? draftAttachment : nil)
     }
 
-    func installAddin() {
-        installOutput = "Installing…"
-        bridge.send(["cmd": "install_addin"])
-    }
-
     // MARK: Edits
 
     /// The user's answer to an edit: "accept", "reject", or "revert" to the
@@ -1056,7 +1040,7 @@ final class AppModel {
             guard let sid = e["session"] as? String, let id = UUID(uuidString: sid),
                   let i = index(of: id) else {
                 if kind == "notice", let text = e["text"] as? String {
-                    if installOutput != nil { installOutput = text } else { composerNotice = text }
+                    composerNotice = text
                 }
                 return
             }
@@ -1070,15 +1054,9 @@ final class AppModel {
         root = e["root"] as? String ?? ""
         providerInfo(e["provider"] as? [String: Any])
         if let c = e["cad"] as? [String: Any] {
-            cad = CADStatus(backend: c["backend"] as? String ?? "fusion",
+            cad = CADStatus(backend: c["backend"] as? String ?? "kernel",
                             kernelFound: c["kernel_found"] as? Bool ?? false,
                             hint: c["hint"] as? String ?? "")
-        }
-        if let f = e["fusion"] as? [String: Any] {
-            fusion = FusionStatus(responded: f["responded"] as? Bool ?? false,
-                                  installed: f["installed"] as? Bool ?? false,
-                                  watching: f["watching"] as? [String] ?? [],
-                                  matches: f["matches"] as? Bool ?? false)
         }
         refreshDesignPulls()
     }

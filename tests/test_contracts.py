@@ -28,358 +28,15 @@ import ledger
 import lessons
 import llm
 import pipeline
+import providers
 
-ADDIN_SRC = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
-             / "ai_CAD_action_runner.py").read_text()
 PIPELINE_SRC_REF = (ROOT / "pipeline.py").read_text()
 geo = agents.geometryAgent.INSTRUCTIONS
-ADDIN_TREE = ast.parse(ADDIN_SRC)
 
+# The add-in contracts (injected globals, render file names, the body fields
+# the add-in measured) went with Fusion on 2026-11-11 (CAD_BACKEND.md section
+# 11). The kernel's own state export is held by tests/test_kernel.py.
 
-def addin_assignment(name):
-    """The AST value node assigned to a module-level or nested `name`."""
-    for node in ast.walk(ADDIN_TREE):
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == name:
-                    return node.value
-    return None
-
-
-section("script namespace — drift here rejects valid scripts")
-exec_globals = addin_assignment("exec_globals")
-if check("the add-in's exec_globals dict was found", exec_globals is not None):
-    injected = {k.value for k in exec_globals.keys if isinstance(k, ast.Constant)}
-    declared = set(llm.FUSION_SCRIPT_GLOBALS)
-    check("llm.FUSION_SCRIPT_GLOBALS matches what the add-in injects",
-          injected == declared,
-          f"add-in only: {sorted(injected - declared)}  "
-          f"llm only: {sorted(declared - injected)}")
-    # Every helper must actually be defined, not just listed in the dict.
-    for helper in sorted(injected - {"adsk", "app", "ui", "design", "root"}):
-        check(f"  helper `{helper}` is defined in the add-in",
-              re.search(rf"\bdef _{re.escape(helper)}\(", ADDIN_SRC) is not None)
-
-section("every runtime that writes scripts is told what it has")
-# There are two runtimes sharing one add-in, and only one of them was updated
-# when poly()/profile_of() were added — the single-agent loop in llm.py kept a
-# cheatsheet with no mention of them, so it would have walked into the same
-# open-profile failure the pipeline was just fixed for. Nothing caught that,
-# because the contract was only checked against the add-in. Check the prompts.
-from instructions import INSTRUCTIONS as SINGLE_AGENT  # noqa: E402
-
-SCRIPT_WRITERS = {
-    "instructions.py (single-agent loop)": SINGLE_AGENT,
-}
-# geometryAgent is no longer a script writer: the builder is actions-only, so
-# it gets no helper table. materialsAgent writes scripts but only names the
-# helpers it uses, and has its own checks in test_cheatsheet.
-HELPERS = sorted(set(llm.FUSION_SCRIPT_GLOBALS)
-                 - {"adsk", "app", "ui", "design", "root"})
-for where, prompt in SCRIPT_WRITERS.items():
-    for helper in HELPERS:
-        check(f"{where} documents {helper}()", f"{helper}(" in prompt)
-    check(f"{where} warns internal units are centimetres",
-          "CENTIMETRES" in prompt.upper())
-    # The add-in rebuilds exec_globals per call, so nothing assigned in one
-    # script exists in the next. A prompt that omits this invites NameErrors.
-    check(f"{where} says the namespace is fresh per script",
-          "FRESH NAMESPACE" in prompt.upper())
-    check(f"{where} warns against a corner-to-corner profile fix",
-          "cone" in prompt.lower())
-    # A FIELD THE STATE PRINTS AND NO PROMPT EXPLAINS is a measurement that
-    # reaches nobody — this file's own words for top_opening_mm2, which the
-    # add-in measured, design_checks read, and the formatter did not render.
-    # The sketch fields arrived the same way: the export was five fields and
-    # none of them said whether the sketch CLOSED.
-    for field in ("bbox_fill", "base_footprint_mm2",
-                  "open_ends", "curves", "profile_areas_mm2"):
-        check(f"{where} explains the {field} state field", field in prompt)
-
-section("render filenames — drift silently disables the contact sheet")
-addin_views = addin_assignment("RENDER_VIEW_PATHS")
-if check("the add-in's RENDER_VIEW_PATHS was found", addin_views is not None):
-    addin_files = {
-        node.args[-1].value
-        for node in ast.walk(addin_views)
-        if isinstance(node, ast.Call) and node.args
-        and isinstance(node.args[-1], ast.Constant)
-    }
-    llm_files = {p.name for p in llm.RENDER_VIEW_PATHS.values()}
-    check("filenames agree end to end", addin_files == llm_files,
-          f"add-in: {sorted(addin_files)}  llm: {sorted(llm_files)}")
-    check("the add-in saves every view it declares",
-          all(f'RENDER_VIEW_PATHS["{k}"]' in ADDIN_SRC or "RENDER_VIEW_PATHS[name]" in ADDIN_SRC
-              for k in ("front", "right", "top")))
-
-section("every body field the add-in measures reaches the prompt")
-
-# THE LIST USED TO BE HAND-WRITTEN, and it covered 7 of the 13 fields
-# `_body_info` actually emits. That is the shape CLAUDE.md records going
-# stale twice for the action-id list, and the failure it lets through is
-# `top_opening_mm2`'s exactly: the add-in measured it, design_checks read
-# it, and format_state_for_prompt never printed it — so the builder got
-# the state back straight after sealing a vessel with no sign that it had,
-# at the one moment the fix is a single line.
-#
-# So the KEYS are derived from the add-in and only the RENDERING is
-# written out. A field added to `_body_info` fails this until somebody
-# decides what it looks like in the prompt, which is the decision that
-# was skipped.
-_DC_SRC = (ROOT / "design_checks.py").read_text()
-_body_info = ADDIN_SRC[ADDIN_SRC.index("def _body_info"):]
-_body_info = _body_info[:_body_info.index("\ndef ")]
-_emitted = set(re.findall(r'"([a-z0-9_]+)"\s*:', _body_info))
-# `min`/`max` are the two sub-keys of bounding_box_mm, not fields of their
-# own, and `component` is written by the occurrence walk rather than here.
-_emitted -= {"min", "max"}
-check("_body_info still emits a full set of fields",
-      len(_emitted) >= 12, sorted(_emitted))
-
-# One body carrying every field, each with a value distinctive enough that
-# finding it in the render cannot be a coincidence.
-_full = {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
-         "bounding_box_mm": {"min": [-1.0, -2.0, 0.0],
-                             "max": [41.0, 42.0, 95.0]},
-         "face_count": 7, "edge_count": 19, "bbox_fill": 0.4321,
-         "base_footprint_mm2": 1018.7, "base_span_mm": 84.3,
-         "top_opening_mm2": 2463.01, "through_holes": 1,
-         "max_overhang_deg": 52.5, "disjoint_lumps": 2,
-         "tangent_edges": 6}
-_shown = {"name": "MugBody", "volume_cm3": "123.45", "is_solid": "solid",
-          # THE POSITION, not a number that appears by coincidence. "42.0" is
-          # max[1] AND dims[0] here, so the old probe passed whether or not the
-          # box's placement was rendered at all — and for a long time it was
-          # not, which is what left 20260912_133121's builder hunting corner
-          # edges at (0,0)..(80,60) on a block centred on the origin. Only the
-          # position rendering can produce "x -1.0..41.0".
-          "bounding_box_mm": "x -1.0..41.0", "face_count": "7 faces",
-          "edge_count": "19 edges", "bbox_fill": "43.2%",
-          "base_footprint_mm2": "1019 mm", "base_span_mm": "84 mm",
-          "top_opening_mm2": "2463", "through_holes": "1 hole",
-          "max_overhang_deg": "52.5", "disjoint_lumps": "2 DISCONNECTED",
-          "tangent_edges": "6 tangent edge"}
-check("the rendering table covers exactly what the add-in emits",
-      set(_shown) == _emitted,
-      f"only in add-in {sorted(_emitted - set(_shown))}, "
-      f"only in table {sorted(set(_shown) - _emitted)}")
-# TWO TIERS, and the split is the point rather than an exemption. Every
-# field below the first line is a MEASUREMENT some check or rubric acts on,
-# and one nothing reads is the top_opening_mm2 gap again. The rest is
-# DESCRIPTION — what the body is, how big, how detailed — which earns its
-# place by orienting whoever reads the state and needs no actor. Naming
-# them separately is what stops "nothing reads this" being answered by
-# quietly widening the disjunction until it always passes.
-_DESCRIPTIVE = {"name", "volume_cm3", "is_solid", "bounding_box_mm",
-                "edge_count"}
-check("the descriptive set is a strict subset of what is emitted",
-      _DESCRIPTIVE < _emitted, sorted(_DESCRIPTIVE - _emitted))
-_body_line = llm.format_state_for_prompt({"bodies": [_full]})
-# Both halves of that one field, asserted separately: a reader needs the SIZE to
-# judge proportion and the POSITION to find an edge, and rendering either alone
-# was the defect.
-# A NULL bounding box must not take the whole prompt down. The add-in can send the
-# key with a null value where the read failed, and `.get(k, {})` hands that None
-# straight on to `.get("min")` — which raised on origin/main. The D0 rule applied
-# to the formatter: a could-not-measure is reported, never fatal.
-for _shape in ({}, {"bounding_box_mm": None},
-               {"bounding_box_mm": {"min": [0, 0, 0]}}):
-    try:
-        _ok = "BB" in llm.format_state_for_prompt(
-            {"bodies": [{"name": "X", **_shape}]})
-    except Exception as _exc:
-        _ok = f"raised {type(_exc).__name__}"
-    check(f"a body whose bounding box is {_shape or 'absent'} still renders",
-          _ok is True, str(_ok))
-
-check("the bounding box renders its SIZE",
-      "42.0×44.0×95.0" in _body_line, _body_line[:300])
-check("  ...and WHERE IT IS, on all three axes",
-      all(a in _body_line for a in
-          ("x -1.0..41.0", "y -2.0..42.0", "z 0.0..95.0")),
-      _body_line[:300])
-for _field, _want in sorted(_shown.items()):
-    check(f"`{_field}` is printed", _want in _body_line, _body_line[:400])
-    check(f"  ...and something downstream is told to read `{_field}`",
-          _field in _DESCRIPTIVE
-          or any(_field in m.INSTRUCTIONS for m in agents.AGENTS.values())
-          or _field in _DC_SRC)
-
-# NONE IS NOT ZERO, per field. An older add-in sends none of the newer ones
-# and the line must read as it always did rather than reporting a part with
-# no base, no opening and no holes — the D0 rule, applied to the formatter.
-_old_body = llm.format_state_for_prompt({"bodies": [{
-    "name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
-    "bounding_box_mm": {"min": [0, 0, 0], "max": [41.0, 42.0, 95.0]},
-    "face_count": 7, "edge_count": 19}]})
-for _field, _phrase in (("base_footprint_mm2", "base "),
-                        ("top_opening_mm2", "opening"),
-                        ("through_holes", "hole"),
-                        ("disjoint_lumps", "DISCONNECTED"),
-                        ("max_overhang_deg", "overhang"),
-                        ("bbox_fill", "fills")):
-    check(f"an absent `{_field}` says nothing at all",
-          _phrase not in _old_body, _old_body[:300])
-    check(f"  ...and so does a could-not-measure `{_field}`",
-          _phrase not in llm.format_state_for_prompt({"bodies": [{
-              "name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
-              "bounding_box_mm": {"min": [0, 0, 0],
-                                  "max": [41.0, 42.0, 95.0]},
-              "face_count": 7, "edge_count": 19, _field: None}]}))
-
-# `tangent_edges` HAS TWO RENDERINGS and the sweep above can only name one
-# phrase per field: "N tangent edge(s)" when some edge blends, and the
-# uppercase "NO TANGENT EDGES" when none does. A could-not-measure must print
-# NEITHER — and a check naming only the lowercase form passed with None
-# rendering as the uppercase one, which is this field's own D0 rule ("nothing
-# blends here" is a claim; "could not read the flag" is not) failing silently.
-for _label, _extra in (("absent", {}), ("could-not-measure",
-                                        {"tangent_edges": None})):
-    _line = llm.format_state_for_prompt({"bodies": [dict(
-        {"name": "MugBody", "volume_cm3": 123.45, "is_solid": True,
-         "bounding_box_mm": {"min": [0, 0, 0], "max": [41.0, 42.0, 95.0]},
-         "face_count": 7, "edge_count": 19}, **_extra)]})
-    check(f"a {_label} `tangent_edges` prints neither of its two forms",
-          "tangent" not in _line.lower(), _line[:300])
-
-# THE SAME SWEEP OVER THE OTHER THREE COLLECTIONS, because `_body_info` is
-# not where the next gap turned up. `_joint_info` has exported
-# `is_suppressed` since assemblies landed and nothing read it — a design
-# whose only joint is switched off held a joint by every test in
-# `_assembly_findings` and could not move. One collection swept and three
-# not is the hand-written list again, one level up.
-#
-# These build their dicts by assignment (`info["name"] = ...`) rather than
-# as literals, so the key scan has to read both forms; a scan that read only
-# the literal form comes back EMPTY here and every check below it passes
-# vacuously, which is the shape this suite exists to catch.
-_COLLECTIONS = {
-    "_sketch_info": ("sketches", {
-        "name": "BaseProfile", "plane": "XZ", "profile_count": 1,
-        "curve_count": 4, "is_visible": False,
-        "curves": {"lines": 3, "arcs": 1}, "open_ends": 2,
-        "profile_areas_mm2": [1686.44]}, {
-        "name": "BaseProfile", "plane": "XZ", "profile_count": "1 profile",
-        "curve_count": "4 curves", "is_visible": "(hidden)",
-        "curves": "3 lines", "open_ends": "2 LOOSE END",
-        "profile_areas_mm2": "1686.44"}),
-    # `component_name` is deliberately NOT in the rendering table: the parts
-    # list is labelled by the OCCURRENCE, because that is the name a joint
-    # states its ends with and a component instanced twice would otherwise
-    # print the same label for two different parts. It is exported so a
-    # reader can tell which component an occurrence is an instance of.
-    "_component_info": ("components", {
-        "name": "LidUnit:1", "component_name": "LidUnit", "body_count": 2,
-        "origin_mm": [0.0, 0.0, 88.5], "is_grounded": True}, {
-        "name": "LidUnit:1", "body_count": "2 bodies", "origin_mm": "88.5",
-        "is_grounded": "GROUNDED"}),
-    "_joint_info": ("joints", {
-        "name": "LidHinge", "motion": "revolute",
-        "occurrence_one": "BoxUnit:1", "occurrence_two": "LidUnit:1",
-        "is_suppressed": True}, {
-        "name": "LidHinge", "motion": "revolute",
-        "occurrence_one": "BoxUnit:1", "occurrence_two": "LidUnit:1",
-        "is_suppressed": "SUPPRESSED"}),
-    "_motion_link_info": ("motion_links", {
-        "name": "Mesh12", "joint_one": "J1", "joint_two": "J2",
-        "value_one": "360 deg", "value_two": "240 deg",
-        "is_reversed": True, "is_suppressed": True}, {
-        "name": "Mesh12", "joint_one": "J1", "joint_two": "J2",
-        "value_one": "360 deg", "value_two": "240 deg",
-        "is_reversed": "reversed", "is_suppressed": "SUPPRESSED"}),
-}
-# DERIVED, not trusted: every `_*_info` serialiser in the add-in is either
-# swept above or named here with where it is covered instead. A collection
-# added later — `_motion_link_info` was the fifth — fails this until somebody
-# decides how it renders.
-_SWEPT_ELSEWHERE = {"_body_info", "_timeline_info", "_param_info"}
-_all_info = set(re.findall(r"^def (_[a-z_]+_info)\(", ADDIN_SRC, re.M))
-check("every add-in `_*_info` serialiser is swept",
-      _all_info <= set(_COLLECTIONS) | _SWEPT_ELSEWHERE,
-      f"unswept: {sorted(_all_info - set(_COLLECTIONS) - _SWEPT_ELSEWHERE)}")
-check("  ...and the scan found them at all", len(_all_info) >= 6,
-      sorted(_all_info))
-#: The one field emitted and deliberately not printed, with its reason.
-#: Kept as a named set rather than by loosening the comparison, so adding to
-#: it is a decision somebody makes rather than a check quietly going quiet.
-_DESCRIBED_ELSEWHERE = {"component_name"}
-
-for _fn, (_key, _sample, _want) in sorted(_COLLECTIONS.items()):
-    _src = ADDIN_SRC[ADDIN_SRC.index(f"def {_fn}"):]
-    _src = _src[:_src.index("\ndef ")]
-    # THREE forms, because these build their dicts three ways: a literal,
-    # an `info["x"] = ...` assignment, and a `(key, attr)` loop over pairs.
-    # A scan that read only the first comes back EMPTY here and every check
-    # below passes vacuously; one that read only the first two silently
-    # dropped `occurrence_one`/`occurrence_two`, which is half of what a
-    # joint IS.
-    _keys = (set(re.findall(r'"([a-z0-9_]+)"\s*:', _src))
-             | set(re.findall(r'info\["([a-z0-9_]+)"\]', _src))
-             | set(re.findall(r'\(\s*"([a-z0-9_]+)"\s*,\s*"[A-Za-z]', _src)))
-    check(f"{_fn} still emits a full set of fields",
-          len(_keys) >= 5, sorted(_keys))
-    check("  ...and the rendering table covers exactly them",
-          set(_want) <= _keys and _keys - set(_want) <= _DESCRIBED_ELSEWHERE,
-          f"only in add-in {sorted(_keys - set(_want))}, "
-          f"only in table {sorted(set(_want) - _keys)}")
-    _line = llm.format_state_for_prompt({_key: [_sample]})
-    for _field, _phrase in sorted(_want.items()):
-        check(f"`{_field}` is printed", _phrase in _line, _line[:400])
-    # And a collection the add-in cannot report must render as it always
-    # did rather than as an empty one — `absent` is not `[]`, the D0 rule.
-    check(f"an absent `{_key}` prints nothing at all",
-          _key.rstrip("es").capitalize() not in llm.format_state_for_prompt(
-              {"bodies": []}) or _key == "sketches")
-
-# The timeline entry is the fourth collection and the last unswept one.
-# `is_rolled_back` was exported from the day the timeline was and printed
-# nowhere: Fusion applies a feature only while the marker sits past it, so
-# an entry behind the marker is listed and touches no body, and the state
-# said "Fillet1(FilletFeature)" about a part that is sharp on every edge.
-_TL = {"index": 3, "name": "Fillet1", "entity_type": "FilletFeature",
-       "is_rolled_back": True}
-_tl_src = ADDIN_SRC[ADDIN_SRC.index("def _timeline_info"):]
-_tl_src = _tl_src[:_tl_src.index("\ndef ")]
-check("the timeline entry's fields are the ones rendered",
-      set(re.findall(r'"([a-z0-9_]+)":', _tl_src)) == set(_TL),
-      sorted(set(re.findall(r'"([a-z0-9_]+)":', _tl_src))))
-_tl_line = llm.format_state_for_prompt({"timeline": [_TL]})
-check("a rolled-back feature says so", "ROLLED BACK" in _tl_line, _tl_line)
-check("  ...and names what that means, not just the flag",
-      "not applied" in _tl_line, _tl_line)
-check("an applied feature is printed exactly as it always was",
-      "ROLLED BACK" not in llm.format_state_for_prompt(
-          {"timeline": [{**_TL, "is_rolled_back": False}]}))
-check("  ...and so is one from a bridge that cannot say",
-      "ROLLED BACK" not in llm.format_state_for_prompt(
-          {"timeline": [{k: v for k, v in _TL.items()
-                         if k != "is_rolled_back"}]}))
-
-# Not a body field — fillets are features, so this one is exported alongside
-# the timeline. Same contract though: an add-in that stops writing it makes
-# design_checks' D7 comparison inert, and nothing else would say so.
-check("export_design_state emits `fillet_radii_mm`",
-      '"fillet_radii_mm"' in ADDIN_SRC and "def _fillet_radii_mm" in ADDIN_SRC)
-DC_SRC = (ROOT / "design_checks.py").read_text()
-check("  ...and design_checks reads it", "fillet_radii_mm" in DC_SRC)
-# Driven rather than grepped: the finding's text is assembled from adjacent
-# string literals, so no substring of the rendered sentence is guaranteed to
-# appear contiguously in the source. Asking design_checks itself is both
-# stronger and immune to how the message happens to be wrapped.
-_missing = design_checks.check_geometry(
-    {"design_intent": {"archetype": "Coffee mug", "stance": "stands upright",
-                       "finishing": "R2 on the rim",
-                       "envelope_mm": {"width": 85, "depth": 85, "height": 95}},
-     "steps": ["1. revolve", "2. shell", "3. fillet the rim R2"]},
-    {"bodies": [{"name": "MugBody", "volume_cm3": 90, "bbox_fill": 0.31,
-                 "base_footprint_mm2": 2827.4, "top_opening_mm2": 4778.4,
-                 "face_count": 12}],
-     "timeline": [{"name": "Fillet1", "entity_type": "FilletFeature"}]})
-check("  ...and reports the case where it is missing rather than passing",
-      any(f.code == "D0" and "fillet_radii_mm" in f.text for f in _missing),
-      str([f.code for f in _missing]))
-check("  ...and fusion_selftest proves it against a known radius",
-      "RADII:" in (ROOT / "fusion_selftest.py").read_text())
 
 section("agent registry vs the output contract")
 registry = set(agents.AGENTS)
@@ -577,7 +234,7 @@ check("the prompt's claim that a one-parameter edit never reaches it is true: "
       and _handle_src.index("try_parametric_edit(") < _handle_src.index("lead_turn("))
 check("the prompt's claim that a design built from the beginning is in a new "
       "document is true: run_from builds only through a clean document",
-      "built from the beginning happens in a NEW Fusion document" in lead
+      "built from the beginning happens in a NEW design document" in lead
       and "clean_document=will_build" in inspect.getsource(pipeline.run_from)
       and "clean_document" not in inspect.getsource(pipeline.run_pipeline))
 # CHANGES.md: an amendment is the one build that is NOT in a new document. The
@@ -701,7 +358,7 @@ try:
               pipeline.model_for(name))
 finally:
     llm.MODEL, llm.CODE_MODEL, llm.REVIEW_MODEL = _saved_models
-check("the sentinels are put back", llm.MODEL == llm.CLOUD.model)
+check("the sentinels are put back", llm.MODEL == llm.ACTIVE.model)
 
 # The mutation that would silently undo all of the above: `MODEL = llm.MODEL`
 # back at the top of pipeline.py. Every sentinel check here passes with it in
@@ -842,10 +499,11 @@ section("the pipeline emits — it never draws")
 # Checked against llm.py's OWN helper names rather than a hardcoded list, so a
 # new presentation helper is covered the day it is added.
 LLM_SRC = (ROOT / "llm.py").read_text()
+# The single-agent loop that owned those helpers was retired with Fusion, so
+# llm.py may define none; the call shape is what stays forbidden.
 LLM_PRINTERS = set(re.findall(r"^def (_print_\w+)", LLM_SRC, re.M))
-check("llm.py's presentation helpers were actually found",
-      len(LLM_PRINTERS) >= 3, f"{sorted(LLM_PRINTERS)}")
-drawn = sorted(p for p in LLM_PRINTERS if f"llm.{p}(" in PIPELINE_SRC)
+drawn = sorted(set(re.findall(r"llm\.(_print_\w+)\(", PIPELINE_SRC))
+               | {p for p in LLM_PRINTERS if f"llm.{p}(" in PIPELINE_SRC})
 check("pipeline.py calls none of them", not drawn, f"draws via: {drawn}")
 check("  and prints to the console directly nowhere",
       "console.print" not in PIPELINE_SRC,
@@ -1095,6 +753,9 @@ for py in ROOT.glob("*.py"):
     read_vars |= set(re.findall(r"os\.environ\.get\(\s*[\"']([A-Z_]+)",
                                 py.read_text()))
 read_vars -= SESSION_VARS
+# Keys are read through each provider's `key_env`, not a literal
+# os.environ.get, so they count as read when a provider names them.
+read_vars |= set(llm.CLOUD.key_env) | set(providers.anthropic_provider().key_env)
 check("every env var the code reads is in .env.example",
       not (read_vars - documented_vars),
       f"undocumented: {sorted(read_vars - documented_vars)}")
@@ -1137,11 +798,20 @@ def _claude_corpus() -> str:
     return "\n".join(parts)
 
 
+#: Commands deleted with Fusion on 2026-11-11 (CAD_BACKEND.md section 11). The
+#: notes in docs/notes/ are history moved there verbatim and may still name
+#: them; README and the root CLAUDE.md, which tell a person what to run, may not.
+REMOVED_WITH_FUSION = {"fusion_selftest.py", "fusion_api_probe.py",
+                       "install_action_runner_addin.py"}
 for doc in ("README.md", "CLAUDE.md"):
     referenced = set(re.findall(
         r"python3? ([\w/]+\.py)",
         _claude_corpus() if doc == "CLAUDE.md" else (ROOT / doc).read_text()))
-    absent = sorted(m for m in referenced if not (ROOT / m).exists())
+    root_text = (ROOT / doc).read_text()
+    absent = sorted(m for m in referenced if not (ROOT / m).exists()
+                    and not (m in REMOVED_WITH_FUSION
+                             and f"python {m}" not in root_text
+                             and f"python3 {m}" not in root_text))
     check(f"every `python ...` command in {doc} points at a real file",
           not absent, f"missing: {absent}")
 
@@ -1341,9 +1011,10 @@ check("draft is required for injection moulding", "Draft" in PROCESS_RULES)
 check("  ...and the knowledge says how it is actually achieved",
       "HOW DRAFT GETS BUILT" in PROCESS_RULES)
 check("  ...by tapering the profile, which the cheatsheet does cover",
-      "tapered" in PROCESS_RULES and "taper" in SINGLE_AGENT.lower())
-check("threads are ruled out where the plan is made",
-      "CANNOT BUILD" in PROPORTION_LIBRARY and "thread" in PROPORTION_LIBRARY.lower())
+      "tapered" in PROCESS_RULES)
+check("threads are planned with the action that builds them",
+      "[helix]" in PROPORTION_LIBRARY and "thread" in PROPORTION_LIBRARY.lower()
+      and _marker_catalog.get("helix") is not None)
 # The builder is actions-only now, so a counterbore is the catalog action
 # rather than a recipe in its sheet.
 import fusion_actions as _fa_cb  # noqa: E402
@@ -1414,7 +1085,10 @@ _NUMBER_WORDS = {
     34: "thirty-four", 35: "thirty-five", 36: "thirty-six",
     37: "thirty-seven", 38: "thirty-eight", 39: "thirty-nine", 40: "forty",
     41: "forty-one", 42: "forty-two", 43: "forty-three", 44: "forty-four",
-    45: "forty-five",
+    45: "forty-five", 46: "forty-six", 47: "forty-seven",
+    48: "forty-eight", 49: "forty-nine", 50: "fifty", 51: "fifty-one",
+    52: "fifty-two", 53: "fifty-three", 54: "fifty-four", 55: "fifty-five",
+    56: "fifty-six", 57: "fifty-seven", 58: "fifty-eight", 59: "fifty-nine",
 }
 _spelled = _NUMBER_WORDS.get(len(_CATALOG_IDS))
 check("the root CLAUDE.md states the catalog's real size",
@@ -1492,7 +1166,7 @@ check("  ...and pipeline no longer has the trim machinery",
       not hasattr(pipeline, "_TOPICS")
       and not hasattr(pipeline, "_trim_recipes"))
 
-section("no two live Fusion objects are compared with `is`")
+section("no two live objects are compared with `is`")
 
 # `if target is tool:` in `combine` read correctly and COULD NEVER FIRE.
 # Fusion's SWIG bindings hand back a fresh Python wrapper on every property
@@ -1507,8 +1181,6 @@ section("no two live Fusion objects are compared with `is`")
 #
 # Compare by NAME, or by a value Fusion computes ON the object in hand
 # (`doc.isActive`), never by identity.
-import fusion_selftest as _selftest  # noqa: E402
-
 #: Identity comparisons that are known-safe, spelled exactly. Everything here
 #: compares against a TYPE object, which is a true singleton in CPython and has
 #: nothing to do with Fusion. Add to this only with a reason.
@@ -1539,35 +1211,6 @@ _module_hits = {p.name: _identity_compares(p.read_text()) for p in _PY}
 _module_hits = {k: v for k, v in _module_hits.items() if v}
 check("no module compares two objects by identity",
       not _module_hits, f"{_module_hits}")
-
-_ADDIN = (ROOT / "fusion_addin" / "ai_CAD_action_runner"
-          / "ai_CAD_action_runner.py").read_text()
-check("nor does the add-in, which holds live Fusion objects throughout",
-      not _identity_compares(_ADDIN),
-      f"{_identity_compares(_ADDIN)}")
-
-# The templates are where the one real instance lived, and they are not
-# scanned by the sweep above: they are Python inside strings, so a module-level
-# AST walk cannot see them. Rendered with the self-test's own slot values,
-# which is the only place in the repo that has a plausible call for every
-# action — and asserting the count means a group that stops covering an action
-# fails here rather than quietly narrowing the sweep.
-_rendered, _template_hits = {}, {}
-for _group in _selftest.CATALOG_GROUPS:
-    for _step in next(x for x in _group if isinstance(x, list)):
-        _aid, _args = _step[0], _step[1]
-        if _aid in _rendered:
-            continue
-        _rendered[_aid] = _catalog.render(_catalog.get(_aid), _args)
-        _hits = _identity_compares(_rendered[_aid])
-        if _hits:
-            _template_hits[_aid] = _hits
-
-check("every catalog action is rendered by some self-test group",
-      set(_rendered) == set(_catalog.ids()),
-      f"unrendered: {sorted(set(_catalog.ids()) - set(_rendered))}")
-check("no rendered template compares two Fusion objects by identity",
-      not _template_hits, f"{_template_hits}")
 
 # The one that proves the scanner works. `combine`'s own bug, put back.
 check("  ...and the sweep would SEE it — the original bug is detected",
@@ -1744,11 +1387,11 @@ else:
               f"exit {_sweep.returncode}: {_sweep.stdout[:200]}")
         check("  ...and says who has it, so a stale lock can be cleared",
               "999999" in _sweep.stdout, _sweep.stdout[:200])
-        # `installer`, deliberately NOT `contracts`: if the lock gate ever
+        # `convergence`, deliberately NOT `contracts`: if the lock gate ever
         # stopped firing, asking for this module would have it re-enter
-        # itself and spawn another, without end. The cheapest module in the
-        # suite makes the failure mode a passing 21-assertion run instead.
-        _run = _sp.run([_sys.executable, "-B", "tests/run_tests.py", "installer"],
+        # itself and spawn another, without end. A cheap pure module makes
+        # the failure mode a passing run instead.
+        _run = _sp.run([_sys.executable, "-B", "tests/run_tests.py", "convergence"],
                        cwd=ROOT, capture_output=True, text=True, timeout=120)
         # EXIT 2, like the missing-dependency gate and for its reason: one
         # means the code is wrong, two means the machine is busy, and the
@@ -1961,7 +1604,7 @@ section("every loop that sends a script normalises it first")
 #
 # Asserted off the AST, not by grepping the source: this file already records
 # a check satisfied by the COMMENT explaining the bug it was written to catch.
-_SENDERS = {"llm.py": "agentic_design_loop", "pipeline.py": "run_builder"}
+_SENDERS = {"pipeline.py": "run_builder"}
 for _mod, _fn in _SENDERS.items():
     _tree = ast.parse((ROOT / _mod).read_text())
     _target = next((n for n in ast.walk(_tree)

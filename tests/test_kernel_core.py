@@ -1079,12 +1079,5 @@ except fusion_actions.ActionError as exc:
     got = str(exc)
 check("a distance that is not a number is refused at the catalog",
       "NUMBERS" in got, got)
-os.environ["AI_CAD_BACKEND"] = "fusion"
-try:
-    check("Fusion lists none of them",
-          all(fusion_actions.get(a[0]) is None for a in NEW))
-finally:
-    os.environ["AI_CAD_BACKEND"] = "kernel"
-
 check("nothing in this module ran slowly", not SLOW, SLOW)
-raise SystemExit(report(min_checks=242))
+raise SystemExit(report(min_checks=241))

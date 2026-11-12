@@ -26,7 +26,8 @@ import Part
 from . import helpers, model, pick, surface
 from .assembly import (hinge, joint, joint_limit, make_component,  # noqa: F401
                        pin_socket, unfile_component)
-from .core import (draft, drill, extrude_profile, loft_sections,  # noqa: F401
+from .core import (helix, primitive, scale_body,  # noqa: F401
+                   draft, drill, extrude_profile, loft_sections,
                    mirror, offset_body, revolve_section, split, text_on_face,
                    thicken, transform)
 from .core import sweep_path as _sweep_path

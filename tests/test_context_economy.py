@@ -377,7 +377,7 @@ check("the real builder prompt compacts its history",
       "line(s), elided" in late,
       "the call site must use format_history, not an inline join")
 check("the real builder prompt still shows recent scripts in full",
-      "design.userParameters.itemByName" in late)
+      "ops.user_parameters(names=" in late)
 check("the real builder prompt still carries the live state",
       "MugBody" in late)
 

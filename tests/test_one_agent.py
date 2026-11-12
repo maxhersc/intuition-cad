@@ -13,6 +13,7 @@ Anthropic run has been made**; this proves the loop, not the model.
 """
 
 import json
+from pathlib import Path
 import os
 import re
 
@@ -24,6 +25,7 @@ import fusion_actions
 import guarded_script
 import ledger
 import llm
+import acceptance
 import one_agent
 import pipeline
 import providers
@@ -443,8 +445,14 @@ try:
     check("  ...and only done and check asked the kernel (done, check, done), never a build step",
           len(seen) == 3 and seen[0] == ("clearance", {"a": "Box", "b": "Box"}),
           str(seen))
-    result, client, sess = run(reply(GAP, BOX), reply(("done", {"summary": "x"})),
-                               sess_id="oa-gap-nokernel")
+    def _cannot(q, **a):
+        raise acceptance.Unavailable("the CAD kernel cannot measure that here")
+    one_agent._measure = _cannot
+    try:
+        result, client, sess = run(reply(GAP, BOX), reply(("done", {"summary": "x"})),
+                                   sess_id="oa-gap-nokernel")
+    finally:
+        one_agent._measure = real_measure
     check("with no kernel to measure it the item is NOT MEASURED, and done is not blocked",
           "NOT MEASURED gap" in result.text and sess.ended == "completed", result.text)
 
@@ -461,6 +469,74 @@ try:
     check("the real checks make a box with no finish a blocking item, and done refuses it",
           any("REFUSED" in b.get("content", "") and "fillet" in b["content"].lower()
               for b in tool_results(client)), str(tool_results(client)))
+
+    # ═══════════════════════════════════════════════════════════════════════
+    section("measure and look: numbers on demand, and a picture the model sees")
+    # ═══════════════════════════════════════════════════════════════════════
+    asked = []
+    real_llm_measure = llm.measure
+    llm.measure = lambda q, **a: (asked.append((q, a)),
+                                  {"gap_mm": 1.5, "summary": "1.5 mm apart"})[1]
+    try:
+        result, client, sess = run(
+            reply(ACC, BOX), reply(("measure", {"query": "clearance",
+                                                "args": {"a": "Box", "b": "Lid"}})),
+            reply(("done", {"summary": "box"})), sess_id="oa-measure")
+    finally:
+        llm.measure = real_llm_measure
+    res = tool_results(client)
+    check("measure asks the kernel ONE measurement, with the query's arguments",
+          asked == [("clearance", {"a": "Box", "b": "Lid"})], asked)
+    check("  ...and hands the model the kernel's numbers",
+          "1.5 mm apart" in res[2]["content"] and not res[2].get("is_error"),
+          str(res[2]))
+    def _refuse(q, **a):
+        raise llm.PipelineError("no body named 'Lid'")
+    llm.measure = _refuse
+    try:
+        result, client, sess = run(
+            reply(ACC, BOX), reply(("measure", {"query": "clearance",
+                                                "args": {"a": "Box", "b": "Lid"}})),
+            reply(("done", {"summary": "box"})), sess_id="oa-measure-bad")
+    finally:
+        llm.measure = real_llm_measure
+    res = tool_results(client)
+    check("a measurement the kernel refuses is the model's error, not the run's end",
+          res[2].get("is_error") is True and "no body named 'Lid'" in res[2]["content"]
+          and sess.ended == "completed", (str(res[2]), sess.ended))
+
+    import base64 as _b64
+    _png = _b64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+        "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+    drawn = []
+    real_send = llm.send_request_to_fusion
+
+    def _render(kind, *a, **k):
+        if kind != "render":
+            return real_send(kind, *a, **k)
+        drawn.append(k.get("render"))
+        for path in (k.get("render") or {}).values():
+            Path(path).write_bytes(_png)
+        return {"status": "success"}
+    llm.send_request_to_fusion = _render
+    try:
+        result, client, sess = run(
+            reply(("look", {})), reply(ACC, BOX), reply(("look", {"view": "top"})),
+            reply(("done", {"summary": "box"})), sess_id="oa-look")
+    finally:
+        llm.send_request_to_fusion = real_send
+    res = tool_results(client)
+    check("look on an empty design says there is nothing to see, and draws nothing",
+          res[0].get("is_error") is True and "nothing to look at" in str(res[0]["content"])
+          and len(drawn) == 1, (str(res[0]), drawn))
+    pictured = res[3]["content"]
+    check("look asks the kernel for the view it was given",
+          list(drawn[-1]) == ["top"], drawn)
+    check("  ...and the picture reaches the model as an image block in the result",
+          isinstance(pictured, list) and pictured[0].get("type") == "image"
+          and pictured[0]["source"]["media_type"] == "image/png"
+          and pictured[1]["text"].startswith("The part from the top"), str(pictured)[:200])
 
     # ═══════════════════════════════════════════════════════════════════════
     section("the guarded script tool (MAX-45)")
@@ -563,14 +639,6 @@ try:
             check(f"{what}: refused, with a reason naming it",
                   res[2].get("is_error") is True and word in res[2]["content"], str(res[2]))
         check("  ...and none of them reached the kernel", GUARDED == [])
-        os.environ["AI_CAD_BACKEND"] = "fusion"
-        result, client, sess = run(reply(ACC, BOX), reply(SCRIPT),
-                                   reply(("done", {"summary": "box"})), sess_id="oa-script-fusion")
-        res = tool_results(client)
-        check("on Fusion (frozen) the tool says it needs Athena's own CAD",
-              res[2].get("is_error") is True and "Athena's own CAD" in res[2]["content"]
-              and GUARDED == [], str(res[2]))
-        os.environ["AI_CAD_BACKEND"] = "kernel"
 
         # Replay: rewind, undo and a reopened file run the script again, guarded.
         pipeline.run_script_in_fusion = fake_script
@@ -651,4 +719,4 @@ finally:
     llm._client = None
     os.environ.pop("AI_CAD_AGENT", None)
 
-raise SystemExit(report(min_checks=82))
+raise SystemExit(report(min_checks=87))

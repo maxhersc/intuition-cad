@@ -38,11 +38,10 @@ Commands (app -> bridge), one object per line:
     {"cmd": "answer", "text": str}        -> unblocks a clarifying question
     {"cmd": "stop"} / {"cmd": "pause"} / {"cmd": "resume"}
     {"cmd": "set", "keep_awake": bool}
-    {"cmd": "install_addin"}              -> points Fusion's add-in here
-    {"cmd": "backend", "which": "kernel"|"fusion"}
-                                          -> cad, then ready: which CAD the
-                                             next run builds in. A refusal
-                                             is a notice as well.
+    {"cmd": "backend", "which": "kernel"} -> cad, then ready. Athena builds
+                                             in its own CAD only; asking for
+                                             Fusion is a notice saying it
+                                             was removed.
     {"cmd": "refresh"}                    -> ready, ledger again
     {"cmd": "export", "session": id, "format": "step"|"stl"|"3mf",
      "name": str, "project": path|null, "path": path|null}
@@ -182,7 +181,6 @@ import exports  # noqa: E402
 import filepicker  # noqa: E402
 import git_bridge  # noqa: E402
 import hand_edit  # noqa: E402
-import install_action_runner_addin as installer  # noqa: E402
 import keepawake  # noqa: E402
 import kernel_client  # noqa: E402
 import ledger  # noqa: E402
@@ -208,7 +206,7 @@ MESH_PATH = ROOT / "latest_mesh.json"
 PREVIEW_KERNEL_IDLE_SECONDS = 120
 #: A placeholder is a key someone was told to replace. Reading it as a key
 #: would let the app say "ready" and then fail every agent call.
-PLACEHOLDER_KEYS = {"", "nvapi-your-key-here"}
+PLACEHOLDER_KEYS = {"", "nvapi-your-key-here", "sk-ant-your-key-here"}
 
 
 class Bridge:
@@ -275,14 +273,11 @@ class Bridge:
         *design* is the one to tessellate; it defaults to the session this
         turn is for. A design just opened from its file is not a turn's.
 
-        Only on Athena's own kernel, which can tessellate; Fusion's part is
-        seen in Fusion. The kernel writes the file under another name and it
+        The kernel writes the file under another name and it
         is moved into place in one step, because the app reads it the moment
         the event arrives. Best-effort: a view that could not be refreshed
         must not end a run, so a failure is a notice and nothing more.
         """
-        if not backend.is_kernel():
-            return
         try:
             scratch = MESH_PATH.with_suffix(".writing.json")
             reply = llm.send_request_to_fusion("mesh", path=str(scratch),
@@ -342,24 +337,6 @@ class Bridge:
             return True         # a host that needs no key
         return any(os.environ.get(k, "").strip() not in PLACEHOLDER_KEYS for k in keys)
 
-    def fusion_info(self) -> dict:
-        """Whether Fusion's add-in is running, and whether it watches THIS folder.
-
-        The second half is the failure worth naming: the add-in reads its
-        project path once, from `project_path.txt`, and a run from any other
-        checkout writes requests nobody reads, then times out after 90 s
-        looking exactly like an add-in that is not running.
-        """
-        try:
-            destinations, found = installer.addin_destinations()
-            watching = sorted({installer._current_target(d)
-                               for d in destinations if d.exists()} - {""})
-        except Exception:  # noqa: BLE001 — status is informational
-            found, watching = False, []
-        return {"responded": llm.RESPONSE_PATH.exists(), "installed": bool(watching),
-                "fusion_found": found, "watching": watching,
-                "matches": str(ROOT) in watching}
-
     def cad_info(self) -> dict:
         """Which CAD a run builds in, and whether Athena's own is there.
 
@@ -378,7 +355,7 @@ class Bridge:
     def ready(self) -> None:
         self.send("ready", version=PROTOCOL_VERSION, root=str(ROOT),
                   python=sys.executable, provider=self.provider_info(),
-                  key_ok=self.key_ok(), fusion=self.fusion_info(),
+                  key_ok=self.key_ok(),
                   cad=self.cad_info(),
                   keep_awake=self.keep_awake,
                   running=self.worker is not None, session=self.session)
@@ -537,7 +514,7 @@ class Bridge:
         (`design_store.save` finds the file already holds this design); a
         design with no recipe yet is not an error, so it is silent."""
         sess = pipeline.get_session(session)
-        if not backend.is_kernel() or not sess.recipe:
+        if not sess.recipe:
             return
         try:
             saved = design_store.save(sess, folder=project)
@@ -603,8 +580,6 @@ class Bridge:
         elif name == "set":
             if "keep_awake" in cmd:
                 self.keep_awake = bool(cmd["keep_awake"])
-        elif name == "install_addin":
-            self.install_addin()
         elif name == "backend":
             self.switch_backend(str(cmd.get("which", "")))
         elif name == "export":
@@ -1005,14 +980,6 @@ class Bridge:
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
-
-    def install_addin(self) -> None:
-        import subprocess
-        result = subprocess.run([sys.executable, str(ROOT / "install_action_runner_addin.py")],
-                                cwd=str(ROOT), capture_output=True, text=True)
-        self.send("notice", text=(result.stdout + result.stderr).strip()
-                  or "Installer finished.")
-        self.ready()
 
     def serve(self) -> None:
         pipeline.set_event_sink(self.sink)

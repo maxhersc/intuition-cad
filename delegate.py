@@ -569,13 +569,10 @@ def handle(run, args: dict) -> tuple[str, bool]:
     pl = run.pl
     if not enabled():
         return "`delegate` is not available in this run.", True
-    import backend
     pl_pool = pool()
     tasks, problem = _tasks(args, pl_pool.size, getattr(run.ctx, "delegated", 0))
     if problem:
         return f"REFUSED: {problem}", True
-    if any(t.kind in KERNEL_KINDS for t in tasks) and not backend.is_kernel():
-        return "REFUSED: build, component and diagnose jobs need Athena's own CAD.", True
     client, model = llm._get_client(), providers.worker_model()
     run.ctx.delegated = getattr(run.ctx, "delegated", 0) + len(tasks)
     run.ctx.worker_model = model

@@ -13,6 +13,7 @@ import json
 from _harness import check, report, section
 
 import agents
+import fusion_actions
 import pipeline
 import session as design_session
 import tui
@@ -88,7 +89,11 @@ check("with nothing to change it says so, in the harness's words",
       and "ended cancelled" in pipeline._lead_recipe(built_session(ended="cancelled")))
 check("the look is bounded: the whole of it is a few thousand characters, "
       "not the catalog's full slot detail",
-      len(pipeline._lead_recipe(built_session())) < 14000,
+      # Relative to the catalog, which grows: the full slot detail of every
+      # action is several times this (47 KB at 51 actions); the index alone
+      # is a few thousand characters.
+      len(pipeline._lead_recipe(built_session()))
+      < len(fusion_actions.builder_view(None)) / 2,
       len(pipeline._lead_recipe(built_session())))
 
 section("the entry checks the changes before anything runs")

@@ -198,7 +198,7 @@ struct PartTests {
 
     @Test func readySaysWhichCADIsInUse() {
         let model = AppModel(live: false)
-        #expect(model.cad.isKernel == false, "Fusion until the bridge says otherwise")
+        #expect(model.cad.isKernel, "Athena's own CAD, the only one, before the bridge says anything")
         model.apply(["kind": "ready", "key_ok": true,
                      "cad": ["backend": "kernel", "kernel_found": true, "hint": ""]])
         #expect(model.cad.isKernel)

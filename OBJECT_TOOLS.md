@@ -494,3 +494,54 @@ saved. Not fixed here.
 Step 6 and questions 1-6 of section 8 remain. `gear_train` is still a frame plate
 and a mechanism in one action (question 4). The vessel family knowledge
 (`FAMILIES`, the foot, handle and capacity checks) is untouched.
+
+## 18. The audit, and the tools that were missing (2026-11-11)
+
+The owner asked for every tool to be general ("an extrude tool is good, a case
+maker is not") and for the agents to have every tool they need. With Fusion
+removed the same day, the catalog is the kernel's 51 actions, and each was put
+to section 1's test.
+
+**No object maker is left.** The four that were (`enclosure`, `fitted_case`,
+the vessel makers, `sweep_handle`) went in steps 2 to 5. What remains is
+operations, features and mechanisms:
+
+- **Mechanisms kept: `hinge`, `pin_socket`, `gear_train`, `assemble_gears`,
+  `spur_gear`, `stack_gear`, `motion_link`, `joint`, `joint_limit`.**
+  `gear_train` was question 4. It stays, as a mechanism: a meshing train is in
+  gearboxes, clocks, winches and toys, and its plate is the axles' frame, which
+  `frame_body` replaces with the user's own. The record is why it was built:
+  every one of the 15 gear plans composed by hand got a different piece wrong
+  (`design_checks._gear_train_findings`). The owner may still rule otherwise.
+- **Features on any body of revolution kept: `flute_band`, `radial_ribs`,
+  `perforate_surface`, `groove`.** Their purposes name grips and shoulders as
+  examples; the operations know nothing of the object.
+- **Narrower duplicates kept, as operations:** `hole` / `counterbore` beside
+  `drill`, `cut_pocket` beside `face_pocket` and `extrude_profile`,
+  `emboss_text` beside `text_on_face`, `loft` beside `loft_sections`,
+  `extrude_ellipse` beside `extrude_profile`, `angled_cut` beside `split`.
+  Each is general; folding them into the core actions would cost every saved
+  recipe that names them (no replay shim, section 15), so it is left for a
+  decision of its own.
+
+**Added, because no action or combination reached them:**
+
+| Action | What it makes | Why it was missing |
+|---|---|---|
+| `primitive` | sphere, cone or frustum, torus; new, join or cut | each could only be drawn as a revolve by hand |
+| `scale_body` | a body bigger or smaller, by one factor or per axis, in place or as a copy | nothing could resize a part at all |
+| `helix` | a section round a helix: springs, coils, external and internal threads | `design_knowledge` told the planner threads CANNOT BUILD; it now says how |
+
+All three are kernel operations in `kernel/athena_kernel/core.py`, driven on
+the real kernel by `tests/test_kernel_solids.py` (a spring, an M8-like thread
+joined onto a rod and one cut into a nut, every primitive against its
+arithmetic). One finding while testing: a thread whose base only touches the
+rod is refused by the join's own guard, so the planner note puts the base
+0.13 x size inside it.
+
+**The one agent's tools** gained `measure` (the six read-only kernel
+measurements, which only the acceptance list could reach before) and `look`
+(a render of the part, as an image block in the tool result, so the model can
+judge proportion). The MCP server keeps its own `render` in place of `look`.
+
+Not verified: any of this in a live model run.

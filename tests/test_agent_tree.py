@@ -704,10 +704,6 @@ try:
     text, bad = T(tree, "spawn", role="worker", kind="research", name="k2", tokens=5000, instruction="TAG-K2 w")
     check("  ...a research worker needs no kernel", not bad, text)
     tree.close()
-    backend.is_kernel = lambda: False
-    text, bad = T(make(), "spawn", role="worker", kind="component", tokens=5000, instruction="x")
-    backend.is_kernel = lambda: True
-    check("a build child on Fusion is refused (Fusion is frozen)", bad and "Athena's own CAD" in text, text)
     check("bad arguments are sentences", all(T(make(), "spawn", **a)[1] for a in (
         {"role": "boss", "instruction": "x"}, {"role": "worker", "instruction": " "},
         {"role": "worker", "kind": "paint", "instruction": "x"})))

@@ -562,7 +562,7 @@ EXAMPLE — the shape of the output, not a plan to reuse
 """ + json.dumps(EXAMPLE_PLAN, indent=1, ensure_ascii=False) + """
 
 Write the steps in plain engineering language, not code. The geometryAgent
-translates each step into the Fusion API.
+builds each step with the catalog actions.
 
 A STEP THAT MAKES A SOLID HAS TO SAY WHAT ITS OUTLINE IS, in numbers — see
 THE PROFILE IS THE DESIGN above. Every solid here starts as a 2-D outline, so
@@ -641,7 +641,7 @@ writing a long plan, mark it.
 Once you mark ONE step, mark them ALL: an unmarked step next to marked ones
 reads as forgotten rather than deliberate, and it gets none of the batching or
 slot detail a marked step gets. If a step genuinely needs an operation this
-catalog cannot do — a helical thread, text on a curved face — leave it out
+catalog cannot do — text wrapped onto a curved face — leave it out
 of the plan and say so in the intent: the builder runs only actions, so a
 step none of them covers is sent back to you.
 """

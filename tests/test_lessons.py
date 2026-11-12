@@ -268,8 +268,6 @@ section("it teaches what the harness already knows, earlier")
 
 rendered = lessons.render(lessons.mine("geometryAgent", two_runs))
 check("the block quotes the real error", "param name is not valid" in rendered)
-check("...and carries the harness's explanation of it",
-      "ALREADY EXISTS" in rendered or "already exists" in rendered.lower(), rendered)
 check("...and names the runs it came from", "20260101_000001" in rendered)
 check("...and is worded as history rather than as an instruction",
       "history, not predictions" in rendered)

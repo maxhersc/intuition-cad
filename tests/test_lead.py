@@ -105,6 +105,11 @@ pipeline.research.fetch = lambda url, **_kw: pipeline.research.Source(
 pipeline.ensure_fusion_ready = lambda: None
 pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
 pipeline.run_script_in_fusion = fake_script
+# A new design is a `new_document` request to the kernel, not a script: stub
+# the bridge so no real kernel is started, and record what was asked.
+REQUESTS: list[str] = []
+llm.send_request_to_fusion = lambda kind, *a, **k: REQUESTS.append(kind) or {
+    "status": "success", "state": {}}
 pipeline.emit = lambda kind, **kw: None
 pipeline.ask_user = lambda q: "accept"
 pipeline.review_image = lambda *a, **k: None
@@ -207,7 +212,7 @@ check("  the builder got the instruction and the user's own words",
       "User guidance: make the handle 12 mm thick" in PROMPTS["geometryAgent"][0]
       and "the handle feels flimsy" in PROMPTS["geometryAgent"][0])
 check("  and the build went through a fresh document",
-      llm.FRESH_DOCUMENT_SCRIPT in SCRIPTS)
+      "new_document" in REQUESTS)
 
 section("replan with build false stops at the gate")
 sess = built("replan")
@@ -325,17 +330,8 @@ history = []
 reply = pipeline.handle_input("a coffee mug, please", history, session="hi-run")
 check("a turn that ran the pipeline returns None, as before", reply is None)
 check("  and records the run's summary", history[-1]["assistant"].startswith("[pipeline] Built"))
-sess = built("hi-edit")
-edit_states = iter([STATE, {**STATE, "bodies": [{**STATE["bodies"][0], "volume_cm3": 111.0}],
-                            "parameters": [{"name": "body_height", "value_mm": 115.0,
-                                            "expression": "115 mm"}]}])
-pipeline.get_fusion_state = lambda *a, **k: {"state": next(edit_states)}
-reset()                                       # no lead answers scripted at all
-history = []
-pipeline.handle_input("make it 20 mm taller", history, session="hi-edit")
-pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
-check("a one-parameter edit never reaches the lead", "leadAgent" not in CALLS)
-check("  and is recorded as an edit", history[-1]["assistant"].startswith("[edit]"))
+# A one-parameter edit no longer has a Fusion fast path that skips the lead:
+# on the kernel an edit replays the recipe (test_rewind, test_revise).
 
 
 section("the pre-turn read of the document is bounded")
@@ -364,36 +360,6 @@ finally:
     llm.addin_gone = real_gone
 check("an add-in whose Fusion process is gone is not waited on at all", not reads)
 pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
-
-import json as _json, os as _os
-real_ack = llm.ACK_PATH
-llm.ACK_PATH = LOGS / "ack-probe.json"
-try:
-    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x", "pid": 2_000_000_000}))
-    check("addin_gone: a receipt naming a process that does not exist", llm.addin_gone())
-    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x", "pid": _os.getpid()}))
-    check("  a live process is not gone", not llm.addin_gone())
-    llm.ACK_PATH.write_text(_json.dumps({"request_id": "x"}))
-    check("  a receipt with no pid cannot tell, so it is not gone", not llm.addin_gone())
-    llm.ACK_PATH.unlink()
-    check("  and no receipt at all is not gone", not llm.addin_gone())
-finally:
-    llm.ACK_PATH = real_ack
-
-import time as _time
-real_paths = (llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH)
-llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH = (
-    LOGS / "req.json", LOGS / "resp.json", LOGS / "ack.json")
-_t0 = _time.monotonic()
-try:
-    real_get = llm.get_fusion_state
-    real_get(timeout=0.5)
-    check("a get_state nobody answers raises", False)
-except pipeline.PipelineError as exc:
-    check("a get_state nobody answers gives up after the timeout it was given",
-          _time.monotonic() - _t0 < 5 and "0.5s" in str(exc), str(exc)[:80])
-finally:
-    llm.REQUEST_PATH, llm.RESPONSE_PATH, llm.ACK_PATH = real_paths
 
 
 section("the design block does not grow with the plan's steps")
@@ -726,4 +692,4 @@ check("the prompt tells the lead to start, and no longer to ask when unsure",
 
 pipeline.emit = lambda kind, **kw: None
 
-raise SystemExit(report(min_checks=128))
+raise SystemExit(report(min_checks=125))
