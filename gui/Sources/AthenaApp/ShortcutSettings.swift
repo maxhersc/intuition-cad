@@ -14,19 +14,18 @@ struct ShortcutSettings: View {
     @State private var monitor: Any?
 
     var body: some View {
-        Form {
+        SettingsPage(title: SettingsPane.shortcuts.title) {
             ForEach(AppCommand.sections, id: \.self) { section in
                 let found = AppCommand.all.filter {
                     $0.section == section && SettingsIndex.matches(SettingsIndex.shortcut($0), query)
                 }
                 if !found.isEmpty {
-                    Section(section) {
+                    SettingsCard(header: section) {
                         ForEach(found) { command in row(command) }
                     }
                 }
             }
         }
-        .formStyle(.grouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: 10) {
                 Text(message ?? "Click a shortcut, then press the keys. Esc cancels, Delete clears.")
@@ -41,9 +40,12 @@ struct ShortcutSettings: View {
                 }
                 .disabled(AppCommand.all.allSatisfy { !model.shortcuts.isChanged($0.id) })
             }
-            .padding(.horizontal, 20)
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 32)
             .padding(.vertical, 10)
-            .background(.bar)
+            .background(Ground.chat)
+            .overlay(alignment: .top) { Rectangle().fill(Ground.line).frame(height: 1) }
         }
         .onDisappear { stopRecording() }
     }
@@ -51,7 +53,9 @@ struct ShortcutSettings: View {
     private func row(_ command: AppCommand) -> some View {
         let keys = model.shortcuts
         let isRecording = recording == command.id
-        return LabeledContent {
+        return HStack(spacing: 12) {
+            Text(command.title)
+            Spacer(minLength: 12)
             HStack(spacing: 6) {
                 if keys.isChanged(command.id) {
                     Button {
@@ -80,8 +84,6 @@ struct ShortcutSettings: View {
                 .accessibilityLabel("Shortcut for \(command.title)")
                 .accessibilityValue(keys.combo(command.id)?.display ?? "None")
             }
-        } label: {
-            Text(command.title)
         }
     }
 

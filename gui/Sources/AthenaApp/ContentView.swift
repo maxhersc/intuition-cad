@@ -4,16 +4,29 @@ import SwiftUI
 /// system's own text background is a lighter dark grey); `raised` is the faint lift
 /// the message box and code blocks sit on, so they read against it.
 enum Ground {
+    /// The window's own colour, as Linear's: what the sidebar and the title bar
+    /// are drawn on: Linear's own outer black, #09090A, sampled from its window.
+    static let window = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 9 / 255, green: 9 / 255, blue: 10 / 255, alpha: 1)
+            : NSColor(srgbRed: 0.949, green: 0.953, blue: 0.961, alpha: 1)
+    })
+    /// The panel set into the window (the chat, the pages): Linear's inner
+    /// window, #121213 (white in the light).
     static let chat = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.085, alpha: 1) : .textBackgroundColor
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 18 / 255, green: 18 / 255, blue: 19 / 255, alpha: 1)
+            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     })
     static let raised = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.14, alpha: 1) : .textBackgroundColor
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 27 / 255, green: 27 / 255, blue: 29 / 255, alpha: 1)
+            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     })
     /// The lines under the title bar and between the chat and the part: a
     /// hairline the system's separator makes too faint to see on this ground.
     static let line = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.14)
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 33 / 255, green: 34 / 255, blue: 36 / 255, alpha: 1) : NSColor(white: 0, alpha: 0.09)
     })
 }
 
@@ -77,20 +90,36 @@ struct ContentView: View {
     }
 
     private var main: some View {
+        Group {
+            if model.showSettings {
+                SettingsView(back: { model.showSettings = false })
+            } else {
+                split
+            }
+        }
+    }
+
+    private var split: some View {
         NavigationSplitView(columnVisibility: columns) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            if model.showProject {
-                ProjectView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .toolbar(removing: .title)
-                    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-            } else {
-                designDetail
+            Group {
+                if model.showProject {
+                    ProjectView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .toolbar(removing: .title)
+                        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                } else {
+                    designDetail
+                }
             }
+            .modifier(InsetPanel())
         }
+        // The window's own colour behind the sidebar and the title bar; the
+        // chat or the library is a panel set into it (`InsetPanel`).
+        .containerBackground(Ground.window, for: .window)
         // A design is opened from its file when it is selected (once per
         // launch), and again if the pipeline reports Athena's CAD late.
         .onChange(of: model.selection) {
@@ -112,12 +141,10 @@ struct ContentView: View {
         // moves with it. A view laid over the title bar would not do: the
         // toolbar takes the clicks.
         .toolbar(removing: .sidebarToggle)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                SidebarToggle()
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
+        // A toolbar item at `.navigation` lands at the sidebar's edge, a long
+        // way from the window buttons. A titlebar accessory on the leading
+        // side is placed right after them, wherever the sidebar's edge is.
+        .background(TitlebarToggle())
     }
 
     private var designDetail: some View {
@@ -213,10 +240,6 @@ struct DesignSplit<Chat: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The glass the bar turns to once messages scroll up under it
-        // (`ChatEdge`), and a hairline along its lower edge, as in Codex.
-        .overlay(alignment: .top) { TitleBarGlass(shown: model.chatUnderTitleBar && !full) }
-        .overlay(alignment: .top) { Rectangle().fill(Ground.line).frame(height: 1) }
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
         .background(Ground.chat.ignoresSafeArea())
@@ -261,14 +284,44 @@ struct SidebarToggle: View {
         Button {
             withAnimation(.smooth) { model.sidebarHidden.toggle() }
         } label: {
-            Glyph(shape: SidebarShape(side: .leading), width: 21, height: 18)
+            PanelGlyph(side: .leading)
                 .foregroundStyle(.secondary)
                 .frame(width: 32, height: 28)
                 .contentShape(.rect)
         }
+        // Not in Settings, which has no sidebar to hide.
+        .opacity(model.showSettings ? 0 : 1)
+        .allowsHitTesting(!model.showSettings)
         .buttonStyle(.plain)
         .help((model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar") + model.shortcuts.hint(.toggleSidebar))
         .accessibilityLabel(model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar")
+    }
+}
+
+/// Puts the sidebar toggle in the window's title bar just right of the close,
+/// minimise and zoom buttons, as a leading titlebar accessory. Installed once
+/// per window.
+struct TitlebarToggle: NSViewRepresentable {
+    @Environment(AppModel.self) private var model
+
+    static let identifier = NSUserInterfaceItemIdentifier("athena.sidebarToggle")
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let model = model
+        DispatchQueue.main.async {
+            guard let window = view.window,
+                  !window.titlebarAccessoryViewControllers.contains(where: { $0.view.identifier == Self.identifier })
+            else { return }
+            let host = NSHostingController(rootView: SidebarToggle().environment(model))
+            host.view.identifier = Self.identifier
+            host.view.frame = NSRect(x: 0, y: 0, width: 34, height: 28)
+            let accessory = NSTitlebarAccessoryViewController()
+            accessory.view = host.view
+            accessory.layoutAttribute = .leading
+            window.addTitlebarAccessoryViewController(accessory)
+        }
     }
 }
 
@@ -350,7 +403,7 @@ struct DesignToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 12) {
                 Text(model.selected?.name ?? "New design")
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
@@ -380,8 +433,8 @@ struct DesignToolbar: ToolbarContent {
                         Button(format.title) { model.exportPart(as: format) }
                     }
                 } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "square.and.arrow.up").font(.system(size: 14, weight: .medium))
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.arrow.up").font(.system(size: 12, weight: .medium))
                         Text("Export")
                     }
                 }
@@ -415,14 +468,32 @@ struct BarCapsuleStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 16, weight: .medium))
+            .font(.system(size: 13, weight: .medium))
             .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(.fill.tertiary.opacity(configuration.isPressed ? 1 : 0)))
-            .overlay(Capsule().strokeBorder(.separator, lineWidth: 1))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0.04)))
+            .overlay(Capsule().strokeBorder(Ground.line, lineWidth: 1))
             .opacity(enabled ? 1 : 0.4)
             .contentShape(Capsule())
+    }
+}
+
+/// Linear's window within the window: the detail column is a panel with a
+/// hairline edge and a 10 pt corner, set in from the window's right and lower
+/// edges, on the window's own colour. The sidebar and the title bar are that
+/// colour and have no panel of their own.
+struct InsetPanel: ViewModifier {
+    static let corner: CGFloat = 10
+    static let margin: CGFloat = 8
+
+    func body(content: Content) -> some View {
+        content
+            .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+                .strokeBorder(Ground.line, lineWidth: 1))
+            .padding(.trailing, Self.margin)
+            .padding(.bottom, Self.margin)
     }
 }
 

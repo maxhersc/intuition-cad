@@ -565,9 +565,9 @@ struct DesignWindowRenderTests {
                                  ("settings-search-zoom", SettingsView(query: "zoom")),
                                  ("settings-search-none", SettingsView(query: "xyzzy"))] {
                 let rep = try #require(Self.render(model, as: name + suffix, dark: dark,
-                                                   size: CGSize(width: 780, height: 540),
+                                                   size: CGSize(width: 900, height: 620),
                                                    root: AnyView(view)))
-                #expect(rep.pixelsWide >= 780)
+                #expect(rep.pixelsWide >= 900)
             }
         }
     }

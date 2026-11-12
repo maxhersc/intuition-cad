@@ -361,7 +361,7 @@ struct DesignPaneToggle: View {
                 withAnimation(PlacementState.animation) { model.designPlacement.toggle() }
             }
         } label: {
-            Glyph(shape: SidebarShape(side: .trailing), width: 21, height: 18)
+            PanelGlyph(side: .trailing)
                 .foregroundStyle(shown ? .primary : .secondary)
                 .frame(width: 32, height: 28)
                 .contentShape(.rect)

@@ -170,28 +170,50 @@ nonisolated struct PlusMinusShape: Shape {
     }
 }
 
-/// A window with a column down one side: the sidebar (leading) or the part
-/// beside the chat (trailing). The column's side is ruled off and marked with
-/// two short lines, its contents.
+/// A window with a column down one side, as Linear's toggle draws it: a
+/// rounded box in a heavy stroke (`SidebarShape`) and a small filled panel
+/// inside it on the column's side (`SidebarPanelShape`), the sidebar (leading)
+/// or the part beside the chat (trailing). Drawn together by `PanelGlyph`.
 nonisolated struct SidebarShape: Shape {
     enum Side { case leading, trailing }
     let side: Side
+    /// Half of `PanelGlyph.lineWidth`, so the stroke stays inside the box.
+    static let inset: CGFloat = 0.8
 
     func path(in rect: CGRect) -> Path {
         let p = grid(rect, 18, 16)
-        var path = Path(roundedRect: CGRect(origin: p(1.6, 2.4),
-                                            size: CGSize(width: 14.8 / 18 * rect.width,
-                                                         height: 11.2 / 16 * rect.height)),
-                        cornerRadius: 2.6 / 18 * rect.width, style: .continuous)
-        let rule: CGFloat = side == .leading ? 6.6 : 11.4
-        path.move(to: p(rule, 2.4))
-        path.addLine(to: p(rule, 13.6))
-        let (from, to): (CGFloat, CGFloat) = side == .leading ? (3.6, 4.6) : (13.4, 14.4)
-        for y in [5.2, 7.4] as [CGFloat] {
-            path.move(to: p(from, y))
-            path.addLine(to: p(to, y))
+        let a = p(Self.inset, Self.inset), b = p(18 - Self.inset, 16 - Self.inset)
+        return Path(roundedRect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y),
+                    cornerRadius: 4.2 / 18 * rect.width, style: .continuous)
+    }
+}
+
+nonisolated struct SidebarPanelShape: Shape {
+    let side: SidebarShape.Side
+
+    func path(in rect: CGRect) -> Path {
+        let p = grid(rect, 18, 16)
+        let x: CGFloat = side == .leading ? 3.8 : 18 - 3.8 - 5.6
+        let a = p(x, 3.9), b = p(x + 5.6, 3.9 + 8.2)
+        return Path(roundedRect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y),
+                    cornerRadius: 1.3 / 18 * rect.width, style: .continuous)
+    }
+}
+
+/// The two toggles' icon: the box stroked, the panel filled, in the ink colour.
+struct PanelGlyph: View {
+    let side: SidebarShape.Side
+    var width: CGFloat = 18
+    var height: CGFloat = 16
+    static let lineWidth: CGFloat = 1.6
+
+    var body: some View {
+        ZStack {
+            SidebarShape(side: side).stroke(style: StrokeStyle(lineWidth: Self.lineWidth, lineJoin: .round))
+            SidebarPanelShape(side: side).fill()
         }
-        return path
+        .frame(width: width, height: height)
+        .accessibilityHidden(true)
     }
 }
 

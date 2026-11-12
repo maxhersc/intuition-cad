@@ -385,13 +385,13 @@ struct GlyphTests {
 
     @Test func theSidebarAndTitleBarUseThem() throws {
         let sidebar = try PartDrawingTests.source("SidebarView.swift")
-        #expect(sidebar.contains("Glyph(shape: NewDesignShape(), width: 20, height: 20)"))
-        #expect(sidebar.contains("Glyph(shape: SearchShape(), width: 20, height: 20)"))
+        #expect(sidebar.contains("Glyph(shape: NewDesignShape(), width: 17, height: 17)"))
+        #expect(sidebar.contains("Glyph(shape: SearchShape(), width: 17, height: 17)"))
         #expect(!sidebar.contains("\"square.and.pencil\"") && !sidebar.contains("\"magnifyingglass\""))
         let content = try PartDrawingTests.source("ContentView.swift")
-        #expect(content.contains("SidebarShape(side: .leading)") && !content.contains("\"sidebar.leading\""))
+        #expect(content.contains("PanelGlyph(side: .leading)") && !content.contains("\"sidebar.leading\""))
         let view = try PartDrawingTests.source("DesignView.swift")
-        #expect(view.contains("SidebarShape(side: .trailing)") && !view.contains("\"sidebar.trailing\""))
+        #expect(view.contains("PanelGlyph(side: .trailing)") && !view.contains("\"sidebar.trailing\""))
     }
 
     @Test func theIconsDraw() throws {
@@ -438,8 +438,10 @@ struct NewFolderAndTitleLineTests {
         let split = try #require(content.range(of: "struct DesignSplit"))
         let body = content[split.upperBound...].prefix(5000)
         #expect(!body.contains("Divider()"), "no line under the title bar, across the chat or the part's section")
-        #expect(body.contains("TitleBarGlass(shown: model.chatUnderTitleBar && !full)"),
-                "the glass spans the split, and only while messages are under the bar")
+        #expect(!body.contains("TitleBarGlass("),
+                "the chat is a panel set in below the bar, so nothing scrolls under it and no glass is drawn")
+        #expect(content.contains(".modifier(InsetPanel())") && content.contains(".containerBackground(Ground.window, for: .window)"),
+                "the detail is a panel set into the window's own colour")
         let conversation = try PartDrawingTests.source("ConversationView.swift")
         #expect(!conversation.contains(".safeAreaInset(edge: .top, spacing: 0) {\n            Divider()"),
                 "and the chat draws no line of its own")

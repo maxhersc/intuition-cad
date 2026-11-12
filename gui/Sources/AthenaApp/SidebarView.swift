@@ -15,11 +15,8 @@ struct ProjectDrag: Codable, Transferable {
 }
 
 /// The sidebar's text size: the conversation's, so the two read as one app.
-let sidebarFont = Font.system(size: 17)
+let sidebarFont = Font.system(size: 14)
 
-/// The sidebar's glass. `.underWindowBackground` lets far more of the desktop
-/// through than `.sidebar` does.
-let sidebarMaterial = NSVisualEffectView.Material.underWindowBackground
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
@@ -38,7 +35,7 @@ struct SidebarView: View {
             // Laid out as the `List` laid these rows out: its 16 pt side
             // margins, 4 pt above and below each row, 10 pt below the title bar.
             VStack(spacing: 8) {
-                NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape(), width: 20, height: 20) }) { model.newDesign() }
+                NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape(), width: 17, height: 17) }) { model.newDesign() }
                 if searching {
                     HStack(spacing: 8) {
                         Glyph(shape: SearchShape(), width: 17, height: 17).foregroundStyle(.secondary)
@@ -54,13 +51,13 @@ struct SidebarView: View {
                     .font(sidebarFont)
                     .padding(.vertical, 3)
                 } else {
-                    NavRow(title: "Search", icon: { Glyph(shape: SearchShape(), width: 20, height: 20) }) {
+                    NavRow(title: "Search", icon: { Glyph(shape: SearchShape(), width: 17, height: 17) }) {
                         searching = true
                         model.searchActive = true
                     }
                 }
                 NavRow(title: "Git", selected: model.showProject, icon: {
-                    Glyph(shape: PullRequestShape(), width: 20, height: 20)
+                    Glyph(shape: PullRequestShape(), width: 17, height: 17)
                 }) { model.openProject() }
                 .help("Git: versions, branches and GitHub" + model.shortcuts.hint(.project))
             }
@@ -138,9 +135,9 @@ struct SidebarView: View {
             }
             .padding(.top, -(SidebarPinned.fade + SidebarPinned.belowButton))
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                SettingsLink {
+                Button { model.showSettings = true } label: {
                     Label("Settings", systemImage: "gearshape")
-                        .font(.system(size: 15))
+                        .font(.system(size: 13))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect)
                 }
@@ -151,7 +148,7 @@ struct SidebarView: View {
                 // background laid over them, solid behind the button and fading to
                 // nothing upward, so they never run into its label.
                 .background(alignment: .bottom) {
-                    BehindWindowBlur(material: sidebarMaterial, state: .active)
+                    Ground.window
                         .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
                                                      .init(color: .black, location: 0.55),
                                                      .init(color: .black, location: 1)],
@@ -162,7 +159,7 @@ struct SidebarView: View {
             }
         }
         // A little transparent: the desktop shows through, blurred.
-        .background(BehindWindowBlur(material: sidebarMaterial, state: .active).ignoresSafeArea())
+        .background(Ground.window.ignoresSafeArea())
         // Holding ⌘ shows each row's Go key, as Claude Code does.
         .onAppear {
             modifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
@@ -419,10 +416,10 @@ private struct SidebarSearchField: NSViewRepresentable {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 15)
+        field.font = .systemFont(ofSize: 14)
         field.placeholderAttributedString = NSAttributedString(
             string: placeholder,
-            attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 15)])
+            attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 14)])
         field.isEditable = true
         field.isSelectable = true
         field.lineBreakMode = .byTruncatingTail
@@ -467,8 +464,8 @@ struct SidebarRowHighlight: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if selected || hovering {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(selected ? 0.12 : 0.055))
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(selected ? 0.09 : 0.045))
                     .padding(.leading, -DesignRowMetrics.hoverLeading)
                     .padding(.trailing, -DesignRowMetrics.hoverTrailing)
             }
@@ -580,13 +577,13 @@ struct DesignRow<MenuItems: View>: View {
                 HStack(spacing: 2) {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
                         Text(shortAge(design.updated, now: context.date))
-                            .font(.system(size: 15))
+                            .font(.system(size: 13))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                     Menu { menuItems } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .medium))
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(width: 24, height: DesignRowMetrics.height)
                             .contentShape(.rect)
@@ -614,7 +611,7 @@ struct DesignRow<MenuItems: View>: View {
         switch design.status {
         // A running design shows nothing here: its conversation says so.
         case .waiting where working:
-            Circle().fill(.blue).frame(width: 7, height: 7)
+            Circle().fill(Color.primary).frame(width: 7, height: 7)
                 .help("Needs your answer")
         case .paused where working:
             Image(systemName: "pause.fill").font(.caption2).foregroundStyle(.secondary)
@@ -666,9 +663,9 @@ enum DesignRowMetrics {
     /// Every design row is exactly this tall, whatever is shown in it.
     static let height: CGFloat = 30
     /// How far in a design row starts so its title is on the same line as the
-    /// folder names above it: the folder (21) and the gap after it (8), less
+    /// folder names above it: the folder (18) and the gap after it (8), less
     /// the row's own 4.
-    static let nameInset: CGFloat = 25
+    static let nameInset: CGFloat = 22
     /// How far in from the row's trailing end a pull request's mark is held,
     /// left of the Go key's place.
     static let pullTrailing: CGFloat = 26
@@ -683,7 +680,7 @@ struct FolderGlyph: View {
     var body: some View {
         FolderShape(open: open)
             .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-            .frame(width: 21, height: 17)
+            .frame(width: 18, height: 14)
             .accessibilityHidden(true)
     }
 }

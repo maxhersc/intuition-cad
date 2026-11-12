@@ -46,7 +46,7 @@ struct ShortcutTests {
 
     /// Every menu, button and toolbar key is read from the registry: no
     /// `.keyboardShortcut("x")` literal anywhere else. The exceptions are the
-    /// system's own: Esc and Return in sheets, and ⌘Z / ⇧⌘Z on the board and
+    /// system's own: Esc and Return in sheets, ⌘, for Settings, and ⌘Z / ⇧⌘Z on the board and
     /// the mark-up canvas.
     @Test func noCommandHardcodesItsKey() throws {
         var found: [String] = []
@@ -56,6 +56,7 @@ struct ShortcutTests {
                 if trimmed.hasPrefix("//") { continue }
                 let allowed = trimmed.contains(".keyboardShortcut(.cancelAction)")
                     || trimmed.contains(".keyboardShortcut(.defaultAction)")
+                    || trimmed.contains(".keyboardShortcut(\",\")")     // ⌘, is the Mac's own, and reserved
                     || trimmed.contains(".keyboardShortcut(\"z\", modifiers: .command)")
                     || trimmed.contains(".keyboardShortcut(\"z\", modifiers: [.command, .shift])")
                     || (name == "Shortcuts.swift" && trimmed.contains("keyboardShortcut(store.shortcut(id))"))

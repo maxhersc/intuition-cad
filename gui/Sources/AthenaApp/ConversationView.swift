@@ -206,7 +206,7 @@ struct ItemView: View {
             // message box (17 pt); everything else in the conversation keeps
             // the reading size.
             Text(LocalizedStringKey(item.text))
-                .font(.system(size: 17))
+                .font(.system(size: 15))
                 .textSelection(.enabled)
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -408,7 +408,7 @@ struct QuestionCard: View {
                     .fontWeight(.medium)
                     .foregroundStyle(answered ? .secondary : .primary)
                 Spacer()
-                if !answered { Circle().fill(.blue).frame(width: 7, height: 7) }
+                if !answered { Circle().fill(Color.primary).frame(width: 7, height: 7) }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -434,7 +434,7 @@ struct ErrorCard: View {
                 Text("The run stopped with an error").fontWeight(.medium)
             }
             Text(message)
-                .font(.system(size: 15))
+                .font(.system(size: 14))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .lineLimit(expanded ? nil : 4)
@@ -810,7 +810,7 @@ struct DetailRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 glyph.frame(width: 16, alignment: .trailing)
                 if !detail.label.isEmpty {
-                    Text(detail.label).font(.system(size: 15, weight: .medium))
+                    Text(detail.label).font(.system(size: 14, weight: .medium))
                 }
                 Text(detail.text)
                     .foregroundStyle(detail.mark == .failed ? .primary : .secondary)
@@ -862,7 +862,6 @@ struct DetailRow: View {
 /// the pipeline process, the API key, or the CAD kernel. One banner at a time.
 struct StatusBanner: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -878,7 +877,7 @@ struct StatusBanner: View {
                 Spacer(minLength: 8)
                 actions
             }
-            .font(.system(size: 15))
+            .font(.system(size: 14))
             .padding(12)
             .card()
         }
@@ -925,7 +924,7 @@ struct StatusBanner: View {
             Button { model.startBridge() } label: { Text("Restart").font(baseFont) }
         case .key:
             Button { model.runDemo() } label: { Text("Try the Demo").font(baseFont) }
-            Button { openSettings() } label: { Text("Open Settings").font(baseFont) }
+            Button { model.showSettings = true } label: { Text("Open Settings").font(baseFont) }
         case .kernelMissing:
             Button { model.refreshStatus() } label: { Text("Check Again").font(baseFont) }
         case nil:
@@ -1620,7 +1619,7 @@ struct ContextReadoutView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("\(readout.percent) of context used")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
             Divider()
             HStack {
                 Text("Total used")
