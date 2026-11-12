@@ -206,7 +206,7 @@ struct ItemView: View {
             // message box (17 pt); everything else in the conversation keeps
             // the reading size.
             Text(LocalizedStringKey(item.text))
-                .font(.system(size: 17))
+                .font(.system(size: 15))
                 .textSelection(.enabled)
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -434,7 +434,7 @@ struct ErrorCard: View {
                 Text("The run stopped with an error").fontWeight(.medium)
             }
             Text(message)
-                .font(.system(size: 15))
+                .font(.system(size: 14))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .lineLimit(expanded ? nil : 4)
@@ -810,7 +810,7 @@ struct DetailRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 glyph.frame(width: 16, alignment: .trailing)
                 if !detail.label.isEmpty {
-                    Text(detail.label).font(.system(size: 15, weight: .medium))
+                    Text(detail.label).font(.system(size: 14, weight: .medium))
                 }
                 Text(detail.text)
                     .foregroundStyle(detail.mark == .failed ? .primary : .secondary)
@@ -878,7 +878,7 @@ struct StatusBanner: View {
                 Spacer(minLength: 8)
                 actions
             }
-            .font(.system(size: 15))
+            .font(.system(size: 14))
             .padding(12)
             .card()
         }
@@ -1620,7 +1620,7 @@ struct ContextReadoutView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("\(readout.percent) of context used")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
             Divider()
             HStack {
                 Text("Total used")

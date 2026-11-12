@@ -4,16 +4,29 @@ import SwiftUI
 /// system's own text background is a lighter dark grey); `raised` is the faint lift
 /// the message box and code blocks sit on, so they read against it.
 enum Ground {
+    /// The window's own colour, as Linear's: what the sidebar and the title bar
+    /// are drawn on, a little darker than the panel and tinted blue-grey.
+    static let window = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.047, green: 0.051, blue: 0.063, alpha: 1)
+            : NSColor(srgbRed: 0.949, green: 0.953, blue: 0.961, alpha: 1)
+    })
+    /// The panel set into the window (the chat, the library): lighter than the
+    /// window in the dark, white in the light.
     static let chat = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.085, alpha: 1) : .textBackgroundColor
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.075, green: 0.078, blue: 0.090, alpha: 1)
+            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     })
     static let raised = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.14, alpha: 1) : .textBackgroundColor
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.115, green: 0.120, blue: 0.137, alpha: 1)
+            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     })
     /// The lines under the title bar and between the chat and the part: a
     /// hairline the system's separator makes too faint to see on this ground.
     static let line = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.14)
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.09) : NSColor(white: 0, alpha: 0.09)
     })
 }
 
@@ -82,15 +95,21 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            if model.showProject {
-                ProjectView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .toolbar(removing: .title)
-                    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-            } else {
-                designDetail
+            Group {
+                if model.showProject {
+                    ProjectView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .toolbar(removing: .title)
+                        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                } else {
+                    designDetail
+                }
             }
+            .modifier(InsetPanel())
         }
+        // The window's own colour behind the sidebar and the title bar; the
+        // chat or the library is a panel set into it (`InsetPanel`).
+        .containerBackground(Ground.window, for: .window)
         // A design is opened from its file when it is selected (once per
         // launch), and again if the pipeline reports Athena's CAD late.
         .onChange(of: model.selection) {
@@ -213,10 +232,6 @@ struct DesignSplit<Chat: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The glass the bar turns to once messages scroll up under it
-        // (`ChatEdge`), and a hairline along its lower edge, as in Codex.
-        .overlay(alignment: .top) { TitleBarGlass(shown: model.chatUnderTitleBar && !full) }
-        .overlay(alignment: .top) { Rectangle().fill(Ground.line).frame(height: 1) }
         // The chat's own colour all the way round the floating panel, so the
         // panel floats on the chat rather than in a strip of window colour.
         .background(Ground.chat.ignoresSafeArea())
@@ -350,7 +365,7 @@ struct DesignToolbar: ToolbarContent {
         ToolbarItem(placement: .navigation) {
             HStack(spacing: 12) {
                 Text(model.selected?.name ?? "New design")
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
@@ -380,8 +395,8 @@ struct DesignToolbar: ToolbarContent {
                         Button(format.title) { model.exportPart(as: format) }
                     }
                 } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "square.and.arrow.up").font(.system(size: 14, weight: .medium))
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.arrow.up").font(.system(size: 12, weight: .medium))
                         Text("Export")
                     }
                 }
@@ -415,14 +430,33 @@ struct BarCapsuleStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 16, weight: .medium))
+            .font(.system(size: 13, weight: .medium))
             .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(.fill.tertiary.opacity(configuration.isPressed ? 1 : 0)))
-            .overlay(Capsule().strokeBorder(.separator, lineWidth: 1))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ground.line, lineWidth: 1))
             .opacity(enabled ? 1 : 0.4)
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// Linear's window within the window: the detail column is a panel with a
+/// hairline edge and a 10 pt corner, set in from the window's right and lower
+/// edges, on the window's own colour. The sidebar and the title bar are that
+/// colour and have no panel of their own.
+struct InsetPanel: ViewModifier {
+    static let corner: CGFloat = 10
+    static let margin: CGFloat = 8
+
+    func body(content: Content) -> some View {
+        content
+            .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+                .strokeBorder(Ground.line, lineWidth: 1))
+            .padding(.trailing, Self.margin)
+            .padding(.bottom, Self.margin)
     }
 }
 

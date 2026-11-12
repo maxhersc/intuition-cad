@@ -92,8 +92,8 @@ struct SidebarRowTests {
         #expect(sidebar.contains(".onTapGesture { model.selection = design.id }"))
         #expect(!sidebar.contains(".tag(design.id)"))
         #expect(sidebar.contains("row($0).padding(.leading, DesignRowMetrics.nameInset)"), "titles in line with the folder names")
-        // Folder (21) + gap (8), less the design row's own 4.
-        let folderWidth: CGFloat = 21, gap: CGFloat = 8, rowInset: CGFloat = 4
+        // Folder (18) + gap (8), less the design row's own 4.
+        let folderWidth: CGFloat = 18, gap: CGFloat = 8, rowInset: CGFloat = 4
         #expect(DesignRowMetrics.nameInset == folderWidth + gap - rowInset)
         let project = try #require(sidebar.range(of: "private struct ProjectRow"))
         let body = String(sidebar[project.upperBound...].prefix(2600))
@@ -118,7 +118,7 @@ struct SidebarRowTests {
         let tint = try #require(sidebar.range(of: "struct SidebarRowHighlight"))
         let tintBody = String(sidebar[tint.upperBound...].prefix(900))
         #expect(tintBody.contains("if selected || hovering"))
-        #expect(tintBody.contains("Color.primary.opacity(selected ? 0.12 : 0.055)"), "grey, never the system accent")
+        #expect(tintBody.contains("Color.primary.opacity(selected ? 0.09 : 0.045)"), "grey, never the system accent")
         // New design, Search, Library and the folders answer the pointer as
         // the chats do: the same tint, from the same modifier.
         let nav = try #require(sidebar.range(of: "private struct NavRow"))
@@ -168,7 +168,7 @@ struct SidebarRowTests {
         let toolbar = String(content[start.upperBound..<end.lowerBound])
         #expect(!toolbar.contains("\"ellipsis\""), "no \"…\" in the title bar")
         #expect(!toolbar.contains("subtitle"), "no status beside the name")
-        #expect(toolbar.contains(".font(.system(size: 17, weight: .regular))"), "the name, large")
+        #expect(toolbar.contains(".font(.system(size: 14, weight: .medium))"), "the name, Linear's 14 pt")
         #expect(toolbar.contains("FolderGlyph") && !toolbar.contains("Text(project.name)"), "its folder icon beside it, without the name")
         #expect(!toolbar.contains("Button(\"Open\")"), "no Open capsule: the folder beside the name opens the folder")
         #expect(toolbar.contains("model.openDesignFolder()") && toolbar.contains("Text(\"Export\")"), "the folder button and Export")

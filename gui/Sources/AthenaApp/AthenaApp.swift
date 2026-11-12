@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The size text takes where nothing says otherwise: the system's own 13 pt
 /// default plus 2.
-let baseFont = Font.system(size: 15)
+let baseFont = Font.system(size: 14)
 
 @main
 struct AthenaApp: App {
