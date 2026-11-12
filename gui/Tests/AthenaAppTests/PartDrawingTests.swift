@@ -385,7 +385,7 @@ struct GlyphTests {
 
     @Test func theSidebarAndTitleBarUseThem() throws {
         let sidebar = try PartDrawingTests.source("SidebarView.swift")
-        #expect(sidebar.contains("Glyph(shape: NewDesignShape(), width: 17, height: 17)"))
+        #expect(sidebar.contains("Glyph(shape: NewDesignShape(), width: 17, height: 17, lineWidth: 1.5)"))
         #expect(sidebar.contains("Glyph(shape: SearchShape(), width: 17, height: 17)"))
         #expect(!sidebar.contains("\"square.and.pencil\"") && !sidebar.contains("\"magnifyingglass\""))
         let content = try PartDrawingTests.source("ContentView.swift")
@@ -398,7 +398,7 @@ struct GlyphTests {
         let model = AppModel(live: false)
         for dark in [false, true] {
             let row = HStack(spacing: 18) {
-                Glyph(shape: NewDesignShape())
+                Glyph(shape: NewDesignShape(), lineWidth: 1.5)
                 Glyph(shape: SearchShape())
                 Glyph(shape: SidebarShape(side: .leading), width: 18, height: 16)
                 Glyph(shape: SidebarShape(side: .trailing), width: 18, height: 16)

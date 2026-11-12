@@ -35,7 +35,7 @@ struct SidebarView: View {
             // Laid out as the `List` laid these rows out: its 16 pt side
             // margins, 4 pt above and below each row, 10 pt below the title bar.
             VStack(spacing: 8) {
-                NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape(), width: 17, height: 17) }) { model.newDesign() }
+                NavRow(title: "New design", icon: { Glyph(shape: NewDesignShape(), width: 17, height: 17, lineWidth: 1.5) }) { model.newDesign() }
                 if searching {
                     HStack(spacing: 8) {
                         Glyph(shape: SearchShape(), width: 17, height: 17).foregroundStyle(.secondary)
@@ -357,7 +357,7 @@ private struct ProjectRow: View {
             .help("More actions")
             .opacity(hovering ? 1 : 0)
             Button(action: newDesign) {
-                Glyph(shape: NewDesignShape(), width: 18, height: 18)
+                Glyph(shape: NewDesignShape(), width: 18, height: 18, lineWidth: 1.5)
             }
             .buttonStyle(.plain)
             .help("New design in \(project.name)")
