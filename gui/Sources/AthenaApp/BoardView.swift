@@ -177,7 +177,7 @@ struct BoardWindow: View {
                 model.store(editor.board, for: target)
                 dismiss()
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(InkButtonStyle())
             .help("Close the board. It goes with your next message.")
         }
     }
@@ -747,7 +747,7 @@ struct EmptyBoard: View {
                 .frame(maxWidth: 360)
             HStack(spacing: 10) {
                 Button("Add a Note", action: addNote)
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(InkButtonStyle())
                 Button("Add a Photo", action: addPhoto)
                     .buttonStyle(.glass)
             }
@@ -1859,5 +1859,23 @@ enum BoardClipboard {
               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("pasted-\(UUID().uuidString).png")
         return (try? png.write(to: url)) == nil ? nil : url
+    }
+}
+
+/// The board's main button (Done, Add a Note): a capsule in the ink colour with the window's colour for
+/// its word, so it reads in the light and in the dark (`.glassProminent` with
+/// the ink as its tint left dark words on a black capsule in the light).
+struct InkButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.75 : 1)))
+            .opacity(enabled ? 1 : 0.4)
+            .contentShape(Capsule())
     }
 }
