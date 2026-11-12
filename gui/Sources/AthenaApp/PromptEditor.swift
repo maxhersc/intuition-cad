@@ -170,6 +170,10 @@ final class PromptTextView: NSTextView {
         let view = PromptTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 24))
         view.font = .systemFont(ofSize: fontSize)
         view.textColor = .labelColor
+        // The caret and the selection in ink and grey, not the system's accent
+        // colour: the app is monochrome.
+        view.insertionPointColor = .labelColor
+        view.selectedTextAttributes = [.backgroundColor: NSColor.unemphasizedSelectedTextBackgroundColor]
         view.drawsBackground = false
         view.isRichText = true            // pills are attachments; pastes are made plain below
         view.importsGraphics = false

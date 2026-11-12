@@ -375,7 +375,7 @@ private struct ProjectRow: View {
         // Drag a folder to reorder it. The line shows where it will land.
         .overlay(alignment: .top) {
             if dropTargeted {
-                Rectangle().fill(.tint).frame(height: 2)
+                Rectangle().fill(Color.primary).frame(height: 2)
             }
         }
         .draggable(ProjectDrag(id: project.id))

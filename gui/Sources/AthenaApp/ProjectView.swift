@@ -872,7 +872,7 @@ private struct CommitRow: View {
                             Text(r.replacingOccurrences(of: "HEAD -> ", with: ""))
                                 .font(.system(size: 11, weight: .medium))
                                 .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                                .background(Capsule().fill(Color.primary.opacity(0.10)))
                         }
                     }
                     .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -1527,7 +1527,7 @@ struct CommitToolbarButton: View {
                 CommitGlyph().frame(width: 15, height: 15)
                 Text("Commit")
                 if let status, status.repo, status.hasSomethingToCommit {
-                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                    Circle().fill(Color.primary).frame(width: 6, height: 6)
                 }
             }
         }

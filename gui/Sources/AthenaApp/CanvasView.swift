@@ -227,7 +227,7 @@ struct CanvasEditorView: View {
                 } label: {
                     Text(name(of: document, at: n))
                         .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(document.id == active ? Color.accentColor.opacity(0.18) : .clear,
+                        .background(document.id == active ? Color.primary.opacity(0.12) : .clear,
                                     in: .capsule)
                 }
                 .buttonStyle(.plain)
@@ -273,7 +273,7 @@ struct CanvasEditorView: View {
                 Button { tool = candidate } label: {
                     Image(systemName: candidate.symbol)
                         .frame(width: 30, height: 26)
-                        .background(tool == candidate ? Color.accentColor.opacity(0.2) : .clear,
+                        .background(tool == candidate ? Color.primary.opacity(0.12) : .clear,
                                     in: .rect(cornerRadius: 6))
                 }
                 .buttonStyle(.plain)
