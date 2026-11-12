@@ -106,7 +106,7 @@ struct BoardDimensionSnapTests {
         #expect(!dimension.dimensionLabel(0.5).contains("∠"), "a level dimension says no angle")
     }
 
-    @Test func withAutoAlignOffItGoesExactlyWhereItIsPut() throws {
+    @Test func withCommandHeldItGoesExactlyWhereItIsPut() throws {
         var (editor, view) = try Self.editor()
         editor.snapping = false
         BoardDrawingTests.stroke(&editor, from: CGPoint(x: 195, y: 250), to: CGPoint(x: 394, y: 253))
@@ -115,9 +115,9 @@ struct BoardDimensionSnapTests {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/AthenaApp/BoardView.swift"), encoding: .utf8)
-        #expect(source.contains("editor.snapping = autoAlign && !NSEvent.modifierFlags.contains(.command)"),
-                "the toggle (and ⌘) decide snapping for every drag")
-        #expect(source.contains("AutoAlignToggle()"))
+        #expect(source.contains("editor.snapping = !NSEvent.modifierFlags.contains(.command)"),
+                "things always snap into line, and ⌘ alone puts them exactly where they are")
+        #expect(!source.contains("AutoAlignToggle"), "there is no switch to turn it off")
     }
 
     @Test func reshapingAnEndSnapsItToo() throws {

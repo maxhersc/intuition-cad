@@ -19,7 +19,9 @@ Two jobs, both pure: no model, no CAD, no network.
     removed is KEPT (`not_shown`), because a note the model never saw must not
     look like one it considered.
   * `digest` says it in words: groups (the connected components of the lines),
-    loose notes, photos, parts, library parts, drawings.
+    loose notes, photos, parts, library parts, drawings, then the sections
+    (named areas the user drew round things, as in Figma) with what lies in
+    each, and the comments the user pinned, with what each is pinned to.
 
 THE BOARD CAN NEVER SILENCE A CHECK. `design_checks` does not import this, the
 same rule as `project_rules.py`, and the digest's header tells the agent that a
@@ -42,7 +44,7 @@ FORMAT = 1
 MAX_ITEMS = 40
 MAX_LINKS = 60
 
-KINDS = ("note", "photo", "part", "library", "drawing")
+KINDS = ("note", "photo", "part", "library", "drawing", "section", "comment")
 #: What a drawing's `source` may say: it is a picture of this design's part, or
 #: of another design's in the same project, and not a sketch.
 PART_SOURCES = ("session", "project")
@@ -77,7 +79,8 @@ PART_NAME_CHARS = 24
 
 _PLURAL = {"note": ("note", "notes"), "photo": ("photo", "photos"),
            "part": ("part", "parts"), "library": ("library part", "library parts"),
-           "drawing": ("drawing", "drawings"), "link": ("line", "lines")}
+           "drawing": ("drawing", "drawings"), "section": ("section", "sections"),
+           "comment": ("comment", "comments"), "link": ("line", "lines")}
 
 
 # ─── the boundary ──────────────────────────────────────────────────────────
@@ -128,6 +131,15 @@ def _item(entry) -> dict | None:
         item["part_id"] = _text(entry.get("part_id"), FILE_CHARS)
         if not item["part_id"]:
             return None
+    elif kind == "section":
+        item["title"] = _text(entry.get("title"), TITLE_CHARS)
+    elif kind == "comment":
+        item["text"] = _text(entry.get("text"), NOTE_CHARS)
+        if not item["text"]:
+            return None             # a blank comment says nothing
+        on = _text(entry.get("on"), ID_CHARS)
+        if on:
+            item["on"] = on
     else:
         item["canvas"] = _text(entry.get("canvas"), ID_CHARS)
         item["title"] = _text(entry.get("title"), TITLE_CHARS)
@@ -265,6 +277,10 @@ def normalize(raw) -> dict:
             if spot is not None:
                 link[key] = spot
         links.append(link)
+    # A comment pinned to an item that is not kept is on the open board.
+    for item in items:
+        if item["kind"] == "comment" and (item.get("on") not in ids or item.get("on") == item["id"]):
+            item.pop("on", None)
     if not items:
         return {}
     board = {"format": FORMAT, "items": items, "links": links}
@@ -316,6 +332,11 @@ _LINKED = ("Parts the user linked across the drawings: marks with the SAME name 
            "outside in that view; one drawn as lines (dashed, hatched) is something INTERNAL, "
            "inside the part and hidden from outside there. The names are the user's own words "
            "for their parts.")
+_SECTIONS = ("Sections are areas the user drew round things and named, as on a "
+             "whiteboard: what lies in one goes together under that name. The name is the "
+             "user's word for the group.")
+_COMMENTS = ("Comments are remarks the user pinned to a thing on the board (or to a place "
+             "on it); the number is the pin's in the picture.")
 _LIBRARY = ("Library parts the user pointed at (a pointer only: nothing is placed in "
             "the design, and there is no tool that places a library part)")
 
@@ -423,8 +444,8 @@ def digest(board, project_dir=None, limit: int | None = None) -> str:
     order = sorted(range(len(items)), key=lambda n: (items[n]["y"], items[n]["x"], n))
 
     labels: dict[str, str] = {}
-    counts = {"note": 0, "photo": 0, "library": 0, "drawing": 0}
-    prefix = {"note": "N", "photo": "P", "library": "L", "drawing": "D"}
+    counts = {"note": 0, "photo": 0, "library": 0, "drawing": 0, "section": 0, "comment": 0}
+    prefix = {"note": "N", "photo": "P", "library": "L", "drawing": "D", "section": "S", "comment": "C"}
     for n in order:
         item = items[n]
         if item["kind"] == "part":
@@ -465,6 +486,10 @@ def digest(board, project_dir=None, limit: int | None = None) -> str:
             return label
         if item["kind"] == "library":
             return _library_line(label, item["part_id"], project_dir)
+        if item["kind"] == "section":
+            return f'{label} "{item["title"]}"' if item["title"] else label
+        if item["kind"] == "comment":
+            return f'{label}  "{item["text"]}"'
         title = f'"{item["title"]}" ' if item["title"] else ""
         return _drawing_kind(item, label, title) + _drawing_marks(item)
 
@@ -486,7 +511,8 @@ def digest(board, project_dir=None, limit: int | None = None) -> str:
         body += ["  " + describe(i) for i in group_items]
         ids = {i["id"] for i in group_items}
         body += ["  " + link_text(link) for link in links if link["from"] in ids]
-    loose = [i for n in order for i in [items[n]] if i["id"] not in linked]
+    loose = [i for n in order for i in [items[n]] if i["id"] not in linked
+             and i["kind"] not in ("section", "comment")]
     for kind, title in (("note", "Loose notes"), ("photo", "Photos"),
                         ("part", "Parts of the design the user showed"),
                         ("library", _LIBRARY), ("drawing", "Drawings")):
@@ -494,6 +520,43 @@ def digest(board, project_dir=None, limit: int | None = None) -> str:
         if mine:
             body.append(title)
             body += ["  " + describe(i) for i in mine]
+
+    # Sections: what lies in each (the middle of an item inside it; a section
+    # all of it), said in the innermost one that holds it.
+    sections = [items[n] for n in order if items[n]["kind"] == "section"]
+
+    def box(i: dict) -> tuple[float, float, float, float]:
+        return i["x"], i["y"], i["x"] + i["w"], i["y"] + i["h"]
+
+    def holds(s: dict, i: dict) -> bool:
+        x0, y0, x1, y1 = box(s)
+        if i["kind"] == "section":
+            a0, b0, a1, b1 = box(i)
+            return x0 <= a0 and y0 <= b0 and a1 <= x1 and b1 <= y1 and i["id"] != s["id"]
+        cx, cy = i["x"] + i["w"] / 2, i["y"] + i["h"] / 2
+        return x0 <= cx <= x1 and y0 <= cy <= y1
+
+    def home(i: dict) -> dict | None:
+        mine = [s for s in sections if holds(s, i)]
+        return min(mine, key=lambda s: s["w"] * s["h"]) if mine else None
+
+    if sections:
+        body.append("Sections")
+        for s in sections:
+            inside = [labels[items[n]["id"]] for n in order
+                      if items[n]["kind"] != "comment" and items[n]["id"] != s["id"]
+                      and (home(items[n]) or {}).get("id") == s["id"]]
+            body.append(f"  {describe(s)}: " + (", ".join(inside) if inside else "nothing in it yet"))
+    comments = [items[n] for n in order if items[n]["kind"] == "comment"]
+    if comments:
+        body.append("Comments")
+        for c in comments:
+            if c.get("on"):
+                where_on = f"on {labels[c['on']]}"
+            else:
+                inside = home(c)
+                where_on = f"in {labels[inside['id']]}" if inside else "on the open board"
+            body.append(f'  {labels[c["id"]]} {where_on}: "{c["text"]}"')
 
     # The same name is the same part: each part, and where it shows up.
     where: dict[str, list[str]] = {}
@@ -510,7 +573,8 @@ def digest(board, project_dir=None, limit: int | None = None) -> str:
         body += [f"  {part}: " + "; ".join(places) for part, places in where.items()]
     has_linked = any(i.get("linked") for i in items if i["kind"] == "drawing")
 
-    head = [_HEADER] + ([_LINES] if links else []) + ([_LINKED] if has_linked else []) + [""]
+    head = [_HEADER] + ([_LINES] if links else []) + ([_LINKED] if has_linked else []) \
+        + ([_SECTIONS] if sections else []) + ([_COMMENTS] if comments else []) + [""]
     foot = [_not_shown(board.get("not_shown"), "not shown")]
     foot = [f for f in foot if f]
     cut = 0

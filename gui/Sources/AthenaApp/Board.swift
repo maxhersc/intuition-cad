@@ -20,6 +20,12 @@ struct BoardItem: Identifiable, Codable, Hashable {
     /// them is not damaged by saving it.
     enum Kind: String, Codable, CaseIterable {
         case note, photo, part, library, drawing
+        /// A named area drawn round things that go together, as in Figma: under
+        /// everything, and what lies in it moves with it.
+        case section
+        /// A remark pinned to a place on the board, or to the item there, as
+        /// in Figma: over everything.
+        case comment
     }
 
     /// The four a note can be. Colour is for the user: it carries no meaning for
@@ -69,13 +75,20 @@ struct BoardItem: Identifiable, Codable, Hashable {
     /// board so ONE undo history covers notes and strokes; never sent as words
     /// (`Board.wire` takes it out), only drawn into the picture.
     var sketch: CanvasDocument?
+    /// A `drawing` item that is a 3D model of a part in the project: the mesh
+    /// it is drawn from and the way it is turned. The app's alone, never sent
+    /// (`Board.wire` takes it out): the agent is sent the picture.
+    var model: BoardModel?
+    /// A `comment`: the item it is pinned to, which it moves with; nil for one
+    /// on the open board.
+    var on: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, kind, x, y, w, h, text, colour, file, crop, caption, source, researched, name
         case partID = "part_id"
         case canvas
         case viewTitle = "title"
-        case sketch
+        case sketch, model, on
     }
 
     init(id: String = UUID().uuidString, kind: Kind, x: Double, y: Double, w: Double, h: Double) {
@@ -100,7 +113,7 @@ struct BoardItem: Identifiable, Codable, Hashable {
     /// picture the strokes are marks, in the mark's red, as on a render marked
     /// up; *part* says which part the picture is of.
     static func view(_ title: String, at origin: CGPoint, size: CGSize = viewSize,
-                     background: String? = nil, part: BoardPartRef? = nil) -> BoardItem {
+                     background: String? = nil, part: BoardPartRef? = nil, model: BoardModel? = nil) -> BoardItem {
         let sketch = CanvasDocument(mode: background == nil ? .sketch : .annotate, title: title,
                                     width: size.width, height: size.height, backgroundImage: background)
         var item = BoardItem(kind: .drawing, x: origin.x, y: origin.y, w: size.width, h: size.height)
@@ -113,10 +126,49 @@ struct BoardItem: Identifiable, Codable, Hashable {
             item.caption = part.design
             item.name = part.body
         }
+        item.model = model
         return item
     }
 
     var isView: Bool { kind == .drawing && sketch != nil }
+
+    /// A new section, and the side of a comment's pin.
+    static let sectionSize = CGSize(width: 480, height: 320)
+    static let commentSide = 28.0
+    /// Room left round what a section is drawn round, and above it for its name.
+    static let sectionMargin = 40.0
+    static let sectionTop = 64.0
+
+    /// A section called *title*, filling *frame*.
+    static func section(_ title: String, frame: CGRect) -> BoardItem {
+        var item = BoardItem(kind: .section, x: frame.minX, y: frame.minY, w: frame.width, h: frame.height)
+        item.viewTitle = title
+        return item
+    }
+
+    /// A comment saying *text* whose pin points at *point*, pinned to item *on*.
+    static func comment(_ text: String, at point: CGPoint, on: String?) -> BoardItem {
+        var item = BoardItem(kind: .comment, x: point.x, y: point.y - commentSide,
+                             w: commentSide, h: commentSide)
+        item.text = text
+        item.on = on
+        return item
+    }
+
+    var isSection: Bool { kind == .section }
+    var isComment: Bool { kind == .comment }
+    /// Where a comment points: the bottom left corner of its pin.
+    var pin: CGPoint { CGPoint(x: x, y: y + h) }
+
+    /// Sections lie under everything and comments over everything, whatever
+    /// order the rest are stacked in.
+    var layer: Int { isSection ? 0 : isComment ? 2 : 1 }
+
+    /// A 3D model of a part, turned with two fingers.
+    var isModel: Bool { isView && model != nil }
+
+    /// A new 3D model: square, so the part fits whichever way it is turned.
+    static let modelSize = CGSize(width: 320, height: 320)
 
     /// A view whose picture is the real part (this design's, or another
     /// design's in the project), not a sketch: its name is the direction it
@@ -129,6 +181,8 @@ struct BoardItem: Identifiable, Codable, Hashable {
     /// design it shows ("Top · Lid", "Front · Bracket").
     var heading: String {
         guard showsPart else { return title }
+        // A model is named after its design: its body is all there is to add.
+        if isModel { return ([title] + [name].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ") }
         return ([title] + [name, caption].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ")
     }
 
@@ -161,7 +215,8 @@ struct BoardItem: Identifiable, Codable, Hashable {
     /// words, else the caption or name the user gave it.
     var title: String {
         switch kind {
-        case .note: return text ?? ""
+        case .note, .comment: return text ?? ""
+        case .section: return viewTitle ?? ""
         case .photo: return caption ?? ""
         case .part: return name ?? ""
         case .library: return partID ?? ""
@@ -186,8 +241,65 @@ struct BoardPartRef: Equatable, Hashable {
     var millimetresPerPoint: Double?
 }
 
+/// Where on an item a line drawn from one of its dots meets it: the middle of
+/// one of its sides, as in Figma and FigJam. Only how the line is DRAWN; the
+/// agent is told what points at what, not which side.
+enum BoardSide: String, Codable, CaseIterable {
+    case top, right, bottom, left
+
+    /// The middle of this side of *frame*.
+    func point(of frame: CGRect) -> CGPoint {
+        switch self {
+        case .top: CGPoint(x: frame.midX, y: frame.minY)
+        case .right: CGPoint(x: frame.maxX, y: frame.midY)
+        case .bottom: CGPoint(x: frame.midX, y: frame.maxY)
+        case .left: CGPoint(x: frame.minX, y: frame.midY)
+        }
+    }
+
+    /// Out of the item, one unit.
+    var outward: CGVector {
+        switch self {
+        case .top: CGVector(dx: 0, dy: -1)
+        case .right: CGVector(dx: 1, dy: 0)
+        case .bottom: CGVector(dx: 0, dy: 1)
+        case .left: CGVector(dx: -1, dy: 0)
+        }
+    }
+
+    /// Where this side's dot sits: *gap* out from the middle of the side.
+    func dot(of frame: CGRect, gap: Double) -> CGPoint {
+        let p = point(of: frame)
+        return CGPoint(x: p.x + outward.dx * gap, y: p.y + outward.dy * gap)
+    }
+
+    /// The side of *frame* whose middle is nearest *point*.
+    static func nearest(to point: CGPoint, of frame: CGRect) -> BoardSide {
+        allCases.min { CanvasElement.gap($0.point(of: frame), point) < CanvasElement.gap($1.point(of: frame), point) }!
+    }
+
+    /// The side of an item that faces *point* from its middle *centre*: the way
+    /// a line toward *point* would leave it.
+    static func facing(_ point: CGPoint, from centre: CGPoint) -> BoardSide {
+        let dx = point.x - centre.x, dy = point.y - centre.y
+        if abs(dx) >= abs(dy) { return dx >= 0 ? .right : .left }
+        return dy >= 0 ? .bottom : .top
+    }
+
+    var opposite: BoardSide {
+        switch self {
+        case .top: .bottom
+        case .right: .left
+        case .bottom: .top
+        case .left: .right
+        }
+    }
+}
+
 /// A line between two items. `arrow` says direction (from to to); `label` is
-/// optional text on the line. A POINTED line (drawn with the arrow tool) also
+/// optional text on the line. A line drawn from an item's dot runs from the
+/// middle of one side (`fromSide`) to the middle of a side of the other
+/// (`toSide`), and follows them when they move. A POINTED line (drawn with the arrow tool) also
 /// says where on an item it lands: `fromAt` and `toAt` are a spot as a
 /// fraction of the item's frame (0...1 across and down), so the arrow keeps
 /// pointing at the same detail of a view when the view is moved or resized.
@@ -200,15 +312,19 @@ struct BoardLink: Identifiable, Codable, Hashable {
     var arrow: Bool
     var fromAt: CGPoint?
     var toAt: CGPoint?
+    var fromSide: BoardSide?
+    var toSide: BoardSide?
 
     private enum CodingKeys: String, CodingKey {
         case id, from, to, label, arrow
         case fromAt = "from_at"
         case toAt = "to_at"
+        case fromSide = "from_side"
+        case toSide = "to_side"
     }
 
     init(id: String = UUID().uuidString, from: String, to: String, label: String = "", arrow: Bool = true,
-         fromAt: CGPoint? = nil, toAt: CGPoint? = nil) {
+         fromAt: CGPoint? = nil, toAt: CGPoint? = nil, fromSide: BoardSide? = nil, toSide: BoardSide? = nil) {
         self.id = id
         self.from = from
         self.to = to
@@ -216,6 +332,8 @@ struct BoardLink: Identifiable, Codable, Hashable {
         self.arrow = arrow
         self.fromAt = fromAt.flatMap(Self.spot)
         self.toAt = toAt.flatMap(Self.spot)
+        self.fromSide = fromSide
+        self.toSide = toSide
     }
 
     init(from decoder: Decoder) throws {
@@ -227,6 +345,8 @@ struct BoardLink: Identifiable, Codable, Hashable {
         arrow = try c.decodeIfPresent(Bool.self, forKey: .arrow) ?? true
         fromAt = (try? c.decodeIfPresent(CGPoint.self, forKey: .fromAt)).flatMap { $0 }.flatMap(Self.spot)
         toAt = (try? c.decodeIfPresent(CGPoint.self, forKey: .toAt)).flatMap { $0 }.flatMap(Self.spot)
+        fromSide = (try? c.decodeIfPresent(BoardSide.self, forKey: .fromSide)).flatMap { $0 }
+        toSide = (try? c.decodeIfPresent(BoardSide.self, forKey: .toSide)).flatMap { $0 }
     }
 
     var isPointed: Bool { fromAt != nil || toAt != nil }
@@ -293,8 +413,8 @@ struct Board: Codable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         format = try c.decodeIfPresent(Int.self, forKey: .format) ?? Board.currentFormat
         var seen = Set<String>()
-        items = (try c.decodeIfPresent([BoardItem].self, forKey: .items) ?? [])
-            .filter { seen.insert($0.id).inserted }
+        items = Board.layered((try c.decodeIfPresent([BoardItem].self, forKey: .items) ?? [])
+            .filter { seen.insert($0.id).inserted })
         var joined = Set<Set<String>>()
         var ids = Set<String>()
         links = (try c.decodeIfPresent([BoardLink].self, forKey: .links) ?? []).filter {
@@ -404,8 +524,9 @@ struct Board: Codable, Hashable {
     /// Add a view of the design whose top-left corner is at *origin*.
     @discardableResult
     mutating func addView(_ title: String, at origin: CGPoint, size: CGSize = BoardItem.viewSize,
-                          background: String? = nil, part: BoardPartRef? = nil) -> BoardItem? {
-        let view = BoardItem.view(title, at: origin, size: size, background: background, part: part)
+                          background: String? = nil, part: BoardPartRef? = nil,
+                          model: BoardModel? = nil) -> BoardItem? {
+        let view = BoardItem.view(title, at: origin, size: size, background: background, part: part, model: model)
         return add(view) ? view : nil
     }
 
@@ -417,6 +538,26 @@ struct Board: Codable, Hashable {
         guard let i = items.firstIndex(where: { $0.id == id }), var document = items[i].sketch,
               change(&document) else { return false }
         commit { $0.items[i].sketch = document }
+        return true
+    }
+
+    /// Model *id* drawn facing *toward*, as *picture*: how it is DRAWN while it
+    /// turns, so it is no undo step.
+    mutating func turn(_ id: String, toward: SIMD3<Double>, picture: String) {
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].isModel else { return }
+        items[i].model?.toward = [toward.x, toward.y, toward.z]
+        items[i].sketch?.backgroundImage = picture
+    }
+
+    /// Model *id* left facing *toward*, with *picture* its picture: ONE step.
+    @discardableResult
+    mutating func turnModel(_ id: String, toward: SIMD3<Double>, picture: String) -> Bool {
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].isModel else { return false }
+        var next = items[i]
+        next.model?.toward = [toward.x, toward.y, toward.z]
+        next.sketch?.backgroundImage = picture
+        guard next != items[i] else { return false }
+        commit { $0.items[i] = next }
         return true
     }
 
@@ -481,6 +622,8 @@ struct Board: Codable, Hashable {
         commit {
             $0.items.removeAll { gone.contains($0.id) }
             $0.links.removeAll { gone.contains($0.from) || gone.contains($0.to) }
+            // A comment on something taken away stays where it was, on the board.
+            for i in $0.items.indices where $0.items[i].on.map(gone.contains) == true { $0.items[i].on = nil }
         }
         return true
     }
@@ -492,8 +635,10 @@ struct Board: Codable, Hashable {
     /// says WHERE, so two of them may join one pair.
     @discardableResult
     mutating func connect(_ from: String, _ to: String, label: String = "", arrow: Bool = true,
-                          fromAt: CGPoint? = nil, toAt: CGPoint? = nil) -> BoardLink? {
-        let link = BoardLink(from: from, to: to, label: label, arrow: arrow, fromAt: fromAt, toAt: toAt)
+                          fromAt: CGPoint? = nil, toAt: CGPoint? = nil,
+                          fromSide: BoardSide? = nil, toSide: BoardSide? = nil) -> BoardLink? {
+        let link = BoardLink(from: from, to: to, label: label, arrow: arrow, fromAt: fromAt, toAt: toAt,
+                             fromSide: fromSide, toSide: toSide)
         guard from != to, item(from) != nil, item(to) != nil, links.count < Board.maxLinks,
               link.isPointed || !links.contains(where: { !$0.isPointed && Set([$0.from, $0.to]) == [from, to] })
         else { return nil }
@@ -574,19 +719,94 @@ struct Board: Codable, Hashable {
         redoStack.removeAll()
         var next = snapshot
         change(&next)
+        next.items = Board.layered(next.items)
         restore(next)
+    }
+
+    /// *items* with the sections first and the comments last, each kind in the
+    /// order it had: what is drawn under and over, and picked last and first.
+    static func layered(_ items: [BoardItem]) -> [BoardItem] {
+        items.enumerated().sorted { ($0.element.layer, $0.offset) < ($1.element.layer, $1.offset) }.map(\.element)
     }
 
     // MARK: where things are
 
-    /// The topmost item under *point* (the last in the array), or nil.
+    /// The topmost item under *point* (the last in the array), or nil. A
+    /// section is not: its open space is the board's, as in Figma (it is
+    /// picked by its name, `BoardEditor.sectionLabel(at:)`).
     func item(at point: CGPoint) -> BoardItem? {
-        items.last { $0.frame.contains(point) }
+        items.last { !$0.isSection && $0.frame.contains(point) }
     }
 
-    /// Every item *rect* touches, in stacking order: what a selection box takes.
+    /// Every item *rect* touches, in stacking order: what a selection box
+    /// takes. A section only when the box takes all of it.
     func items(touching rect: CGRect) -> [BoardItem] {
-        items.filter { $0.frame.intersects(rect) }
+        items.filter { $0.isSection ? rect.contains($0.frame) : $0.frame.intersects(rect) }
+    }
+
+    /// Each comment's number, 1 up, top to bottom then left to right: the order
+    /// `board.py` labels them C1, C2..., so the pin and the words agree.
+    var commentNumbers: [String: Int] {
+        let comments = items.enumerated().filter { $0.element.isComment }
+            .sorted { ($0.element.y, $0.element.x, $0.offset) < ($1.element.y, $1.element.x, $1.offset) }
+        return Dictionary(uniqueKeysWithValues: comments.enumerated().map { ($0.element.element.id, $0.offset + 1) })
+    }
+
+    /// What lies in section *id*: every other item whose middle is inside it
+    /// (a section, all of it), and the comments pinned to those.
+    func contents(of id: String) -> [String] {
+        guard let section = item(id), section.isSection else { return [] }
+        return items.filter { other in
+            other.id != id && (other.isSection ? section.frame.contains(other.frame)
+                                                : section.frame.contains(other.centre))
+        }.map(\.id)
+    }
+
+    /// *ids* and everything that goes where they go: what lies in each section
+    /// among them, and every comment pinned to one of them.
+    func moving(_ ids: [String]) -> [String] {
+        var all = ids
+        for id in ids where item(id)?.isSection == true {
+            for inside in contents(of: id) where !all.contains(inside) { all.append(inside) }
+        }
+        let set = Set(all)
+        for comment in items where comment.isComment && !set.contains(comment.id) {
+            if let on = comment.on, set.contains(on) { all.append(comment.id) }
+        }
+        return all
+    }
+
+    /// The item a comment whose pin points at *point* is pinned to: the topmost
+    /// there that is not a section or a comment.
+    func pinTarget(at point: CGPoint) -> String? {
+        items.last { !$0.isSection && !$0.isComment && $0.frame.contains(point) }?.id
+    }
+
+    /// Pin each comment in *ids* to what is under its pin now: ONE step, or
+    /// none when nothing changed.
+    @discardableResult
+    mutating func repin(_ ids: [String]) -> Bool {
+        let changes = ids.compactMap { id -> (Int, String?)? in
+            guard let i = items.firstIndex(where: { $0.id == id }), items[i].isComment else { return nil }
+            let target = pinTarget(at: items[i].pin)
+            return target == items[i].on ? nil : (i, target)
+        }
+        guard !changes.isEmpty else { return false }
+        commit { for (i, target) in changes { $0.items[i].on = target } }
+        return true
+    }
+
+    /// A section's name or a comment's words: ONE step, or none when they say
+    /// the same already. One line, as a note's.
+    @discardableResult
+    mutating func setWords(_ id: String, _ words: String) -> Bool {
+        let kept = Board.oneLine(words)
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].isSection || items[i].isComment,
+              items[i].title != kept else { return false }
+        commit {
+            if $0.items[i].isSection { $0.items[i].viewTitle = kept } else { $0.items[i].text = kept }
+        }
+        return true
     }
 
     /// The line nearest *point* within `linkReach`, or nil; with *pointed*, only
@@ -610,6 +830,13 @@ struct Board: Codable, Hashable {
     /// arrow lies over the view it points into.
     func ends(of link: BoardLink) -> (CGPoint, CGPoint)? {
         guard let a = item(link.from), let b = item(link.to) else { return nil }
+        if link.fromSide != nil || link.toSide != nil, !link.isPointed {
+            // Drawn from a dot: side to side, wherever the two are.
+            let start = link.fromSide?.point(of: a.frame)
+                ?? BoardGeometry.edge(of: a.frame, toward: link.toSide?.point(of: b.frame) ?? b.centre)
+            let end = link.toSide?.point(of: b.frame) ?? BoardGeometry.edge(of: b.frame, toward: start)
+            return CanvasElement.gap(start, end) >= CanvasElement.minimumExtent ? (start, end) : nil
+        }
         guard link.isPointed else {
             guard !a.frame.intersects(b.frame) else { return nil }
             let start = BoardGeometry.edge(of: a.frame, toward: b.centre)

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // MARK: - The board window
 
 /// What ⌘N does in a board window, offered to the menu bar: the New command
-/// adds a view there instead of starting a design.
+/// adds a note there instead of starting a design.
 struct NewBoardViewKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -17,9 +17,11 @@ extension FocusedValues {
     }
 }
 //
-// One design's board in a window of its own: views of the design (sketched, or
-// pictures of the real part to mark up) drawn on with the canvas's tools,
-// sticky notes and photos beside them, lines and arrows between. A
+// One design's board in a window of its own: where the user lays out what the
+// part should be like for the agent, not where it is drawn. Sticky notes,
+// photos and 3D models of the project's parts, and arrows between them, pulled
+// out of the dot on any side of an item (as in Figma) onto another item, or
+// onto the open board for a new note there. A
 // real window rather than a sheet, so it can be resized, go full screen, and
 // sit beside the conversation while the part is built. It edits the design's
 // board LIVE (there is no Done-or-lose-it copy): every change is stored as it
@@ -60,18 +62,10 @@ struct BoardWindow: View {
         return nil
     }
 
-    /// The part's latest picture, to draw a view over when there is no mesh
-    /// to draw it from (Fusion).
-    private var latestRender: String? {
-        guard let path = design?.items.last(where: { $0.kind == .render && $0.image != nil })?.image,
-              FileManager.default.fileExists(atPath: path) else { return nil }
-        return path
-    }
-
-    /// The parts a view can be drawn of: this design's, then its project's.
+    /// The parts a 3D model can be of: this design's, then its project's.
     private var parts: [BoardPartSource] { model.partSources(for: target) }
 
-    /// This design's bodies, when it has more than one: a view can show one.
+    /// This design's bodies, when it has more than one: a model can show one.
     private var bodies: [String] {
         guard let mine = parts.first(where: \.current), let loaded = PartMesh.cached(path: mine.mesh),
               loaded.count > 1 else { return [] }
@@ -96,7 +90,7 @@ struct BoardWindow: View {
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { addPhotos(urls, at: nil) }
         }
-        .focusedSceneValue(\.newBoardView, { editor.newView(visible: size) })
+        .focusedSceneValue(\.newBoardView, { editor.newNote(visible: size) })
         .onAppear(perform: load)
         .onChange(of: target) { load() }
         .onChange(of: model.boardRequest) { takeRequest() }
@@ -148,27 +142,17 @@ struct BoardWindow: View {
         }
     }
 
-    private func addView(_ name: String, over render: String? = nil) {
-        if let render {
-            editor.addView(name, background: render, part: BoardPartRef(),
-                           size: Self.viewSize(over: render), visible: size)
-        } else {
-            editor.addView(name, visible: size)
-        }
-    }
-
-    /// A view of *source*'s part (only *body*, when named) from *direction*,
-    /// drawn from its mesh now.
-    private func addPartView(_ source: BoardPartSource, body: String?, from direction: PartDirection) {
-        guard let loaded = PartMesh.cached(path: source.mesh),
-              let (path, viewSize, scale) = BoardParts.importPicture(loaded, body: body, from: direction) else {
+    /// A 3D model of *source*'s part (only *body*, when named), turned to the
+    /// review pictures' corner to begin with.
+    private func addModel(_ source: BoardPartSource, body: String?) {
+        let model = BoardModel(mesh: source.mesh)
+        guard let picture = BoardParts.modelPicture(model, body: body) else {
             NSSound.beep()
             return
         }
-        editor.addView(direction.title, background: path,
-                       part: BoardPartRef(design: source.current ? nil : source.name, body: body,
-                                          millimetresPerPoint: scale),
-                       size: viewSize, visible: size)
+        editor.addView(source.name, background: picture,
+                       part: BoardPartRef(design: source.current ? nil : source.name, body: body),
+                       model: model, size: BoardItem.modelSize, visible: size)
     }
 
     // MARK: toolbar
@@ -224,7 +208,6 @@ struct BoardWindow: View {
             ZStack(alignment: .bottom) {
                 HStack(alignment: .bottom) {
                     ZoomControl(editor: $editor, size: size, fit: { fitRequest += 1 })
-                    AutoAlignToggle()
                     Spacer()
                     if !model.hasVision {
                         Label("The models running now can't look at pictures: only your notes' words are read.",
@@ -235,10 +218,7 @@ struct BoardWindow: View {
                             .frame(maxWidth: 360, alignment: .trailing)
                     }
                 }
-                ToolPalette(editor: $editor, latestRender: parts.contains(where: \.current) ? nil : latestRender,
-                            parts: parts, bodies: bodies,
-                            addView: { addView($0, over: $1) },
-                            addPartView: addPartView,
+                ToolPalette(editor: $editor, parts: parts, bodies: bodies, addModel: addModel,
                             addPhoto: { choosingPhotos = true })
             }
             .padding(16)
@@ -255,8 +235,7 @@ struct BoardWindow: View {
         .animation(.smooth(duration: 0.2), value: editor.focused)
         .overlay {
             if editor.board.isBlank && editor.editing == nil && !editor.isDragging && editor.focused == nil {
-                EmptyBoard(addView: { addView("") },
-                           addNote: { editor.addNoteAtCentre(of: size) },
+                EmptyBoard(addNote: { editor.addNoteAtCentre(of: size) },
                            addPhoto: { choosingPhotos = true })
                     .transition(.opacity.combined(with: .scale(0.96)))
             }
@@ -267,60 +246,53 @@ struct BoardWindow: View {
 
 // MARK: - Controls over the board
 
-/// The tools, in floating glass capsules at the bottom of the window: the
-/// board's own (select, note, a view of the design, a photo, connect), then the
-/// canvas's (pen to eraser), which draw inside a view.
+/// The tools, in one floating glass capsule at the bottom of the window:
+/// select, a note, a 3D model of a part in the project, a photo. Lines are
+/// pulled out of the dots on an item's sides, not made with a tool.
 struct ToolPalette: View {
     @Binding var editor: BoardEditor
-    let latestRender: String?
     var parts: [BoardPartSource] = []
     /// The current design's bodies, when it has several.
     var bodies: [String] = []
-    let addView: (String, String?) -> Void
-    var addPartView: (BoardPartSource, String?, PartDirection) -> Void = { _, _, _ in }
+    var addModel: (BoardPartSource, String?) -> Void = { _, _ in }
     let addPhoto: () -> Void
 
-    private static let drawing: [BoardTool] = [.pen, .line, .rectangle, .ellipse, .arrow, .text, .dimension, .eraser]
-
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: 2) {
-                    button(.select)
-                    // A view that fills the window has no room for the board's own.
-                    if editor.focused == nil {
-                        button(.note)
-                        viewMenu
-                        action("Photo", symbol: "photo", help: "Add a photo (or drop one on the board)",
-                               run: addPhoto)
-                        button(.connect)
-                    }
-                }
-                .padding(5)
-                .glassEffect(.regular, in: .capsule)
-                HStack(spacing: 2) {
-                    ForEach(Self.drawing) { tool in button(tool) }
-                }
-                .padding(5)
-                .glassEffect(.regular, in: .capsule)
+        HStack(spacing: 2) {
+            button(.select)
+            // A view that fills the window has no room for the board's own.
+            if editor.focused == nil {
+                button(.note)
+                button(.section, help: "Section: drag out an area and name it, or put what is selected in one (S)")
+                modelMenu
+                action("Photo", symbol: "photo", help: "Add a photo (or drop one on the board)", run: addPhoto)
+                button(.comment, help: "Comment: click anything to pin a remark to it (C)")
             }
         }
+        .padding(5)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private func icon(_ symbol: String, chosen: Bool = false) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: chosen ? .semibold : .regular))
-            .frame(width: 34, height: 34)
-            .foregroundStyle(chosen ? Color(nsColor: .textBackgroundColor) : .primary)
-            .background(chosen ? Color.primary : .clear, in: .circle)
-            .contentShape(.circle)
+        Group {
+            if symbol == BoardTool.select.symbol {
+                Glyph(shape: PointerShape(), width: 19, height: 19, lineWidth: chosen ? 1.6 : 1.35)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: chosen ? .semibold : .regular))
+            }
+        }
+        .frame(width: 34, height: 34)
+        .foregroundStyle(chosen ? Color(nsColor: .textBackgroundColor) : .primary)
+        .background(chosen ? Color.primary : .clear, in: .circle)
+        .contentShape(.circle)
     }
 
-    private func button(_ tool: BoardTool) -> some View {
+    private func button(_ tool: BoardTool, help: String? = nil) -> some View {
         let chosen = editor.tool == tool
         return Button { editor.setTool(tool) } label: { icon(tool.symbol, chosen: chosen) }
             .buttonStyle(.plain)
-            .help("\(tool.title) (\(String(tool.key).uppercased()))")
+            .help(help ?? "\(tool.title) (\(String(tool.key).uppercased()))")
             .accessibilityLabel(tool.title)
             .accessibilityAddTraits(chosen ? .isSelected : [])
             .animation(.smooth(duration: 0.15), value: chosen)
@@ -333,81 +305,51 @@ struct ToolPalette: View {
             .accessibilityLabel(title)
     }
 
-    /// Add a view of the design: a page to sketch on, or the real part (this
-    /// design's or another in the project) seen from one side, to mark up.
-    private var viewMenu: some View {
+    /// Add a 3D model of a part in the project: this design's (whole, or one
+    /// of its bodies), or another design's.
+    private var modelMenu: some View {
         Menu {
-            Section("Sketch a View") {
-                ForEach(DesignView.names, id: \.self) { name in
-                    Button(name) { addView(name, nil) }
-                }
-            }
-            let mine = parts.filter(\.current), others = parts.filter { !$0.current }
-            if !mine.isEmpty || latestRender != nil {
-                Section("The Part, as Built") {
-                    ForEach(mine) { source in
-                        directions(source, body: nil)
-                        ForEach(bodies, id: \.self) { body in
-                            Menu(body) { directions(source, body: body) }
-                        }
-                    }
-                    if let latestRender {
-                        Button("Over the Latest Picture") { addView(DesignView.overPart, latestRender) }
-                    }
-                }
-            }
-            if !others.isEmpty {
-                Section("Other Designs in the Project") {
-                    ForEach(others) { source in
-                        Menu(source.name) { directions(source, body: nil) }
-                    }
-                }
-            }
+            ModelMenuItems(parts: parts, bodies: bodies, addModel: addModel)
         } label: {
-            icon("rectangle.badge.plus")
+            icon("cube")
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Add a view: a page to sketch on, or the real part to mark up")
-        .accessibilityLabel("Add a view")
-        .disabled(editor.board.items.count >= Board.maxItems)
+        .help(parts.isEmpty ? "No part has been built in this project yet"
+                            : "Add a 3D model of a part in this project")
+        .accessibilityLabel("Add a 3D model")
+        .disabled(parts.isEmpty || editor.board.items.count >= Board.maxItems)
     }
 }
 
-extension ToolPalette {
-    @ViewBuilder
-    fileprivate func directions(_ source: BoardPartSource, body: String?) -> some View {
-        ForEach(PartDirection.allCases) { direction in
-            Button(direction.title) { addPartView(source, body, direction) }
-        }
-    }
-}
-
-/// Auto Align: dragged items snap to each other's edges and centres, and a
-/// dimension's ends to marks and to the edges of the picture under it, its
-/// direction locking to across, up or a diagonal. On by default, kept between
-/// launches; Command held while dragging puts something exactly where it is.
-struct AutoAlignToggle: View {
-    @AppStorage(BoardSurface.autoAlignKey) private var autoAlign = true
+/// The parts a 3D model can be of, as menu items: this design's (and each of
+/// its bodies), then the project's other designs.
+struct ModelMenuItems: View {
+    let parts: [BoardPartSource]
+    let bodies: [String]
+    let addModel: (BoardPartSource, String?) -> Void
 
     var body: some View {
-        Toggle(isOn: $autoAlign) {
-            Label("Auto Align", systemImage: "scope")
-                .font(.system(size: 13, weight: .medium))
-                .padding(.horizontal, 6)
-                .frame(height: 30)
+        let mine = parts.filter(\.current), others = parts.filter { !$0.current }
+        if !mine.isEmpty {
+            Section("This Design") {
+                ForEach(mine) { source in
+                    Button(source.name) { addModel(source, nil) }
+                    ForEach(bodies, id: \.self) { body in
+                        Button("\(body) only") { addModel(source, body) }
+                    }
+                }
+            }
         }
-        .toggleStyle(.button)
-        .buttonStyle(.plain)
-        .foregroundStyle(autoAlign ? Color.accentColor : .secondary)
-        .padding(.horizontal, 8)
-        .frame(height: 40)
-        .glassEffect(.regular, in: .capsule)
-        .help(autoAlign ? "Auto Align is on: things snap into line, and dimensions to edges (hold ⌘ to place exactly)"
-                        : "Auto Align is off: things go exactly where they are put")
-        .accessibilityLabel("Auto Align")
+        if !others.isEmpty {
+            Section("Other Designs in the Project") {
+                ForEach(others) { source in
+                    Button(source.name) { addModel(source, nil) }
+                }
+            }
+        }
     }
 }
 
@@ -423,13 +365,6 @@ struct ZoomControl: View {
                 .help("Zoom out" + model.shortcuts.hint(.boardZoomOut))
                 .shortcut(.boardZoomOut, in: model.shortcuts)
                 .accessibilityLabel("Zoom out")
-            Button(action: fit) {
-                Text("\(Int((editor.viewport.scale * 100).rounded()))%")
-                    .monospacedDigit()
-                    .frame(minWidth: 46)
-            }
-            .help("Show the whole board" + model.shortcuts.hint(.boardFit))
-            .shortcut(.boardFit, in: model.shortcuts)
             Button { zoom(1.25) } label: { Image(systemName: "plus").frame(width: 30, height: 30) }
                 .help("Zoom in" + model.shortcuts.hint(.boardZoomIn))
                 .shortcut(.boardZoomIn, in: model.shortcuts)
@@ -440,6 +375,12 @@ struct ZoomControl: View {
         .padding(.horizontal, 6)
         .frame(height: 40)
         .glassEffect(.regular, in: .capsule)
+        .background {
+            // Show the whole board: a key, not a button (the zoom is not shown).
+            Button("Show the Whole Board", action: fit)
+                .shortcut(.boardFit, in: model.shortcuts)
+                .hidden()
+        }
     }
 
     private func zoom(_ factor: Double) {
@@ -473,11 +414,23 @@ struct BoardInspector: View {
 
     /// Changes when the inspector should show something else.
     private var key: String {
-        "\(editor.tool)|\(String(describing: editor.selection))|\(editor.editing != nil)|\(editor.connectFrom ?? "")"
+        "\(editor.tool)|\(String(describing: editor.selection))|\(editor.editing != nil)"
             + "|\(editor.cropping != nil)"
     }
 
     private var content: AnyView? {
+        if case .newComment = editor.editing {
+            return AnyView(Text("Return to post, Esc to discard").foregroundStyle(.secondary))
+        }
+        if case .words = editor.editing {
+            return AnyView(Text("Return to finish, Esc to discard").foregroundStyle(.secondary))
+        }
+        if editor.tool == .section {
+            return AnyView(Text("Drag out an area for a section, or click for one").foregroundStyle(.secondary))
+        }
+        if editor.tool == .comment {
+            return AnyView(Text("Click anything to pin a comment to it").foregroundStyle(.secondary))
+        }
         if editor.editingNote != nil {
             return AnyView(Text("\(editor.editText.count) of \(Board.maxNoteCharacters) characters · "
                                 + "Return to finish, Esc to discard").foregroundStyle(.secondary))
@@ -501,11 +454,6 @@ struct BoardInspector: View {
                 Button("Done") { editor.finishCrop() }.buttonStyle(.plain).fontWeight(.semibold)
             })
         }
-        if editor.tool == .connect {
-            return AnyView(Text(editor.connectFrom == nil
-                                ? "Click a note, view or photo, then the one it goes to"
-                                : "Now click the one it goes to · Esc to stop").foregroundStyle(.secondary))
-        }
         if let link = editor.selectedLink { return AnyView(linkControls(link)) }
         if case .items(let ids) = editor.selection {
             let notes = ids.compactMap { editor.board.item($0) }.filter { $0.kind == .note }
@@ -513,6 +461,10 @@ struct BoardInspector: View {
                 Text("\(ids.count) selected").foregroundStyle(.secondary)
                 Divider().frame(height: 18)
                 arrangeControls(count: ids.count)
+                Divider().frame(height: 18)
+                Button("Section") { editor.sectionAroundSelection() }
+                    .buttonStyle(.plain)
+                    .help("Put these in a section (S)")
                 if notes.count == ids.count {
                     Divider().frame(height: 18)
                     colours(chosen: Set(notes.compactMap(\.colour)).count == 1 ? notes.first?.colour : nil)
@@ -520,6 +472,21 @@ struct BoardInspector: View {
             })
         }
         if let item = editor.selectedItem {
+            if item.isSection {
+                return AnyView(HStack(spacing: 10) {
+                    Text(item.title.isEmpty ? "Section" : item.title).fontWeight(.semibold)
+                    Text("Moves what is in it · double-click its name to rename").foregroundStyle(.secondary)
+                })
+            }
+            if item.isComment {
+                return AnyView(HStack(spacing: 10) {
+                    Text("Comment").fontWeight(.semibold)
+                    Text(item.on == nil ? "on the board · double-click to edit"
+                                        : "pinned to what it is on · double-click to edit").foregroundStyle(.secondary)
+                    Divider().frame(height: 18)
+                    Button("Resolve") { editor.deleteSelection() }.buttonStyle(.plain)
+                })
+            }
             if item.isView { return AnyView(viewControls(item)) }
             if item.kind == .note {
                 return AnyView(HStack(spacing: 10) {
@@ -620,7 +587,12 @@ struct BoardInspector: View {
 
     @ViewBuilder
     private func viewControls(_ view: BoardItem) -> some View {
-        if view.showsPart {
+        if view.isModel {
+            HStack(spacing: 10) {
+                Text(view.heading).fontWeight(.semibold)
+                Text("Two fingers turn it · double-click to open it").foregroundStyle(.secondary)
+            }
+        } else if view.showsPart {
             HStack(spacing: 10) {
                 Text(view.heading).fontWeight(.semibold)
                 Text("as built · mark it up").foregroundStyle(.secondary)
@@ -775,27 +747,25 @@ struct CloseView: View {
 
 /// A blank board says what it is for, with the ways to start.
 struct EmptyBoard: View {
-    let addView: () -> Void
     let addNote: () -> Void
     let addPhoto: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "pencil.and.scribble")
+            Image(systemName: "square.on.square.dashed")
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(.secondary)
             Text("Your board")
                 .font(.title2.weight(.semibold))
-            Text("Sketch views of the design — top, front, side — and put notes and photos "
-                 + "beside them. Athena reads your notes word for word and looks at the picture.")
+            Text("Lay out what the part should be like: notes, photos, and 3D models of the "
+                 + "project's parts, grouped in sections, with comments pinned on. Drag the dot on "
+                 + "any side to point one at another. Athena reads your words exactly and looks at the picture.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 360)
             HStack(spacing: 10) {
                 Button("Add a Note", action: addNote)
                     .buttonStyle(.glassProminent)
-                Button("Add a View", action: addView)
-                    .buttonStyle(.glass)
                 Button("Add a Photo", action: addPhoto)
                     .buttonStyle(.glass)
             }
@@ -827,8 +797,9 @@ struct BoardSurface: View {
     @State private var pressed = false
     /// The latest mouse-down in this window, as AppKit saw it.
     @State private var lastDown = EventCatcher.Down()
-    @AppStorage(BoardSurface.autoAlignKey) private var autoAlign = true
-    static let autoAlignKey = "boardAutoAlign"
+    /// The wait, after two fingers turned a 3D model, before its picture is
+    /// written out and the turn becomes a step.
+    @State private var settleTurn: Task<Void, Never>?
     @State private var lastMagnification = 1.0
     @State private var fitted = false
     @State private var pointer: CGPoint?
@@ -859,6 +830,9 @@ struct BoardSurface: View {
                 .accessibilityHint("Double-click for a note; double-click a note to type in it; double-click a view to open it full window. Drag to select; hold Space to move the board.")
 
                 if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
+                if let (item, pin) = editor.editingWords {
+                    if let item, item.isSection { sectionNameField(item) } else { commentField(at: pin) }
+                }
                 if let (view, element) = editor.editingElement { elementField(element, in: view) }
                 if let tag = editor.editingTag { partNameField(tag.frame, in: tag.view) }
             }
@@ -867,6 +841,7 @@ struct BoardSurface: View {
                 return urls.contains(where: BoardPhotos.isImage)
             }
             .background(EventCatcher(onScroll: { delta, location, zooms in
+                if !zooms, turnModel(at: location, by: delta) { return }
                 if zooms {
                     editor.zoom(by: exp(delta.height * 0.01), about: location)
                 } else {
@@ -926,7 +901,7 @@ struct BoardSurface: View {
             editor.escape()
             return true
         case .character(let c):
-            guard let tool = BoardTool.allCases.first(where: { $0.key == c }) else { return false }
+            guard let tool = BoardTool.offered.first(where: { $0.key == c }) else { return false }
             editor.setTool(tool)
             return true
         }
@@ -947,11 +922,47 @@ struct BoardSurface: View {
         return false
     }
 
+    /// Two fingers over a 3D model that can turn (`BoardEditor.turnable`)
+    /// turn it: each picture is drawn in memory, and a moment after the
+    /// fingers stop the last one is written out and the turn is ONE step.
+    /// False when there is no such model there: the board pans.
+    private func turnModel(at location: CGPoint, by delta: CGSize) -> Bool {
+        guard let item = editor.turnable(at: location), let model = item.model,
+              let facing = editor.facing(item),
+              let renderer = BoardModelRenderer.shared(mesh: model.mesh, body: item.name) else { return false }
+        let toward = BoardModel.turned(facing, by: delta)
+        // Sharp on screen, and never more than the picture that is kept.
+        let side = min(max(item.w, item.h) * editor.viewport.scale * 2, BoardParts.modelEdge)
+        let image = renderer.image(toward: toward, size: CGSize(width: side, height: side))
+        let key = "live-model:\(item.id)"
+        CanvasRender.livePictures[key] = image
+        editor.turn(item.id, toward: toward, picture: key)
+        settleTurn?.cancel()
+        settleTurn = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            finishTurn()
+        }
+        return true
+    }
+
+    private func finishTurn() {
+        guard let turning = editor.turning, let item = editor.board.item(turning.id), let model = item.model else {
+            editor.finishTurn(picture: nil)
+            return
+        }
+        var turned = model
+        turned.toward = [turning.toward.x, turning.toward.y, turning.toward.z]
+        editor.finishTurn(picture: BoardParts.modelPicture(turned, body: item.name))
+        CanvasRender.livePictures[turning.picture] = nil
+    }
+
     private var pointerStyle: PointerStyle? {
         guard let pointer else { return nil }
         if editor.holdingSpace { return pressed ? .grabActive : .grabIdle }
         switch editor.hover(at: pointer) {
         case .draw: return .rectSelection
+        case .background where editor.tool == .section: return .rectSelection
         case .handle(let corner): return .frameResize(position: corner.position)
         case .background, .item, .link: return nil
         }
@@ -962,9 +973,9 @@ struct BoardSurface: View {
     private var drag: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                // Auto Align, unless it is off or Command is held: snapping is
+                // Things snap into line unless Command is held: snapping is
                 // set before the press, so a dimension's first end snaps too.
-                editor.snapping = autoAlign && !NSEvent.modifierFlags.contains(.command)
+                editor.snapping = !NSEvent.modifierFlags.contains(.command)
                 if !pressed {
                     pressed = true
                     // The click count and Shift of the mouse-down this drag
@@ -1049,6 +1060,60 @@ struct BoardSurface: View {
             .onAppear {
                 caret = Self.caretAtEnd(of: editor.editText)
                 typing = true
+            }
+    }
+
+    /// A section's name typed in its pill, at the board's scale.
+    private func sectionNameField(_ section: BoardItem) -> some View {
+        let scale = editor.viewport.scale
+        let label = BoardRender.sectionLabel(section)
+        let origin = editor.viewport.toScreen(CGPoint(x: label.minX, y: label.minY))
+        return TextField("Section name", text: Binding(get: { editor.editText },
+                                                        set: { editor.editText = Board.oneLine($0) }),
+                         selection: $caret)
+            .accessibilityLabel("Section name")
+            .textFieldStyle(.plain)
+            .font(.system(size: BoardRender.sectionLabelSize * scale, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10 * scale)
+            .frame(width: max(min(260, section.w - 20) * scale, 120), height: label.height * scale, alignment: .leading)
+            .background(Color(cgColor: BoardRender.sectionLabelFill), in: .rect(cornerRadius: 6 * scale))
+            .focused($typing)
+            .onSubmit { editor.commitEditing() }
+            .onExitCommand { editor.cancelEditing() }
+            .offset(x: origin.x, y: origin.y)
+            .onAppear {
+                // A new section's name is all selected, to be typed over.
+                caret = TextSelection(range: editor.editText.startIndex..<editor.editText.endIndex)
+                typing = true
+                DispatchQueue.main.async { typing = true }
+            }
+    }
+
+    /// A comment being written: a card beside its pin, at screen size, as
+    /// Figma's comment box is.
+    private func commentField(at pin: CGPoint) -> some View {
+        let at = editor.viewport.toScreen(pin)
+        let side = BoardItem.commentSide * editor.viewport.scale
+        return TextField("Add a comment", text: Binding(get: { editor.editText },
+                                                         set: { editor.editText = Board.oneLine($0) }),
+                         selection: $caret, axis: .vertical)
+            .accessibilityLabel("Comment")
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .foregroundStyle(Color(cgColor: BoardRender.ink))
+            .padding(10)
+            .frame(width: 240, alignment: .topLeading)
+            .background(Color(cgColor: BoardRender.paper), in: .rect(cornerRadius: 10))
+            .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+            .focused($typing)
+            .onSubmit { editor.commitEditing() }
+            .onExitCommand { editor.cancelEditing() }
+            .offset(x: at.x + side + 8, y: at.y - side)
+            .onAppear {
+                caret = Self.caretAtEnd(of: editor.editText)
+                typing = true
+                DispatchQueue.main.async { typing = true }
             }
     }
 
@@ -1147,7 +1212,7 @@ struct BoardSurface: View {
         }
         drawPlaceholders(board, typing: editor.editingNote, typed: editor.editText, in: cg)
 
-        if let hover, !editor.isDragging, editor.tool == .select || editor.tool == .connect,
+        if let hover, !editor.isDragging, editor.tool == .select,
            let item = board.item(at: viewport.toBoard(hover)), editor.selectedItem?.id != item.id {
             cg.setStrokeColor(accent.copy(alpha: 0.5) ?? accent)
             cg.setLineWidth(1.5 / viewport.scale)
@@ -1156,6 +1221,7 @@ struct BoardSurface: View {
             cg.strokePath()
         }
         drawSelection(editor, board: board, in: cg)
+        drawDots(editor, hover: hover, in: cg)
         if let (view, element) = editor.selectedElement, editor.editing == nil {
             drawElementSelection(element, in: view, scale: viewport.scale, cg)
             drawPartPartners(of: element, in: editor, scale: viewport.scale, cg)
@@ -1184,6 +1250,17 @@ struct BoardSurface: View {
             cg.addLines(between: [arrow.from, arrow.to])
             cg.addLines(between: CanvasRender.arrowHead(from: arrow.from, to: arrow.to))
             cg.strokePath()
+        }
+        if let draft = editor.sectionDraft {
+            var section = BoardItem.section(editor.nextSectionName, frame: draft)
+            section.id = "draft"
+            BoardRender.drawSection(section, in: cg)
+        }
+        if case .newComment(let at, _) = editor.editing {
+            BoardRender.drawComment(BoardItem.comment("", at: at, on: nil), number: 0, in: cg)
+        }
+        if let comment = editor.commentShown(hover: hover) {
+            drawCommentWords(comment, scale: viewport.scale, in: cg)
         }
         if let box = editor.marquee {
             cg.setFillColor(accent.copy(alpha: 0.08) ?? accent)
@@ -1367,21 +1444,14 @@ struct BoardSurface: View {
             cg.strokePath()
         }
         cg.setStrokeColor(accent)
-        if let id = editor.connectFrom, let item = board.item(id) {
-            cg.setLineWidth(2.5 / scale)
-            cg.setLineDash(phase: 0, lengths: [7 / scale, 5 / scale])
-            cg.addPath(CGPath(roundedRect: item.frame.insetBy(dx: -4 / scale, dy: -4 / scale),
-                              cornerWidth: 10, cornerHeight: 10, transform: nil))
-            cg.strokePath()
-            cg.setLineDash(phase: 0, lengths: [])
-        }
-        guard let item = editor.selectedItem, editor.connectFrom != item.id else { return }
+        guard let item = editor.selectedItem else { return }
         let corner = item.isView ? BoardRender.viewCorner : BoardRender.noteCorner
         cg.setLineWidth(2 / scale)
         cg.addPath(CGPath(roundedRect: item.frame.insetBy(dx: -2 / scale, dy: -2 / scale),
                           cornerWidth: corner + 2, cornerHeight: corner + 2, transform: nil))
         cg.strokePath()
-        guard editor.tool == .select, editor.cropping == nil, item.kind == .note || item.keepsProportions else { return }
+        guard editor.tool == .select, editor.cropping == nil,
+              item.kind == .note || item.isSection || item.keepsProportions else { return }
         let side = 9 / scale
         for c in BoardEditor.Corner.allCases {
             let p = c.point(of: item.frame)
@@ -1390,6 +1460,57 @@ struct BoardSurface: View {
             cg.fillEllipse(in: handle)
             cg.setLineWidth(1.5 / scale)
             cg.strokeEllipse(in: handle)
+        }
+    }
+}
+
+extension BoardSurface {
+    /// A comment's words, in a card beside its pin at screen size (only on
+    /// screen: the picture has the pin's number, the agent the words).
+    static func drawCommentWords(_ comment: BoardItem, scale: Double, in cg: CGContext) {
+        let words = comment.title
+        guard !words.isEmpty else { return }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13 / scale), .foregroundColor: NSColor(cgColor: BoardRender.ink) ?? .black,
+        ]
+        let text = NSAttributedString(string: words, attributes: attributes)
+        let pad = 10 / scale, width = 240 / scale
+        let height = text.boundingRect(with: CGSize(width: width - 2 * pad, height: .greatestFiniteMagnitude),
+                                       options: [.usesLineFragmentOrigin]).height.rounded(.up)
+        let card = CGRect(x: comment.frame.maxX + 8 / scale, y: comment.frame.minY,
+                          width: width, height: height + 2 * pad)
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 0, height: 2 / scale), blur: 8 / scale, color: CGColor(gray: 0, alpha: 0.3))
+        cg.addPath(CGPath(roundedRect: card, cornerWidth: 10 / scale, cornerHeight: 10 / scale, transform: nil))
+        cg.setFillColor(BoardRender.paper)
+        cg.fillPath()
+        cg.restoreGState()
+        CanvasRender.withAppKit(cg) {
+            text.draw(with: card.insetBy(dx: pad, dy: pad), options: [.usesLineFragmentOrigin], context: nil)
+        }
+    }
+
+    /// The dot on each side of the items `BoardEditor.dotted` shows: drag one
+    /// to point that item at another. The one under the pointer, and the side
+    /// a pulled line would land on, are filled.
+    static func drawDots(_ editor: BoardEditor, hover: CGPoint?, in cg: CGContext) {
+        let scale = editor.viewport.scale
+        let under = hover.flatMap { editor.connectorDot(near: $0) }
+        let r = BoardEditor.dotRadius / scale
+        for item in editor.dotted(hover: hover) {
+            for side in BoardSide.allCases {
+                let landing = editor.connectorTarget.map { $0.id == item.id && $0.side == side } ?? false
+                let lit = landing || (under?.item.id == item.id && under?.side == side)
+                let p = landing ? side.point(of: item.frame)
+                                : side.dot(of: item.frame, gap: BoardEditor.dotGap / scale)
+                let dot = CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)
+                    .insetBy(dx: lit ? -1.5 / scale : 0, dy: lit ? -1.5 / scale : 0)
+                cg.setFillColor(lit ? accent : CGColor(gray: 1, alpha: 1))
+                cg.fillEllipse(in: dot)
+                cg.setStrokeColor(accent)
+                cg.setLineWidth(1.5 / scale)
+                cg.strokeEllipse(in: dot)
+            }
         }
     }
 }

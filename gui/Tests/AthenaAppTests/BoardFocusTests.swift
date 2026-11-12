@@ -113,8 +113,8 @@ struct BoardFocusTests {
         #expect(editor.editing == nil && editor.board.items == items && editor.focused == view.id,
                 "a double-click on the empty place makes no note")
         editor.setTool(.note)
-        editor.setTool(.connect)
-        #expect(editor.tool == .select, "notes and lines are the board's")
+        #expect(editor.tool == .select, "notes are the board's")
+        #expect(editor.dotted(hover: Self.screen(editor, view.centre)).isEmpty, "and so are lines")
         editor.selectAll()
         #expect(editor.selection == nil)
         let added = editor.addNoteAtCentre(of: Self.window)
@@ -281,20 +281,19 @@ struct BoardFocusTests {
         #expect(!source.contains("Button(\"Draw\")"), "no Draw button when a view is selected")
     }
 
-    @Test func commandNMakesABlankViewBesideTheLastAndClosesAnOpenOne() throws {
-        var (editor, view, _, top) = Self.editor()
-        let first = editor.newView(visible: Self.window)
+    @Test func commandNMakesANoteToTypeInAndClosesAnOpenView() throws {
+        var (editor, view, _, _) = Self.editor()
+        let first = editor.newNote(visible: Self.window)
         let made = try #require(first)
-        #expect(made.isView && (made.viewTitle ?? "").isEmpty && made.sketch?.isBlank == true)
-        #expect(made.frame.minX > top.frame.maxX, "beside the last view")
-        #expect(editor.selection == .item(made.id) && editor.board.items.count == 4 && editor.tool == .select)
+        #expect(made.kind == .note && editor.editingNote == made.id && editor.board.items.count == 4)
+        editor.commitEditing()
 
         Self.open(&editor, view)
         let framed = editor.viewport
-        let second = editor.newView(visible: Self.window)
+        let second = editor.newNote(visible: Self.window)
         let again = try #require(second)
         #expect(editor.focused == nil && editor.selection == .item(again.id) && editor.viewport != framed,
-                "a view that filled the window is put back and the new one is selected")
+                "a view that filled the window is put back and the new note is selected")
         #expect(editor.board.items.count == 5)
     }
 
@@ -303,7 +302,7 @@ struct BoardFocusTests {
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/AthenaApp")
         let app = try String(contentsOf: sources.appendingPathComponent("AthenaApp.swift"), encoding: .utf8)
         let board = try String(contentsOf: sources.appendingPathComponent("BoardView.swift"), encoding: .utf8)
-        #expect(board.contains(".focusedSceneValue(\\.newBoardView, { editor.newView(visible: size) })"))
+        #expect(board.contains(".focusedSceneValue(\\.newBoardView, { editor.newNote(visible: size) })"))
         #expect(app.contains("@FocusedValue(\\.newBoardView)") && app.contains("if let newBoardView { newBoardView() } else { model.newDesign() }"))
         #expect(app.contains(".shortcut(.newDesign, in: keys)"))
         #expect(ShortcutStore(defaults: nil).combo(.newDesign) == KeyCombo("n"), "⌘N, from the registry")

@@ -77,11 +77,11 @@ struct BoardTypingTests {
         #expect(duplicated && editor.editing == nil)
     }
 
-    @Test func aNoteIsNotTypedInWhileAToolOrAConnectionIsUsingTheClick() {
-        var (editor, a, _) = Self.editor()
-        editor.setTool(.connect)
-        BoardEditorTests.click(&editor, 150, 140)
-        #expect(editor.editing == nil && editor.connectFrom == a.id, "the first end of a line is not a note to type in")
+    @Test func aNoteIsNotTypedInWhenALineIsPulledOutOfIt() {
+        var (editor, a, b) = Self.editor()
+        BoardEditorTests.select(&editor, 150, 140)
+        BoardEditorTests.join(&editor, a, b)
+        #expect(editor.editing == nil && editor.board.links.count == 1, "pulling a dot is not a click to type")
     }
 
     // MARK: keys are its words

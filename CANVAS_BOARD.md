@@ -782,6 +782,77 @@ selected note is a note being typed in", which left no way to delete a lone note
 - Not done: tying a part to a real body so a click on a view of the real part links it in every
   view (the next step), numbered balloons for sketches, and a parts list to browse.
 
+## The board for inspiration (2026-11-12)
+
+The owner's direction: the board is where the user lays out what the part
+should be LIKE, to give the agents direction, not where the object is drawn.
+So the window was cut down to what serves that:
+
+- **Tools.** The palette is one capsule: select (a pointer drawn as Figma's
+  move tool, `PointerShape`), note, a 3D model, a photo. The drawing tools
+  (pen, line, rectangle, ellipse, arrow, text, dimension, eraser) and the
+  Connect tool are gone from it, and their letter keys pick nothing
+  (`BoardTool.offered`). The drawing code itself stays, because views
+  sketched before still open, draw and send as they did.
+- **Snapping is always on.** The Auto Align switch is gone; Command held
+  while dragging still puts a thing exactly where it is.
+- **No zoom percentage.** The minus and plus stay; Show the Whole Board is
+  its key alone (⌘0).
+- **3D models.** The cube button adds a model of a part in the project
+  (this design, one of its bodies, or another design), named after its
+  design. It is a `drawing` item whose picture is drawn from the mesh (`BoardModelRenderer`, fitted to
+  the part's bounding sphere so it keeps its size), with `model` (mesh path
+  and direction) kept by the app and taken out of the wire, so `board.py`
+  reads it exactly as a view of the part as built. Selected, or opened full
+  window, two fingers turn it: each picture is drawn in memory
+  (`CanvasRender.livePictures`), and 350 ms after the fingers stop the last
+  one is written to the board's folder and the turn is ONE undo step. The
+  agent sees the part as the user left it.
+- **Lines come out of dots.** Every item shows a dot just off the middle of
+  each side while the pointer is over it or it is selected. Dragging a dot
+  onto another item joins them side to side (the landing side is the one
+  nearest where it is let go, lit while dragging); onto the open board it
+  makes a note there, its side toward the line at the drop point, open to
+  type in, the note and arrow ONE step. The sides are `from_side`/`to_side`
+  on the link: how it is drawn, not what the agent is told (the whitelist in
+  `board.py` drops them). ⌘N in the board window is a new note.
+
+Not verified: the turn's direction and speed and the dots' size and gap on a
+trackpad (the arithmetic is tested, the feel is the owner's); a model of a
+very large mesh turning smoothly (each step is one SceneKit snapshot).
+
+### Sections and comments (2026-11-12)
+
+As in Figma, two more kinds, both in the palette and on keys:
+
+- **Section** (`S`, `kind: "section"`, its name in `title`). Drag out an
+  area, or click for one of the usual size; with things selected, Section
+  draws one round them. Its name is open to type at once ("Section 1" until
+  then). It lies under everything (`Board.layered`: sections first, comments
+  last, whatever order a commit leaves) and its open space is the board's: a
+  press there starts a selection box, a double-click there makes a note. It is
+  picked, moved and renamed by its NAME (`BoardRender.sectionLabel`), and a
+  selection box takes it only when it takes all of it. What lies in it (an
+  item's middle inside it, a section wholly inside it) moves with it, by drag
+  or arrow key, ONE step (`Board.moving`). Membership is where things are,
+  never stored, so dragging a note out of a section takes it out. Deleting a
+  section leaves what was in it.
+- **Comment** (`C`, `kind: "comment"`, words in `text`, the item it is pinned
+  to in `on`). Click anything to begin one; it reaches the board only once it
+  has words, and the tool puts itself down. It is a numbered blue pin over
+  everything, its words in a card beside it while it is selected or under the
+  pointer (the picture has only the pin's number). It moves with the item it
+  is on; dragged by itself it is pinned to whatever it is let go on; the item
+  deleted, it stays on the open board. Emptied, it is resolved (deleted).
+  Lines are not pulled to or from either kind.
+
+`board.py` keeps both (a blank comment is dropped, an `on` that is not a kept
+item is removed) and the digest ends with `Sections` (`S1 "Name": N1, P2`,
+each item in the innermost section that holds it) and `Comments`
+(`C1 on P1: "..."`, else `in S1`, else `on the open board`), each kind
+explained once in the header and only when present. The pins are numbered as
+`board.py` labels them: top to bottom, then left to right.
+
 ## 9. Questions for the owner
 
 1. **Where does the board live?** Recommended: the app's own store beside

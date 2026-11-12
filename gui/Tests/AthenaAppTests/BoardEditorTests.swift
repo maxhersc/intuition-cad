@@ -146,79 +146,112 @@ struct BoardEditorTests {
         #expect(editor.board.item(a.id)?.w == 200 && editor.board.item(a.id)?.x == 200)
     }
 
-    // MARK: connect mode
+    // MARK: the dots on an item's sides
 
-    @Test func twoClicksInConnectModeDrawALineFromTheFirstToTheSecond() throws {
+    /// Pull a line out of *side*'s dot of *item* and let go at *point*.
+    static func pull(_ editor: inout BoardEditor, from item: BoardItem, _ side: BoardSide, to point: CGPoint) {
+        let dot = editor.viewport.toScreen(side.dot(of: item.frame, gap: BoardEditor.dotGap / editor.viewport.scale))
+        editor.press(at: dot)
+        editor.drag(to: CGPoint(x: (dot.x + point.x) / 2, y: (dot.y + point.y) / 2))
+        editor.drag(to: point)
+        editor.release()
+    }
+
+    /// A line from A's right side to B's left, drawn as the user would.
+    static func join(_ editor: inout BoardEditor, _ a: BoardItem, _ b: BoardItem) {
+        pull(&editor, from: a, .right, to: CGPoint(x: b.frame.minX + 30, y: b.frame.midY))
+    }
+
+    @Test func pullingADotOntoAnotherItemJoinsThemSideToSide() throws {
         var (editor, a, b) = Self.editor()
-        editor.setTool(.connect)
-        Self.click(&editor, 150, 140)
-        #expect(editor.connectFrom == a.id && editor.board.links.isEmpty)
         let before = Self.steps(editor.board)
-        Self.click(&editor, 550, 140)
+        Self.pull(&editor, from: a, .right, to: CGPoint(x: 540, y: 150))
         let link = try #require(editor.board.links.first)
-        #expect(link.from == a.id && link.to == b.id && link.arrow, "an arrow, from the first click to the second")
-        #expect(editor.connectFrom == nil && editor.selection == .link(link.id))
-        #expect(editor.tool == .select, "the line made, the cursor is the tool again")
-        #expect(Self.steps(editor.board) == before + 1)
+        #expect(link.from == a.id && link.to == b.id && link.arrow, "an arrow, from the dot's item to the other")
+        #expect(link.fromSide == .right && link.toSide == .left, "the side nearest where it was let go")
+        #expect(!link.isPointed, "it points at the item, not at a spot in it")
+        #expect(editor.selection == .link(link.id) && editor.tool == .select)
+        #expect(Self.steps(editor.board) == before + 1, "ONE step")
+        let (start, end) = try #require(editor.board.ends(of: link))
+        #expect(start == CGPoint(x: 300, y: 160) && end == CGPoint(x: 500, y: 160), "middle of side to middle of side")
         editor.undo()
         #expect(editor.board.links.isEmpty && editor.selection == nil)
     }
 
-    @Test func connectModeRefusesWhatTheBoardRefusesAndLetsGoOfAHalfMadeLine() {
-        var (editor, a, _) = Self.editor()
-        editor.setTool(.connect)
-        Self.click(&editor, 150, 140)
-        Self.click(&editor, 160, 150)                          // the same note again
-        #expect(editor.connectFrom == nil && editor.board.links.isEmpty, "a note is not joined to itself")
-        #expect(editor.tool == .select, "and connect mode is over")
-        editor.setTool(.connect)
-        Self.click(&editor, 150, 140)
-        Self.click(&editor, 700, 700)                          // the background
-        #expect(editor.connectFrom == nil && editor.board.links.isEmpty && editor.selection == nil)
-        #expect(editor.tool == .select)
-
-        editor.setTool(.connect)
-        Self.click(&editor, 150, 140)
-        Self.click(&editor, 550, 140)
-        let joined = Self.steps(editor.board)
-        editor.setTool(.connect)
-        Self.click(&editor, 550, 140)                          // B first this time
-        Self.click(&editor, 150, 140)                          // ... then A: already joined
-        #expect(editor.board.links.count == 1 && Self.steps(editor.board) == joined,
-                "a pair is joined once, in either direction, and the refusal took no step")
+    @Test func aLineFollowsTheSidesItJoinsWhenTheItemsMove() throws {
+        var (editor, a, b) = Self.editor()
+        Self.pull(&editor, from: a, .bottom, to: CGPoint(x: 600, y: 105))       // onto B's top
+        let link = try #require(editor.board.links.first)
+        #expect(link.fromSide == .bottom && link.toSide == .top)
+        editor.board.move([b.id], by: CGSize(width: 0, height: 400))
+        let (start, end) = try #require(editor.board.ends(of: link))
+        #expect(start == CGPoint(x: 200, y: 220) && end == CGPoint(x: 600, y: 500))
         #expect(editor.board.item(a.id) != nil)
     }
 
-    @Test func connectModeDoesNotMoveNotes() {
+    @Test func pullingADotOntoTheOpenBoardMakesANoteThereToTypeIn() throws {
         var (editor, a, _) = Self.editor()
-        editor.setTool(.connect)
-        editor.press(at: CGPoint(x: 150, y: 140))
-        editor.drag(to: CGPoint(x: 400, y: 400))
-        editor.release()
-        #expect(editor.board.item(a.id)?.x == 100)
+        let before = Self.steps(editor.board)
+        Self.pull(&editor, from: a, .bottom, to: CGPoint(x: 200, y: 500))
+        let id = try #require(editor.editingNote, "the new note is open to be typed in")
+        let note = try #require(editor.board.item(id))
+        #expect(note.kind == .note && editor.board.items.count == 3)
+        #expect(note.frame.midX == 200 && note.frame.minY == 500, "its top, facing the line, is where it was let go")
+        let link = try #require(editor.board.links.first)
+        #expect(link.from == a.id && link.to == id && link.fromSide == .bottom && link.toSide == .top)
+        #expect(Self.steps(editor.board) == before + 1, "the note and its arrow are ONE step")
+        editor.commitEditing()
+        editor.undo()
+        #expect(editor.board.items.count == 2 && editor.board.links.isEmpty)
+    }
+
+    @Test func aDotLetGoOnItsOwnItemOrHardlyPulledIsNothing() {
+        var (editor, a, _) = Self.editor()
+        let before = Self.steps(editor.board)
+        Self.pull(&editor, from: a, .right, to: CGPoint(x: 200, y: 160))       // back onto A
+        #expect(editor.board.links.isEmpty && editor.board.items.count == 2)
+        Self.pull(&editor, from: a, .right, to: CGPoint(x: 318, y: 162))       // a click on the dot
+        #expect(editor.board.links.isEmpty && editor.board.items.count == 2 && editor.editing == nil)
+        #expect(Self.steps(editor.board) == before)
+        #expect(editor.board.item(a.id)?.x == 100, "and the note did not move")
+    }
+
+    @Test func aPairIsJoinedOnceInEitherDirection() {
+        var (editor, a, b) = Self.editor()
+        Self.join(&editor, a, b)
+        let joined = Self.steps(editor.board)
+        Self.pull(&editor, from: b, .left, to: CGPoint(x: 280, y: 160))         // B back to A
+        #expect(editor.board.links.count == 1 && Self.steps(editor.board) == joined,
+                "a pair is joined once, in either direction, and the refusal took no step")
+    }
+
+    @Test func dotsShowOnTheItemUnderThePointerAndTheSelectedOne() {
+        var (editor, a, b) = Self.editor()
+        #expect(editor.dotted(hover: nil).isEmpty)
+        #expect(editor.dotted(hover: CGPoint(x: 150, y: 140)).map(\.id) == [a.id])
+        #expect(editor.dotted(hover: CGPoint(x: 318, y: 160)).map(\.id) == [a.id], "just outside, on its dot")
+        #expect(editor.dotted(hover: CGPoint(x: 400, y: 400)).isEmpty)
+        Self.select(&editor, 550, 140)
+        #expect(editor.dotted(hover: CGPoint(x: 150, y: 140)).map(\.id) == [b.id, a.id])
+        editor.setTool(.note)
+        #expect(editor.dotted(hover: CGPoint(x: 150, y: 140)).isEmpty, "only with the cursor in hand")
     }
 
     @Test func escapeUnwindsOneThingAtATime() {
         var (editor, _, _) = Self.editor()
-        editor.setTool(.connect)
-        Self.click(&editor, 150, 140)
+        editor.setTool(.note)
         editor.escape()
-        #expect(editor.connectFrom == nil && editor.tool == .connect, "first the half-made line")
-        editor.escape()
-        #expect(editor.tool == .select, "then connect mode")
-        Self.click(&editor, 1000, 1000)                       // the note was selected by the first end of the line
+        #expect(editor.tool == .select, "first the tool")
         Self.click(&editor, 150, 140)
-        #expect(editor.selection != nil && editor.editing == nil, "a click on a note selects it")
+        #expect(editor.selection != nil, "a click on a note selects it")
+        editor.escape()                                       // done typing, still selected
         editor.escape()
         #expect(editor.selection == nil, "then the selection")
     }
 
     @Test func aLineIsPickedNearItAndNotByAnItemOnTopOfIt() throws {
-        var (editor, _, _) = Self.editor()
-        editor.setTool(.connect)
-        Self.click(&editor, 150, 140)
-        Self.click(&editor, 550, 140)
-        editor.setTool(.select)
+        var (editor, a, b) = Self.editor()
+        Self.join(&editor, a, b)
         let link = try #require(editor.board.links.first)
         Self.click(&editor, 400, 160)              // on the line y = 160, between the notes
         #expect(editor.selection == .link(link.id))
@@ -329,10 +362,7 @@ struct BoardEditorTests {
 
     @Test func deletingANoteTakesItsLinesAndUndoBringsBothBack() {
         var (editor, a, b) = Self.editor()
-        editor.setTool(.connect)
-        Self.click(&editor, 150, 140)
-        Self.click(&editor, 550, 140)
-        editor.setTool(.select)
+        Self.join(&editor, a, b)
         Self.select(&editor, 150, 140)
         let deleted = editor.deleteSelection()
         #expect(deleted)
@@ -344,10 +374,8 @@ struct BoardEditorTests {
     }
 
     @Test func deletingALineLeavesItsNotes() {
-        var (editor, _, _) = Self.editor()
-        editor.setTool(.connect)
-        Self.click(&editor, 150, 140)
-        Self.click(&editor, 550, 140)                          // the new line is selected
+        var (editor, a, b) = Self.editor()
+        Self.join(&editor, a, b)                               // the new line is selected
         let deleted = editor.deleteSelection()
         #expect(deleted)
         #expect(editor.board.links.isEmpty && editor.board.items.count == 2)
@@ -1042,11 +1070,8 @@ struct BoardDrawingTests {
     }
 
     @Test func aLineCanBeMadeToPointOneWayOrNeither() throws {
-        var (editor, a, _) = BoardEditorTests.editor()
-        _ = a
-        editor.setTool(.connect)
-        BoardEditorTests.click(&editor, 150, 140)
-        BoardEditorTests.click(&editor, 550, 140)
+        var (editor, a, b) = BoardEditorTests.editor()
+        BoardEditorTests.join(&editor, a, b)
         let link = try #require(editor.board.links.first)
         let steps = BoardEditorTests.steps(editor.board)
         let flat = editor.setArrow(false)
