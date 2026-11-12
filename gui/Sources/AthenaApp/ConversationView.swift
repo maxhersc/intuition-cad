@@ -1035,7 +1035,7 @@ struct Composer: View {
                 Button {
                     model.openBoard()
                 } label: {
-                    Image(systemName: "pencil.and.scribble")
+                    Image(systemName: "scribble.variable")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(Color(nsColor: .textBackgroundColor))
                         .frame(width: 28, height: 28)
