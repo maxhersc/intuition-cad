@@ -27,7 +27,7 @@ nonisolated private func grid(_ rect: CGRect, _ w: CGFloat, _ h: CGFloat) -> (CG
 /// New design, as the compose icon of Apple's own apps is drawn: a heavy
 /// rounded page open at its top right, and a slim pencil on the diagonal in
 /// the opening, its end at the page's corner. Meant for a stroke of about
-/// 1.5 pt in a 17 pt box (`Glyph(lineWidth:)`); the pencil is a narrow closed
+/// 1.25 pt in a 17 pt box (`Glyph(lineWidth:)`); the pencil is a narrow closed
 /// outline, so that stroke fills it in.
 nonisolated struct NewDesignShape: Shape {
     func path(in rect: CGRect) -> Path {
