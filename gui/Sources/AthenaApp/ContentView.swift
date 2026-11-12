@@ -457,13 +457,12 @@ struct BarCapsuleStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(.primary)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ground.line, lineWidth: 1))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.1 : 0.04)))
+            .overlay(Capsule().strokeBorder(Ground.line, lineWidth: 1))
             .opacity(enabled ? 1 : 0.4)
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Capsule())
     }
 }
 
