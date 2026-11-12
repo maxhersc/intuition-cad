@@ -59,9 +59,106 @@ enum BoardRender {
     /// The plain lines, then the items, then the pointed arrows over them:
     /// what both the screen and the PNG draw.
     static func drawContents(_ board: Board, in context: CGContext) {
+        // Sections under the lines, comments over the arrows: a section is the
+        // ground things lie on, and a comment is pinned on top of it all.
+        let numbers = board.commentNumbers
+        for item in board.items where item.isSection { drawSection(item, in: context) }
         for link in board.links where !link.isPointed { draw(link, on: board, in: context) }
-        for item in board.items { draw(item, in: context) }
+        for item in board.items where !item.isSection && !item.isComment { draw(item, in: context) }
         for link in board.links where link.isPointed { draw(link, on: board, in: context) }
+        for item in board.items where item.isComment {
+            drawComment(item, number: numbers[item.id] ?? 0, in: context)
+        }
+    }
+
+    // MARK: sections and comments
+
+    /// A section reads on the white picture and on the dark board alike: a
+    /// faint grey ground, a grey edge, and its name in a dark pill.
+    static let sectionFill = CGColor(gray: 0.5, alpha: 0.10)
+    static let sectionEdge = CGColor(gray: 0.5, alpha: 0.45)
+    static let sectionCorner = 12.0
+    static let sectionLabelSize = 14.0
+    static let sectionLabelFill = CGColor(gray: 0.24, alpha: 1)
+    /// A comment's pin, in Figma's blue.
+    static let commentFill = CGColor(red: 0.05, green: 0.55, blue: 1.0, alpha: 1)
+
+    private static var sectionLabelAttributes: [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: sectionLabelSize, weight: .semibold), .foregroundColor: NSColor.white]
+    }
+
+    /// Where a section's name is drawn, in its top left corner: what a press
+    /// picks the section by.
+    static func sectionLabel(_ item: BoardItem) -> CGRect {
+        let name = item.title.isEmpty ? "Section" : item.title
+        let width = NSAttributedString(string: name, attributes: sectionLabelAttributes).size().width + 20
+        return CGRect(x: item.x + 10, y: item.y + 10,
+                      width: max(min(width, item.w - 20), 40), height: sectionLabelSize + 12)
+    }
+
+    static func drawSection(_ item: BoardItem, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        let shape = CGPath(roundedRect: item.frame, cornerWidth: sectionCorner, cornerHeight: sectionCorner,
+                           transform: nil)
+        context.addPath(shape)
+        context.setFillColor(sectionFill)
+        context.fillPath()
+        context.addPath(shape)
+        context.setStrokeColor(sectionEdge)
+        context.setLineWidth(1)
+        context.strokePath()
+        let label = sectionLabel(item)
+        context.addPath(CGPath(roundedRect: label, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        context.setFillColor(sectionLabelFill)
+        context.fillPath()
+        let name = item.title.isEmpty ? "Section" : item.title
+        CanvasRender.withAppKit(context) {
+            NSAttributedString(string: name, attributes: sectionLabelAttributes)
+                .draw(with: label.insetBy(dx: 10, dy: 6), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                      context: nil)
+        }
+    }
+
+    /// A comment's pin, as Figma draws one: round but for the corner it points
+    /// with (bottom left), and its number, which the words to the agent use too.
+    static func commentShape(_ frame: CGRect) -> CGPath {
+        let r = frame.width / 2
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: frame.minX, y: frame.maxY))
+        path.addLine(to: CGPoint(x: frame.minX, y: frame.minY + r))
+        path.addArc(tangent1End: CGPoint(x: frame.minX, y: frame.minY), tangent2End: CGPoint(x: frame.midX, y: frame.minY),
+                    radius: r)
+        path.addArc(tangent1End: CGPoint(x: frame.maxX, y: frame.minY), tangent2End: CGPoint(x: frame.maxX, y: frame.midY),
+                    radius: r)
+        path.addArc(tangent1End: CGPoint(x: frame.maxX, y: frame.maxY), tangent2End: CGPoint(x: frame.midX, y: frame.maxY),
+                    radius: r)
+        path.closeSubpath()
+        return path
+    }
+
+    static func drawComment(_ item: BoardItem, number: Int, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        let shape = commentShape(item.frame)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: 1), blur: 4, color: shadow)
+        context.addPath(shape)
+        context.setFillColor(commentFill)
+        context.fillPath()
+        context.restoreGState()
+        context.addPath(shape)
+        context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+        context.setLineWidth(1.5)
+        context.strokePath()
+        guard number > 0 else { return }
+        let text = NSAttributedString(string: "\(number)", attributes: [
+            .font: NSFont.systemFont(ofSize: item.h * 0.5, weight: .bold), .foregroundColor: NSColor.white,
+        ])
+        let size = text.size()
+        CanvasRender.withAppKit(context) {
+            text.draw(at: CGPoint(x: item.frame.midX - size.width / 2, y: item.frame.midY - size.height / 2))
+        }
     }
 
     /// A pointed arrow lies on a picture: a band of paper under it keeps it

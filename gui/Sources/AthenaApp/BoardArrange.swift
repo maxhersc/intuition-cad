@@ -138,15 +138,22 @@ extension Board {
             }
             return copy
         }
+        // A copied comment is pinned to the copy of what it was on, else to nothing.
+        let pinned = copies.map { copy -> BoardItem in
+            var copy = copy
+            copy.on = copy.on.flatMap { renamed[$0] }
+            return copy
+        }
         let joined = clip.links.compactMap { link -> BoardLink? in
             guard let from = renamed[link.from], let to = renamed[link.to] else { return nil }
             return BoardLink(from: from, to: to, label: link.label, arrow: link.arrow,
-                             fromAt: link.fromAt, toAt: link.toAt)
+                             fromAt: link.fromAt, toAt: link.toAt, fromSide: link.fromSide, toSide: link.toSide)
         }
         let changed = together { b in
-            for copy in copies { b.add(copy) }
+            for copy in pinned { b.add(copy) }
             for link in joined { b.connect(link.from, link.to, label: link.label, arrow: link.arrow,
-                                           fromAt: link.fromAt, toAt: link.toAt) }
+                                           fromAt: link.fromAt, toAt: link.toAt,
+                                           fromSide: link.fromSide, toSide: link.toSide) }
         }
         return changed ? copies.map(\.id) : nil
     }

@@ -20,6 +20,15 @@ enum CanvasRender {
 
     static func colour(for mode: CanvasMode) -> CGColor { mode == .sketch ? ink : mark }
 
+    /// Pictures held in memory under a made-up path, drawn in place of a file:
+    /// a 3D model on the board while it is being turned, redrawn too often to
+    /// write each one out.
+    static var livePictures: [String: NSImage] = [:]
+
+    static func picture(at path: String) -> NSImage? {
+        livePictures[path] ?? NSImage(contentsOfFile: path)
+    }
+
     /// Draw *document* — its page, its background render, its elements — into
     /// *context*, clipped to the page.
     static func draw(_ document: CanvasDocument, in context: CGContext) {
@@ -28,7 +37,7 @@ enum CanvasRender {
         context.clip(to: page)
         context.setFillColor(paper)
         context.fill(page)
-        if let path = document.backgroundImage, let image = NSImage(contentsOfFile: path) {
+        if let path = document.backgroundImage, let image = picture(at: path) {
             drawFitted(image, in: page, context: context)
         }
         let colour = colour(for: document.mode)

@@ -338,6 +338,41 @@ finally:
     parts_library.library = real_library
 check("a library that cannot be read is a line saying so, never an error", "could not be read" in down, down)
 
+section("sections and comments, as in Figma")
+FIGMA = {"format": 1, "items": [
+    {"id": "s1", "kind": "section", "x": 0, "y": 0, "w": 600, "h": 400, "title": "How it feels"},
+    {"id": "s2", "kind": "section", "x": 20, "y": 200, "w": 260, "h": 180, "title": "Grip"},
+    note("a", "Soft edges", x=40, y=60),
+    note("b", "Thumb rest", x=40, y=230),
+    note("c", "Fits a pocket", x=900, y=60),
+    {"id": "k1", "kind": "comment", "x": 60, "y": 32, "w": 28, "h": 28, "text": "softer than this", "on": "a"},
+    {"id": "k2", "kind": "comment", "x": 400, "y": 300, "w": 28, "h": 28, "text": "leave room here"},
+    {"id": "k3", "kind": "comment", "x": 1200, "y": 300, "w": 28, "h": 28, "text": "  ", "on": "a"},
+    {"id": "k4", "kind": "comment", "x": 1300, "y": 300, "w": 28, "h": 28, "text": "orphan", "on": "nope"}],
+    "links": []}
+fn = board.normalize(FIGMA)
+kinds = [i["kind"] for i in fn["items"]]
+check("a section and a comment are kept; a blank comment is not",
+      kinds.count("section") == 2 and kinds.count("comment") == 3, kinds)
+orphan = next(i for i in fn["items"] if i["id"] == "k4")
+check("a comment pinned to an item that is not there is on the open board", "on" not in orphan, orphan)
+check("normalize is still idempotent with sections and comments", board.normalize(fn) == fn)
+fd = board.digest(FIGMA)
+check("a section lists what lies in it, the innermost holding each",
+      'S1 "How it feels": N1, S2' in fd and 'S2 "Grip": N3' in fd, fd)
+check("a note outside every section is in none", '"Fits a pocket"' in fd and "N2" not in fd.split("\nSections\n")[1], fd)
+check("a comment says what it is pinned to, else the section it is in, else the open board",
+      'C1 on N1: "softer than this"' in fd and 'C2 in S1: "leave room here"' in fd
+      and 'C3 on the open board: "orphan"' in fd, fd)
+check("sections and comments are explained once each, and not counted as loose notes",
+      fd.count("Sections are areas") == 1 and fd.count("Comments are remarks") == 1
+      and fd.count('"How it feels"') == 1 and fd.count('"softer than this"') == 1, fd)
+check("a board without them says nothing about them",
+      "Sections are areas" not in board.digest({"items": [note("x", "hi")]}))
+check("a comment's words are clipped and kept to one line like a note's",
+      "\n" not in board.normalize({"items": [{"id": "k", "kind": "comment", "x": 0, "y": 0, "w": 28, "h": 28,
+                                              "text": "a\nb"}]})["items"][0]["text"])
+
 section("digest: the cap is stated, and the budget holds")
 check("the not-shown counts end the digest, as the note shows them",
       board.digest(big).rstrip().endswith("(+5 notes, +1 photo not shown)"), board.digest(big)[-80:])

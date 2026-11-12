@@ -7,8 +7,9 @@ import Foundation
 // viewport ... is a small pure struct with unit tests; the gestures on top of
 // it I cannot test"). The window only turns pointer events into these calls,
 // so the rules that matter are tested without a window: what a press hits, how
-// a drag becomes ONE undo step, how connect mode pairs two clicks, what a
-// selection box takes, where an arrow lands, and how a stroke lands in a view.
+// a drag becomes ONE undo step, what dragging an item's side dot joins or
+// makes, what a selection box takes, where an arrow lands, how a 3D model
+// turns, and how a stroke lands in a view.
 //
 // The board and the sketch are one surface: a VIEW of the design ("Top",
 // "Front") is an item on the board with its strokes inside it, drawn with the
@@ -18,7 +19,7 @@ import Foundation
 // editor maps them through its `viewport`.
 
 enum BoardTool: String, CaseIterable, Identifiable {
-    case select, note, connect, pen, line, rectangle, ellipse, arrow, text, dimension, eraser
+    case select, note, section, comment, pen, line, rectangle, ellipse, arrow, text, dimension, eraser
 
     var id: String { rawValue }
 
@@ -30,7 +31,8 @@ enum BoardTool: String, CaseIterable, Identifiable {
         switch self {
         case .select: "Select"
         case .note: "Note"
-        case .connect: "Connect"
+        case .section: "Section"
+        case .comment: "Comment"
         case .pen: "Pen"
         case .line: "Line"
         case .rectangle: "Rectangle"
@@ -46,17 +48,24 @@ enum BoardTool: String, CaseIterable, Identifiable {
         switch self {
         case .select: "cursorarrow"
         case .note: "note.text"
-        case .connect: "point.topleft.down.to.point.bottomright.curvepath"
+        case .section: "square.dashed"
+        case .comment: "bubble.left"
         default: canvasTool?.symbol ?? "questionmark"
         }
     }
+
+    /// The tools the board offers: the board is for laying out what the part
+    /// should be like, not for drawing it. The drawing tools stay for views
+    /// sketched before, and for nothing new.
+    static let offered: [BoardTool] = [.select, .note, .section, .comment]
 
     /// The single key that picks it, as in most drawing apps.
     var key: Character {
         switch self {
         case .select: "v"
         case .note: "n"
-        case .connect: "c"
+        case .section: "s"
+        case .comment: "c"
         case .pen: "p"
         case .line: "l"
         case .rectangle: "r"
@@ -118,6 +127,11 @@ struct BoardEditor {
         /// The name of the part that mark *element* of *view* is, being typed in
         /// on the tag that shows it.
         case partName(view: String, element: UUID)
+        /// A section's name, or a comment's words.
+        case words(String)
+        /// A comment being written, pinned at *at* (to item *on*): on the board
+        /// only once it has words.
+        case newComment(at: CGPoint, on: String?)
     }
 
     enum Corner: CaseIterable, Equatable {
@@ -162,8 +176,14 @@ struct BoardEditor {
     var insets = BoardInsets()
     private(set) var tool: BoardTool = .select
     private(set) var selection: Selection?
-    /// Connect mode: the first item clicked, waiting for the second.
-    private(set) var connectFrom: String?
+    /// A 3D model being turned, not yet a step: the way it faces and the
+    /// picture of it drawn that way (a `CanvasRender.livePictures` key).
+    struct Turn: Equatable {
+        var id: String
+        var toward: SIMD3<Double>
+        var picture: String
+    }
+    private(set) var turning: Turn?
     /// What is being typed, and the words so far. Not in the board until
     /// `commitEditing`, so a whole edit is ONE undo step.
     private(set) var editing: Editing?
@@ -229,6 +249,10 @@ struct BoardEditor {
         case marquee(start: CGPoint, base: [String])
         /// The arrow tool, from *start*.
         case point(start: CGPoint)
+        /// A line pulled out of *side*'s dot of item *from*.
+        case connector(from: String, side: BoardSide)
+        /// The section tool, dragged from *start*.
+        case section(start: CGPoint)
     }
     private var gesture: Gesture?
     /// The note a press began on when it was already the only thing selected:
@@ -242,6 +266,10 @@ struct BoardEditor {
     /// The arrow being drawn, in board points: it becomes a line, a note or a
     /// mark when it is let go (`finishArrow`).
     private(set) var pendingArrow: (from: CGPoint, to: CGPoint)?
+    /// The section being drawn with the section tool, in board points.
+    private(set) var sectionDraft: CGRect?
+    /// The item and side a line pulled from a dot would land on if let go now.
+    private(set) var connectorTarget: (id: String, side: BoardSide)?
 
     init(board: Board = Board()) {
         self.board = board
@@ -250,6 +278,7 @@ struct BoardEditor {
     /// What to draw: the drag in progress, and the crop being made.
     var shown: Board {
         var shown = preview ?? board
+        if let turning { shown.turn(turning.id, toward: turning.toward, picture: turning.picture) }
         if let cropping {
             shown.reframe(cropping.id, frame: cropping.rect,
                           crop: BoardItem.crop(showing: cropping.rect, of: cropping.full))
@@ -305,7 +334,6 @@ struct BoardEditor {
         focused = id
         selection = nil
         tool = .select
-        connectFrom = nil
         if canvasSize.width > 0 { fit(in: canvasSize) }
     }
 
@@ -323,17 +351,20 @@ struct BoardEditor {
     // MARK: tools
 
     mutating func setTool(_ next: BoardTool) {
-        // Notes and connections are the board's, not a view's.
-        if focused != nil, next == .note || next == .connect { return }
+        // Notes, sections and comments are the board's, not a view's.
+        if focused != nil, [.note, .section, .comment].contains(next) { return }
         commitEditing()
         finishCrop()
+        // With things selected, Section puts them in one, as in Figma.
+        if next == .section, !selectedIDs.isEmpty {
+            sectionAroundSelection()
+            return
+        }
         tool = next
-        connectFrom = nil
     }
 
-    /// Escape: the innermost thing first. Typing is thrown away, then a
-    /// half-made connection, then the tool goes back to Select, then the
-    /// selection is let go.
+    /// Escape: the innermost thing first. Typing is thrown away, then the tool
+    /// goes back to Select, then the selection is let go.
     mutating func escape() {
         if linkingFrom != nil {
             linkingFrom = nil              // the link not made
@@ -345,8 +376,6 @@ struct BoardEditor {
             commitEditing()
         } else if editing != nil {
             cancelEditing()
-        } else if connectFrom != nil {
-            connectFrom = nil
         } else if tool != .select {
             tool = .select
         } else if case .element(let view, _) = selection {
@@ -376,6 +405,7 @@ struct BoardEditor {
             if cropping.rect.contains(viewport.toBoard(screen)) { return .item }
         }
         if tool.draws { return .draw }
+        if connectorDot(near: screen) != nil { return .item }
         if tool == .select, elementHandle(near: screen) != nil { return .handle(.topLeft) }
         if tool == .select, elementHit(at: viewport.toBoard(screen)) != nil { return .item }
         if tool == .select, let item = selectedItem,
@@ -384,7 +414,7 @@ struct BoardEditor {
         if tool == .select, board.link(near: point, reach: Board.linkReach / viewport.scale, pointed: true) != nil {
             return .link
         }
-        if board.item(at: point) != nil { return .item }
+        if board.item(at: point) != nil || sectionLabel(at: point) != nil { return .item }
         if tool == .select, board.link(near: point, reach: Board.linkReach / viewport.scale) != nil {
             return .link
         }
@@ -424,8 +454,10 @@ struct BoardEditor {
             return
         }
         switch tool {
-        case .connect:
-            pressToConnect(at: point)
+        case .section:
+            gesture = .section(start: point)
+        case .comment:
+            pressToComment(at: point, screen: screen, clickCount: clickCount, extend: extend)
         case .select:
             pressToSelect(at: point, screen: screen, clickCount: clickCount, extend: extend, duplicate: duplicate)
         case .note:
@@ -468,7 +500,7 @@ struct BoardEditor {
             pressToWrite(at: point)
         case .pen, .line, .rectangle, .ellipse, .dimension, .eraser:
             pressToDraw(at: point)
-        case .note, .connect:
+        case .note, .section, .comment:
             break
         }
     }
@@ -497,37 +529,16 @@ struct BoardEditor {
         tool = .select
     }
 
-    /// Connect mode: the first click picks the item a line starts from, the
-    /// second the one it goes to; then the cursor is the tool again, whether
-    /// a line was made or not (as after a click on nothing).
-    private mutating func pressToConnect(at point: CGPoint) {
-        guard let item = board.item(at: point) else {
-            connectFrom = nil
-            selection = nil
-            tool = .select
-            return
-        }
-        guard let first = connectFrom else {
-            connectFrom = item.id
-            selection = .item(item.id)
-            return
-        }
-        connectFrom = nil
-        tool = .select
-        if first == item.id {
-            selection = .item(item.id)     // the same item again: let go of it
-        } else if let link = board.connect(first, item.id) {
-            selection = .link(link.id)
-        } else {
-            // Already joined, or the board is full: say nothing new, show where.
-            selection = .item(item.id)
-        }
-    }
-
     private mutating func pressToSelect(at point: CGPoint, screen: CGPoint, clickCount: Int, extend: Bool,
                                         duplicate: Bool = false) {
         if !extend, let item = selectedItem, let corner = handle(of: item, near: screen) {
             gesture = .resize(id: item.id, frame: item.frame, corner: corner, moved: false)
+            return
+        }
+        if !extend, let (item, side) = connectorDot(near: screen) {
+            gesture = .connector(from: item.id, side: side)
+            let start = side.point(of: item.frame)
+            pendingArrow = (start, start)
             return
         }
         let reach = Board.linkReach / viewport.scale
@@ -557,13 +568,29 @@ struct BoardEditor {
                 focus(item.id)
             } else if clickCount >= 2, item.kind == .photo {
                 beginCrop(item.id)
+            } else if clickCount >= 2, item.isComment {
+                beginWords(item.id)
             } else {
                 // Grabbing one of several selected moves them all; with Option
                 // held, copies of them, leaving them where they were.
                 editOnClick = item.kind == .note && taken == [item.id] && !duplicate ? item.id : nil
                 if !taken.contains(item.id) { selection = .item(item.id) }
-                gesture = .move(ids: taken.contains(item.id) ? taken : [item.id], start: point, delta: nil,
-                                duplicate: duplicate)
+                gesture = .move(ids: board.moving(taken.contains(item.id) ? taken : [item.id]), start: point,
+                                delta: nil, duplicate: duplicate)
+            }
+            return
+        }
+        // A section is picked by its name; its open space is the board's.
+        if let section = sectionLabel(at: point) {
+            let taken = selectedIDs
+            if extend {
+                selection = .of(taken.contains(section.id) ? taken.filter { $0 != section.id } : taken + [section.id])
+            } else if clickCount >= 2 {
+                beginWords(section.id)
+            } else {
+                if !taken.contains(section.id) { selection = .item(section.id) }
+                gesture = .move(ids: board.moving(taken.contains(section.id) ? taken : [section.id]), start: point,
+                                delta: nil, duplicate: duplicate)
             }
             return
         }
@@ -967,7 +994,7 @@ struct BoardEditor {
     }
 
     private func handle(of item: BoardItem, near screen: CGPoint) -> Corner? {
-        guard item.kind == .note || item.keepsProportions else { return nil }
+        guard item.kind == .note || item.isSection || item.keepsProportions else { return nil }
         return Corner.allCases.first { corner in
             let p = viewport.toScreen(corner.point(of: item.frame))
             return abs(screen.x - p.x) <= Self.handleReach && abs(screen.y - p.y) <= Self.handleReach
@@ -1063,6 +1090,22 @@ struct BoardEditor {
             selection = .of(base + touched)
         case .point(let start):
             pendingArrow = (start, point)
+        case .section(let start):
+            guard sectionDraft != nil || hypot(point.x - start.x, point.y - start.y) * viewport.scale > Self.clickSlop
+            else { return }
+            sectionDraft = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
+                                  width: abs(point.x - start.x), height: abs(point.y - start.y))
+        case .connector(let from, let side):
+            guard let item = board.item(from) else { return }
+            let start = side.point(of: item.frame)
+            if let target = board.item(at: point), !target.isComment, target.id != from {
+                let landing = BoardSide.nearest(to: point, of: target.frame)
+                connectorTarget = (target.id, landing)
+                pendingArrow = (start, landing.point(of: target.frame))
+            } else {
+                connectorTarget = nil
+                pendingArrow = (start, point)
+            }
         case .resize(let id, let frame, let corner, let moved):
             guard let item = board.item(id) else { return }
             let resized = Self.resize(frame, corner: corner, to: point, keepingAspect: item.keepsProportions)
@@ -1127,6 +1170,8 @@ struct BoardEditor {
             preview = nil
             marquee = nil
             pendingArrow = nil
+            connectorTarget = nil
+            sectionDraft = nil
             guides = []
             snapMark = nil
         }
@@ -1137,14 +1182,30 @@ struct BoardEditor {
             if duplicate {
                 if let copies = board.paste(board.clip(ids), offset: delta) { selection = .of(copies) }
             } else {
-                board.move(ids, by: delta)
+                // A comment moved on its own is pinned to what it is let go on;
+                // one carried by its item stays on it.
+                let moved = Set(ids)
+                let free = board.items.filter { $0.isComment && moved.contains($0.id)
+                    && !($0.on.map(moved.contains) ?? false) }.map(\.id)
+                board.together { b in
+                    b.move(ids, by: delta)
+                    b.repin(free)
+                }
             }
         case .move(let ids, _, nil, false):
             // A second click on a note that was already selected, let go
             // without a drag: type in it (the first click only selects).
-            if ids.count == 1, ids[0] == editOnClick { beginEditing(ids[0]) }
+            if let first = ids.first, first == editOnClick { beginEditing(first) }
         case .point(let start):
             if let arrow { finishArrow(from: start, to: arrow.to) }
+        case .connector(let from, let side):
+            if let arrow { finishConnector(from: from, side: side, to: arrow.to, landing: connectorTarget) }
+        case .section(let start):
+            let size = BoardItem.sectionSize
+            let frame = sectionDraft.flatMap { $0.width >= 60 && $0.height >= 60 ? $0 : nil }
+                ?? CGRect(x: start.x - size.width / 2, y: start.y - size.height / 2,
+                          width: size.width, height: size.height)
+            addSection(frame)
         case .resize(let id, _, _, true):
             if let item = preview?.item(id) { board.resize(id, to: item.frame) }
         case .stroke(let view, let element):
@@ -1175,6 +1236,217 @@ struct BoardEditor {
         default:
             break
         }
+    }
+
+    // MARK: the dots on an item's sides
+
+    /// How far out from the middle of a side its dot sits, and how big it is,
+    /// in screen points: just off the edge, as in FigJam, so a press on the
+    /// item itself still moves it.
+    static let dotGap = 14.0
+    static let dotRadius = 4.5
+    static let dotReach = 9.0
+
+    /// The items whose dots are shown with the pointer at *screen*: the one
+    /// selected, and the one the pointer is over or just outside. None while
+    /// a view fills the window, something is typed, a photo is cropped or
+    /// another tool is in hand.
+    func dotted(hover screen: CGPoint?) -> [BoardItem] {
+        guard tool == .select, focused == nil, editing == nil, cropping == nil, !holdingSpace else { return [] }
+        if case .connector(let from, _) = gesture {
+            // While a line is pulled: the item it comes from, and where it lands.
+            return [from, connectorTarget?.id].compactMap { $0 }.compactMap { shown.item($0) }
+        }
+        guard gesture == nil else { return [] }
+        var items: [BoardItem] = []
+        if let selected = selectedItem, !selected.isSection, !selected.isComment { items.append(selected) }
+        if let screen {
+            let point = viewport.toBoard(screen)
+            let margin = (Self.dotGap + Self.dotReach) / viewport.scale
+            if let near = shown.items.last(where: { !$0.isSection && !$0.isComment
+                && $0.frame.insetBy(dx: -margin, dy: -margin).contains(point) }),
+               !items.contains(where: { $0.id == near.id }) {
+                items.append(near)
+            }
+        }
+        return items
+    }
+
+    /// The dot within reach of *screen*, on an item `dotted` shows there.
+    func connectorDot(near screen: CGPoint) -> (item: BoardItem, side: BoardSide)? {
+        for item in dotted(hover: screen).reversed() {
+            for side in BoardSide.allCases {
+                let dot = viewport.toScreen(side.dot(of: item.frame, gap: Self.dotGap / viewport.scale))
+                if CanvasElement.gap(dot, screen) <= Self.dotReach { return (item, side) }
+            }
+        }
+        return nil
+    }
+
+    /// A line pulled from *side* of item *from* let go at *end*: onto another
+    /// item it joins the two, side to side (the side nearest where it was let
+    /// go); onto the open board it makes a note there, the arrow pointing at
+    /// it, ready to be typed in. Let go on the item it came from, or hardly
+    /// pulled, it is nothing. ONE step either way.
+    private mutating func finishConnector(from: String, side: BoardSide, to end: CGPoint,
+                                          landing: (id: String, side: BoardSide)?) {
+        guard let source = board.item(from) else { return }
+        let start = side.point(of: source.frame)
+        // A press on the dot that hardly moved is a click, not a line.
+        let dot = side.dot(of: source.frame, gap: Self.dotGap / viewport.scale)
+        guard CanvasElement.gap(dot, end) * viewport.scale > Self.clickSlop * 2 else { return }
+        if let landing {
+            if let link = board.connect(from, landing.id, fromSide: side, toSide: landing.side) {
+                selection = .link(link.id)
+            }
+            return
+        }
+        if board.item(at: end) != nil { return }       // back on the item it came from
+        let facing = BoardSide.facing(start, from: end)
+        let size = BoardItem.noteSize
+        // The note's side toward the line's tail lies where it was let go.
+        let middle = CGPoint(x: end.x - facing.outward.dx * size.width / 2,
+                             y: end.y - facing.outward.dy * size.height / 2)
+        var made: String?
+        board.together { b in
+            guard let note = b.addNote("", at: CGPoint(x: middle.x - size.width / 2, y: middle.y - size.height / 2))
+            else { return }
+            made = note.id
+            if b.connect(from, note.id, fromSide: side, toSide: facing) == nil { made = nil }
+        }
+        if let made { beginEditing(made) }
+    }
+
+    // MARK: sections
+
+    /// The section whose name is under *point*, the topmost; nil while a
+    /// view fills the window.
+    func sectionLabel(at point: CGPoint) -> BoardItem? {
+        guard focused == nil else { return nil }
+        return shown.items.last { $0.isSection && BoardRender.sectionLabel($0).contains(point) }
+    }
+
+    /// The first "Section 1", "Section 2"... not yet on the board.
+    var nextSectionName: String {
+        let taken = Set(board.items.filter(\.isSection).map(\.title))
+        var n = 1
+        while taken.contains("Section \(n)") { n += 1 }
+        return "Section \(n)"
+    }
+
+    /// A new section filling *frame*, its name open to be typed. Nil when the
+    /// board is full.
+    @discardableResult
+    mutating func addSection(_ frame: CGRect) -> BoardItem? {
+        guard focused == nil else { return nil }
+        commitEditing()
+        let section = BoardItem.section(nextSectionName, frame: frame)
+        guard board.add(section) else { return nil }
+        tool = .select
+        selection = .item(section.id)
+        beginWords(section.id)
+        return section
+    }
+
+    /// What is selected put in a new section drawn round it, with room for
+    /// its name: ONE step, the name open to be typed.
+    @discardableResult
+    mutating func sectionAroundSelection() -> BoardItem? {
+        let frames = selectedIDs.compactMap { board.item($0)?.frame }
+        guard let first = frames.first else { return nil }
+        let box = frames.dropFirst().reduce(first) { $0.union($1) }
+        let m = BoardItem.sectionMargin
+        return addSection(CGRect(x: box.minX - m, y: box.minY - BoardItem.sectionTop,
+                                 width: box.width + 2 * m, height: box.height + m + BoardItem.sectionTop))
+    }
+
+    // MARK: comments
+
+    /// The comment tool: a press on a comment picks it as the cursor would;
+    /// anywhere else a comment is begun there, pinned to what is under it,
+    /// and the tool is put down.
+    private mutating func pressToComment(at point: CGPoint, screen: CGPoint, clickCount: Int, extend: Bool) {
+        tool = .select
+        if let item = board.item(at: point), item.isComment {
+            pressToSelect(at: point, screen: screen, clickCount: clickCount, extend: extend)
+            return
+        }
+        selection = nil
+        editing = .newComment(at: point, on: board.pinTarget(at: point))
+        editText = ""
+    }
+
+    /// Type a section's name or a comment's words.
+    mutating func beginWords(_ id: String) {
+        commitEditing()
+        guard let item = board.item(id), item.isSection || item.isComment else { return }
+        editing = .words(id)
+        editText = item.title
+        selection = .item(id)
+        tool = .select
+    }
+
+    /// The section or comment being typed in, and for a new comment where it
+    /// will be pinned.
+    var editingWords: (item: BoardItem?, pin: CGPoint)? {
+        switch editing {
+        case .words(let id):
+            guard let item = shown.item(id) else { return nil }
+            return (item, item.pin)
+        case .newComment(let at, _):
+            return (nil, at)
+        default:
+            return nil
+        }
+    }
+
+    /// The comment whose words are shown beside it: the one selected, else the
+    /// one under the pointer at *screen*.
+    func commentShown(hover screen: CGPoint?) -> BoardItem? {
+        guard editing == nil, gesture == nil || isMovingComment else { return nil }
+        if let item = selectedItem, item.isComment { return item }
+        guard let screen, let item = shown.item(at: viewport.toBoard(screen)), item.isComment else { return nil }
+        return item
+    }
+
+    private var isMovingComment: Bool {
+        if case .move(let ids, _, _, _) = gesture { return ids.count == 1 && board.item(ids[0])?.isComment == true }
+        return false
+    }
+
+    // MARK: 3D models
+
+    /// The 3D model two fingers at *screen* would turn: the one that fills the
+    /// window, or the selected one under the pointer. A model not selected is
+    /// scrolled past, so the board still pans over it.
+    func turnable(at screen: CGPoint) -> BoardItem? {
+        guard editing == nil, gesture == nil else { return nil }
+        if let view = focusedView { return view.isModel ? view : nil }
+        guard let item = selectedItem, item.isModel, item.frame.contains(viewport.toBoard(screen)) else { return nil }
+        return item
+    }
+
+    /// Model *id* turned to face *toward*, drawn as *picture*: shown at once,
+    /// not yet a step (`finishTurn`).
+    mutating func turn(_ id: String, toward: SIMD3<Double>, picture: String) {
+        guard board.item(id)?.isModel == true else { return }
+        turning = Turn(id: id, toward: toward, picture: picture)
+    }
+
+    /// The way the model being turned faces now (or as it was left).
+    func facing(_ item: BoardItem) -> SIMD3<Double>? {
+        if let turning, turning.id == item.id { return turning.toward }
+        return item.model?.direction
+    }
+
+    /// The turn is over: the model faces where it was left and *picture* (a
+    /// file) is its picture, ONE step. Nil *picture* puts it back as it was.
+    @discardableResult
+    mutating func finishTurn(picture: String?) -> Bool {
+        guard let done = turning else { return false }
+        turning = nil
+        guard let picture else { return false }
+        return board.turnModel(done.id, toward: done.toward, picture: picture)
     }
 
     // MARK: arrows
@@ -1389,6 +1661,7 @@ struct BoardEditor {
     /// double-click the view, or choose the pen, to draw in it.
     @discardableResult
     mutating func addView(_ title: String, background: String? = nil, part: BoardPartRef? = nil,
+                          model: BoardModel? = nil,
                           size: CGSize = BoardItem.viewSize, visible: CGSize) -> BoardItem? {
         guard focused == nil else { return nil }
         commitEditing()
@@ -1399,7 +1672,8 @@ struct BoardEditor {
             let centre = openCentre(of: visible)
             origin = CGPoint(x: centre.x - size.width / 2, y: centre.y - size.height / 2)
         }
-        guard let view = board.addView(title, at: origin, size: size, background: background, part: part)
+        guard let view = board.addView(title, at: origin, size: size, background: background, part: part,
+                                       model: model)
         else { return nil }
         selection = .item(view.id)
         tool = .select
@@ -1407,12 +1681,12 @@ struct BoardEditor {
         return view
     }
 
-    /// ⌘N in the board window: a blank view, as Add View makes one. A view that
-    /// fills the window is put back first, so the new one is seen.
+    /// ⌘N in the board window: a note in the middle of the screen, open to
+    /// type in. A view that fills the window is put back first, so it is seen.
     @discardableResult
-    mutating func newView(visible: CGSize) -> BoardItem? {
+    mutating func newNote(visible: CGSize) -> BoardItem? {
         unfocus()
-        return addView("", visible: visible)
+        return addNoteAtCentre(of: visible)
     }
 
     /// Name the selected view.
@@ -1432,6 +1706,10 @@ struct BoardEditor {
         }
         if editing == nil, let (view, element) = selectedElement, element.kind == .text || element.kind == .dimension {
             beginEditing(element: element.id, in: view.id)
+            return true
+        }
+        if editing == nil, let item = selectedItem, item.isSection || item.isComment {
+            beginWords(item.id)
             return true
         }
         guard editing == nil, let note = selectedItem, note.kind == .note else { return false }
@@ -1484,6 +1762,26 @@ struct BoardEditor {
     /// Take the typed words into the board: one undo step, or none when they
     /// are what the note already said (a note left blank stays blank, and stays).
     mutating func commitEditing() {
+        if case .words(let id) = editing {
+            editing = nil
+            let words = Board.oneLine(editText).trimmingCharacters(in: .whitespaces)
+            guard let item = board.item(id) else { return }
+            if item.isComment, words.isEmpty {
+                // A comment with nothing to say is resolved.
+                board.delete(id)
+                if selectedIDs.contains(id) { selection = nil }
+            } else if !words.isEmpty {
+                board.setWords(id, words)
+            }
+            return
+        }
+        if case .newComment(let at, let on) = editing {
+            editing = nil
+            let words = Board.oneLine(editText).trimmingCharacters(in: .whitespaces)
+            let comment = BoardItem.comment(words, at: at, on: on)
+            if !words.isEmpty, board.add(comment) { selection = .item(comment.id) }
+            return
+        }
         if case .partName(let view, let id) = editing {
             // The part is renamed on every mark of it; an empty name lets this mark go.
             editing = nil
@@ -1534,6 +1832,14 @@ struct BoardEditor {
     /// Escape while typing: the words typed are thrown away and the note keeps
     /// what it said before.
     mutating func cancelEditing() {
+        if case .words = editing {
+            editing = nil
+            return
+        }
+        if case .newComment = editing {
+            editing = nil
+            return
+        }
         if case .element = editing {
             editing = nil
             return
@@ -1557,7 +1863,6 @@ struct BoardEditor {
         case .item, .items:
             let ids = selectedIDs
             done = board.delete(ids)
-            if let from = connectFrom, ids.contains(from) { connectFrom = nil }
         case .link(let id):
             done = board.disconnect(id)
         case .element(let view, let id):
@@ -1606,7 +1911,7 @@ struct BoardEditor {
             return board.sketch(view.id) { $0.replace(moved) }
         }
         guard editing == nil, cropping == nil, !selectedIDs.isEmpty else { return false }
-        return board.move(selectedIDs, by: CGSize(width: dx, height: dy))
+        return board.move(board.moving(selectedIDs), by: CGSize(width: dx, height: dy))
     }
 
     /// What is selected, for the clipboard; nil when nothing is.
@@ -1726,7 +2031,6 @@ struct BoardEditor {
             selection = board.item(view) == nil ? nil : .item(view)
         default: break
         }
-        if let from = connectFrom, board.item(from) == nil { connectFrom = nil }
     }
 
     /// Paint the selected notes: ONE step however many.

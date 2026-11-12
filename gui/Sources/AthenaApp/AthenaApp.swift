@@ -101,7 +101,7 @@ struct DesignCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button(newBoardView == nil ? "New Design" : "New View") {
+            Button(newBoardView == nil ? "New Design" : "New Note") {
                 if let newBoardView { newBoardView() } else { model.newDesign() }
             }
             .shortcut(.newDesign, in: keys)

@@ -40,6 +40,7 @@ extension Board {
             object["items"] = zip(items, self.items).map { item, source in
                 var item = item
                 item["sketch"] = nil
+                item["model"] = nil
                 if let sketch = source.sketch {
                     let texts = sketch.elements.filter { $0.kind == .text }
                         .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -90,9 +91,12 @@ extension Board {
         func count(_ n: Int, _ one: String) -> String? {
             n == 0 ? nil : "\(n) \(one)\(n == 1 ? "" : "s")"
         }
-        let parts = [count(items.filter(\.isView).count, "view"),
+        let parts = [count(items.filter(\.isModel).count, "model"),
+                     count(items.filter { $0.isView && !$0.isModel }.count, "view"),
                      count(items.filter { $0.kind == .note }.count, "note"),
                      count(items.filter { $0.kind == .photo }.count, "photo"),
+                     count(items.filter(\.isSection).count, "section"),
+                     count(items.filter(\.isComment).count, "comment"),
                      count(links.count, "line")].compactMap { $0 }
         return parts.isEmpty ? "Empty" : parts.joined(separator: ", ")
     }

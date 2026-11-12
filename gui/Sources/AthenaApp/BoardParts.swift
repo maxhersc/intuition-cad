@@ -180,3 +180,119 @@ extension AppModel {
         return sources
     }
 }
+
+// MARK: - 3D models on the board
+//
+// A 3D model is a view whose picture is drawn from the part's mesh and can be
+// turned: select it and move two fingers over it (or open it with a
+// double-click). While it turns, each picture is drawn in memory
+// (`CanvasRender.livePictures`); a moment after the fingers stop, the last one
+// is written to the board's folder and becomes the view's picture, ONE undo
+// step, so the board, its PNG and the agent all see the part as it was left.
+
+/// What a 3D model on the board is drawn from: the mesh file, and the
+/// direction it is seen from (kernel axes, from the part toward the eye; Z is
+/// always up the picture).
+struct BoardModel: Codable, Hashable {
+    var mesh: String
+    var toward: [Double]
+
+    init(mesh: String, toward: SIMD3<Double> = SIMD3(PartMesh.reviewDirection)) {
+        self.mesh = mesh
+        self.toward = [toward.x, toward.y, toward.z]
+    }
+
+    var direction: SIMD3<Double> {
+        guard toward.count == 3 else { return SIMD3(PartMesh.reviewDirection) }
+        let v = SIMD3(toward[0], toward[1], toward[2])
+        let length = simd_length(v)
+        return length > 1e-6 && length.isFinite ? v / length : SIMD3(PartMesh.reviewDirection)
+    }
+
+    /// How far a model turns per point the fingers move, in radians.
+    static let turnPerPoint = 0.008
+    /// It is never looked at from straight above or below, where "up" has no
+    /// meaning and the turntable would spin about the line of sight.
+    static let steepest = 1.45
+
+    /// *toward* after the fingers move *delta* points: across turns it about
+    /// the vertical, up and down tips it toward or away. The part follows the
+    /// fingers, as it does in the part's pane.
+    static func turned(_ toward: SIMD3<Double>, by delta: CGSize) -> SIMD3<Double> {
+        let azimuth = atan2(toward.y, toward.x) - delta.width * turnPerPoint
+        let elevation = min(max(asin(min(max(toward.z, -1), 1)) + delta.height * turnPerPoint, -steepest), steepest)
+        return SIMD3(cos(elevation) * cos(azimuth), cos(elevation) * sin(azimuth), sin(elevation))
+    }
+}
+
+/// Draws one mesh (or one body of it) from any direction, keeping the scene
+/// between pictures so a turn redraws quickly. The camera is fitted to the
+/// part's bounding sphere, so it stays the same size however it is turned.
+@MainActor
+final class BoardModelRenderer {
+    private static var recent: [(key: String, renderer: BoardModelRenderer)] = []
+
+    /// The renderer for *mesh* (only *body*, when named); nil when the mesh
+    /// is gone or draws nothing.
+    static func shared(mesh: String, body: String?) -> BoardModelRenderer? {
+        let key = mesh + "|" + (body ?? "")
+        if let hit = recent.first(where: { $0.key == key }) { return hit.renderer }
+        guard let bodies = PartMesh.cached(path: mesh) else { return nil }
+        let shown = body.map { name in bodies.filter { $0.name == name } } ?? bodies
+        guard !shown.isEmpty else { return nil }
+        let made = BoardModelRenderer(shown)
+        recent.append((key, made))
+        if recent.count > 3 { recent.removeFirst() }
+        return made
+    }
+
+    private let renderer = SCNRenderer(device: nil, options: nil)
+    private let eye: SCNNode?
+    private let centre: SIMD3<Float>
+    private let reach: Float
+
+    private init(_ bodies: [PartBody]) {
+        let scene = PartMesh.scene(bodies)
+        renderer.scene = scene
+        eye = scene.rootNode.childNode(withName: "camera", recursively: false)
+        renderer.pointOfView = eye
+        let (low, high) = PartMesh.bounds(bodies)
+        centre = (low + high) / 2
+        reach = max(simd_length(high - low) / 2, 1)
+    }
+
+    /// The part seen from *toward*, *size* pixels.
+    func image(toward: SIMD3<Double>, size: CGSize) -> NSImage {
+        // Kernel coordinates stood upright, as `PartMesh.scene` stands the part.
+        func upright(_ v: SIMD3<Float>) -> SCNVector3 { SCNVector3(CGFloat(v.x), CGFloat(v.z), CGFloat(-v.y)) }
+        let t = SIMD3<Float>(Float(toward.x), Float(toward.y), Float(toward.z))
+        eye?.position = upright(centre + simd_normalize(t) * reach * 3)
+        eye?.look(at: upright(centre), up: upright(SIMD3(0, 0, 1)), localFront: SCNVector3(0, 0, -1))
+        return renderer.snapshot(atTime: 0, with: size, antialiasingMode: .multisampling4X)
+    }
+}
+
+extension BoardParts {
+    /// The side of a model's picture, in pixels.
+    static let modelEdge = 800.0
+
+    /// *image* written as a PNG in the board's folder; its path, or nil.
+    static func write(_ image: NSImage, named stem: String) -> String? {
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+        let folder = BoardPhotos.folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("\(stem)-\(UUID().uuidString).png")
+        guard (try? png.write(to: url)) != nil else { return nil }
+        return url.path
+    }
+
+    /// A model's picture from *model*'s direction (only *body*, when named),
+    /// written to the board's folder: its path, or nil.
+    @MainActor
+    static func modelPicture(_ model: BoardModel, body: String?) -> String? {
+        guard let renderer = BoardModelRenderer.shared(mesh: model.mesh, body: body) else { return nil }
+        let image = renderer.image(toward: model.direction, size: CGSize(width: modelEdge, height: modelEdge))
+        return write(image, named: "model")
+    }
+}
