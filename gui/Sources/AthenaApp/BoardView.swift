@@ -207,7 +207,7 @@ struct BoardWindow: View {
             Spacer(minLength: 0)
             ZStack(alignment: .bottom) {
                 HStack(alignment: .bottom) {
-                    ZoomControl(editor: $editor, size: size, fit: { fitRequest += 1 })
+                    ZoomKeys(editor: $editor, size: size, fit: { fitRequest += 1 })
                     Spacer()
                     if !model.hasVision {
                         Label("The models running now can't look at pictures: only your notes' words are read.",
@@ -274,14 +274,8 @@ struct ToolPalette: View {
     }
 
     private func icon(_ symbol: String, chosen: Bool = false) -> some View {
-        Group {
-            if symbol == BoardTool.select.symbol {
-                Glyph(shape: PointerShape(), width: 19, height: 19, lineWidth: chosen ? 1.6 : 1.35)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: chosen ? .semibold : .regular))
-            }
-        }
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: chosen ? .semibold : .regular))
         .frame(width: 34, height: 34)
         .foregroundStyle(chosen ? Color(nsColor: .textBackgroundColor) : .primary)
         .background(chosen ? Color.primary : .clear, in: .circle)
@@ -353,34 +347,22 @@ struct ModelMenuItems: View {
     }
 }
 
-struct ZoomControl: View {
+/// The keys that zoom the board and show all of it. There is no button for
+/// them and no zoom to read: two fingers and a pinch are how the board moves.
+struct ZoomKeys: View {
     @Environment(AppModel.self) private var model
     @Binding var editor: BoardEditor
     let size: CGSize
     let fit: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button { zoom(1 / 1.25) } label: { Image(systemName: "minus").frame(width: 30, height: 30) }
-                .help("Zoom out" + model.shortcuts.hint(.boardZoomOut))
-                .shortcut(.boardZoomOut, in: model.shortcuts)
-                .accessibilityLabel("Zoom out")
-            Button { zoom(1.25) } label: { Image(systemName: "plus").frame(width: 30, height: 30) }
-                .help("Zoom in" + model.shortcuts.hint(.boardZoomIn))
-                .shortcut(.boardZoomIn, in: model.shortcuts)
-                .accessibilityLabel("Zoom in")
+        ZStack {
+            Button("Zoom Out") { zoom(1 / 1.25) }.shortcut(.boardZoomOut, in: model.shortcuts)
+            Button("Zoom In") { zoom(1.25) }.shortcut(.boardZoomIn, in: model.shortcuts)
+            Button("Show the Whole Board", action: fit).shortcut(.boardFit, in: model.shortcuts)
         }
-        .buttonStyle(.plain)
-        .font(.system(size: 13, weight: .medium))
-        .padding(.horizontal, 6)
-        .frame(height: 40)
-        .glassEffect(.regular, in: .capsule)
-        .background {
-            // Show the whole board: a key, not a button (the zoom is not shown).
-            Button("Show the Whole Board", action: fit)
-                .shortcut(.boardFit, in: model.shortcuts)
-                .hidden()
-        }
+        .hidden()
+        .allowsHitTesting(false)
     }
 
     private func zoom(_ factor: Double) {
@@ -1249,8 +1231,10 @@ struct BoardSurface: View {
             cg.setStrokeColor(accent)
             cg.setLineWidth(BoardRender.lineWidth)
             cg.setLineCap(.round)
-            cg.addLines(between: [arrow.from, arrow.to])
-            cg.addLines(between: CanvasRender.arrowHead(from: arrow.from, to: arrow.to))
+            cg.setLineJoin(.round)
+            let path = editor.pendingRoute ?? [arrow.from, arrow.to]
+            cg.addPath(BoardRoute.rounded(path))
+            cg.addLines(between: CanvasRender.arrowHead(from: path[path.count - 2], to: arrow.to))
             cg.strokePath()
         }
         if let draft = editor.sectionDraft {
@@ -1438,11 +1422,12 @@ struct BoardSurface: View {
                               cornerWidth: corner + 2, cornerHeight: corner + 2, transform: nil))
             cg.strokePath()
         }
-        if let link = editor.selectedLink, let (a, b) = board.ends(of: link) {
+        if let link = editor.selectedLink, let path = board.route(of: link) {
             cg.setLineWidth(6 / scale)
             cg.setLineCap(.round)
+            cg.setLineJoin(.round)
             cg.setStrokeColor(accent.copy(alpha: 0.4) ?? accent)
-            cg.addLines(between: [a, b])
+            cg.addPath(BoardRoute.rounded(path))
             cg.strokePath()
         }
         cg.setStrokeColor(accent)

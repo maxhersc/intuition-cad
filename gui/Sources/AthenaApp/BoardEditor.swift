@@ -46,7 +46,7 @@ enum BoardTool: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .select: "cursorarrow"
+        case .select: "pointer.arrow.ipad"
         case .note: "note.text"
         case .section: "square.dashed"
         case .comment: "bubble.left"
@@ -268,6 +268,17 @@ struct BoardEditor {
     private(set) var pendingArrow: (from: CGPoint, to: CGPoint)?
     /// The section being drawn with the section tool, in board points.
     private(set) var sectionDraft: CGRect?
+    /// The section a press landed in the open space of: picked if it is let go
+    /// without turning into a selection box.
+    private var clickedSection: String?
+    /// The corners of the line being pulled out of a dot, drawn as it will be
+    /// once let go: out of the side, round at right angles.
+    var pendingRoute: [CGPoint]? {
+        guard case .connector(_, let side)? = gesture, let arrow = pendingArrow else { return nil }
+        let path = BoardRoute.elbow(from: arrow.from, leaving: side, to: arrow.to, arriving: connectorTarget?.side)
+        return path.count > 1 ? path : nil
+    }
+
     /// The item and side a line pulled from a dot would land on if let go now.
     private(set) var connectorTarget: (id: String, side: BoardSide)?
 
@@ -414,7 +425,7 @@ struct BoardEditor {
         if tool == .select, board.link(near: point, reach: Board.linkReach / viewport.scale, pointed: true) != nil {
             return .link
         }
-        if board.item(at: point) != nil || sectionLabel(at: point) != nil { return .item }
+        if board.item(at: point) != nil || sectionHit(at: point) != nil { return .item }
         if tool == .select, board.link(near: point, reach: Board.linkReach / viewport.scale) != nil {
             return .link
         }
@@ -455,7 +466,7 @@ struct BoardEditor {
         }
         switch tool {
         case .section:
-            gesture = .section(start: point)
+            gesture = .section(start: lined(point))
         case .comment:
             pressToComment(at: point, screen: screen, clickCount: clickCount, extend: extend)
         case .select:
@@ -581,7 +592,7 @@ struct BoardEditor {
             return
         }
         // A section is picked by its name; its open space is the board's.
-        if let section = sectionLabel(at: point) {
+        if let section = sectionHit(at: point) {
             let taken = selectedIDs
             if extend {
                 selection = .of(taken.contains(section.id) ? taken.filter { $0 != section.id } : taken + [section.id])
@@ -598,6 +609,9 @@ struct BoardEditor {
             selection = .link(link.id)
             return
         }
+        // Let go without a drag, a click in a section's open space picks the
+        // section; dragged, it is a selection box.
+        clickedSection = extend ? nil : sectionBody(at: point)?.id
         if clickCount >= 2, !extend {
             selection = nil
             addNote(at: CGPoint(x: point.x - BoardItem.noteSize.width / 2,
@@ -1093,8 +1107,10 @@ struct BoardEditor {
         case .section(let start):
             guard sectionDraft != nil || hypot(point.x - start.x, point.y - start.y) * viewport.scale > Self.clickSlop
             else { return }
-            sectionDraft = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
-                                  width: abs(point.x - start.x), height: abs(point.y - start.y))
+            // Its far corner lines up with the other items' edges and middles.
+            let end = lined(point)
+            sectionDraft = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
+                                  width: abs(end.x - start.x), height: abs(end.y - start.y))
         case .connector(let from, let side):
             guard let item = board.item(from) else { return }
             let start = side.point(of: item.frame)
@@ -1108,7 +1124,11 @@ struct BoardEditor {
             }
         case .resize(let id, let frame, let corner, let moved):
             guard let item = board.item(id) else { return }
-            let resized = Self.resize(frame, corner: corner, to: point, keepingAspect: item.keepsProportions)
+            // The corner being dragged lines up with the other items (a photo or
+            // model keeps its proportions, so it is not nudged off them).
+            let target = item.keepsProportions ? point : lined(point, excluding: [id])
+            if item.keepsProportions { guides = [] }
+            let resized = Self.resize(frame, corner: corner, to: target, keepingAspect: item.keepsProportions)
             guard moved || hypot(resized.width - frame.width, resized.height - frame.height)
                     * viewport.scale > Self.clickSlop else { return }
             self.gesture = .resize(id: id, frame: frame, corner: corner, moved: true)
@@ -1166,6 +1186,7 @@ struct BoardEditor {
         let arrow = pendingArrow
         defer {
             editOnClick = nil
+            clickedSection = nil
             gesture = nil
             preview = nil
             marquee = nil
@@ -1198,6 +1219,8 @@ struct BoardEditor {
             if let first = ids.first, first == editOnClick { beginEditing(first) }
         case .point(let start):
             if let arrow { finishArrow(from: start, to: arrow.to) }
+        case .marquee:
+            if marquee == nil, let id = clickedSection { selection = .item(id) }
         case .connector(let from, let side):
             if let arrow { finishConnector(from: from, side: side, to: arrow.to, landing: connectorTarget) }
         case .section(let start):
@@ -1324,6 +1347,37 @@ struct BoardEditor {
     func sectionLabel(at point: CGPoint) -> BoardItem? {
         guard focused == nil else { return nil }
         return shown.items.last { $0.isSection && BoardRender.sectionLabel($0).contains(point) }
+    }
+
+    /// What a press picks a section by: its name, or its edge. A click inside
+    /// is the board's, unless nothing is there (`sectionBody`).
+    func sectionHit(at point: CGPoint) -> BoardItem? {
+        guard focused == nil else { return nil }
+        let slop = 5 / viewport.scale
+        return shown.items.last { section in
+            guard section.isSection else { return false }
+            if BoardRender.sectionLabel(section).insetBy(dx: -slop, dy: -slop).contains(point) { return true }
+            return section.frame.insetBy(dx: -slop, dy: -slop).contains(point)
+                && !section.frame.insetBy(dx: slop, dy: slop).contains(point)
+        }
+    }
+
+    /// The topmost section with *point* anywhere inside it.
+    func sectionBody(at point: CGPoint) -> BoardItem? {
+        guard focused == nil else { return nil }
+        return shown.items.last { $0.isSection && $0.frame.contains(point) }
+    }
+
+    /// *point* moved onto the lines of the other items it is near, as the edge of
+    /// something being moved is; the guides it lines up on are noted. Unmoved
+    /// while Command is held.
+    private mutating func lined(_ point: CGPoint, excluding: Set<String> = []) -> CGPoint {
+        guard snapping else { guides = []; return point }
+        let others = board.items.filter { !$0.isComment && !excluding.contains($0.id) }.map(\.frame)
+        let (offset, found) = BoardSnap.snap(CGRect(origin: point, size: .zero), to: others,
+                                             reach: BoardSnap.reach / viewport.scale)
+        guides = found
+        return CGPoint(x: point.x + offset.width, y: point.y + offset.height)
     }
 
     /// The first "Section 1", "Section 2"... not yet on the board.

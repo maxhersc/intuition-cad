@@ -156,4 +156,77 @@ struct BoardSectionTests {
         let alone = try #require(pastedAlone)
         #expect(editor.board.item(alone[0])?.on == nil)
     }
+
+    // MARK: lining up, and picking one again
+
+    @Test func aSectionBeingDrawnCatchesOnTheOtherItemsEdges() throws {
+        var (editor, a, _) = Self.editor()
+        editor.setTool(.section)
+        editor.press(at: CGPoint(x: 50, y: 50))
+        editor.drag(to: CGPoint(x: a.frame.maxX + 4, y: a.frame.maxY + 3))      // near A's right and bottom
+        let draft = try #require(editor.sectionDraft)
+        #expect(draft.maxX == a.frame.maxX && draft.maxY == a.frame.maxY, "its corner lines up with the note")
+        #expect(!editor.guides.isEmpty, "and the lines it caught on are drawn")
+        editor.release()
+        #expect(try #require(editor.board.items.first { $0.isSection }).frame.maxX == a.frame.maxX)
+    }
+
+    @Test func commandHeldDrawsWhereThePointerIs() throws {
+        var (editor, a, _) = Self.editor()
+        editor.snapping = false
+        editor.setTool(.section)
+        editor.press(at: CGPoint(x: 50, y: 50))
+        editor.drag(to: CGPoint(x: a.frame.maxX + 4, y: a.frame.maxY + 3))
+        #expect(editor.sectionDraft?.maxX == a.frame.maxX + 4 && editor.guides.isEmpty)
+    }
+
+    @Test func resizingASectionCatchesOnEdgesToo() throws {
+        var (editor, a, _) = Self.editor()
+        let added = editor.addSection(CGRect(x: 40, y: 20, width: 200, height: 150))
+        let section = try #require(added)
+        editor.commitEditing()
+        let corner = BoardEditor.Corner.bottomRight.point(of: section.frame)
+        editor.press(at: corner)
+        editor.drag(to: CGPoint(x: a.frame.maxX + 3, y: a.frame.maxY + 40))
+        #expect(editor.shown.item(section.id)?.frame.maxX == a.frame.maxX, "the dragged corner lines up with the note")
+        editor.release()
+        #expect(editor.board.item(section.id)?.frame.maxX == a.frame.maxX)
+    }
+
+    @Test func aSectionCanBePickedAgainByItsNameItsEdgeOrAClickInside() throws {
+        var (editor, _, _) = Self.editor()
+        let frame = CGRect(x: 40, y: 400, width: 300, height: 220)
+        let added = editor.addSection(frame)
+        let section = try #require(added)
+        editor.commitEditing()
+        let label = BoardRender.sectionLabel(section)
+        for (what, point) in [("name", CGPoint(x: label.midX, y: label.midY)),
+                              ("edge", CGPoint(x: frame.midX, y: frame.minY + 1)),
+                              ("side", CGPoint(x: frame.maxX - 2, y: frame.midY)),
+                              ("open space", CGPoint(x: frame.midX, y: frame.maxY - 40))] {
+            BoardEditorTests.click(&editor, 900, 900)                          // let go of it
+            #expect(editor.selection == nil, "nothing is selected before the \(what)")
+            BoardEditorTests.click(&editor, point.x, point.y)
+            #expect(editor.selection == .item(section.id), "picked by its \(what)")
+        }
+    }
+
+    @Test func draggingInsideASectionStillMakesASelectionBox() throws {
+        var (editor, _, _) = Self.editor()
+        let frame = CGRect(x: 40, y: 400, width: 300, height: 220)
+        let added = editor.addSection(frame)
+        let section = try #require(added)
+        editor.commitEditing()
+        BoardEditorTests.click(&editor, 900, 900)
+        let before = editor.board.item(section.id)?.frame
+        editor.press(at: CGPoint(x: 100, y: 500))
+        editor.drag(to: CGPoint(x: 200, y: 560))
+        #expect(editor.marquee != nil, "a drag from open space is a selection box")
+        editor.release()
+        #expect(editor.board.item(section.id)?.frame == before && editor.selection != .item(section.id))
+    }
+
+    @Test func theSelectToolIsTheSystemPointer() {
+        #expect(BoardTool.select.symbol == "pointer.arrow.ipad")
+    }
 }

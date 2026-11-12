@@ -216,21 +216,3 @@ struct PanelGlyph: View {
         .accessibilityHidden(true)
     }
 }
-
-/// The board's select tool, as Figma draws its move tool: a pointer leaning to
-/// the left, its tip at the top, a short tail out of the notch at the bottom.
-nonisolated struct PointerShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let p = grid(rect, 16, 16)
-        var path = Path()
-        path.move(to: p(3.6, 1.8))
-        path.addLine(to: p(3.6, 13.4))
-        path.addLine(to: p(6.6, 10.6))
-        path.addLine(to: p(8.7, 14.9))
-        path.addLine(to: p(10.6, 14.0))
-        path.addLine(to: p(8.5, 9.8))
-        path.addLine(to: p(12.6, 9.8))
-        path.closeSubpath()
-        return path
-    }
-}
