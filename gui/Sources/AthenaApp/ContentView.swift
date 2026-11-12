@@ -131,12 +131,10 @@ struct ContentView: View {
         // moves with it. A view laid over the title bar would not do: the
         // toolbar takes the clicks.
         .toolbar(removing: .sidebarToggle)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                SidebarToggle()
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
+        // A toolbar item at `.navigation` lands at the sidebar's edge, a long
+        // way from the window buttons. A titlebar accessory on the leading
+        // side is placed right after them, wherever the sidebar's edge is.
+        .background(TitlebarToggle())
     }
 
     private var designDetail: some View {
@@ -276,7 +274,7 @@ struct SidebarToggle: View {
         Button {
             withAnimation(.smooth) { model.sidebarHidden.toggle() }
         } label: {
-            Glyph(shape: SidebarShape(side: .leading), width: 21, height: 18)
+            PanelGlyph(side: .leading)
                 .foregroundStyle(.secondary)
                 .frame(width: 32, height: 28)
                 .contentShape(.rect)
@@ -284,6 +282,33 @@ struct SidebarToggle: View {
         .buttonStyle(.plain)
         .help((model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar") + model.shortcuts.hint(.toggleSidebar))
         .accessibilityLabel(model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar")
+    }
+}
+
+/// Puts the sidebar toggle in the window's title bar just right of the close,
+/// minimise and zoom buttons, as a leading titlebar accessory. Installed once
+/// per window.
+struct TitlebarToggle: NSViewRepresentable {
+    @Environment(AppModel.self) private var model
+
+    static let identifier = NSUserInterfaceItemIdentifier("athena.sidebarToggle")
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let model = model
+        DispatchQueue.main.async {
+            guard let window = view.window,
+                  !window.titlebarAccessoryViewControllers.contains(where: { $0.view.identifier == Self.identifier })
+            else { return }
+            let host = NSHostingController(rootView: SidebarToggle().environment(model))
+            host.view.identifier = Self.identifier
+            host.view.frame = NSRect(x: 0, y: 0, width: 34, height: 28)
+            let accessory = NSTitlebarAccessoryViewController()
+            accessory.view = host.view
+            accessory.layoutAttribute = .leading
+            window.addTitlebarAccessoryViewController(accessory)
+        }
     }
 }
 

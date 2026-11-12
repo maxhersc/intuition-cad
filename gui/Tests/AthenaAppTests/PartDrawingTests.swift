@@ -389,9 +389,9 @@ struct GlyphTests {
         #expect(sidebar.contains("Glyph(shape: SearchShape(), width: 17, height: 17)"))
         #expect(!sidebar.contains("\"square.and.pencil\"") && !sidebar.contains("\"magnifyingglass\""))
         let content = try PartDrawingTests.source("ContentView.swift")
-        #expect(content.contains("SidebarShape(side: .leading)") && !content.contains("\"sidebar.leading\""))
+        #expect(content.contains("PanelGlyph(side: .leading)") && !content.contains("\"sidebar.leading\""))
         let view = try PartDrawingTests.source("DesignView.swift")
-        #expect(view.contains("SidebarShape(side: .trailing)") && !view.contains("\"sidebar.trailing\""))
+        #expect(view.contains("PanelGlyph(side: .trailing)") && !view.contains("\"sidebar.trailing\""))
     }
 
     @Test func theIconsDraw() throws {
