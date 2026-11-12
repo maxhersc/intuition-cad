@@ -734,7 +734,7 @@ struct EmptyBoard: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "square.on.square.dashed")
+            Image(systemName: "scribble.variable")
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(.secondary)
             Text("Your board")
