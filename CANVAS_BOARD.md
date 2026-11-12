@@ -788,16 +788,16 @@ The owner's direction: the board is where the user lays out what the part
 should be LIKE, to give the agents direction, not where the object is drawn.
 So the window was cut down to what serves that:
 
-- **Tools.** The palette is one capsule: select (a pointer drawn as Figma's
-  move tool, `PointerShape`), note, a 3D model, a photo. The drawing tools
+- **Tools.** The palette is one capsule: select (the system symbol
+  `pointer.arrow.ipad`), note, a 3D model, a photo. The drawing tools
   (pen, line, rectangle, ellipse, arrow, text, dimension, eraser) and the
   Connect tool are gone from it, and their letter keys pick nothing
   (`BoardTool.offered`). The drawing code itself stays, because views
   sketched before still open, draw and send as they did.
 - **Snapping is always on.** The Auto Align switch is gone; Command held
   while dragging still puts a thing exactly where it is.
-- **No zoom percentage.** The minus and plus stay; Show the Whole Board is
-  its key alone (⌘0).
+- **No zoom percentage, no zoom buttons.** Two fingers pan and a pinch zooms;
+  the zoom and Show the Whole Board (⌘0) keys stay (`ZoomKeys`, hidden).
 - **3D models.** The cube button adds a model of a part in the project
   (this design, one of its bodies, or another design), named after its
   design. It is a `drawing` item whose picture is drawn from the mesh (`BoardModelRenderer`, fitted to
@@ -820,6 +820,18 @@ So the window was cut down to what serves that:
 Not verified: the turn's direction and speed and the dots' size and gap on a
 trackpad (the arithmetic is tested, the feel is the owner's); a model of a
 very large mesh turning smoothly (each step is one SceneKit snapshot).
+
+### Arrows as Figma draws them, and sections that line up (2026-11-12)
+
+- A line out of a dot is an **elbow** (`BoardRoute`, `Board.route(of:)`): out of
+  its side, round at right angles, into the side it lands on; going round when
+  the far end is behind, and while it is pulled (`BoardEditor.pendingRoute`) it
+  is drawn the same way. It is picked anywhere along its bends. A line with no
+  sides (older boards, a pointed arrow) stays straight.
+- A **section** being drawn or resized lines its far corner up with the other
+  items' edges and middles (guides drawn, ⌘ held does not), and can be picked
+  again by its name, its edge, or a click in its open space (a drag from open
+  space is still a selection box).
 
 ### Sections and comments (2026-11-12)
 

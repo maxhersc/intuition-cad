@@ -815,8 +815,8 @@ struct Board: Codable, Hashable {
     /// first, so a line under a note does not take the click.
     func link(near point: CGPoint, reach: Double = Board.linkReach, pointed: Bool? = nil) -> BoardLink? {
         links.compactMap { link -> (BoardLink, Double)? in
-            guard pointed == nil || link.isPointed == pointed, let (a, b) = ends(of: link) else { return nil }
-            let d = BoardGeometry.distance(from: point, toSegment: a, b)
+            guard pointed == nil || link.isPointed == pointed, let path = route(of: link) else { return nil }
+            let d = BoardRoute.distance(from: point, to: path)
             return d <= reach ? (link, d) : nil
         }.min { $0.1 < $1.1 }?.0
     }
@@ -848,6 +848,22 @@ struct Board: Codable, Hashable {
         let start = pinA ?? BoardGeometry.edge(of: a.frame, toward: pinB ?? b.centre)
         let end = pinB ?? BoardGeometry.edge(of: b.frame, toward: pinA ?? a.centre)
         return CanvasElement.gap(start, end) >= CanvasElement.minimumExtent ? (start, end) : nil
+    }
+
+    /// The corners of the line drawn for *link*. One that came out of a dot goes
+    /// as Figma's connectors do: straight out of its side, round at right
+    /// angles, straight into the side it lands on (a side not chosen is the one
+    /// facing the other end). Any other is the straight line `ends(of:)` gives.
+    func route(of link: BoardLink) -> [CGPoint]? {
+        guard let (first, last) = ends(of: link) else { return nil }
+        guard !link.isPointed, link.fromSide != nil || link.toSide != nil,
+              let a = item(link.from), let b = item(link.to) else { return [first, last] }
+        let leaving = link.fromSide ?? BoardSide.facing(link.toSide?.point(of: b.frame) ?? b.centre, from: a.centre)
+        let start = leaving.point(of: a.frame)
+        let arriving = link.toSide ?? BoardSide.facing(start, from: b.centre)
+        let path = BoardRoute.elbow(from: start, leaving: leaving, to: arriving.point(of: b.frame),
+                                    arriving: arriving)
+        return path.count > 1 ? path : [first, last]
     }
 
     /// The items' bounding box plus a margin: the part of the board the picture

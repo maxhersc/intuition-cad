@@ -167,22 +167,24 @@ enum BoardRender {
     static let pinRadius = 3.5
 
     static func draw(_ link: BoardLink, on board: Board, in context: CGContext) {
-        guard let (start, end) = board.ends(of: link) else { return }
+        guard let path = board.route(of: link), let start = path.first, let end = path.last, path.count > 1
+        else { return }
         context.saveGState()
         defer { context.restoreGState() }
         context.setLineCap(.round)
         context.setLineJoin(.round)
-        let head = link.arrow ? CanvasRender.arrowHead(from: start, to: end) : []
+        let shape = BoardRoute.rounded(path)
+        let head = link.arrow ? CanvasRender.arrowHead(from: path[path.count - 2], to: end) : []
         if link.isPointed {
             context.setStrokeColor(paper)
             context.setLineWidth(lineWidth + haloWidth)
-            context.addLines(between: [start, end])
+            context.addPath(shape)
             if !head.isEmpty { context.addLines(between: head) }
             context.strokePath()
         }
         context.setStrokeColor(lineColour)
         context.setLineWidth(lineWidth)
-        context.addLines(between: [start, end])
+        context.addPath(shape)
         context.strokePath()
         if !head.isEmpty {
             context.addLines(between: head)
@@ -201,7 +203,7 @@ enum BoardRender {
         ]
         let text = NSAttributedString(string: label, attributes: attributes)
         let size = text.size()
-        let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        let middle = BoardRoute.middle(of: path)
         let box = CGRect(x: middle.x - size.width / 2 - 4, y: middle.y - size.height / 2 - 2,
                          width: size.width + 8, height: size.height + 4)
         // Paper behind the words, so the line does not run through them.
