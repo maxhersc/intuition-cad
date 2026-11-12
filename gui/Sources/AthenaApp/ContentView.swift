@@ -5,28 +5,28 @@ import SwiftUI
 /// the message box and code blocks sit on, so they read against it.
 enum Ground {
     /// The window's own colour, as Linear's: what the sidebar and the title bar
-    /// are drawn on, a little darker than the panel and tinted blue-grey.
+    /// are drawn on: Linear's own outer black, #09090A, sampled from its window.
     static let window = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.047, green: 0.051, blue: 0.063, alpha: 1)
+            ? NSColor(srgbRed: 9 / 255, green: 9 / 255, blue: 10 / 255, alpha: 1)
             : NSColor(srgbRed: 0.949, green: 0.953, blue: 0.961, alpha: 1)
     })
-    /// The panel set into the window (the chat, the library): lighter than the
-    /// window in the dark, white in the light.
+    /// The panel set into the window (the chat, the pages): Linear's inner
+    /// window, #121213 (white in the light).
     static let chat = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.075, green: 0.078, blue: 0.090, alpha: 1)
+            ? NSColor(srgbRed: 18 / 255, green: 18 / 255, blue: 19 / 255, alpha: 1)
             : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     })
     static let raised = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.115, green: 0.120, blue: 0.137, alpha: 1)
+            ? NSColor(srgbRed: 27 / 255, green: 27 / 255, blue: 29 / 255, alpha: 1)
             : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     })
     /// The lines under the title bar and between the chat and the part: a
     /// hairline the system's separator makes too faint to see on this ground.
     static let line = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.09) : NSColor(white: 0, alpha: 0.09)
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 33 / 255, green: 34 / 255, blue: 36 / 255, alpha: 1) : NSColor(white: 0, alpha: 0.09)
     })
 }
 
