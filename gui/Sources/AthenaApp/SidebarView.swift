@@ -611,7 +611,7 @@ struct DesignRow<MenuItems: View>: View {
         switch design.status {
         // A running design shows nothing here: its conversation says so.
         case .waiting where working:
-            Circle().fill(.blue).frame(width: 7, height: 7)
+            Circle().fill(Color.primary).frame(width: 7, height: 7)
                 .help("Needs your answer")
         case .paused where working:
             Image(systemName: "pause.fill").font(.caption2).foregroundStyle(.secondary)

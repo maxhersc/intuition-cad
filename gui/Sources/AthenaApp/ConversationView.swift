@@ -408,7 +408,7 @@ struct QuestionCard: View {
                     .fontWeight(.medium)
                     .foregroundStyle(answered ? .secondary : .primary)
                 Spacer()
-                if !answered { Circle().fill(.blue).frame(width: 7, height: 7) }
+                if !answered { Circle().fill(Color.primary).frame(width: 7, height: 7) }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

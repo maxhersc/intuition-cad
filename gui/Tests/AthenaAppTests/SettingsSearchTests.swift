@@ -93,4 +93,21 @@ struct SettingsSearchTests {
         #expect(SettingsPane.allCases.map(\.rawValue) == ["general", "models", "shortcuts"])
         #expect(SettingsIndex.results("kernel").map(\.pane) == [.general], "the CAD status is in General")
     }
+
+    /// No source draws in the system's accent colour: not `Color.accentColor`,
+    /// not `NSColor.controlAccentColor`. (The mention blue and the picked
+    /// face's blue are fixed colours, and are not the accent.)
+    @Test func nothingUsesTheSystemAccentColour() throws {
+        let dir = ShortcutTests.sources
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        #expect(files.count > 20)
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for line in text.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                #expect(!line.contains("accentColor") && !line.contains("AccentColor"),
+                        "\(file.lastPathComponent) draws in the accent colour: \(line)")
+            }
+        }
+    }
 }
