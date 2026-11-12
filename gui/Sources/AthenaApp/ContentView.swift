@@ -116,6 +116,9 @@ struct ContentView: View {
                 }
             }
             .modifier(InsetPanel())
+            // With the sidebar away the panel's left edge gets the margin its
+            // right edge has, so the window's colour frames it evenly.
+            .padding(.leading, model.sidebarHidden ? InsetPanel.margin : 0)
         }
         // The window's own colour behind the sidebar and the title bar; the
         // chat or the library is a panel set into it (`InsetPanel`).
