@@ -70,12 +70,6 @@ struct AthenaApp: App {
         }
         .defaultSize(width: 760, height: 480)
 
-        Settings {
-            SettingsView()
-                .environment(model)
-                .font(baseFont)
-                .tint(.primary)
-        }
     }
 }
 
@@ -156,6 +150,12 @@ struct DesignCommands: Commands {
             Button("Run a Demo Design") { model.runDemo() }
                 .shortcut(.demo, in: keys)
                 .disabled(model.busySession != nil)
+        }
+        // Settings fill the window (`SettingsView`); the system's item opened a
+        // window of its own, and ⌘, is still the Mac's key for it.
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { model.showSettings = true }
+                .keyboardShortcut(",")
         }
         // Replaces the system's own Show/Hide Sidebar so there is one item,
         // with the shortcut most Mac apps use; the part's placements follow.

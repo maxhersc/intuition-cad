@@ -90,6 +90,16 @@ struct ContentView: View {
     }
 
     private var main: some View {
+        Group {
+            if model.showSettings {
+                SettingsView(back: { model.showSettings = false })
+            } else {
+                split
+            }
+        }
+    }
+
+    private var split: some View {
         NavigationSplitView(columnVisibility: columns) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 295, max: 400)
@@ -279,6 +289,9 @@ struct SidebarToggle: View {
                 .frame(width: 32, height: 28)
                 .contentShape(.rect)
         }
+        // Not in Settings, which has no sidebar to hide.
+        .opacity(model.showSettings ? 0 : 1)
+        .allowsHitTesting(!model.showSettings)
         .buttonStyle(.plain)
         .help((model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar") + model.shortcuts.hint(.toggleSidebar))
         .accessibilityLabel(model.sidebarHidden ? "Show Sidebar" : "Hide Sidebar")

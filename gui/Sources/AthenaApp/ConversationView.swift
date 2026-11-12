@@ -862,7 +862,6 @@ struct DetailRow: View {
 /// the pipeline process, the API key, or the CAD kernel. One banner at a time.
 struct StatusBanner: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -925,7 +924,7 @@ struct StatusBanner: View {
             Button { model.startBridge() } label: { Text("Restart").font(baseFont) }
         case .key:
             Button { model.runDemo() } label: { Text("Try the Demo").font(baseFont) }
-            Button { openSettings() } label: { Text("Open Settings").font(baseFont) }
+            Button { model.showSettings = true } label: { Text("Open Settings").font(baseFont) }
         case .kernelMissing:
             Button { model.refreshStatus() } label: { Text("Check Again").font(baseFont) }
         case nil:

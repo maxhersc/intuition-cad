@@ -135,7 +135,7 @@ struct SidebarView: View {
             }
             .padding(.top, -(SidebarPinned.fade + SidebarPinned.belowButton))
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                SettingsLink {
+                Button { model.showSettings = true } label: {
                     Label("Settings", systemImage: "gearshape")
                         .font(.system(size: 13))
                         .frame(maxWidth: .infinity, alignment: .leading)
