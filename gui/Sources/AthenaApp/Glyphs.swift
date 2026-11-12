@@ -24,30 +24,32 @@ nonisolated private func grid(_ rect: CGRect, _ w: CGFloat, _ h: CGFloat) -> (CG
     { x, y in CGPoint(x: rect.minX + x / w * rect.width, y: rect.minY + y / h * rect.height) }
 }
 
-/// New design, in the compose manner of Codex's new-thread icon: a rounded
-/// page whose top right corner is left open, and a slim pencil coming in
-/// through it, its point near the middle of the page.
+/// New design, as the compose icon of Apple's own apps is drawn: a heavy
+/// rounded page open at its top right, and a slim pencil on the diagonal in
+/// the opening, its end at the page's corner. Meant for a stroke of about
+/// 1.25 pt in a 17 pt box (`Glyph(lineWidth:)`); the pencil is a narrow closed
+/// outline, so that stroke fills it in.
 nonisolated struct NewDesignShape: Shape {
     func path(in rect: CGRect) -> Path {
         let p = grid(rect, 16, 16)
         var path = Path()
         // The page, open from the middle of its top edge round to the middle
         // of its right edge.
-        path.move(to: p(7.6, 1.9))
-        path.addLine(to: p(4.6, 1.9))
-        path.addQuadCurve(to: p(1.9, 4.6), control: p(1.9, 1.9))
-        path.addLine(to: p(1.9, 11.4))
-        path.addQuadCurve(to: p(4.6, 14.1), control: p(1.9, 14.1))
-        path.addLine(to: p(11.4, 14.1))
-        path.addQuadCurve(to: p(14.1, 11.4), control: p(14.1, 14.1))
-        path.addLine(to: p(14.1, 8.4))
-        // The pencil: a slim body from the corner to the point, its end
-        // rounded, and a short point.
-        path.move(to: p(6.2, 8.6))
-        path.addLine(to: p(12.4, 2.4))
-        path.addQuadCurve(to: p(13.6, 3.6), control: p(13.9, 2.1))
-        path.addLine(to: p(7.4, 9.8))
-        path.addLine(to: p(5.6, 10.4))
+        path.move(to: p(8.3, 1.6))
+        path.addLine(to: p(4.2, 1.6))
+        path.addQuadCurve(to: p(1.6, 4.2), control: p(1.6, 1.6))
+        path.addLine(to: p(1.6, 11.8))
+        path.addQuadCurve(to: p(4.2, 14.4), control: p(1.6, 14.4))
+        path.addLine(to: p(11.8, 14.4))
+        path.addQuadCurve(to: p(14.4, 11.8), control: p(14.4, 14.4))
+        path.addLine(to: p(14.4, 8.3))
+        // The pencil: a narrow body from the corner towards the middle of the
+        // page, ending in a short point.
+        path.move(to: p(14.02, 2.62))
+        path.addLine(to: p(8.82, 7.82))
+        path.addLine(to: p(7.2, 8.8))
+        path.addLine(to: p(8.18, 7.18))
+        path.addLine(to: p(13.38, 1.98))
         path.closeSubpath()
         return path
     }
