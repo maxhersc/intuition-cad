@@ -128,7 +128,38 @@ def face_info(face, first_triangle, triangle_count):
     return info
 
 
-def body_mesh(obj, deflection, faces=None):
+def edge_info(edge):
+    """What a person could say about one edge, in millimetres: its kind
+    (`line`, `circle`, `arc` or `other`), its length, its two ends, and for a
+    circle or an arc its centre, radius and axis.
+
+    Read from the edge's own exact curve, never from the polyline that is
+    drawn, so a circle of Ø8 says 8 however coarsely it is tessellated. A
+    circle is an edge that closes on itself; `end_mm` of one is where it
+    starts again.
+    """
+    info = {"kind": "other"}
+    try:
+        info["length_mm"] = round(edge.Length, 3)
+        a, b = edge.Vertexes[0].Point, edge.Vertexes[-1].Point
+        info["start_mm"] = _round3((a.x, a.y, a.z))
+        info["end_mm"] = _round3((b.x, b.y, b.z))
+        curve = edge.Curve
+        name = type(curve).__name__
+        if name in ("Line", "LineSegment"):
+            info["kind"] = "line"
+        elif name == "Circle":
+            info["kind"] = "circle" if edge.isClosed() else "arc"
+            info["radius_mm"] = round(curve.Radius, 3)
+            c, axis = curve.Center, curve.Axis
+            info["centre_mm"] = _round3((c.x, c.y, c.z))
+            info["axis"] = _round3((axis.x, axis.y, axis.z))
+    except Exception:
+        pass
+    return info
+
+
+def body_mesh(obj, deflection, faces=None, edge_infos=None):
     """(vertices, normals, triangles, edge polylines) of one body, world mm.
 
     Tessellated FACE BY FACE: vertices are not shared across a crease, which
@@ -137,11 +168,13 @@ def body_mesh(obj, deflection, faces=None):
     When a list is passed as *faces*, one `face_info` is appended to it per
     face of the solid, in the order of `Shape.Faces`, with the run of
     triangles that is that face's (a face that could not be meshed has none).
+    When a list is passed as *edge_infos*, one `edge_info` is appended per
+    polyline of the returned edge list, in the same order.
     """
-    return shape_mesh(model.shape_of(obj), deflection, faces)
+    return shape_mesh(model.shape_of(obj), deflection, faces, edge_infos)
 
 
-def shape_mesh(shape, deflection, faces=None):
+def shape_mesh(shape, deflection, faces=None, edge_infos=None):
     """`body_mesh` of a bare shape, one that belongs to no document: a
     library part shown on its own (`part_scene`)."""
     vertices, normals, triangles = [], [], []
@@ -168,6 +201,8 @@ def shape_mesh(shape, deflection, faces=None):
             continue
         if len(pts) >= 2:
             lines.append([(p.x, p.y, p.z) for p in pts])
+            if edge_infos is not None:
+                edge_infos.append(edge_info(edge))
     return vertices, normals, triangles, lines
 
 
@@ -194,8 +229,8 @@ def scene(deflection=None):
     deflection = deflection or deflection_for(shapes)
     out = []
     for obj, colour in zip(objs, colours(objs)):
-        faces = []
-        vertices, normals, triangles, lines = body_mesh(obj, deflection, faces)
+        faces, edge_infos = [], []
+        vertices, normals, triangles, lines = body_mesh(obj, deflection, faces, edge_infos)
         part = model.part_of(obj)
         out.append({
             "name": obj.Label,
@@ -206,6 +241,7 @@ def scene(deflection=None):
             "normals": [round(c, 4) for n in normals for c in n],
             "triangles": [i for t in triangles for i in t],
             "edges": [[round(c, 4) for p in line for c in p] for line in lines],
+            "edge_info": edge_infos,
             "faces": faces,
         })
     return {"deflection_mm": deflection, "bodies": out}
@@ -219,8 +255,8 @@ def part_scene(spec, deflection=None):
     from . import parts
     shape = parts.build(spec)
     deflection = deflection or deflection_for([shape])
-    faces = []
-    vertices, normals, triangles, lines = shape_mesh(shape, deflection, faces)
+    faces, edge_infos = [], []
+    vertices, normals, triangles, lines = shape_mesh(shape, deflection, faces, edge_infos)
     return {"deflection_mm": deflection, "bodies": [{
         "name": str(spec.get("name") or spec.get("id") or "part"),
         "component": None,
@@ -230,5 +266,6 @@ def part_scene(spec, deflection=None):
         "normals": [round(c, 4) for n in normals for c in n],
         "triangles": [i for t in triangles for i in t],
         "edges": [[round(c, 4) for p in line for c in p] for line in lines],
+        "edge_info": edge_infos,
         "faces": faces,
     }]}

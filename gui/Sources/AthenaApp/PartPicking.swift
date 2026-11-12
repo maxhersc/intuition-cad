@@ -1,54 +1,25 @@
 import AppKit
 import SceneKit
 
-// MARK: - Pointing at a face
+// MARK: - Clicking an edge of the part
 //
-// What it takes to pick a face of the part on screen: which face a hit on the
-// mesh was, how to say it in words, and how to draw it picked. The kernel names
-// the faces (`kernel/athena_kernel/mesh.py`); nothing here measures anything.
+// Click an edge and its size appears beside it, as in Fusion: a length for a
+// straight edge, a diameter for a circle, a radius for an arc. Nothing is kept
+// and nothing is sent anywhere; the next click on empty space lets it go. The
+// kernel measures the edges (`kernel/athena_kernel/mesh.py`, `edge_info`);
+// nothing here measures anything.
 
-extension PartFace {
-    /// "Hole Ø8 mm at (−25, 0, 1.5)": short enough for a chip, and enough to
-    /// tell this face from an identical one elsewhere on the part.
+extension PartEdge {
+    /// "25 mm", "Ø8 mm", "R4 mm": what the label over the edge says.
     var label: String {
-        let place = centroid.count == 3
-            ? " at (" + centroid.map(Self.number).joined(separator: ", ") + ")" : ""
-        return what + place
-    }
-
-    /// What kind of face it is, in the words a person would use.
-    var what: String {
-        let diameter = radiusMM.map { Self.number($0 * 2) }
         switch kind {
-        case "plane":
-            return "Flat face facing " + Self.direction(normal)
-        case "cylinder":
-            if concave == true { return "Hole" + (diameter.map { " Ø\($0) mm" } ?? "") }
-            return "Round face" + (diameter.map { " Ø\($0) mm" } ?? "")
-        case "cone":
-            return concave == true ? "Conical hole" : "Conical face"
-        case "sphere":
-            return concave == true ? "Spherical pocket" : "Spherical face"
-        case "torus":
-            return "Curved face"
-        default:
-            return "Face"
+        case "circle": return radiusMM.map { "Ø" + Self.number($0 * 2) + " mm" } ?? Self.number(lengthMM) + " mm"
+        case "arc": return radiusMM.map { "R" + Self.number($0) + " mm" } ?? Self.number(lengthMM) + " mm"
+        default: return Self.number(lengthMM) + " mm"
         }
     }
 
-    /// The side a flat face looks at, by the names the review pictures use
-    /// (top, front, right…), else "at an angle". Z is up and the front is −Y.
-    static func direction(_ normal: [Double]?) -> String {
-        guard let n = normal, n.count == 3 else { return "an unknown way" }
-        let names: [(Int, Double, String)] = [
-            (2, 1, "the top"), (2, -1, "the bottom"), (1, -1, "the front"),
-            (1, 1, "the back"), (0, 1, "the right"), (0, -1, "the left"),
-        ]
-        for (axis, sign, name) in names where n[axis] * sign > 0.98 { return name }
-        return "an angle"
-    }
-
-    /// 25 for 25.0, 1.5 for 1.5, and 0 for −0.0, in the plain minus sign.
+    /// 25 for 25.0, 1.5 for 1.5, in the plain minus sign.
     static func number(_ value: Double) -> String {
         let v = abs(value) < 0.05 ? 0 : value
         let text = v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
@@ -56,88 +27,88 @@ extension PartFace {
     }
 }
 
+/// An edge near a click, found on screen.
+struct EdgeCandidate: Equatable {
+    /// Which of the body's edges.
+    var index: Int
+    /// Points of the view from the click to the edge.
+    var distance: CGFloat
+    /// Where on the edge it was nearest: the polyline's segment, and how far along it (0...1).
+    var segment: Int
+    var along: CGFloat
+}
+
 extension PartMesh {
-    /// The name of the node holding the picked faces' highlight. Not a name a
-    /// body can have, so a hit on a highlight is never taken for a body.
-    static let selectionNodeName = "⟦selected⟧"
-
-    /// The face a hit was, or nil: *nodeName* must be a body (not its edges,
-    /// not a highlight) and *triangle* one of that body's meshed triangles.
-    static func pick(in bodies: [PartBody], nodeName: String?, triangle: Int) -> SelectedFace? {
-        guard let body = bodies.first(where: { $0.name == nodeName }),
-              let index = body.face(ofTriangle: triangle) else { return nil }
-        return SelectedFace(body: body.name, index: index, face: body.faces[index])
-    }
-
-    /// The blue a picked face is drawn in, as Fusion's selection is.
+    /// The blue a clicked edge is drawn in, as Fusion's selection is.
     static let accent = NSColor(calibratedRed: 0.10, green: 0.50, blue: 0.98, alpha: 1)
 
-    /// One face as a surface of its own, in the accent, lifted a hair off the
-    /// body along each normal so the two do not fight for the same pixels.
-    static func highlight(_ body: PartBody, face index: Int, lift: Float) -> SCNGeometry? {
-        guard body.faces.indices.contains(index), body.faces[index].triangleCount > 0 else { return nil }
-        let face = body.faces[index]
-        var remap: [Int32: Int32] = [:]
-        var points: [Float] = [], normals: [Float] = [], indices: [Int32] = []
-        for t in face.firstTriangle..<(face.firstTriangle + face.triangleCount) {
-            for corner in 0..<3 {
-                let old = body.triangles[t * 3 + corner]
-                if let known = remap[old] {
-                    indices.append(known)
-                    continue
-                }
-                let n = Int32(points.count / 3)
-                remap[old] = n
-                indices.append(n)
-                let o = Int(old) * 3
-                for axis in 0..<3 {
-                    points.append(body.vertices[o + axis] + body.normals[o + axis] * lift)
-                    normals.append(body.normals[o + axis])
+    /// The name of the node holding the clicked edge's highlight. Not a name a
+    /// body can have, so a hit on it is never taken for a body.
+    static let selectionNodeName = "⟦selected⟧"
+
+    /// How near, in points of the view, a click has to be to an edge for it to
+    /// be the edge that is meant. Wider than the ink: an edge is one pixel.
+    static let edgeReach: CGFloat = 6
+
+    /// The edges whose drawn run passes within *reach* of *click*, nearest
+    /// first. *runs* are the polylines already projected into the view; the
+    /// arithmetic is all here so it can be tested without a window.
+    static func edgeCandidates(runs: [[CGPoint]], near click: CGPoint,
+                               reach: CGFloat = edgeReach) -> [EdgeCandidate] {
+        var found: [EdgeCandidate] = []
+        for (index, run) in runs.enumerated() where run.count >= 2 {
+            var best: EdgeCandidate?
+            for k in 0..<(run.count - 1) {
+                let a = run[k], b = run[k + 1]
+                let dx = b.x - a.x, dy = b.y - a.y
+                let length2 = dx * dx + dy * dy
+                let t = length2 > 0
+                    ? min(max(((click.x - a.x) * dx + (click.y - a.y) * dy) / length2, 0), 1) : 0
+                let d = hypot(click.x - (a.x + t * dx), click.y - (a.y + t * dy))
+                if d <= reach, best == nil || d < best!.distance {
+                    best = EdgeCandidate(index: index, distance: d, segment: k, along: t)
                 }
             }
+            if let best { found.append(best) }
         }
-        let count = points.count / 3
-        let float = MemoryLayout<Float>.size
-        let positions = SCNGeometrySource(
-            data: Data(bytes: points, count: points.count * float), semantic: .vertex,
-            vectorCount: count, usesFloatComponents: true, componentsPerVector: 3,
-            bytesPerComponent: float, dataOffset: 0, dataStride: float * 3)
-        let shading = SCNGeometrySource(
-            data: Data(bytes: normals, count: normals.count * float), semantic: .normal,
-            vectorCount: count, usesFloatComponents: true, componentsPerVector: 3,
-            bytesPerComponent: float, dataOffset: 0, dataStride: float * 3)
-        let element = SCNGeometryElement(
-            data: Data(bytes: indices, count: indices.count * MemoryLayout<Int32>.size),
-            primitiveType: .triangles, primitiveCount: indices.count / 3,
-            bytesPerIndex: MemoryLayout<Int32>.size)
-        let geometry = SCNGeometry(sources: [positions, shading], elements: [element])
-        let material = SCNMaterial()
-        material.lightingModel = .constant
-        material.diffuse.contents = accent.withAlphaComponent(0.9)
-        material.isDoubleSided = true
-        // Over the body, never into it: a picked face seen through its own
-        // wall would be a face that is not there.
-        material.writesToDepthBuffer = false
-        geometry.materials = [material]
-        return geometry
+        return found.sorted { $0.distance < $1.distance }
     }
 
-    /// Replace the highlight on *part* with *selected*. In place, so choosing a
-    /// face does not rebuild the scene and the user's turned view stays put.
-    static func showSelection(_ selected: [SelectedFace], of bodies: [PartBody], on part: SCNNode) {
+    /// Draw edge *index* of *body* in the accent, or nothing: replaces whatever
+    /// was drawn, in place, so the user's turned view stays put.
+    static func showEdge(body: String?, index: Int, of bodies: [PartBody], on part: SCNNode) {
         for old in part.childNodes where old.name == selectionNodeName { old.removeFromParentNode() }
-        guard !selected.isEmpty else { return }
+        guard let body = bodies.first(where: { $0.name == body }), body.edges.indices.contains(index) else { return }
         let (low, high) = bounds(bodies)
-        let lift = max(simd_length(high - low) / 2, 1) * 0.003
+        let reach = max(simd_length(high - low) / 2, 1)
+        part.addChildNode(tube(body.edges[index], radius: reach * 0.006))
+    }
+
+    /// One edge as a run of thin blue cylinders, drawn over everything (it
+    /// does not touch the depth buffer), so it reads at any zoom.
+    static func tube(_ run: [Float], radius: Float) -> SCNNode {
         let holder = SCNNode()
         holder.name = selectionNodeName
-        for pick in selected {
-            guard let body = bodies.first(where: { $0.name == pick.body }),
-                  let geometry = highlight(body, face: pick.index, lift: lift) else { continue }
-            let node = SCNNode(geometry: geometry)
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = accent
+        material.writesToDepthBuffer = false
+        for k in 0..<(run.count / 3 - 1) {
+            let a = SIMD3(run[k * 3], run[k * 3 + 1], run[k * 3 + 2])
+            let b = SIMD3(run[k * 3 + 3], run[k * 3 + 4], run[k * 3 + 5])
+            let d = b - a
+            let length = simd_length(d)
+            guard length > 1e-5 else { continue }
+            let cylinder = SCNCylinder(radius: CGFloat(radius), height: CGFloat(length))
+            cylinder.radialSegmentCount = 8
+            cylinder.materials = [material]
+            let node = SCNNode(geometry: cylinder)
             node.name = selectionNodeName
+            node.simdPosition = (a + b) / 2
+            node.simdOrientation = simd_quatf(from: SIMD3(0, 1, 0), to: d / length)
+            node.renderingOrder = 10
             holder.addChildNode(node)
         }
-        part.addChildNode(holder)
+        return holder
     }
 }

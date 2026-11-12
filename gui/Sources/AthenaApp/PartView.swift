@@ -24,47 +24,26 @@ struct PartBody: Equatable {
     var edges: [[Float]]
     /// 0...1 red, green, blue.
     var colour: [CGFloat]
-    /// The solid's faces, in the kernel's order, each with the run of
-    /// triangles that is its own. Empty from a kernel that does not say, and
-    /// then nothing here can be picked.
-    var faces: [PartFace] = []
+    /// What the kernel says of each of `edges`, in the same order: its kind,
+    /// length and ends. Empty from a kernel that does not say, and then no
+    /// edge can be clicked.
+    var edgeInfo: [PartEdge] = []
 
     var triangleCount: Int { triangles.count / 3 }
-
-    /// Which face triangle *triangle* belongs to, or nil.
-    func face(ofTriangle triangle: Int) -> Int? {
-        faces.firstIndex { triangle >= $0.firstTriangle && triangle < $0.firstTriangle + $0.triangleCount }
-    }
 }
 
-/// One face of a body, as the kernel describes it: enough to tell it from
-/// every other face, and to say it in words. Millimetres, kernel axes (Z up).
-struct PartFace: Equatable, Hashable {
-    /// plane, cylinder, cone, sphere, torus or other.
+/// One edge of a body, as the kernel measures it from the edge's own curve
+/// (not the polyline drawn for it). Millimetres, kernel axes (Z up).
+struct PartEdge: Equatable, Hashable {
+    /// line, circle, arc or other.
     var kind: String
-    var areaMM2: Double = 0
-    /// x, y, z. Position is what tells two otherwise identical faces apart.
-    var centroid: [Double] = []
-    /// xmin, ymin, zmin, xmax, ymax, zmax.
-    var box: [Double] = []
-    /// A flat face's outward normal; nil for a curved one, which has no single one.
-    var normal: [Double]?
-    var axis: [Double]?
+    var lengthMM: Double = 0
+    var start: [Double] = []
+    var end: [Double] = []
+    /// A circle's or an arc's centre, radius and axis.
+    var centre: [Double]?
     var radiusMM: Double?
-    /// A round face that is a hole, not a boss.
-    var concave: Bool?
-    var firstTriangle = 0
-    /// Zero when the kernel could not mesh the face: it exists, and cannot be pointed at.
-    var triangleCount = 0
-}
-
-/// A face the user picked: which body, which of its faces, and the description
-/// taken at the moment of picking (the mesh may be replaced after).
-struct SelectedFace: Identifiable, Hashable {
-    var body: String
-    var index: Int
-    var face: PartFace
-    var id: String { "\(body)#\(index)" }
+    var axis: [Double]?
 }
 
 enum PartMesh {
@@ -92,43 +71,44 @@ enum PartMesh {
         guard count > 0, vertices.count % 3 == 0, normals.count == vertices.count,
               !triangles.isEmpty, triangles.count % 3 == 0,
               triangles.allSatisfy({ $0 >= 0 && Int($0) < count }) else { return nil }
-        let edges = (raw["edges"] as? [[NSNumber]] ?? [])
-            .map { $0.map(\.floatValue) }
-            .filter { $0.count >= 6 && $0.count % 3 == 0 }
+        // The edge descriptors are parallel to the polylines, so a polyline
+        // dropped as malformed takes its descriptor with it; a file whose two
+        // lists disagree in length says nothing about which is which, so
+        // none of its edges can be picked.
+        let runs = (raw["edges"] as? [[NSNumber]] ?? []).map { $0.map(\.floatValue) }
+        let described = (raw["edge_info"] as? [[String: Any]] ?? [])
+        let aligned = described.count == runs.count
+        var edges: [[Float]] = []
+        var edgeInfo: [PartEdge] = []
+        for (n, run) in runs.enumerated() where run.count >= 6 && run.count % 3 == 0 {
+            edges.append(run)
+            if aligned { edgeInfo.append(edge(described[n])) }
+        }
         let listed = (raw["colour"] as? [NSNumber] ?? []).map { CGFloat($0.doubleValue) / 255 }
         var body = PartBody(name: raw["name"] as? String ?? "", vertices: vertices, normals: normals,
                             triangles: triangles, edges: edges,
                             colour: listed.count == 3 ? listed : plain)
-        body.faces = (raw["faces"] as? [[String: Any]] ?? []).map { face($0, triangles: body.triangleCount) }
+        body.edgeInfo = edgeInfo
         return body
     }
 
-    /// One face descriptor. A run of triangles that does not lie inside the
-    /// body's is zeroed rather than trusted, and the face stays in the list:
-    /// its place IS its number.
-    static func face(_ raw: [String: Any], triangles: Int) -> PartFace {
+    /// One edge descriptor.
+    static func edge(_ raw: [String: Any]) -> PartEdge {
         func numbers(_ value: Any?) -> [Double]? {
             (value as? [NSNumber])?.map(\.doubleValue)
         }
-        var face = PartFace(kind: raw["kind"] as? String ?? "other")
-        face.areaMM2 = (raw["area_mm2"] as? NSNumber)?.doubleValue ?? 0
-        face.centroid = numbers(raw["centroid_mm"]) ?? []
-        face.box = numbers(raw["bbox_mm"]) ?? []
-        face.normal = numbers(raw["normal"])
-        face.axis = numbers(raw["axis"])
-        face.radiusMM = (raw["radius_mm"] as? NSNumber)?.doubleValue
-        face.concave = raw["concave"] as? Bool
-        let first = (raw["first_triangle"] as? NSNumber)?.intValue ?? 0
-        let count = (raw["triangle_count"] as? NSNumber)?.intValue ?? 0
-        if first >= 0, count > 0, first + count <= triangles {
-            face.firstTriangle = first
-            face.triangleCount = count
-        }
-        return face
+        var edge = PartEdge(kind: raw["kind"] as? String ?? "other")
+        edge.lengthMM = (raw["length_mm"] as? NSNumber)?.doubleValue ?? 0
+        edge.start = numbers(raw["start_mm"]) ?? []
+        edge.end = numbers(raw["end_mm"]) ?? []
+        edge.centre = numbers(raw["centre_mm"])
+        edge.radiusMM = (raw["radius_mm"] as? NSNumber)?.doubleValue
+        edge.axis = numbers(raw["axis"])
+        return edge
     }
 
-    /// The meshes already read, most recent last, so a card can ask whether a
-    /// mesh has faces without reading the file again every time it is drawn.
+    /// The meshes already read, most recent last, so a mesh is not read again
+    /// every time it is drawn.
     private static var recent: [(path: String, bodies: [PartBody]?)] = []
 
     static func cached(path: String) -> [PartBody]? {
@@ -137,11 +117,6 @@ enum PartMesh {
         recent.append((path, bodies))
         if recent.count > 4 { recent.removeFirst() }
         return bodies
-    }
-
-    /// Whether this mesh says what its faces are, so they can be picked.
-    static func hasFaces(path: String) -> Bool {
-        cached(path: path)?.contains { body in body.faces.contains { $0.triangleCount > 0 } } ?? false
     }
 
     private static func floats(_ value: Any?) -> [Float] {
@@ -315,23 +290,56 @@ enum PartMesh {
 /// precise scroll), not by click and drag; with shift held two fingers move
 /// it up, down and sideways instead; a pinch zooms; twisting two fingers does
 /// nothing. Inside a scrolling view it leaves the scroll wheel to it
-/// (`passesScroll`); on its own a mouse wheel zooms. While `picking`, a click
-/// that did not move is reported (`onClick`). Any move of the part is reported
+/// (`passesScroll`); on its own a mouse wheel zooms. A click that did not move
+/// is reported (`onClick`). Any move of the part is reported
 /// (`onMove`), so a drawing made over it can be put away; while `drawing`, the
 /// pointer's movement is reported (`onStrokePoint`) as a place in the view,
 /// 0...1 across and 0...1 down from the top.
-final class PartSceneView: SCNView {
-    var onClick: ((CGPoint, Bool) -> Void)?
+final class PartSceneView: SCNView, SCNSceneRendererDelegate {
+    var onClick: ((CGPoint) -> Void)?
     var onMove: (() -> Void)?
     var onStrokePoint: ((CGPoint) -> Void)?
     var drawing = false
     var passesScroll = true
-    var picking = false {
-        didSet {
-            if picking != oldValue { window?.invalidateCursorRects(for: self) }
+    private var pressedAt: CGPoint?
+
+    // MARK: labels over picked edges
+
+    /// A small label for each picked edge ("Edge 25 mm"), at the middle of the
+    /// edge, kept there as the part turns, slides or zooms.
+    private var labels: [(field: NSTextField, at: SCNVector3)] = []
+
+    func setEdgeLabels(_ items: [(String, SCNVector3)]) {
+        for old in labels { old.field.removeFromSuperview() }
+        labels = items.map { text, at in
+            let field = NSTextField(labelWithString: text)
+            field.font = .systemFont(ofSize: 11, weight: .semibold)
+            field.textColor = .white
+            field.alignment = .center
+            field.wantsLayer = true
+            field.layer?.backgroundColor = PartMesh.accent.cgColor
+            field.layer?.cornerRadius = 6
+            field.sizeToFit()
+            field.frame.size = NSSize(width: field.frame.width + 12, height: field.frame.height + 2)
+            addSubview(field)
+            return (field, at)
+        }
+        placeLabels()
+        // The camera moves between renders; follow it.
+        delegate = labels.isEmpty ? nil : self
+    }
+
+    /// Put each label above its edge's middle, kept inside the view.
+    func placeLabels() {
+        guard let part = scene?.rootNode.childNode(withName: "part", recursively: false) else { return }
+        for (field, at) in labels {
+            let p = projectPoint(part.convertPosition(at, to: nil))
+            let size = field.frame.size
+            let x = min(max(p.x - size.width / 2, 4), max(bounds.width - size.width - 4, 4))
+            let y = min(max(p.y + 8, 4), max(bounds.height - size.height - 4, 4))
+            field.setFrameOrigin(NSPoint(x: x, y: y))
         }
     }
-    private var pressedAt: CGPoint?
 
     override func scrollWheel(with event: NSEvent) {
         if passesScroll {
@@ -402,17 +410,17 @@ final class PartSceneView: SCNView {
     override func mouseDragged(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
-        guard picking, let start = pressedAt else { return }
+        guard let start = pressedAt else { return }
         pressedAt = nil
         let end = convert(event.locationInWindow, from: nil)
         // A turn of the part is a drag, not a pick.
         if hypot(end.x - start.x, end.y - start.y) <= 4 {
-            onClick?(end, event.modifierFlags.contains(.command))
+            onClick?(end)
         }
     }
 
-    override func resetCursorRects() {
-        if picking { addCursorRect(bounds, cursor: .crosshair) }
+    func renderer(_ renderer: SCNSceneRenderer, didRenderScene scene: SCNScene, atTime time: TimeInterval) {
+        DispatchQueue.main.async { [weak self] in self?.placeLabels() }
     }
 
     /// The camera's scale is the SHORTER side of the view, so a tall narrow
@@ -430,13 +438,6 @@ final class PartSceneView: SCNView {
 
 struct PartView: NSViewRepresentable {
     let path: String
-    /// Clicks pick faces while true.
-    var picking = false
-    /// The faces to draw picked.
-    var selected: [SelectedFace] = []
-    /// A face was clicked; the Bool is whether shift was held. Nil for a
-    /// click that hit no face.
-    var onPick: ((SelectedFace?, Bool) -> Void)?
     /// Where the camera is kept between views of the same design, and which
     /// design this is. Without them every new view starts from the review
     /// pictures' direction.
@@ -477,8 +478,7 @@ struct PartView: NSViewRepresentable {
         coordinator.reset = reset
         coordinator.attach(view)
         coordinator.show(path, in: view)
-        coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
-        snapshotter?.view = view
+                snapshotter?.view = view
         return view
     }
 
@@ -504,8 +504,7 @@ struct PartView: NSViewRepresentable {
             coordinator.forceReload()
         }
         coordinator.show(path, in: view)
-        coordinator.update(view, picking: picking, selected: selected, onPick: onPick)
-    }
+            }
 
     static func dismantleNSView(_ view: PartSceneView, coordinator: Coordinator) {
         // Moving to another window, or the pane closing: keep the camera.
@@ -524,13 +523,14 @@ struct PartView: NSViewRepresentable {
         var fitMargin = 1.0
         private var shown: String?
         private var bodies: [PartBody] = []
-        private var drawn: [SelectedFace] = []
-        private var onPick: ((SelectedFace?, Bool) -> Void)?
+        /// The edge showing its size, if one is: which body and which of its
+        /// edges. Not kept past the mesh it was clicked on.
+        private var clicked: (body: String, index: Int)?
 
         func attach(_ view: PartSceneView) {
-            view.onClick = { [weak self, weak view] point, additive in
+            view.onClick = { [weak self, weak view] point in
                 guard let self, let view else { return }
-                self.onPick?(self.face(at: point, in: view), additive)
+                self.click(at: point, in: view)
             }
         }
 
@@ -550,7 +550,8 @@ struct PartView: NSViewRepresentable {
             guard shown != path else { return }
             if shown != nil { remember(view) }
             shown = path
-            drawn = []
+            clicked = nil
+            (view as? PartSceneView)?.setEdgeLabels([])
             guard let loaded = PartMesh.cached(path: path) else {
                 bodies = []
                 view.scene = nil
@@ -578,29 +579,66 @@ struct PartView: NSViewRepresentable {
             (view as? PartSceneView)?.fitDirection()
         }
 
-        func update(_ view: PartSceneView, picking: Bool, selected: [SelectedFace],
-                    onPick: ((SelectedFace?, Bool) -> Void)?) {
-            view.picking = picking
-            self.onPick = onPick
-            guard selected != drawn, let part = view.scene?.rootNode.childNode(withName: "part", recursively: false)
-            else { return }
-            drawn = selected
-            PartMesh.showSelection(selected, of: bodies, on: part)
+        /// A click: the edge near it shows its size, drawn in blue with a
+        /// label; a click on nothing lets it go.
+        private func click(at point: CGPoint, in view: PartSceneView) {
+            guard let part = view.scene?.rootNode.childNode(withName: "part", recursively: false) else { return }
+            let found = edge(at: point, in: view)
+            clicked = found.map { ($0.body, $0.index) }
+            PartMesh.showEdge(body: found?.body, index: found?.index ?? 0, of: bodies, on: part)
+            guard let found, let body = bodies.first(where: { $0.name == found.body }) else {
+                view.setEdgeLabels([])
+                return
+            }
+            let run = body.edges[found.index]
+            let mid = (run.count / 3) / 2 * 3
+            view.setEdgeLabels([(found.info.label,
+                                 SCNVector3(CGFloat(run[mid]), CGFloat(run[mid + 1]), CGFloat(run[mid + 2])))])
         }
 
-        /// The face under *point*, by what the view hits nearest the viewer:
-        /// the body's own surface, never its inked edges or a highlight.
-        private func face(at point: CGPoint, in view: SCNView) -> SelectedFace? {
-            let hits = view.hitTest(point, options: [
+        /// The edge the click meant: the nearest drawn edge within
+        /// `PartMesh.edgeReach` points of it that is not behind the part.
+        /// Found on screen, because that is where the user pointed; an edge
+        /// whose nearest point lies deeper than the surface the view hits
+        /// there is on the far side and is skipped.
+        private func edge(at point: CGPoint, in view: SCNView) -> (body: String, index: Int, info: PartEdge)? {
+            guard let part = view.scene?.rootNode.childNode(withName: "part", recursively: false)
+            else { return nil }
+            var tolerance: Float = 0.01
+            if let camera = view.pointOfView?.camera {
+                let span = Float(camera.zFar - camera.zNear)
+                let (low, high) = PartMesh.bounds(bodies)
+                tolerance = span > 0 ? max(simd_length(high - low) * 0.02, 0.3) / span : tolerance
+            }
+            // The nearest surface under the click, as a depth in the view's own units.
+            let surface = view.hitTest(point, options: [
                 .searchMode: SCNHitTestSearchMode.all.rawValue,
                 .ignoreHiddenNodes: true,
-            ])
-            for hit in hits where hit.geometryIndex == 0 {
-                if let found = PartMesh.pick(in: bodies, nodeName: hit.node.name, triangle: hit.faceIndex) {
-                    return found
+            ]).first { hit in
+                hit.geometryIndex == 0 && bodies.contains { $0.name == hit.node.name }
+            }.map { Float(view.projectPoint($0.worldCoordinates).z) }
+
+            var best: ((body: String, index: Int, info: PartEdge), CGFloat)?
+            for body in bodies where body.edgeInfo.count == body.edges.count {
+                let projected: [[SCNVector3]] = body.edges.map { run in
+                    stride(from: 0, to: run.count, by: 3).map { i in
+                        view.projectPoint(part.convertPosition(
+                            SCNVector3(CGFloat(run[i]), CGFloat(run[i + 1]), CGFloat(run[i + 2])), to: nil))
+                    }
+                }
+                let flat = projected.map { $0.map { CGPoint(x: $0.x, y: $0.y) } }
+                for found in PartMesh.edgeCandidates(runs: flat, near: point) {
+                    let run = projected[found.index]
+                    let depth = Float(run[found.segment].z
+                                      + (run[found.segment + 1].z - run[found.segment].z) * found.along)
+                    if let surface, depth > surface + tolerance { continue }
+                    if best == nil || found.distance < best!.1 {
+                        best = ((body.name, found.index, body.edgeInfo[found.index]), found.distance)
+                    }
+                    break
                 }
             }
-            return nil
+            return best?.0
         }
     }
 }

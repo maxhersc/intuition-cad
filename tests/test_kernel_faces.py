@@ -132,6 +132,36 @@ again = only_body()["faces"]
 check("the same part gives the same faces in the same order, every time",
       again == faces)
 
+# THE EDGES ------------------------------------------------------------------
+section("Edges carry their own measurements")
+
+lines_ = part["edges"]
+infos = part["edge_info"]
+check("every drawn edge has a descriptor, in the same order",
+      len(infos) == len(lines_) and len(infos) > 0, (len(infos), len(lines_)))
+kinds = [i["kind"] for i in infos]
+circles = [i for i in infos if i["kind"] == "circle"]
+straight = [i for i in infos if i["kind"] == "line"]
+check("the plate has 12 straight edges and 4 circles (a rim top and bottom, "
+      "for each hole)",
+      len(straight) == 12 and len(circles) == 4, kinds)
+check("a circle says its diameter's half exactly, not from the polyline",
+      all(c["radius_mm"] == 4.0 and abs(c["length_mm"] - 2 * math.pi * 4) < 0.01
+          for c in circles), circles)
+check("  ...and where it is and which way it faces",
+      sorted(round(c["centre_mm"][0]) for c in circles) == [-25, -25, 25, 25]
+      and all(abs(c["axis"][2]) == 1.0 for c in circles), circles)
+lengths = sorted(i["length_mm"] for i in straight)
+check("the straight edges are the plate's own: 4 of 80, 4 of 40, 4 of 3",
+      lengths == [3.0] * 4 + [40.0] * 4 + [80.0] * 4, lengths)
+long = next(i for i in straight if i["length_mm"] == 80.0)
+check("a straight edge says its two ends, in millimetres",
+      len(long["start_mm"]) == 3 and len(long["end_mm"]) == 3
+      and abs(abs(long["start_mm"][0] - long["end_mm"][0]) - 80.0) < 1e-3, long)
+check("no edge descriptor holds a negative zero", "-0.0" not in json.dumps(infos))
+check("the same part gives the same edges in the same order",
+      only_body()["edge_info"] == infos)
+
 # ═════════════════════════════════════════════════════════════════════════════
 section("A bore and a corner round are told apart")
 

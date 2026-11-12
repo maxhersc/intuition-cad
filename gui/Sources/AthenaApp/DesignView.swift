@@ -41,12 +41,6 @@ extension Design {
 }
 
 extension AppModel {
-    /// Whether the part on screen says what its faces are, so they can be picked.
-    var canPickFaces: Bool {
-        guard let mesh = selected?.latestMeshPath else { return false }
-        return PartMesh.hasFaces(path: mesh)
-    }
-
     /// The picture Mark Up draws on: the latest one.
     var markUpImage: String? { selected?.latestImagePath }
 
@@ -128,7 +122,6 @@ struct DesignPane: View {
             if let design = model.selected {
                 stage(design)
                     .onGeometryChange(for: CGSize.self, of: { $0.size }) { model.partStageSize = $0 }
-                footer(design)
             } else {
                 DesignEmptyState(working: false, hasDesign: false)
             }
@@ -194,34 +187,18 @@ struct DesignPane: View {
             DesignEmptyState(working: model.busySession == design.id && design.isActive, hasDesign: true)
         }
     }
-
-    @ViewBuilder private func footer(_ design: Design) -> some View {
-        let picked = design.latestMeshPath.map { model.selectedFaces(inMesh: $0) } ?? []
-        if !picked.isEmpty {
-            Divider()
-            VStack(alignment: .leading, spacing: 10) {
-                PickedFaces(faces: picked)
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
 }
 
 /// The part on Athena's own CAD: turn it with two fingers (shift: slide it),
-/// pinch to zoom, double-click to reset, click a face to pick it (blue).
+/// pinch to zoom, double-click to reset, click an edge to see its size.
 struct DesignPartView: View {
     @Environment(AppModel.self) private var model
     let design: Design
     let mesh: String
 
-    private var picking: Bool { model.pickingFaces && PartMesh.hasFaces(path: mesh) }
 
     var body: some View {
-        PartView(path: mesh, picking: picking, selected: model.selectedFaces(inMesh: mesh),
-                 onPick: { face, additive in model.pickFace(face, inMesh: mesh, additive: additive) },
+        PartView(path: mesh,
                  memory: model.partCameras, design: design.id, reset: model.partViewReset,
                  passesScroll: false, background: .clear, snapshotter: model.partSnapshotter,
                  onMove: { model.partMoved() },

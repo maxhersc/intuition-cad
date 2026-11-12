@@ -149,7 +149,7 @@ struct AppCommand: Identifiable, Hashable {
         case newDesign, newFolder, attach, removePhoto, openBoard, showRunFolder, export(ExportFormat)
         case toggleSidebar, project
         case designHidden, designSide, designFull, designWindow
-        case selectFaces, markUp, resetPartView
+        case markUp, resetPartView
         case pause, stop, keepAwake, demo
         case goTo(Int)
         case pipelineLog, restartPipeline, welcome
@@ -212,7 +212,6 @@ struct AppCommand: Identifiable, Hashable {
             AppCommand(.designSide, "Part Beside the Chat", "View", .menu, KeyCombo("1", [.command, .option])),
             AppCommand(.designFull, "Part Fills the Window", "View", .menu, KeyCombo("2", [.command, .option])),
             AppCommand(.designWindow, "Part in Its Own Window", "View", .menu, KeyCombo("3", [.command, .option])),
-            AppCommand(.selectFaces, "Select Faces", "View", .menu, KeyCombo("f", [.command, .shift])),
             AppCommand(.markUp, "Draw on the Part", "View", .menu, KeyCombo("m", [.command, .shift])),
             AppCommand(.resetPartView, "Reset the Part's View", "View", .menu, KeyCombo("r", [.command, .option])),
             AppCommand(.pause, "Pause or Resume", "Design", .menu, KeyCombo("p", [.command, .option])),

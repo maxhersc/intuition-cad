@@ -170,9 +170,6 @@ struct DesignCommands: Commands {
                         .shortcut(placement.command, in: keys)
                 }
             }
-            Toggle("Select Faces", isOn: $model.pickingFaces)
-                .shortcut(.selectFaces, in: keys)
-                .disabled(!model.canPickFaces)
             Toggle("Draw on the Part", isOn: Binding(
                 get: { model.drawingOnPart },
                 set: { _ in model.toggleDrawingOnPart(stage: model.partStageSize) }))

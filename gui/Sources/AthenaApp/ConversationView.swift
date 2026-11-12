@@ -194,7 +194,7 @@ struct ItemView: View {
     var body: some View {
         switch item.kind {
         case .user:
-            UserBubble(text: item.text, image: item.image, faces: item.faces ?? [],
+            UserBubble(text: item.text, image: item.image,
                        mentions: item.mentions ?? [],
                        project: model.project(of: design)?.url, mesh: model.latestMesh,
                        onEdit: {
@@ -244,8 +244,6 @@ struct UserBubble: View {
     let text: String
     /// The reference photo attached to the message, if any.
     let image: String?
-    /// What was picked on the part, in words, when this was sent.
-    var faces: [String] = []
     var mentions: [Mention.Wire] = []
     /// What the previews need to find what the names refer to.
     var project: URL?
@@ -350,12 +348,6 @@ struct UserBubble: View {
                         .scaledToFill()
                         .frame(width: 120, height: 90)
                         .clipShape(.rect(cornerRadius: 12))
-                }
-                ForEach(faces, id: \.self) { label in
-                    Label(label, systemImage: "square.dashed.inset.filled")
-                        .font(.system(size: 13.5))
-                        .foregroundStyle(Color(nsColor: PartMesh.accent))
-                        .accessibilityLabel("Selected face: " + label)
                 }
                 if !apart.isEmpty {
                     ChipFlow(alignment: .trailing) {
@@ -1652,29 +1644,6 @@ extension Notification.Name {
     static let attachPhoto = Notification.Name("AthenaAttachPhoto")
     /// File > New Folder…: the sidebar asks where, and makes the project folder.
     static let newFolder = Notification.Name("AthenaNewFolder")
-}
-
-/// The faces picked, each in words, and a way to let go of them.
-struct PickedFaces: View {
-    @Environment(AppModel.self) private var model
-    let faces: [SelectedFace]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(faces) { picked in
-                Label(picked.face.label, systemImage: "square.dashed.inset.filled")
-                    .labelStyle(.titleAndIcon)
-                    .foregroundStyle(Color(nsColor: PartMesh.accent))
-            }
-            Button("Clear selection") { model.clearFaceSelection() }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-        }
-        .font(.system(size: 14))
-        .padding(.leading, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Selected faces: " + faces.map(\.face.label).joined(separator: "; "))
-    }
 }
 
 // MARK: - Empty state
