@@ -770,11 +770,6 @@ class Renderer:
             return
         self._note(str(ev.get("text", "")), "·")
 
-    def _on_design_versioned(self, ev: dict) -> None:
-        # The lead kept the part as a new design (PROJECTS.md, 2). The terminal
-        # has one conversation, so it says where the file is; `/open` opens it.
-        self._note(f"kept a version: {ev.get('name', '')} ({ev.get('path', '')})", "+")
-
     def _on_edit(self, ev: dict) -> None:
         # The diff of the change just made (`edit_record`): what the recipe
         # gained, lost and changed, and the part's size before and after. The

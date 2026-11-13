@@ -130,9 +130,6 @@ struct DesignCommands: Commands {
             Button("Commit…") { model.requestCommit() }
                 .shortcut(.commit, in: keys)
                 .disabled(model.commitProject == nil || model.showProject || model.showSettings)
-            Button("New Version") { if let id = model.selection { model.newVersion(of: id) } }
-                .shortcut(.newVersion, in: keys)
-                .disabled(model.selected.map { !model.canMakeVersion(of: $0) } ?? true)
             Divider()
             Menu("Export") {
                 ForEach(ExportFormat.allCases) { format in
@@ -172,9 +169,6 @@ struct DesignCommands: Commands {
             .shortcut(.toggleSidebar, in: keys)
             Button("Git") { model.openProject() }
                 .shortcut(.project, in: keys)
-            Button("All Parts in the Project") { model.openOverview() }
-                .shortcut(.allParts, in: keys)
-                .disabled(model.overviewTarget == nil)
             Button("Show or Hide the Part") { model.togglePart(openOwnWindow: { openWindow(id: "design") }) }
                 .shortcut(.togglePart, in: keys)
             Divider()

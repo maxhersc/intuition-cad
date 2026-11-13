@@ -388,9 +388,6 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         "materials":    {"instruction": str},
         # The project's git history, when the user asks (GITHUB.md §7).
         "git":          {"action": str},
-        # The part as it stands, kept as a new design beside this one
-        # (PROJECTS.md, 2). Cheap: nothing is built, and the turn goes on.
-        "version":      {"name": str},
     },
     "researchAgent": {
         "fetch":    {"url": str},
@@ -10277,8 +10274,7 @@ def run_from(sess: "design_session.DesignSession", start: str,
 
 #: Tools that cost at most a lookup and change no geometry. They may chain,
 #: within `MAX_LEAD_STEPS`, before the turn's final call.
-LEAD_CHEAP_TOOLS = ("note", "inspect", "part", "research", "recipe", "use_photo", "git",
-                    "version")
+LEAD_CHEAP_TOOLS = ("note", "inspect", "part", "research", "recipe", "use_photo", "git")
 #: Tools that start ONE pipeline run and end the turn, and the stage each
 #: enters at. `start_design` is `run_pipeline`, unchanged.
 LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
@@ -10896,22 +10892,6 @@ def _lead_use_photo(sess: "design_session.DesignSession", url: str) -> str:
 
 #: What the lead's `git` tool does, and which of those reach GitHub (and so
 #: are confirmed by the user first, GITHUB.md §7).
-def _lead_version(sess: "design_session.DesignSession", name: str) -> str:
-    """The lead's `version` tool (PROJECTS.md, 2): the part AS IT STANDS kept as
-    a new design beside this one, in the same project. Nothing is built; the
-    front end is told (`design_versioned`) and lists it. This design is the one
-    the turn goes on changing."""
-    import design_store
-    made = design_store.duplicate(sess, name=name, folder=_project_folder)
-    if not made.ok:
-        return f"REFUSED: {made.message}"
-    emit("design_versioned", new_session=made.session, name=made.name,
-         path=made.path, by="lead")
-    return (f"kept: the part as it stands now is a new design, {made.name}, beside "
-            f"this one. This design is unchanged and is still the one you change: "
-            f"a rewind now changes this design, not the version.")
-
-
 LEAD_GIT_ACTIONS = ("status", "history", "commit", "branch", "push", "pull_request")
 LEAD_GIT_OUTWARD = ("push", "pull_request")
 
@@ -11042,8 +11022,6 @@ def lead_turn(user_input: str, history: list[dict],
                 result = parts_library.part(decision["query"], _project_folder)
             elif tool == "git":
                 result = _lead_git(decision)
-            elif tool == "version":
-                result = _lead_version(sess, decision["name"])
             elif tool == "recipe":
                 result = _lead_recipe(sess, decision.get("actions"))
                 looked = looked or not result.startswith("REFUSED")

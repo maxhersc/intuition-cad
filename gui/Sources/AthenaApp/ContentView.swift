@@ -111,12 +111,6 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .toolbar(removing: .title)
                         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-                } else if let id = model.overviewProject,
-                          let project = model.projects.first(where: { $0.id == id }) {
-                    ProjectOverviewView(project: project)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .toolbar(removing: .title)
-                        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 } else {
                     designDetail
                 }
