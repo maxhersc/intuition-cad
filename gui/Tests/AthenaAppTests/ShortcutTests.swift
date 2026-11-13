@@ -44,6 +44,19 @@ struct ShortcutTests {
         #expect(AppCommand.sections == ["File", "View", "Design", "Go", "Window", "Help", "Message Box", "Board"])
     }
 
+    /// The part's toggle and Commit are commands with keys of their own, shown in
+    /// their buttons' tooltips and changeable like the rest.
+    @Test func thePartToggleAndCommitHaveKeys() throws {
+        #expect(AppCommand.find(.togglePart).defaultCombo != nil)
+        #expect(AppCommand.find(.commit).defaultCombo != nil)
+        let store = ShortcutStore(defaults: nil)
+        #expect(store.conflict(for: AppCommand.find(.togglePart).defaultCombo!, assigningTo: .commit)?.id == .togglePart)
+        let view = try Self.sourceFiles().first { $0.name == "DesignView.swift" }!.text
+        #expect(view.contains("model.shortcuts.hint(.togglePart)"))
+        let project = try Self.sourceFiles().first { $0.name == "ProjectView.swift" }!.text
+        #expect(project.contains("model.shortcuts.hint(.commit)") && project.contains("model.commitRequest"))
+    }
+
     /// Every menu, button and toolbar key is read from the registry: no
     /// `.keyboardShortcut("x")` literal anywhere else. The exceptions are the
     /// system's own: Esc and Return in sheets, ⌘, for Settings, and ⌘Z / ⇧⌘Z on the board and

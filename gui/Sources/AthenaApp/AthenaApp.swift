@@ -127,6 +127,9 @@ struct DesignCommands: Commands {
             }
             .shortcut(.showRunFolder, in: keys)
             .disabled(model.selected?.runDir == nil)
+            Button("Commit…") { model.requestCommit() }
+                .shortcut(.commit, in: keys)
+                .disabled(model.commitProject == nil || model.showProject || model.showSettings)
             Divider()
             Menu("Export") {
                 ForEach(ExportFormat.allCases) { format in
@@ -166,6 +169,8 @@ struct DesignCommands: Commands {
             .shortcut(.toggleSidebar, in: keys)
             Button("Git") { model.openProject() }
                 .shortcut(.project, in: keys)
+            Button("Show or Hide the Part") { model.togglePart(openOwnWindow: { openWindow(id: "design") }) }
+                .shortcut(.togglePart, in: keys)
             Divider()
             Menu("Part") {
                 ForEach(DesignPlacement.allCases, id: \.self) { placement in

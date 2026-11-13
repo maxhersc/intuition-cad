@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 
 // What the Project page and the Commit button ask the pipeline to do
@@ -12,6 +13,19 @@ extension AppModel {
         if let id = gitProjectID, let p = projects.first(where: { $0.id == id }) { return p }
         if let design = selected, let p = project(of: design) { return p }
         return draftProjectValue ?? orderedProjects.first
+    }
+
+    /// Opens the Commit popover from the keyboard (the Commit command).
+    func requestCommit() { commitRequest += 1 }
+
+    /// The part's toggle, from the button or its key: shows or hides it
+    /// beside the chat, or brings its own window forward.
+    func togglePart(openOwnWindow: () -> Void) {
+        if designPlacement.placement == .window {
+            openOwnWindow()
+        } else {
+            withAnimation(PlacementState.animation) { designPlacement.toggle() }
+        }
     }
 
     /// The selected design's project, which the Commit button acts on.

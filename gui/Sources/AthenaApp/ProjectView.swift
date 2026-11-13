@@ -1534,7 +1534,9 @@ struct CommitToolbarButton: View {
         .buttonStyle(BarCapsuleStyle())
         .fixedSize()
         .disabled(project == nil)
-        .help(project == nil ? "This design is in no project" : "Commit the changes to \(project?.name ?? "")")
+        .help(project == nil ? "This design is in no project"
+              : "Commit the changes to \(project?.name ?? "")" + model.shortcuts.hint(.commit))
+        .onChange(of: model.commitRequest) { if project != nil { open = true; model.refreshCommitStatus() } }
         .onAppear { model.refreshCommitStatus() }
         .onChange(of: model.selection) { model.refreshCommitStatus() }
         .popover(isPresented: $open, arrowEdge: .bottom) {
