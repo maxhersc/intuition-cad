@@ -180,6 +180,9 @@ struct BoardWindow: View {
             .buttonStyle(InkButtonStyle())
             .help("Close the board. It goes with your next message.")
         }
+        // The toolbar draws its own glass capsule round an item; the button is
+        // already a capsule, so it showed as one inside another.
+        .sharedBackgroundVisibility(.hidden)
     }
 
     /// A view over the part's picture takes the picture's proportions, so the
