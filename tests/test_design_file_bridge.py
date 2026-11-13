@@ -224,77 +224,6 @@ check("the worker is released after a failure too", bridge.worker is None
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("duplicate_design: a version is a new file with its own id (PROJECTS.md, 2)")
-
-quit_app()
-source_bytes = FILE.read_bytes()
-EVENTS.clear()
-bridge.handle({"cmd": "duplicate_design", "session": "APP-1", "name": "Lid plate v2",
-               "new_session": "APP-2", "project": str(PROJECT), "file": str(FILE)})
-made = last("design_versioned")
-check("a version of a design this process never opened is made from its file",
-      made.get("ok") and made.get("new_session") == "APP-2"
-      and made.get("session") == "APP-1" and made.get("by") == "user"
-      and made.get("path") == str(PROJECT / "Lid plate v2.athena"), made)
-copied = df.read(made["path"]) if made.get("ok") else {}
-check("  ...its file has the new id, the name, and the same recipe and plan",
-      copied.get("id") == "APP-2" and copied.get("name") == "Lid plate v2"
-      and copied.get("recipe") == df.read(FILE)["recipe"]
-      and copied.get("plan") == df.read(FILE)["plan"], copied)
-check("  ...the original file is byte for byte as it was", FILE.read_bytes() == source_bytes)
-check("  ...no kernel work: nothing was drawn and the worker was never taken",
-      not [e for e in EVENTS if e["kind"] in ("mesh", "run_state")], EVENTS)
-EVENTS.clear()
-bridge.handle({"cmd": "open_design", "session": "APP-2", "file": made["path"]})
-finish()
-check("opening the version builds it as its own design",
-      last("design_opened").get("ok") and last("design_opened").get("session") == "APP-2"
-      and last("mesh").get("session") == "APP-2", last("design_opened"))
-two = K.request("get_state", design="APP-2", timeout=60)["state"]
-check("  ...the same part as the original",
-      abs(two["bodies"][0]["volume_cm3"] - ORIGINAL["bodies"][0]["volume_cm3"]) < 1e-6, two)
-EVENTS.clear()
-bridge.handle({"cmd": "duplicate_design", "session": "APP-2", "name": "Lid plate v2",
-               "project": str(PROJECT)})
-again = last("design_versioned")
-check("the same name twice is a second file, not an overwrite, with an id of its own",
-      again.get("ok") and again.get("path") == str(PROJECT / "Lid plate v2 2.athena")
-      and again.get("new_session") not in ("APP-1", "APP-2"), again)
-
-bridge.worker, bridge.session = object(), "APP-2"
-EVENTS.clear()
-bridge.handle({"cmd": "duplicate_design", "session": "APP-2", "name": "x",
-               "project": str(PROJECT)})
-bridge.worker, bridge.session = None, None
-check("a version of the design a run is changing is refused, with why",
-      last("design_versioned").get("ok") is False
-      and "half built" in last("design_versioned").get("message", ""), EVENTS)
-EVENTS.clear()
-bridge.handle({"cmd": "duplicate_design", "session": "NOTHING-BUILT", "name": "x"})
-check("a design with no part is refused, with why",
-      last("design_versioned").get("ok") is False
-      and "no part" in last("design_versioned").get("message", ""), EVENTS)
-
-section("the lead's `version` keeps the part as it stands, and the turn goes on")
-pipeline.use_project(str(PROJECT))
-pipeline.set_event_sink(bridge.sink)
-bridge.session = "APP-2"
-EVENTS.clear()
-got = pipeline._lead_version(pipeline.get_session("APP-2"), "Lid plate, thin")
-bridge.session = None
-kept = last("design_versioned")
-check("it says what it kept, and that changes still go to this design",
-      got.startswith("kept:") and "still the one you change" in got, got)
-check("  ...the app is told, stamped with the design the turn is for",
-      kept.get("ok", True) and kept.get("session") == "APP-2" and kept.get("by") == "lead"
-      and kept.get("path") == str(PROJECT / "Lid plate, thin.athena")
-      and Path(kept["path"]).is_file(), kept)
-check("  ...a REFUSED with why for a design with no part",
-      pipeline._lead_version(pipeline.get_session("EMPTY"), "x").startswith("REFUSED"))
-pipeline.use_project(None)
-
-
-# ═════════════════════════════════════════════════════════════════════════════
 section("The terminal: /save, /open and the save after a turn")
 
 terminal = built("TERM-1")
@@ -354,4 +283,4 @@ check("the commands and events are documented in the bridge's protocol list",
           "`design_saved`", "`design_opened`", "`design_opening`")))
 
 MESH_FILE.unlink(missing_ok=True)
-raise SystemExit(report(min_checks=51))
+raise SystemExit(report(min_checks=38))

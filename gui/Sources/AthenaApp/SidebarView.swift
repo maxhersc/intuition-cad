@@ -97,7 +97,6 @@ struct SidebarView: View {
                                 renamingProject = project.id
                             },
                             remove: { removingProject = project },
-                            showAllParts: { model.overviewProject = project.id },
                             dropped: { model.moveProject($0, onto: project.id) })
                         if project.expanded || !model.search.isEmpty {
                             let designs = inProject(project)
@@ -258,14 +257,6 @@ struct SidebarView: View {
         }
         if !design.imported {
             Divider()
-            Button("New Version") { model.newVersion(of: design.id) }
-                .disabled(!model.canMakeVersion(of: design))
-            if let project = model.project(of: design) {
-                Button("Show All Parts in \(project.name)") { model.overviewProject = project.id }
-            }
-        }
-        if !design.imported {
-            Divider()
             Button("Delete", role: .destructive) { model.delete(design.id) }
                 .disabled(model.busySession == design.id)
         }
@@ -334,7 +325,6 @@ private struct ProjectRow: View {
     let showInFinder: () -> Void
     let rename: () -> Void
     let remove: () -> Void
-    let showAllParts: () -> Void
     let dropped: (Project.ID) -> Void
     @State private var hovering = false
     @State private var dropTargeted = false
@@ -405,7 +395,6 @@ private struct ProjectRow: View {
         Button("New Design in \(project.name)", action: newDesign)
         Button("Show in Finder", action: showInFinder)
             .disabled(!project.exists)
-        Button("Show All Parts", action: showAllParts)
         Divider()
         Button("Rename…", action: rename)
         Button("Remove…", role: .destructive, action: remove)

@@ -224,38 +224,5 @@ check("  ...the part, the recipe and the edit history are exactly as they were",
        shape(sess.recipe) == recipe_was, len(sess.edits),
        edits_was))
 
-# ═════════════════════════════════════════════════════════════════════════════
-section("a body removed: a `delete_bodies` appended (PROJECTS.md, 1)")
-RECIPE_TWO = RECIPE + [
-    {"plan_step": 4, "action": "extrude_rectangle",
-     "args": {"body_name": "Tab", "length_mm": 10, "width_mm": 10, "height_mm": 5,
-              "center_x_mm": 60}}]
-PLAN_TWO = dict(PLAN, steps=PLAN["steps"] + ["4. [extrude_rectangle] 'Tab' 10 x 10 x 5 at x 60."])
-RECIPE, PLAN = RECIPE_TWO, PLAN_TWO
-sid2 = "he-two"
-two = build(sid2)
-
-
-def names(sid):
-    llm.use_design(sid)
-    return sorted(b["name"] for b in llm.get_fusion_state()["state"]["bodies"])
-
-
-check("the design has two bodies", names(sid2) == ["Plate", "Tab"], names(sid2))
-result = hand(two, "remove", body="Tab")
-check("removing Tab worked, with no model, and only the plate is left",
-      result.ok and names(sid2) == ["Plate"] and MODEL_CALLS == [], (result, names(sid2)))
-check("  ...the recipe ends with delete_bodies naming Tab",
-      two.recipe[-1]["action"] == "delete_bodies"
-      and two.recipe[-1]["args"]["body_names"] == "Tab", two.recipe[-1])
-check("  ...the plate itself is untouched", abs(plate(sid2)["volume_cm3"] - volume0) < 1e-6,
-      plate(sid2)["volume_cm3"])
-got = hand(two, "remove", body="Plate")
-check("the last body is refused, and the part is left alone",
-      not got.ok and "only body" in got.message and names(sid2) == ["Plate"], got)
-outcome = pipeline.decide_edit(sid2, result.edit, "reject")
-check("REJECT brings Tab back", outcome.ok and names(sid2) == ["Plate", "Tab"],
-      (outcome.message, names(sid2)))
-
 print(f"hand-edit wall times: {', '.join(f'{s:.1f}s' for s in SECONDS)}")
-raise SystemExit(report(min_checks=30))
+raise SystemExit(report(min_checks=24))

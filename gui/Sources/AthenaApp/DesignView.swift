@@ -203,10 +203,15 @@ struct DesignPartView: View {
                  passesScroll: false, background: .clear, snapshotter: model.partSnapshotter,
                  onMove: { model.partMoved() },
                  drawing: model.drawingOnPart,
-                 onStrokePoint: { model.addPartStrokePoint($0) },
-                 contextMenuItems: { body, count in model.partMenu(for: design, body: body, bodies: count) })
+                 onStrokePoint: { model.addPartStrokePoint($0) })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onTapGesture(count: 2) { model.resetPartView() }
+            .contextMenu {
+                Button("Reset View") { model.resetPartView() }
+                if let image = design.latestImagePath {
+                    Button("Open the Picture in Preview") { NSWorkspace.shared.open(URL(fileURLWithPath: image)) }
+                }
+            }
             .accessibilityLabel("The part, in three dimensions")
     }
 }

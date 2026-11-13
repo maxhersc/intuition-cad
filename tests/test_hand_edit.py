@@ -11,8 +11,6 @@ The cases that can fail:
   * a slot that is not a number, or a size taken to 0, is refused (face_edit's rule);
   * a move or a turn is an ADDED `transform` entry, after the last one, with the
     plan line the harness writes, and a body that does not exist is refused;
-  * a removal is an ADDED `delete_bodies` entry naming exactly that body, and the
-    ONLY body is refused (a design with no body cannot be rebuilt from its file);
   * a refusal never reaches `run_from`;
   * the recipe and plan handed in are never mutated.
 """
@@ -169,34 +167,6 @@ check("nothing above mutated the recipe, the plan or the state",
 section("serve: a refusal never reaches the rewind, and no model is called")
 
 
-# ═════════════════════════════════════════════════════════════════════════════
-section("a body, removed (PROJECTS.md, 1)")
-TWO = {"bodies": STATE["bodies"] + [{"name": "Hinge", "bounding_box_mm": {
-    "min": [30.0, -5.0, 0.0], "max": [40.0, 5.0, 4.0]}}]}
-got = he.remove(RECIPE, PLAN, TWO, "Hinge")
-check("a Plan whose one change ADDS delete_bodies after the last entry",
-      isinstance(got, he.Plan) and got.changes == [{
-          "change": "add", "after": 3, "action": "delete_bodies",
-          "slots": {"body_names": "Hinge"}, "step": "[delete_bodies] remove Hinge"}], got)
-check("  ...said as the removal", isinstance(got, he.Plan)
-      and got.instruction == "By hand: remove Hinge", got)
-applied = rewind_edit.apply(RECIPE, PLAN, got.changes)
-check("  ...which rewind_edit applies: the recipe ends with the removal of that body only",
-      not isinstance(applied, str) and applied.recipe[-1]["action"] == "delete_bodies"
-      and applied.recipe[-1]["args"] == {"body_names": "Hinge"}
-      and applied.first == 3
-      and [e["action"] for e in applied.recipe[:3]] == [e["action"] for e in RECIPE], applied)
-check("the only body is refused, pointing at deleting the design",
-      is_refusal(he.remove(RECIPE, PLAN, STATE, "Lid"), "only body", "delete the design"))
-check("a body that does not exist is refused, naming the bodies there are",
-      is_refusal(he.remove(RECIPE, PLAN, TWO, "Base"), "no body called", "Lid", "Hinge"))
-check("no state: refused (nothing says what the bodies are)",
-      is_refusal(he.remove(RECIPE, PLAN, None, "Lid"), "no body called"))
-check("decide() routes `remove` with its body",
-      isinstance(he.decide("remove", RECIPE, PLAN, TWO, {"body": "Hinge"}), he.Plan))
-check("remove is one of the kinds", "remove" in he.KINDS)
-
-
 class EntryRefused(Exception):
     pass
 
@@ -254,15 +224,6 @@ check("a move reads the state once and runs one rewind with the transform",
 p, log = world()
 he.serve(p, sess(), "parameter", {"name": "plate_t", "value": 6})
 check("a parameter or a slot reads no state (only a body edit needs bodies)", log.quick == 0)
-p, log = world(state=TWO)
-got = he.serve(p, sess(), "remove", {"body": "Hinge"})
-check("a removal reads the state once and runs one rewind with delete_bodies",
-      got.ok and log.quick == 1
-      and log.runs[0][2]["changes"][0]["action"] == "delete_bodies", log.runs)
-p, log = world()
-got = he.serve(p, sess(), "remove", {"body": "Lid"})
-check("removing the only body is refused in words and runs nothing",
-      not got.ok and "only body" in got.message and log.runs == [], got)
 p, log = world(refusal="the last run ended stopped part way")
 got = he.serve(p, sess(), "parameter", {"name": "plate_t", "value": 6})
 check("a part that cannot take a change is said, and nothing runs",
@@ -284,4 +245,4 @@ got = he.serve(p, sess(), "rotate", {"body": "Lid", "axis": "z", "degrees": 10})
 check("no readable state: no body to turn, refused, nothing runs",
       not got.ok and log.runs == [], got)
 
-raise SystemExit(report(min_checks=58))
+raise SystemExit(report(min_checks=48))

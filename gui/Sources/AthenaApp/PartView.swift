@@ -297,39 +297,11 @@ enum PartMesh {
 /// 0...1 across and 0...1 down from the top.
 final class PartSceneView: SCNView, SCNSceneRendererDelegate {
     var onClick: ((CGPoint) -> Void)?
-    /// A double click, where it landed (the All Parts page opens a design).
-    var onDoubleClick: ((CGPoint) -> Void)?
     var onMove: (() -> Void)?
     var onStrokePoint: ((CGPoint) -> Void)?
     var drawing = false
     var passesScroll = true
     private var pressedAt: CGPoint?
-    /// The bodies drawn now, by name: what a right-click can be on.
-    var bodyNames: Set<String> = []
-    /// What a right-click offers, given the body under the pointer (nil: none)
-    /// and how many bodies the part has. Nil: the view has no menu of its own.
-    var contextMenuItems: ((String?, Int) -> [PartMenuItem])?
-
-    /// The body under *point*, nearest first; nil over nothing (or an edge alone).
-    func bodyName(at point: CGPoint) -> String? {
-        let hits = hitTest(point, options: [.searchMode: SCNHitTestSearchMode.all.rawValue,
-                                            .ignoreHiddenNodes: true])
-        return hits.lazy.compactMap { hit -> String? in
-            guard let name = hit.node.name, self.bodyNames.contains(name) else { return nil }
-            return name
-        }.first
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        guard let contextMenuItems else { return super.menu(for: event) }
-        let body = bodyName(at: convert(event.locationInWindow, from: nil))
-        let items = contextMenuItems(body, bodyNames.count)
-        guard !items.isEmpty else { return nil }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for item in items { menu.addItem(item.menuItem()) }
-        return menu
-    }
 
     // MARK: labels over picked edges
 
@@ -443,11 +415,7 @@ final class PartSceneView: SCNView, SCNSceneRendererDelegate {
         let end = convert(event.locationInWindow, from: nil)
         // A turn of the part is a drag, not a pick.
         if hypot(end.x - start.x, end.y - start.y) <= 4 {
-            if event.clickCount >= 2, let onDoubleClick {
-                onDoubleClick(end)
-            } else {
-                onClick?(end)
-            }
+            onClick?(end)
         }
     }
 
@@ -466,39 +434,6 @@ final class PartSceneView: SCNView, SCNSceneRendererDelegate {
         guard let camera = pointOfView?.camera, bounds.width > 0, bounds.height > 0 else { return }
         camera.projectionDirection = bounds.width < bounds.height ? .horizontal : .vertical
     }
-}
-
-/// One line of the part's right-click menu.
-struct PartMenuItem {
-    var title: String
-    var enabled = true
-    var action: () -> Void
-
-    /// A separator: a line between groups.
-    static var separator: PartMenuItem { PartMenuItem(title: "", action: {}) }
-
-    func menuItem() -> NSMenuItem {
-        if title.isEmpty { return .separator() }
-        let target = MenuAction(action)
-        let item = NSMenuItem(title: title, action: #selector(MenuAction.fire), keyEquivalent: "")
-        item.target = target
-        item.representedObject = target
-        item.isEnabled = enabled
-        return item
-    }
-}
-
-/// What a menu item built from a `PartMenuItem` calls. Kept alive by the
-/// item (`representedObject`), since a target is held weakly.
-final class MenuAction: NSObject {
-    private let handler: () -> Void
-
-    init(_ handler: @escaping () -> Void) {
-        self.handler = handler
-        super.init()
-    }
-
-    @objc func fire() { handler() }
 }
 
 struct PartView: NSViewRepresentable {
@@ -521,8 +456,6 @@ struct PartView: NSViewRepresentable {
     /// and down.
     var drawing = false
     var onStrokePoint: ((CGPoint) -> Void)?
-    /// What a right-click on the part offers (`PartSceneView.contextMenuItems`).
-    var contextMenuItems: ((String?, Int) -> [PartMenuItem])?
 
     func makeNSView(context: Context) -> PartSceneView {
         let view = PartSceneView()
@@ -537,7 +470,6 @@ struct PartView: NSViewRepresentable {
         view.onMove = onMove
         view.drawing = drawing
         view.onStrokePoint = onStrokePoint
-        view.contextMenuItems = contextMenuItems
         let coordinator = context.coordinator
         coordinator.background = background
         coordinator.fitMargin = passesScroll ? 1 : 1.1
@@ -556,7 +488,6 @@ struct PartView: NSViewRepresentable {
         view.onMove = onMove
         view.drawing = drawing
         view.onStrokePoint = onStrokePoint
-        view.contextMenuItems = contextMenuItems
         if coordinator.background != background {
             coordinator.background = background
             view.backgroundColor = background
@@ -623,12 +554,10 @@ struct PartView: NSViewRepresentable {
             (view as? PartSceneView)?.setEdgeLabels([])
             guard let loaded = PartMesh.cached(path: path) else {
                 bodies = []
-                (view as? PartSceneView)?.bodyNames = []
                 view.scene = nil
                 return
             }
             bodies = loaded
-            (view as? PartSceneView)?.bodyNames = Set(loaded.map(\.name))
             let saved = design.flatMap { memory?.camera(for: $0) }
             let scene: SCNScene
             if let saved, saved.mesh != path {

@@ -147,7 +147,7 @@ enum ShortcutScope: String {
 struct AppCommand: Identifiable, Hashable {
     enum ID: Hashable, RawRepresentable {
         case newDesign, newFolder, attach, removePhoto, openBoard, showRunFolder, commit, export(ExportFormat)
-        case toggleSidebar, project, allParts, newVersion
+        case toggleSidebar, project
         case togglePart, designHidden, designSide, designFull, designWindow
         case markUp, resetPartView
         case pause, stop, keepAwake, demo
@@ -204,13 +204,11 @@ struct AppCommand: Identifiable, Hashable {
             AppCommand(.openBoard, "Open Board", "File", .menu, KeyCombo("b", [.command, .shift])),
             AppCommand(.showRunFolder, "Show Run Folder in Finder", "File"),
             AppCommand(.commit, "Commit…", "File", .menu, KeyCombo("c", [.command, .option])),
-            AppCommand(.newVersion, "New Version", "File", .menu, KeyCombo("d")),
         ]
         list += ExportFormat.allCases.map { AppCommand(.export($0), "Export \($0.title)", "File") }
         list += [
             AppCommand(.toggleSidebar, "Show or Hide Sidebar", "View", .menu, KeyCombo("b")),
             AppCommand(.project, "Git", "View", .menu, KeyCombo("l", [.command, .shift])),
-            AppCommand(.allParts, "All Parts in the Project", "View", .menu, KeyCombo("a", [.command, .option])),
             AppCommand(.togglePart, "Show or Hide the Part", "View", .menu, KeyCombo("b", [.command, .option])),
             AppCommand(.designHidden, "Hide the Part", "View", .menu, KeyCombo("0", [.command, .option])),
             AppCommand(.designSide, "Part Beside the Chat", "View", .menu, KeyCombo("1", [.command, .option])),
