@@ -27,7 +27,9 @@ struct SettingsView: View {
 
     var body: some View {
         let panes = SettingsIndex.panes(query)
-        NavigationSplitView {
+        // The list of panes is always shown: closing the app's own sidebar
+        // first and then opening Settings (⌘,) must not leave it without one.
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             // No `selection:` binding: the list would paint the chosen row in
             // the accent colour. `PaneRow` draws its own grey.
             SettingsSidebar(panes: panes, pane: $pane, query: $query, back: back)

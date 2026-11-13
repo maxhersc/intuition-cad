@@ -294,6 +294,9 @@ final class AppModel {
     /// Settings fill the window in place of the design (as Linear's do); Back
     /// to app, Esc or the sidebar's button puts the design back.
     var showSettings = false
+    /// Counts the Commit command's presses; the title bar's Commit button opens
+    /// its popover when it changes (`requestCommit`).
+    var commitRequest = 0
     /// The project picked on the Project page, when it is not the selected design's.
     var gitProjectID: Project.ID?
     /// The project as a git repository and its GitHub side (`ProjectModel.swift`).

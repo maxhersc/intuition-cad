@@ -355,11 +355,7 @@ struct DesignPaneToggle: View {
         let placement = model.designPlacement.placement
         let shown = placement != .hidden
         Button {
-            if placement == .window {
-                openWindow(id: "design")
-            } else {
-                withAnimation(PlacementState.animation) { model.designPlacement.toggle() }
-            }
+            model.togglePart(openOwnWindow: { openWindow(id: "design") })
         } label: {
             PanelGlyph(side: .trailing)
                 .foregroundStyle(shown ? .primary : .secondary)
@@ -367,7 +363,7 @@ struct DesignPaneToggle: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help((shown ? "Hide the Part" : "Show the Part") + model.shortcuts.hint(.designSide))
+        .help((shown ? "Hide the Part" : "Show the Part") + model.shortcuts.hint(.togglePart))
         .accessibilityLabel(shown ? "Hide the Part" : "Show the Part")
     }
 }
