@@ -315,7 +315,8 @@ class GitBridge:
 
     def op_pulls(self, cmd):
         owner, repo = self._gh(cmd)
-        self.reply(cmd, True, "", {"pulls": github_api.pulls(owner, repo, str(cmd.get("state") or "open"))})
+        state = str(cmd.get("state") or "open")
+        self.reply(cmd, True, "", {"state": state, "pulls": github_api.pulls(owner, repo, state)})
 
     def op_pull_detail(self, cmd):
         owner, repo = self._gh(cmd)
@@ -366,7 +367,8 @@ class GitBridge:
 
     def op_issues(self, cmd):
         owner, repo = self._gh(cmd)
-        self.reply(cmd, True, "", {"issues": github_api.issues(owner, repo, str(cmd.get("state") or "open"))})
+        state = str(cmd.get("state") or "open")
+        self.reply(cmd, True, "", {"state": state, "issues": github_api.issues(owner, repo, state)})
 
     def op_issue_detail(self, cmd):
         owner, repo = self._gh(cmd)

@@ -398,6 +398,9 @@ final class ProjectStore {
     var commits: [String: [GitCommit]] = [:]
     var commitDetails: [String: GitCommit] = [:]
     var branches: [String: [GitBranch]] = [:]
+    /// Pull requests and issues by project and state ("open", "closed", "all"):
+    /// each state is its own list, so a list never stands in for another and
+    /// one not yet answered is absent (still loading), not empty.
     var pulls: [String: [GitPull]] = [:]
     var pullState = "open"
     var pullDetails: [Int: GitPull] = [:]
@@ -406,6 +409,11 @@ final class ProjectStore {
     var issueDetails: [Int: GitIssue] = [:]
     var releases: [String: [GitRelease]] = [:]
     var people: [String: [GitPerson]] = [:]
+    static func listKey(_ project: String, _ state: String) -> String { normal(project) + "|" + state }
+    /// The pull requests of the state the page is showing, nil until they arrive.
+    func shownPulls(of project: String) -> [GitPull]? { pulls[Self.listKey(project, pullState)] }
+    /// The issues of the state the page is showing, nil until they arrive.
+    func shownIssues(of project: String) -> [GitIssue]? { issues[Self.listKey(project, issueState)] }
     var mergePreview: (branch: String, designs: [GitDesignChange])?
     /// Each project's design files and the pull request one is in, by
     /// project folder and then path relative to it.
@@ -487,13 +495,15 @@ final class ProjectStore {
             designPulls[project] = (d["designs"] as? [String: [String: Any]] ?? [:]).mapValues(DesignPull.init)
         case "pulls":
             problems[.pulls] = nil
-            pulls[project] = (d["pulls"] as? [[String: Any]] ?? []).map(GitPull.init)
+            pulls[Self.listKey(project, d["state"] as? String ?? "open")] =
+                (d["pulls"] as? [[String: Any]] ?? []).map(GitPull.init)
         case "pull_detail":
             let p = GitPull(d)
             pullDetails[p.number] = p
         case "issues":
             problems[.issues] = nil
-            issues[project] = (d["issues"] as? [[String: Any]] ?? []).map(GitIssue.init)
+            issues[Self.listKey(project, d["state"] as? String ?? "open")] =
+                (d["issues"] as? [[String: Any]] ?? []).map(GitIssue.init)
         case "issue_detail":
             let i = GitIssue(d)
             issueDetails[i.number] = i

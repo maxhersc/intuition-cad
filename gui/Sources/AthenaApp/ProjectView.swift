@@ -277,10 +277,13 @@ private struct GitHubLinkButton: View {
 /// page (rather than a card of its own for every row).
 private struct RowList<Data: RandomAccessCollection, Row: View>: View where Data.Element: Identifiable {
     let data: Data
+    /// True until the list has arrived: placeholder rows, not an empty card.
+    var loading = false
     @ViewBuilder let row: (Data.Element) -> Row
 
     var body: some View {
         VStack(spacing: 0) {
+            if loading { SkeletonRows(count: 3).padding(16) }
             ForEach(Array(data.enumerated()), id: \.element.id) { index, item in
                 if index > 0 { Rectangle().fill(Ground.line).frame(height: 1) }
                 row(item)
@@ -793,11 +796,16 @@ private struct HistorySection: View {
     @State private var open: Set<String> = []
 
     var body: some View {
-        let commits = model.git.commits[ProjectStore.normal(project.path)] ?? []
+        let loaded = model.git.commits[ProjectStore.normal(project.path)]
+        let commits = loaded ?? []
         let rows = HistoryRow.group(commits)
         HStack(alignment: .top, spacing: 20) {
             LazyVStack(alignment: .leading, spacing: 2) {
-                if commits.isEmpty { Text("No versions yet.").foregroundStyle(.secondary) }
+                if loaded == nil {
+                    SkeletonRows(count: 6)
+                } else if commits.isEmpty {
+                    Text("No versions yet.").foregroundStyle(.secondary)
+                }
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 0) {
                         CommitRow(project: project, commit: row.commits[0], title: row.title, span: row.span,
@@ -944,7 +952,8 @@ private struct BranchesSection: View {
     @State private var naming = false
 
     var body: some View {
-        let branches = model.git.branches[ProjectStore.normal(project.path)] ?? []
+        let loadedBranches = model.git.branches[ProjectStore.normal(project.path)]
+        let branches = loadedBranches ?? []
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Spacer()
@@ -960,7 +969,7 @@ private struct BranchesSection: View {
             let local = Set(branches.filter { !$0.remote }.map(\.name))
             let shown = branches.filter { !$0.remote || (!local.contains($0.shortName) && $0.name.contains("/")) }
                 .sorted { $0.current && !$1.current }
-            RowList(data: shown) { b in
+            RowList(data: shown, loading: loadedBranches == nil) { b in
                     HStack(spacing: 12) {
                         Image(systemName: b.remote ? "icloud" : "arrow.triangle.branch").foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 3) {
@@ -1064,7 +1073,8 @@ private struct PullsSection: View {
 
     var body: some View {
         @Bindable var store = model.git
-        let pulls = store.pulls[ProjectStore.normal(project.path)] ?? []
+        let loaded = store.shownPulls(of: project.path)
+        let pulls = loaded ?? []
         VStack(alignment: .leading, spacing: 14) {
             if let problem = store.problems[.pulls] {
                 Notice(symbol: "exclamationmark.triangle", title: "GitHub", text: problem)
@@ -1080,7 +1090,11 @@ private struct PullsSection: View {
             }
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
-                    if pulls.isEmpty { Text("No \(store.pullState) pull requests.").foregroundStyle(.secondary) }
+                    if loaded == nil {
+                        if store.problems[.pulls] == nil { SkeletonRows(count: 4) }
+                    } else if pulls.isEmpty {
+                        Text("No \(store.pullState) pull requests.").foregroundStyle(.secondary)
+                    }
                     ForEach(pulls) { p in
                         ListRow(title: "#\(p.number) \(p.title)",
                                 subtitle: "\(p.head) → \(p.base) · \(p.author) · \(GitDates.ago(p.updated))",
@@ -1294,7 +1308,8 @@ private struct IssuesSection: View {
 
     var body: some View {
         @Bindable var store = model.git
-        let issues = store.issues[ProjectStore.normal(project.path)] ?? []
+        let loaded = store.shownIssues(of: project.path)
+        let issues = loaded ?? []
         VStack(alignment: .leading, spacing: 14) {
             if let problem = store.problems[.issues] {
                 Notice(symbol: "exclamationmark.triangle", title: "GitHub", text: problem)
@@ -1324,7 +1339,11 @@ private struct IssuesSection: View {
             }
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
-                    if issues.isEmpty { Text("No \(store.issueState) issues.").foregroundStyle(.secondary) }
+                    if loaded == nil {
+                        if store.problems[.issues] == nil { SkeletonRows(count: 4) }
+                    } else if issues.isEmpty {
+                        Text("No \(store.issueState) issues.").foregroundStyle(.secondary)
+                    }
                     ForEach(issues) { i in
                         ListRow(title: "#\(i.number) \(i.title)",
                                 subtitle: "\(i.author) · \(GitDates.ago(i.updated))" + (i.comments > 0 ? " · \(i.comments) comments" : ""),
@@ -1377,14 +1396,19 @@ private struct ReleasesSection: View {
     @State private var creating = false
 
     var body: some View {
-        let releases = model.git.releases[ProjectStore.normal(project.path)] ?? []
+        let loadedReleases = model.git.releases[ProjectStore.normal(project.path)]
+        let releases = loadedReleases ?? []
         VStack(alignment: .leading, spacing: 14) {
             if let problem = model.git.problems[.releases] {
                 Notice(symbol: "exclamationmark.triangle", title: "GitHub", text: problem)
             }
             HStack {
-                Text(releases.isEmpty ? "No releases yet." : "")
-                    .foregroundStyle(.secondary)
+                if loadedReleases == nil {
+                    if model.git.problems[.releases] == nil { SkeletonPill(width: 120, height: 10) }
+                } else {
+                    Text(releases.isEmpty ? "No releases yet." : "")
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("New Release") { creating = true }.buttonStyle(BarCapsuleStyle())
             }
@@ -1444,7 +1468,8 @@ private struct PeopleSection: View {
     @State private var role = "write"
 
     var body: some View {
-        let people = model.git.people[ProjectStore.normal(project.path)] ?? []
+        let loadedPeople = model.git.people[ProjectStore.normal(project.path)]
+        let people = loadedPeople ?? []
         VStack(alignment: .leading, spacing: 14) {
             if let problem = model.git.problems[.people] {
                 Notice(symbol: "exclamationmark.triangle", title: "GitHub", text: problem)
@@ -1475,7 +1500,7 @@ private struct PeopleSection: View {
                 }
                 .buttonStyle(BarCapsuleStyle()).disabled(login.isEmpty)
             }
-            RowList(data: people) { p in
+            RowList(data: people, loading: loadedPeople == nil && model.git.problems[.people] == nil) { p in
                 HStack {
                     Image(systemName: "person.crop.circle").font(.system(size: 22)).foregroundStyle(.secondary)
                     Text(p.login).font(.system(size: 15, weight: .semibold))
