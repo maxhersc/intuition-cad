@@ -286,11 +286,24 @@ final class AppModel {
         }
     }
     var selection: Design.ID? {
-        // Choosing a design (even the one already chosen) leaves the Project page.
-        didSet { if selection != nil { showProject = false } }
+        // Choosing a design (even the one already chosen) leaves the Project
+        // page and the All Parts page.
+        didSet {
+            if selection != nil {
+                showProject = false
+                overviewProject = nil
+            }
+        }
     }
     /// The Project page (GITHUB.md) fills the window in place of the conversation.
-    var showProject = false
+    var showProject = false {
+        didSet { if showProject { overviewProject = nil } }
+    }
+    /// The All Parts page (PROJECTS.md, 3): every design's part in this
+    /// project, in one view, in place of the conversation.
+    var overviewProject: Project.ID? {
+        didSet { if overviewProject != nil { showProject = false } }
+    }
     /// Settings fill the window in place of the design (as Linear's do); Back
     /// to app, Esc or the sidebar's button puts the design back.
     var showSettings = false
@@ -484,6 +497,9 @@ final class AppModel {
     /// pipeline's kernel starts empty, so each design is opened once per launch
     /// from its file; one built in this launch is already in the kernel.
     var openedThisLaunch: Set<Design.ID> = []
+    /// Designs the user asked New Version of: their copy is opened when it
+    /// arrives. A version the lead keeps mid-turn is listed, not opened.
+    var pendingVersionOpen: Set<Design.ID> = []
 
     /// What opens a design: its file, replayed into the kernel. Nil for a
     /// design that has none yet (it gets one when its next turn ends).
@@ -604,6 +620,7 @@ final class AppModel {
         let target = project ?? selected.flatMap { self.project(of: $0)?.id } ?? orderedProjects.first?.id
         selection = nil
         showProject = false
+        overviewProject = nil
         draftProject = target
         composerNotice = nil
         if target == nil { NotificationCenter.default.post(name: .newFolder, object: nil) }
@@ -676,6 +693,8 @@ final class AppModel {
     /// own notes do not mention the picture that was never looked at.
     static let noVisionNotice = "The models running now can't look at pictures, so the image "
         + "sent with that message will not be used."
+
+    var busyMessageText: String { busyMessage }
 
     private var busyMessage: String {
         "\(busyDesign?.name ?? "Another design") is still running. Stop it first, or wait for it to finish."
@@ -1073,7 +1092,12 @@ final class AppModel {
         let state = e["state"] as? String ?? ""
         guard let sid = e["session"] as? String, let id = UUID(uuidString: sid) else { return }
         if state == "idle" {
-            if busySession == id { busySession = nil }
+            if busySession == id {
+                busySession = nil
+                // A design chosen while this one ran (a version the lead just
+                // kept, say) was not opened then: open it now.
+                openSelectedIfNeeded()
+            }
             return
         }
         busySession = id
@@ -1142,6 +1166,8 @@ final class AppModel {
         case "edit_history":
             designs[i].edits = EditEntry.list(e["edits"])
             scheduleSave()
+        case "design_versioned":
+            takeVersion(e, from: i)
         case "edit_decided", "hand_edited":
             // Said in the conversation either way: what was done, or why not.
             if let text = e["message"] as? String, !text.isEmpty {
