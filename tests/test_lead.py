@@ -692,4 +692,35 @@ check("the prompt tells the lead to start, and no longer to ask when unsure",
 
 pipeline.emit = lambda kind, **kw: None
 
-raise SystemExit(report(min_checks=125))
+# ═══════════════════════════════════════════════════════════════════════════
+section("version keeps the part as a new design, and the turn goes on (PROJECTS.md, 2)")
+import design_store  # noqa: E402
+ASKED, SENT = [], []
+real_duplicate, real_emit = design_store.duplicate, pipeline.emit
+design_store.duplicate = lambda sess, **kw: ASKED.append((sess.id, kw)) or \
+    design_store.Versioned(True, "kept", session="NEW", path="/p/Mug, thin.athena",
+                           name=kw["name"])
+pipeline.emit = lambda kind, **kw: SENT.append((kind, kw))
+pipeline.use_project("/p")
+sess = pipeline.get_session("versions")
+r = turn(sess, "keep this one and try thinner", None,
+         T("version", name="Mug, thin"), T("chat", message="Kept it."))
+check("version is cheap: the turn went on to a second call",
+      CALLS.count("leadAgent") == 2 and r.kind == "chat", CALLS)
+check("  ...it copied THIS design into the project folder, under the lead's name",
+      ASKED == [("versions", {"name": "Mug, thin", "folder": "/p"})], ASKED)
+check("  ...the front end was told, with the new design's id and file",
+      ("design_versioned", {"new_session": "NEW", "name": "Mug, thin",
+                            "path": "/p/Mug, thin.athena", "by": "lead"}) in SENT, SENT)
+check("  ...and the next call read that it was kept, and that changes stay here",
+      "kept: the part as it stands now is a new design, Mug, thin"
+      in PROMPTS["leadAgent"][1], PROMPTS["leadAgent"][1][-600:])
+design_store.duplicate = lambda sess, **kw: design_store.Versioned(
+    False, "There is no part to make a version of yet.")
+r = turn(sess, "keep a copy", None, T("version", name="x"), T("chat", message="No part yet."))
+check("a refusal is a REFUSED result, not a crash",
+      "REFUSED: There is no part" in PROMPTS["leadAgent"][1])
+design_store.duplicate, pipeline.emit = real_duplicate, real_emit
+pipeline.use_project(None)
+
+raise SystemExit(report(min_checks=130))

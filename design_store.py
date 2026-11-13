@@ -24,6 +24,7 @@ module at the end of a turn.
 from __future__ import annotations
 
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -124,6 +125,62 @@ def save(sess: "design_session.DesignSession", *, folder: str | Path | None = No
     sess.file = str(target)
     return Saved(True, f"Saved {target.name} to {target.parent}.",
                  path=str(target), wrote=True)
+
+
+# ── a version ───────────────────────────────────────────────────────────────
+
+@dataclass
+class Versioned:
+    """A design copied into a new one (PROJECTS.md, 2). A sentence either way."""
+    ok: bool
+    message: str
+    session: str | None = None
+    path: str | None = None
+    name: str = ""
+
+
+def duplicate(sess: "design_session.DesignSession", *, name: str,
+              folder: str | Path | None = None, new_id: str | None = None,
+              running: bool = False) -> Versioned:
+    """Copy *sess*'s design, as it stands, into a new design called *name*.
+
+    A new `.athena` file with its own id beside the original's (else in the
+    project *folder*, else the default folder), carrying the brief, spec, plan,
+    material plan and recipe. Nothing is replayed: the copy is built when it is
+    opened, as every design whose file exists is, and the original's file and
+    kernel document are never touched. Refused, with nothing written, mid-run
+    (the recipe is half written) and for a design with no part yet.
+    """
+    if (why := _needs_kernel()):
+        return Versioned(False, why)
+    if running:
+        return Versioned(False, "Wait for the run to finish, or stop it, before "
+                                "making a version: the part is half built.")
+    if not sess.recipe:
+        return Versioned(False, "There is no part to make a version of yet.")
+    name = " ".join(str(name or "").split())[:design_file.MAX_STEM] \
+        or exports.design_name(sess)
+    sid = new_id or str(uuid.uuid4())
+    if sid == sess.id:
+        return Versioned(False, "A version needs an id of its own.")
+    copy = design_session.DesignSession(
+        id=sid, brief=sess.brief, requirements=sess.requirements,
+        plan=sess.plan, materials_plan=sess.materials_plan,
+        recipe=list(sess.recipe))
+    if sess.file and Path(sess.file).expanduser().parent.is_dir():
+        base = Path(sess.file).expanduser().parent
+        target = design_file.unique_path(base, name)
+    else:
+        try:
+            target = target_for(copy, folder=folder, name=name)
+        except design_file.DesignFileError as exc:
+            return Versioned(False, str(exc))
+    try:
+        design_file.write(target, design_file.contents(copy.to_dict(), name=name))
+    except design_file.DesignFileError as exc:
+        return Versioned(False, str(exc))
+    return Versioned(True, f"Kept a version as {name} ({target.name}).",
+                     session=sid, path=str(target), name=name)
 
 
 # ── open ────────────────────────────────────────────────────────────────────

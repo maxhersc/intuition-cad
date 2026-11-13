@@ -79,7 +79,8 @@ Commands (app -> bridge), one object per line:
     {"cmd": "edit_history", "session": id}
                                           -> edit_history: every edit of the
                                              design, oldest first.
-    {"cmd": "hand_edit", "session": id, "kind": "parameter"|"slot"|"move"|"rotate",
+    {"cmd": "hand_edit", "session": id,
+     "kind": "parameter"|"slot"|"move"|"rotate"|"remove",
      ...the kind's fields, "project": path|null}
                                           -> hand_edited {edit_kind, ok, message,
                                              edit}, then the pipeline's
@@ -89,10 +90,23 @@ Commands (app -> bridge), one object per line:
                                              entry, slot, value. move: body,
                                              dx, dy, dz. rotate: body, axis,
                                              degrees, about [x, y, z]|null.
+                                             remove: body (PROJECTS.md, 1).
                                              The person's edit of the same
                                              recipe (hand_edit.py): no model.
                                              A refusal is `ok` false with the
                                              reason, and the part is unchanged.
+    {"cmd": "duplicate_design", "session": id, "name": str,
+     "new_session": id|null, "project": path|null, "file": path|null}
+                                          -> design_versioned {session,
+                                             new_session, name, path, by, ok,
+                                             message}: the design as it stands
+                                             copied into a new `.athena` file
+                                             with its own id (PROJECTS.md, 2),
+                                             built when the app opens it. The
+                                             lead's `version` tool sends the
+                                             same event mid-turn (by "lead").
+                                             `file` is read when this process
+                                             holds no recipe for the design.
 
     {"cmd": "git", "op": str, "project": path, ...}
                                           -> git {op, project, ok, message, data}
@@ -131,8 +145,8 @@ Commands (app -> bridge), one object per line:
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
 `run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `exported`,
-`design_saved`, `design_opening`, `design_opened`, `edit_decided`, `hand_edited`,
-`notice`;
+`design_saved`, `design_opening`, `design_opened`, `design_versioned`,
+`edit_decided`, `hand_edited`, `notice`;
 the pipeline's `edit` (a change just made, with its diff) and `edit_history`
 (every edit and what the user did with it) travel as they are. A `stage` event gains a
 `display` label (the user-facing name `tui._STAGE_NAMES` already defines), a
@@ -175,6 +189,7 @@ if str(ROOT) not in sys.path:
 
 import backend  # noqa: E402 — must follow _claim_stdout
 import board as board_mod  # noqa: E402
+import design_file  # noqa: E402
 import design_store  # noqa: E402
 import edit_record  # noqa: E402
 import exports  # noqa: E402
@@ -266,6 +281,11 @@ class Bridge:
         self.send(kind, **ev)
         if kind == "state":
             self.send_mesh()
+        elif kind == "design_versioned":
+            # The lead kept a version mid-turn: it is in git from the start.
+            self._commit_design(str(ev.get("new_session") or ""), None,
+                                ev.get("path"), self._project,
+                                f"new version {ev.get('name') or ''}".strip())
 
     def send_mesh(self, design: str | None = None) -> None:
         """After a state: the triangles of the design as it now stands.
@@ -594,6 +614,8 @@ class Bridge:
             self.edit_history(cmd)
         elif name == "hand_edit":
             self.hand_edit(cmd)
+        elif name == "duplicate_design":
+            self.duplicate_design(cmd)
         elif name == "library":
             self.library(cmd)
         elif name == "library_item":
@@ -836,6 +858,44 @@ class Bridge:
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
+
+    def duplicate_design(self, cmd: dict) -> None:
+        """A new version of a design: its file copied with a new id
+        (`design_store.duplicate`). No kernel work, so on this thread; refused
+        for the design a run is changing, whose recipe is half written."""
+        session = str(cmd.get("session") or "")
+
+        def text(key: str) -> str | None:
+            value = cmd.get(key)
+            return value if isinstance(value, str) and value else None
+
+        def refuse(message: str) -> None:
+            self.send("design_versioned", session=session, ok=False, message=message,
+                      by="user", new_session=None, name="", path=None)
+
+        if not session:
+            return refuse("Which design? duplicate_design needs a session.")
+        sess = pipeline.get_session(session)
+        if not sess.recipe and text("file"):
+            try:
+                data = design_file.read(text("file"))
+            except design_file.DesignFileError as exc:
+                return refuse(str(exc))
+            sess = design_session.DesignSession(
+                id=session, brief=data.get("brief") or "",
+                requirements=data.get("requirements"), plan=data.get("plan"),
+                materials_plan=data.get("materials_plan"),
+                recipe=list(data.get("recipe") or []), file=text("file"))
+        made = design_store.duplicate(
+            sess, name=text("name") or "", folder=text("project"),
+            new_id=text("new_session"),
+            running=self.worker is not None and self.session == session)
+        if not made.ok:
+            return refuse(made.message)
+        self.send("design_versioned", session=session, ok=True, message=made.message,
+                  by="user", new_session=made.session, name=made.name, path=made.path)
+        self._commit_design(made.session or "", None, made.path, text("project"),
+                            f"new version {made.name}")
 
     # ── the Library page ─────────────────────────────────────────────────
 
