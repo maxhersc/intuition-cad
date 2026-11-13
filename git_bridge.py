@@ -6,10 +6,15 @@ every answer is ONE event, `{"kind": "git", "op": <op>, "project": ..., "ok":
 bool, "message": str, "data": ...}`, so the app has one place to read them.
 An op that changes the repository is followed by a fresh `status`.
 
-Two threads of its own, never the design worker:
+Three threads of its own, never the design worker:
 
-  * git and GitHub run one at a time on `_jobs`, so a slow push never holds up
-    a Stop and two clicks never race on one repository.
+  * git and GitHub writes run one at a time on `_jobs`, so a slow push never
+    holds up a Stop and two clicks never race on one repository.
+  * What only READS from GitHub (pull requests, issues, releases, people, the
+    sidebar's badges) runs on `_net`, so a slow answer from the network never
+    holds up the repository's own status and log: the page's first screen is
+    local git, and it used to wait behind up to twenty GitHub requests made
+    one after another (about 12 s cold).
   * Pictures of past versions are built on `_parts`, in the Library's preview
     kernel (`Bridge._preview_kernel`), with the design scoped to the thread
     (`llm.scoped_design`) and its events muted (`pipeline.quiet`), so a replay
@@ -22,7 +27,9 @@ import json
 import os
 import queue
 import threading
+import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import git_repo
@@ -41,6 +48,14 @@ EXPORT_SUFFIXES = (".step", ".stp", ".stl", ".3mf")
 
 #: How many of a repository's newest pull requests the sidebar looks through.
 PULLS_LOOKED_AT = 20
+#: Ops that only read from GitHub: they run on their own thread (`_net`).
+NETWORK_READS = {"design_pulls", "pulls", "pull_detail", "issues", "issue_detail",
+                 "releases", "people", "me"}
+#: How long the sidebar's pull-request badges are kept before GitHub is asked
+#: again (a pull request opened, merged or closed from here forgets them).
+DESIGN_PULLS_SECONDS = 60
+#: How many pull requests' file lists are fetched at once.
+PULL_FILES_WORKERS = 8
 
 
 def designs_in_pulls(pulls: list[dict], files: dict[int, list[str]]) -> dict[str, dict]:
@@ -73,12 +88,17 @@ class GitBridge:
         self.bridge = bridge
         self._jobs: queue.Queue = queue.Queue()
         self._parts: queue.Queue = queue.Queue()
+        self._net: queue.Queue = queue.Queue()
         self._pending_parts: set[str] = set()
+        #: The sidebar's badges by (owner, repository): (when, designs).
+        self._design_pulls: dict[tuple, tuple[float, dict]] = {}
         #: A pull request's files by (repository, number, head commit): the
         #: same commit is asked about once.
         self._pr_files: dict[tuple, list[str]] = {}
         threading.Thread(target=self._loop, args=(self._jobs, self._run_op),
                          daemon=True, name="athena-git").start()
+        threading.Thread(target=self._loop, args=(self._net, self._run_op),
+                         daemon=True, name="athena-git-net").start()
         threading.Thread(target=self._loop, args=(self._parts, self._build_part),
                          daemon=True, name="athena-git-parts").start()
 
@@ -109,7 +129,7 @@ class GitBridge:
             self.reply(cmd, False, "A design is running. Wait for it to finish, or stop it, "
                                    "before changing branches or files.")
             return
-        self._jobs.put(cmd)
+        (self._net if op in NETWORK_READS else self._jobs).put(cmd)
 
     def _run_op(self, cmd: dict) -> None:
         op = str(cmd.get("op") or "")
@@ -121,7 +141,7 @@ class GitBridge:
             fn(cmd)
         except (git_repo.GitError, github_api.GitHubError) as exc:
             self.reply(cmd, False, str(exc))
-            if op not in ("status", "log"):
+            if op not in ("status", "log") and op not in NETWORK_READS:
                 self._status(cmd)
         except Exception as exc:  # noqa: BLE001 — reported, never raised
             traceback.print_exc()
@@ -139,6 +159,8 @@ class GitBridge:
         gh = git_repo.github_repo(url)
         if gh is None:
             raise github_api.GitHubError("This project is not on GitHub yet. Publish it first.")
+        if cmd.get("op") in ("pull_create", "pull_merge", "pull_close"):
+            self._design_pulls.pop(gh, None)  # the badges are out of date now
         return gh
 
     def _status(self, cmd: dict) -> None:
@@ -384,14 +406,24 @@ class GitBridge:
     def op_design_pulls(self, cmd):
         """Which pull request each design file is in, for the sidebar."""
         owner, repo = self._gh(cmd)
+        kept = self._design_pulls.get((owner, repo))
+        if kept and time.monotonic() - kept[0] < DESIGN_PULLS_SECONDS:
+            self.reply(cmd, True, "", {"designs": kept[1]})
+            return
         prs = github_api.pulls(owner, repo, "all")[:PULLS_LOOKED_AT]
-        files: dict[int, list[str]] = {}
-        for pr in prs:
-            key = (owner, repo, pr["number"], pr["head_sha"])
-            if key not in self._pr_files:
-                self._pr_files[key] = [f["path"] for f in github_api.pull_files(owner, repo, pr["number"])]
-            files[pr["number"]] = self._pr_files[key]
-        self.reply(cmd, True, "", {"designs": designs_in_pulls(prs, files)})
+        # Each pull request's files are one request: ask for the ones not
+        # already known together instead of one after another.
+        wanted = [pr for pr in prs if (owner, repo, pr["number"], pr["head_sha"]) not in self._pr_files]
+        if wanted:
+            with ThreadPoolExecutor(max_workers=PULL_FILES_WORKERS) as pool:
+                found = list(pool.map(
+                    lambda pr: [f["path"] for f in github_api.pull_files(owner, repo, pr["number"])], wanted))
+            for pr, paths in zip(wanted, found):
+                self._pr_files[(owner, repo, pr["number"], pr["head_sha"])] = paths
+        files = {pr["number"]: self._pr_files[(owner, repo, pr["number"], pr["head_sha"])] for pr in prs}
+        designs = designs_in_pulls(prs, files)
+        self._design_pulls[(owner, repo)] = (time.monotonic(), designs)
+        self.reply(cmd, True, "", {"designs": designs})
 
     def op_people(self, cmd):
         owner, repo = self._gh(cmd)
