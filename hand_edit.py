@@ -6,7 +6,7 @@ a list of `rewind_edit` changes, so it is applied the way an agent's rewind is
 (the recipe changed, rewound to the first entry that changed, replayed with no
 model, every guard run, the part put back if an entry cannot be built) and
 recorded the way one is (`edit_record`: a diff the user accepts, rejects or
-undoes). Four hand edits:
+undoes). Five hand edits:
 
   parameter  set a user parameter's value (`{"change": "number", "parameter"}`)
   slot       set one numeric slot of one recipe action, which is what dragging
@@ -15,6 +15,9 @@ undoes). Four hand edits:
   move       move a body by a vector, as a `transform` action added to the end
              of the recipe
   rotate     turn a body about the x, y or z axis through a point, likewise
+  remove     delete a body, as a `delete_bodies` action added to the end of the
+             recipe (PROJECTS.md, 1): exact and undoable, where dropping the
+             actions that made it would be a guess about what else they touched
 
 The pure functions (`parameter`, `slot`, `move`, `rotate`) return a `Plan` or a
 string saying why the edit cannot be made: a refusal is words, and nothing has
@@ -36,7 +39,7 @@ import face_origin
 import fusion_actions
 import rewind_edit
 
-KINDS = ("parameter", "slot", "move", "rotate")
+KINDS = ("parameter", "slot", "move", "rotate", "remove")
 
 #: A hand edit that moves a body further than this, or turns it more than a full
 #: turn, is a slip of a digit, not a placement.
@@ -213,6 +216,28 @@ def rotate(recipe: list[dict] | None, plan: dict | None, state: dict | None, bod
                      f"({point[0]:g}, {point[1]:g}, {point[2]:g}) mm", notes)
 
 
+def remove(recipe: list[dict] | None, plan: dict | None, state: dict | None,
+           body) -> Plan | str:
+    """Delete *body*: a `delete_bodies` entry added after the last one.
+
+    Refused for a body that does not exist, and for the only body: a design
+    with no body left could not be rebuilt from its file, and what the person
+    means by removing the whole part is deleting the design.
+    """
+    found = _body(state, body)
+    if isinstance(found, str):
+        return found
+    if len((state or {}).get("bodies") or []) < 2:
+        return (f"{body} is the only body of this part; delete the design "
+                f"instead of its last body")
+    if fusion_actions.get("delete_bodies") is None:
+        return "this CAD has no action that deletes a body"
+    change = {"change": "add", "after": len(recipe or []), "action": "delete_bodies",
+              "slots": {"body_names": body},
+              "step": f"[delete_bodies] remove {body}"}
+    return _checked(recipe, plan, [change], [f"remove {body}"])
+
+
 # ── the entry point ────────────────────────────────────────────────────────
 
 def decide(kind: str, recipe, plan, state, args: dict) -> Plan | str:
@@ -227,6 +252,8 @@ def decide(kind: str, recipe, plan, state, args: dict) -> Plan | str:
     if kind == "rotate":
         return rotate(recipe, plan, state, args.get("body"), args.get("axis"),
                       args.get("degrees"), args.get("about"))
+    if kind == "remove":
+        return remove(recipe, plan, state, args.get("body"))
     return f"a hand edit is one of {', '.join(KINDS)}, not {kind!r}"
 
 
@@ -247,7 +274,7 @@ def serve(p, sess, kind: str, args: dict) -> Result:
     problem = p.amend_refusal(sess)
     if problem:
         return Result(False, f"I can't edit this part now: {problem}.", kind)
-    state = p._quick_state() if kind in ("move", "rotate") else None
+    state = p._quick_state() if kind in ("move", "rotate", "remove") else None
     made = decide(kind, sess.recipe, sess.plan, state, args or {})
     if isinstance(made, str):
         return Result(False, f"I couldn't do that: {made}.", kind)

@@ -125,7 +125,8 @@ dicts.
   requires **`design_intent`** (archetype / stance / key_move / finishing)
   alongside `parameters` and `steps`.
 - `materialsPlanningAgent`: `materials_plan`. `leadAgent`: `chat`; the cheap
-  `note` / `inspect` / `research`; and one run: `start_design` /
+  `note` / `inspect` / `research` / `version` (the part kept as a new design
+  beside this one, PROJECTS.md); and one run: `start_design` /
   `revise_spec` / `replan` / `rebuild` / `review` / `materials` / `amend` /
   `rewind` / `undo`; `rewind` carries a list of at most six changes to the
   numbered recipe (a number, an add, a remove), applied by `rewind_edit`, and
