@@ -157,6 +157,9 @@ struct BoardWindow: View {
 
     // MARK: toolbar
 
+    /// The height of Undo and Redo, the board's round toolbar buttons.
+    static let toolbarButton: CGFloat = 29
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
@@ -177,7 +180,11 @@ struct BoardWindow: View {
                 model.store(editor.board, for: target)
                 dismiss()
             }
-            .buttonStyle(InkButtonStyle())
+            .buttonStyle(InkButtonStyle(height: Self.toolbarButton))
+            // Undo and Redo sit about 14 pt from the window's top and the
+            // traffic lights 15 pt from its left; Done keeps the same distance
+            // from the right edge and so follows the window's corner.
+            .padding(.trailing, 8)
             .help("Close the board. It goes with your next message.")
         }
         // The toolbar draws its own glass capsule round an item; the button is
@@ -1869,6 +1876,9 @@ enum BoardClipboard {
 /// its word, so it reads in the light and in the dark (`.glassProminent` with
 /// the ink as its tint left dark words on a black capsule in the light).
 struct InkButtonStyle: ButtonStyle {
+    /// A fixed height, for a button that sits beside round ones (the board's
+    /// Done is as tall as Undo and Redo, so their ends are the same curve).
+    var height: CGFloat?
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -1876,7 +1886,8 @@ struct InkButtonStyle: ButtonStyle {
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Color(nsColor: .windowBackgroundColor))
             .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .padding(.vertical, height == nil ? 6 : 0)
+            .frame(height: height)
             .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.75 : 1)))
             .opacity(enabled ? 1 : 0.4)
             .contentShape(Capsule())
