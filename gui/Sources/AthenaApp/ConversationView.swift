@@ -582,7 +582,7 @@ struct StageCard: View {
         HStack(spacing: 8) {
             Group {
                 if ticking {
-                    RunSpinner(activity: .of(run: run))
+                    RunLoader(activity: .of(run: run))
                 } else {
                     EndMark(state: endState)
                 }
@@ -645,46 +645,23 @@ struct StageCard: View {
     private var rows: [Stage] { showAll ? listed : Array(listed.suffix(Self.visibleRows)) }
 }
 
-/// A ring with the mascot in it and a short arc going round while it works.
-struct RunSpinner: View {
+/// The mascot on a skeleton disc that shimmers while it works: the card's mark
+/// while a run is live (it was a ring with an arc going round it).
+struct RunLoader: View {
     let activity: CharacterActivity
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.08), lineWidth: 1.5)
-            if reduceMotion {
-                Circle().trim(from: 0, to: 0.25).stroke(Color.primary.opacity(0.6), style: .init(lineWidth: 1.5, lineCap: .round))
-            } else {
-                TimelineView(.animation) { context in
-                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
-                    Circle().trim(from: 0, to: 0.25)
-                        .stroke(Color.primary.opacity(0.6), style: .init(lineWidth: 1.5, lineCap: .round))
-                        .rotationEffect(.degrees(turn * 360))
-                }
-            }
+            Skeleton(radius: 12).frame(width: 24, height: 24)
             ThinkingCharacter(size: 16, activity: activity).foregroundStyle(.secondary)
         }
         .frame(width: 24, height: 24)
     }
 }
 
-/// A small ring with a short arc going round: the stage in progress.
-struct MiniSpinner: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 1.5)
-            TimelineView(.animation(paused: reduceMotion)) { context in
-                let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
-                Circle().trim(from: 0, to: 0.25)
-                    .stroke(Color.primary.opacity(0.6), style: .init(lineWidth: 1.5, lineCap: .round))
-                    .rotationEffect(.degrees(turn * 360))
-            }
-        }
-        .frame(width: 11, height: 11)
-    }
+/// A small shimmering disc: the stage in progress.
+struct StageLoader: View {
+    var body: some View { SkeletonDisc(size: 11) }
 }
 
 /// The mark a finished card opens with: a plain glyph, no ring. Green tick
@@ -794,7 +771,7 @@ struct StageRow: View {
         case .stopped:
             Image(systemName: "stop.fill").font(.system(size: 8)).foregroundStyle(.secondary)
         case .running where ticking:
-            MiniSpinner()
+            StageLoader()
         default:
             Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
         }

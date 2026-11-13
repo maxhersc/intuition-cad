@@ -62,7 +62,32 @@ import Testing
                      "data": ["pulls": [["number": 4, "title": "Wide lid", "state": "open", "head": "wide-lid",
                                          "base": "main", "author": ["login": "sam"]]]]])
         #expect(model.git.problems[.pulls] == nil)
-        #expect(model.git.pulls[ProjectStore.normal(Self.folder)]?.first?.title == "Wide lid")
+        #expect(model.git.shownPulls(of: Self.folder)?.first?.title == "Wide lid")
+    }
+
+    /// Open and closed are separate lists, and one not yet answered is
+    /// absent (the page shows a skeleton), never empty or the other state's:
+    /// the closed page used to say "No closed pull requests" and then fill in.
+    @Test func eachStateIsItsOwnListAndUnansweredIsNotEmpty() {
+        let model = AppModel(live: false)
+        #expect(model.git.shownPulls(of: Self.folder) == nil, "nothing asked yet: loading, not empty")
+        model.apply(["kind": "git", "op": "pulls", "project": Self.folder, "ok": true, "message": "",
+                     "data": ["state": "open", "pulls": [["number": 4, "title": "Wide lid", "state": "open",
+                                                          "head": "wide-lid", "base": "main", "author": ["login": "sam"]]]]])
+        #expect(model.git.shownPulls(of: Self.folder)?.count == 1)
+        model.git.pullState = "closed"
+        #expect(model.git.shownPulls(of: Self.folder) == nil, "closed is still to come, not the open list")
+        model.apply(["kind": "git", "op": "pulls", "project": Self.folder, "ok": true, "message": "",
+                     "data": ["state": "closed", "pulls": [["number": 2, "title": "Old", "state": "merged",
+                                                            "head": "old", "base": "main", "author": ["login": "sam"]]]]])
+        #expect(model.git.shownPulls(of: Self.folder)?.first?.title == "Old")
+        model.git.pullState = "open"
+        #expect(model.git.shownPulls(of: Self.folder)?.first?.title == "Wide lid", "and open is as it was")
+        model.apply(["kind": "git", "op": "issues", "project": Self.folder, "ok": true, "message": "",
+                     "data": ["state": "open", "issues": []]])
+        #expect(model.git.shownIssues(of: Self.folder)?.isEmpty == true, "answered and empty is empty")
+        model.git.issueState = "closed"
+        #expect(model.git.shownIssues(of: Self.folder) == nil)
     }
 
     @Test func aConflictIsKeptAndAnActionSaysWhatHappened() {

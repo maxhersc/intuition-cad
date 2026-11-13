@@ -113,7 +113,7 @@ struct EditCard: View {
                                 .buttonStyle(.borderedProminent)
                             Button("Reject") { model.decideEdit(in: design, edit: edit.id, decision: "reject") }
                                 .disabled(!edit.restorable)
-                            if busy { ProgressView().controlSize(.small) }
+                            if busy { SkeletonPill() }
                         }
                         .disabled(busy)
                         .padding(.top, 4)
