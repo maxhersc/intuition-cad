@@ -196,10 +196,16 @@ struct DesignSplit<Chat: View>: View {
             // Its width is set, not left to the row: while the part fills the window the
             // chat keeps the width it had, under the panel, so nothing in it
             // reflows as the panel grows over it or shrinks back.
+            // A MAXIMUM, never a fixed width: a fixed one is also the view's
+            // least width, and `available` starts at 1100, so the detail
+            // could not be narrower than that and a window or a sidebar
+            // wider than it left no room: the sidebar was handed the surplus
+            // (810 pt, with its largest 400) and the whole split overflowed
+            // the window, clipped on both sides.
             VStack(spacing: 0) { chat }
-                .frame(width: max(0, PlacementState.chatWidth(placement: placement,
-                                                              previous: store.state.previous,
-                                                              panel: shown, window: available)))
+                .frame(maxWidth: max(0, PlacementState.chatWidth(placement: placement,
+                                                                 previous: store.state.previous,
+                                                                 panel: shown, window: available)))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Faded out as the panel grows over it: the panel is glass,
                 // which shows what is under it, and under a part filling the
