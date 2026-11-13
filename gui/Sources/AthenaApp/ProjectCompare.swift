@@ -175,7 +175,7 @@ struct PartCompare: View {
                 }
                 .foregroundStyle(.tertiary).padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Skeleton(radius: 0).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Text(title)
                 .font(.system(size: 11, weight: .semibold))

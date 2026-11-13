@@ -154,7 +154,7 @@ struct MentionPreview: View {
                     }
                     .padding(10)
                 case nil:
-                    ProgressView().controlSize(.small)
+                    Skeleton(radius: 8)
                 }
             }
             .frame(width: Self.size.width, height: Self.size.height - 22)

@@ -47,7 +47,7 @@ struct ProjectView: View {
         } else if let status, !status.repo {
             StartTracking(project: project)
         } else if status == nil {
-            ProgressView().frame(maxWidth: .infinity).padding(40)
+            SkeletonRows(count: 5).padding(24)
         } else if let status {
             if section.needsGitHub && status.github == nil {
                 Publish(project: project, status: status)
@@ -315,7 +315,7 @@ struct GitPartPicture: View {
                     .foregroundStyle(.tertiary)
                     .help(problem)
             } else {
-                ProgressView().controlSize(.small)
+                Skeleton(radius: 6)
             }
         }
         .frame(width: side, height: side)
@@ -615,7 +615,7 @@ private struct Publish: View {
                 }
                 .buttonStyle(BarCapsuleStyle())
                 .disabled(model.git.working.contains("publish"))
-                if model.git.working.contains("publish") { ProgressView().controlSize(.small) }
+                if model.git.working.contains("publish") { SkeletonPill() }
             }
         }
         .onAppear { if name.isEmpty { name = project.name.replacingOccurrences(of: " ", with: "-") } }
@@ -1036,7 +1036,7 @@ private struct MergeSheet: View {
                 }
                 .frame(maxHeight: 420)
             } else {
-                ProgressView()
+                SkeletonLines(count: 4)
             }
             HStack {
                 Spacer()
@@ -1096,7 +1096,7 @@ private struct PullsSection: View {
                 if let n = store.openPull, let pr = store.pullDetails[n] {
                     PullDetail(project: project, pr: pr)
                 } else if store.openPull != nil {
-                    ProgressView().frame(maxWidth: .infinity)
+                    SkeletonLines(count: 5).frame(maxWidth: .infinity)
                 }
             }
         }
@@ -1598,7 +1598,7 @@ private struct CommitPopover: View {
                 Divider()
                 Button("Open Project Page") { close(); model.openProject() }.buttonStyle(.link)
             } else {
-                ProgressView()
+                SkeletonLines(count: 3)
             }
         }
         .padding(16)

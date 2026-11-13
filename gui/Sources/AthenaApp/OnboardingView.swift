@@ -337,7 +337,7 @@ struct PreviewScene: View {
                                     .foregroundStyle(Color(white: 0.4))
                                     .transition(.scale.combined(with: .opacity))
                             } else {
-                                ProgressView().controlSize(.mini)
+                                SkeletonDisc(size: 10)
                             }
                         }
                         .frame(width: 16)
