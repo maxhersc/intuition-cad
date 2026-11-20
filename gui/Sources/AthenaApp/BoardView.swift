@@ -35,7 +35,7 @@ extension FocusedValues {
 // into those calls and lays the controls out in Liquid Glass over the board.
 
 /// The board's backdrop: the dot grid, shown unless the person has turned it
-/// off from the toolbar. One setting for every board.
+/// off in Settings > Appearance. One setting for every board.
 enum BoardBackdrop {
     static let dotsKey = "board.showDots"
 }
@@ -52,7 +52,6 @@ struct BoardWindow: View {
     @State private var naming = false
     @State private var customName = ""
     @State private var choosingPhotos = false
-    @AppStorage(BoardBackdrop.dotsKey) private var showDots = true
 
     /// Built with an editor already part-way through something (a test looks
     /// at the window mid-edit); otherwise the board is read from the model.
@@ -180,9 +179,6 @@ struct BoardWindow: View {
                     .disabled(!editor.board.canRedo)
                     .help("Redo (⇧⌘Z)")
             }
-            Toggle(isOn: $showDots) { Label("Dots", systemImage: "circle.grid.3x3") }
-                .toggleStyle(.button)
-                .help(showDots ? "Hide the dots" : "Show the dots")
         }
         ToolbarItem(placement: .primaryAction) {
             Button("Done") {
@@ -805,7 +801,7 @@ struct BoardSurface: View {
     @State private var lastMagnification = 1.0
     @State private var fitted = false
     @State private var pointer: CGPoint?
-    /// The faint dot grid behind the board (the toolbar's switch).
+    /// The faint dot grid behind the board (Settings > Appearance).
     @AppStorage(BoardBackdrop.dotsKey) private var showDots = true
 
     /// Selection, hover, handles and dots are drawn in ink, never in the
