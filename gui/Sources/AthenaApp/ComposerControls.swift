@@ -14,6 +14,9 @@ import SwiftUI
 struct ModelLevel: Equatable, Identifiable {
     var effort: String
     var model: String
+    /// Who makes the model ("Anthropic"), as the pipeline names its host: the
+    /// switcher draws that company's mark beside the name (`ProviderMark.swift`).
+    var host: String = ""
     var id: String { effort }
 
     /// "claude-opus-5-5" as "Opus 5.5"; an id it cannot read is shown as it is.
@@ -76,23 +79,36 @@ struct ModelMenu: View {
     var body: some View {
         if model.canChooseModel {
             Menu {
+                // A picker, not buttons, so a row can carry the company's mark
+                // AND the system's own check beside the chosen one.
                 Section("Model") {
-                    ForEach(model.providerLevels) { level in
-                        Button {
-                            model.chooseModel(level)
-                        } label: {
-                            if level.effort == model.providerEffort {
-                                Label("\(level.title) · \(level.detail)", systemImage: "checkmark")
-                            } else {
+                    Picker("Model", selection: Binding(
+                        get: { model.providerEffort },
+                        set: { effort in
+                            if let level = model.providerLevels.first(where: { $0.effort == effort }),
+                               level.effort != model.providerEffort { model.chooseModel(level) }
+                        })) {
+                        ForEach(model.providerLevels) { level in
+                            Label {
                                 Text("\(level.title) · \(level.detail)")
+                            } icon: {
+                                Image(nsImage: ProviderBrand.mark(forHost: level.host))
                             }
+                            .tag(level.effort)
                         }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
             } label: {
-                // The arrow is drawn here, in the text's own colour: the
-                // system's indicator is a different grey.
-                HStack(spacing: 4) {
+                // The maker's mark, the name and the arrow. The arrow is drawn
+                // here, in the text's own colour: the system's indicator is a
+                // different grey. (The `.button` / `.plain` style below keeps a
+                // label of several views; a borderless menu flattens it to one
+                // title and one image and moved the arrow to the left.)
+                HStack(spacing: 5) {
+                    ProviderMark(host: model.providerLevels.first { $0.effort == model.providerEffort }?.host
+                                 ?? model.providerHost)
                     Text(model.providerLevelTitle)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))

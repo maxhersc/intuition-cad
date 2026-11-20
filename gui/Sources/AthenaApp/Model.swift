@@ -1140,7 +1140,8 @@ final class AppModel {
         providerPinned = p["pinned"] as? Bool ?? false
         providerLevels = (p["efforts"] as? [[String: Any]] ?? []).compactMap { raw in
             guard let effort = raw["effort"] as? String, let model = raw["model"] as? String else { return nil }
-            return ModelLevel(effort: effort, model: model)
+            return ModelLevel(effort: effort, model: model,
+                              host: raw["host"] as? String ?? p["host"] as? String ?? "")
         }
         // `vision_model` is null (not absent) when the provider has none.
         if p.keys.contains("vision_model") {

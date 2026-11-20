@@ -25,6 +25,9 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/AthenaApp "$APP/Contents/MacOS/Athena"
 cp Resources/Clouds.jpg "$APP/Contents/Resources/Clouds.jpg"
+# The model switcher's company marks (Resources/Logos/README.md); a host with
+# no file there gets a monogram.
+cp -R Resources/Logos "$APP/Contents/Resources/Logos"
 # The app icon is an Icon Composer bundle; actool compiles it into the asset
 # catalog (Liquid Glass light/dark/tinted variants) plus a fallback .icns.
 # actool ships with Xcode; with only the command line tools it is missing, so
