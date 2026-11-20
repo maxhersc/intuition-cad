@@ -164,6 +164,8 @@ enum BoardRender {
     /// A pointed arrow lies on a picture: a band of paper under it keeps it
     /// readable over any part, and a dot marks a tail pinned to a spot.
     static let haloWidth = 6.0
+    /// How far a line keeps from the words of a view's name.
+    static let titleClearance = 4.0
     static let pinRadius = 3.5
 
     static func draw(_ link: BoardLink, on board: Board, in context: CGContext) {
@@ -175,18 +177,36 @@ enum BoardRender {
         context.setLineJoin(.round)
         let shape = BoardRoute.rounded(path)
         let head = link.arrow ? CanvasRender.arrowHead(from: path[path.count - 2], to: end) : []
+        // The line stops short of the name of any view it passes over, as it
+        // does for its own label, so it never runs through the words; the
+        // head, which lands on the view's edge below its name, is never cut.
+        context.saveGState()
+        let names = board.items.compactMap(viewTitleWords).map { $0.insetBy(dx: -titleClearance, dy: -titleClearance) }
+        if !names.isEmpty {
+            context.addRect(board.clip.map { $0.insetBy(dx: -1000, dy: -1000) } ?? .infinite)
+            for name in names { context.addRect(name) }
+            context.clip(using: .evenOdd)
+        }
         if link.isPointed {
             context.setStrokeColor(paper)
             context.setLineWidth(lineWidth + haloWidth)
             context.addPath(shape)
-            if !head.isEmpty { context.addLines(between: head) }
             context.strokePath()
         }
         context.setStrokeColor(lineColour)
         context.setLineWidth(lineWidth)
         context.addPath(shape)
         context.strokePath()
+        context.restoreGState()
+        if link.isPointed, !head.isEmpty {
+            context.setStrokeColor(paper)
+            context.setLineWidth(lineWidth + haloWidth)
+            context.addLines(between: head)
+            context.strokePath()
+        }
         if !head.isEmpty {
+            context.setStrokeColor(lineColour)
+            context.setLineWidth(lineWidth)
             context.addLines(between: head)
             context.strokePath()
         }
@@ -281,20 +301,41 @@ enum BoardRender {
         context.setLineWidth(0.5)
         context.strokePath()
 
-        let name = item.heading.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: viewTitleSize, weight: .semibold),
-            .foregroundColor: NSColor(white: 0.38, alpha: 1),
-            .kern: 0.6,
-        ]
-        let text = NSAttributedString(string: name.uppercased(), attributes: attributes)
+        guard let text = viewTitleText(item) else { return }
         let height = text.size().height
         CanvasRender.withAppKit(context) {
             text.draw(with: CGRect(x: frame.minX + 2, y: frame.minY - viewTitleGap - height,
                                    width: frame.width - 4, height: height),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
+    }
+
+    /// The name written above view *item*, as it is drawn; nil when it has none.
+    static func viewTitleText(_ item: BoardItem) -> NSAttributedString? {
+        let name = item.heading.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: viewTitleSize, weight: .semibold),
+            .foregroundColor: NSColor(white: 0.38, alpha: 1),
+            .kern: 0.6,
+        ]
+        return NSAttributedString(string: name.uppercased(), attributes: attributes)
+    }
+
+    /// Where the words of a view's name are, no wider than the view: what a
+    /// line is kept off (`draw(_:on:in:)`).
+    static func viewTitleWords(_ item: BoardItem) -> CGRect? {
+        guard let text = viewTitleText(item) else { return nil }
+        let rect = viewTitleRect(item)
+        return CGRect(x: rect.minX, y: rect.minY, width: min(text.size().width + 4, rect.width), height: rect.height)
+    }
+
+    /// Where the name above view *item* is drawn, as wide as the view: what a
+    /// double-click renames.
+    static func viewTitleRect(_ item: BoardItem) -> CGRect {
+        let font = NSFont.systemFont(ofSize: viewTitleSize, weight: .semibold)
+        let height = (font.ascender - font.descender + font.leading).rounded(.up)
+        return CGRect(x: item.x, y: item.y - viewTitleGap - height, width: item.w, height: height)
     }
 
     /// Just the page of a view, in *item*'s frame: no card, edge or name. What a

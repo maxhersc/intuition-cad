@@ -65,6 +65,33 @@ struct BoardModelTests {
         #expect(editor.turnable(at: CGPoint(x: 260, y: 260)) == nil, "a model not selected is scrolled past")
     }
 
+    @Test func zoomingASelectedModelIsOneStepAndLeavesTheBoardWhereItIs() throws {
+        var (editor, model) = try Self.editor()
+        let board = editor.viewport
+        #expect(editor.zoomLevel(model) == 1)
+        let before = BoardEditorTests.steps(editor.board)
+        editor.turn(model.id, toward: model.model!.direction, zoom: 2.5, picture: "live")
+        editor.turn(model.id, toward: model.model!.direction, zoom: BoardModel.clamped(2.5 * 100), picture: "live")
+        #expect(editor.zoomLevel(editor.shown.item(model.id)!) == BoardModel.zoomRange.upperBound, "never past the limit")
+        #expect(editor.board.item(model.id)?.model?.zoom == nil, "not yet a step")
+        editor.turn(model.id, toward: model.model!.direction, zoom: 2.5, picture: "live")
+        #expect(editor.finishTurn(picture: "/zoomed.png") && BoardEditorTests.steps(editor.board) == before + 1)
+        #expect(editor.board.item(model.id)?.model?.zoomLevel == 2.5)
+        #expect(editor.viewport == board, "the board did not zoom")
+        editor.undo()
+        #expect(editor.board.item(model.id)?.model?.zoomLevel == 1)
+    }
+
+    @Test func aZoomedModelIsDrawnCloser() throws {
+        let renderer = try #require(BoardModelRenderer.shared(mesh: try Self.mesh, body: nil))
+        let size = CGSize(width: 120, height: 120)
+        let whole = try #require(renderer.image(toward: SIMD3(PartMesh.reviewDirection), size: size).tiffRepresentation)
+        let close = try #require(renderer.image(toward: SIMD3(PartMesh.reviewDirection), zoom: 3, size: size).tiffRepresentation)
+        #expect(whole != close)
+        let again = try #require(renderer.image(toward: SIMD3(PartMesh.reviewDirection), zoom: 1, size: size).tiffRepresentation)
+        #expect(whole == again, "zooming back gives the first picture")
+    }
+
     @Test func aModelIsDrawnFromItsMeshWhicheverWayItFaces() throws {
         let renderer = try #require(BoardModelRenderer.shared(mesh: try Self.mesh, body: nil))
         let size = CGSize(width: 120, height: 120)
