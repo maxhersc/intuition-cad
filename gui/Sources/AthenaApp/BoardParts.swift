@@ -196,6 +196,10 @@ extension AppModel {
 struct BoardModel: Codable, Hashable {
     var mesh: String
     var toward: [Double]
+    /// How much closer than the first fit it is drawn (nil: not at all), so a
+    /// pinch over the selected model zooms the part inside its frame and not
+    /// the board.
+    var zoom: Double?
 
     init(mesh: String, toward: SIMD3<Double> = SIMD3(PartMesh.reviewDirection)) {
         self.mesh = mesh
@@ -208,6 +212,16 @@ struct BoardModel: Codable, Hashable {
         let length = simd_length(v)
         return length > 1e-6 && length.isFinite ? v / length : SIMD3(PartMesh.reviewDirection)
     }
+
+    static let zoomRange = 0.5...8.0
+
+    /// *zoom* kept within what is drawn.
+    static func clamped(_ zoom: Double) -> Double {
+        zoom.isFinite ? min(max(zoom, zoomRange.lowerBound), zoomRange.upperBound) : 1
+    }
+
+    /// How close it is drawn: 1 is the whole part in its frame.
+    var zoomLevel: Double { Self.clamped(zoom ?? 1) }
 
     /// How far a model turns per point the fingers move, in radians.
     static let turnPerPoint = 0.008
@@ -250,6 +264,8 @@ final class BoardModelRenderer {
     private let eye: SCNNode?
     private let centre: SIMD3<Float>
     private let reach: Float
+    /// The camera's view of the whole part, which a zoom divides.
+    private let fitted: Double
 
     private init(_ bodies: [PartBody]) {
         let scene = PartMesh.scene(bodies)
@@ -259,10 +275,13 @@ final class BoardModelRenderer {
         let (low, high) = PartMesh.bounds(bodies)
         centre = (low + high) / 2
         reach = max(simd_length(high - low) / 2, 1)
+        fitted = eye?.camera?.orthographicScale ?? 1
     }
 
-    /// The part seen from *toward*, *size* pixels.
-    func image(toward: SIMD3<Double>, size: CGSize) -> NSImage {
+    /// The part seen from *toward*, *zoom* times closer than the whole of it
+    /// (1: all of it in the frame), *size* pixels.
+    func image(toward: SIMD3<Double>, zoom: Double = 1, size: CGSize) -> NSImage {
+        eye?.camera?.orthographicScale = fitted / BoardModel.clamped(zoom)
         // Kernel coordinates stood upright, as `PartMesh.scene` stands the part.
         func upright(_ v: SIMD3<Float>) -> SCNVector3 { SCNVector3(CGFloat(v.x), CGFloat(v.z), CGFloat(-v.y)) }
         let t = SIMD3<Float>(Float(toward.x), Float(toward.y), Float(toward.z))
@@ -292,7 +311,8 @@ extension BoardParts {
     @MainActor
     static func modelPicture(_ model: BoardModel, body: String?) -> String? {
         guard let renderer = BoardModelRenderer.shared(mesh: model.mesh, body: body) else { return nil }
-        let image = renderer.image(toward: model.direction, size: CGSize(width: modelEdge, height: modelEdge))
+        let image = renderer.image(toward: model.direction, zoom: model.zoomLevel,
+                                   size: CGSize(width: modelEdge, height: modelEdge))
         return write(image, named: "model")
     }
 }

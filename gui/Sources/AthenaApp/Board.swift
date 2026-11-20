@@ -172,7 +172,8 @@ struct BoardItem: Identifiable, Codable, Hashable {
 
     /// A view whose picture is the real part (this design's, or another
     /// design's in the project), not a sketch: its name is the direction it
-    /// was drawn from, so it is not renamed.
+    /// was drawn from, so the "View of the design" menu does not rename it; a
+    /// double-click on its name does (`Board.renameView`).
     var showsPart: Bool {
         kind == .drawing && (source == BoardPartRef.session || source == BoardPartRef.project)
     }
@@ -188,7 +189,7 @@ struct BoardItem: Identifiable, Codable, Hashable {
 
     /// Where a pointed arrow lands on this item can be pinned: a spot on a view
     /// or a photo. A note is pointed at as a whole, from its edge.
-    var takesPin: Bool { isView || kind == .photo }
+    var takesPin: Bool { isView || kind == .photo || kind == .part || kind == .library }
 
     /// A photo the user put on the board: a file NAME in the board's photo
     /// folder (`BoardPhotos`), never a path, shown *size* board points.
@@ -543,18 +544,21 @@ struct Board: Codable, Hashable {
 
     /// Model *id* drawn facing *toward*, as *picture*: how it is DRAWN while it
     /// turns, so it is no undo step.
-    mutating func turn(_ id: String, toward: SIMD3<Double>, picture: String) {
+    mutating func turn(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, picture: String) {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isModel else { return }
         items[i].model?.toward = [toward.x, toward.y, toward.z]
+        if let zoom { items[i].model?.zoom = zoom }
         items[i].sketch?.backgroundImage = picture
     }
 
-    /// Model *id* left facing *toward*, with *picture* its picture: ONE step.
+    /// Model *id* left facing *toward*, drawn *zoom* times closer (nil: as it
+    /// was), with *picture* its picture: ONE step.
     @discardableResult
-    mutating func turnModel(_ id: String, toward: SIMD3<Double>, picture: String) -> Bool {
+    mutating func turnModel(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, picture: String) -> Bool {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isModel else { return false }
         var next = items[i]
         next.model?.toward = [toward.x, toward.y, toward.z]
+        if let zoom { next.model?.zoom = zoom }
         next.sketch?.backgroundImage = picture
         guard next != items[i] else { return false }
         commit { $0.items[i] = next }
@@ -574,6 +578,20 @@ struct Board: Codable, Hashable {
     mutating func setViewTitle(_ id: String, _ title: String) -> Bool {
         let kept = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isView, !items[i].showsPart,
+              items[i].viewTitle != kept else { return false }
+        commit {
+            $0.items[i].viewTitle = kept
+            $0.items[i].sketch?.title = kept
+        }
+        return true
+    }
+
+    /// Rename view *id*, whatever it shows: a picture of the part too (the
+    /// double-click on its name). An empty name is not taken.
+    @discardableResult
+    mutating func renameView(_ id: String, _ title: String) -> Bool {
+        let kept = String(Board.oneLine(title).trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard !kept.isEmpty, let i = items.firstIndex(where: { $0.id == id }), items[i].isView,
               items[i].viewTitle != kept else { return false }
         commit {
             $0.items[i].viewTitle = kept
@@ -843,8 +861,10 @@ struct Board: Codable, Hashable {
             let end = BoardGeometry.edge(of: b.frame, toward: a.centre)
             return CanvasElement.gap(start, end) >= CanvasElement.minimumExtent ? (start, end) : nil
         }
-        let pinA = link.fromAt.map { BoardLink.point($0, in: a.frame) }
-        let pinB = link.toAt.map { BoardLink.point($0, in: b.frame) }
+        // A tail from a dot starts at that side's middle; either end may be a
+        // spot, and the line is not drawn through an end that is neither.
+        let pinA = link.fromAt.map { BoardLink.point($0, in: a.frame) } ?? link.fromSide?.point(of: a.frame)
+        let pinB = link.toAt.map { BoardLink.point($0, in: b.frame) } ?? link.toSide?.point(of: b.frame)
         let start = pinA ?? BoardGeometry.edge(of: a.frame, toward: pinB ?? b.centre)
         let end = pinB ?? BoardGeometry.edge(of: b.frame, toward: pinA ?? a.centre)
         return CanvasElement.gap(start, end) >= CanvasElement.minimumExtent ? (start, end) : nil
@@ -856,6 +876,11 @@ struct Board: Codable, Hashable {
     /// facing the other end). Any other is the straight line `ends(of:)` gives.
     func route(of link: BoardLink) -> [CGPoint]? {
         guard let (first, last) = ends(of: link) else { return nil }
+        // Out of a dot, pointing at a spot: straight out of the side, then over to it.
+        if link.isPointed, let side = link.fromSide, link.fromAt == nil, link.toAt != nil {
+            let path = BoardRoute.elbow(from: first, leaving: side, to: last, arriving: nil)
+            return path.count > 1 ? path : [first, last]
+        }
         guard !link.isPointed, link.fromSide != nil || link.toSide != nil,
               let a = item(link.from), let b = item(link.to) else { return [first, last] }
         let leaving = link.fromSide ?? BoardSide.facing(link.toSide?.point(of: b.frame) ?? b.centre, from: a.centre)

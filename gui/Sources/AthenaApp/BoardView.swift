@@ -267,8 +267,9 @@ struct BoardWindow: View {
 // MARK: - Controls over the board
 
 /// The tools, in one floating glass capsule at the bottom of the window:
-/// select, a note, a 3D model of a part in the project, a photo. Lines are
-/// pulled out of the dots on an item's sides, not made with a tool.
+/// select, a note, a 3D model of a part in the project, a photo, an arrow. A
+/// plain line is pulled out of the dots on an item's sides; the arrow tool
+/// points at a spot, from a dot or from a spot.
 struct ToolPalette: View {
     @Binding var editor: BoardEditor
     var parts: [BoardPartSource] = []
@@ -287,6 +288,8 @@ struct ToolPalette: View {
                 modelMenu
                 action("Photo", symbol: "photo", help: "Add a photo (or drop one on the board)", run: addPhoto)
                 button(.comment, help: "Comment: click anything to pin a remark to it (C)")
+                button(.arrow, help: "Arrow: drag from a dot or from anywhere on a view, photo or part, to point at "
+                       + "anywhere on another (A)")
             }
         }
         .padding(5)
@@ -592,7 +595,7 @@ struct BoardInspector: View {
         if view.isModel {
             HStack(spacing: 10) {
                 Text(view.heading).fontWeight(.semibold)
-                Text("Two fingers turn it · double-click to open it").foregroundStyle(.secondary)
+                Text("Two fingers turn it · pinch to zoom it").foregroundStyle(.secondary)
             }
         } else if view.showsPart {
             HStack(spacing: 10) {
@@ -833,11 +836,13 @@ struct BoardSurface: View {
                 }
                 .pointerStyle(pointerStyle)
                 .accessibilityLabel("Board")
-                .accessibilityHint("Double-click for a note; double-click a note to type in it; double-click a view to open it full window. Drag to select; hold Space to move the board.")
+                .accessibilityHint("Double-click for a note; double-click a note to type in it. Drag to select; hold Space to move the board.")
 
                 if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
                 if let (item, pin) = editor.editingWords {
-                    if let item, item.isSection { sectionNameField(item) } else { commentField(at: pin) }
+                    if let item, item.isSection { sectionNameField(item) }
+                    else if let item, item.isView { viewNameField(item) }
+                    else { commentField(at: pin) }
                 }
                 if let (view, element) = editor.editingElement { elementField(element, in: view) }
                 if let tag = editor.editingTag { partNameField(tag.frame, in: tag.view) }
@@ -849,7 +854,9 @@ struct BoardSurface: View {
             .background(EventCatcher(onScroll: { delta, location, zooms in
                 if !zooms, turnModel(at: location, by: delta) { return }
                 if zooms {
-                    editor.zoom(by: exp(delta.height * 0.01), about: location)
+                    let factor = exp(delta.height * 0.01)
+                    if turnModel(at: location, by: .zero, zoom: factor) { return }
+                    editor.zoom(by: factor, about: location)
                 } else {
                     editor.pan(by: delta)
                 }
@@ -932,17 +939,20 @@ struct BoardSurface: View {
     /// turn it: each picture is drawn in memory, and a moment after the
     /// fingers stop the last one is written out and the turn is ONE step.
     /// False when there is no such model there: the board pans.
-    private func turnModel(at location: CGPoint, by delta: CGSize) -> Bool {
+    /// A pinch, or the scroll wheel with Command, over the same model zooms the
+    /// part inside its frame (*zoom*, a factor) and the board stays where it is.
+    private func turnModel(at location: CGPoint, by delta: CGSize, zoom: Double = 1) -> Bool {
         guard let item = editor.turnable(at: location), let model = item.model,
               let facing = editor.facing(item),
               let renderer = BoardModelRenderer.shared(mesh: model.mesh, body: item.name) else { return false }
         let toward = BoardModel.turned(facing, by: delta)
+        let level = BoardModel.clamped(editor.zoomLevel(item) * zoom)
         // Sharp on screen, and never more than the picture that is kept.
         let side = min(max(item.w, item.h) * editor.viewport.scale * 2, BoardParts.modelEdge)
-        let image = renderer.image(toward: toward, size: CGSize(width: side, height: side))
+        let image = renderer.image(toward: toward, zoom: level, size: CGSize(width: side, height: side))
         let key = "live-model:\(item.id)"
         CanvasRender.livePictures[key] = image
-        editor.turn(item.id, toward: toward, picture: key)
+        editor.turn(item.id, toward: toward, zoom: level, picture: key)
         settleTurn?.cancel()
         settleTurn = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
@@ -959,6 +969,7 @@ struct BoardSurface: View {
         }
         var turned = model
         turned.toward = [turning.toward.x, turning.toward.y, turning.toward.z]
+        turned.zoom = turning.zoom
         editor.finishTurn(picture: BoardParts.modelPicture(turned, body: item.name))
         CanvasRender.livePictures[turning.picture] = nil
     }
@@ -1001,7 +1012,10 @@ struct BoardSurface: View {
     private var magnify: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                editor.zoom(by: value.magnification / lastMagnification, about: value.startLocation)
+                let factor = value.magnification / lastMagnification
+                if !turnModel(at: value.startLocation, by: .zero, zoom: factor) {
+                    editor.zoom(by: factor, about: value.startLocation)
+                }
                 lastMagnification = value.magnification
             }
             .onEnded { _ in lastMagnification = 1 }
@@ -1090,6 +1104,31 @@ struct BoardSurface: View {
             .offset(x: origin.x, y: origin.y)
             .onAppear {
                 // A new section's name is all selected, to be typed over.
+                caret = TextSelection(range: editor.editText.startIndex..<editor.editText.endIndex)
+                typing = true
+                DispatchQueue.main.async { typing = true }
+            }
+    }
+
+    /// A view's name typed over the name written above it, at the board's scale.
+    private func viewNameField(_ view: BoardItem) -> some View {
+        let scale = editor.viewport.scale
+        let rect = BoardRender.viewTitleRect(view)
+        let origin = editor.viewport.toScreen(CGPoint(x: rect.minX, y: rect.minY))
+        return TextField("View name", text: Binding(get: { editor.editText },
+                                                     set: { editor.editText = Board.oneLine($0) }),
+                         selection: $caret)
+            .accessibilityLabel("View name")
+            .textFieldStyle(.plain)
+            .font(.system(size: BoardRender.viewTitleSize * scale, weight: .semibold))
+            .padding(.horizontal, 2 * scale)
+            .frame(width: max(rect.width * scale, 120), height: rect.height * scale, alignment: .leading)
+            .background(Color(nsColor: .textBackgroundColor))
+            .focused($typing)
+            .onSubmit { editor.commitEditing() }
+            .onExitCommand { editor.cancelEditing() }
+            .offset(x: origin.x, y: origin.y)
+            .onAppear {
                 caret = TextSelection(range: editor.editText.startIndex..<editor.editText.endIndex)
                 typing = true
                 DispatchQueue.main.async { typing = true }

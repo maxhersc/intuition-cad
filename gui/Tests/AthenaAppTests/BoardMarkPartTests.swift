@@ -491,7 +491,7 @@ struct BoardMarkPartTests {
         var (editor, front, top, a, b, _) = Self.editor()
         editor.fit(in: CGSize(width: 1180, height: 780))
         let at = editor.viewport.toScreen(CGPoint(x: front.x + 340, y: front.y + 40))     // paper, away from the mark
-        BoardEditorTests.click(&editor, at.x, at.y, count: 2)
+        editor.focus(front.id)
         #expect(editor.focused == front.id)
         let p = editor.viewport.toScreen(Self.edge(a, in: front))
         BoardEditorTests.click(&editor, p.x, p.y)
@@ -505,8 +505,7 @@ struct BoardMarkPartTests {
         // While a view fills the window only its marks are the part's to show.
         let name = try #require(Self.part(editor, front, a))
         #expect(editor.marks(ofPart: name).count == 2)
-        let again = editor.viewport.toScreen(CGPoint(x: front.x + 340, y: front.y + 40))
-        BoardEditorTests.click(&editor, again.x, again.y, count: 2)
+        editor.focus(front.id)
         #expect(editor.focused == front.id)
         let shown = editor.marks(ofPart: name)
         #expect(shown.count == 1 && shown[0].view.id == front.id, "the other view is not on screen, so its mark is not shown")
