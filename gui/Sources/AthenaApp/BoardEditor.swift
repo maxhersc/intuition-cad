@@ -57,7 +57,7 @@ enum BoardTool: String, CaseIterable, Identifiable {
     /// The tools the board offers: the board is for laying out what the part
     /// should be like, not for drawing it. The drawing tools stay for views
     /// sketched before, and for nothing new.
-    static let offered: [BoardTool] = [.select, .note, .section, .comment]
+    static let offered: [BoardTool] = [.select, .note, .section, .comment, .arrow]
 
     /// The single key that picks it, as in most drawing apps.
     var key: Character {
@@ -181,6 +181,8 @@ struct BoardEditor {
     struct Turn: Equatable {
         var id: String
         var toward: SIMD3<Double>
+        var zoom: Double
+        var pan: SIMD2<Double>
         var picture: String
     }
     private(set) var turning: Turn?
@@ -199,7 +201,7 @@ struct BoardEditor {
     /// Where a dimension's end being placed has caught on something (a mark's
     /// corner, an edge of the picture, a locked direction), to draw.
     private(set) var snapMark: CGPoint?
-    /// The view opened to fill the window (double-click it), and how the board
+    /// The view opened to fill the window, and how the board
     /// was framed before, to go back to. While it is open only that view is
     /// shown and touched: the drawing tools draw in it, and nothing else on
     /// the board can be reached.
@@ -251,6 +253,9 @@ struct BoardEditor {
         case point(start: CGPoint)
         /// A line pulled out of *side*'s dot of item *from*.
         case connector(from: String, side: BoardSide)
+        /// The arrow tool begun on *side*'s dot of item *from*: it leaves the
+        /// side and points at a spot of whatever it is let go on.
+        case pointFromDot(from: String, side: BoardSide)
         /// The section tool, dragged from *start*.
         case section(start: CGPoint)
     }
@@ -274,9 +279,17 @@ struct BoardEditor {
     /// The corners of the line being pulled out of a dot, drawn as it will be
     /// once let go: out of the side, round at right angles.
     var pendingRoute: [CGPoint]? {
-        guard case .connector(_, let side)? = gesture, let arrow = pendingArrow else { return nil }
-        let path = BoardRoute.elbow(from: arrow.from, leaving: side, to: arrow.to, arriving: connectorTarget?.side)
-        return path.count > 1 ? path : nil
+        guard let arrow = pendingArrow else { return nil }
+        switch gesture {
+        case .connector(_, let side)?:
+            let path = BoardRoute.elbow(from: arrow.from, leaving: side, to: arrow.to, arriving: connectorTarget?.side)
+            return path.count > 1 ? path : nil
+        case .pointFromDot(_, let side)?:
+            let path = BoardRoute.elbow(from: arrow.from, leaving: side, to: arrow.to, arriving: nil)
+            return path.count > 1 ? path : nil
+        default:
+            return nil
+        }
     }
 
     /// The item and side a line pulled from a dot would land on if let go now.
@@ -289,7 +302,7 @@ struct BoardEditor {
     /// What to draw: the drag in progress, and the crop being made.
     var shown: Board {
         var shown = preview ?? board
-        if let turning { shown.turn(turning.id, toward: turning.toward, picture: turning.picture) }
+        if let turning { shown.turn(turning.id, toward: turning.toward, zoom: turning.zoom, pan: turning.pan, picture: turning.picture) }
         if let cropping {
             shown.reframe(cropping.id, frame: cropping.rect,
                           crop: BoardItem.crop(showing: cropping.rect, of: cropping.full))
@@ -480,8 +493,16 @@ struct BoardEditor {
                 pressToSelect(at: point, screen: screen, clickCount: clickCount, extend: extend)
             }
         case .arrow:
-            gesture = .point(start: point)
-            pendingArrow = (point, point)
+            // From a dot the arrow leaves that side; from anywhere else on an
+            // item, or the open board, it starts where it is pressed.
+            if let (item, side) = connectorDot(near: screen) {
+                gesture = .pointFromDot(from: item.id, side: side)
+                let start = side.point(of: item.frame)
+                pendingArrow = (start, start)
+            } else {
+                gesture = .point(start: point)
+                pendingArrow = (point, point)
+            }
         case .text:
             pressToWrite(at: point)
         case .pen, .line, .rectangle, .ellipse, .dimension, .eraser:
@@ -575,8 +596,6 @@ struct BoardEditor {
                 selection = .of(taken.contains(item.id) ? taken.filter { $0 != item.id } : taken + [item.id])
             } else if clickCount >= 2, item.kind == .note {
                 beginEditing(item.id)
-            } else if clickCount >= 2, item.isView {
-                focus(item.id)
             } else if clickCount >= 2, item.kind == .photo {
                 beginCrop(item.id)
             } else if clickCount >= 2, item.isComment {
@@ -1111,6 +1130,9 @@ struct BoardEditor {
             let end = lined(point)
             sectionDraft = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                                   width: abs(end.x - start.x), height: abs(end.y - start.y))
+        case .pointFromDot(let from, let side):
+            guard let item = board.item(from) else { return }
+            pendingArrow = (side.point(of: item.frame), point)
         case .connector(let from, let side):
             guard let item = board.item(from) else { return }
             let start = side.point(of: item.frame)
@@ -1223,6 +1245,8 @@ struct BoardEditor {
             if marquee == nil, let id = clickedSection { selection = .item(id) }
         case .connector(let from, let side):
             if let arrow { finishConnector(from: from, side: side, to: arrow.to, landing: connectorTarget) }
+        case .pointFromDot(let from, let side):
+            if let arrow { finishPointFromDot(from: from, side: side, to: arrow.to) }
         case .section(let start):
             let size = BoardItem.sectionSize
             let frame = sectionDraft.flatMap { $0.width >= 60 && $0.height >= 60 ? $0 : nil }
@@ -1254,7 +1278,7 @@ struct BoardEditor {
         // arrow or an erasure has changed the board, the cursor is the tool
         // again. A press that changed nothing leaves the tool in hand.
         switch gesture {
-        case .point, .stroke, .erase:
+        case .point, .pointFromDot, .stroke, .erase:
             if board.items != before.0 || board.links != before.1 { tool = .select }
         default:
             break
@@ -1275,7 +1299,9 @@ struct BoardEditor {
     /// a view fills the window, something is typed, a photo is cropped or
     /// another tool is in hand.
     func dotted(hover screen: CGPoint?) -> [BoardItem] {
-        guard tool == .select, focused == nil, editing == nil, cropping == nil, !holdingSpace else { return [] }
+        guard tool == .select || tool == .arrow, focused == nil, editing == nil, cropping == nil, !holdingSpace
+        else { return [] }
+        if case .pointFromDot(let from, _) = gesture { return [shown.item(from)].compactMap { $0 } }
         if case .connector(let from, _) = gesture {
             // While a line is pulled: the item it comes from, and where it lands.
             return [from, connectorTarget?.id].compactMap { $0 }.compactMap { shown.item($0) }
@@ -1338,6 +1364,31 @@ struct BoardEditor {
             if b.connect(from, note.id, fromSide: side, toSide: facing) == nil { made = nil }
         }
         if let made { beginEditing(made) }
+    }
+
+    /// The arrow tool let go after a start on *side*'s dot of item *from*:
+    /// - on a view, photo or part: a line that leaves the side and ends at the
+    ///   spot it was let go on (a detail of it), whatever side is nearest;
+    /// - on a note (which is pointed at as a whole): side to side, as a line
+    ///   pulled from the dot lands;
+    /// - on the open board: a new note there, as a pulled line makes.
+    /// ONE step. Hardly pulled, or let go on the item it came from, nothing.
+    private mutating func finishPointFromDot(from: String, side: BoardSide, to end: CGPoint) {
+        guard let source = board.item(from) else { return }
+        guard let target = board.item(at: end), !target.isComment, target.id != from else {
+            finishConnector(from: from, side: side, to: end, landing: nil)
+            return
+        }
+        let dot = side.dot(of: source.frame, gap: Self.dotGap / viewport.scale)
+        guard CanvasElement.gap(dot, end) * viewport.scale > Self.clickSlop * 2 else { return }
+        let link: BoardLink?
+        if target.takesPin {
+            link = board.connect(from, target.id, toAt: BoardLink.spot(end, in: target.frame), fromSide: side)
+        } else {
+            link = board.connect(from, target.id, fromSide: side,
+                                 toSide: BoardSide.facing(side.point(of: source.frame), from: target.centre))
+        }
+        if let link { selection = .link(link.id) }
     }
 
     // MARK: sections
@@ -1482,10 +1533,30 @@ struct BoardEditor {
 
     /// Model *id* turned to face *toward*, drawn as *picture*: shown at once,
     /// not yet a step (`finishTurn`).
-    mutating func turn(_ id: String, toward: SIMD3<Double>, picture: String) {
-        guard board.item(id)?.isModel == true else { return }
-        turning = Turn(id: id, toward: toward, picture: picture)
+    mutating func turn(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, pan: SIMD2<Double>? = nil,
+                       picture: String) {
+        guard let model = board.item(id)?.model else { return }
+        turning = Turn(id: id, toward: toward, zoom: BoardModel.clamped(zoom ?? zooming(id) ?? model.zoomLevel),
+                       pan: BoardModel.clamped(pan: pan ?? panning(id) ?? model.panOffset), picture: picture)
     }
+
+    /// The zoom model *id* is being drawn at now, while it changes.
+    func zooming(_ id: String) -> Double? {
+        guard let turning, turning.id == id else { return nil }
+        return turning.zoom
+    }
+
+    /// How far model *id* is slid now, while it changes.
+    func panning(_ id: String) -> SIMD2<Double>? {
+        guard let turning, turning.id == id else { return nil }
+        return turning.pan
+    }
+
+    /// How far the model is slid now (or as it was left).
+    func panOffset(_ item: BoardItem) -> SIMD2<Double> { panning(item.id) ?? item.model?.panOffset ?? .zero }
+
+    /// How close the model is drawn now (or as it was left).
+    func zoomLevel(_ item: BoardItem) -> Double { zooming(item.id) ?? item.model?.zoomLevel ?? 1 }
 
     /// The way the model being turned faces now (or as it was left).
     func facing(_ item: BoardItem) -> SIMD3<Double>? {
@@ -1500,7 +1571,7 @@ struct BoardEditor {
         guard let done = turning else { return false }
         turning = nil
         guard let picture else { return false }
-        return board.turnModel(done.id, toward: done.toward, picture: picture)
+        return board.turnModel(done.id, toward: done.toward, zoom: done.zoom, pan: done.pan, picture: picture)
     }
 
     // MARK: arrows

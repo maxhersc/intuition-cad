@@ -25,8 +25,6 @@ enum BoardRender {
     static let noteCorner = 6.0
     static let viewCorner = 8.0
     /// A view's name sits above its card, this tall.
-    static let viewTitleSize = 13.0
-    static let viewTitleGap = 6.0
     /// A box standing in for an item kind not drawn yet.
     static let placeholderFill = CGColor(gray: 0.93, alpha: 1)
     static let placeholderStroke = CGColor(gray: 0.55, alpha: 1)
@@ -64,7 +62,7 @@ enum BoardRender {
         let numbers = board.commentNumbers
         for item in board.items where item.isSection { drawSection(item, in: context) }
         for link in board.links where !link.isPointed { draw(link, on: board, in: context) }
-        for item in board.items where !item.isSection && !item.isComment { draw(item, in: context) }
+        for item in board.items where !item.isSection && !item.isComment  { draw(item, in: context) }
         for link in board.links where link.isPointed { draw(link, on: board, in: context) }
         for item in board.items where item.isComment {
             drawComment(item, number: numbers[item.id] ?? 0, in: context)
@@ -179,14 +177,21 @@ enum BoardRender {
             context.setStrokeColor(paper)
             context.setLineWidth(lineWidth + haloWidth)
             context.addPath(shape)
-            if !head.isEmpty { context.addLines(between: head) }
             context.strokePath()
         }
         context.setStrokeColor(lineColour)
         context.setLineWidth(lineWidth)
         context.addPath(shape)
         context.strokePath()
+        if link.isPointed, !head.isEmpty {
+            context.setStrokeColor(paper)
+            context.setLineWidth(lineWidth + haloWidth)
+            context.addLines(between: head)
+            context.strokePath()
+        }
         if !head.isEmpty {
+            context.setStrokeColor(lineColour)
+            context.setLineWidth(lineWidth)
             context.addLines(between: head)
             context.strokePath()
         }
@@ -261,9 +266,9 @@ enum BoardRender {
     }
 
     /// A view of the design: its sketch on a paper card, scaled (never
-    /// stretched) into the item, with the view's name above it.
+    /// stretched) into the item.
     private static func drawView(_ item: BoardItem, in context: CGContext) {
-        guard let sketch = item.sketch else { return }
+        guard item.sketch != nil else { return }
         let frame = item.frame
         context.saveGState()
         defer { context.restoreGState() }
@@ -280,24 +285,9 @@ enum BoardRender {
         context.setStrokeColor(hairline)
         context.setLineWidth(0.5)
         context.strokePath()
-
-        let name = item.heading.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: viewTitleSize, weight: .semibold),
-            .foregroundColor: NSColor(white: 0.38, alpha: 1),
-            .kern: 0.6,
-        ]
-        let text = NSAttributedString(string: name.uppercased(), attributes: attributes)
-        let height = text.size().height
-        CanvasRender.withAppKit(context) {
-            text.draw(with: CGRect(x: frame.minX + 2, y: frame.minY - viewTitleGap - height,
-                                   width: frame.width - 4, height: height),
-                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-        }
     }
 
-    /// Just the page of a view, in *item*'s frame: no card, edge or name. What a
+    /// Just the page of a view, in *item*'s frame: no card or edge. What a
     /// view that is the whole window draws.
     static func drawPage(_ item: BoardItem, in context: CGContext) {
         guard let sketch = item.sketch else { return }

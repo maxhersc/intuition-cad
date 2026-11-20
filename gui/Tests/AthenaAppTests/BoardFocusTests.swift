@@ -26,12 +26,16 @@ struct BoardFocusTests {
     static func screen(_ editor: BoardEditor, _ point: CGPoint) -> CGPoint { editor.viewport.toScreen(point) }
 
     static func open(_ editor: inout BoardEditor, _ view: BoardItem) {
-        let at = screen(editor, view.centre)
-        BoardEditorTests.click(&editor, at.x, at.y, count: 2)
+        // Nothing opens a view by a double-click any more; the editor still can.
+        editor.focus(view.id)
     }
 
-    @Test func aDoubleClickOnAViewOpensItToFillTheWindowAndOnlyThatView() {
+    @Test func aDoubleClickOnAViewDoesNotOpenItButAnOpenedViewFillsTheWindow() {
         var (editor, view, _, _) = Self.editor()
+        let at = Self.screen(editor, view.centre)
+        BoardEditorTests.click(&editor, at.x, at.y, count: 2)
+        #expect(editor.focused == nil && editor.editing == nil, "a double-click on a view does nothing more than pick it")
+        #expect(editor.selection == .item(view.id))
         let before = editor.viewport
         Self.open(&editor, view)
         #expect(editor.focused == view.id && editor.focusedView?.id == view.id)
@@ -260,7 +264,7 @@ struct BoardFocusTests {
         }
         // On the paper away from both marks (a double-click on a mark selects it).
         let empty = editor.viewport.toScreen(CGPoint(x: view.frame.minX + 340, y: view.frame.minY + 70))
-        BoardEditorTests.click(&editor, empty.x, empty.y, count: 2)
+        editor.focus(view.id)
         #expect(editor.focused == view.id, "the view is open for the pictures")
         _ = try #require(BoardWindowRenderTests.render(editor, as: "board-focus-light"))
         _ = try #require(BoardWindowRenderTests.render(editor, as: "board-focus-dark", dark: true))

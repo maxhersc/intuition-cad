@@ -600,6 +600,77 @@ struct BoardArrowTests {
                 "and leaves the note from its edge")
     }
 
+    @Test func theArrowToolIsInTheBarAndItsKeyPicksIt() {
+        #expect(BoardTool.offered.contains(.arrow) && BoardTool.arrow.key == "a")
+    }
+
+    @Test func anArrowStartedOnADotLeavesThatSideAndPointsAtASpot() throws {
+        var (editor, note, view) = Self.editor()
+        let before = BoardEditorTests.steps(editor.board)
+        let dot = editor.viewport.toScreen(BoardSide.right.dot(of: note.frame, gap: BoardEditor.dotGap))
+        let spot = CGPoint(x: 700, y: 220)
+        editor.press(at: dot)
+        editor.drag(to: CGPoint(x: (dot.x + spot.x) / 2, y: (dot.y + spot.y) / 2))
+        editor.drag(to: spot)
+        #expect(editor.pendingRoute != nil, "drawn as it is pulled")
+        editor.release()
+        let link = try #require(editor.board.links.first)
+        #expect(link.from == note.id && link.to == view.id && link.arrow)
+        #expect(link.fromSide == .right && link.fromAt == nil, "out of the dot")
+        #expect(link.toAt == CGPoint(x: 0.75, y: 220.0 / 300), "at the spot, not at a side")
+        #expect(link.toSide == nil && link.isPointed)
+        #expect(editor.tool == .select && editor.selection == .link(link.id))
+        #expect(BoardEditorTests.steps(editor.board) == before + 1, "ONE step")
+        let path = try #require(editor.board.route(of: link))
+        #expect(Self.close(path[0], BoardSide.right.point(of: note.frame)), "it starts at the side's middle")
+        #expect(path[1].x > path[0].x && path[1].y == path[0].y, "and goes straight out of it")
+        #expect(Self.close(path[path.count - 1], spot), "and ends exactly on the spot")
+        // The same two items can be pointed at again, somewhere else.
+        editor.setTool(.arrow)
+        let again = editor.viewport.toScreen(BoardSide.right.dot(of: note.frame, gap: BoardEditor.dotGap))
+        editor.press(at: again)
+        editor.drag(to: CGPoint(x: 500, y: 100))
+        editor.drag(to: CGPoint(x: 450, y: 40))
+        editor.release()
+        #expect(editor.board.links.count == 2)
+        // It lies over the view, so a click on the line picks it.
+        editor.setTool(.select)
+        #expect(editor.hover(at: CGPoint(x: path[path.count - 1].x - 0.5, y: path[path.count - 1].y)) != .background)
+    }
+
+    @Test func anArrowFromADotOntoANoteJoinsItAsAPulledLineDoes() throws {
+        var (editor, note, _) = Self.editor()
+        var board = editor.board
+        let madeOther = board.addNote("Fillet it", at: CGPoint(x: 0, y: 400))
+        let other = try #require(madeOther)
+        editor = BoardEditor(board: board)
+        editor.setTool(.arrow)
+        let dot = editor.viewport.toScreen(BoardSide.bottom.dot(of: note.frame, gap: BoardEditor.dotGap))
+        editor.press(at: dot)
+        editor.drag(to: CGPoint(x: 90, y: 300))
+        editor.drag(to: CGPoint(x: 100, y: 440))
+        editor.release()
+        let link = try #require(editor.board.links.first)
+        #expect(link.to == other.id && link.fromSide == .bottom && link.toSide == .top && !link.isPointed)
+    }
+
+    @Test func anArrowStartedOnAViewPointsFromAnySpotOfItToAnySpotOfAnother() throws {
+        var board = Board()
+        let madeA = board.addView("Top", at: .zero)
+        let madeB = board.addView("Front", at: CGPoint(x: 600, y: 0))
+        let a = try #require(madeA), b = try #require(madeB)
+        var editor = BoardEditor(board: board)
+        editor.setTool(.arrow)
+        BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 150), to: CGPoint(x: 900, y: 60))
+        let link = try #require(editor.board.links.first)
+        #expect(link.from == a.id && link.to == b.id)
+        #expect(link.fromAt == CGPoint(x: 0.25, y: 0.5) && link.toAt == CGPoint(x: 0.75, y: 0.2),
+                "pinned at both ends, one head")
+        #expect(link.arrow)
+        let (start, end) = try #require(editor.board.ends(of: link))
+        #expect(Self.close(start, CGPoint(x: 100, y: 150)) && Self.close(end, CGPoint(x: 900, y: 60)))
+    }
+
     @Test func thePinFollowsTheViewWhenItMovesOrGrows() throws {
         var (editor, note, view) = Self.editor()
         BoardDrawingTests.stroke(&editor, from: CGPoint(x: 100, y: 60), to: CGPoint(x: 440, y: 30))

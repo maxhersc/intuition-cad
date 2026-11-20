@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import AthenaApp
 
-/// The board's dot grid can be switched off from the toolbar.
+/// The board's dot grid can be switched off in Settings > Appearance.
 struct BoardDotsTests {
     /// The board painted at a size; the grid's pixels are the only thing that
     /// differs between the two, so counting changed pixels counts the dots.
@@ -26,10 +26,15 @@ struct BoardDotsTests {
                 "without the dots the board is one flat colour")
     }
 
-    @Test func theToolbarSwitchIsWired() throws {
+    @Test func theSettingsSwitchIsWired() throws {
         let source = try String(contentsOf: ShortcutTests.sources.appendingPathComponent("BoardView.swift"),
                                 encoding: .utf8)
-        #expect(source.contains("Toggle(isOn: $showDots)"), "the toolbar has a switch")
+        #expect(!source.contains("Toggle(isOn: $showDots)"), "the toolbar no longer has it")
+        let pane = try String(contentsOf: ShortcutTests.sources.appendingPathComponent("AppearanceSettings.swift"),
+                              encoding: .utf8)
+        #expect(pane.contains("isOn: $showDots") && pane.contains("BoardBackdrop.dotsKey"),
+                "Settings > Appearance holds the switch")
+        #expect(SettingsIndex.results("dots").map(\.pane) == [.appearance])
         #expect(source.contains("dots: showDots"), "the surface paints from it")
         #expect(source.contains("if !wholeWindow && dots"))
         #expect(BoardBackdrop.dotsKey == "board.showDots")

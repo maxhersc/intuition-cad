@@ -65,6 +65,62 @@ struct BoardModelTests {
         #expect(editor.turnable(at: CGPoint(x: 260, y: 260)) == nil, "a model not selected is scrolled past")
     }
 
+    @Test func zoomingASelectedModelIsOneStepAndLeavesTheBoardWhereItIs() throws {
+        var (editor, model) = try Self.editor()
+        let board = editor.viewport
+        #expect(editor.zoomLevel(model) == 1)
+        let before = BoardEditorTests.steps(editor.board)
+        editor.turn(model.id, toward: model.model!.direction, zoom: 2.5, picture: "live")
+        editor.turn(model.id, toward: model.model!.direction, zoom: BoardModel.clamped(2.5 * 100), picture: "live")
+        #expect(editor.zoomLevel(editor.shown.item(model.id)!) == BoardModel.zoomRange.upperBound, "never past the limit")
+        #expect(editor.board.item(model.id)?.model?.zoom == nil, "not yet a step")
+        editor.turn(model.id, toward: model.model!.direction, zoom: 2.5, picture: "live")
+        #expect(editor.finishTurn(picture: "/zoomed.png") && BoardEditorTests.steps(editor.board) == before + 1)
+        #expect(editor.board.item(model.id)?.model?.zoomLevel == 2.5)
+        #expect(editor.viewport == board, "the board did not zoom")
+        editor.undo()
+        #expect(editor.board.item(model.id)?.model?.zoomLevel == 1)
+    }
+
+    @Test func slidingASelectedModelIsOneStepAndLeavesTheBoardWhereItIs() throws {
+        var (editor, model) = try Self.editor()
+        let board = editor.viewport
+        #expect(editor.panOffset(model) == .zero)
+        let before = BoardEditorTests.steps(editor.board)
+        editor.turn(model.id, toward: model.model!.direction, pan: SIMD2(0.25, -0.1), picture: "live")
+        editor.turn(model.id, toward: model.model!.direction, pan: SIMD2(100, -100), picture: "live")
+        #expect(editor.panOffset(editor.shown.item(model.id)!) == SIMD2(BoardModel.panLimit, -BoardModel.panLimit),
+                "never off the frame")
+        #expect(editor.board.item(model.id)?.model?.pan == nil, "not yet a step")
+        editor.turn(model.id, toward: model.model!.direction, pan: SIMD2(0.25, -0.1), picture: "live")
+        #expect(editor.finishTurn(picture: "/slid.png") && BoardEditorTests.steps(editor.board) == before + 1)
+        #expect(editor.board.item(model.id)?.model?.panOffset == SIMD2(0.25, -0.1))
+        #expect(editor.viewport == board, "the board did not pan")
+        editor.undo()
+        #expect(editor.board.item(model.id)?.model?.panOffset == .zero)
+    }
+
+    @Test func aSlidModelIsDrawnWhereItWasSlidTo() throws {
+        let renderer = try #require(BoardModelRenderer.shared(mesh: try Self.mesh, body: nil))
+        let size = CGSize(width: 120, height: 120)
+        let toward = SIMD3<Double>(PartMesh.reviewDirection)
+        let centred = try #require(renderer.image(toward: toward, size: size).tiffRepresentation)
+        let slid = try #require(renderer.image(toward: toward, pan: SIMD2(0.3, 0), size: size).tiffRepresentation)
+        let back = try #require(renderer.image(toward: toward, pan: SIMD2<Double>.zero, size: size).tiffRepresentation)
+        #expect(centred != slid)
+        #expect(centred == back, "the same picture when put back")
+    }
+
+    @Test func aZoomedModelIsDrawnCloser() throws {
+        let renderer = try #require(BoardModelRenderer.shared(mesh: try Self.mesh, body: nil))
+        let size = CGSize(width: 120, height: 120)
+        let whole = try #require(renderer.image(toward: SIMD3(PartMesh.reviewDirection), size: size).tiffRepresentation)
+        let close = try #require(renderer.image(toward: SIMD3(PartMesh.reviewDirection), zoom: 3, size: size).tiffRepresentation)
+        #expect(whole != close)
+        let again = try #require(renderer.image(toward: SIMD3(PartMesh.reviewDirection), zoom: 1, size: size).tiffRepresentation)
+        #expect(whole == again, "zooming back gives the first picture")
+    }
+
     @Test func aModelIsDrawnFromItsMeshWhicheverWayItFaces() throws {
         let renderer = try #require(BoardModelRenderer.shared(mesh: try Self.mesh, body: nil))
         let size = CGSize(width: 120, height: 120)

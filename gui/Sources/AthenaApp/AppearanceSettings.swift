@@ -6,6 +6,7 @@ import SwiftUI
 struct AppearanceSettings: View {
     @Environment(\.settingsQuery) private var query
     private var store: AppearanceStore { AppearanceStore.shared }
+    @AppStorage(BoardBackdrop.dotsKey) private var showDots = true
 
     var body: some View {
         SettingsPage(title: SettingsPane.appearance.title) {
@@ -35,6 +36,16 @@ struct AppearanceSettings: View {
                     HStack {
                         Spacer()
                         Button("Reset Appearance") { store.resetAll() }
+                    }
+                }
+            }
+            if SettingsIndex.any([.boardDots], query) {
+                SettingsCard(header: "Board") {
+                    SettingLine(title: SettingsIndex.boardDots.title,
+                                detail: "The faint grid of dots behind the notes and views.") {
+                        Toggle(SettingsIndex.boardDots.title, isOn: $showDots)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
                     }
                 }
             }
