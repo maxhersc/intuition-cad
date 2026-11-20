@@ -200,6 +200,10 @@ struct BoardModel: Codable, Hashable {
     /// pinch over the selected model zooms the part inside its frame and not
     /// the board.
     var zoom: Double?
+    /// How far it is slid inside its frame (nil: not at all), as fractions of
+    /// the frame, across and down: shift and two fingers over the selected
+    /// model, as in the part's pane.
+    var pan: [Double]?
 
     init(mesh: String, toward: SIMD3<Double> = SIMD3(PartMesh.reviewDirection)) {
         self.mesh = mesh
@@ -222,6 +226,21 @@ struct BoardModel: Codable, Hashable {
 
     /// How close it is drawn: 1 is the whole part in its frame.
     var zoomLevel: Double { Self.clamped(zoom ?? 1) }
+
+    /// The furthest it is slid, as a fraction of its frame: the part is never lost.
+    static let panLimit = 1.0
+
+    /// *pan* kept within what is drawn.
+    static func clamped(pan: SIMD2<Double>) -> SIMD2<Double> {
+        func one(_ v: Double) -> Double { v.isFinite ? min(max(v, -panLimit), panLimit) : 0 }
+        return SIMD2(one(pan.x), one(pan.y))
+    }
+
+    /// How far it is slid: across and down, as fractions of its frame.
+    var panOffset: SIMD2<Double> {
+        guard let pan, pan.count == 2 else { return .zero }
+        return Self.clamped(pan: SIMD2(pan[0], pan[1]))
+    }
 
     /// How far a model turns per point the fingers move, in radians.
     static let turnPerPoint = 0.008
@@ -280,13 +299,20 @@ final class BoardModelRenderer {
 
     /// The part seen from *toward*, *zoom* times closer than the whole of it
     /// (1: all of it in the frame), *size* pixels.
-    func image(toward: SIMD3<Double>, zoom: Double = 1, size: CGSize) -> NSImage {
+    func image(toward: SIMD3<Double>, zoom: Double = 1, pan: SIMD2<Double> = .zero, size: CGSize) -> NSImage {
         eye?.camera?.orthographicScale = fitted / BoardModel.clamped(zoom)
         // Kernel coordinates stood upright, as `PartMesh.scene` stands the part.
         func upright(_ v: SIMD3<Float>) -> SCNVector3 { SCNVector3(CGFloat(v.x), CGFloat(v.z), CGFloat(-v.y)) }
         let t = SIMD3<Float>(Float(toward.x), Float(toward.y), Float(toward.z))
         eye?.position = upright(centre + simd_normalize(t) * reach * 3)
         eye?.look(at: upright(centre), up: upright(SIMD3(0, 0, 1)), localFront: SCNVector3(0, 0, -1))
+        if let eye, pan != .zero {
+            // The part follows the fingers: the camera slides the other way,
+            // across the view, by the fraction of the frame (two half-heights).
+            let span = Float(2 * fitted / BoardModel.clamped(zoom))
+            let p = BoardModel.clamped(pan: pan)
+            eye.simdPosition += -eye.simdWorldRight * Float(p.x) * span + eye.simdWorldUp * Float(p.y) * span
+        }
         return renderer.snapshot(atTime: 0, with: size, antialiasingMode: .multisampling4X)
     }
 }
@@ -311,7 +337,7 @@ extension BoardParts {
     @MainActor
     static func modelPicture(_ model: BoardModel, body: String?) -> String? {
         guard let renderer = BoardModelRenderer.shared(mesh: model.mesh, body: body) else { return nil }
-        let image = renderer.image(toward: model.direction, zoom: model.zoomLevel,
+        let image = renderer.image(toward: model.direction, zoom: model.zoomLevel, pan: model.panOffset,
                                    size: CGSize(width: modelEdge, height: modelEdge))
         return write(image, named: "model")
     }

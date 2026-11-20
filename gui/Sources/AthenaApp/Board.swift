@@ -172,8 +172,7 @@ struct BoardItem: Identifiable, Codable, Hashable {
 
     /// A view whose picture is the real part (this design's, or another
     /// design's in the project), not a sketch: its name is the direction it
-    /// was drawn from, so the "View of the design" menu does not rename it; a
-    /// double-click on its name does (`Board.renameView`).
+    /// was drawn from, so the "View of the design" menu does not rename it.
     var showsPart: Bool {
         kind == .drawing && (source == BoardPartRef.session || source == BoardPartRef.project)
     }
@@ -544,21 +543,25 @@ struct Board: Codable, Hashable {
 
     /// Model *id* drawn facing *toward*, as *picture*: how it is DRAWN while it
     /// turns, so it is no undo step.
-    mutating func turn(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, picture: String) {
+    mutating func turn(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, pan: SIMD2<Double>? = nil,
+                       picture: String) {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isModel else { return }
         items[i].model?.toward = [toward.x, toward.y, toward.z]
         if let zoom { items[i].model?.zoom = zoom }
+        if let pan { items[i].model?.pan = [pan.x, pan.y] }
         items[i].sketch?.backgroundImage = picture
     }
 
     /// Model *id* left facing *toward*, drawn *zoom* times closer (nil: as it
     /// was), with *picture* its picture: ONE step.
     @discardableResult
-    mutating func turnModel(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, picture: String) -> Bool {
+    mutating func turnModel(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, pan: SIMD2<Double>? = nil,
+                            picture: String) -> Bool {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isModel else { return false }
         var next = items[i]
         next.model?.toward = [toward.x, toward.y, toward.z]
         if let zoom { next.model?.zoom = zoom }
+        if let pan { next.model?.pan = [pan.x, pan.y] }
         next.sketch?.backgroundImage = picture
         guard next != items[i] else { return false }
         commit { $0.items[i] = next }
@@ -578,20 +581,6 @@ struct Board: Codable, Hashable {
     mutating func setViewTitle(_ id: String, _ title: String) -> Bool {
         let kept = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isView, !items[i].showsPart,
-              items[i].viewTitle != kept else { return false }
-        commit {
-            $0.items[i].viewTitle = kept
-            $0.items[i].sketch?.title = kept
-        }
-        return true
-    }
-
-    /// Rename view *id*, whatever it shows: a picture of the part too (the
-    /// double-click on its name). An empty name is not taken.
-    @discardableResult
-    mutating func renameView(_ id: String, _ title: String) -> Bool {
-        let kept = String(Board.oneLine(title).trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-        guard !kept.isEmpty, let i = items.firstIndex(where: { $0.id == id }), items[i].isView,
               items[i].viewTitle != kept else { return false }
         commit {
             $0.items[i].viewTitle = kept

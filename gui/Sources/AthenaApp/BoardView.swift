@@ -591,7 +591,7 @@ struct BoardInspector: View {
         if view.isModel {
             HStack(spacing: 10) {
                 Text(view.heading).fontWeight(.semibold)
-                Text("Two fingers turn it · pinch to zoom it").foregroundStyle(.secondary)
+                Text("Two fingers turn it · shift and two fingers slide it · pinch to zoom it").foregroundStyle(.secondary)
             }
         } else if view.showsPart {
             HStack(spacing: 10) {
@@ -837,7 +837,6 @@ struct BoardSurface: View {
                 if let id = editor.editingNote, let note = editor.shown.item(id) { noteField(for: note) }
                 if let (item, pin) = editor.editingWords {
                     if let item, item.isSection { sectionNameField(item) }
-                    else if let item, item.isView { viewNameField(item) }
                     else { commentField(at: pin) }
                 }
                 if let (view, element) = editor.editingElement { elementField(element, in: view) }
@@ -847,8 +846,9 @@ struct BoardSurface: View {
                 dropPhotos(urls, editor.viewport.toBoard(location))
                 return urls.contains(where: BoardPhotos.isImage)
             }
-            .background(EventCatcher(onScroll: { delta, location, zooms in
-                if !zooms, turnModel(at: location, by: delta) { return }
+            .background(EventCatcher(onScroll: { delta, location, zooms, slides in
+                if !zooms, slides, turnModel(at: location, by: .zero, slide: delta) { return }
+                if !zooms, !slides, turnModel(at: location, by: delta) { return }
                 if zooms {
                     let factor = exp(delta.height * 0.01)
                     if turnModel(at: location, by: .zero, zoom: factor) { return }
@@ -937,7 +937,9 @@ struct BoardSurface: View {
     /// False when there is no such model there: the board pans.
     /// A pinch, or the scroll wheel with Command, over the same model zooms the
     /// part inside its frame (*zoom*, a factor) and the board stays where it is.
-    private func turnModel(at location: CGPoint, by delta: CGSize, zoom: Double = 1) -> Bool {
+    /// Shift and two fingers (*slide*, the way the part should move) slide the
+    /// part across its frame instead.
+    private func turnModel(at location: CGPoint, by delta: CGSize, zoom: Double = 1, slide: CGSize = .zero) -> Bool {
         guard let item = editor.turnable(at: location), let model = item.model,
               let facing = editor.facing(item),
               let renderer = BoardModelRenderer.shared(mesh: model.mesh, body: item.name) else { return false }
@@ -945,10 +947,14 @@ struct BoardSurface: View {
         let level = BoardModel.clamped(editor.zoomLevel(item) * zoom)
         // Sharp on screen, and never more than the picture that is kept.
         let side = min(max(item.w, item.h) * editor.viewport.scale * 2, BoardParts.modelEdge)
-        let image = renderer.image(toward: toward, zoom: level, size: CGSize(width: side, height: side))
+        var offset = editor.panOffset(item)
+        offset += SIMD2(Double(slide.width) / max(item.w * editor.viewport.scale, 1),
+                        Double(slide.height) / max(item.h * editor.viewport.scale, 1))
+        offset = BoardModel.clamped(pan: offset)
+        let image = renderer.image(toward: toward, zoom: level, pan: offset, size: CGSize(width: side, height: side))
         let key = "live-model:\(item.id)"
         CanvasRender.livePictures[key] = image
-        editor.turn(item.id, toward: toward, zoom: level, picture: key)
+        editor.turn(item.id, toward: toward, zoom: level, pan: offset, picture: key)
         settleTurn?.cancel()
         settleTurn = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
@@ -966,6 +972,7 @@ struct BoardSurface: View {
         var turned = model
         turned.toward = [turning.toward.x, turning.toward.y, turning.toward.z]
         turned.zoom = turning.zoom
+        turned.pan = [turning.pan.x, turning.pan.y]
         editor.finishTurn(picture: BoardParts.modelPicture(turned, body: item.name))
         CanvasRender.livePictures[turning.picture] = nil
     }
@@ -1100,31 +1107,6 @@ struct BoardSurface: View {
             .offset(x: origin.x, y: origin.y)
             .onAppear {
                 // A new section's name is all selected, to be typed over.
-                caret = TextSelection(range: editor.editText.startIndex..<editor.editText.endIndex)
-                typing = true
-                DispatchQueue.main.async { typing = true }
-            }
-    }
-
-    /// A view's name typed over the name written above it, at the board's scale.
-    private func viewNameField(_ view: BoardItem) -> some View {
-        let scale = editor.viewport.scale
-        let rect = BoardRender.viewTitleRect(view)
-        let origin = editor.viewport.toScreen(CGPoint(x: rect.minX, y: rect.minY))
-        return TextField("View name", text: Binding(get: { editor.editText },
-                                                     set: { editor.editText = Board.oneLine($0) }),
-                         selection: $caret)
-            .accessibilityLabel("View name")
-            .textFieldStyle(.plain)
-            .font(.system(size: BoardRender.viewTitleSize * scale, weight: .semibold))
-            .padding(.horizontal, 2 * scale)
-            .frame(width: max(rect.width * scale, 120), height: rect.height * scale, alignment: .leading)
-            .background(Color(nsColor: .textBackgroundColor))
-            .focused($typing)
-            .onSubmit { editor.commitEditing() }
-            .onExitCommand { editor.cancelEditing() }
-            .offset(x: origin.x, y: origin.y)
-            .onAppear {
                 caret = TextSelection(range: editor.editText.startIndex..<editor.editText.endIndex)
                 typing = true
                 DispatchQueue.main.async { typing = true }
@@ -1435,27 +1417,16 @@ struct BoardSurface: View {
     }
 
     /// On screen only, never in the picture (which shows no word the user did
-    /// not choose): "Unnamed view" above a view with no name, and the same
-    /// faint "Type a note" in a note with nothing in it, typed in or not.
+    /// not choose): the faint "Type a note" in a note with nothing in it, typed in or not.
     static let notePlaceholder = "Type a note"
 
     private static func drawPlaceholders(_ board: Board, typing: String?, typed: String, in cg: CGContext) {
-        let faint: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: BoardRender.viewTitleSize, weight: .regular),
-            .foregroundColor: NSColor.tertiaryLabelColor,
-        ]
         let noteFaint: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: BoardRender.noteTextSize, weight: .medium),
             .foregroundColor: NSColor(cgColor: BoardRender.ink)?.withAlphaComponent(0.3) ?? .gray,
         ]
         for item in board.items {
-            if item.isView, item.title.trimmingCharacters(in: .whitespaces).isEmpty {
-                let text = NSAttributedString(string: "Unnamed view", attributes: faint)
-                let height = text.size().height
-                CanvasRender.withAppKit(cg) {
-                    text.draw(at: CGPoint(x: item.x + 2, y: item.y - BoardRender.viewTitleGap - height))
-                }
-            } else if item.kind == .note,
+            if item.kind == .note,
                       (item.id == typing ? typed : item.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
                 // One look for an empty note, whether or not it is being typed in.
                 let text = NSAttributedString(string: notePlaceholder, attributes: noteFaint)
@@ -1644,8 +1615,8 @@ struct EventCatcher: NSViewRepresentable {
     }
 
     /// The scroll's delta (the way the content should move), where in the view,
-    /// and whether it is a zoom.
-    var onScroll: (CGSize, CGPoint, Bool) -> Void
+    /// whether it is a zoom, and whether Shift is held (a slide).
+    var onScroll: (CGSize, CGPoint, Bool, Bool) -> Void
     /// A key; true when it was used.
     var onKey: (BoardKey) -> Bool
     /// The space bar went down (true) or up.
@@ -1672,7 +1643,7 @@ struct EventCatcher: NSViewRepresentable {
     }
 
     final class CatcherView: NSView {
-        var onScroll: ((CGSize, CGPoint, Bool) -> Void)?
+        var onScroll: ((CGSize, CGPoint, Bool, Bool) -> Void)?
         var onKey: ((BoardKey) -> Bool)?
         var onSpace: ((Bool) -> Void)?
         var onType: ((String) -> Bool)?
@@ -1696,9 +1667,10 @@ struct EventCatcher: NSViewRepresentable {
                 let precise = event.hasPreciseScrollingDeltas
                 let delta = CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY)
                 let zooms = event.modifierFlags.contains(.command)
+                let slides = event.modifierFlags.contains(.shift)
                 let handled = MainActor.assumeIsolated {
                     self?.scroll(window: window, location: location, precise: precise,
-                                 delta: delta, zooms: zooms) ?? false
+                                 delta: delta, zooms: zooms, slides: slides) ?? false
                 }
                 return handled ? nil : event
             }) { monitors.append(scroll) }
@@ -1769,12 +1741,12 @@ struct EventCatcher: NSViewRepresentable {
         }
 
         private func scroll(window id: ObjectIdentifier?, location: CGPoint, precise: Bool,
-                            delta: CGSize, zooms: Bool) -> Bool {
+                            delta: CGSize, zooms: Bool, slides: Bool) -> Bool {
             guard let window, id == ObjectIdentifier(window) else { return false }
             let point = convert(location, from: nil)
             guard bounds.contains(point) else { return false }
             let scale = precise ? 1.0 : 8.0
-            onScroll?(CGSize(width: delta.width * scale, height: delta.height * scale), point, zooms)
+            onScroll?(CGSize(width: delta.width * scale, height: delta.height * scale), point, zooms, slides)
             return true
         }
 
