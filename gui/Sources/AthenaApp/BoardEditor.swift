@@ -182,6 +182,7 @@ struct BoardEditor {
         var id: String
         var toward: SIMD3<Double>
         var zoom: Double
+        var pan: SIMD2<Double>
         var picture: String
     }
     private(set) var turning: Turn?
@@ -301,7 +302,7 @@ struct BoardEditor {
     /// What to draw: the drag in progress, and the crop being made.
     var shown: Board {
         var shown = preview ?? board
-        if let turning { shown.turn(turning.id, toward: turning.toward, zoom: turning.zoom, picture: turning.picture) }
+        if let turning { shown.turn(turning.id, toward: turning.toward, zoom: turning.zoom, pan: turning.pan, picture: turning.picture) }
         if let cropping {
             shown.reframe(cropping.id, frame: cropping.rect,
                           crop: BoardItem.crop(showing: cropping.rect, of: cropping.full))
@@ -587,11 +588,6 @@ struct BoardEditor {
         if !extend, pressOnLabel(at: point, clickCount: clickCount) { return }
         if !extend, let (view, element) = elementHit(at: point) {
             pressOnMark(element, in: view, at: point, clickCount: clickCount)
-            return
-        }
-        // Double-click the name above a view to rename it.
-        if !extend, clickCount >= 2, let view = viewTitleHit(at: point) {
-            beginWords(view.id)
             return
         }
         if let item = board.item(at: point) {
@@ -1417,13 +1413,6 @@ struct BoardEditor {
         }
     }
 
-    /// The view whose name, written above it, is under *point*.
-    func viewTitleHit(at point: CGPoint) -> BoardItem? {
-        guard focused == nil else { return nil }
-        let slop = 3 / viewport.scale
-        return shown.items.last { $0.isView && BoardRender.viewTitleRect($0).insetBy(dx: -slop, dy: -slop).contains(point) }
-    }
-
     /// The topmost section with *point* anywhere inside it.
     func sectionBody(at point: CGPoint) -> BoardItem? {
         guard focused == nil else { return nil }
@@ -1495,7 +1484,7 @@ struct BoardEditor {
     /// Type a section's name or a comment's words.
     mutating func beginWords(_ id: String) {
         commitEditing()
-        guard let item = board.item(id), item.isSection || item.isComment || item.isView else { return }
+        guard let item = board.item(id), item.isSection || item.isComment else { return }
         editing = .words(id)
         editText = item.title
         selection = .item(id)
@@ -1544,10 +1533,11 @@ struct BoardEditor {
 
     /// Model *id* turned to face *toward*, drawn as *picture*: shown at once,
     /// not yet a step (`finishTurn`).
-    mutating func turn(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, picture: String) {
+    mutating func turn(_ id: String, toward: SIMD3<Double>, zoom: Double? = nil, pan: SIMD2<Double>? = nil,
+                       picture: String) {
         guard let model = board.item(id)?.model else { return }
         turning = Turn(id: id, toward: toward, zoom: BoardModel.clamped(zoom ?? zooming(id) ?? model.zoomLevel),
-                       picture: picture)
+                       pan: BoardModel.clamped(pan: pan ?? panning(id) ?? model.panOffset), picture: picture)
     }
 
     /// The zoom model *id* is being drawn at now, while it changes.
@@ -1555,6 +1545,15 @@ struct BoardEditor {
         guard let turning, turning.id == id else { return nil }
         return turning.zoom
     }
+
+    /// How far model *id* is slid now, while it changes.
+    func panning(_ id: String) -> SIMD2<Double>? {
+        guard let turning, turning.id == id else { return nil }
+        return turning.pan
+    }
+
+    /// How far the model is slid now (or as it was left).
+    func panOffset(_ item: BoardItem) -> SIMD2<Double> { panning(item.id) ?? item.model?.panOffset ?? .zero }
 
     /// How close the model is drawn now (or as it was left).
     func zoomLevel(_ item: BoardItem) -> Double { zooming(item.id) ?? item.model?.zoomLevel ?? 1 }
@@ -1572,7 +1571,7 @@ struct BoardEditor {
         guard let done = turning else { return false }
         turning = nil
         guard let picture else { return false }
-        return board.turnModel(done.id, toward: done.toward, zoom: done.zoom, picture: picture)
+        return board.turnModel(done.id, toward: done.toward, zoom: done.zoom, pan: done.pan, picture: picture)
     }
 
     // MARK: arrows
@@ -1896,8 +1895,6 @@ struct BoardEditor {
                 // A comment with nothing to say is resolved.
                 board.delete(id)
                 if selectedIDs.contains(id) { selection = nil }
-            } else if item.isView {
-                board.renameView(id, words)
             } else if !words.isEmpty {
                 board.setWords(id, words)
             }

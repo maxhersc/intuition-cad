@@ -82,6 +82,35 @@ struct BoardModelTests {
         #expect(editor.board.item(model.id)?.model?.zoomLevel == 1)
     }
 
+    @Test func slidingASelectedModelIsOneStepAndLeavesTheBoardWhereItIs() throws {
+        var (editor, model) = try Self.editor()
+        let board = editor.viewport
+        #expect(editor.panOffset(model) == .zero)
+        let before = BoardEditorTests.steps(editor.board)
+        editor.turn(model.id, toward: model.model!.direction, pan: SIMD2(0.25, -0.1), picture: "live")
+        editor.turn(model.id, toward: model.model!.direction, pan: SIMD2(100, -100), picture: "live")
+        #expect(editor.panOffset(editor.shown.item(model.id)!) == SIMD2(BoardModel.panLimit, -BoardModel.panLimit),
+                "never off the frame")
+        #expect(editor.board.item(model.id)?.model?.pan == nil, "not yet a step")
+        editor.turn(model.id, toward: model.model!.direction, pan: SIMD2(0.25, -0.1), picture: "live")
+        #expect(editor.finishTurn(picture: "/slid.png") && BoardEditorTests.steps(editor.board) == before + 1)
+        #expect(editor.board.item(model.id)?.model?.panOffset == SIMD2(0.25, -0.1))
+        #expect(editor.viewport == board, "the board did not pan")
+        editor.undo()
+        #expect(editor.board.item(model.id)?.model?.panOffset == .zero)
+    }
+
+    @Test func aSlidModelIsDrawnWhereItWasSlidTo() throws {
+        let renderer = try #require(BoardModelRenderer.shared(mesh: try Self.mesh, body: nil))
+        let size = CGSize(width: 120, height: 120)
+        let toward = SIMD3<Double>(PartMesh.reviewDirection)
+        let centred = try #require(renderer.image(toward: toward, size: size).tiffRepresentation)
+        let slid = try #require(renderer.image(toward: toward, pan: SIMD2(0.3, 0), size: size).tiffRepresentation)
+        let back = try #require(renderer.image(toward: toward, pan: SIMD2<Double>.zero, size: size).tiffRepresentation)
+        #expect(centred != slid)
+        #expect(centred == back, "the same picture when put back")
+    }
+
     @Test func aZoomedModelIsDrawnCloser() throws {
         let renderer = try #require(BoardModelRenderer.shared(mesh: try Self.mesh, body: nil))
         let size = CGSize(width: 120, height: 120)

@@ -1074,24 +1074,6 @@ struct BoardDrawingTests {
         #expect(shown.contains(front.frame), "and brought on screen")
     }
 
-    @Test func doubleClickingAViewsNameRenamesIt() {
-        var (editor, view) = Self.editor()
-        let rect = BoardRender.viewTitleRect(view)
-        let at = editor.viewport.toScreen(CGPoint(x: rect.minX + 20, y: rect.midY))
-        BoardEditorTests.click(&editor, at.x, at.y)
-        #expect(editor.editing == nil, "one click on the name only picks")
-        BoardEditorTests.click(&editor, at.x, at.y, count: 2)
-        #expect(editor.editing == .words(view.id) && editor.editText == view.title)
-        editor.editText = "Lid, from above"
-        editor.commitEditing()
-        #expect(editor.board.item(view.id)?.viewTitle == "Lid, from above")
-        #expect(editor.board.item(view.id)?.sketch?.title == "Lid, from above")
-        BoardEditorTests.click(&editor, at.x, at.y, count: 2)
-        editor.editText = "Nope"
-        editor.cancelEditing()
-        #expect(editor.board.item(view.id)?.viewTitle == "Lid, from above", "Escape keeps the old name")
-    }
-
     @Test func namingAViewNamesItsPageTooAndIsOneStep() {
         var (editor, view) = Self.editor()
         BoardEditorTests.click(&editor, 300, 250)
