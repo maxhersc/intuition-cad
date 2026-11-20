@@ -52,7 +52,7 @@ struct SettingsView: View {
             .navigationTitle((pane ?? .general).title)
             .toolbar(removing: .title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-            .modifier(InsetPanel())
+            .modifier(InsetPanel(sidebar: true))
         }
         .containerBackground(Ground.window, for: .window)
         .tint(.primary)

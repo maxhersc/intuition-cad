@@ -76,6 +76,7 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @AppStorage("onboarded") private var onboarded = false
+    @AppStorage(PanelStyle.key) private var layeredPanel = false
 
     /// The sidebar's visibility, kept in the model so ⌘B can reach it.
     private var columns: Binding<NavigationSplitViewVisibility> {
@@ -159,7 +160,7 @@ struct ContentView: View {
             .modifier(InsetPanel())
             // With the sidebar away the panel's left edge gets the margin its
             // right edge has, so the window's colour frames it evenly.
-            .padding(.leading, model.sidebarHidden ? InsetPanel.margin : 0)
+            .padding(.leading, model.sidebarHidden && !layeredPanel ? InsetPanel.margin : 0)
         }
         // The window's own colour behind the sidebar and the title bar; the
         // chat or the library is a panel set into it (`InsetPanel`).
@@ -528,6 +529,7 @@ struct TitleBarGlass: View {
 /// scroll up under the bar it takes the sidebar's glass (`TitleBarGlass`).
 struct DesignToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
+    @AppStorage(PanelStyle.key) private var layeredPanel = false
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
@@ -551,6 +553,12 @@ struct DesignToolbar: ToolbarContent {
                 }
             }
             .fixedSize()
+            // With the panel's top corner rounded (`PanelStyle`) the name and
+            // the folder start where the curve has come in, not at its edge.
+            // Always, never only while the sidebar is open: a toolbar item is
+            // the window's, not the panel's, so a change of its inset is not
+            // part of the sidebar's slide and the title jumped by it.
+            .padding(.leading, layeredPanel ? PanelStyle.titleInset : 0)
             .background(TitleBarMarker(part: .title))
         }
         .sharedBackgroundVisibility(.hidden)
@@ -615,17 +623,123 @@ struct BarCapsuleStyle: ButtonStyle {
 /// hairline edge and a 10 pt corner, set in from the window's right and lower
 /// edges, on the window's own colour. The sidebar and the title bar are that
 /// colour and have no panel of their own.
+///
+/// With Settings > Appearance > Window > "Sidebar under the window" on
+/// (`PanelStyle`), the window in the window goes: the panel runs to the
+/// window's right, top and bottom edges and only its left corners are round,
+/// with a soft shadow on the sidebar, so the sidebar reads as a layer below the
+/// window. With the sidebar closed the panel is the whole window. The sidebar
+/// keeps its colour.
 struct InsetPanel: ViewModifier {
     static let corner: CGFloat = 10
     static let margin: CGFloat = 8
 
+    /// Whether a sidebar is beside the panel; nil asks the app (Settings
+    /// always has its own list, so it says true).
+    var sidebar: Bool?
+    @Environment(AppModel.self) private var model
+    @AppStorage(PanelStyle.key) private var layered = false
+
     func body(content: Content) -> some View {
-        content
-            .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
-                .strokeBorder(Ground.line, lineWidth: 1))
-            .padding(.trailing, Self.margin)
-            .padding(.bottom, Self.margin)
+        if layered {
+            let beside = sidebar ?? !model.sidebarHidden
+            let corner = beside ? PanelStyle.windowCorner : 0
+            content
+                .clipShape(PanelStyle.shape(corner, top: false))
+                // The panel's colour runs up under the title bar, so the bar
+                // is part of the window rather than a strip above it, and the
+                // shadow on the sidebar is cast from this copy.
+                .background {
+                    PanelStyle.shape(corner, top: true)
+                        .fill(Ground.chat)
+                        .ignoresSafeArea(.container, edges: .top)
+                }
+                // The shadow on the sidebar: a fade along the straight part of
+                // the edge only. A blurred shadow of the whole shape piled up
+                // in the bottom corner as a dark square.
+                .background(alignment: .leading) {
+                    LinearGradient(colors: [.clear, .black.opacity(0.09)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 10)
+                        .padding(.vertical, PanelStyle.windowCorner)
+                        .offset(x: -10)
+                        .ignoresSafeArea(.container, edges: .top)
+                        .opacity(beside ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+                // The upper corner: the content's backgrounds run under the
+                // title bar and are not cut by the clip above, so the corner is
+                // rounded by laying the window's own colour over what lies
+                // outside the curve. (A mask did this, but stayed where the
+                // panel had been while the sidebar slid, and cut the chat off.)
+                .overlay(alignment: .topLeading) {
+                    PanelCornerCap()
+                        .fill(Ground.window)
+                        .frame(width: PanelStyle.windowCorner, height: PanelStyle.windowCorner)
+                        .ignoresSafeArea(.container, edges: .top)
+                        .opacity(beside ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+                // The separator stays: the hairline down the panel's left edge
+                // and round its corners, over the panel (the content is opaque).
+                // Always in the view, faded by `beside`, never added or removed:
+                // a view that is taken out keeps the place it had while the
+                // sidebar slides, and the line would stay behind the panel.
+                .overlay {
+                    PanelStyle.shape(PanelStyle.windowCorner, top: true)
+                        .strokeBorder(Ground.line, lineWidth: 1)
+                        .mask(alignment: .leading) { Rectangle().frame(width: PanelStyle.windowCorner + 2) }
+                        .ignoresSafeArea(.container, edges: .top)
+                        .opacity(beside ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+        } else {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Self.corner, style: .continuous)
+                    .strokeBorder(Ground.line, lineWidth: 1))
+                .padding(.trailing, Self.margin)
+                .padding(.bottom, Self.margin)
+        }
+    }
+}
+
+/// A square with a quarter circle taken out of its lower right corner: what
+/// lies outside the curve of a rounded top-left corner, `corner` points on a side.
+nonisolated struct PanelCornerCap: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let r = rect.width
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r,
+                 startAngle: .degrees(270), endAngle: .degrees(180), clockwise: true)
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// The window style setting: the panel as a window in the window (the default),
+/// or the main window with the sidebar a layer under it.
+enum PanelStyle {
+    static let key = "appearance.sidebarUnderWindow"
+
+    /// The radius of the Mac's own window corners, which the panel's left
+    /// corners match so the sidebar's layer and the panel curve the same way.
+    /// macOS 26 rounds a window with a toolbar and a sidebar at 26 pt (16 pt
+    /// for a bare title bar). The system does not report it, so it is stated.
+    static let windowCorner: CGFloat = 26
+
+    /// How far the title bar's name and folder move in from the panel's edge.
+    static let titleInset: CGFloat = 16
+
+    /// The panel's outline: only its left corners are round (the right edge is
+    /// the window's). *top* says whether the upper corner is drawn too: the
+    /// panel's content starts under the title bar and is cut square there, the
+    /// colour behind it carries the corner up to the window's top.
+    static func shape(_ corner: CGFloat, top: Bool) -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: top ? corner : 0, bottomLeadingRadius: corner,
+                               bottomTrailingRadius: 0, topTrailingRadius: 0, style: .continuous)
     }
 }
 
