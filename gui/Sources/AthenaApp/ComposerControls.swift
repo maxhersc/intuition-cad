@@ -14,6 +14,9 @@ import SwiftUI
 struct ModelLevel: Equatable, Identifiable {
     var effort: String
     var model: String
+    /// Who makes the model ("Anthropic"), as the pipeline names its host: the
+    /// switcher draws that company's mark beside the name (`ProviderMark.swift`).
+    var host: String = ""
     var id: String { effort }
 
     /// "claude-opus-5-5" as "Opus 5.5"; an id it cannot read is shown as it is.
@@ -76,26 +79,39 @@ struct ModelMenu: View {
     var body: some View {
         if model.canChooseModel {
             Menu {
+                // A picker, not buttons, so a row can carry the company's mark
+                // AND the system's own check beside the chosen one.
                 Section("Model") {
-                    ForEach(model.providerLevels) { level in
-                        Button {
-                            model.chooseModel(level)
-                        } label: {
-                            if level.effort == model.providerEffort {
-                                Label("\(level.title) · \(level.detail)", systemImage: "checkmark")
-                            } else {
+                    Picker("Model", selection: Binding(
+                        get: { model.providerEffort },
+                        set: { effort in
+                            if let level = model.providerLevels.first(where: { $0.effort == effort }),
+                               level.effort != model.providerEffort { model.chooseModel(level) }
+                        })) {
+                        ForEach(model.providerLevels) { level in
+                            Label {
                                 Text("\(level.title) · \(level.detail)")
+                            } icon: {
+                                Image(nsImage: ProviderBrand.mark(forHost: level.host))
                             }
+                            .tag(level.effort)
                         }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
             } label: {
-                HStack(spacing: 3) {
-                    Text(model.providerLevelTitle)
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-                }
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
+                // ONE Text, mark and arrow inline: a borderless menu on macOS
+                // flattens its label to a title and a single image, so a label
+                // of separate views lost its arrow when the mark was added.
+                let host = model.providerLevels.first { $0.effort == model.providerEffort }?.host
+                    ?? model.providerHost
+                let arrow = Text(Image(systemName: "chevron.down"))
+                    .font(.system(size: 8, weight: .semibold)).baselineOffset(1)
+                (Text(Image(nsImage: ProviderBrand.mark(forHost: host)))
+                    + Text("  \(model.providerLevelTitle)  ") + arrow)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
