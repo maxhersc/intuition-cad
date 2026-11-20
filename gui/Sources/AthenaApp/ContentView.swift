@@ -371,8 +371,88 @@ struct TitlebarToggle: NSViewRepresentable {
             accessory.view = host.view
             accessory.layoutAttribute = .leading
             window.addTitlebarAccessoryViewController(accessory)
+            TitleBarZones.install(on: window, toggle: host.view)
         }
     }
+}
+
+/// Where a double click on the title bar fills the screen (or does whatever the
+/// system's "Double-click a window's title bar to" setting says). The system
+/// only does it on bare title-bar background, and with a toolbar full of items
+/// that is a few unmarked slivers, so it is stated outright: two stretches,
+/// the first from the sidebar button to the design's name, the second from the
+/// name's folder icon to the Export button. Nothing else in the bar (the
+/// name, a button, the part's toggle) takes it.
+enum TitleBarZones {
+    enum Part { case title, actions }
+
+    private final class Weak { weak var view: NSView?; let part: Part
+        init(_ view: NSView, _ part: Part) { self.view = view; self.part = part } }
+    private static var reporters: [Weak] = []
+    private static var monitors: [ObjectIdentifier: Any] = [:]
+
+    static func register(_ view: NSView, as part: Part) {
+        reporters.removeAll { $0.view == nil || $0.view === view }
+        reporters.append(Weak(view, part))
+    }
+
+    /// The two stretches, in window coordinates (x only); nil until the bar's
+    /// pieces have all been laid out in this window.
+    static func zones(in window: NSWindow, toggle: NSView) -> [ClosedRange<CGFloat>]? {
+        func span(_ part: Part) -> ClosedRange<CGFloat>? {
+            guard let view = reporters.first(where: { $0.part == part && $0.view?.window === window })?.view,
+                  view.bounds.width > 0 else { return nil }
+            let r = view.convert(view.bounds, to: nil)
+            return r.minX...r.maxX
+        }
+        guard let title = span(.title), let actions = span(.actions), toggle.window === window else { return nil }
+        let toggleRight = toggle.convert(toggle.bounds, to: nil).maxX
+        var zones: [ClosedRange<CGFloat>] = []
+        if toggleRight < title.lowerBound { zones.append(toggleRight...title.lowerBound) }
+        if title.upperBound < actions.lowerBound { zones.append(title.upperBound...actions.lowerBound) }
+        return zones
+    }
+
+    /// Whether a double click at this point of the window is in a zone.
+    static func contains(_ point: NSPoint, in window: NSWindow, toggle: NSView) -> Bool {
+        let barHeight = window.frame.height - window.contentLayoutRect.maxY
+        guard barHeight > 0, point.y >= window.frame.height - barHeight,
+              let zones = zones(in: window, toggle: toggle) else { return false }
+        return zones.contains { $0.contains(point.x) }
+    }
+
+    static func install(on window: NSWindow, toggle: NSView) {
+        let id = ObjectIdentifier(window)
+        guard monitors[id] == nil else { return }
+        monitors[id] = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak window, weak toggle] event in
+            guard event.clickCount == 2, let window, event.window === window, let toggle,
+                  !window.styleMask.contains(.fullScreen),
+                  contains(event.locationInWindow, in: window, toggle: toggle) else { return event }
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "None": break
+            case "Minimize": window.performMiniaturize(nil)
+            default: window.performZoom(nil)
+            }
+            return nil
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
+                                               queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let monitor = monitors.removeValue(forKey: id) { NSEvent.removeMonitor(monitor) }
+            }
+        }
+    }
+}
+
+/// Tells `TitleBarZones` where a piece of the title bar is.
+struct TitleBarMarker: NSViewRepresentable {
+    let part: TitleBarZones.Part
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        TitleBarZones.register(view, as: part)
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { TitleBarZones.register(view, as: part) }
 }
 
 /// The desktop showing through, blurred: behind-window vibrancy, the classic
@@ -471,6 +551,7 @@ struct DesignToolbar: ToolbarContent {
                 }
             }
             .fixedSize()
+            .background(TitleBarMarker(part: .title))
         }
         .sharedBackgroundVisibility(.hidden)
 
@@ -496,6 +577,7 @@ struct DesignToolbar: ToolbarContent {
                 .help("Export the part as STEP, STL or 3MF")
                 CommitToolbarButton()
             }
+            .background(TitleBarMarker(part: .actions))
         }
         .sharedBackgroundVisibility(.hidden)
 
