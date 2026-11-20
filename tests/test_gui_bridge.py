@@ -156,6 +156,26 @@ ledger_ev = s.wait_for("ledger", timeout=30)
 check("the ledger follows", ledger_ev is not None)
 check("with a list of rows", isinstance((ledger_ev or {}).get("rows"), list))
 
+if provider.get("name") == "anthropic":
+    efforts = provider.get("efforts") or []
+    check("the Claude provider says which models the switcher offers, from the table",
+          [e.get("effort") for e in efforts] == ["low", "medium", "high"]
+          and all(str(e.get("model", "")).startswith("claude-") for e in efforts), efforts)
+    check("and which is on", provider.get("effort") in ("low", "medium", "high"), provider)
+    other = "high" if provider.get("effort") != "high" else "low"
+    s.send({"cmd": "set", "effort": other})
+    changed = s.wait_for("provider", timeout=30)
+    check("choosing a level answers with the new provider",
+          (changed or {}).get("provider", {}).get("effort") == other, changed)
+    check("the model moved with it",
+          (changed or {}).get("provider", {}).get("model")
+          == next((e["model"] for e in efforts if e["effort"] == other), None)
+          or (changed or {}).get("provider", {}).get("pinned"), changed)
+    s.send({"cmd": "set", "effort": "ludicrous"})
+    refused = s.wait_for("notice", timeout=30)
+    check("a level that does not exist is a notice, and the model is unchanged",
+          refused is not None and "ludicrous" in refused.get("text", ""), refused)
+
 s.send({"cmd": "no_such_command"})
 check("an unknown command is answered, not ignored",
       s.wait_for("notice", timeout=10) is not None)
@@ -329,4 +349,4 @@ check("and stdout carried nothing but the events",
           if line.strip()), done.stdout[:200])
 mesh_file.unlink(missing_ok=True)
 
-raise SystemExit(report(min_checks=61))
+raise SystemExit(report(min_checks=67))

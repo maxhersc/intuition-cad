@@ -448,7 +448,7 @@ private struct SectionTitle: View {
     }
 }
 
-private struct NameField: View {
+struct NameField: View {
     let title: String
     let placeholder: String
     @Binding var text: String

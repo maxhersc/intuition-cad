@@ -102,7 +102,10 @@ struct ConversationView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
                 StatusBanner()
-                Composer(placeholder: placeholder)
+                VStack(spacing: 0) {
+                    Composer(placeholder: placeholder)
+                    BranchRow(working: model.busySession != nil)
+                }
             }
             .padding(.leading, ChatMargins.side)
             .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
@@ -836,7 +839,7 @@ struct DetailRow: View {
 // MARK: - Status
 
 /// The one thing standing between the user and a working run, if anything:
-/// the pipeline process, the API key, or the CAD kernel. One banner at a time.
+/// the pipeline process or the CAD kernel. One banner at a time.
 struct StatusBanner: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -865,7 +868,7 @@ struct StatusBanner: View {
         var symbol: String
         var title: String
         var detail: String
-        enum Kind { case bridge, key, kernelMissing }
+        enum Kind { case bridge, kernelMissing }
     }
 
     private var problem: Problem? {
@@ -881,11 +884,6 @@ struct StatusBanner: View {
         case .running:
             break
         }
-        if !model.keyOK {
-            return Problem(kind: .key, symbol: "key",
-                           title: "Add your Anthropic API key to run designs",
-                           detail: "Get a key at console.anthropic.com, or try the demo.")
-        }
         if !model.cad.kernelFound {
             return Problem(kind: .kernelMissing, symbol: "cube",
                            title: "Athena's CAD isn't on this Mac",
@@ -899,9 +897,6 @@ struct StatusBanner: View {
         case .bridge:
             Button { openWindow(id: "log") } label: { Text("Show Log").font(baseFont) }
             Button { model.startBridge() } label: { Text("Restart").font(baseFont) }
-        case .key:
-            Button { model.runDemo() } label: { Text("Try the Demo").font(baseFont) }
-            Button { model.showSettings = true } label: { Text("Open Settings").font(baseFont) }
         case .kernelMissing:
             Button { model.refreshStatus() } label: { Text("Check Again").font(baseFont) }
         case nil:
@@ -1026,6 +1021,8 @@ struct Composer: View {
 
                 // The gap to the send button is the 10 pt the send button sits
                 // in from the card's edge: the row's 14 less 4.
+                ModelMenu(working: isWorking)
+
                 ContextRing(design: model.selected)
                     .padding(.trailing, -4)
 
@@ -1193,8 +1190,11 @@ struct Composer: View {
 
     /// What `@` can refer to here: the design's parts, then its project's files.
     private var candidates: [Mention] {
-        model.mentionableParts + model.mentionableComponents + model.mentionableBoards
-            + model.mentionableRenders + files
+        // A note is listed by its title; its plain file entry is left out.
+        let notes = model.mentionableNotes
+        let noted = Set(notes.map(\.name))
+        return model.mentionableParts + model.mentionableComponents + model.mentionableBoards
+            + model.mentionableRenders + notes + files.filter { !($0.kind == .file && noted.contains($0.name)) }
     }
 
     /// The `@` being typed, unless Escape closed it.
@@ -1220,6 +1220,7 @@ struct Composer: View {
         // files come and go. Cheap, and off the main thread.
         let url = project.url
         filesFor = project.path
+        model.requestWorkspace(project)   // its notes, by title
         Task {
             let listed = await Task.detached { ProjectFiles.list(root: url) }.value
             if filesFor == project.path { files = listed }
@@ -1646,23 +1647,26 @@ struct NewDesignView: View {
         return "What should we build in \(project.name)?"
     }
 
-    /// The message box sits a little above the middle, and what the project
+    /// The message box sits a little below the upper third, and what the project
     /// shares is under it (PROJECT_WORKSPACE.md, 2): the screen is the
     /// project's front door before the first message, the ordinary chat after.
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    Spacer(minLength: 0).frame(height: max(40, proxy.size.height * 0.24))
+                    Spacer(minLength: 0).frame(height: max(40, proxy.size.height * 0.32))
                     Text(heading)
                         .multilineTextAlignment(.center)
                         .font(.system(size: 30, weight: .regular))
                         .padding(.bottom, 22)
                     VStack(spacing: 10) {
                         StatusBanner()
-                        Composer(placeholder: model.draftChatKind == "component"
-                                 ? "Name a part you use: a board, a device, a screw"
-                                 : "Describe a part, or @ something in the project")
+                        VStack(spacing: 0) {
+                            Composer(placeholder: model.draftChatKind == "component"
+                                     ? "Name a part you use: a board, a device, a screw"
+                                     : "Describe a part")
+                            BranchRow(working: model.busySession != nil)
+                        }
                     }
                     if let project = model.draftProjectValue {
                         ProjectShelf(project: project)

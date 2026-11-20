@@ -37,7 +37,10 @@ Commands (app -> bridge), one object per line:
                                              `mentions.py`
     {"cmd": "answer", "text": str}        -> unblocks a clarifying question
     {"cmd": "stop"} / {"cmd": "pause"} / {"cmd": "resume"}
-    {"cmd": "set", "keep_awake": bool}
+    {"cmd": "set", "keep_awake": bool, "effort": "low"|"medium"|"high"}
+                                          (effort: the app's model switcher,
+                                          Haiku / Sonnet / Opus, between runs;
+                                          answers with `provider`)
     {"cmd": "backend", "which": "kernel"} -> cad, then ready. Athena builds
                                              in its own CAD only; asking for
                                              Fusion is a notice saying it
@@ -198,6 +201,7 @@ import ledger  # noqa: E402
 import library_add  # noqa: E402
 import library_page  # noqa: E402
 import llm  # noqa: E402
+import providers  # noqa: E402
 import parts_library  # noqa: E402
 import pipeline  # noqa: E402
 import session as design_session  # noqa: E402
@@ -340,8 +344,31 @@ class Bridge:
 
     def provider_info(self) -> dict:
         p = llm.ACTIVE
-        return {"name": p.name, "host": p.host, "short": p.short(),
+        info = {"name": p.name, "host": p.host, "short": p.short(),
                 "model": p.model, "vision_model": p.vision_model}
+        if p.kind == "anthropic":
+            # What the app's model switcher offers, from the table (never a name
+            # written twice), and which one is on.
+            info["effort"] = p.effort
+            info["efforts"] = [{"effort": e, "model": providers.ANTHROPIC_MODELS.agent(e)}
+                               for e in providers.EFFORTS]
+            info["pinned"] = bool((os.environ.get("AI_CAD_MODEL") or "").strip())
+        return info
+
+    def set_effort(self, value: str) -> None:
+        """The app's model switcher: low / medium / high, i.e. Haiku / Sonnet /
+        Opus. Only between runs (a run's agents read the provider as they go),
+        and only on Claude; a model pinned with `AI_CAD_MODEL` stays pinned."""
+        if llm.ACTIVE.kind != "anthropic":
+            self.send("notice", session=self.session, text="The model can be chosen on Claude only.")
+        elif value not in providers.EFFORTS:
+            self.send("notice", session=self.session, text=f"Unknown model level {value!r}.")
+        elif self.worker is not None:
+            self.send("notice", session=self.session, text="Wait for the run to finish to change the model.")
+        else:
+            os.environ[providers.EFFORT_ENV] = value
+            llm.use_provider(providers.anthropic_provider())
+        self.send("provider", provider=self.provider_info())
 
     def key_ok(self) -> bool:
         keys = llm.ACTIVE.key_env
@@ -594,6 +621,8 @@ class Bridge:
         elif name == "set":
             if "keep_awake" in cmd:
                 self.keep_awake = bool(cmd["keep_awake"])
+            if "effort" in cmd:
+                self.set_effort(str(cmd["effort"]))
         elif name == "backend":
             self.switch_backend(str(cmd.get("which", "")))
         elif name == "export":

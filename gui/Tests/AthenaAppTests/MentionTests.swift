@@ -66,6 +66,17 @@ struct MentionTests {
         #expect(MentionText.rank(Self.all, query: "bkt").first == Self.step, "letters in order count")
     }
 
+    @Test func aNoteIsFoundByItsTitleAndSentAsTheFile() {
+        let note = Mention.note(path: "notes/style.md", title: "Style guide")
+        #expect(note.label(among: [note]) == "Style guide")
+        #expect(note.symbol == "note.text")
+        #expect(MentionText.rank([note, Self.step], query: "guide").first == note, "found by title")
+        #expect(MentionText.rank([note, Self.step], query: "style.md").first == note, "and by path")
+        #expect(note.inlineToken == "[file notes/style.md]", "what is sent is the file, so mentions.py needs no change")
+        #expect(note.id == Mention(kind: .file, name: "notes/style.md").id)
+        #expect(Mention.note(path: "a.md", title: "  ").label(among: []) == "a", "no title: as any file is shown")
+    }
+
     @Test func theListIsBounded() {
         let many = (0..<50).map { Mention(kind: .file, name: "f\($0).txt") }
         #expect(MentionText.rank(many, query: "f").count == 8)

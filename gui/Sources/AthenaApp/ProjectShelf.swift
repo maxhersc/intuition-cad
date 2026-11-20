@@ -88,6 +88,14 @@ extension AppModel {
         workspace(of: composerProject).components.map { Mention(kind: .component, name: $0.name) }
     }
 
+    /// The project's markdown notes, as `@` offers them: by title, each still
+    /// the file (`Mention.note`). Never the user's own `ATHENA.md`.
+    var mentionableNotes: [Mention] {
+        workspace(of: composerProject).notes
+            .filter { ($0.path as NSString).lastPathComponent != "ATHENA.md" }
+            .map { Mention.note(path: $0.path, title: $0.title) }
+    }
+
     /// The chats of *project* that have built a part, newest first, with the
     /// picture of it (the shelf's Parts).
     func builtParts(in project: Project?) -> [(design: Design, image: String?)] {
@@ -208,7 +216,7 @@ struct ProjectShelf: View {
                     count: shared.notes.count) {
                 ForEach(shared.notes) { note in
                     ShelfCard(title: note.title, detail: note.path, symbol: "doc.text") {
-                        model.mention(Mention(kind: .file, name: note.path))
+                        model.mention(Mention.note(path: note.path, title: note.title))
                     }
                     .help(note.byAgent ? "Written by an agent" : note.path)
                 }
@@ -226,18 +234,6 @@ struct ProjectShelf: View {
                 Text(title).font(.system(size: 13, weight: .semibold))
                 if count > 0 { Text("\(count)").font(.system(size: 12)).foregroundStyle(.tertiary) }
                 Spacer()
-                if title == "Parts" {
-                    // The next message starts a chat that designs a part the
-                    // project uses, published for every chat when it is right.
-                    Toggle(isOn: Binding(get: { model.draftChatKind == "component" },
-                                         set: { model.draftChatKind = $0 ? "component" : nil })) {
-                        Label("Component", systemImage: "plus")
-                    }
-                    .toggleStyle(.button)
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 12))
-                    .help("Design a part you use (a board, a device, a screw) for every chat in the project")
-                }
             }
             if count == 0 {
                 Text(empty).font(.system(size: 12.5)).foregroundStyle(.secondary)

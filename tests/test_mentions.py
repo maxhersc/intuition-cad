@@ -229,4 +229,28 @@ with tempfile.TemporaryDirectory() as tmp:
     got = mentions.resolve([{"kind": "board", "name": "Big", "board": big}], project)
     check("a big board is bounded", len(got.text) < mentions.MAX_FILE_CHARS + 600, len(got.text))
 
-raise SystemExit(report(min_checks=44))
+    # ──────────────────────────────────────────────────────────────────────
+    section("comments pinned on the part are a block of their own")
+
+    pin = {"kind": "comment", "n": 2, "text": "make   this wall\nthicker", "at_mm": [10, 2.55, -3], "body": "Lid"}
+    got = mentions.resolve([pin], project)
+    check("a comment alone is still said", "comment 2 on 'Lid' at (10.0, 2.5" in got.text and
+          "make this wall thicker" in got.text, got.text)
+    check("it is no @-reference, so the reference header is absent", "attached these" not in got.text)
+    got = mentions.resolve([{"kind": "part", "name": "Lid"}, pin], project)
+    check("beside a reference both blocks are there",
+          "- [part Lid]:" in got.text and "pinned comments" in got.text)
+    got = mentions.resolve([{"kind": "comment", "text": "", "at_mm": [0, 0, 0]},
+                            {"kind": "comment", "text": "x", "at_mm": [0, 0]},
+                            {"kind": "comment", "text": "x", "at_mm": [0, float("nan"), 0]},
+                            {"kind": "comment", "text": "x", "at_mm": [True, 0, 0]}], project)
+    check("a comment with no words or no place is a note each", got.text == "" and len(got.notes) == 4, got.notes)
+    many = [{"kind": "comment", "text": f"c{n}", "at_mm": [n, 0, 0]} for n in range(mentions.MAX_COMMENTS + 5)]
+    got = mentions.resolve(many + [{"kind": "part", "name": "Lid"}], project)
+    check("comments are capped and say so, without costing a reference its place",
+          got.text.count("- comment ") == mentions.MAX_COMMENTS and "- [part Lid]:" in got.text
+          and any("first" in n for n in got.notes), got.notes)
+    got = mentions.resolve([{"kind": "comment", "text": "y" * 5000, "at_mm": [0, 0, 0]}], project)
+    check("one comment is bounded", len(got.text) < mentions.MAX_COMMENT_CHARS + len(mentions.COMMENT_HEADER) + 100)
+
+raise SystemExit(report(min_checks=53))
