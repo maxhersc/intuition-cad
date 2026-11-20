@@ -34,6 +34,12 @@ extension FocusedValues {
 // (tested without a window); this file only turns SwiftUI and AppKit events
 // into those calls and lays the controls out in Liquid Glass over the board.
 
+/// The board's backdrop: the dot grid, shown unless the person has turned it
+/// off from the toolbar. One setting for every board.
+enum BoardBackdrop {
+    static let dotsKey = "board.showDots"
+}
+
 struct BoardWindow: View {
     @Binding var target: BoardTarget
     @Environment(AppModel.self) private var model
@@ -46,6 +52,7 @@ struct BoardWindow: View {
     @State private var naming = false
     @State private var customName = ""
     @State private var choosingPhotos = false
+    @AppStorage(BoardBackdrop.dotsKey) private var showDots = true
 
     /// Built with an editor already part-way through something (a test looks
     /// at the window mid-edit); otherwise the board is read from the model.
@@ -173,6 +180,9 @@ struct BoardWindow: View {
                     .disabled(!editor.board.canRedo)
                     .help("Redo (⇧⌘Z)")
             }
+            Toggle(isOn: $showDots) { Label("Dots", systemImage: "circle.grid.3x3") }
+                .toggleStyle(.button)
+                .help(showDots ? "Hide the dots" : "Show the dots")
         }
         ToolbarItem(placement: .primaryAction) {
             Button("Done") {
@@ -795,6 +805,8 @@ struct BoardSurface: View {
     @State private var lastMagnification = 1.0
     @State private var fitted = false
     @State private var pointer: CGPoint?
+    /// The faint dot grid behind the board (the toolbar's switch).
+    @AppStorage(BoardBackdrop.dotsKey) private var showDots = true
 
     /// Selection, hover, handles and dots are drawn in ink, never in the
     /// system's accent colour: the app is monochrome (`AthenaApp.swift`).
@@ -810,7 +822,7 @@ struct BoardSurface: View {
             ZStack(alignment: .topLeading) {
                 Canvas { context, canvasSize in
                     context.withCGContext { cg in
-                        Self.paint(editor, size: canvasSize, hover: pointer, in: cg)
+                        Self.paint(editor, size: canvasSize, hover: pointer, dots: showDots, in: cg)
                     }
                 }
                 .gesture(drag)
@@ -1156,7 +1168,7 @@ struct BoardSurface: View {
     /// The board as it is on screen: background and dots, then the lines,
     /// notes, views and photos through `BoardRender` (the same routines as the
     /// PNG), then what only the screen shows: placeholders, hover and selection.
-    static func paint(_ editor: BoardEditor, size: CGSize, hover: CGPoint? = nil, in cg: CGContext) {
+    static func paint(_ editor: BoardEditor, size: CGSize, hover: CGPoint? = nil, dots: Bool = true, in cg: CGContext) {
         let viewport = editor.viewport
         // A view that fills the window is the window: its page on the composer
         // buttons' pale grey, no dots, no card.
@@ -1174,7 +1186,7 @@ struct BoardSurface: View {
         let visible = CGRect(origin: viewport.origin,
                              size: CGSize(width: size.width / viewport.scale,
                                           height: size.height / viewport.scale))
-        if !wholeWindow { drawDots(in: visible, scale: viewport.scale, cg) }
+        if !wholeWindow && dots { drawDots(in: visible, scale: viewport.scale, cg) }
 
         var board = editor.shown
         // A view opened to fill the window is all there is.
