@@ -1805,7 +1805,7 @@ struct BoardChip: View {
                             .frame(width: 28, height: 28)
                             .clipShape(.rect(cornerRadius: 6))
                     }
-                    Text("Board · \(board.summary)").lineLimit(1)
+                    Text("\(board.displayName) · \(board.summary)").lineLimit(1)
                 }
             }
             .buttonStyle(.plain)

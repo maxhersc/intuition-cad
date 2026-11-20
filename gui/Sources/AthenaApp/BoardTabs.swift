@@ -113,8 +113,8 @@ struct BoardTabStrip<Trailing: View>: View {
                     }
                     .buttonStyle(TabIconButtonStyle())
                     .padding(.leading, 4)
-                    .help("New board (⌘T)")
-                    .keyboardShortcut("t", modifiers: .command)
+                    .help("New board\(model.shortcuts.hint(.boardNewTab))")
+                    .shortcut(.boardNewTab, in: model.shortcuts)
                     .accessibilityLabel("New board")
                     Spacer(minLength: 0)
                 }

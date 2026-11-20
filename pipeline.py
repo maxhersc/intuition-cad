@@ -458,9 +458,11 @@ AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
                           "recipe": {"actions": list},
                           "revise_spec": {"discard_changes": bool},
                           "rebuild": {"discard_changes": bool},
-                          "component": {"name": str, "id": str, "summary": str, "bodies": list,
-                                        "dimensions": list, "interfaces": list, "note": str,
-                                        "replace": bool},
+                          # `summary` and `interfaces` are taught in the tool's own
+                          # reply (`workspace_tools.PUBLISH_HELP`), not the prompt,
+                          # and are read defensively by `components.publish`.
+                          "component": {"name": str, "id": str, "bodies": list,
+                                        "dimensions": list, "note": str, "replace": bool},
                           "doc": {"path": str, "text": str, "replace": bool},
                           "start_chat": {"kind": str}},
     # `facts` is required and typed above; these two are the prose around it.

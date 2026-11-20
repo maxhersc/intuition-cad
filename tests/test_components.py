@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory() as tmp:
     section("what is refused leaves nothing behind")
     before = sorted(p.name for p in (project / "components").iterdir())
     for broken, reason in (
-            (dict(UNO, name=""), "a name"),
+            (dict(UNO, name=""), "To publish"),
             (dict(UNO, name="X1", interfaces=[{"name": "bottom", "kind": "plate", "origin": [0, 0, 0],
                                                 "axis": [0, 0, 1]}]), "kind is one of"),
             (dict(UNO, name="X2", interfaces=[{"name": "a", "kind": "seat", "origin": [0, 0],
@@ -162,6 +162,9 @@ with tempfile.TemporaryDirectory() as tmp:
     section("finding, listing, and @ for a component")
     check("list names each, marking the unverified",
           "Arduino Nano (component:arduino-nano) — unverified" in components.listing(project))
+    listed = wt.component({"action": "list"}, str(project), sess=sess, user_words=[], export=None)
+    check("and the lead's list says how to publish, since its prompt does not",
+          "To publish" in listed and '"source": "measured"' in listed, listed)
     out = wt.component({"action": "show", "name": "uno"}, str(project), sess=sess, user_words=[], export=None)
     check("show by a word of the name", "Arduino Uno R3" in out and "place_part" in out, out)
     out = wt.component({"action": "show", "name": "arduino"}, str(project), sess=sess, user_words=[], export=None)

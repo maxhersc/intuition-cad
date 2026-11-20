@@ -259,7 +259,12 @@ PROTOCOL = pipeline.agents.leadAgent.REWIND_PROTOCOL
 check("how to write a rewind is NOT in the lead's standing prompt",
       "HOW TO WRITE A REWIND" not in agents.AGENTS["leadAgent"].INSTRUCTIONS
       and '"change": "number"' not in agents.AGENTS["leadAgent"].INSTRUCTIONS
-      and len(agents.AGENTS["leadAgent"].INSTRUCTIONS) < 10000,
+      # 10000 until 2026-11-20, when three project tools (component, doc,
+      # start_chat: one line each, their usage in their own replies) took the
+      # prompt from 9983 to about 10350. The protocol itself is still out:
+      # the two checks above are the guard, this only catches it coming back
+      # under another heading.
+      and len(agents.AGENTS["leadAgent"].INSTRUCTIONS) < 10500,
       len(agents.AGENTS["leadAgent"].INSTRUCTIONS))
 look = pipeline._lead_recipe(built_session())
 check("it is the first thing the look says, with all three kinds of change",

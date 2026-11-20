@@ -47,6 +47,20 @@ CHAT_KINDS = ("design", "component")
 MAX_TITLE = 80
 MAX_BRIEF = 4000
 
+#: How to publish, in the `component` tool's own replies rather than the
+#: lead's standing prompt (which is held under a size budget).
+PUBLISH_HELP = (
+    "To publish the part as it stands as a component (in a chat that designs one): "
+    '{"tool": "component", "action": "publish", "name": "Arduino Uno R3", "summary": "...", '
+    '"dimensions": [{"name": "length", "value": 68.6, "unit": "mm", "source": "research", '
+    '"fact": "<a verified fact\'s field>"}, {"name": "hole dia", "value": 3.2, "source": "user", '
+    '"quote": "<the user\'s own words>"}, {"name": "width", "value": 53.3, "source": "measured"}], '
+    '"interfaces": [{"name": "bottom", "kind": "seat", "origin": [0, 0, 0], "axis": [0, 0, -1]}, '
+    '{"name": "hole1", "kind": "bore", "origin": [14, 2.5, 0], "axis": [0, 0, 1], "dia": 3.2}]}. '
+    "Every dimension's source is checked; one that does not check is marked and the component "
+    "UNVERIFIED. A seat is a flat face it rests on (axis out of the part), a bore or shaft an axis; "
+    "the design's coordinates. Optional: bodies, note (a markdown path), replace.")
+
 DOC_ACTIONS = ("list", "read", "write", "append")
 COMPONENT_ACTIONS = ("list", "show", "publish")
 
@@ -179,10 +193,12 @@ def component(decision: dict, project, *, sess, user_words: list[str], export) -
     action = str(decision.get("action") or "").strip()
     if action not in COMPONENT_ACTIONS:
         return f"REFUSED: component action is one of {', '.join(COMPONENT_ACTIONS)}."
+    if action == "publish" and not decision.get("name"):
+        return "REFUSED: a component needs a name. " + PUBLISH_HELP
     if components.folder(project) is None:
         return "REFUSED: this chat is in no project folder, so it has no components."
     if action == "list":
-        return components.listing(project)
+        return components.listing(project) + "\n\n" + PUBLISH_HELP
     if action == "show":
         found = components.find(project, str(decision.get("name") or decision.get("id") or ""))
         if not found:

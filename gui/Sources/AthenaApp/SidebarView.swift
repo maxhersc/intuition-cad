@@ -556,6 +556,7 @@ struct DesignRow<MenuItems: View>: View {
                         Color.clear.frame(width: covered ? (number != nil ? 28 : 64) : 0)
                     }
                 }
+            kindMark
             Spacer(minLength: 6)
             // Left of the Go key's place, so ⌘ held brings the key in beside
             // it and nothing moves; under the age and the "…" on hover.
@@ -607,6 +608,17 @@ struct DesignRow<MenuItems: View>: View {
         .accessibilityValue(design.status.label)
     }
 
+    /// A chat that designs a part the user uses (PROJECT_WORKSPACE.md).
+    @ViewBuilder private var kindMark: some View {
+        if design.chatKind == "component" {
+            Image(systemName: "shippingbox")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .help("Designs a component: a part the project uses")
+                .accessibilityLabel("Component")
+        }
+    }
+
     @ViewBuilder private var statusMark: some View {
         switch design.status {
         // A running design shows nothing here: its conversation says so.
@@ -615,6 +627,9 @@ struct DesignRow<MenuItems: View>: View {
                 .help("Needs your answer")
         case .paused where working:
             Image(systemName: "pause.fill").font(.caption2).foregroundStyle(.secondary)
+        case .queued:
+            Image(systemName: "clock").font(.caption2).foregroundStyle(.secondary)
+                .help("Queued: starts when the run in progress ends")
         default:
             EmptyView()
         }

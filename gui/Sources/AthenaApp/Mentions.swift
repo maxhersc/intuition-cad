@@ -17,7 +17,7 @@ import Foundation
 
 /// One thing an `@` can refer to.
 nonisolated struct Mention: Identifiable, Hashable {
-    enum Kind: String { case part, file, folder, photo, marked, board }
+    enum Kind: String { case part, file, folder, photo, marked, board, component }
 
     var kind: Kind
     /// A part's name, a file's or folder's path relative to the project, or a
@@ -30,7 +30,7 @@ nonisolated struct Mention: Identifiable, Hashable {
     /// marked render is "Marked render 2", though it is written `[marked render 2]`.
     var title: String {
         switch kind {
-        case .part, .photo, .board: name
+        case .part, .photo, .board, .component: name
         case .marked: markedNumber != nil ? "Marked " + name : name
         case .file, .folder: (name as NSString).lastPathComponent
         }
@@ -76,6 +76,7 @@ nonisolated struct Mention: Identifiable, Hashable {
         case .part: component ?? ""
         case .photo, .marked: ""
         case .board: "Board"
+        case .component: "Component"
         case .file, .folder: (name as NSString).deletingLastPathComponent
         }
     }
@@ -85,7 +86,7 @@ nonisolated struct Mention: Identifiable, Hashable {
     var fullText: String {
         switch kind {
         case .part: component.map { "\(name) · \($0)" } ?? name
-        case .photo, .marked, .board: title
+        case .photo, .marked, .board, .component: title
         case .file, .folder: name
         }
     }
@@ -99,6 +100,7 @@ nonisolated struct Mention: Identifiable, Hashable {
         case .photo: "photo"
         case .marked: "scribble"
         case .board: "scribble.variable"
+        case .component: "shippingbox"
         case .folder: "folder"
         case .file: Self.fileSymbol(name)
         }
@@ -114,7 +116,7 @@ nonisolated struct Mention: Identifiable, Hashable {
 
     /// The bridge's `mentions` entry.
     var wire: [String: String] {
-        kind == .part || kind == .photo || kind == .marked || kind == .board ? ["kind": kind.rawValue, "name": name]
+        kind == .part || kind == .photo || kind == .marked || kind == .board || kind == .component ? ["kind": kind.rawValue, "name": name]
             : ["kind": kind.rawValue, "path": name]
     }
 

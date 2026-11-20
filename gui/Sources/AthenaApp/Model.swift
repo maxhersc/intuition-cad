@@ -104,6 +104,9 @@ struct Item: Identifiable, Codable, Hashable {
 
 enum DesignStatus: String, Codable {
     case idle, running, waiting, paused, finished, stopped, failed
+    /// Started by an agent in another chat (`start_chat`): it runs when the
+    /// run in progress ends, one run at a time.
+    case queued
 
     var label: String {
         switch self {
@@ -114,6 +117,7 @@ enum DesignStatus: String, Codable {
         case .finished: "Finished"
         case .stopped: "Stopped"
         case .failed: "Failed"
+        case .queued: "Queued"
         }
     }
 }
@@ -197,6 +201,14 @@ struct Design: Identifiable, Codable, Hashable {
     /// The number of the project board this chat is attached to: the one the
     /// chip over the message box shows and each message carries.
     var boardNumber: Int?
+    /// "component" for a chat that designs a part the user uses
+    /// (PROJECT_WORKSPACE.md, 3); nil for an ordinary design.
+    var chatKind: String?
+    /// The chat whose agent asked for this one (`start_chat`). One that was
+    /// itself started by an agent cannot start another.
+    var startedBy: Design.ID?
+    /// What a queued chat's first message will be, sent when the bridge is free.
+    var queuedBrief: String?
     var parameters: [Parameter] = []
     var tokens = 0
     var imported = false
@@ -337,6 +349,9 @@ final class AppModel {
     var draftCanvases: [CanvasDocument] = []
     /// The project board the new-design composer is attached to.
     var draftBoardNumber: Int?
+    /// "component" when the next chat designs a part the project uses (the
+    /// shelf's + Component); nil for an ordinary design.
+    var draftChatKind: String?
     /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
     var drawingOnPart = false
     /// The stroke being drawn (points in the page's own coordinates): grown by
@@ -356,6 +371,12 @@ final class AppModel {
     /// A sent message put back in the message box to be changed (Edit beside a
     /// message). The box takes it in and clears this.
     var promptToEdit: PromptDraft?
+    /// A pill to put in the message box at the caret (a card on the project
+    /// shelf was clicked). The box takes it in and clears this.
+    var pendingMention: Mention?
+    /// What each project shares, by folder path, as the bridge last listed it
+    /// (`workspace`): its components and its markdown notes.
+    var workspaces: [String: ProjectWorkspace] = [:]
 
     struct PromptDraft: Equatable {
         var id = UUID()
@@ -423,7 +444,7 @@ final class AppModel {
     private var saveTask: Task<Void, Never>?
     /// False in tests: no pipeline process, and nothing read from or written
     /// to the user's saved designs.
-    private let live: Bool
+    let live: Bool
     /// Where the app keeps its own copies of pictures and meshes. A folder
     /// of its own in tests, so they never write into the user's.
     let rendersFolder: URL
@@ -615,6 +636,7 @@ final class AppModel {
         selection = nil
         showProject = false
         if target != draftProject { draftBoardNumber = nil }
+        draftChatKind = nil
         draftProject = target
         composerNotice = nil
         if target == nil { NotificationCenter.default.post(name: .newFolder, object: nil) }
@@ -672,6 +694,8 @@ final class AppModel {
             // The draft's board is the project's already; the chat keeps it.
             design.boardNumber = draftBoardNumber
             draftBoardNumber = nil
+            design.chatKind = draftChatKind
+            draftChatKind = nil
             draftProject = nil
             design.attachment = draftAttachment
             draftAttachment = nil
@@ -692,7 +716,7 @@ final class AppModel {
         "\(busyDesign?.name ?? "Another design") is still running. Stop it first, or wait for it to finish."
     }
 
-    private func start(designIndex i: Int, text: String, demo: Bool, mentions: [Mention] = []) {
+    func start(designIndex i: Int, text: String, demo: Bool, mentions: [Mention] = []) {
         // What goes with this message: the drawings as one picture, else the
         // photo. Decided here, once, so the bubble shows exactly what is sent.
         let reference = reference(forDesignAt: i)
@@ -710,6 +734,7 @@ final class AppModel {
                                    board: attachedBoard(of: .design(designs[i].id)))
         if let project = project(of: designs[i]) { command["project"] = project.path }
         if !mentions.isEmpty { command["mentions"] = mentions.map { mentionWire($0, project: designs[i].projectID) } }
+        if let kind = designs[i].chatKind { command["chat_kind"] = kind }
         bridge.send(command)
         touch(i)
     }
@@ -1057,6 +1082,8 @@ final class AppModel {
             libraryEvent(kind, e)
         case "git", "git_part", "git_designs_changed":
             gitEvent(kind, e)
+        case "workspace":
+            takeWorkspace(e)
         case "cad":
             // The answer to `cadRequest`. A refusal changes nothing here: its
             // reason arrives as a notice and the status follows.
@@ -1104,6 +1131,8 @@ final class AppModel {
         guard let sid = e["session"] as? String, let id = UUID(uuidString: sid) else { return }
         if state == "idle" {
             if busySession == id { busySession = nil }
+            // One run at a time: a chat an agent asked for starts now.
+            if busySession == nil { startQueuedChat() }
             return
         }
         busySession = id
@@ -1344,6 +1373,9 @@ final class AppModel {
             designs[i].tokens += e["tokens"] as? Int ?? 0
             designs[i].status = designs[i].items.contains(where: { $0.kind == .run }) ? .finished : .idle
             scheduleSave()
+            runEnded(i)
+        case "start_chat":
+            queueChat(from: i, e)
         case "failed":
             let cancelled = e["cancelled"] as? Bool ?? false
             finishRun(i, as: cancelled ? .stopped : .failed)
@@ -1352,6 +1384,7 @@ final class AppModel {
             designs[i].items.append(Item(kind: cancelled ? .notice : .error, text: message))
             designs[i].status = cancelled ? .stopped : .failed
             scheduleSave()
+            runEnded(i)
         default:
             break
         }

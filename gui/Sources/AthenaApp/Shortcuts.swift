@@ -154,7 +154,7 @@ struct AppCommand: Identifiable, Hashable {
         case goTo(Int)
         case pipelineLog, restartPipeline, welcome
         case send
-        case boardZoomOut, boardFit, boardZoomIn
+        case boardZoomOut, boardFit, boardZoomIn, boardNewTab
 
         var rawValue: String {
             switch self {
@@ -230,6 +230,7 @@ struct AppCommand: Identifiable, Hashable {
             AppCommand(.boardZoomOut, "Zoom Out", "Board", .board, KeyCombo("-")),
             AppCommand(.boardFit, "Show the Whole Board", "Board", .board, KeyCombo("0")),
             AppCommand(.boardZoomIn, "Zoom In", "Board", .board, KeyCombo("=")),
+            AppCommand(.boardNewTab, "New Board", "Board", .board, KeyCombo("t")),
         ]
         return list
     }()

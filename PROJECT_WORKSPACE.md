@@ -1,7 +1,8 @@
 # The project as the workspace
 
-Status: **design note, nothing built from it.** Written 2026-11-20 from a
-conversation with the owner; every "decided" below is the owner's own word in
+Status: **steps 1 to 5 built 2026-11-20; step 6 (part windows) not built,
+waiting on the owner's UX.** No live model run has exercised any of it: the
+tests script the model. Written 2026-11-20 from a conversation with the owner; every "decided" below is the owner's own word in
 that conversation, every "proposed" is mine and open. Read it, change it, then
 the PRs at the end are cut in order. (Boards got a small first step on this
 branch, see "What already exists" for what is superseded.)
