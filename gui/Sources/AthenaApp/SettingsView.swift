@@ -42,6 +42,7 @@ struct SettingsView: View {
                 } else {
                     switch pane ?? .general {
                     case .general: GeneralSettings()
+                    case .appearance: AppearanceSettings()
                     case .models: ModelSettings()
                     case .shortcuts: ShortcutSettings()
                     }

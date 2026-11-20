@@ -360,7 +360,7 @@ struct UserBubble: View {
                 SentSentence(text: text, mentions: shown, context: context)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
-                    .background(.fill.tertiary, in: .rect(cornerRadius: 18))
+                    .background(Ground.bubble, in: .rect(cornerRadius: 18))
                     // Beside the message, outside its width, so the sentence wraps
                     // where it always did (the row keeps 120 pt free on this side).
                     .overlay(alignment: .leading) {

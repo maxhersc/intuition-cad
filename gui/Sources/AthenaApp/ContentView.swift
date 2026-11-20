@@ -4,30 +4,71 @@ import SwiftUI
 /// system's own text background is a lighter dark grey); `raised` is the faint lift
 /// the message box and code blocks sit on, so they read against it.
 enum Ground {
+    /// The colour the chat is drawn on in an appearance: the person's own when
+    /// they chose one, else the app's (white in the light, #121213 in the dark).
+    private static func chatColor(dark: Bool) -> NSColor {
+        if let own = AppearanceStore.shared.nsColor(.background) { return own }
+        return dark ? NSColor(srgbRed: 18 / 255, green: 18 / 255, blue: 19 / 255, alpha: 1)
+                    : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+    }
+
+    /// Resolved when drawn, but the store's colours are read here, while a
+    /// view's body is being built, so the view redraws when one changes.
+    private static func dynamic(window: NSColor?, _ make: @escaping (Bool) -> NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            make(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        })
+    }
+
     /// The window's own colour, as Linear's: what the sidebar and the title bar
     /// are drawn on: Linear's own outer black, #09090A, sampled from its window.
-    static let window = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 9 / 255, green: 9 / 255, blue: 10 / 255, alpha: 1)
-            : NSColor(srgbRed: 0.949, green: 0.953, blue: 0.961, alpha: 1)
-    })
+    /// With a chosen background, that colour moved a little towards black (or
+    /// towards white when it is itself dark), so the panel still stands out.
+    static var window: Color {
+        let own = AppearanceStore.shared.nsColor(.background)
+        return dynamic(window: own) { dark in
+            if let own {
+                let black = NSColor.black
+                return AppearanceStore.isDark(own)
+                    ? AppearanceStore.mix(own, toward: black, 0.35)
+                    : AppearanceStore.mix(own, toward: black, 0.045)
+            }
+            return dark ? NSColor(srgbRed: 9 / 255, green: 9 / 255, blue: 10 / 255, alpha: 1)
+                        : NSColor(srgbRed: 0.949, green: 0.953, blue: 0.961, alpha: 1)
+        }
+    }
     /// The panel set into the window (the chat, the pages): Linear's inner
     /// window, #121213 (white in the light).
-    static let chat = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 18 / 255, green: 18 / 255, blue: 19 / 255, alpha: 1)
-            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-    })
-    static let raised = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 27 / 255, green: 27 / 255, blue: 29 / 255, alpha: 1)
-            : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-    })
+    static var chat: Color {
+        let own = AppearanceStore.shared.nsColor(.background)
+        return dynamic(window: own) { chatColor(dark: $0) }
+    }
+    static var raised: Color {
+        let own = AppearanceStore.shared.nsColor(.background)
+        return dynamic(window: own) { dark in
+            if let own {
+                return AppearanceStore.isDark(own)
+                    ? AppearanceStore.mix(own, toward: .white, 0.06)
+                    : own
+            }
+            return dark ? NSColor(srgbRed: 27 / 255, green: 27 / 255, blue: 29 / 255, alpha: 1)
+                        : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        }
+    }
     /// The lines under the title bar and between the chat and the part: a
     /// hairline the system's separator makes too faint to see on this ground.
-    static let line = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 33 / 255, green: 34 / 255, blue: 36 / 255, alpha: 1) : NSColor(white: 0, alpha: 0.09)
-    })
+    static var line: Color {
+        let own = AppearanceStore.shared.nsColor(.background)
+        return dynamic(window: own) { dark in
+            if let own { return AppearanceStore.isDark(own) ? NSColor(white: 1, alpha: 0.09) : NSColor(white: 0, alpha: 0.09) }
+            return dark ? NSColor(srgbRed: 33 / 255, green: 34 / 255, blue: 36 / 255, alpha: 1) : NSColor(white: 0, alpha: 0.09)
+        }
+    }
+    /// What the person's own messages sit on.
+    static var bubble: AnyShapeStyle {
+        if let own = AppearanceStore.shared.color(.bubble) { return AnyShapeStyle(own) }
+        return AnyShapeStyle(.fill.tertiary)
+    }
 }
 
 struct ContentView: View {

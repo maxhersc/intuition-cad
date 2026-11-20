@@ -90,7 +90,7 @@ struct SettingsSearchTests {
         }
         let view = try String(contentsOf: dir.appendingPathComponent("SettingsView.swift"), encoding: .utf8)
         #expect(view.contains(".tint(.primary)"))
-        #expect(SettingsPane.allCases.map(\.rawValue) == ["general", "models", "shortcuts"])
+        #expect(SettingsPane.allCases.map(\.rawValue) == ["general", "appearance", "models", "shortcuts"])
         #expect(SettingsIndex.results("kernel").map(\.pane) == [.general], "the CAD status is in General")
     }
 

@@ -22,6 +22,7 @@ struct AthenaApp: App {
                 .environment(model)
                 .frame(minWidth: 720, minHeight: 520)
                 .font(baseFont)
+                .appearanceApplied()
                 // Codex is monochrome: ink, greys, and colour only where it
                 // carries meaning (the +/− counts, a failure, a waiting dot).
                 .tint(.primary)
@@ -46,6 +47,7 @@ struct AthenaApp: App {
                 BoardWindow(target: Binding(get: { value }, set: { target = $0 }))
                     .environment(model)
                     .font(baseFont)
+                    .appearanceApplied()
                     .tint(.primary)
                     .focusEffectDisabled()
             }
@@ -57,7 +59,7 @@ struct AthenaApp: App {
         // (`DesignPlacement`). Never restored by the system at launch: the
         // remembered placement decides, and the main window opens it.
         Window("Part", id: "design") {
-            DesignWindowContent().environment(model).font(baseFont).tint(.primary).focusEffectDisabled()
+            DesignWindowContent().environment(model).font(baseFont).appearanceApplied().tint(.primary).focusEffectDisabled()
         }
         .defaultSize(width: 560, height: 480)
         .restorationBehavior(.disabled)
@@ -66,7 +68,7 @@ struct AthenaApp: App {
         // every app: the owner chose that over keeping it on top (2026-11-04).
 
         Window("Pipeline Log", id: "log") {
-            LogView().environment(model).font(baseFont).tint(.primary).focusEffectDisabled()
+            LogView().environment(model).font(baseFont).appearanceApplied().tint(.primary).focusEffectDisabled()
         }
         .defaultSize(width: 760, height: 480)
 

@@ -3,13 +3,14 @@ import Foundation
 /// The panes of Settings, listed down its side the way Codex's, Claude Code's
 /// and System Settings' are.
 enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
-    case general, models, shortcuts
+    case general, appearance, models, shortcuts
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: "General"
+        case .appearance: "Appearance"
         case .models: "Models"
         case .shortcuts: "Keyboard Shortcuts"
         }
@@ -18,6 +19,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .appearance: "paintpalette"
         case .models: "sparkles"
         case .shortcuts: "keyboard"
         }
@@ -35,6 +37,10 @@ struct SettingsEntry: Identifiable, Hashable {
     static let modelsInUse = SettingsIndex.modelsInUse
     static let apiKey = SettingsIndex.apiKey
     static let kernel = SettingsIndex.kernel
+    static let theme = SettingsIndex.theme
+    static let background = SettingsIndex.background
+    static let textColor = SettingsIndex.textColor
+    static let bubbleColor = SettingsIndex.bubbleColor
 
     let pane: SettingsPane
     let title: String
@@ -65,6 +71,15 @@ enum SettingsIndex {
     static let kernel = SettingsEntry(pane: .general, title: "Athena's CAD",
                                       keywords: ["kernel", "freecad", "installed", "backend", "build", "cad"])
 
+    static let theme = SettingsEntry(pane: .appearance, title: "Theme",
+                                     keywords: ["light", "dark", "system", "mode", "appearance", "night", "day", "automatic"])
+    static let background = SettingsEntry(pane: .appearance, title: "Background colour",
+                                          keywords: ["color", "window", "chat", "main", "app", "custom"])
+    static let textColor = SettingsEntry(pane: .appearance, title: "Text colour",
+                                         keywords: ["color", "font", "foreground", "custom"])
+    static let bubbleColor = SettingsEntry(pane: .appearance, title: "Message bubble colour",
+                                           keywords: ["color", "messages", "chat", "bubbles", "custom"])
+
     /// One entry per command in the shortcut registry, found by its name, its
     /// menu section and its key as drawn.
     static func shortcut(_ command: AppCommand) -> SettingsEntry {
@@ -74,7 +89,8 @@ enum SettingsIndex {
     }
 
     static var entries: [SettingsEntry] {
-        [projectFolder, python, restart, keepAwake, modelsInUse, apiKey, kernel]
+        [projectFolder, python, restart, keepAwake, modelsInUse, apiKey, kernel,
+         theme, background, textColor, bubbleColor]
             + AppCommand.all.map(shortcut)
     }
 
