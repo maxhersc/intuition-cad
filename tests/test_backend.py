@@ -691,9 +691,49 @@ finally:
     kernel_client.shared = real
 
 kernel_client.find_kernel = REAL_FIND
+
+section("The kernel never writes bytecode into FreeCAD.app")
+# macOS App Management refuses Athena a write inside another app's bundle and
+# says so in a notification. FreeCAD's Python writes a .pyc beside any module
+# it imports with none cached, so the kernel is told to cache elsewhere.
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+seen = {}
+
+
+class _Stop(Exception):
+    pass
+
+
+def _capture_popen(cmd, **kw):
+    seen["env"] = kw.get("env", {})
+    raise _Stop
+
+
+real_popen = subprocess.Popen
+subprocess.Popen = _capture_popen
+try:
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp) / "home"
+        try:
+            kernel_client.Kernel(executable=Path("/somewhere/freecadcmd"),
+                                 home=home).start()
+        except _Stop:
+            pass
+        prefix = seen.get("env", {}).get("PYTHONPYCACHEPREFIX")
+        check("the kernel is started with a bytecode cache of its own",
+              bool(prefix), seen.get("env", {}).keys())
+        check("  ...beside its settings, not inside the FreeCAD bundle",
+              prefix == str(home / "pycache") and ".app" not in str(prefix),
+              prefix)
+finally:
+    subprocess.Popen = real_popen
+
 os.environ.pop("AI_CAD_BACKEND", None)
 
 if SAVED is not None:
     os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=129))
+raise SystemExit(report(min_checks=131))
