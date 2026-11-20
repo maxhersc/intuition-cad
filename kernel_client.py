@@ -147,6 +147,11 @@ class Kernel:
         home = Path(self.home) if self.home is not None else private_home()
         home.mkdir(parents=True, exist_ok=True)
         env["FREECAD_USER_HOME"] = str(home)
+        # FreeCAD's Python writes a .pyc the first time it imports a module
+        # with none cached. Left alone that lands inside FreeCAD.app, which
+        # macOS App Management refuses to Athena ("Athena was prevented from
+        # modifying apps on your Mac"). Cache beside the settings instead.
+        env["PYTHONPYCACHEPREFIX"] = str(home / "pycache")
         if self.autosave is not None:
             env["ATHENA_KERNEL_AUTOSAVE"] = str(self.autosave)
         else:
