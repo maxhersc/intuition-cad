@@ -1659,14 +1659,13 @@ struct NewDesignView: View {
                         .multilineTextAlignment(.center)
                         .font(.system(size: 30, weight: .regular))
                         .padding(.bottom, 22)
+                    // The branch, a pill between the heading and the box.
+                    BranchRow(working: model.busySession != nil, centered: true)
                     VStack(spacing: 10) {
                         StatusBanner()
-                        VStack(spacing: 0) {
-                            Composer(placeholder: model.draftChatKind == "component"
-                                     ? "Name a part you use: a board, a device, a screw"
-                                     : "Describe a part")
-                            BranchRow(working: model.busySession != nil)
-                        }
+                        Composer(placeholder: model.draftChatKind == "component"
+                                 ? "Name a part you use: a board, a device, a screw"
+                                 : "Describe a part")
                     }
                     if let project = model.draftProjectValue {
                         ProjectShelf(project: project)

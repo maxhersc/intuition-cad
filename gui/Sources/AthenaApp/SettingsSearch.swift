@@ -42,6 +42,7 @@ struct SettingsEntry: Identifiable, Hashable {
     static let textColor = SettingsIndex.textColor
     static let bubbleColor = SettingsIndex.bubbleColor
     static let boardDots = SettingsIndex.boardDots
+    static let sidebarUnderWindow = SettingsIndex.sidebarUnderWindow
 
     let pane: SettingsPane
     let title: String
@@ -84,6 +85,10 @@ enum SettingsIndex {
     static let boardDots = SettingsEntry(pane: .appearance, title: "Dots on the board",
                                          keywords: ["grid", "canvas", "sketch", "background", "dotted", "hide", "show"])
 
+    static let sidebarUnderWindow = SettingsEntry(pane: .appearance, title: "Sidebar under the window",
+                                                  keywords: ["layer", "panel", "inset", "window", "frame", "margin", "border",
+                                                             "rounded", "corners", "flush", "style", "layout"])
+
     /// One entry per command in the shortcut registry, found by its name, its
     /// menu section and its key as drawn.
     static func shortcut(_ command: AppCommand) -> SettingsEntry {
@@ -94,7 +99,7 @@ enum SettingsIndex {
 
     static var entries: [SettingsEntry] {
         [projectFolder, python, restart, keepAwake, modelsInUse, apiKey, kernel,
-         theme, background, textColor, bubbleColor, boardDots]
+         theme, background, textColor, bubbleColor, sidebarUnderWindow, boardDots]
             + AppCommand.all.map(shortcut)
     }
 

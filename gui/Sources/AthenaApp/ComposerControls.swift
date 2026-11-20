@@ -101,19 +101,24 @@ struct ModelMenu: View {
                     .labelsHidden()
                 }
             } label: {
-                // ONE Text, mark and arrow inline: a borderless menu on macOS
-                // flattens its label to a title and a single image, so a label
-                // of separate views lost its arrow when the mark was added.
-                let host = model.providerLevels.first { $0.effort == model.providerEffort }?.host
-                    ?? model.providerHost
-                let arrow = Text(Image(systemName: "chevron.down"))
-                    .font(.system(size: 8, weight: .semibold)).baselineOffset(1)
-                (Text(Image(nsImage: ProviderBrand.mark(forHost: host)))
-                    + Text("  \(model.providerLevelTitle)  ") + arrow)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
+                // The maker's mark, the name and the arrow. The arrow is drawn
+                // here, in the text's own colour: the system's indicator is a
+                // different grey. (The `.button` / `.plain` style below keeps a
+                // label of several views; a borderless menu flattens it to one
+                // title and one image and moved the arrow to the left.)
+                HStack(spacing: 5) {
+                    ProviderMark(host: model.providerLevels.first { $0.effort == model.providerEffort }?.host
+                                 ?? model.providerHost)
+                    Text(model.providerLevelTitle)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(working)
@@ -123,12 +128,20 @@ struct ModelMenu: View {
     }
 }
 
-/// The branch of the chat's project, under the message box.
+/// The branch of the chat's project: a small pill, the name and a down arrow.
+/// On the new-chat screen it sits between the heading and the message box,
+/// centred (`centered`); in a chat it is under the box, at its left.
 struct BranchRow: View {
     @Environment(AppModel.self) private var model
     let working: Bool
+    var centered = false
     @State private var naming = false
     @State private var name = ""
+    /// The branch just chosen, shown at once: the switch itself takes a moment
+    /// in git, and the pill used to keep the old name until the status came
+    /// back. Dropped when the status says so, or after a few seconds if the
+    /// switch did not happen.
+    @State private var chosen: String?
 
     private var shown: (project: Project, status: GitStatus)? {
         guard let project = model.composerProject, project.exists,
@@ -147,7 +160,8 @@ struct BranchRow: View {
                 }
             if let (project, status) = shown {
                 row(project, status)
-                    .padding(.top, 6)
+                    .padding(.top, centered ? 0 : 6)
+                    .padding(.bottom, centered ? 16 : 0)
             }
         }
     }
@@ -159,7 +173,10 @@ struct BranchRow: View {
                 Section("Branch") {
                     ForEach(local) { b in
                         Button {
-                            if !b.current { model.gitSend("switch", project: project, ["name": b.name]) }
+                            if !b.current {
+                                chosen = b.name
+                                model.gitSend("switch", project: project, ["name": b.name])
+                            }
                         } label: {
                             if b.current { Label(b.name, systemImage: "checkmark") } else { Text(b.name) }
                         }
@@ -168,20 +185,32 @@ struct BranchRow: View {
                 Divider()
                 Button("New Branch…") { naming = true }
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.triangle.branch")
-                    Text(status.branch).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                HStack(spacing: 6) {
+                    Text(chosen ?? status.branch).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
-                .font(.system(size: 12.5))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .contentShape(Capsule())
             }
-            .menuStyle(.borderlessButton)
+            // A plain button, so the label is drawn as written: the arrow
+            // stays to the right of the name (a borderless menu moved it left).
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(working)
             .help(working ? "The branch can be changed when the run is over" : "Switch or start a branch")
-            .accessibilityLabel("Branch \(status.branch)")
+            .accessibilityLabel("Branch \(chosen ?? status.branch)")
+            .onChange(of: status.branch) { chosen = nil }
+            .task(id: chosen) {
+                guard chosen != nil else { return }
+                try? await Task.sleep(for: .seconds(4))
+                chosen = nil
+            }
             .popover(isPresented: $naming) {
                 NameField(title: "New branch from \(status.branch)", placeholder: "wide-lid", text: $name,
                           action: "Create") {
@@ -190,9 +219,10 @@ struct BranchRow: View {
                     naming = false
                 }
             }
-            Spacer(minLength: 0)
+            if !centered { Spacer(minLength: 0) }
         }
-        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+        .padding(.horizontal, centered ? 0 : 12)
     }
 
     /// The status says whether this is a repository at all; the branches fill the menu.
