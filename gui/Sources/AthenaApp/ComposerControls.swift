@@ -90,14 +90,20 @@ struct ModelMenu: View {
                     }
                 }
             } label: {
-                Text(model.providerLevelTitle)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
+                // The arrow is drawn here, in the text's own colour: the
+                // system's indicator is a different grey.
+                HStack(spacing: 4) {
+                    Text(model.providerLevelTitle)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            // The system draws the chevron, on the right: a chevron in the
-            // label was moved to the left of the text.
-            .menuIndicator(.visible)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
             .fixedSize()
             .disabled(working)
             .help(working ? "The model can be changed when the run is over" : "Choose the model")
