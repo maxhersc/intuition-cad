@@ -45,8 +45,8 @@ struct BoardWindow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var editor = BoardEditor()
-    /// The target whose board `editor` holds.
-    @State private var loaded: BoardTarget?
+    /// The board (by number, in `target`'s project) `editor` holds.
+    @State private var loaded: Int?
     @State private var size = CGSize(width: 1000, height: 700)
     @State private var fitRequest = 0
     @State private var naming = false
@@ -56,20 +56,17 @@ struct BoardWindow: View {
 
     /// Built with an editor already part-way through something (a test looks
     /// at the window mid-edit); otherwise the board is read from the model.
-    init(target: Binding<BoardTarget>, editor: BoardEditor? = nil) {
+    init(target: Binding<BoardTarget>, editor: BoardEditor? = nil, number: Int? = nil) {
         _target = target
         if let editor {
             _editor = State(initialValue: editor)
-            _loaded = State(initialValue: target.wrappedValue)
+            _loaded = State(initialValue: number)
         }
     }
 
-    private var design: Design? {
-        if case .design(let id) = target { return model.designs.first { $0.id == id } }
-        return nil
-    }
+    private var project: Project? { model.projects.first { $0.id == target.project } }
 
-    /// The parts a 3D model can be of: this design's, then its project's.
+    /// The parts a 3D model can be of: the chat on screen's, then its project's.
     private var parts: [BoardPartSource] { model.partSources(for: target) }
 
     /// This design's bodies, when it has more than one: a model can show one.
@@ -79,51 +76,118 @@ struct BoardWindow: View {
         return loaded.map(\.name)
     }
 
-    /// The window's toolbar and the inspector above, the tool palette below:
-    /// the board runs under them, but is fitted and added to clear of them.
-    static let controlInsets = BoardInsets(top: 108, left: 24, bottom: 92, right: 24)
+    /// The inspector above, the tool palette below: the board runs under them,
+    /// but is fitted and added to clear of them.
+    static let controlInsets = BoardInsets(top: 64, left: 24, bottom: 92, right: 24)
 
     var body: some View {
-        ZStack {
-            BoardSurface(editor: $editor, size: $size, fitRequest: fitRequest, dropPhotos: addPhotos)
-                .ignoresSafeArea()
-            overlays
+        VStack(spacing: 0) {
+            BoardTabStrip(target: target, select: { n in show { model.switchBoard(to: n, for: target) } },
+                          add: { show { model.newBoard(for: target) } },
+                          close: { n in closeTab(n) }, delete: { n in deleteBoard(n) }) {
+                boardControls
+            }
+            ZStack {
+                BoardSurface(editor: $editor, size: $size, fitRequest: fitRequest, dropPhotos: addPhotos)
+                overlays
+            }
         }
+        .background(TrafficLights(centreY: BoardTabStrip<EmptyView>.height / 2 + 3))
+        .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 640, minHeight: 460)
-        .navigationTitle(design?.name ?? "New Design")
-        .navigationSubtitle("Board")
-        .toolbar { toolbar }
+        .navigationTitle(project?.name ?? "Boards")
         .fileImporter(isPresented: $choosingPhotos, allowedContentTypes: [.image],
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { addPhotos(urls, at: nil) }
         }
         .focusedSceneValue(\.newBoardView, { editor.newNote(visible: size) })
         .onAppear(perform: load)
-        .onChange(of: target) { load() }
+        .onDisappear {
+            if let loaded { model.store(editor.board, number: loaded, for: target) }
+            model.pruneBlankBoards(for: target)
+        }
+        .onChange(of: target) { loaded = nil; load() }
         .onChange(of: model.boardRequest) { takeRequest() }
         .onChange(of: editor.board) { _, board in
-            guard loaded == target else { return }
-            model.store(board, for: target)
+            guard let loaded else { return }
+            model.store(board, number: loaded, for: target)
         }
-        .onChange(of: model.draftBoardAdoptedBy) { _, id in
-            // The draft became a design with its first message: follow it,
-            // keeping the editor (and its undo) as it is.
-            guard target == .draft, let id else { return }
-            loaded = .design(id)
-            target = .design(id)
+        .onChange(of: model.activeNumber(in: target)) { _, now in
+            // Another chat's board button chose a tab, or the project lost
+            // this one: show what the project now has on top.
+            guard now != loaded else { return }
+            if now == nil { dismiss() } else { reload() }
         }
-        .onChange(of: model.board(for: target)) { _, stored in
-            // Removed from the composer, or the design deleted: nothing to show.
-            if stored == nil, !editor.board.withoutEmptyViews.isBlank, loaded == target { dismiss() }
+    }
+
+    /// Undo, Redo, the dots and Done, at the strip's trailing end.
+    private var boardControls: some View {
+        HStack(spacing: 8) {
+            ControlGroup {
+                Button { editor.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(!editor.board.canUndo && editor.editing == nil)
+                    .help("Undo (⌘Z)")
+                Button { editor.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(!editor.board.canRedo)
+                    .help("Redo (⇧⌘Z)")
+            }
+            .controlGroupStyle(.navigation)
+            .labelStyle(.iconOnly)
+            .fixedSize()
+            Toggle(isOn: $showDots) { Label("Dots", systemImage: "circle.grid.3x3") }
+                .toggleStyle(.button)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help(showDots ? "Hide the dots" : "Show the dots")
+            Button("Done") {
+                editor.commitEditing()
+                if let loaded { model.store(editor.board, number: loaded, for: target) }
+                dismiss()
+            }
+            .buttonStyle(InkButtonStyle(height: Self.toolbarButton))
+            .help("Close the board window. The chat's board goes with your next message.")
+        }
+    }
+
+    /// Put what the editor holds away, make the change (another tab, a new
+    /// board), then show the board on top. Its undo history starts again, as
+    /// it does for a reopened board.
+    private func show(_ change: () -> Void) {
+        editor.commitEditing()
+        if let loaded { model.store(editor.board, number: loaded, for: target) }
+        change()
+        reload()
+    }
+
+    private func reload() {
+        guard let number = model.activeNumber(in: target) else { return }
+        guard number != loaded else { return }
+        editor = BoardEditor(board: model.board(number, in: target) ?? Board(number: number))
+        editor.insets = Self.controlInsets
+        loaded = number
+        fitRequest += 1
+    }
+
+    private func closeTab(_ number: Int) {
+        show {
+            if !model.closeTab(number, for: target) { dismiss() }
+        }
+    }
+
+    private func deleteBoard(_ number: Int) {
+        if loaded == number { loaded = nil }   // nothing to put away: it is going
+        show {
+            if !model.deleteBoard(number, for: target) { dismiss() }
         }
     }
 
     private func load() {
         defer { takeRequest() }
-        if loaded != target {
-            model.absorbSketches(for: target)
-            editor = BoardEditor(board: model.board(for: target) ?? Board())
-            loaded = target
+        if loaded == nil {
+            model.ensureActiveBoard(for: target)
+            reload()
         }
         editor.insets = Self.controlInsets
         fitRequest += 1
@@ -162,45 +226,8 @@ struct BoardWindow: View {
                        model: model, size: BoardItem.modelSize, visible: size)
     }
 
-    // MARK: toolbar
-
     /// The height of Undo and Redo, the board's round toolbar buttons.
     static let toolbarButton: CGFloat = 29
-
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            ControlGroup {
-                Button { editor.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                    .keyboardShortcut("z", modifiers: .command)
-                    .disabled(!editor.board.canUndo && editor.editing == nil)
-                    .help("Undo (⌘Z)")
-                Button { editor.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!editor.board.canRedo)
-                    .help("Redo (⇧⌘Z)")
-            }
-            Toggle(isOn: $showDots) { Label("Dots", systemImage: "circle.grid.3x3") }
-                .toggleStyle(.button)
-                .help(showDots ? "Hide the dots" : "Show the dots")
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Button("Done") {
-                editor.commitEditing()
-                model.store(editor.board, for: target)
-                dismiss()
-            }
-            .buttonStyle(InkButtonStyle(height: Self.toolbarButton))
-            // Undo and Redo sit about 14 pt from the window's top and the
-            // traffic lights 15 pt from its left; Done keeps the same distance
-            // from the right edge and so follows the window's corner.
-            .padding(.trailing, 8)
-            .help("Close the board. It goes with your next message.")
-        }
-        // The toolbar draws its own glass capsule round an item; the button is
-        // already a capsule, so it showed as one inside another.
-        .sharedBackgroundVisibility(.hidden)
-    }
 
     /// A view over the part's picture takes the picture's proportions, so the
     /// part is not squeezed to fit.

@@ -386,6 +386,14 @@ struct Board: Codable, Hashable {
     static let maxNoteCharacters = 160
 
     var format = Board.currentFormat
+    /// Which board of the design this is: 1 for the first, 2 for the second.
+    /// The default name is "Board" and this number, and it never changes, so
+    /// deleting a board does not rename the others. The model owns it (the
+    /// window's editor never sets it).
+    var number = 1
+    /// A name the user typed; nil is the default, "Board <number>". Never sent
+    /// to the agent.
+    var name: String?
     private(set) var items: [BoardItem] = []
     private(set) var links: [BoardLink] = []
 
@@ -399,10 +407,21 @@ struct Board: Codable, Hashable {
     private var redoStack: [Snapshot] = []
 
     private enum CodingKeys: String, CodingKey {
-        case format, items, links
+        case format, items, links, number, name
     }
 
     init() {}
+
+    init(number: Int, name: String? = nil) {
+        self.number = number
+        self.name = name
+    }
+
+    /// What the title bar shows: the typed name, else "Board 2".
+    var displayName: String {
+        let typed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return typed.isEmpty ? "Board \(number)" : typed
+    }
 
     /// A saved board is repaired rather than refused: a link to an item that is
     /// not there, a link from an item to itself, a second plain link joining the
@@ -412,6 +431,8 @@ struct Board: Codable, Hashable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         format = try c.decodeIfPresent(Int.self, forKey: .format) ?? Board.currentFormat
+        number = max(1, try c.decodeIfPresent(Int.self, forKey: .number) ?? 1)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
         var seen = Set<String>()
         items = Board.layered((try c.decodeIfPresent([BoardItem].self, forKey: .items) ?? [])
             .filter { seen.insert($0.id).inserted })
@@ -422,6 +443,17 @@ struct Board: Codable, Hashable {
                 && ids.insert($0.id).inserted
                 && ($0.isPointed || joined.insert([$0.from, $0.to]).inserted)
         }
+    }
+
+    /// `number` and `name` are written only when they are not the defaults, so
+    /// the keys of CANVAS_BOARD.md section 3 are unchanged for a first board.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(format, forKey: .format)
+        try c.encode(items, forKey: .items)
+        try c.encode(links, forKey: .links)
+        if number != 1 { try c.encode(number, forKey: .number) }
+        try c.encodeIfPresent(name, forKey: .name)
     }
 
     /// Nothing on it. A board with no items sends nothing, and opening and

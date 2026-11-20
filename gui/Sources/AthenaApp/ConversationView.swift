@@ -1184,7 +1184,9 @@ struct Composer: View {
     // MARK: @ mentions
 
     /// What `@` can refer to here: the design's parts, then its project's files.
-    private var candidates: [Mention] { model.mentionableParts + model.mentionableRenders + files }
+    private var candidates: [Mention] {
+        model.mentionableParts + model.mentionableBoards + model.mentionableRenders + files
+    }
 
     /// The `@` being typed, unless Escape closed it.
     private var query: MentionText.Query? {

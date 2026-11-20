@@ -861,10 +861,12 @@ struct BoardPartViewTests {
                          design("Gone", mesh: "/no/such.mesh.json", in: project),
                          design("Elsewhere", mesh: mesh, in: nil),
                          design("Old run", mesh: mesh, in: project, imported: true)]
-        let offered = model.partSources(for: .design(mine.id))
+        model.selection = mine.id
+        let offered = model.partSources(for: BoardTarget(project: project.id))
         #expect(offered.map(\.name) == ["Mug", "Coaster"] && offered.map(\.current) == [true, false])
+        model.selection = nil
         model.draftProject = project.id
-        #expect(model.partSources(for: .draft).map(\.name).sorted() == ["Coaster", "Mug"],
+        #expect(model.partSources(for: BoardTarget(project: project.id)).map(\.name).sorted() == ["Coaster", "Mug"],
                 "a new design's board offers its project's parts")
     }
 
@@ -1224,13 +1226,33 @@ struct BoardPhotoTests {
 
 @MainActor
 struct BoardSendTests {
+    /// A chat in a project; with *board*, the project's board 1, attached.
     static func modelWithDesign(board: Board? = nil) -> (AppModel, Int) {
         let model = AppModel(live: false)
+        let project = Project(name: "Cases", path: NSTemporaryDirectory())
+        model.projects = [project]
         var design = Design(name: "Case")
-        design.board = board
+        design.projectID = project.id
         model.designs = [design]
         model.selection = design.id
+        if let board { attach(board, in: model, 0) }
         return (model, 0)
+    }
+
+    static func target(_ model: AppModel, _ i: Int) -> BoardTarget {
+        BoardTarget(project: model.designs[i].projectID!)
+    }
+
+    /// Put *board* on the chat's attached board (a new one when it has none).
+    static func attach(_ board: Board, in model: AppModel, _ i: Int) {
+        let target = target(model, i)
+        let n = model.designs[i].boardNumber ?? model.newBoard(for: target)!
+        model.designs[i].boardNumber = n
+        model.store(board, number: n, for: target)
+    }
+
+    static func attached(_ model: AppModel, _ i: Int) -> Board? {
+        model.attachedBoard(of: .design(model.designs[i].id))
     }
 
     static func board() -> Board { BoardEditorTests.editor().editor.board }
@@ -1245,7 +1267,7 @@ struct BoardSendTests {
         #expect(reference.kind == "board")
         let png = try Self.data(reference.path)
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
-        #expect(model.designs[i].board != nil, "a board stays, like a sketch: it is still what the user wants")
+        #expect(Self.attached(model, i) != nil, "a board stays, like a sketch: it is still what the user wants")
     }
 
     @Test func anAnnotationWinsThePictureAndIsSpentButTheBoardKeepsItsWordsAndItself() throws {
@@ -1256,7 +1278,7 @@ struct BoardSendTests {
         #expect(model.designs[i].canvases == nil, "spent by being sent")
         let command = model.inputCommand(text: "move it here", history: [], demo: false,
                                          session: UUID(), reference: reference,
-                                         board: model.designs[i].board)
+                                         board: Self.attached(model, i))
         #expect(command["image_kind"] as? String == "annotation")
         #expect((command["board"] as? [String: Any])?["items"] as? [[String: Any]] != nil,
                 "the notes travel anyway")
@@ -1268,9 +1290,9 @@ struct BoardSendTests {
         let (model, i) = Self.modelWithDesign(board: Self.board())
         model.designs[i].canvases = [CanvasModelTests.drawn()]
         #expect(model.reference(forDesignAt: i)?.kind == "board")
-        #expect(model.designs[i].canvases == nil && model.designs[i].board?.items.count == 3,
+        #expect(model.designs[i].canvases == nil && Self.attached(model, i)?.items.count == 3,
                 "the sketch went onto the board beside the notes, not lost under it")
-        model.designs[i].board = nil
+        model.removeBoard()
         model.designs[i].attachment = "/tmp/photo.png"
         #expect(model.reference(forDesignAt: i)?.kind == "photo")
         model.designs[i].attachment = nil
@@ -1294,7 +1316,7 @@ struct BoardSendTests {
         #expect(model.boardRequest == nil && model.composerNotice?.contains("reference photo") == true)
 
         model.designs[i].attachment = nil
-        model.designs[i].board = Self.board()
+        Self.attach(Self.board(), in: model, i)
         model.setAttachment("/tmp/photo.png")
         #expect(model.designs[i].attachment == nil && model.composerNotice?.contains("Remove the board") == true)
     }
@@ -1304,11 +1326,13 @@ struct BoardSendTests {
     @Test func theBoardButtonAsksForTheWindowAndAddsNothing() {
         let (model, i) = Self.modelWithDesign()
         model.openBoard()
-        #expect(model.boardRequest?.target == .design(model.designs[i].id))
-        #expect(model.designs[i].board == nil, "opening it puts nothing on it")
+        #expect(model.boardRequest?.target == Self.target(model, i))
+        #expect(Self.attached(model, i)?.isBlank == true, "opening it puts nothing on it")
         let draft = AppModel(live: false)
+        draft.addProject(URL(fileURLWithPath: NSTemporaryDirectory()))
         draft.openBoard()
-        #expect(draft.boardRequest?.target == .draft, "the new-design screen has a board too")
+        #expect(draft.boardRequest?.target == draft.currentBoardTarget && draft.boardRequest != nil,
+                "the new-design screen has a board too")
     }
 
     @Test func sketchesDrawnBeforeTheBoardBecomeViewsOnIt() throws {
@@ -1317,7 +1341,7 @@ struct BoardSendTests {
         let marks = CanvasModelTests.drawn(.annotate)
         model.designs[i].canvases = [top, marks]
         model.openBoard()
-        let board = try #require(model.designs[i].board)
+        let board = try #require(Self.attached(model, i))
         let firstView = board.items.first(where: \.isView)
         let view = try #require(firstView)
         #expect(view.viewTitle == "Top" && view.sketch?.elements == top.elements, "the same strokes")
@@ -1331,21 +1355,24 @@ struct BoardSendTests {
         let (other, j) = Self.modelWithDesign()
         other.designs[j].canvases = [CanvasModelTests.drawn(title: "Side")]
         #expect(other.reference(forDesignAt: j)?.kind == "board")
-        #expect(other.designs[j].canvases == nil && other.designs[j].board?.items.first?.viewTitle == "Side")
+        #expect(other.designs[j].canvases == nil && Self.attached(other, j)?.items.first?.viewTitle == "Side")
     }
 
     @Test func aBoardWithNothingOnItIsKeptAsNothing() {
         let (model, i) = Self.modelWithDesign()
-        let target = BoardTarget.design(model.designs[i].id)
+        let target = Self.target(model, i)
+        model.openBoard()
+        let n = try! #require(model.designs[i].boardNumber)
         var board = Board()
         board.addView("Top", at: .zero)
-        model.store(board, for: target)
-        #expect(model.designs[i].board == nil, "a view nobody drew in says nothing")
+        model.store(board, number: n, for: target)
+        #expect(Self.attached(model, i)?.isBlank == true, "a view nobody drew in says nothing")
         board.addNote("Pi 5 inside", at: CGPoint(x: 600, y: 0))
-        model.store(board, for: target)
-        #expect(model.designs[i].board?.items.map(\.kind) == [.note], "the note is kept, the empty view is not")
-        model.store(Board(), for: target)
-        #expect(model.designs[i].board == nil)
+        model.store(board, number: n, for: target)
+        #expect(Self.attached(model, i)?.items.map(\.kind) == [.note], "the note is kept, the empty view is not")
+        model.store(Board(), number: n, for: target)
+        model.pruneBlankBoards(for: target)
+        #expect(Self.attached(model, i) == nil && model.boards(in: target).isEmpty)
     }
 
     @Test func editingASketchOpensTheBoardAndAMarkUpItsOwnEditor() {
@@ -1361,32 +1388,36 @@ struct BoardSendTests {
 
     @Test func doneKeepsTheBoardAndRemovingItTakesItAway() {
         let (model, i) = Self.modelWithDesign()
-        model.store(Self.board(), for: .design(model.designs[i].id))
-        #expect(model.designs[i].board?.items.count == 2 && model.currentBoard?.items.count == 2)
+        Self.attach(Self.board(), in: model, i)
+        #expect(Self.attached(model, i)?.items.count == 2 && model.currentBoard?.items.count == 2)
         model.removeBoard()
-        #expect(model.designs[i].board == nil && model.currentBoard == nil)
+        #expect(Self.attached(model, i) == nil && model.currentBoard == nil)
+        #expect(model.boards(in: Self.target(model, i)).first?.items.count == 2, "the board stays in the project")
     }
 
     @Test func aBoardMadeBeforeTheFirstMessageBelongsToTheDesignItStarts() {
         let model = AppModel(live: false)
         model.addProject(URL(fileURLWithPath: NSTemporaryDirectory()))   // every design is in a project
         model.newDesign()
-        model.store(Self.board(), for: .draft)
-        #expect(model.draftBoard?.items.count == 2 && model.currentBoard != nil)
+        model.openBoard()
+        let target = try! #require(model.currentBoardTarget)
+        model.store(Self.board(), number: model.draftBoardNumber!, for: target)
+        #expect(model.currentBoard?.items.count == 2)
         model.send("A case for a Raspberry Pi 5")
         let design = try! #require(model.designs.first)
-        #expect(design.board?.items.count == 2)
-        #expect(model.draftBoard == nil, "the next new design starts with a clean board")
-        #expect(model.draftBoardAdoptedBy == design.id, "an open window on the draft follows it")
+        #expect(model.attachedBoard(of: .design(design.id))?.items.count == 2)
+        #expect(model.draftBoardNumber == nil, "the next new design starts with no board attached")
         let bubble = design.items.first { $0.kind == .user }
         #expect(bubble?.image?.hasSuffix(".png") == true, "the message shows the picture that was sent")
     }
 
-    @Test func theBoardIsSavedWithTheDesign() throws {
+    @Test func theBoardIsSavedWithTheProject() throws {
         let (model, i) = Self.modelWithDesign(board: Self.board())
-        let data = try JSONEncoder().encode(model.designs[i])
-        let back = try JSONDecoder().decode(Design.self, from: data)
-        #expect(back.board?.items.map(\.text) == model.designs[i].board?.items.map(\.text))
+        let data = try JSONEncoder().encode(model.projects[0])
+        let back = try JSONDecoder().decode(Project.self, from: data)
+        #expect(back.boards?.first?.items.map(\.text) == Self.attached(model, i)?.items.map(\.text))
+        let chat = try JSONDecoder().decode(Design.self, from: JSONEncoder().encode(model.designs[i]))
+        #expect(chat.boardNumber == model.designs[i].boardNumber)
     }
 
     // MARK: the wire, against the real board.py
@@ -1531,15 +1562,29 @@ struct BoardWindowRenderTests {
     static func render(_ editor: BoardEditor?, as name: String, dark: Bool = false,
                        size: CGSize = CGSize(width: 1180, height: 780)) -> NSBitmapImageRep? {
         let model = AppModel(live: false)
-        let design = Design(name: "Raspberry Pi 5 case")
+        let project = Project(name: "Raspberry Pi 5 case", path: NSTemporaryDirectory())
+        model.projects = [project]
+        var design = Design(name: "Raspberry Pi 5 case")
+        design.projectID = project.id
         model.designs = [design]
-        var target = BoardTarget.design(design.id)
+        model.selection = design.id
+        var target = BoardTarget(project: project.id)
+        // Three tabs, the middle one on screen, as a project grows them.
+        let number = model.newBoard(for: target)
+        model.renameBoard(model.newBoard(for: target)!, to: "Ports and cut-outs", for: target)
+        model.newBoard(for: target)
+        if let number { model.switchBoard(to: number, for: target) }
+        model.moveTab(number ?? 1, to: 1, for: target)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        // As `.hiddenTitleBar` makes the board's window: the tab strip is its top.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         let root = NavigationStack {
-            BoardWindow(target: Binding(get: { target }, set: { target = $0 }), editor: editor ?? BoardEditor())
+            BoardWindow(target: Binding(get: { target }, set: { target = $0 }), editor: editor ?? BoardEditor(),
+                        number: number)
         }
         .environment(model)
         .font(baseFont)

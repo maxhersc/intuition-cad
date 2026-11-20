@@ -19,6 +19,10 @@ can read, each entry led by the same ``[kind name]`` so the two can be matched:
               message it is: a render of the part with the user's marks drawn
               over it. The name is ``render <n>``, the n-th picture on the
               sheet (captioned ``VIEW n`` when there are several).
+    board  -> one of the project's boards (PROJECT_WORKSPACE.md, 1), in words:
+              ``board.digest`` of the board the app sends with the mention.
+              Only the board attached to the chat goes as a picture too; a
+              board that is only @-mentioned is words, and the lead is told so.
 
 No model and no Fusion, like ``projects.py``.
 
@@ -42,7 +46,7 @@ from pathlib import Path
 #: sentence as ``[kind name]``; ``token`` is that one spelling, and the app's
 #: ``Mention.inlineToken`` must agree with it (``test_mentions`` pins the
 #: spellings the app sends against what the lead is told).
-KINDS = ("part", "file", "folder", "photo", "marked")
+KINDS = ("part", "file", "folder", "photo", "marked", "board")
 
 #: A file larger than this is never read, whatever its type.
 MAX_READ_BYTES = 200_000
@@ -124,6 +128,23 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+def _describe_board(name: str, raw: object, root: Path | None,
+                    budget: int) -> tuple[str | None, int]:
+    """One of the project's boards in words, and how much of *budget* it used;
+    None when there is nothing on it (or it is not a board at all)."""
+    import board as board_mod   # here, so the module stays cheap to import
+
+    if not isinstance(raw, dict) or board_mod.problem(raw):
+        return None, 0
+    text = board_mod.digest(raw, root, max(400, min(budget, MAX_FILE_CHARS)))
+    if not text:
+        return None, 0
+    line = (f"- {token('board', name)}: one of the project's boards, which the user "
+            "pointed at. Its picture is not attached unless it is the board on this "
+            "chat; here it is in words:\n" + text)
+    return line, len(text)
+
+
 def _describe_file(root: Path, rel: str, path: Path, budget: int,
                    out: Resolved) -> tuple[str, int]:
     """The text for one file, and how much of *budget* it used."""
@@ -164,8 +185,8 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
     *mentions* is ``[{"kind": "part", "name": ...}, {"kind": "file", "path":
     <relative to the project>}, {"kind": "folder", "path": ...}, {"kind":
     "photo", "name": <the photo's file name>}, {"kind": "marked", "name":
-    "render <n>"}]``. Anything else in it is
-    skipped.
+    "render <n>"}, {"kind": "board", "name": <its name>, "board": {format,
+    items, links}}]``. Anything else in it is skipped.
     """
     out = Resolved()
     if not isinstance(mentions, list) or not mentions:
@@ -188,7 +209,7 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
     seen: set[tuple[str, str]] = set()
     for item in items:
         kind = str(item.get("kind") or "")
-        key = item.get("name") if kind in ("part", "photo", "marked") else item.get("path")
+        key = item.get("name") if kind in ("part", "photo", "marked", "board") else item.get("path")
         key = key if isinstance(key, str) else ""
         if not key or (kind, key) in seen:
             continue
@@ -203,6 +224,13 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
                          "marks drawn over it, one picture of the annotation attached to "
                          f"this message (the one captioned {_marked_caption(key)} when it "
                          "holds several, else the picture itself); you are shown the picture.")
+        elif kind == "board":
+            line, used = _describe_board(key, item.get("board"), root, budget)
+            if line is None:
+                out.notes.append(f"@{key} was not used: there is nothing on that board.")
+                continue
+            budget -= used
+            lines.append(line)
         elif kind in ("file", "folder"):
             if root is None:
                 out.notes.append(f"@{key} was not used: this design has no project folder.")

@@ -157,15 +157,9 @@ extension AppModel {
                   FileManager.default.fileExists(atPath: path) else { return nil }
             return path
         }
-        var current: Design?
-        let project: Project.ID?
-        switch target {
-        case .design(let id):
-            current = designs.first { $0.id == id }
-            project = current?.projectID
-        case .draft:
-            project = draftProject
-        }
+        // The chat on screen, when it is in this project, comes first.
+        let current = selected.flatMap { $0.projectID == target.project ? $0 : nil }
+        let project: Project.ID? = target.project
         var sources: [BoardPartSource] = []
         if let current, let path = mesh(of: current) {
             sources.append(BoardPartSource(id: current.id, name: current.name, mesh: path, current: true))
