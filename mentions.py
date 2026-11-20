@@ -23,6 +23,10 @@ can read, each entry led by the same ``[kind name]`` so the two can be matched:
               ``board.digest`` of the board the app sends with the mention.
               Only the board attached to the chat goes as a picture too; a
               board that is only @-mentioned is words, and the lead is told so.
+    component -> one of the project's components (`components.py`): what it
+              is, its numbers with their sources (UNVERIFIED said outright),
+              its interfaces and how to place it. Read from the project
+              folder by its name, never from what the app sent.
 
 No model and no Fusion, like ``projects.py``.
 
@@ -46,7 +50,7 @@ from pathlib import Path
 #: sentence as ``[kind name]``; ``token`` is that one spelling, and the app's
 #: ``Mention.inlineToken`` must agree with it (``test_mentions`` pins the
 #: spellings the app sends against what the lead is told).
-KINDS = ("part", "file", "folder", "photo", "marked", "board")
+KINDS = ("part", "file", "folder", "photo", "marked", "board", "component")
 
 #: A file larger than this is never read, whatever its type.
 MAX_READ_BYTES = 200_000
@@ -209,7 +213,8 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
     seen: set[tuple[str, str]] = set()
     for item in items:
         kind = str(item.get("kind") or "")
-        key = item.get("name") if kind in ("part", "photo", "marked", "board") else item.get("path")
+        key = (item.get("name") if kind in ("part", "photo", "marked", "board", "component")
+               else item.get("path"))
         key = key if isinstance(key, str) else ""
         if not key or (kind, key) in seen:
             continue
@@ -224,6 +229,17 @@ def resolve(mentions: object, project: str | Path | None) -> Resolved:
                          "marks drawn over it, one picture of the annotation attached to "
                          f"this message (the one captioned {_marked_caption(key)} when it "
                          "holds several, else the picture itself); you are shown the picture.")
+        elif kind == "component":
+            import components   # here, so the module stays cheap to import
+            found = components.find(root, key) if root is not None else []
+            record = found[0] if len(found) == 1 else None
+            if record is None:
+                out.notes.append(f"@{key} was not used: the project has no such component.")
+                continue
+            text = components.describe(record)[:max(400, budget)]
+            budget -= len(text)
+            lines.append(f"- {token('component', key)}: a component of the project, a part the "
+                         "user uses, to design around:\n" + text)
         elif kind == "board":
             line, used = _describe_board(key, item.get("board"), root, budget)
             if line is None:

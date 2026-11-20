@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     check("each kind has ONE spelling in the sentence",
           [mentions.token(k, "x y") for k in mentions.KINDS]
-          == ["[part x y]", "[file x y]", "[folder x y]", "[photo x y]", "[marked x y]", "[board x y]"])
+          == ["[part x y]", "[file x y]", "[folder x y]", "[photo x y]", "[marked x y]", "[board x y]", "[component x y]"])
     got = mentions.resolve([{"kind": "marked", "name": "render 2"}], None)
     check("a marked render says which page of the marked-up picture it is, no project needed",
           "- [marked render 2]:" in got.text and "VIEW 2" in got.text and "marks" in got.text

@@ -638,7 +638,7 @@ MEASURE_TIMEOUT_SECONDS = 60.0
 #: The formats `export_part` writes, by the extension it is asked for: STEP
 #: for other CAD, STL and 3MF for printing. The kernel's `handle_export`
 #: also writes OBJ; nobody has asked for it.
-EXPORT_SUFFIXES = (".step", ".stp", ".stl", ".3mf")
+EXPORT_SUFFIXES = (".step", ".stp", ".stl", ".3mf", ".brep")
 
 
 #: A STEP of a large assembly is the slowest of the three; a mug writes in

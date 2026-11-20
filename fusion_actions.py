@@ -662,6 +662,20 @@ def _part_spec(values: dict[str, str]) -> dict:
 
     import parts_library
     raw = {k: _ast.literal_eval(v) for k, v in values.items()}
+    if str(raw.get("part_id", "")).startswith("component:"):
+        # A project component (`components.py`): its solid is the BREP its
+        # chat published, in the project folder the pipeline is pointed at.
+        import components
+        import pipeline
+        if raw.get("length_mm") is not None:
+            raise ActionError("a component has no length: leave length_mm out")
+        try:
+            return components.solid_spec(pipeline._project_folder, raw["part_id"], raw["revision"])
+        except components.ComponentError as exc:
+            raise ActionError(str(exc)) from None
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", str(raw.get("part_id", ""))):
+        raise ActionError(f"`part_id` is a library id as `part` gives it, or component:<id>; "
+                          f"{raw.get('part_id')!r} is neither")
     try:
         return parts_library.solid_spec(raw["part_id"], raw["revision"],
                                         raw.get("length_mm"))
@@ -2016,8 +2030,10 @@ ACTIONS: tuple[Action, ...] = (
     Action(
         id="place_part",
         purpose="Put a real part from the parts library (a screw, nut or "
-                "washer) in the design, positioned by what it goes against: "
-                "its solid is built from the library's sourced numbers.",
+                "washer), or a component this project designed (an Arduino, "
+                "a fan), in the design, positioned by what it goes against: "
+                "its solid is built from the library's sourced numbers, or is "
+                "the component's own published solid.",
         planner_note="Look the part up with `part` first and copy its id and "
                      "its revision EXACTLY. mates is one line: interface="
                      "Body:selector pairs separated by ';'. A screw or nut "
@@ -2040,8 +2056,9 @@ ACTIONS: tuple[Action, ...] = (
         tags=("part", "library", "body"),
         kernel_only=True,
         slots=(
-            Slot("part_id", "name", "the library entry's id, as `part` gives "
-                 "it (\"iso-4762-m3\")"),
+            Slot("part_id", "line", "the library entry's id, as `part` gives "
+                 "it (\"iso-4762-m3\"), or a project component as "
+                 "`component` gives it (\"component:arduino-uno\")"),
             Slot("revision", "line", "that entry's revision, copied exactly "
                  "from `part`; a recipe step names the revision it was built "
                  "against"),

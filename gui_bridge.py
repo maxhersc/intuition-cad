@@ -119,6 +119,16 @@ Commands (app -> bridge), one object per line:
                                              (never the design's) and kept, so
                                              it is built once. Queued; the
                                              newest request is built first.
+    {"cmd": "workspace", "project": path}  -> workspace {project, components,
+                                             notes}: what the project shares
+                                             (PROJECT_WORKSPACE.md): its
+                                             components (`components.card`)
+                                             and its markdown notes.
+    {"cmd": "component_mesh", "project": path, "id": str}
+                                          -> library_mesh {id: "component:
+                                             <project>|<id>", ok, path}: a
+                                             component's solid as a mesh,
+                                             built like a library preview.
     {"cmd": "library_add", "description": str, "project": path|null}
                                           -> library_progress (each step),
                                              library_added {ok, id, message,
@@ -175,6 +185,7 @@ if str(ROOT) not in sys.path:
 
 import backend  # noqa: E402 — must follow _claim_stdout
 import board as board_mod  # noqa: E402
+import components  # noqa: E402
 import design_store  # noqa: E402
 import edit_record  # noqa: E402
 import exports  # noqa: E402
@@ -191,6 +202,7 @@ import parts_library  # noqa: E402
 import pipeline  # noqa: E402
 import session as design_session  # noqa: E402
 import mentions as mentions_mod  # noqa: E402
+import workspace_tools  # noqa: E402
 import projects  # noqa: E402
 import tui  # noqa: E402 — for its stage names and the scripted demo
 
@@ -397,13 +409,15 @@ class Bridge:
     def _run(self, session: str, text: str, image: str | None,
              history: list, demo: bool, project: str | None = None,
              mentions: list | None = None, image_kind: str = "photo",
-             selection: list | None = None, board: dict | None = None) -> None:
+             selection: list | None = None, board: dict | None = None,
+             chat_kind: str | None = None) -> None:
         llm.reset_cancel()
         llm.reset_tokens()
         self._timeline = None
         self._run_dirs = []
         self._project = project
         pipeline.use_project(project)
+        pipeline.use_chat_kind(chat_kind)
         if self.keep_awake:
             result = self.keeper.start()
             if not result.active:
@@ -600,6 +614,12 @@ class Bridge:
             self.library_item(cmd)
         elif name == "library_mesh":
             self.library_mesh(cmd)
+        elif name == "workspace":
+            self.workspace(cmd)
+        elif name == "component_mesh":
+            project, cid = str(cmd.get("project") or ""), str(cmd.get("id") or "")
+            if project and cid:
+                self._queue_previews([f"component:{project}|{cid}"], warm=False)
         elif name == "library_add":
             self.library_add(cmd)
         elif name == "git":
@@ -628,8 +648,16 @@ class Bridge:
                   history, bool(cmd.get("demo")), project, cmd.get("mentions"),
                   str(cmd.get("image_kind") or "photo"),
                   cmd.get("selection") if isinstance(cmd.get("selection"), list) else None,
-                  cmd.get("board") if isinstance(cmd.get("board"), dict) else None))
+                  cmd.get("board") if isinstance(cmd.get("board"), dict) else None,
+                  str(cmd.get("chat_kind") or "") or None))
         self.worker.start()
+
+    def workspace(self, cmd: dict) -> None:
+        """What a project shares, for the app's new-chat screen."""
+        project = str(cmd.get("project") or "")
+        self.send("workspace", project=project,
+                  components=[components.card(r) for r in components.load_all(project)],
+                  notes=workspace_tools.list_notes(project))
 
     def switch_backend(self, which: str) -> None:
         """Choose the CAD the next run builds in.
@@ -924,12 +952,22 @@ class Bridge:
             kernel.stop()
 
     def _build_preview(self, eid: str) -> tuple[bool, str | None, str]:
-        lib = parts_library.library()
-        try:
-            spec = library_page.preview_spec(lib, eid)
-        except parts_library.PartError as exc:
-            return False, None, str(exc)
-        path = library_page.mesh_path(spec)
+        if eid.startswith("component:"):
+            project, _, cid = eid.removeprefix("component:").rpartition("|")
+            record = components.get(project, cid)
+            if record is None or not record.get("has_solid"):
+                return False, None, "That component has no solid in the project folder."
+            spec = {"id": f"component-{record['id']}", "name": record["name"],
+                    "brep": record["brep_path"], "interfaces": [],
+                    "steps": [{"brep": record["revision"]}]}   # names the cached file
+            path = library_page.mesh_path(spec)
+        else:
+            lib = parts_library.library()
+            try:
+                spec = library_page.preview_spec(lib, eid)
+            except parts_library.PartError as exc:
+                return False, None, str(exc)
+            path = library_page.mesh_path(spec)
         if path.exists():
             return True, str(path), ""
         kernel = self._preview_kernel()

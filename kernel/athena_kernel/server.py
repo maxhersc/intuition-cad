@@ -329,12 +329,23 @@ def handle_export(request):
     ext = os.path.splitext(path)[1].lower()
     if ext in (".step", ".stp"):
         Part.export(objs, path)
+    elif ext == ".brep":
+        # A project component (`components.py`): the exact solid, kept in the
+        # design's coordinates so its interface frames stay where they were
+        # written. One body is itself; several are one compound.
+        shapes = [model.shape_of(o).copy() for o in objs]
+        shape = shapes[0] if len(shapes) == 1 else Part.Compound(shapes)
+        shape.exportBrep(path)
+        box = model.bbox(shape)
+        return {"status": "success", "stdout": path, "error": None, "state": {},
+                "render_updated": False, "bytes": os.path.getsize(path),
+                "size_mm": [box.XLength, box.YLength, box.ZLength]}
     elif ext in (".stl", ".3mf", ".obj"):
         import Mesh
         Mesh.export(objs, path)
     else:
         raise model.KernelError(
-            f"cannot export to {ext!r}: use .step, .stl, .3mf or .obj")
+            f"cannot export to {ext!r}: use .step, .stl, .3mf, .obj or .brep")
     return {"status": "success", "stdout": path, "error": None, "state": {},
             "render_updated": False, "bytes": os.path.getsize(path)}
 

@@ -104,6 +104,7 @@ import parts_library
 import plan_diff
 import plan_repair
 import project_rules
+import workspace_tools
 import research
 import revise
 import rewind_edit
@@ -388,6 +389,11 @@ AGENT_TOOL_SPECS: dict[str, dict[str, dict[str, type]]] = {
         "materials":    {"instruction": str},
         # The project's git history, when the user asks (GITHUB.md §7).
         "git":          {"action": str},
+        # Project components, markdown notes, and a new chat in the project
+        # (PROJECT_WORKSPACE.md; `workspace_tools.py`).
+        "component":    {"action": str},
+        "doc":          {"action": str},
+        "start_chat":   {"title": str, "brief": str},
     },
     "researchAgent": {
         "fetch":    {"url": str},
@@ -451,7 +457,12 @@ AGENT_OPTIONAL_FIELDS: dict[str, dict[str, dict[str, type]]] = {
     "leadAgent":         {"replan": {"build": bool, "discard_changes": bool},
                           "recipe": {"actions": list},
                           "revise_spec": {"discard_changes": bool},
-                          "rebuild": {"discard_changes": bool}},
+                          "rebuild": {"discard_changes": bool},
+                          "component": {"name": str, "id": str, "summary": str, "bodies": list,
+                                        "dimensions": list, "interfaces": list, "note": str,
+                                        "replace": bool},
+                          "doc": {"path": str, "text": str, "replace": bool},
+                          "start_chat": {"kind": str}},
     # `facts` is required and typed above; these two are the prose around it.
     # A `subject` emitted as a list would be rendered into every later prompt
     # as its repr, which is the same class of quiet damage the `issues` entry
@@ -1738,6 +1749,24 @@ def use_project(folder: str | None) -> None:
     global _project_folder
     _project_folder = folder or None
     _rules_reported.clear()
+
+
+#: What the chat on turn is for: "component" for a chat that designs a part
+#: the user uses (PROJECT_WORKSPACE.md, 3), else None. Set by the front end
+#: each turn, like the project.
+_chat_kind: str | None = None
+
+
+def use_chat_kind(kind: str | None) -> None:
+    global _chat_kind
+    _chat_kind = kind if kind in workspace_tools.CHAT_KINDS else None
+
+
+def _component_export(sess, path, bodies):
+    """Write the design's solid as BREP for a component; its overall size."""
+    reply = llm.export_part(path, bodies, design=getattr(sess, "id", None))
+    size = reply.get("size_mm")
+    return tuple(float(v) for v in size) if isinstance(size, list) and len(size) == 3 else None
 
 
 def _rules_block() -> str:
@@ -10274,7 +10303,8 @@ def run_from(sess: "design_session.DesignSession", start: str,
 
 #: Tools that cost at most a lookup and change no geometry. They may chain,
 #: within `MAX_LEAD_STEPS`, before the turn's final call.
-LEAD_CHEAP_TOOLS = ("note", "inspect", "part", "research", "recipe", "use_photo", "git")
+LEAD_CHEAP_TOOLS = ("note", "inspect", "part", "research", "recipe", "use_photo", "git",
+                    "component", "doc", "start_chat")
 #: Tools that start ONE pipeline run and end the turn, and the stage each
 #: enters at. `start_design` is `run_pipeline`, unchanged.
 LEAD_RUN_TOOLS = {"start_design": None, "revise_spec": "requirements",
@@ -10653,6 +10683,7 @@ def _lead_prompt(user_input: str, history: list[dict],
             + _lead_design_block(sess, reference_image)
             + _lead_faces_block(sess)
             + _board_block(sess.board)
+            + workspace_tools.workspace_block(_project_folder, _chat_kind)
             + hist_text
             + _hr("USER MESSAGE") + "\n" + user_input
             + done
@@ -10973,6 +11004,7 @@ def lead_turn(user_input: str, history: list[dict],
         _save_between_runs(sess)
     _heal_recipe_labels(sess)
     results: list[tuple[str, str]] = []
+    started = 0         # chats `start_chat` asked the app for this turn
     looked = False      # has `recipe` been asked for this turn, and answered
     limit, step = MAX_LEAD_STEPS, 0
     while step < limit:
@@ -11022,6 +11054,17 @@ def lead_turn(user_input: str, history: list[dict],
                 result = parts_library.part(decision["query"], _project_folder)
             elif tool == "git":
                 result = _lead_git(decision)
+            elif tool == "component":
+                result = workspace_tools.component(
+                    decision, _project_folder, sess=sess,
+                    user_words=[user_input] + [str(t.get("user", "")) for t in history],
+                    export=lambda path, bodies: _component_export(sess, path, bodies))
+            elif tool == "doc":
+                result = workspace_tools.doc(decision, _project_folder, workspace_tools._chat_name(sess))
+            elif tool == "start_chat":
+                result = workspace_tools.start_chat(decision, project=_project_folder, started=started,
+                                                    ask=ask_user, emit=emit, session=sess.id)
+                started += 0 if result.startswith(("REFUSED", "Not started")) else 1
             elif tool == "recipe":
                 result = _lead_recipe(sess, decision.get("actions"))
                 looked = looked or not result.startswith("REFUSED")
