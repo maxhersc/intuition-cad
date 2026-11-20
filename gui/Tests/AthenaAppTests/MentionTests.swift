@@ -176,7 +176,7 @@ struct MentionTests {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let python = try String(contentsOf: root.appendingPathComponent("mentions.py"), encoding: .utf8)
         #expect(python.contains(#"return f"[{kind} {name}]""#), "mentions.token is `[kind name]`")
-        for kind in ["part", "file", "folder", "photo", "marked"] {
+        for kind in ["part", "file", "folder", "photo", "marked", "board"] {
             #expect(python.contains("\"\(kind)\""), "mentions.KINDS names \(kind)")
             #expect(Mention.Kind(rawValue: kind) != nil, "and the app has it")
         }

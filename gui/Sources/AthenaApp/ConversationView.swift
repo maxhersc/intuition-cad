@@ -1111,7 +1111,15 @@ struct Composer: View {
             editor.focus()
             model.promptToEdit = nil
         }
+        // A card on the project shelf: its pill goes in at the caret.
+        .onChange(of: model.pendingMention) { _, mention in
+            guard let mention else { return }
+            editor.insertAtCaret(mention, label: mention.label(among: candidates))
+            editor.focus()
+            model.pendingMention = nil
+        }
         // Hand the caret back when a run ends.
+
         .onChange(of: isWorking) { _, working in if !working { editor.focus() } }
         // A part or file belongs to the design and project it was picked in, so
         // in another design the pill goes back to being its name.
@@ -1184,7 +1192,10 @@ struct Composer: View {
     // MARK: @ mentions
 
     /// What `@` can refer to here: the design's parts, then its project's files.
-    private var candidates: [Mention] { model.mentionableParts + model.mentionableRenders + files }
+    private var candidates: [Mention] {
+        model.mentionableParts + model.mentionableComponents + model.mentionableBoards
+            + model.mentionableRenders + files
+    }
 
     /// The `@` being typed, unless Escape closed it.
     private var query: MentionText.Query? {
@@ -1635,24 +1646,40 @@ struct NewDesignView: View {
         return "What should we build in \(project.name)?"
     }
 
+    /// The message box sits a little above the middle, and what the project
+    /// shares is under it (PROJECT_WORKSPACE.md, 2): the screen is the
+    /// project's front door before the first message, the ordinary chat after.
     var body: some View {
-        Text(heading)
-            .multilineTextAlignment(.center)
-            .font(.system(size: 30, weight: .regular))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 10) {
-                    StatusBanner()
-                    Composer(placeholder: "Describe a part")
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0).frame(height: max(40, proxy.size.height * 0.24))
+                    Text(heading)
+                        .multilineTextAlignment(.center)
+                        .font(.system(size: 30, weight: .regular))
+                        .padding(.bottom, 22)
+                    VStack(spacing: 10) {
+                        StatusBanner()
+                        Composer(placeholder: model.draftChatKind == "component"
+                                 ? "Name a part you use: a board, a device, a screw"
+                                 : "Describe a part, or @ something in the project")
+                    }
+                    if let project = model.draftProjectValue {
+                        ProjectShelf(project: project)
+                            .padding(.top, 34)
+                            .padding(.bottom, 30)
+                    }
                 }
                 .padding(.leading, ChatMargins.side)
                 .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
-                .padding(.top, 8)
-                .padding(.bottom, 18)
                 .frame(maxWidth: columnWidth)
                 .frame(maxWidth: .infinity)
+                .frame(minHeight: proxy.size.height, alignment: .top)
             }
+            .scrollIndicators(.never)
+        }
     }
+
 }
 
 /// The top of the chat under the title bar. The bar is the toolbar's

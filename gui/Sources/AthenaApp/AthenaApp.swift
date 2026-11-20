@@ -53,7 +53,9 @@ struct AthenaApp: App {
             }
         }
         .defaultSize(width: 1180, height: 800)
-        .windowToolbarStyle(.unified)
+        // No title bar: the tab strip is the window's top, the traffic lights
+        // sit in it (`BoardTabs.swift`).
+        .windowStyle(.hiddenTitleBar)
 
         // The part in a window of its own: the one instance while it is open
         // (`DesignPlacement`). Never restored by the system at launch: the

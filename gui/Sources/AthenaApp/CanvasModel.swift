@@ -120,7 +120,8 @@ extension AppModel {
         // the one picture that shows it.
         absorbSketches(for: .design(designs[i].id))
         let documents = designs[i].canvases ?? []
-        if CanvasSheet.kind(of: documents) != "annotation", let board = designs[i].board,
+        if CanvasSheet.kind(of: documents) != "annotation", let board = attachedBoard(of: .design(designs[i].id)),
+           !board.isBlank,
            let png = BoardRender.png(board) {
             let url = rendersFolder.appendingPathComponent("board-\(UUID().uuidString).png")
             if (try? png.write(to: url)) != nil { return ReferenceImage(path: url.path, kind: "board") }

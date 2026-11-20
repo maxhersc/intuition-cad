@@ -104,6 +104,9 @@ struct Item: Identifiable, Codable, Hashable {
 
 enum DesignStatus: String, Codable {
     case idle, running, waiting, paused, finished, stopped, failed
+    /// Started by an agent in another chat (`start_chat`): it runs when the
+    /// run in progress ends, one run at a time.
+    case queued
 
     var label: String {
         switch self {
@@ -114,6 +117,7 @@ enum DesignStatus: String, Codable {
         case .finished: "Finished"
         case .stopped: "Stopped"
         case .failed: "Failed"
+        case .queued: "Queued"
         }
     }
 }
@@ -138,6 +142,15 @@ struct Project: Identifiable, Codable, Hashable {
     var name: String
     var path: String
     var expanded = true
+    /// The project's boards (PROJECT_WORKSPACE.md, 1): every chat in it sees
+    /// them and can `@` any of them. Optional so projects saved before still
+    /// decode.
+    var boards: [Board]?
+    /// The board window's tabs, by board number, in the order the user left
+    /// them; a board not listed is closed, not gone.
+    var openBoards: [Int]?
+    /// The tab the board window shows.
+    var activeBoard: Int?
 
     var url: URL { URL(fileURLWithPath: path) }
 
@@ -181,10 +194,21 @@ struct Design: Identifiable, Codable, Hashable {
     /// saved as strokes, not pixels: the picture sent to the pipeline is drawn
     /// again from them on every send (`reference(forDesignAt:)`).
     var canvases: [CanvasDocument]?
-    /// The whiteboard of notes and lines for this design (CANVAS_BOARD.md),
-    /// saved here with the rest of the store and nowhere else: not in the
-    /// `.athena` file. Optional so designs saved before the board still decode.
+    /// The whiteboard this design kept before boards were the project's
+    /// (PROJECT_WORKSPACE.md, 1). Read only to move it into the project at
+    /// launch (`adoptDesignBoards`); nil after that.
     var board: Board?
+    /// The number of the project board this chat is attached to: the one the
+    /// chip over the message box shows and each message carries.
+    var boardNumber: Int?
+    /// "component" for a chat that designs a part the user uses
+    /// (PROJECT_WORKSPACE.md, 3); nil for an ordinary design.
+    var chatKind: String?
+    /// The chat whose agent asked for this one (`start_chat`). One that was
+    /// itself started by an agent cannot start another.
+    var startedBy: Design.ID?
+    /// What a queued chat's first message will be, sent when the bridge is free.
+    var queuedBrief: String?
     var parameters: [Parameter] = []
     var tokens = 0
     var imported = false
@@ -323,8 +347,11 @@ final class AppModel {
     var draftAttachment: String?
     /// The drawings made in the new-design composer, before a design exists.
     var draftCanvases: [CanvasDocument] = []
-    /// The board made in the new-design composer, before a design exists.
-    var draftBoard: Board?
+    /// The project board the new-design composer is attached to.
+    var draftBoardNumber: Int?
+    /// "component" when the next chat designs a part the project uses (the
+    /// shelf's + Component); nil for an ordinary design.
+    var draftChatKind: String?
     /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
     var drawingOnPart = false
     /// The stroke being drawn (points in the page's own coordinates): grown by
@@ -344,6 +371,12 @@ final class AppModel {
     /// A sent message put back in the message box to be changed (Edit beside a
     /// message). The box takes it in and clears this.
     var promptToEdit: PromptDraft?
+    /// A pill to put in the message box at the caret (a card on the project
+    /// shelf was clicked). The box takes it in and clears this.
+    var pendingMention: Mention?
+    /// What each project shares, by folder path, as the bridge last listed it
+    /// (`workspace`): its components and its markdown notes.
+    var workspaces: [String: ProjectWorkspace] = [:]
 
     struct PromptDraft: Equatable {
         var id = UUID()
@@ -382,9 +415,6 @@ final class AppModel {
     /// A board window asked for, which the main window opens (`openWindow`
     /// lives in views, not here), and which the board window then takes up.
     var boardRequest: BoardRequest?
-    /// The design a board drafted on the new-design screen went into, so a
-    /// board window still showing the draft follows it there.
-    var draftBoardAdoptedBy: Design.ID?
     var composerNotice: String?
 
     // Bridge status, from its `ready` event.
@@ -414,7 +444,7 @@ final class AppModel {
     private var saveTask: Task<Void, Never>?
     /// False in tests: no pipeline process, and nothing read from or written
     /// to the user's saved designs.
-    private let live: Bool
+    let live: Bool
     /// Where the app keeps its own copies of pictures and meshes. A folder
     /// of its own in tests, so they never write into the user's.
     let rendersFolder: URL
@@ -439,6 +469,7 @@ final class AppModel {
         guard live else { return }
         designs = Store.load()
         projects = Store.loadProjects()
+        adoptDesignBoards()
         startBridge()
     }
 
@@ -604,6 +635,8 @@ final class AppModel {
         let target = project ?? selected.flatMap { self.project(of: $0)?.id } ?? orderedProjects.first?.id
         selection = nil
         showProject = false
+        if target != draftProject { draftBoardNumber = nil }
+        draftChatKind = nil
         draftProject = target
         composerNotice = nil
         if target == nil { NotificationCenter.default.post(name: .newFolder, object: nil) }
@@ -658,14 +691,16 @@ final class AppModel {
             }
             var design = Design(name: Self.name(from: words))
             design.projectID = home.id
+            // The draft's board is the project's already; the chat keeps it.
+            design.boardNumber = draftBoardNumber
+            draftBoardNumber = nil
+            design.chatKind = draftChatKind
+            draftChatKind = nil
             draftProject = nil
             design.attachment = draftAttachment
             draftAttachment = nil
             design.canvases = draftCanvases.isEmpty ? nil : draftCanvases
             draftCanvases = []
-            design.board = draftBoard
-            if draftBoard != nil { draftBoardAdoptedBy = design.id }
-            draftBoard = nil
             designs.insert(design, at: 0)
             selection = design.id
             start(designIndex: 0, text: text, demo: demo, mentions: mentions)
@@ -681,7 +716,7 @@ final class AppModel {
         "\(busyDesign?.name ?? "Another design") is still running. Stop it first, or wait for it to finish."
     }
 
-    private func start(designIndex i: Int, text: String, demo: Bool, mentions: [Mention] = []) {
+    func start(designIndex i: Int, text: String, demo: Bool, mentions: [Mention] = []) {
         // What goes with this message: the drawings as one picture, else the
         // photo. Decided here, once, so the bubble shows exactly what is sent.
         let reference = reference(forDesignAt: i)
@@ -696,9 +731,10 @@ final class AppModel {
         busySession = designs[i].id
         var command = inputCommand(text: text, history: designs[i].history, demo: demo,
                                    session: designs[i].id, reference: reference,
-                                   board: designs[i].board)
+                                   board: attachedBoard(of: .design(designs[i].id)))
         if let project = project(of: designs[i]) { command["project"] = project.path }
-        if !mentions.isEmpty { command["mentions"] = mentions.map(\.wire) }
+        if !mentions.isEmpty { command["mentions"] = mentions.map { mentionWire($0, project: designs[i].projectID) } }
+        if let kind = designs[i].chatKind { command["chat_kind"] = kind }
         bridge.send(command)
         touch(i)
     }
@@ -828,6 +864,25 @@ final class AppModel {
     /// folder off the main thread.
     var mentionableParts: [Mention] {
         (selected?.parts ?? []).map { Mention(kind: .part, name: $0.name, component: $0.component) }
+    }
+
+    /// The project's boards with something on them, as `@` offers them.
+    var mentionableBoards: [Mention] {
+        guard let target = currentBoardTarget else { return [] }
+        return boards(in: target).filter { !$0.isBlank }.map { Mention(kind: .board, name: $0.displayName) }
+    }
+
+    /// The bridge's `mentions` entry for *mention*: a board carries itself
+    /// (its words go to the lead; `mentions.py`), found by its name in the
+    /// chat's project.
+    func mentionWire(_ mention: Mention, project: Project.ID?) -> [String: Any] {
+        var entry: [String: Any] = mention.wire
+        if mention.kind == .board, let project,
+           let board = boards(in: BoardTarget(project: project)).first(where: { $0.displayName == mention.name }),
+           let wire = board.wire {
+            entry["board"] = wire
+        }
+        return entry
     }
 
     /// The marked renders drawn for the next message, as `@` offers them: each
@@ -1027,6 +1082,8 @@ final class AppModel {
             libraryEvent(kind, e)
         case "git", "git_part", "git_designs_changed":
             gitEvent(kind, e)
+        case "workspace":
+            takeWorkspace(e)
         case "cad":
             // The answer to `cadRequest`. A refusal changes nothing here: its
             // reason arrives as a notice and the status follows.
@@ -1074,6 +1131,8 @@ final class AppModel {
         guard let sid = e["session"] as? String, let id = UUID(uuidString: sid) else { return }
         if state == "idle" {
             if busySession == id { busySession = nil }
+            // One run at a time: a chat an agent asked for starts now.
+            if busySession == nil { startQueuedChat() }
             return
         }
         busySession = id
@@ -1314,6 +1373,9 @@ final class AppModel {
             designs[i].tokens += e["tokens"] as? Int ?? 0
             designs[i].status = designs[i].items.contains(where: { $0.kind == .run }) ? .finished : .idle
             scheduleSave()
+            runEnded(i)
+        case "start_chat":
+            queueChat(from: i, e)
         case "failed":
             let cancelled = e["cancelled"] as? Bool ?? false
             finishRun(i, as: cancelled ? .stopped : .failed)
@@ -1322,6 +1384,7 @@ final class AppModel {
             designs[i].items.append(Item(kind: cancelled ? .notice : .error, text: message))
             designs[i].status = cancelled ? .stopped : .failed
             scheduleSave()
+            runEnded(i)
         default:
             break
         }

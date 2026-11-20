@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     check("each kind has ONE spelling in the sentence",
           [mentions.token(k, "x y") for k in mentions.KINDS]
-          == ["[part x y]", "[file x y]", "[folder x y]", "[photo x y]", "[marked x y]"])
+          == ["[part x y]", "[file x y]", "[folder x y]", "[photo x y]", "[marked x y]", "[board x y]", "[component x y]"])
     got = mentions.resolve([{"kind": "marked", "name": "render 2"}], None)
     check("a marked render says which page of the marked-up picture it is, no project needed",
           "- [marked render 2]:" in got.text and "VIEW 2" in got.text and "marks" in got.text
@@ -208,4 +208,25 @@ with tempfile.TemporaryDirectory() as tmp:
           any(k == "notice" and "secret.txt" in kw.get("text", "") for k, kw in sent), sent)
     check("the run still finished", any(k == "finished" for k, _ in sent))
 
-raise SystemExit(report(min_checks=38))
+    # ──────────────────────────────────────────────────────────────────────
+    section("a project board, @-mentioned, is told in words")
+
+    board = {"format": 1, "items": [
+        {"id": "a", "kind": "note", "x": 0, "y": 0, "w": 200, "h": 120, "text": "M3 inserts, not screws"},
+        {"id": "b", "kind": "note", "x": 300, "y": 0, "w": 200, "h": 120, "text": "Fits a 120 mm fan"}],
+        "links": [{"id": "l", "from": "a", "to": "b"}]}
+    got = mentions.resolve([{"kind": "board", "name": "Mounting", "board": board}], project)
+    check("a board is named by its token", "- [board Mounting]:" in got.text, got.text)
+    check("its notes are in the words", "M3 inserts, not screws" in got.text and "120 mm fan" in got.text)
+    check("the lead is told it is words, not a picture", "not attached" in got.text)
+    got = mentions.resolve([{"kind": "board", "name": "Empty", "board": {"format": 1, "items": []}}], project)
+    check("an empty board is a note, not a line", got.text == "" and any("Empty" in n for n in got.notes), got.notes)
+    got = mentions.resolve([{"kind": "board", "name": "Odd", "board": {"format": 9, "items": []}},
+                            {"kind": "board", "name": "Gone"}], project)
+    check("a board of another format, or none sent, is a note", got.text == "" and len(got.notes) == 2, got.notes)
+    big = {"format": 1, "items": [{"id": str(n), "kind": "note", "x": n * 210, "y": 0, "w": 200, "h": 120,
+                                   "text": "word " * 30} for n in range(40)], "links": []}
+    got = mentions.resolve([{"kind": "board", "name": "Big", "board": big}], project)
+    check("a big board is bounded", len(got.text) < mentions.MAX_FILE_CHARS + 600, len(got.text))
+
+raise SystemExit(report(min_checks=44))

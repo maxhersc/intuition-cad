@@ -19,7 +19,10 @@ struct CanvasModelTests {
 
     static func modelWithDesign() -> (AppModel, Int) {
         let model = AppModel(live: false)
-        let design = Design(name: "Bracket")
+        let project = Project(name: "Brackets", path: NSTemporaryDirectory())
+        model.projects = [project]
+        var design = Design(name: "Bracket")
+        design.projectID = project.id
         model.designs = [design]
         model.selection = design.id
         return (model, 0)
@@ -33,7 +36,7 @@ struct CanvasModelTests {
         model.openBoard()
         #expect(model.canvasEditing == nil, "sketches are drawn on the board now")
         #expect(model.boardRequest != nil)
-        #expect(model.designs[i].canvases == nil && model.designs[i].board?.items.first?.viewTitle == "Top",
+        #expect(model.designs[i].canvases == nil && model.attachedBoard(of: .design(model.designs[i].id))?.items.first?.viewTitle == "Top",
                 "the sketch already drawn is a view on it")
     }
 
@@ -44,7 +47,7 @@ struct CanvasModelTests {
         model.draftCanvases = [Self.drawn(title: "Top")]
         model.send("a bracket like this", demo: true)
         #expect(model.draftCanvases.isEmpty)
-        #expect(model.designs.first?.board?.items.first?.viewTitle == "Top",
+        #expect(model.designs.first.flatMap { model.attachedBoard(of: .design($0.id)) }?.items.first?.viewTitle == "Top",
                 "it moved onto the new design, as a view on its board")
     }
 
@@ -114,7 +117,7 @@ struct CanvasModelTests {
         #expect(FileManager.default.fileExists(atPath: sent.path))
         #expect(sent.path.hasPrefix(model.rendersFolder.path), "a file of the app's own")
         #expect(NSImage(contentsOfFile: sent.path) != nil)
-        #expect(model.designs[i].board?.items.count == 1, "a sketch is still what the user wants")
+        #expect(model.attachedBoard(of: .design(model.designs[i].id))?.items.count == 1, "a sketch is still what the user wants")
         let again = try #require(model.reference(forDesignAt: i))
         #expect(again.path != sent.path, "each message keeps the picture that was sent with it")
     }
@@ -129,7 +132,7 @@ struct CanvasModelTests {
         #expect(sent.kind == "annotation", "marks on the render win the picture")
         #expect(model.designs[i].canvases == nil,
                 "the marks said where ONE change goes, and it has been made")
-        #expect(model.designs[i].board?.items.first?.sketch?.id == sketch.id, "the sketch is kept, on the board")
+        #expect(model.attachedBoard(of: .design(model.designs[i].id))?.items.first?.sketch?.id == sketch.id, "the sketch is kept, on the board")
         let next = try #require(model.reference(forDesignAt: i))
         #expect(next.kind == "board")
     }

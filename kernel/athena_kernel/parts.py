@@ -29,6 +29,7 @@ changes nothing, like every operation here.
 """
 import json
 import math
+import os
 
 import FreeCAD as App
 import Part
@@ -81,8 +82,63 @@ def _expected_box(steps):
     return xs, ys, z1 - z0, z0
 
 
+def _from_brep(spec):
+    """A project component's solid (`components.py`): the exact BREP the
+    chat that designed it published, read from the project folder, with every
+    seat and axis it can be placed by checked against it. A frame that is not
+    on the solid is refused here, so a placement never lines up with an
+    interface the part does not have."""
+    path = str(spec.get("brep") or "")
+    try:
+        stamp = f"{path}:{os.path.getmtime(path)}:{os.path.getsize(path)}"
+    except OSError:
+        raise KernelError(f"the solid of {spec.get('name') or spec.get('id')} is not in the "
+                          f"project folder any more ({os.path.basename(path)})") from None
+    if stamp in _CACHE:
+        return _CACHE[stamp].copy()
+    shape = Part.Shape()
+    shape.read(path)
+    solids = shape.Solids
+    if not solids or not shape.isValid():
+        raise KernelError(f"the solid of {spec.get('name')} is not a valid solid")
+    shape = solids[0] if len(solids) == 1 else Part.Compound(solids)
+    for item in spec.get("interfaces") or []:
+        _check_frame(shape, item, spec.get("name") or spec.get("id"))
+    _CACHE[stamp] = shape
+    return shape.copy()
+
+
+def _check_frame(shape, item, who):
+    """Raise unless *item* (a seat or an axis) is a frame of *shape*."""
+    origin, axis = V(*item["origin"]), _unit(item["axis"])
+    if item["kind"] == "seat":
+        for face in shape.Faces:
+            if not model.is_planar(face):
+                continue
+            normal = _unit(V(*model.outward(face)))
+            if _angle(normal, axis) > TOL_DEG:
+                continue
+            if face.distToShape(Part.Vertex(origin))[0] < 1e-3:
+                return
+        raise KernelError(f"{who}: the seat {item['name']!r} is not on a flat face of the "
+                          f"part facing {list(item['axis'])}; it cannot be placed by it")
+    for face in shape.Faces:
+        surface = face.Surface
+        if not isinstance(surface, Part.Cylinder):
+            continue
+        along = _unit(surface.Axis)
+        if min(_angle(along, axis), _angle(along, axis * -1.0)) > TOL_DEG:
+            continue
+        if (origin - surface.Center).cross(along).Length < 1e-3:
+            return
+    raise KernelError(f"{who}: the axis {item['name']!r} is not the axis of a cylindrical "
+                      f"face of the part; it cannot be placed by it")
+
+
 def build(spec):
     """The solid of *spec* in the part's own frame, cached by its steps."""
+    if isinstance(spec, dict) and spec.get("brep"):
+        return _from_brep(spec)
     steps = spec.get("steps") if isinstance(spec, dict) else None
     if not steps:
         raise KernelError("place_part was given no solid to build: the "
@@ -291,7 +347,9 @@ def place_part(part_id, revision, result_name, mates, role="reference",
     placement = solve(spec, parsed, spin_deg)
     shape = build(spec)
     volume = shape.Volume
-    shape.Placement = placement
+    # A component is published in the design's coordinates, so its own frame
+    # is carried by its geometry, not its placement: compose onto that.
+    shape.Placement = placement.multiply(shape.Placement)
     if abs(shape.Volume - volume) > 1e-9 * volume:
         raise KernelError("the placed part does not weigh what it did")
     # the outcome, measured: every mated frame lies where its mate says
