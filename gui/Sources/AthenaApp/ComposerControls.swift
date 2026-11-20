@@ -92,6 +92,8 @@ struct ModelMenu: View {
                             Label {
                                 Text("\(level.title) · \(level.detail)")
                             } icon: {
+                                // An Image itself, not a view around one: a menu
+                                // row only takes an image as its icon.
                                 Image(nsImage: ProviderBrand.mark(forHost: level.host))
                             }
                             .tag(level.effort)
