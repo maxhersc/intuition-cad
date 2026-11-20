@@ -302,6 +302,17 @@ final class PartSceneView: SCNView, SCNSceneRendererDelegate {
     var drawing = false
     var passesScroll = true
     private var pressedAt: CGPoint?
+    /// A plain click asks for a comment instead of an edge's size; with the
+    /// option key held a click does so whatever this says (`onPlacePoint`).
+    var commentMode = false
+    var onPlacePoint: ((CGPoint) -> Void)?
+    /// A remark was written: its words, its place (the part's axes, mm) and the body.
+    var onPlaceComment: ((String, [Double], String?) -> Void)?
+    /// A pin's words were changed; none deletes it.
+    var onEditComment: ((UUID, String) -> Void)?
+    private var pins: [PartPin] = []
+    private var pinViews: [(id: UUID, at: SCNVector3, view: PinBadge)] = []
+    private var composer: CommentComposer?
 
     // MARK: labels over picked edges
 
@@ -325,8 +336,65 @@ final class PartSceneView: SCNView, SCNSceneRendererDelegate {
             return (field, at)
         }
         placeLabels()
-        // The camera moves between renders; follow it.
-        delegate = labels.isEmpty ? nil : self
+        updateDelegate()
+    }
+
+    /// The camera moves between renders; whatever sits over the part follows it.
+    private func updateDelegate() {
+        delegate = labels.isEmpty && pinViews.isEmpty && composer == nil ? nil : self
+    }
+
+    // MARK: comments pinned on the part
+
+    /// Draw *new* as the pins: a numbered badge at each one's place on the
+    /// part, kept there as it turns, slides or zooms. A click on one edits it.
+    func setPins(_ new: [PartPin]) {
+        guard new != pins else { return }
+        pins = new
+        for old in pinViews { old.view.removeFromSuperview() }
+        pinViews = new.map { pin in
+            let badge = PinBadge(number: pin.number, sent: pin.sent)
+            badge.toolTip = pin.text
+            badge.onPress = { [weak self] in self?.beginComment(editing: pin) }
+            badge.onDelete = { [weak self] in self?.onEditComment?(pin.id, "") }
+            addSubview(badge)
+            let at = pin.at.count == 3 ? pin.at : [0, 0, 0]
+            return (pin.id, SCNVector3(CGFloat(at[0]), CGFloat(at[1]), CGFloat(at[2])), badge)
+        }
+        placeLabels()
+        updateDelegate()
+    }
+
+    /// Ask for the words of a new comment at *mm* on *body*.
+    func beginComment(atMM mm: [Double], body: String?) {
+        openComposer(.new(mm, body), text: "", at: SCNVector3(CGFloat(mm[0]), CGFloat(mm[1]), CGFloat(mm[2])))
+    }
+
+    private func beginComment(editing pin: PartPin) {
+        guard pin.at.count == 3 else { return }
+        openComposer(.edit(pin.id), text: pin.text,
+                     at: SCNVector3(CGFloat(pin.at[0]), CGFloat(pin.at[1]), CGFloat(pin.at[2])))
+    }
+
+    private func openComposer(_ target: CommentComposer.Target, text: String, at: SCNVector3) {
+        composer?.finish(commit: true)
+        let field = CommentComposer(target: target, text: text, at: at)
+        field.done = { [weak self, weak field] words in
+            guard let self, let field else { return }
+            self.composer = nil
+            field.field.removeFromSuperview()
+            switch field.target {
+            case .new(let mm, let body): if let words { self.onPlaceComment?(words, mm, body) }
+            case .edit(let id): if let words { self.onEditComment?(id, words) }
+            }
+            self.updateDelegate()
+            self.window?.makeFirstResponder(self)
+        }
+        composer = field
+        addSubview(field.field)
+        placeLabels()
+        updateDelegate()
+        window?.makeFirstResponder(field.field)
     }
 
     /// Put each label above its edge's middle, kept inside the view.
@@ -338,6 +406,18 @@ final class PartSceneView: SCNView, SCNSceneRendererDelegate {
             let x = min(max(p.x - size.width / 2, 4), max(bounds.width - size.width - 4, 4))
             let y = min(max(p.y + 8, 4), max(bounds.height - size.height - 4, 4))
             field.setFrameOrigin(NSPoint(x: x, y: y))
+        }
+        // A pin's badge sits on its point, a little above it.
+        for pin in pinViews {
+            let p = projectPoint(part.convertPosition(pin.at, to: nil))
+            pin.view.setFrameOrigin(NSPoint(x: p.x - PinBadge.side / 2, y: p.y))
+        }
+        if let composer {
+            let p = projectPoint(part.convertPosition(composer.at, to: nil))
+            let size = composer.field.frame.size
+            let x = min(max(p.x + PinBadge.side / 2 + 6, 4), max(bounds.width - size.width - 4, 4))
+            let y = min(max(p.y + PinBadge.side / 2 - size.height / 2, 4), max(bounds.height - size.height - 4, 4))
+            composer.field.setFrameOrigin(NSPoint(x: x, y: y))
         }
     }
 
@@ -415,7 +495,11 @@ final class PartSceneView: SCNView, SCNSceneRendererDelegate {
         let end = convert(event.locationInWindow, from: nil)
         // A turn of the part is a drag, not a pick.
         if hypot(end.x - start.x, end.y - start.y) <= 4 {
-            onClick?(end)
+            if commentMode || event.modifierFlags.contains(.option), let onPlacePoint {
+                onPlacePoint(end)
+            } else {
+                onClick?(end)
+            }
         }
     }
 
@@ -456,6 +540,11 @@ struct PartView: NSViewRepresentable {
     /// and down.
     var drawing = false
     var onStrokePoint: ((CGPoint) -> Void)?
+    /// Remarks pinned on the part, and whether a plain click adds one.
+    var pins: [PartPin] = []
+    var commentMode = false
+    var onPlaceComment: ((String, [Double], String?) -> Void)?
+    var onEditComment: ((UUID, String) -> Void)?
 
     func makeNSView(context: Context) -> PartSceneView {
         let view = PartSceneView()
@@ -470,6 +559,9 @@ struct PartView: NSViewRepresentable {
         view.onMove = onMove
         view.drawing = drawing
         view.onStrokePoint = onStrokePoint
+        view.commentMode = commentMode
+        view.onPlaceComment = onPlaceComment
+        view.onEditComment = onEditComment
         let coordinator = context.coordinator
         coordinator.background = background
         coordinator.fitMargin = passesScroll ? 1 : 1.1
@@ -478,7 +570,8 @@ struct PartView: NSViewRepresentable {
         coordinator.reset = reset
         coordinator.attach(view)
         coordinator.show(path, in: view)
-                snapshotter?.view = view
+        snapshotter?.view = view
+        view.setPins(pins)
         return view
     }
 
@@ -488,6 +581,9 @@ struct PartView: NSViewRepresentable {
         view.onMove = onMove
         view.drawing = drawing
         view.onStrokePoint = onStrokePoint
+        view.commentMode = commentMode
+        view.onPlaceComment = onPlaceComment
+        view.onEditComment = onEditComment
         if coordinator.background != background {
             coordinator.background = background
             view.backgroundColor = background
@@ -504,7 +600,8 @@ struct PartView: NSViewRepresentable {
             coordinator.forceReload()
         }
         coordinator.show(path, in: view)
-            }
+        view.setPins(pins)
+    }
 
     static func dismantleNSView(_ view: PartSceneView, coordinator: Coordinator) {
         // Moving to another window, or the pane closing: keep the camera.
@@ -532,6 +629,24 @@ struct PartView: NSViewRepresentable {
                 guard let self, let view else { return }
                 self.click(at: point, in: view)
             }
+            view.onPlacePoint = { [weak self, weak view] point in
+                guard let self, let view else { return }
+                self.placeComment(at: point, in: view)
+            }
+        }
+
+        /// A click that asks for a comment: the point of the surface under it,
+        /// in the part's own axes, and the body it is on. Nothing on empty space.
+        private func placeComment(at point: CGPoint, in view: PartSceneView) {
+            guard let part = view.scene?.rootNode.childNode(withName: "part", recursively: false),
+                  let hit = view.hitTest(point, options: [
+                    .searchMode: SCNHitTestSearchMode.all.rawValue,
+                    .ignoreHiddenNodes: true,
+                  ]).first(where: { hit in
+                    hit.geometryIndex == 0 && bodies.contains { $0.name == hit.node.name }
+                  }) else { return }
+            let local = part.convertPosition(hit.worldCoordinates, from: nil)
+            view.beginComment(atMM: [Double(local.x), Double(local.y), Double(local.z)], body: hit.node.name)
         }
 
         /// Keep how the part is being looked at now, for the next view of it.
@@ -640,5 +755,109 @@ struct PartView: NSViewRepresentable {
             }
             return best?.0
         }
+    }
+}
+
+
+// MARK: - A pin and its words
+
+/// The numbered badge of a comment over the part: filled until a message has
+/// carried it, an outline after.
+final class PinBadge: NSView {
+    static let side: CGFloat = 22
+    let number: Int
+    let sent: Bool
+    var onPress: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    init(number: Int, sent: Bool) {
+        self.number = number
+        self.sent = sent
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Comment \(number)")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let box = bounds.insetBy(dx: 1, dy: 1)
+        let circle = NSBezierPath(ovalIn: box)
+        if sent {
+            NSColor.white.setFill()
+            circle.fill()
+            PartMesh.accent.setStroke()
+            circle.lineWidth = 1.5
+            circle.stroke()
+        } else {
+            PartMesh.accent.setFill()
+            circle.fill()
+        }
+        let text = "\(number)" as NSString
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: sent ? PartMesh.accent : NSColor.white,
+        ]
+        let size = text.size(withAttributes: attributes)
+        text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
+                  withAttributes: attributes)
+    }
+
+    override func mouseDown(with event: NSEvent) { onPress?() }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        let item = NSMenuItem(title: "Delete Comment", action: #selector(deleteComment), keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc private func deleteComment() { onDelete?() }
+}
+
+/// The text box a comment is written in, beside its pin. Return, or a click
+/// elsewhere, keeps the words; Escape drops them. An existing comment emptied
+/// is deleted.
+final class CommentComposer: NSObject, NSTextFieldDelegate {
+    enum Target { case new([Double], String?), edit(UUID) }
+    let target: Target
+    let at: SCNVector3
+    let field: NSTextField
+    /// Called once, with the words, or nil when it was dropped.
+    var done: ((String?) -> Void)?
+    private var cancelled = false
+    private var finished = false
+
+    init(target: Target, text: String, at: SCNVector3) {
+        self.target = target
+        self.at = at
+        field = NSTextField(string: text)
+        super.init()
+        field.placeholderString = "Add a comment"
+        field.font = .systemFont(ofSize: 13)
+        field.bezelStyle = .roundedBezel
+        field.focusRingType = .none
+        field.lineBreakMode = .byTruncatingTail
+        field.frame = NSRect(x: 0, y: 0, width: 240, height: 26)
+        field.delegate = self
+        field.setAccessibilityLabel("Comment")
+    }
+
+    func finish(commit: Bool) {
+        guard !finished else { return }
+        finished = true
+        done?(commit ? field.stringValue : nil)
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        finish(commit: !cancelled)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        cancelled = true
+        finish(commit: false)
+        return true
     }
 }

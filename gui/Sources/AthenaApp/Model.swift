@@ -194,6 +194,9 @@ struct Design: Identifiable, Codable, Hashable {
     /// saved as strokes, not pixels: the picture sent to the pipeline is drawn
     /// again from them on every send (`reference(forDesignAt:)`).
     var canvases: [CanvasDocument]?
+    /// Remarks pinned on the part (`PartComments.swift`). Optional so designs
+    /// saved before they existed still decode.
+    var partComments: [PartComment]?
     /// The whiteboard this design kept before boards were the project's
     /// (PROJECT_WORKSPACE.md, 1). Read only to move it into the project at
     /// launch (`adoptDesignBoards`); nil after that.
@@ -354,6 +357,8 @@ final class AppModel {
     var draftChatKind: String?
     /// Strokes drawn with the pointer land on the part (`PartDrawing.swift`).
     var drawingOnPart = false
+    /// A plain click on the part pins a comment (`PartComments.swift`).
+    var commentingOnPart = false
     /// The stroke being drawn (points in the page's own coordinates): grown by
     /// moving the pointer while shift is held, joined to the page when shift
     /// lifts, so one hold of shift is one stroke and one undo step.
@@ -425,6 +430,11 @@ final class AppModel {
     /// The reasoning model and the host it is called on, for Settings > Models.
     var providerModel = ""
     var providerHost = ""
+    /// Claude's levels, which is on, and whether `AI_CAD_MODEL` pins one
+    /// (`ComposerControls.swift`). Empty on a host that has no levels.
+    var providerLevels: [ModelLevel] = []
+    var providerEffort = ""
+    var providerPinned = false
     /// Whether the models in use can look at a picture. When they cannot, a
     /// photo or a drawing is not used at all. True until the pipeline says
     /// otherwise, so nothing warns before it has answered.
@@ -733,7 +743,12 @@ final class AppModel {
                                    session: designs[i].id, reference: reference,
                                    board: attachedBoard(of: .design(designs[i].id)))
         if let project = project(of: designs[i]) { command["project"] = project.path }
-        if !mentions.isEmpty { command["mentions"] = mentions.map { mentionWire($0, project: designs[i].projectID) } }
+        // The comments pinned on the part ride in the same list (`mentions.py`).
+        let pinned = unsentPartCommentWires(of: designs[i])
+        if !mentions.isEmpty || !pinned.isEmpty {
+            command["mentions"] = mentions.map { mentionWire($0, project: designs[i].projectID) } + pinned
+        }
+        markPartCommentsSent(designAt: i)
         if let kind = designs[i].chatKind { command["chat_kind"] = kind }
         bridge.send(command)
         touch(i)
@@ -1107,6 +1122,7 @@ final class AppModel {
         keyOK = e["key_ok"] as? Bool ?? true
         root = e["root"] as? String ?? ""
         providerInfo(e["provider"] as? [String: Any])
+        restoreSavedEffort()
         if let c = e["cad"] as? [String: Any] {
             cad = CADStatus(backend: c["backend"] as? String ?? "kernel",
                             kernelFound: c["kernel_found"] as? Bool ?? false,
@@ -1120,6 +1136,12 @@ final class AppModel {
         providerShort = p["short"] as? String ?? providerShort
         providerModel = p["model"] as? String ?? providerModel
         providerHost = p["host"] as? String ?? providerHost
+        providerEffort = p["effort"] as? String ?? ""
+        providerPinned = p["pinned"] as? Bool ?? false
+        providerLevels = (p["efforts"] as? [[String: Any]] ?? []).compactMap { raw in
+            guard let effort = raw["effort"] as? String, let model = raw["model"] as? String else { return nil }
+            return ModelLevel(effort: effort, model: model)
+        }
         // `vision_model` is null (not absent) when the provider has none.
         if p.keys.contains("vision_model") {
             hasVision = !((p["vision_model"] as? String) ?? "").isEmpty

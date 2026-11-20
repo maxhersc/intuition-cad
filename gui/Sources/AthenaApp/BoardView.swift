@@ -10,10 +10,20 @@ struct NewBoardViewKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+/// The project whose boards a board window in front shows: the Go menu's
+/// ⌘1 … ⌘9 pick its tabs there instead of the sidebar's designs.
+struct BoardTabsTargetKey: FocusedValueKey {
+    typealias Value = BoardTarget
+}
+
 extension FocusedValues {
     var newBoardView: (() -> Void)? {
         get { self[NewBoardViewKey.self] }
         set { self[NewBoardViewKey.self] = newValue }
+    }
+    var boardTabsTarget: BoardTarget? {
+        get { self[BoardTabsTargetKey.self] }
+        set { self[BoardTabsTargetKey.self] = newValue }
     }
 }
 //
@@ -100,6 +110,7 @@ struct BoardWindow: View {
             if case .success(let urls) = result { addPhotos(urls, at: nil) }
         }
         .focusedSceneValue(\.newBoardView, { editor.newNote(visible: size) })
+        .focusedSceneValue(\.boardTabsTarget, target)
         .onAppear(perform: load)
         .onDisappear {
             if let loaded { model.store(editor.board, number: loaded, for: target) }
@@ -123,19 +134,31 @@ struct BoardWindow: View {
     /// setting: Settings > Appearance).
     private var boardControls: some View {
         HStack(spacing: 8) {
-            ControlGroup {
-                Button { editor.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                    .keyboardShortcut("z", modifiers: .command)
-                    .disabled(!editor.board.canUndo && editor.editing == nil)
-                    .help("Undo (⌘Z)")
-                Button { editor.redo() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!editor.board.canRedo)
-                    .help("Redo (⇧⌘Z)")
+            // Two round Liquid Glass buttons, as the system toolbar drew them.
+            Button { editor.undo() } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: Self.toolbarButton, height: Self.toolbarButton)
+                    .contentShape(Circle())
             }
-            .controlGroupStyle(.navigation)
-            .labelStyle(.iconOnly)
-            .fixedSize()
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .keyboardShortcut("z", modifiers: .command)
+            .disabled(!editor.board.canUndo && editor.editing == nil)
+            .help("Undo (⌘Z)")
+            .accessibilityLabel("Undo")
+            Button { editor.redo() } label: {
+                Image(systemName: "arrow.uturn.forward")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: Self.toolbarButton, height: Self.toolbarButton)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .keyboardShortcut("z", modifiers: [.command, .shift])
+            .disabled(!editor.board.canRedo)
+            .help("Redo (⇧⌘Z)")
+            .accessibilityLabel("Redo")
             Button("Done") {
                 editor.commitEditing()
                 if let loaded { model.store(editor.board, number: loaded, for: target) }

@@ -32,7 +32,8 @@ nonisolated struct Mention: Identifiable, Hashable {
         switch kind {
         case .part, .photo, .board, .component: name
         case .marked: markedNumber != nil ? "Marked " + name : name
-        case .file, .folder: (name as NSString).lastPathComponent
+        case .file: noteTitle ?? (name as NSString).lastPathComponent
+        case .folder: (name as NSString).lastPathComponent
         }
     }
 
@@ -60,6 +61,7 @@ nonisolated struct Mention: Identifiable, Hashable {
     /// what kind it is — unless another entry shown with it would then read
     /// the same (`bracket.step` beside `bracket.png`).
     func label(among others: [Mention]) -> String {
+        if noteTitle != nil { return title }
         guard kind == .file || kind == .photo else { return title }
         let stem = (title as NSString).deletingPathExtension
         let clash = others.contains {
@@ -94,6 +96,18 @@ nonisolated struct Mention: Identifiable, Hashable {
     /// The component a part is filed in, when it is in one.
     var component: String?
 
+    /// A project's markdown note (a `.md` file) is offered by its title, the
+    /// first heading ("Style guide"), not its file name. It is still the file:
+    /// the same `[file notes/style.md]` is sent, so `mentions.py` reads it as
+    /// it does any file. Not part of `id`, and not kept by `Wire`.
+    var noteTitle: String?
+
+    /// A markdown note of the project, by its title.
+    static func note(path: String, title: String) -> Mention {
+        let shown = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Mention(kind: .file, name: path, noteTitle: shown.isEmpty ? nil : shown)
+    }
+
     var symbol: String {
         switch kind {
         case .part: "cube"
@@ -102,7 +116,7 @@ nonisolated struct Mention: Identifiable, Hashable {
         case .board: "scribble.variable"
         case .component: "shippingbox"
         case .folder: "folder"
-        case .file: Self.fileSymbol(name)
+        case .file: noteTitle != nil ? "note.text" : Self.fileSymbol(name)
         }
     }
 

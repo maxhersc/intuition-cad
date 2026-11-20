@@ -203,7 +203,10 @@ struct DesignPartView: View {
                  passesScroll: false, background: .clear, snapshotter: model.partSnapshotter,
                  onMove: { model.partMoved() },
                  drawing: model.drawingOnPart,
-                 onStrokePoint: { model.addPartStrokePoint($0) })
+                 onStrokePoint: { model.addPartStrokePoint($0) },
+                 pins: model.partPins, commentMode: model.commentingOnPart,
+                 onPlaceComment: { words, at, body in model.addPartComment(text: words, at: at, body: body) },
+                 onEditComment: { id, words in model.editPartComment(id, text: words) })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onTapGesture(count: 2) { model.resetPartView() }
             .contextMenu {

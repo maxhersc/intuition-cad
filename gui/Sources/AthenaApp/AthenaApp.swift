@@ -99,6 +99,8 @@ struct DesignCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     /// Set while a board window is in front: ⌘N is a new view there.
     @FocusedValue(\.newBoardView) private var newBoardView
+    /// Set with it: ⌘1 … ⌘9 are that window's tabs, not the sidebar's designs.
+    @FocusedValue(\.boardTabsTarget) private var boardTabsTarget
 
     private var keys: ShortcutStore { model.shortcuts }
 
@@ -189,20 +191,35 @@ struct DesignCommands: Commands {
                 set: { _ in model.toggleDrawingOnPart(stage: model.partStageSize) }))
             .shortcut(.markUp, in: keys)
             .disabled(!model.canDrawOnPart)
+            Toggle("Comment on the Part", isOn: Binding(
+                get: { model.commentingOnPart },
+                set: { _ in model.toggleCommentingOnPart() }))
+            .shortcut(.commentOnPart, in: keys)
+            .disabled(!model.canCommentOnPart && !model.commentingOnPart)
             Button("Reset the Part's View") { model.resetPartView() }
                 .shortcut(.resetPartView, in: keys)
                 .disabled(model.selected?.latestMeshPath == nil)
             Divider()
         }
-        // The first nine rows of the sidebar, as they are drawn.
+        // The first nine rows of the sidebar, as they are drawn; in a board
+        // window, the first nine tabs.
         CommandMenu("Go") {
-            let order = model.sidebarOrder
-            if order.isEmpty {
-                Text("No designs yet")
-            }
-            ForEach(Array(order.prefix(9).enumerated()), id: \.element.id) { index, design in
-                Button(design.name) { model.selectDesign(number: index + 1) }
-                    .shortcut(.goTo(index + 1), in: keys)
+            if let target = boardTabsTarget {
+                // A board window is in front: the same keys pick its tabs.
+                let tabs = model.boardTabs(for: target)
+                ForEach(Array(tabs.prefix(9).enumerated()), id: \.element.id) { index, tab in
+                    Button(tab.title) { model.switchBoard(to: tab.number, for: target) }
+                        .shortcut(.goTo(index + 1), in: keys)
+                }
+            } else {
+                let order = model.sidebarOrder
+                if order.isEmpty {
+                    Text("No designs yet")
+                }
+                ForEach(Array(order.prefix(9).enumerated()), id: \.element.id) { index, design in
+                    Button(design.name) { model.selectDesign(number: index + 1) }
+                        .shortcut(.goTo(index + 1), in: keys)
+                }
             }
         }
         CommandGroup(replacing: .help) {

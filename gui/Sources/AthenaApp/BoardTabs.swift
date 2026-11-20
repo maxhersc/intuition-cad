@@ -120,7 +120,6 @@ struct BoardTabStrip<Trailing: View>: View {
                 }
                 .frame(height: proxy.size.height, alignment: .bottom)
             }
-            boardList
             trailing()
                 .padding(.trailing, 10)
         }
@@ -185,36 +184,6 @@ struct BoardTabStrip<Trailing: View>: View {
                 Divider()
                 Button("Delete Board…", role: .destructive) { confirmDelete = tab.number }
             }
-    }
-
-    /// Every board of the project, the closed ones too: the way back to a tab
-    /// that was closed.
-    private var boardList: some View {
-        Menu {
-            Section("Boards in this project") {
-                ForEach(all) { tab in
-                    Button {
-                        select(tab.number)
-                    } label: {
-                        if tab.isActive { Label(tab.title, systemImage: "checkmark") }
-                        else if tab.isOpen { Text(tab.title) }
-                        else { Label(tab.title, systemImage: "eye.slash") }
-                    }
-                }
-            }
-            Divider()
-            Button("New Board", action: add)
-        } label: {
-            Image(systemName: "chevron.down")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .padding(.horizontal, 8)
-        .help("All boards in this project, closed ones too")
-        .accessibilityLabel("All boards")
     }
 }
 
