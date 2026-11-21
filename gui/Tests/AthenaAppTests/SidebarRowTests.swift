@@ -171,8 +171,8 @@ struct SidebarRowTests {
         #expect(toolbar.contains(".font(.system(size: 14, weight: .medium))"), "the name, Linear's 14 pt")
         #expect(toolbar.contains("FolderGlyph") && !toolbar.contains("Text(project.name)"), "its folder icon beside it, without the name")
         #expect(!toolbar.contains("Button(\"Open\")"), "no Open capsule: the folder beside the name opens the folder")
-        #expect(toolbar.contains("model.openDesignFolder()") && toolbar.contains("Text(\"Export\")"), "the folder button and Export")
-        #expect(toolbar.contains("BarCapsuleStyle()"))
+        #expect(toolbar.contains("model.openDesignFolder()") && toolbar.contains("arrow.down.to.line"), "the folder button and Export")
+        #expect(toolbar.contains("BarIconStyle()") && !toolbar.contains("Text(\"Export\")"), "Export is an icon, no word")
         let app = try Self.source("AthenaApp.swift")
         #expect(app.contains(".windowToolbarStyle(.unified)") && !app.contains(".unifiedCompact"), "a taller bar")
         // What the "…" held is in the sidebar row's menu now.

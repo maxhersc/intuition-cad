@@ -243,7 +243,7 @@ import Testing
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/AthenaApp/ContentView.swift"), encoding: .utf8)
-        let export = try #require(source.range(of: "Text(\"Export\")"))
+        let export = try #require(source.range(of: "arrow.down.to.line"))
         let commit = try #require(source.range(of: "CommitToolbarButton()"))
         #expect(export.upperBound < commit.lowerBound)
     }
