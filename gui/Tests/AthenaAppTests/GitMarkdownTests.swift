@@ -90,6 +90,21 @@ struct GitMarkdownTests {
         #expect(dims[0].marker == "•")
     }
 
+    @Test func chartBlockBecomesAChartAndBadOnesStayCode() {
+        let good = GitMarkdown.blocks("""
+        ```chart
+        {"type": "bar", "title": "Walls", "unit": "mm", "data": [{"label": "a", "value": 3.2, "target": 3}, {"label": "b", "value": 4}]}
+        ```
+        """)
+        guard case .chart(let spec) = good[0] else { Issue.record("not a chart"); return }
+        #expect(spec.kind == .bar && spec.unit == "mm" && spec.points.count == 2)
+        #expect(spec.points[0].target == 3 && spec.points[1].target == nil)
+        let bad = GitMarkdown.blocks("```chart\nnot json\n```\n\n```chart\n{\"data\": []}\n```")
+        #expect(bad == [.code("not json"), .code("{\"data\": []}")])
+        let many = (0..<20).map { "{\"label\": \"p\($0)\", \"value\": \($0)}" }.joined(separator: ",")
+        #expect(ChartSpec.parse("{\"type\": \"line\", \"data\": [\(many)]}")?.points.count == ChartSpec.maxPoints)
+    }
+
     @Test func blocksOfAnOrdinaryBody() {
         let blocks = GitMarkdown.blocks("""
         ## Summary
