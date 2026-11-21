@@ -129,8 +129,8 @@ struct ModelMenu: View {
 }
 
 /// The branch of the chat's project: a small pill, the name and a down arrow.
-/// On the new-chat screen it sits between the heading and the message box,
-/// centred (`centered`); in a chat it is under the box, at its left.
+/// It is on the new-chat screen only, between the heading and the message box,
+/// centred (`centered`); once a prompt has been sent it is not shown.
 struct BranchRow: View {
     @Environment(AppModel.self) private var model
     let working: Bool

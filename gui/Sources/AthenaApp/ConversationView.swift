@@ -102,10 +102,9 @@ struct ConversationView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
                 StatusBanner()
-                VStack(spacing: 0) {
-                    Composer(placeholder: placeholder)
-                    BranchRow(working: model.busySession != nil)
-                }
+                // No branch pill under the box once a chat is under way: it is
+                // on the new-chat screen only (`NewDesignView`).
+                Composer(placeholder: placeholder)
             }
             .padding(.leading, ChatMargins.side)
             .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
