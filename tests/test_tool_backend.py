@@ -165,4 +165,25 @@ try:
 finally:
     llm.use_provider(saved)
 
-raise SystemExit(report(min_checks=36))
+section("a host's own note on a call (Gemini's thought_signature) goes back unchanged")
+# Gemini's thinking models return `extra_content.google.thought_signature` on a
+# tool call and answer HTTP 400 ("missing a thought_signature") to the next
+# request if it is not sent back. Found 2026-11-21: every prompt in the app on
+# gemini-3.5-flash failed on its second model call.
+SIG = {"google": {"thought_signature": "EsEDCr4D"}}
+signed = {"choices": [{"finish_reason": "tool_calls", "message": {
+    "content": "", "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "state", "arguments": "{}"},
+         "extra_content": SIG},
+        {"id": "c2", "type": "function", "function": {"name": "state", "arguments": "{}"}}]}}]}
+turn = TB.read_chat(signed)
+check("the signature is kept on the block", turn.content[0].get("extra_content") == SIG)
+check("a call without one gets none", "extra_content" not in turn.content[1])
+sent = TB._assistant(turn.content)["tool_calls"]
+check("the signature is sent back on the same call", sent[0].get("extra_content") == SIG)
+check("and not invented on the other", "extra_content" not in sent[1])
+check("a call with no note is sent as before",
+      TB._assistant([{"type": "tool_use", "id": "c3", "name": "state", "input": {}}])["tool_calls"][0]
+      == {"id": "c3", "type": "function", "function": {"name": "state", "arguments": "{}"}})
+
+raise SystemExit(report(min_checks=41))
