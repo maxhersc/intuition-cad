@@ -207,9 +207,11 @@ struct ItemView: View {
             // Athena's replies are set like what the user types in the
             // message box (17 pt); everything else in the conversation keeps
             // the reading size.
-            Text(LocalizedStringKey(item.text))
+            // Drawn as blocks (paragraphs, lists, headings, code, tables), not
+            // as one inline string: a summary's bullets and its acceptance
+            // list were showing as raw "- " and indented lines.
+            MarkdownBody(text: item.text)
                 .font(.system(size: 15))
-                .textSelection(.enabled)
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .run:
@@ -534,7 +536,7 @@ struct StageCard: View {
     /// the marks line up down the card.
     static let markColumn: CGFloat = 24
     /// Stage names sit in one column, so the results line up as a table does.
-    static let nameColumn: CGFloat = 108
+    static let nameColumn: CGFloat = 148
 
     var body: some View {
         card

@@ -494,7 +494,7 @@ class _Run:
         if not self.ctx.recipe:
             said += " (Nothing was built.)"
         block = acceptance.report(self.items, settled)
-        self.summary = said + ("\n" + block if block else "")
+        self.summary = said + ("\n\n" + block if block else "")
         self.finished = True
         return "Run ended.", False
 
@@ -776,7 +776,7 @@ def _end_word(state, ctx) -> None:
             results = []
         block = acceptance.report(state.items, results)
         if block:
-            state.summary += "\n" + block
+            state.summary += "\n\n" + block
     else:
         results = []
     ctx.acceptance_tally = acceptance.tally(results) if results else {}

@@ -67,6 +67,29 @@ struct GitMarkdownTests {
         #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
     }
 
+    /// The agent's closing message (2026-11-21): dashes and the acceptance
+    /// lines were drawn as raw text in the chat.
+    @Test func agentSummaryIsParagraphsAndLists() {
+        let blocks = GitMarkdown.blocks("""
+        Built a stand.
+
+        Key dimensions:
+        - Overall size: 150 mm
+        - Slot: 12.2 mm wide
+
+        **ACCEPTANCE** (2 items): 1 passed, 1 not measured
+
+        - PASS single_body: one solid - 1 body
+        - NOT MEASURED slot: a judgement
+        """)
+        #expect(blocks.count == 5)
+        guard case .list(let dims) = blocks[2], case .list(let acc) = blocks[4] else {
+            Issue.record("bullets are not lists"); return
+        }
+        #expect(dims.count == 2 && acc.count == 2)
+        #expect(dims[0].marker == "•")
+    }
+
     @Test func blocksOfAnOrdinaryBody() {
         let blocks = GitMarkdown.blocks("""
         ## Summary
