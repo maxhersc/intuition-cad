@@ -2177,6 +2177,10 @@ def _get_client() -> OpenAI:
             raise PipelineError(str(exc)) from exc
     if _client is None:
         api_key = ACTIVE.api_key()
+        if api_key is None and not ACTIVE.needs_key:
+            # A host that needs no key (a local Ollama): the SDK still insists on
+            # a non-empty one, and the server ignores whatever it is sent.
+            api_key = "not-needed"
         if api_key is None:
             raise PipelineError(ACTIVE.key_hint or
                                 f"no API key for {ACTIVE.host} — set "
@@ -2716,7 +2720,7 @@ def _short_error(exc: BaseException) -> str:
 
 def call_text_model(prompt: str, model: str | None = None,
                     system: str | None = None) -> str:
-    """Call an NVIDIA text model and return the stripped response string.
+    """Call the active provider's text model and return the stripped response string.
 
     *system* is passed to `chat_messages`; the list is built here, on the
     calling thread, because the request itself may run on a worker.
@@ -2743,7 +2747,7 @@ def call_text_model(prompt: str, model: str | None = None,
         except (PipelineError, PipelineCancelled):
             raise
         except Exception as exc:
-            raise PipelineError(f"NVIDIA API request failed: {exc}") from exc
+            raise PipelineError(f"{ACTIVE.host} API request failed: {exc}") from exc
         try:
             return message_text(response, model or MODEL)
         except EmptyReply as exc:

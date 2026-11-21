@@ -435,6 +435,12 @@ final class AppModel {
     var providerLevels: [ModelLevel] = []
     var providerEffort = ""
     var providerPinned = false
+    /// Every model provider the person has added, which one is in use, and the
+    /// last answer to a change in Settings > Models (`ProviderSettings.swift`).
+    /// Never a key: the pipeline says only whether one is there.
+    var providerList: [ProviderEntry] = []
+    var activeProviderID = ""
+    var providerResult: ProviderResult?
     /// Whether the models in use can look at a picture. When they cannot, a
     /// photo or a drawing is not used at all. True until the pipeline says
     /// otherwise, so nothing warns before it has answered.
@@ -1093,6 +1099,10 @@ final class AppModel {
         case "run_state": runState(e)
         case "provider":
             providerInfo(e["provider"] as? [String: Any])
+        case "provider_result":
+            providerResult = ProviderResult(ok: e["ok"] as? Bool ?? false,
+                                            message: e["message"] as? String ?? "",
+                                            id: e["id"] as? String)
         case "library", "library_item", "library_mesh", "library_progress", "library_added":
             libraryEvent(kind, e)
         case "git", "git_part", "git_designs_changed":
@@ -1138,6 +1148,11 @@ final class AppModel {
         providerHost = p["host"] as? String ?? providerHost
         providerEffort = p["effort"] as? String ?? ""
         providerPinned = p["pinned"] as? Bool ?? false
+        if let ok = p["key_ok"] as? Bool { keyOK = ok }
+        if let list = p["providers"] as? [[String: Any]] {
+            providerList = list.compactMap(ProviderEntry.init(json:))
+            activeProviderID = (p["active"] as? [String: Any])?["provider"] as? String ?? ""
+        }
         providerLevels = (p["efforts"] as? [[String: Any]] ?? []).compactMap { raw in
             guard let effort = raw["effort"] as? String, let model = raw["model"] as? String else { return nil }
             return ModelLevel(effort: effort, model: model,

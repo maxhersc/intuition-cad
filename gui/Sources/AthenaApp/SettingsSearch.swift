@@ -34,8 +34,8 @@ struct SettingsEntry: Identifiable, Hashable {
     static let python = SettingsIndex.python
     static let restart = SettingsIndex.restart
     static let keepAwake = SettingsIndex.keepAwake
-    static let modelsInUse = SettingsIndex.modelsInUse
-    static let apiKey = SettingsIndex.apiKey
+    static let providers = SettingsIndex.providers
+    static let addProvider = SettingsIndex.addProvider
     static let kernel = SettingsIndex.kernel
     static let theme = SettingsIndex.theme
     static let background = SettingsIndex.background
@@ -66,10 +66,13 @@ enum SettingsIndex {
                                        keywords: ["reload", "bridge", "defaults"])
     static let keepAwake = SettingsEntry(pane: .general, title: "Keep the Mac awake while a design runs",
                                          keywords: ["sleep", "caffeinate", "lid", "battery"])
-    static let modelsInUse = SettingsEntry(pane: .models, title: "Models in use",
-                                           keywords: ["provider", "llm", "claude", "anthropic", "haiku", "sonnet", "opus", "vision"])
-    static let apiKey = SettingsEntry(pane: .models, title: "Anthropic API key",
-                                      keywords: ["token", "anthropic", "claude", "secret", "credentials", "env"])
+    static let providers = SettingsEntry(pane: .models, title: "Model providers",
+                                         keywords: ["provider", "llm", "model", "key", "api", "token", "secret", "credentials",
+                                                    "anthropic", "claude", "openai", "gpt", "ollama", "local", "openrouter",
+                                                    "gemini", "google", "haiku", "sonnet", "opus"])
+    static let addProvider = SettingsEntry(pane: .models, title: "Add a model provider",
+                                           keywords: ["new", "custom", "server", "address", "url", "base", "openai",
+                                                      "compatible", "lm studio", "vllm", "gateway", "endpoint"])
     static let kernel = SettingsEntry(pane: .general, title: "Athena's CAD",
                                       keywords: ["kernel", "freecad", "installed", "backend", "build", "cad"])
 
@@ -98,7 +101,7 @@ enum SettingsIndex {
     }
 
     static var entries: [SettingsEntry] {
-        [projectFolder, python, restart, keepAwake, modelsInUse, apiKey, kernel,
+        [projectFolder, python, restart, keepAwake, providers, addProvider, kernel,
          theme, background, textColor, bubbleColor, sidebarUnderWindow, boardDots]
             + AppCommand.all.map(shortcut)
     }

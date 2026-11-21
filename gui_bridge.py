@@ -41,6 +41,19 @@ Commands (app -> bridge), one object per line:
                                           (effort: the app's model switcher,
                                           Haiku / Sonnet / Opus, between runs;
                                           answers with `provider`)
+    {"cmd": "set", "provider": id, "model": id}
+                                          (the message box's picker: a model of
+                                          any provider that is ready, between
+                                          runs; remembered. Answers `provider`)
+    {"cmd": "provider_add", "name": str, "base_url": str, "key": str|null}
+    {"cmd": "provider_edit", "id": str, "name"?, "base_url"?, "key"?,
+     "clear_key"?: bool, "models"?: [str]}
+    {"cmd": "provider_remove", "id": str} / {"cmd": "provider_refresh", "id": str}
+                                          -> provider_result {ok, message, id},
+                                             then provider. Settings > Models:
+                                             the providers, their keys (never
+                                             sent back) and their model lists
+                                             (`provider_store.py`).
     {"cmd": "backend", "which": "kernel"} -> cad, then ready. Athena builds
                                              in its own CAD only; asking for
                                              Fusion is a notice saying it
@@ -143,7 +156,7 @@ Commands (app -> bridge), one object per line:
 
 Events (bridge -> app): every `pipeline.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
-`run_meta`, `project_export`, `finished`, `failed`, `provider`, `cad`, `exported`,
+`run_meta`, `project_export`, `finished`, `failed`, `provider`, `provider_result`, `cad`, `exported`,
 `design_saved`, `design_opening`, `design_opened`, `edit_decided`, `hand_edited`,
 `notice`;
 the pipeline's `edit` (a change just made, with its diff) and `edit_history`
@@ -201,6 +214,7 @@ import ledger  # noqa: E402
 import library_add  # noqa: E402
 import library_page  # noqa: E402
 import llm  # noqa: E402
+import provider_store  # noqa: E402
 import providers  # noqa: E402
 import parts_library  # noqa: E402
 import pipeline  # noqa: E402
@@ -251,6 +265,13 @@ class Bridge:
         self._preview: kernel_client.Kernel | None = None
         #: The Project page's git and GitHub (`git_bridge.py`), on threads of its own.
         self.git = git_bridge.GitBridge(self)
+        #: The model providers the person has added, their keys and the one in
+        #: use (`provider_store.py`); keys are put in the environment now, so
+        #: the first call reads them. The saved choice is applied once the app
+        #: says hello (`restore_provider`).
+        self.providers_state = provider_store.load()
+        provider_store.apply_keys(self.providers_state)
+        self._provider_restored = False
 
     # ── output ───────────────────────────────────────────────────────────
 
@@ -345,7 +366,12 @@ class Bridge:
     def provider_info(self) -> dict:
         p = llm.ACTIVE
         info = {"name": p.name, "host": p.host, "short": p.short(),
-                "model": p.model, "vision_model": p.vision_model}
+                "model": p.model, "vision_model": p.vision_model,
+                "key_ok": self.key_ok(),
+                # Every provider the person has added, with its models and
+                # whether it is ready; never a key (`provider_store.describe`).
+                "providers": provider_store.describe(self.providers_state),
+                "active": {"provider": p.name, "model": p.model}}
         if p.kind == "anthropic":
             # What the app's model switcher offers, from the table (never a name
             # written twice), and which one is on.
@@ -356,19 +382,143 @@ class Bridge:
         return info
 
     def set_effort(self, value: str) -> None:
-        """The app's model switcher: low / medium / high, i.e. Haiku / Sonnet /
-        Opus. Only between runs (a run's agents read the provider as they go),
-        and only on Claude; a model pinned with `AI_CAD_MODEL` stays pinned."""
-        if llm.ACTIVE.kind != "anthropic":
-            self.send("notice", session=self.session, text="The model can be chosen on Claude only.")
-        elif value not in providers.EFFORTS:
+        """The older model switcher: low / medium / high, i.e. Haiku / Sonnet /
+        Opus, on Claude. It is `choose_model` with Claude's model at that level."""
+        if value not in providers.EFFORTS:
             self.send("notice", session=self.session, text=f"Unknown model level {value!r}.")
-        elif self.worker is not None:
-            self.send("notice", session=self.session, text="Wait for the run to finish to change the model.")
-        else:
-            os.environ[providers.EFFORT_ENV] = value
-            llm.use_provider(providers.anthropic_provider())
+            self.send("provider", provider=self.provider_info())
+            return
+        self.choose_model(provider_store.ANTHROPIC_ID, providers.ANTHROPIC_MODELS.agent(value))
+
+    def choose_model(self, provider_id: str, model: str) -> None:
+        """The message box's picker: a model of any provider that is ready.
+        Between runs only (a run's agents read the provider as they go), and
+        remembered across launches."""
+        try:
+            if self.worker is not None:
+                raise provider_store.ProviderError("Wait for the run to finish to change the model.")
+            if provider_id != provider_store.ANTHROPIC_ID and providers.agent_selected() == "one":
+                raise provider_store.ProviderError(
+                    "The one agent needs Claude's native tool use: this run is Claude only "
+                    "(AI_CAD_AGENT=one).")
+            target = provider_store.select(self.providers_state, provider_id, model)
+            llm.use_provider(provider_store.build_provider(target, model))
+            if target["kind"] == "anthropic":
+                os.environ[providers.EFFORT_ENV] = llm.ACTIVE.effort
+            provider_store.save(self.providers_state)
+        except provider_store.ProviderError as exc:
+            self.send("notice", session=self.session, text=str(exc))
         self.send("provider", provider=self.provider_info())
+
+    def restore_provider(self) -> None:
+        """Once, at the app's hello: put back the provider and model the person
+        last chose. Skipped when the environment names a host outright
+        (`AI_CAD_PROVIDER=nvidia`, the one agent), and a provider that is no
+        longer ready (its key was removed) leaves Claude in force."""
+        if self._provider_restored:
+            return
+        self._provider_restored = True
+        if providers.provider_selected() != providers.ANTHROPIC:
+            return
+        active = self.providers_state["active"]
+        try:
+            target = provider_store.entry(self.providers_state, active["provider"])
+            if target["kind"] == "anthropic" and not active["model"]:
+                return
+            if target["kind"] != "anthropic" and providers.agent_selected() == "one":
+                return
+            if not provider_store.ready(target):
+                return
+            provider_store.select(self.providers_state, target["id"], active["model"])
+            llm.use_provider(provider_store.build_provider(target, active["model"]))
+        except provider_store.ProviderError:
+            return
+
+    # ── the provider list (Settings > Models) ───────────────────────────
+
+    def provider_result(self, ok: bool, message: str, provider_id: str | None = None) -> None:
+        self.send("provider_result", ok=ok, message=message, id=provider_id)
+        self.send("provider", provider=self.provider_info())
+
+    def provider_command(self, cmd: dict) -> None:
+        """add / edit / remove / refresh one provider. Each answers with
+        `provider_result` (a sentence for the pane) and then `provider`.
+        The list changes while a run is going; only choosing a model waits."""
+        name = cmd.get("cmd")
+        state = self.providers_state
+        try:
+            if name == "provider_add":
+                new = provider_store.add_provider(
+                    state, str(cmd.get("name", "")), str(cmd.get("base_url", "")),
+                    needs_key=bool(str(cmd.get("key") or "").strip()))
+                if str(cmd.get("key") or "").strip():
+                    provider_store.set_key(new, str(cmd["key"]))
+                provider_store.save(state)
+                self.provider_result(True, f"Added {new['name']}.", new["id"])
+                self.refresh_models(new["id"], quiet=True)
+            elif name == "provider_edit":
+                target = provider_store.entry(state, str(cmd.get("id", "")))
+                said = []
+                if cmd.get("name") is not None or cmd.get("base_url") is not None:
+                    provider_store.update_provider(state, target["id"], cmd.get("name"), cmd.get("base_url"))
+                    said.append("Saved.")
+                if cmd.get("key") is not None:
+                    provider_store.set_key(target, str(cmd["key"]))
+                    said.append(f"{target['name']}'s key is saved.")
+                if cmd.get("clear_key"):
+                    provider_store.clear_key(target)
+                    said.append(f"{target['name']}'s key is removed.")
+                if isinstance(cmd.get("models"), list):
+                    provider_store.set_models(state, target["id"], [str(m) for m in cmd["models"]])
+                    said.append("Models saved.")
+                provider_store.save(state)
+                self.provider_result(True, " ".join(said) or "Nothing to change.", target["id"])
+                if cmd.get("key") is not None and target["kind"] == "openai":
+                    self.refresh_models(target["id"], quiet=True)
+            elif name == "provider_remove":
+                gone = provider_store.entry(state, str(cmd.get("id", "")))
+                if self.worker is not None and state["active"]["provider"] == gone["id"]:
+                    raise provider_store.ProviderError("That provider is in use: wait for the run to finish.")
+                was_active = state["active"]["provider"] == gone["id"]
+                provider_store.remove_provider(state, gone["id"])
+                provider_store.save(state)
+                if was_active:
+                    llm.use_provider(provider_store.build_provider(provider_store.entry(state, provider_store.ANTHROPIC_ID), ""))
+                self.provider_result(True, f"Removed {gone['name']}.", gone["id"])
+            elif name == "provider_refresh":
+                self.refresh_models(str(cmd.get("id", "")))
+        except provider_store.ProviderError as exc:
+            self.provider_result(False, str(exc), str(cmd.get("id") or "") or None)
+
+    def refresh_models(self, provider_id: str, quiet: bool = False) -> None:
+        """Ask the provider for its model list, on a thread so a slow or dead
+        host never holds up the app. *quiet* keeps a failure out of the pane
+        (a provider just added with no key yet is not an error)."""
+        try:
+            target = provider_store.entry(self.providers_state, provider_id)
+        except provider_store.ProviderError as exc:
+            self.provider_result(False, str(exc), provider_id)
+            return
+
+        def work() -> None:
+            try:
+                ids = provider_store.fetch_models(target)
+                provider_store.set_models(self.providers_state, provider_id, ids)
+                provider_store.save(self.providers_state)
+                self.provider_result(True, f"{len(ids)} models from {target['name']}.", provider_id)
+            except provider_store.ProviderError as exc:
+                if quiet:
+                    self.send("provider", provider=self.provider_info())
+                else:
+                    self.provider_result(False, str(exc), provider_id)
+            except Exception as exc:  # noqa: BLE001 — a thread must never die silently
+                self.provider_result(False, f"Could not list {target['name']}'s models: {exc}", provider_id)
+
+        self.spawn(work, "provider-models")
+
+    def spawn(self, work, name: str) -> None:
+        """Run *work* on a thread of its own. A method so a test can run it inline."""
+        threading.Thread(target=work, daemon=True, name=name).start()
 
     def key_ok(self) -> bool:
         keys = llm.ACTIVE.key_env
@@ -392,6 +542,7 @@ class Bridge:
                 "choices": backend.choices()}
 
     def ready(self) -> None:
+        self.restore_provider()
         self.send("ready", version=PROTOCOL_VERSION, root=str(ROOT),
                   python=sys.executable, provider=self.provider_info(),
                   key_ok=self.key_ok(),
@@ -621,8 +772,12 @@ class Bridge:
         elif name == "set":
             if "keep_awake" in cmd:
                 self.keep_awake = bool(cmd["keep_awake"])
-            if "effort" in cmd:
+            if "provider" in cmd and "model" in cmd:
+                self.choose_model(str(cmd["provider"]), str(cmd["model"]))
+            elif "effort" in cmd:
                 self.set_effort(str(cmd["effort"]))
+        elif name in ("provider_add", "provider_edit", "provider_remove", "provider_refresh"):
+            self.provider_command(cmd)
         elif name == "backend":
             self.switch_backend(str(cmd.get("which", "")))
         elif name == "export":

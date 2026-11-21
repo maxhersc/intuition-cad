@@ -385,75 +385,28 @@ private struct GeneralSettings: View {
 private struct ModelSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.settingsQuery) private var query
-    @State private var apiKey = ""
-    @State private var saved: String?
 
     var body: some View {
         SettingsPage(title: SettingsPane.models.title) {
-            if SettingsIndex.any([.modelsInUse], query), !model.providerShort.isEmpty {
-                SettingsCard(header: SettingsIndex.modelsInUse.title) {
-                    SettingLine(title: "Model", detail: model.providerModel.isEmpty ? model.providerShort : model.providerModel,
-                                middleTruncated: true)
-                    if !model.providerHost.isEmpty {
-                        SettingLine(title: "Host", detail: model.providerHost, middleTruncated: true)
+            if SettingsIndex.any([.providers], query) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(SettingsIndex.providers.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    if model.providerList.isEmpty {
+                        Text("The pipeline has not said which providers there are. It starts when a project folder is set.")
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
                     }
-                    SettingLine(title: "Reads renders", detail: model.hasVision
-                                ? "A vision model looks at each render and checks it against the request."
-                                : "No vision model: reviews go by the numbers alone.") {
-                        StatusMark(ok: model.hasVision)
+                    ForEach(model.providerList) { provider in
+                        ProviderCard(provider: provider)
                     }
+                    Text("A saved key is kept in a file in Athena's folder in Application Support, readable only by you, and is never shown again. Every provider that has a key and models is in the model menu of the message box.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
-            if SettingsIndex.any([.apiKey], query) {
-                SettingsCard(header: "Access",
-                             footer: "Saved to the .env file in the project folder, where the pipeline reads it. Get a key at console.anthropic.com.") {
-                    SettingLine(title: SettingsIndex.apiKey.title,
-                                detail: model.keyOK ? "A key is set." : "No key yet. Paste one below to start designing.") {
-                        StatusMark(ok: model.keyOK)
-                    }
-                    HStack(spacing: 10) {
-                        SecureField("New key", text: $apiKey, prompt: Text("sk-ant-…"))
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ground.line, lineWidth: 1))
-                        Button("Save Key") {
-                            saved = model.saveAPIKey(apiKey)
-                            apiKey = ""
-                        }
-                        .disabled(!apiKey.hasPrefix("sk-ant-"))
-                    }
-                    if let saved {
-                        Text(saved).font(.system(size: 13)).foregroundStyle(.secondary)
-                    }
-                }
+            if SettingsIndex.any([.addProvider], query) {
+                AddProviderCard(title: SettingsIndex.addProvider.title)
             }
         }
-    }
-}
-
-extension AppModel {
-    /// Write the key into the project's `.env`, replacing any earlier one,
-    /// then restart the pipeline so it reads it. Returns what to tell the user.
-    func saveAPIKey(_ key: String) -> String {
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "Nothing to save." }
-        let url = URL(fileURLWithPath: projectPath).appendingPathComponent(".env")
-        var lines = (try? String(contentsOf: url, encoding: .utf8))?
-            .components(separatedBy: "\n") ?? []
-        let entry = "ANTHROPIC_API_KEY=\(trimmed)"
-        if let i = lines.firstIndex(where: { $0.hasPrefix("ANTHROPIC_API_KEY=") }) {
-            lines[i] = entry
-        } else {
-            lines.insert(entry, at: 0)
-        }
-        do {
-            try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-        } catch {
-            return "Couldn't write \(url.path): \(error.localizedDescription)"
-        }
-        startBridge()
-        return "Saved. The pipeline restarted with the new key."
     }
 }
