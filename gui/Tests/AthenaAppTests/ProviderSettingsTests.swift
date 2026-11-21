@@ -20,7 +20,8 @@ struct ProviderSettingsTests {
                         ["id": "claude-opus-5-5", "effort": "high"]]],
             ["id": "openai", "name": "OpenAI", "kind": "openai", "base_url": "https://api.openai.com/v1",
              "builtin": false, "needs_key": true, "key": "set", "ready": true,
-             "models": [["id": "model-a"], ["id": "model-b"]]],
+             "models": [["id": "model-a"], ["id": "model-b"]],
+             "available": ["model-a", "model-b", "model-c"]],
             ["id": "openrouter", "name": "OpenRouter", "kind": "openai", "base_url": "https://openrouter.ai/api/v1",
              "builtin": false, "needs_key": true, "key": "none", "ready": false, "models": []],
             ["id": "ollama", "name": "Ollama", "kind": "openai", "base_url": "http://localhost:11434/v1",
@@ -38,6 +39,28 @@ struct ProviderSettingsTests {
         #expect(!model.providerList[2].hasKey)
         #expect(model.providerList[3].hasKey, "a host that needs none is not missing one")
         #expect(model.activeProviderID == "anthropic")
+    }
+
+    @Test func theChecklistIsWhatTheHostOffersWithTheTickedOnesMarked() {
+        let model = AppModel(live: false)
+        model.apply(["kind": "provider", "provider": Self.provider()])
+        let openai = model.providerList[1]
+        #expect(openai.available == ["model-a", "model-b", "model-c"])
+        #expect(openai.choices == ["model-a", "model-b", "model-c"])
+        #expect(openai.isChosen("model-a") && !openai.isChosen("model-c"))
+        #expect(model.providerList[0].available.isEmpty, "Claude's levels are not ticked")
+        var typed = openai
+        typed.models.append(ProviderModel(id: "typed-by-hand", effort: nil))
+        #expect(typed.choices.last == "typed-by-hand", "a ticked model the host does not list can still be unticked")
+    }
+
+    @Test func tickingAModelGivesTheWholeChoice() {
+        let model = AppModel(live: false)
+        model.apply(["kind": "provider", "provider": Self.provider()])
+        let openai = model.providerList[1]
+        #expect(openai.choice(toggling: "model-c", on: true) == ["model-a", "model-b", "model-c"])
+        #expect(openai.choice(toggling: "model-a", on: false) == ["model-b"])
+        #expect(openai.choice(toggling: "model-a", on: true) == ["model-b", "model-a"], "never twice")
     }
 
     @Test func theMenuHasASectionForEveryProviderThatIsReady() {

@@ -11,7 +11,7 @@ neutral tool-loop backend (stage 2) IS built, as `tool_backend.py`, after the
 owner said the ten-agent pipeline is not wanted for anything: the one agent,
 `delegate` and the tree run on any provider, and the Mac app and the terminal
 run the one agent by default. Keys are in a 0600 file in Athena's support folder, not the Keychain.
-No live request has been made to any provider but Claude. Written 2026-11-20; it follows `ANTHROPIC_PROVIDER.md`, which made Claude the only
+A provider's host-listed models are filtered to chat-capable ones and the person ticks which to offer (2026-11-21). No live request has been made to any provider but Claude. Written 2026-11-20; it follows `ANTHROPIC_PROVIDER.md`, which made Claude the only
 default, and reverses none of it: Claude stays the default and the only
 provider anything has been measured on.
 

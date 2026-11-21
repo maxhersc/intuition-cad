@@ -68,8 +68,15 @@ try:
     res = last(b, "provider_result")
     check("it is added", res["ok"] and res["id"] == "my-host", res)
     mine = next(p for p in last(b, "provider")["provider"]["providers"] if p["id"] == "my-host")
-    check("its models came from the host", [m["id"] for m in mine["models"]] == ["m-one", "m-two"], mine)
-    check("it is ready: a key and models", mine["ready"] and mine["key"] == "set")
+    check("the host's models are on offer to tick", mine["available"] == ["m-one", "m-two"], mine)
+    check("none is in the menu until the person ticks it", mine["models"] == [] and not mine["ready"] and mine["key"] == "set", mine)
+    check("the pane is told to tick", "Tick" in last(b, "provider_result")["message"], last(b, "provider_result"))
+    b.provider_command({"cmd": "provider_edit", "id": "my-host", "models": ["m-one", "m-two"]})
+    mine = next(p for p in last(b, "provider")["provider"]["providers"] if p["id"] == "my-host")
+    check("ticked, it is ready: a key and models", mine["ready"] and [m["id"] for m in mine["models"]] == ["m-one", "m-two"], mine)
+    b.provider_command({"cmd": "provider_refresh", "id": "my-host"})
+    mine = next(p for p in last(b, "provider")["provider"]["providers"] if p["id"] == "my-host")
+    check("a refresh keeps what was ticked", [m["id"] for m in mine["models"]] == ["m-one", "m-two"], mine)
     check("the key is not in any event sent",
           all("sk-secret-1" not in json.dumps(e) for e in b.events))
     check("it is saved to the file", "my-host" in ps.providers_path().read_text())
@@ -157,4 +164,4 @@ finally:
         else:
             os.environ[k] = v
 
-raise SystemExit(report(min_checks=29))
+raise SystemExit(report(min_checks=32))

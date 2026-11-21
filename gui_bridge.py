@@ -497,9 +497,13 @@ class Bridge:
         def work() -> None:
             try:
                 ids = provider_store.fetch_models(target)
-                provider_store.set_models(self.providers_state, provider_id, ids)
+                provider_store.set_available(self.providers_state, provider_id, ids)
                 provider_store.save(self.providers_state)
-                self.provider_result(True, f"{len(ids)} models from {target['name']}.", provider_id)
+                chosen = len(target["models"])
+                self.provider_result(
+                    True, f"{len(ids)} chat models from {target['name']}. "
+                    + (f"{chosen} in the model menu." if chosen else "Tick the ones you want in the model menu."),
+                    provider_id)
             except provider_store.ProviderError as exc:
                 if quiet:
                     self.send("provider", provider=self.provider_info())

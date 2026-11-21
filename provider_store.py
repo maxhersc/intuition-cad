@@ -38,6 +38,15 @@ host does not list one. NO MODEL ID IS WRITTEN HERE except Anthropic's, which
 come from the one table that already names them: an id remembered from training
 is a guess about a service that changes, and a wrong one is a 404 in the middle
 of a run.
+
+TWO LISTS, AND THE PERSON CHOOSES BETWEEN THEM. A host reports everything it
+serves: a Gemini key lists a hundred ids, embedding, image, speech and video
+models among them. `available` is that list reduced to what can drive Athena's
+tool loop (`compatible`: what the host says about a model where it says
+anything, else its id), and `models` is the ones the person ticked in Settings.
+Only `models` reach the message box's menu. A provider with nothing ticked is
+not ready, so adding one never fills the menu on its own. `compatible` is a
+filter by what a model is FOR, not a statement that it is good at this.
 """
 
 from __future__ import annotations
@@ -72,22 +81,23 @@ PLACEHOLDER_KEYS = {"", "nvapi-your-key-here", "sk-ant-your-key-here"}
 #: request before it is trusted).
 PRESETS: list[dict] = [
     {"id": ANTHROPIC_ID, "name": "Anthropic", "kind": "anthropic", "base_url": "",
-     "key_env": ["ANTHROPIC_API_KEY"], "needs_key": True, "builtin": True, "models": []},
+     "key_env": ["ANTHROPIC_API_KEY"], "needs_key": True, "builtin": True, "models": [],
+     "available": []},
     {"id": "openai", "name": "OpenAI", "kind": "openai",
      "base_url": "https://api.openai.com/v1",
      "key_env": ["AI_CAD_KEY_OPENAI", "OPENAI_API_KEY"], "needs_key": True,
-     "builtin": False, "models": []},
+     "builtin": False, "models": [], "available": []},
     {"id": "ollama", "name": "Ollama", "kind": "openai",
      "base_url": "http://localhost:11434/v1",
-     "key_env": ["AI_CAD_KEY_OLLAMA"], "needs_key": False, "builtin": False, "models": []},
+     "key_env": ["AI_CAD_KEY_OLLAMA"], "needs_key": False, "builtin": False, "models": [], "available": []},
     {"id": "openrouter", "name": "OpenRouter", "kind": "openai",
      "base_url": "https://openrouter.ai/api/v1",
      "key_env": ["AI_CAD_KEY_OPENROUTER", "OPENROUTER_API_KEY"], "needs_key": True,
-     "builtin": False, "models": []},
+     "builtin": False, "models": [], "available": []},
     {"id": "gemini", "name": "Google Gemini", "kind": "openai",
      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
      "key_env": ["AI_CAD_KEY_GEMINI", "GEMINI_API_KEY"], "needs_key": True,
-     "builtin": False, "models": []},
+     "builtin": False, "models": [], "available": []},
 ]
 
 
@@ -153,13 +163,18 @@ def _clean_entry(raw: object) -> dict | None:
     if kind == "openai" and not _valid_url(base):
         return None
     envs = [e for e in (raw.get("key_env") or []) if isinstance(e, str) and re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", e)]
-    models = []
-    for m in raw.get("models") or []:
-        if isinstance(m, str) and m.strip() and m.strip() not in models:
-            models.append(m.strip()[:200])
+    models = _unique(m for m in raw.get("models") or [] if isinstance(m, str))
+    if isinstance(raw.get("available"), list):
+        available = _unique(m for m in raw["available"] if isinstance(m, str))
+    elif kind == "openai":
+        # Saved before the person chose: every id the host listed was in `models`.
+        # Offer the ones that fit and tick none; the choice is theirs to make.
+        available, models = _unique(m for m in models if _chat_id(m)), []
+    else:
+        available = []
     return {"id": pid, "name": name, "kind": kind, "base_url": base.rstrip("/") if kind == "openai" else "",
             "key_env": envs, "needs_key": bool(raw.get("needs_key", kind == "anthropic" or bool(envs))),
-            "builtin": pid == ANTHROPIC_ID, "models": models[:MAX_MODELS]}
+            "builtin": pid == ANTHROPIC_ID, "models": models, "available": available}
 
 
 def _valid_url(url: str) -> bool:
@@ -168,7 +183,8 @@ def _valid_url(url: str) -> bool:
 
 
 def defaults() -> dict:
-    return {"providers": [dict(p, key_env=list(p["key_env"]), models=list(p["models"])) for p in PRESETS],
+    return {"providers": [dict(p, key_env=list(p["key_env"]), models=list(p["models"]),
+                                          available=list(p["available"])) for p in PRESETS],
             "active": {"provider": ANTHROPIC_ID, "model": ""}}
 
 
@@ -238,7 +254,7 @@ def add_provider(state: dict, name: str, base_url: str, models: list[str] | None
     new = {"id": pid, "name": name, "kind": "openai", "base_url": url,
            "key_env": [f"AI_CAD_KEY_{pid.upper().replace('-', '_')}"],
            "needs_key": bool(needs_key), "builtin": False,
-           "models": _unique(models or [])}
+           "models": _unique(models or []), "available": []}
     state["providers"].append(new)
     return new
 
@@ -271,7 +287,7 @@ def update_provider(state: dict, pid: str, name: str | None = None, base_url: st
 
 
 def _unique(models) -> list[str]:
-    """Trimmed, non-empty, each once, in order, bounded."""
+    """Trimmed, non-empty, each once, in order, bounded. Any iterable of strings."""
     clean: list[str] = []
     for m in models:
         m = str(m).strip()[:200]
@@ -281,11 +297,25 @@ def _unique(models) -> list[str]:
 
 
 def set_models(state: dict, pid: str, models: list[str]) -> list[str]:
+    """The models the person chose: what the message box's menu offers."""
     target = entry(state, pid)
     if target["kind"] != "openai":
         raise ProviderError("Anthropic's models are fixed.")
     target["models"] = _unique(models)
     return target["models"]
+
+
+def set_available(state: dict, pid: str, ids: list[str]) -> list[str]:
+    """What the host offers that fits (`fetch_models`). The choice is left as it
+    was, except that a chosen model the host used to list and no longer does is
+    dropped; one the person typed (never listed) stays."""
+    target = entry(state, pid)
+    if target["kind"] != "openai":
+        raise ProviderError("Anthropic's models are fixed.")
+    old, new = set(target["available"]), _unique(ids)
+    target["models"] = [m for m in target["models"] if m in new or m not in old]
+    target["available"] = new
+    return new
 
 
 # ─── keys ───────────────────────────────────────────────────────────────────
@@ -368,11 +398,50 @@ def describe(state: dict) -> list[dict]:
     """The list as the app draws it. No key, ever."""
     return [{"id": e["id"], "name": e["name"], "kind": e["kind"], "base_url": e["base_url"],
              "builtin": e["builtin"], "needs_key": e["needs_key"], "key": key_state(e),
-             "ready": ready(e), "models": models_of(e)} for e in state["providers"]]
+             "ready": ready(e), "models": models_of(e),
+             "available": [] if e["kind"] == "anthropic" else list(e["available"])}
+            for e in state["providers"]]
+
+
+#: Words in an id that mean a model is not a chat model: it embeds, draws,
+#: speaks, listens, moderates, ranks or streams live audio. An id is all most
+#: hosts give (OpenAI, Ollama and Gemini's compatibility endpoint list nothing
+#: else), so this is a guess from the name, said so in the pane.
+_NOT_CHAT = re.compile(
+    r"embed|whisper|tts|speech|transcri|audio|realtime|(?:^|[-_/.])live|dall-?e|imagen|image|veo|sora|video|"
+    r"moderat|rerank|aqa|guard|vision-preview|robotics|computer-use", re.I)
+
+
+def _chat_id(mid: str) -> bool:
+    return not _NOT_CHAT.search(mid)
+
+
+def compatible(row) -> bool:
+    """Whether a listed model can take part in Athena's tool loop: text in and
+    out, through chat completions. Reads what the host says about it where it
+    says anything (OpenRouter's modalities and supported parameters, Gemini's
+    generation methods) and otherwise judges by the id (`_NOT_CHAT`)."""
+    mid = row.get("id") if isinstance(row, dict) else row
+    if not isinstance(mid, str) or not mid.strip():
+        return False
+    if not isinstance(row, dict):
+        return _chat_id(mid)
+    methods = row.get("supportedGenerationMethods")
+    if isinstance(methods, list) and "generateContent" not in methods:
+        return False
+    arch = row.get("architecture")
+    if isinstance(arch, dict):
+        out = arch.get("output_modalities")
+        if isinstance(out, list) and out and set(out) != {"text"}:
+            return False
+    params = row.get("supported_parameters")
+    if isinstance(params, list) and "tools" not in params:
+        return False                                 # the one agent is all tool calls
+    return _chat_id(mid)
 
 
 def fetch_models(e: dict, opener=None, timeout: float = 15.0) -> list[str]:
-    """The model ids *e* reports at `GET <base_url>/models`. Raises `ProviderError`
+    """The model ids *e* reports at `GET <base_url>/models` that can chat (`compatible`). Raises `ProviderError`
     with a sentence for every way it can go wrong. *opener* is a stand-in for
     `urllib.request.urlopen` (the tests)."""
     if e["kind"] != "openai":
@@ -410,7 +479,7 @@ def fetch_models(e: dict, opener=None, timeout: float = 15.0) -> list[str]:
     ids: list[str] = []
     for row in rows:
         mid = row.get("id") if isinstance(row, dict) else row
-        if not isinstance(mid, str) or not mid.strip():
+        if not isinstance(mid, str) or not mid.strip() or not compatible(row):
             continue
         mid = mid.strip()
         if mid.startswith("models/"):                 # Gemini names them this way; its chat API does not
@@ -418,7 +487,7 @@ def fetch_models(e: dict, opener=None, timeout: float = 15.0) -> list[str]:
         if mid not in ids:
             ids.append(mid)
     if not ids:
-        raise ProviderError(f"{e['name']} listed no models.")
+        raise ProviderError(f"{e['name']} listed no models that can chat.")
     return sorted(ids)[:MAX_MODELS]
 
 
