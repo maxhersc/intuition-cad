@@ -1647,42 +1647,60 @@ struct NewDesignView: View {
         return "What should we build in \(project.name)?"
     }
 
-    /// The message box sits a little below the upper third, and what the project
-    /// shares is under it (PROJECT_WORKSPACE.md, 2): the screen is the
-    /// project's front door before the first message, the ordinary chat after.
+    /// The shelf is up (`ShelfDrawer`).
+    @State private var shelfOpen = false
+
+    /// How tall the shelf is when it is up.
+    private func shelfHeight(_ proxy: GeometryProxy) -> CGFloat {
+        min(420, proxy.size.height * 0.55)
+    }
+
+    /// The message box sits a little below the upper third. What the project
+    /// shares (PROJECT_WORKSPACE.md, 2) is behind an arrow at the bottom
+    /// middle: the screen is the project's front door before the first
+    /// message, and stays one box and a heading until the arrow is clicked,
+    /// when the shelf comes up under it and the box makes room.
     var body: some View {
         GeometryReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0).frame(height: max(40, proxy.size.height * 0.32))
-                    Text(heading)
-                        .multilineTextAlignment(.center)
-                        .font(.system(size: 30, weight: .regular))
-                        .padding(.bottom, 22)
-                    // The branch, a pill between the heading and the box.
-                    BranchRow(working: model.busySession != nil, centered: true)
-                    VStack(spacing: 10) {
-                        StatusBanner()
-                        Composer(placeholder: model.draftChatKind == "component"
-                                 ? "Name a part you use: a board, a device, a screw"
-                                 : "Describe a part")
+            ZStack(alignment: .bottom) {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0).frame(height: topGap(proxy))
+                        Text(heading)
+                            .multilineTextAlignment(.center)
+                            .font(.system(size: 30, weight: .regular))
+                            .padding(.bottom, 22)
+                        // The branch, a pill between the heading and the box.
+                        BranchRow(working: model.busySession != nil, centered: true)
+                        VStack(spacing: 10) {
+                            StatusBanner()
+                            Composer(placeholder: model.draftChatKind == "component"
+                                     ? "Name a part you use: a board, a device, a screw"
+                                     : "Describe a part")
+                        }
+                        Spacer(minLength: 0).frame(height: 60)
                     }
-                    if let project = model.draftProjectValue {
-                        ProjectShelf(project: project)
-                            .padding(.top, 34)
-                            .padding(.bottom, 30)
-                    }
+                    .padding(.leading, ChatMargins.side)
+                    .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
+                    .frame(maxWidth: columnWidth)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: proxy.size.height, alignment: .top)
                 }
-                .padding(.leading, ChatMargins.side)
-                .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
-                .frame(maxWidth: columnWidth)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: proxy.size.height, alignment: .top)
+                .scrollIndicators(.never)
+                if let project = model.draftProjectValue {
+                    ShelfDrawer(project: project, height: shelfHeight(proxy), open: $shelfOpen)
+                }
             }
-            .scrollIndicators(.never)
         }
     }
 
+    /// Space above the heading: the usual third of the screen, less what the
+    /// shelf takes when it is up so the box stays in sight over it.
+    private func topGap(_ proxy: GeometryProxy) -> CGFloat {
+        let usual = max(40, proxy.size.height * 0.32)
+        guard shelfOpen, model.draftProjectValue != nil else { return usual }
+        return min(usual, max(24, proxy.size.height - shelfHeight(proxy) - 300))
+    }
 }
 
 /// The top of the chat under the title bar. The bar is the toolbar's

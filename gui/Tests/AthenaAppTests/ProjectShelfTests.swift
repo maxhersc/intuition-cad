@@ -117,4 +117,37 @@ struct ProjectShelfTests {
         }
         #expect(rep.pixelsWide > 0)
     }
+
+    /// The new-chat screen with the arrow only, and the drawer open over it.
+    @Test func theArrowIsAllThatShowsUntilItIsClickedAndTheShelfComesUpUnderIt() throws {
+        let (model, project, _) = Self.project()
+        model.selection = nil
+        model.draftProject = project.id
+        model.apply(Self.listing(project))
+        let target = BoardTarget(project: project.id)
+        let n = model.newBoard(for: target)!
+        var board = Board()
+        board.add(BoardItem.note("Wheels 65 mm", at: .zero))
+        model.store(board, number: n, for: target)
+        let size = CGSize(width: 1100, height: 760)
+        func draw(_ view: some View, _ name: String) throws {
+            let host = NSHostingView(rootView: view.environment(model).font(baseFont)
+                .frame(width: size.width, height: size.height).background(Color.white))
+            host.frame = CGRect(origin: .zero, size: size)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let dir = ProcessInfo.processInfo.environment["ATHENA_BOARD_PNG"],
+               let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+            }
+            #expect(rep.pixelsWide > 0)
+        }
+        try draw(NewDesignView(), "arrow-closed.png")
+        try draw(VStack(spacing: 0) {
+            Spacer()
+            ShelfDrawer(project: project, height: 380, open: .constant(true))
+        }, "arrow-open.png")
+    }
 }
