@@ -52,18 +52,48 @@ struct StageCardTests {
         var talk = Run()
         talk.stages = [Stage(name: "Working on the part", agent: "geometryAgent")]
         #expect(!talk.madePart)
+        var looked = talk                      // it looked at the part, or read it
+        looked.renderItem = UUID()
+        #expect(!looked.madePart)
         var built = talk
         built.stages[0].details = [Detail(mark: .done, label: "hole", text: "Ran")]
         #expect(built.madePart)
+        var failed = talk                      // a step that failed is still work
+        failed.stages[0].details = [Detail(mark: .failed, label: "hole", text: "Failed")]
+        #expect(failed.madePart)
         var moved = talk
         moved.stages[0].added = 1
         #expect(moved.madePart)
-        var pictured = talk
-        pictured.renderItem = UUID()
-        #expect(pictured.madePart)
-        #expect(Self.run(live: false).madePart)          // a pipeline run: several stages
         let source = try SidebarRowTests.source("ConversationView.swift")
         #expect(source.contains("run.madePart"))
+    }
+
+    @Test func theEventsOfAPlainChatTurnDrawNoCardAtAnyPoint() {
+        // The events the bridge sent for "hi" (recorded 2026-11-21), plus the
+        // reads and looks an agent may make while it talks.
+        let model = AppModel(live: false)
+        let id = UUID()
+        model.designs = [Design(id: id, name: "Hi", status: .running)]
+        model.busySession = id
+        let sid = id.uuidString
+        func card() -> Bool { model.designs[0].currentRun?.madePart ?? false }
+        model.apply(["kind": "pipeline_start", "session": sid])
+        model.apply(["kind": "state", "session": sid, "added": 0, "removed": 0, "timeline": 0,
+                     "bodies": [], "parameters": []])
+        model.apply(["kind": "stage", "session": sid, "label": "Working on the part",
+                     "agent": "geometryAgent", "display": "Working on the part"])
+        model.apply(["kind": "tool", "session": sid, "tool": "state"])
+        model.apply(["kind": "thought", "session": sid, "text": "Greeting the user"])
+        model.apply(["kind": "state", "session": sid, "added": 0, "removed": 0, "timeline": 0,
+                     "bodies": [], "parameters": []])
+        #expect(!card())
+        model.apply(["kind": "pipeline_done", "session": sid, "summary": "Hello!", "ended": "completed"])
+        model.apply(["kind": "chat", "session": sid, "text": "Hello!"])
+        #expect(!card())
+        #expect(model.designs[0].items.filter { $0.kind == .text }.count == 1)
+        // The same run turns into a card the moment a step runs.
+        model.apply(["kind": "script_result", "session": sid, "ok": true, "stdout": "Cube"])
+        #expect(card())
     }
 
     @Test func onlyTheLastFiveRowsShow() {
