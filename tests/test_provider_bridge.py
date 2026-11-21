@@ -94,7 +94,9 @@ try:
     os.environ["AI_CAD_AGENT"] = "one"
     b.events.clear()
     b.choose_model("my-host", "m-one")
-    check("the one agent stays on Claude", any("Claude only" in n for n in notices(b)) and llm.ACTIVE.model == "m-two", notices(b))
+    check("the one agent runs on any provider: nothing refuses the choice",
+          not notices(b) and llm.ACTIVE.model == "m-one", notices(b))
+    b.choose_model("my-host", "m-two")
     os.environ.pop("AI_CAD_AGENT")
 
     b.worker = real_thread(target=lambda: None)

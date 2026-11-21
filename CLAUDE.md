@@ -23,6 +23,17 @@ until the design is correct.
 
 ## The two runtimes
 
+**Since 2026-11-20 the Mac app and the terminal run the ONE AGENT, not the
+ten-agent pipeline** (the owner's decision: "I don't want the ten agent pipeline
+for anything"). The entry points call `providers.use_one_agent_by_default()`
+(`gui_bridge.main`, `tui.main`), which sets `AI_CAD_AGENT=one` unless the
+environment already names a runtime; `AI_CAD_AGENT=pipeline` goes back. The
+library's own default, and every test of the pipeline's functions, is unchanged,
+and **the pipeline code is still here, unused by default**: deleting it is a
+separate, larger decision that has not been made. **The app has never been
+driven by a live one-agent run**: the one agent's events reach the Mac app the
+same way the lead's do (`pipeline.emit`), but nothing has been seen on screen.
+
 There are **two runtimes** that both drive the same CAD bridge:
 
 1. **Multi-agent pipeline** — `pipeline.py` + `agents/`. Ten specialized agents.
@@ -32,8 +43,10 @@ There are **two runtimes** that both drive the same CAD bridge:
    part's recipe and the harness replays it with no model, see `REWIND.md`; or
    `amend`, see `CHANGES.md`); see
    **The lead agent** below.
-2. **One agent** — `one_agent.py`, `AI_CAD_AGENT=one`. One Claude model with
-   native tool use and the catalog as typed tools (see **Layout**).
+2. **One agent** — `one_agent.py`, `AI_CAD_AGENT=one` (the default of the app
+   and the terminal since 2026-11-20). One model with native tool calling and
+   the catalog as typed tools, on ANY provider (`tool_backend.py`: Claude's
+   native SDK, or any OpenAI-compatible host; see **Layout**).
 
 The single-agent loop that wrote Fusion API scripts (`python llm.py`,
 `instructions.py`) was retired with Fusion on 2026-11-11; `python llm.py` now
@@ -47,9 +60,9 @@ these from `llm.py`; don't duplicate them.
 
 | Command | What it is |
 |---|---|
-| `gui/build-app.sh` | **The app.** Builds and opens `Athena.app`, the SwiftUI front end over the multi-agent pipeline. Primary UX. |
-| `python pipeline.py [--demo] [-v]` | The same pipeline in the terminal (`tui.py`). |
-| `AI_CAD_AGENT=one python pipeline.py` | The one agent instead of the pipeline. |
+| `gui/build-app.sh` | **The app.** Builds and opens `Athena.app`, the SwiftUI front end (the one agent by default). Primary UX. |
+| `python pipeline.py [--demo] [-v]` | The terminal UI (`tui.py`), the one agent by default. |
+| `AI_CAD_AGENT=pipeline python pipeline.py` | The ten-agent pipeline instead. |
 
 `/cad` says which CAD a design is built in (Athena's own; asking for Fusion is
 answered with `backend.FUSION_GONE`). The Mac app asks for Athena's own CAD
@@ -60,8 +73,8 @@ The models run on Claude, through the native `anthropic` SDK
 `AI_CAD_EFFORT` picks the model from `providers.ANTHROPIC_MODELS` (low / medium
 / high = Haiku / Sonnet / Opus 5.5; default low) and `AI_CAD_MODEL` pins one.
 NVIDIA's free endpoint, which everything before 2026-11 was measured on, is
-reached only by `AI_CAD_PROVIDER=nvidia` (the pipeline only; the one agent
-needs native tool use). A local mode (`/local`, Ollama) existed until
+reached only by `AI_CAD_PROVIDER=nvidia`; any OpenAI-compatible host is added in
+Settings > Models (`provider_store.py`). A local mode (`/local`, Ollama) existed until
 2026-10-21 and was removed; the `Provider` object it forced is kept, and
 `docs/notes/runtime-and-ui.md` (**A provider is not a model name**) says why.
 
@@ -215,7 +228,8 @@ One line per module. The long per-module reasoning (the TUI chip, the keepawake 
 
 - `backend.py` / `kernel_client.py` / `kernel/` — which CAD a run builds in (always `kernel`; `fusion` is answered with a refusal), Athena's side of the kernel, and the code that runs inside it. `kernel/athena_kernel/pick.py` — selectors: faces, edges and bodies picked by geometry, adjacency and the operation that made them (`docs/notes/action-catalog.md`, last section). `kernel/athena_kernel/core.py` — the general core operations (a profile on any plane or face, extruded, revolved or lofted; holes of every kind; mirror, move, split, offset, thicken, draft, text on a face; since 2026-11-11 `primitive` (sphere, cone, torus), `scale_body` and `helix` (springs, coils, external and internal threads; `tests/test_kernel_solids.py`)), none of them knowing what is being made (`docs/notes/action-catalog.md`, **The core operations**).
 - `llm.py` — **the shared infra** (the CAD bridge, state formatting, the model client, logging, Rich console, review sheet, the kernel `check_script` preflight). `pipeline.py` imports from it; never duplicate.
-- `provider_store.py` — PROVIDERS.md stage 3 (2026-11-20): the model providers a person has added, their keys, and the choice, behind Settings > Models and the message box's model menu. A provider is `anthropic` (Claude, native SDK, models from `providers.ANTHROPIC_MODELS`) or `openai` (anything speaking the OpenAI chat API at a base URL: OpenAI, Ollama, OpenRouter, Gemini's compatibility endpoint, a gateway; `providers.openai_compatible_provider`, one object, vision `None` and `no_think` False on purpose). A new install lists Anthropic, OpenAI, Ollama, OpenRouter and Google Gemini; "Add a provider" is a name, a base URL and an optional key, never code. Kept in `providers.json` and `provider-keys.json` (mode 0600, atomic, never sent back to the app, never logged) in Athena's support folder (`AI_CAD_PROVIDERS_FILE` moves it; the test harness does); `apply_keys` puts a stored key in the variable the provider reads, so the call paths are unchanged, and a key in `.env` still counts (`key_state` says `env`). A provider's models are the ids at `GET <base_url>/models` (`fetch_models`, refreshed on request, typed ids accepted): NO MODEL ID IS WRITTEN IN CODE except Anthropic's. The bridge's `set {provider, model}` (between runs, one agent refused, remembered and restored at hello by `Bridge.restore_provider`), `provider_add` / `provider_edit` / `provider_remove` / `provider_refresh`, answered with `provider_result` and `provider`. **Only the ten-agent pipeline runs on a non-Claude provider**: the one agent, `delegate` and the tree are Claude's native tool use (PROVIDERS.md stage 2, not built). **No live run has been made on any provider but Claude**, no preset's URL has had a live request, and nothing says a given model can finish a design. The keys file is a file, not the Keychain. `tests/test_provider_store.py`, `test_provider_bridge.py`, `gui/Tests/AthenaAppTests/ProviderSettingsTests.swift`.
+- `tool_backend.py` — PROVIDERS.md stage 2 (2026-11-20): one tool-use model turn on whichever provider is in force. The one agent, `delegate` and the tree keep their conversation as Anthropic's content blocks (the neutral shape); `create(client, model, system, tools, messages)` and `read(message)` are `anthropic_client`'s own on Claude and, on any other provider, translate the blocks to chat-completions messages and tools and read the reply back into the same `Turn` (a result becomes a `role: "tool"` message per call id; a picture a model cannot read is dropped with a sentence saying so; arguments that are not valid JSON are answered as a tool error and not run, `ToolCall.error`; `tool_calls` / `stop` / `length` / `content_filter` become `tool_use` / `end_turn` / `max_tokens` / `refusal`; no `max_tokens` is sent). Workers and tree levels run on the model in force on another provider. `ensure_provider` no longer forces Claude. Proved with a scripted local server over real HTTP, the fake CAD (`tests/test_one_agent_openai.py`) and the REAL kernel and gate (`test_kernel_one_agent_openai.py`), and unit tests (`test_tool_backend.py`); **nothing says any real non-Claude model can drive these tools** (a small local model very likely cannot), and no provider but Claude has had a live request.
+- `provider_store.py` — PROVIDERS.md stage 3 (2026-11-20): the model providers a person has added, their keys, and the choice, behind Settings > Models and the message box's model menu. A provider is `anthropic` (Claude, native SDK, models from `providers.ANTHROPIC_MODELS`) or `openai` (anything speaking the OpenAI chat API at a base URL: OpenAI, Ollama, OpenRouter, Gemini's compatibility endpoint, a gateway; `providers.openai_compatible_provider`, one object, vision `None` and `no_think` False on purpose). A new install lists Anthropic, OpenAI, Ollama, OpenRouter and Google Gemini; "Add a provider" is a name, a base URL and an optional key, never code. Kept in `providers.json` and `provider-keys.json` (mode 0600, atomic, never sent back to the app, never logged) in Athena's support folder (`AI_CAD_PROVIDERS_FILE` moves it; the test harness does); `apply_keys` puts a stored key in the variable the provider reads, so the call paths are unchanged, and a key in `.env` still counts (`key_state` says `env`). A provider's models are the ids at `GET <base_url>/models` (`fetch_models`, refreshed on request, typed ids accepted): NO MODEL ID IS WRITTEN IN CODE except Anthropic's. The bridge's `set {provider, model}` (between runs, one agent refused, remembered and restored at hello by `Bridge.restore_provider`), `provider_add` / `provider_edit` / `provider_remove` / `provider_refresh`, answered with `provider_result` and `provider`. **Any provider drives the one agent, `delegate` and the tree through `tool_backend.py`** (below); **no live run has been made on any provider but Claude**, no preset's URL has had a live request, and nothing says a given model can finish a design. The keys file is a file, not the Keychain. `tests/test_provider_store.py`, `test_provider_bridge.py`, `gui/Tests/AthenaAppTests/ProviderSettingsTests.swift`.
 - `anthropic_client.py` / `one_agent.py` — FRONTIER.md §5. The native `anthropic` SDK behind the `Provider` object (tool_use blocks, image blocks, cache breakpoints on the tools and system prompt, streaming, none of `budget_tokens`/sampling/forced `tool_choice`), and ONE agent that takes a turn in place of the lead and the stages when `AI_CAD_AGENT=one`: tools `state`, `measure` (the read-only kernel measurements), `look` (a render as an image block in the tool result; the MCP server offers its own `render` instead), `accept`, one typed tool per catalog action, `check`, `rewind`, `ask_user`, `done` (refused while an acceptance item fails, below), inside `_metered_run` (budget, log, ledger condition `B` and the model). The model table is `providers.ANTHROPIC_MODELS` (`AI_CAD_EFFORT` low/medium/high picks haiku/sonnet/opus-5-5). Claude is the default provider for every agent (2026-11-11); the pipeline stays the default runtime. **No live Anthropic run has been made**: `tests/test_anthropic.py` and `tests/test_one_agent.py` drive a scripted client at the SDK boundary.
 - `acceptance.py` — FRONTIER.md §6.2.1 (MAX-44): the acceptance list that gates the one agent's `done`. The agent declares checkable items with numbers (`accept`); the harness checks each against the state and, for a gap, an overlap or a wall, the read-only kernel measurements; `done` is refused while a measured item fails, naming the item and its number, unless the agent names it in `give_up` with a reason, and a run that gives one up (or builds and never says `done`) ends `not done` in `summary.txt`, the ledger (`items`, `items_passed`, `items_given_up`) and the UI, never `completed`. A `stated` item (a judgement) and a measurement the backend cannot make read NOT MEASURED, never passed and never failed; a re-declared item is reported REVISED with what it first said. Pure functions, no model and no CAD; `tests/test_acceptance.py`, the loop in `test_one_agent`, real kernel numbers in `test_kernel_one_agent`. The pipeline declares no list and is unchanged.
 - `athena_mcp.py` / `mcp_stdio.py` — FRONTIER.md §6.3 (MAX-46): Athena's one-agent toolset as a stdio MCP server, so any MCP client can drive the kernel under the harness's guards (acceptance list for `done`, guarded `script`, `rewind`). The tool specs are `one_agent.tools()` and the handlers `one_agent._Run` (no second copy); `ask_user` is left out, `begin` and `render` are added; a run is `pipeline._metered_run`, ending at an accepted `done` or at disconnect. Kernel only, no API key. `mcp_stdio.py` is the protocol (no `mcp` package), shared with condition K's `benchmark/kernel_mcp.py`. Register it as `python3 athena_mcp.py` in a client's MCP config (FRONTIER.md §6.3). `tests/test_athena_mcp.py`, `test_kernel_athena_mcp.py`.

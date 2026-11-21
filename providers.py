@@ -342,9 +342,20 @@ def provider_selected(raw: str | None = None) -> str:
 
 
 def anthropic_wanted() -> bool:
-    """True unless the environment names the NVIDIA endpoint outright. The one
-    agent needs native tool use, so it is always on Anthropic."""
-    return provider_selected() == ANTHROPIC or agent_selected() == "one"
+    """True unless the environment names the NVIDIA endpoint outright. Which
+    runtime a run uses no longer decides the host: the one agent runs on any
+    provider through `tool_backend.py`."""
+    return provider_selected() == ANTHROPIC
+
+
+def use_one_agent_by_default() -> None:
+    """Make the one agent the runtime of this process unless the environment
+    already names one (`AI_CAD_AGENT=pipeline` is how a person goes back to the
+    ten-agent pipeline, `tree` for the tree). Called by the entry points (the
+    Mac app's bridge and the terminal UI) and by nothing a test imports, so the
+    library's own default, and every test of the pipeline's functions, is
+    unchanged."""
+    os.environ.setdefault(AGENT_ENV, "one")
 
 
 def anthropic_key_set() -> bool:

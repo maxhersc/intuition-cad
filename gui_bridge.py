@@ -397,10 +397,6 @@ class Bridge:
         try:
             if self.worker is not None:
                 raise provider_store.ProviderError("Wait for the run to finish to change the model.")
-            if provider_id != provider_store.ANTHROPIC_ID and providers.agent_selected() == "one":
-                raise provider_store.ProviderError(
-                    "The one agent needs Claude's native tool use: this run is Claude only "
-                    "(AI_CAD_AGENT=one).")
             target = provider_store.select(self.providers_state, provider_id, model)
             llm.use_provider(provider_store.build_provider(target, model))
             if target["kind"] == "anthropic":
@@ -424,8 +420,6 @@ class Bridge:
         try:
             target = provider_store.entry(self.providers_state, active["provider"])
             if target["kind"] == "anthropic" and not active["model"]:
-                return
-            if target["kind"] != "anthropic" and providers.agent_selected() == "one":
                 return
             if not provider_store.ready(target):
                 return
@@ -1229,6 +1223,9 @@ class Bridge:
 
 
 def main() -> None:
+    # The app runs the one agent, not the ten-agent pipeline (the owner's
+    # decision, 2026-11-20); `AI_CAD_AGENT=pipeline` in the environment goes back.
+    providers.use_one_agent_by_default()
     Bridge().serve()
 
 

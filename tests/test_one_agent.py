@@ -692,7 +692,7 @@ try:
     check("a run that never calls done stops at the ceiling and says so",
           len(client.requests) == 2 and "without `done`" in result.text,
           result.text)
-    llm.use_provider(CLOUD)
+    llm.use_provider(providers.anthropic_provider())
     llm._client = None
     os.environ.pop("ANTHROPIC_API_KEY")
     try:
@@ -702,6 +702,17 @@ try:
         said = str(exc)
     check("selecting the agent with no key is a message naming the variable",
           "ANTHROPIC_API_KEY" in said, said)
+    llm.use_provider(CLOUD)
+    llm._client = None
+    os.environ.pop("NVIDIA_API_KEY", None)
+    os.environ.pop("NVIDIA_API_TOKEN", None)
+    try:
+        one_agent.ensure_provider()
+        said = ""
+    except pipeline.PipelineError as exc:
+        said = str(exc)
+    check("the agent runs on whichever provider is in force: another host's missing key is named, not Claude's",
+          "NVIDIA" in said and "ANTHROPIC" not in said and llm.ACTIVE is CLOUD, said)
 
     # ═══════════════════════════════════════════════════════════════════════
     section("the runtime is chosen by AI_CAD_AGENT, and the pipeline is the default")

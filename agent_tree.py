@@ -74,12 +74,24 @@ import types
 from dataclasses import dataclass, field
 
 import anthropic_client as AC
+import tool_backend as TB
 import contract as contract_mod
 import delegate
 import kernel_pool
 import ledger
 import llm
 import providers
+
+
+def tree_models() -> dict:
+    """The model at each level of a tree. On Claude it is `providers.tree_models`
+    (root, lead and worker at their own levels); on any other provider every
+    level runs on the model in force, because another host's cheaper models are
+    not in any table here."""
+    if llm.ACTIVE.kind == "anthropic":
+        return providers.tree_models()
+    return {"root": llm.MODEL, "lead": llm.MODEL, "worker": llm.MODEL}
+
 
 ROOT, LEAD, WORKER = "root", "lead", "worker"
 LIVE = ("running", "waiting")
@@ -471,7 +483,7 @@ class Tree:
                  ctxrun=None, root_own=None):
         self.caps = caps or Caps()
         self._pool = pool
-        self.models = dict(models or providers.tree_models())
+        self.models = dict(models or tree_models())
         self.lock = threading.RLock()
         self.cond = threading.Condition(self.lock)
         self.check_budget = check_budget
@@ -497,7 +509,7 @@ class Tree:
         pl, caps = run.pl, caps_from_env()
         ceiling = getattr(pl.BUDGET, "tokens", None)
         seconds = getattr(pl.BUDGET, "seconds", None) or caps.seconds
-        models = providers.tree_models()
+        models = tree_models()
         models["root"] = llm.MODEL
         tree = cls(caps=caps, models=models,
                    root_tokens=min(caps.tokens, ceiling) if ceiling else caps.tokens,
@@ -796,11 +808,11 @@ class Tree:
                 messages[-1]["content"].append({"type": "text", "text": note})
             with llm.usage_scope(meter):
                 message = llm.call_with_gateway_retry(
-                    lambda: AC.create(client, node.model, system, tool_list,
+                    lambda: TB.create(client, node.model, system, tool_list,
                                       messages, max_tokens),
                     what=f"{node.role} call")
                 llm.note_usage(message)
-            said = AC.read(message)
+            said = TB.read(message)
             self._charge(node, said)
             node.log.append(({"agent": node.id, "role": node.role, "turn": turn,
                               "model": node.model},
@@ -815,6 +827,8 @@ class Tree:
             for call in said.calls:
                 if said.stop_reason == "max_tokens":
                     text, bad = "Your answer was cut off; send it again, smaller.", True
+                elif call.error:
+                    text, bad = call.error, True      # arguments that were not valid JSON
                 else:
                     text, bad = agent.handle(call)
                     node.log.append(({"agent": node.id, "tool": call.name,

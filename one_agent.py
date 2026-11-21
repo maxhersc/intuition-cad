@@ -60,6 +60,7 @@ import json
 import acceptance
 import agent_tree
 import anthropic_client as AC
+import tool_backend as TB
 import delegate
 import design_checks
 import fusion_actions
@@ -138,13 +139,13 @@ def enabled() -> bool:
 
 
 def ensure_provider() -> None:
-    """Make the Anthropic provider the active one, and prove the client builds.
+    """Prove the client of the provider in force builds, whichever it is.
 
-    Raises `llm.PipelineError` (with the key hint) before a run is opened, so a
-    missing key is a message rather than a run that died on its first call.
+    The one agent runs on any provider (`tool_backend.py`), so the provider is
+    left as the person chose it (Settings > Models, `AI_CAD_PROVIDER`). Raises
+    `llm.PipelineError` (with that provider's key hint) before a run is opened,
+    so a missing key is a message rather than a run that died on its first call.
     """
-    if llm.ACTIVE.kind != "anthropic":
-        llm.use_provider(providers.anthropic_provider())
     llm._get_client()
 
 
@@ -809,10 +810,10 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
         state.calls += 1
         with llm.usage_scope(AGENT):
             message = llm.call_with_gateway_retry(
-                lambda: AC.create(client, llm.MODEL, system, tool_list, messages),
+                lambda: TB.create(client, llm.MODEL, system, tool_list, messages),
                 what="agent call")
             llm.note_usage(message)
-        turn_ = AC.read(message)
+        turn_ = TB.read(message)
         state.run.log(AGENT, {"call": state.calls, "model": llm.MODEL},
                       {"stop_reason": turn_.stop_reason,
                        "content": AC.block_dicts(turn_.content),
@@ -834,6 +835,8 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
             if turn_.stop_reason == "max_tokens":
                 text, bad = ("Your answer was cut off before this call finished; "
                              "send it again, smaller.", True)
+            elif call.error:
+                text, bad = call.error, True      # arguments that were not valid JSON
             else:
                 text, bad = state.dispatch(call)
             results.append(AC.tool_result(call.id, _clip(
