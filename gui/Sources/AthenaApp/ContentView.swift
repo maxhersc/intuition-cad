@@ -566,23 +566,21 @@ struct DesignToolbar: ToolbarContent {
         ToolbarSpacer(.flexible)
 
         ToolbarItem {
-            HStack(spacing: 8) {
+            HStack(spacing: 2) {
                 Menu {
                     ForEach(ExportFormat.allCases) { format in
                         Button(format.title) { model.exportPart(as: format) }
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.and.arrow.up").font(.system(size: 12, weight: .medium))
-                        Text("Export")
-                    }
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 14, weight: .regular))
                 }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
-                .buttonStyle(BarCapsuleStyle())
+                .buttonStyle(BarIconStyle())
                 .fixedSize()
                 .disabled(!model.canExport)
                 .help("Export the part as STEP, STL or 3MF")
+                .accessibilityLabel("Export")
                 CommitToolbarButton()
             }
             .background(TitleBarMarker(part: .actions))
@@ -598,6 +596,27 @@ struct DesignToolbar: ToolbarContent {
                 .padding(.trailing, -6)
         }
         .sharedBackgroundVisibility(.hidden)
+    }
+}
+
+/// A title-bar action as a bare icon, no words: no outline and no fill until
+/// the pointer is over it, then a soft rounded square. The name is in its
+/// tooltip and its accessibility label.
+struct BarIconStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(hovering || configuration.isPressed ? Color.primary : Color.secondary)
+            .frame(width: 30, height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.1 : hovering ? 0.06 : 0))
+            )
+            .opacity(enabled ? 1 : 0.4)
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .onHover { hovering = $0 }
     }
 }
 

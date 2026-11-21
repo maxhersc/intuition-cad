@@ -1548,16 +1548,17 @@ struct CommitToolbarButton: View {
         let project = model.commitProject
         let status = model.git.status(for: project?.path)
         Button { open.toggle(); model.refreshCommitStatus() } label: {
-            HStack(spacing: 7) {
-                CommitGlyph().frame(width: 15, height: 15)
-                Text("Commit")
-                if let status, status.repo, status.hasSomethingToCommit {
-                    Circle().fill(Color.primary).frame(width: 6, height: 6)
+            CommitGlyph().frame(width: 16, height: 16)
+                .overlay(alignment: .topTrailing) {
+                    // Something to commit: a dot on the icon, where the word used to carry it.
+                    if let status, status.repo, status.hasSomethingToCommit {
+                        Circle().fill(Color.primary).frame(width: 6, height: 6).offset(x: 5, y: -4)
+                    }
                 }
-            }
         }
-        .buttonStyle(BarCapsuleStyle())
+        .buttonStyle(BarIconStyle())
         .fixedSize()
+        .accessibilityLabel("Commit")
         .disabled(project == nil)
         .help(project == nil ? "This design is in no project"
               : "Commit the changes to \(project?.name ?? "")" + model.shortcuts.hint(.commit))
