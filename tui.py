@@ -43,6 +43,7 @@ from rich.box import ROUNDED
 from rich.console import Console, Group
 from rich.panel import Panel
 from rich.live import Live
+from rich.markup import escape
 from rich.text import Text
 
 import backend
@@ -802,6 +803,8 @@ class Renderer:
         self._stop_live()
         console.print()
         self._note(_flat(ev.get("question", "")), "?")
+        for n, option in enumerate(ev.get("options") or [], 1):
+            console.print(f"    [bold]{n}[/]  {escape(str(option))}")
 
     def _on_pause_answered(self, ev: dict) -> None:
         if self._label:

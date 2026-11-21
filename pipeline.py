@@ -1790,8 +1790,24 @@ def _rules_block() -> str:
     return text
 
 
-def ask_user(question: str) -> str:
+def clean_options(options) -> list[str]:
+    """The choices offered with a question: at most six short, distinct, non-empty
+    strings. Anything else is no choice at all, and the question is asked open."""
+    if not isinstance(options, (list, tuple)):
+        return []
+    seen: list[str] = []
+    for o in options:
+        text = " ".join(str(o).split())[:80]
+        if text and text not in seen:
+            seen.append(text)
+    return seen[:6] if len(seen) >= 2 else []
+
+
+def ask_user(question: str, options=None) -> str:
     """Surface an agent's question to the user, verbatim.
+
+    `options` are choices to offer (buttons in the app, numbers in the terminal);
+    the answer is still free text, so a typed answer always works.
 
     The question itself is DISPLAYED by the renderer, off the `pause` event —
     this only collects the answer. Printing it here as well is the split that
@@ -1821,7 +1837,8 @@ def ask_user(question: str) -> str:
         # the user has to see the question now to answer it.
         if task is not None:
             task.flush()
-        emit("pause", question=question, _now=True)
+        choices = clean_options(options)
+        emit("pause", question=question, _now=True, **({"options": choices} if choices else {}))
         with (_spend.paused() if _spend is not None else contextlib.nullcontext()):
             if _ask_handler is not None:
                 answer = (_ask_handler(question) or "").strip()
@@ -1830,6 +1847,8 @@ def ask_user(question: str) -> str:
                     answer = console.input("  [bold bright_white]›[/] ").strip()
                 except (EOFError, KeyboardInterrupt):
                     answer = ""
+        if choices and answer.isdigit() and 1 <= int(answer) <= len(choices):
+            answer = choices[int(answer) - 1]       # "2" in the terminal means option 2
         given = bool(answer)
         answer = answer or "(no answer given — use your best engineering judgement)"
         emit("pause_answered", answer=answer, _now=True)

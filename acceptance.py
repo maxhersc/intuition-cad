@@ -560,10 +560,12 @@ def report(items: list[dict], results: list[Result]) -> str:
         if t[key]:
             bits.append(f"{t[key]} {word}")
     by_id = {i["id"]: i for i in items}
-    lines = [f"ACCEPTANCE ({t['items']} item{'' if t['items'] == 1 else 's'}): "
-             + ", ".join(bits)]
+    # Markdown: the app draws the summary as a list, and a model reads one
+    # just as well as it read the indented lines.
+    lines = [f"**ACCEPTANCE** ({t['items']} item{'' if t['items'] == 1 else 's'}): "
+             + ", ".join(bits), ""]
     for r in results:
-        line = f"  {_MARK[r.status]} {r.id}: {r.says}"
+        line = f"- {_MARK[r.status]} {r.id}: {r.says}"
         if r.measured:
             line += f" - {r.measured}"
         if r.status == GIVEN_UP:

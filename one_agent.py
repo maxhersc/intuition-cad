@@ -123,13 +123,21 @@ HOW YOU WORK
 - To change a part that already exists, use `rewind` (numbers on the recipe, then
   a replay) rather than building a second copy.
 - Ask the person (`ask_user`) only when a size you cannot choose is missing. A
-  size they did not give is yours to choose; say what you chose.
+  size they did not give is yours to choose; say what you chose. When the answer
+  is one of a few, pass them as `options`.
 - Call `done` when the part is finished, with a plain summary. `done` is REFUSED
   while a measured item fails or a blocking finding is open: fix the part. Do not
   re-declare an item to make it pass; a rewritten item is reported as revised.
   If an item truly cannot be met, name it in `give_up` with the reason: the run
   then ends as NOT DONE, and the report says which item and why.
 - Answer a question that needs no tool in plain text, with no tool call.
+- Your words are drawn as markdown: short paragraphs, `-` lists, `**bold**`, and
+  fenced code for anything the person will copy (a command, a file, a list of
+  numbers). To compare sizes, put a small chart in a fenced block tagged `chart`:
+  {"type": "bar", "title": "Wall thickness", "unit": "mm", "data": [{"label":
+  "side", "value": 3.2, "target": 3}]} (`type` is `bar` or `line`; `target` is
+  optional; at most 12 points). Use one only when the numbers say more than a
+  sentence would.
 """
 
 
@@ -298,9 +306,14 @@ def core_tools() -> list[dict]:
                          "description": "At most 6 changes; see the protocol."}},
              "required": ["changes"]}},
         {"name": "ask_user",
-         "description": "Ask the person one question and wait for the answer.",
+         "description": "Ask the person one question and wait for the answer. "
+                        "When the answer is one of a few, pass them as `options` "
+                        "(2 to 6 short choices): the person taps one, or types "
+                        "something else.",
          "input_schema": {"type": "object", "properties": {
-             "question": {"type": "string"}}, "required": ["question"]}},
+             "question": {"type": "string"},
+             "options": {"type": "array", "items": {"type": "string"}}},
+             "required": ["question"]}},
         {"name": "done",
          "description": "End the run. Refused while a measured acceptance item "
                         "fails or a blocking finding is open. State plainly "
@@ -471,7 +484,9 @@ class _Run:
         question = str(args.get("question") or "").strip()
         if not question:
             return "ask_user needs a `question`.", True
-        return self.pl.ask_user(question), False
+        options = self.pl.clean_options(args.get("options"))
+        return (self.pl.ask_user(question, options) if options
+                else self.pl.ask_user(question)), False
 
     def done(self, args):
         said = str(args.get("summary") or "").strip() or "Done."
@@ -494,7 +509,7 @@ class _Run:
         if not self.ctx.recipe:
             said += " (Nothing was built.)"
         block = acceptance.report(self.items, settled)
-        self.summary = said + ("\n" + block if block else "")
+        self.summary = said + ("\n\n" + block if block else "")
         self.finished = True
         return "Run ended.", False
 
@@ -776,7 +791,7 @@ def _end_word(state, ctx) -> None:
             results = []
         block = acceptance.report(state.items, results)
         if block:
-            state.summary += "\n" + block
+            state.summary += "\n\n" + block
     else:
         results = []
     ctx.acceptance_tally = acceptance.tally(results) if results else {}

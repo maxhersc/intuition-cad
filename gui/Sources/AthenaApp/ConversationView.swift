@@ -207,9 +207,11 @@ struct ItemView: View {
             // Athena's replies are set like what the user types in the
             // message box (17 pt); everything else in the conversation keeps
             // the reading size.
-            Text(LocalizedStringKey(item.text))
+            // Drawn as blocks (paragraphs, lists, headings, code, tables), not
+            // as one inline string: a summary's bullets and its acceptance
+            // list were showing as raw "- " and indented lines.
+            MarkdownBody(text: item.text)
                 .font(.system(size: 15))
-                .textSelection(.enabled)
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .run:
@@ -222,7 +224,8 @@ struct ItemView: View {
             // where it changed, and the line brings the part into sight.
             PartUpdatedRow(item: item, design: design)
         case .question:
-            QuestionCard(question: item.text, answered: item.answered)
+            QuestionCard(question: item.text, answered: item.answered, options: item.options ?? [],
+                         onPick: { model.send($0) })
         case .error:
             ErrorCard(message: item.text)
         case .notice:
@@ -403,6 +406,9 @@ struct MessageActionStyle: ButtonStyle {
 struct QuestionCard: View {
     let question: String
     let answered: Bool
+    /// The choices to tap; typing an answer in the message box still works.
+    var options: [String] = []
+    var onPick: (String) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -420,9 +426,31 @@ struct QuestionCard: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
+            if !answered && !options.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { n, option in
+                        Button { onPick(option) } label: {
+                            HStack(spacing: 10) {
+                                Text("\(n + 1)")
+                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 20, height: 20)
+                                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Ground.line))
+                                Text(option).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 8)
+                            .background(Ground.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Ground.line))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.bottom, 14)
+            }
         }
         .card()
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: answered || options.isEmpty ? .combine : .contain)
     }
 }
 
@@ -534,7 +562,7 @@ struct StageCard: View {
     /// the marks line up down the card.
     static let markColumn: CGFloat = 24
     /// Stage names sit in one column, so the results line up as a table does.
-    static let nameColumn: CGFloat = 108
+    static let nameColumn: CGFloat = 148
 
     var body: some View {
         card

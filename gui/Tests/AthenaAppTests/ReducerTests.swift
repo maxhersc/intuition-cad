@@ -75,6 +75,18 @@ struct ReducerTests {
         #expect(questions.first?.text.contains("bolt pattern") == true)
     }
 
+    @Test func aQuestionWithChoicesKeepsThemAndOneChoiceIsNone() {
+        let model = AppModel()
+        let id = UUID()
+        model.designs = [Design(id: id, name: "Hi", status: .running)]
+        model.busySession = id
+        let sid = id.uuidString
+        model.apply(["kind": "pause", "session": sid, "question": "Which finish?", "options": ["Matte", "Glossy"]])
+        model.apply(["kind": "pause", "session": sid, "question": "And?", "options": ["Only one"]])
+        let qs = model.designs[0].items.filter { $0.kind == .question }
+        #expect(qs.count == 2 && qs[0].options == ["Matte", "Glossy"] && qs[1].options == nil)
+    }
+
     @Test func thePlanBecomesNumberedStepsWithTheirActions() throws {
         let (_, design) = try Self.replayed()
         let redesign = try #require(design.currentRun?.stages.first { $0.name == "Redesign" })

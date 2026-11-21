@@ -319,4 +319,10 @@ if True:
     check("the digest names the failing item and what is not measured yet",
           "failing: ribs (12 faces)" in A.digest(res) and "pretty" in A.digest(res))
     check("an empty list reports nothing", A.report([], []) == "" and A.digest([]) == "")
-raise SystemExit(report(min_checks=92))
+    section("a question offered with choices")
+    import pipeline as P
+    check("two to six distinct short choices are kept, else the question is open",
+          P.clean_options(["a", " b ", "a", ""]) == ["a", "b"]
+          and P.clean_options(["only"]) == [] and P.clean_options("x") == []
+          and len(P.clean_options([str(n) for n in range(10)])) == 6)
+raise SystemExit(report(min_checks=93))

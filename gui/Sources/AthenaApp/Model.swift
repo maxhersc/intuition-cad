@@ -98,6 +98,9 @@ struct Item: Identifiable, Codable, Hashable {
     var mesh: String?
     var run: Run?
     var answered = false
+    /// The choices offered with a question (`ask_user`'s `options`), shown as
+    /// buttons. Optional so designs saved before they existed still decode.
+    var options: [String]?
     /// The `@` references in a user message that named something real, as they
     /// were written, so the bubble can draw them apart. Optional so designs
     /// saved before @ existed still decode.
@@ -1397,7 +1400,9 @@ final class AppModel {
                 designs[i].items.append(Item(kind: .notice, text: text))
             }
         case "pause":
-            designs[i].items.append(Item(kind: .question, text: e["question"] as? String ?? ""))
+            var question = Item(kind: .question, text: e["question"] as? String ?? "")
+            question.options = (e["options"] as? [String]).flatMap { $0.count >= 2 ? Array($0.prefix(6)) : nil }
+            designs[i].items.append(question)
             designs[i].status = .waiting
         case "pause_answered":
             if let q = designs[i].items.lastIndex(where: { $0.kind == .question && !$0.answered }) {

@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 /// A GitHub comment, pull request or release body as GitHub draws it, not as
 /// its source. Bots write these in GitHub-flavoured markdown mixed with HTML:
@@ -12,6 +13,8 @@ enum GitMarkdown {
         case heading(Int, String)
         case list([Item])
         case code(String)
+        /// A fenced block tagged `chart`, drawn as a small chart (`ChartSpec`).
+        case chart(ChartSpec)
         case quote([Block])
         case table(header: [String], rows: [[String]])
         case details(summary: String, body: [Block])
@@ -105,13 +108,19 @@ enum GitMarkdown {
             if t.hasPrefix("```") || t.hasPrefix("~~~") {
                 endParagraph()
                 let f = String(t.prefix(3))
+                let info = t.dropFirst(3).trimmingCharacters(in: .whitespaces).lowercased()
                 var code: [String] = []
                 i += 1
                 while i < lines.count, !lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(f) {
                     code.append(lines[i]); i += 1
                 }
                 i += 1
-                blocks.append(.code(code.joined(separator: "\n")))
+                let body = code.joined(separator: "\n")
+                if info == "chart", let spec = ChartSpec.parse(body) {
+                    blocks.append(.chart(spec))
+                } else {
+                    blocks.append(.code(body))
+                }
                 continue
             }
             if let m = t.wholeMatch(of: /(#{1,6})\s+(.*?)\s*#*/) {
@@ -335,12 +344,9 @@ private struct BlockView: View {
                 }
             }
         case .code(let s):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(s).font(.system(size: 12, design: .monospaced)).padding(10)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Ground.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ground.line))
+            CodeBlock(code: s)
+        case .chart(let spec):
+            ChartBlock(spec: spec)
         case .quote(let inner):
             BlockList(blocks: inner)
                 .foregroundStyle(.secondary)
@@ -419,4 +425,132 @@ private struct MarkdownTable: View {
 extension EnvironmentValues {
     /// Draws every `<details>` fold open (the tests, to see what is inside).
     @Entry var foldsStartOpen = false
+}
+
+/// A code block with a Copy button: the code is what the person came for, so
+/// one click puts exactly it on the pasteboard.
+struct CodeBlock: View {
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(code)
+                .font(.system(size: 12, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(.leading, 10).padding(.vertical, 10).padding(.trailing, 64)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ground.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ground.line))
+        .overlay(alignment: .topTrailing) {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(code, forType: .string)
+                copied = true
+                Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    Text(copied ? "Copied" : "Copy")
+                }
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Ground.chat.opacity(0.9), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Ground.line))
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+            .accessibilityLabel(copied ? "Copied" : "Copy code")
+        }
+    }
+}
+
+/// What a ```chart block says: a title, a unit and up to `maxPoints` labelled
+/// values, each with an optional target (a measured size against its aim).
+/// Anything that does not parse stays an ordinary code block.
+struct ChartSpec: Equatable {
+    enum Kind: String { case bar, line }
+    struct Point: Equatable { var label: String; var value: Double; var target: Double? }
+
+    static let maxPoints = 12
+
+    var kind: Kind
+    var title: String?
+    var unit: String?
+    var points: [Point]
+
+    static func parse(_ json: String) -> ChartSpec? {
+        guard let data = json.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = root["data"] as? [[String: Any]] else { return nil }
+        var points: [Point] = []
+        for row in rows.prefix(maxPoints) {
+            guard let label = row["label"].map({ "\($0)" }),
+                  let value = (row["value"] as? NSNumber)?.doubleValue, value.isFinite else { return nil }
+            let target = (row["target"] as? NSNumber)?.doubleValue
+            points.append(Point(label: label, value: value, target: target?.isFinite == true ? target : nil))
+        }
+        guard !points.isEmpty else { return nil }
+        let kind = Kind(rawValue: (root["type"] as? String ?? "bar").lowercased()) ?? .bar
+        return ChartSpec(kind: kind, title: root["title"] as? String,
+                         unit: root["unit"] as? String, points: points)
+    }
+}
+
+/// A little chart, in the ink colour like everything else in the app.
+struct ChartBlock: View {
+    let spec: ChartSpec
+
+    private func number(_ v: Double) -> String {
+        let s = v == v.rounded() ? String(Int(v)) : String(format: "%.2f", v)
+        return spec.unit.map { "\(s) \($0)" } ?? s
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title = spec.title, !title.isEmpty {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            }
+            switch spec.kind {
+            case .bar:
+                Chart(spec.points, id: \.label) { p in
+                    BarMark(x: .value("Value", p.value), y: .value("Item", p.label), height: .fixed(14))
+                        .foregroundStyle(Color.primary.opacity(0.75))
+                        .cornerRadius(3)
+                        .annotation(position: .trailing, spacing: 4) {
+                            Text(number(p.value)).font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                    if let t = p.target {
+                        PointMark(x: .value("Target", t), y: .value("Item", p.label))
+                            .symbol(.diamond).symbolSize(40)
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+                .chartXAxis(.hidden)
+                .frame(height: CGFloat(spec.points.count) * 28 + 6)
+            case .line:
+                Chart(spec.points, id: \.label) { p in
+                    LineMark(x: .value("Item", p.label), y: .value("Value", p.value))
+                        .foregroundStyle(Color.primary.opacity(0.75))
+                        .interpolationMethod(.monotone)
+                    PointMark(x: .value("Item", p.label), y: .value("Value", p.value))
+                        .foregroundStyle(Color.primary.opacity(0.75)).symbolSize(28)
+                }
+                .chartYAxis { AxisMarks(position: .leading) }
+                .frame(height: 120)
+            }
+            if spec.points.contains(where: { $0.target != nil }) {
+                Text("◆ target").font(.system(size: 11)).foregroundStyle(.tertiary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ground.raised, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ground.line))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(([spec.title ?? "Chart"] + spec.points.map { "\($0.label) \(number($0.value))" })
+            .joined(separator: ", "))
+    }
 }

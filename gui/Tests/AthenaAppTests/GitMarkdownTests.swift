@@ -67,6 +67,44 @@ struct GitMarkdownTests {
         #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
     }
 
+    /// The agent's closing message (2026-11-21): dashes and the acceptance
+    /// lines were drawn as raw text in the chat.
+    @Test func agentSummaryIsParagraphsAndLists() {
+        let blocks = GitMarkdown.blocks("""
+        Built a stand.
+
+        Key dimensions:
+        - Overall size: 150 mm
+        - Slot: 12.2 mm wide
+
+        **ACCEPTANCE** (2 items): 1 passed, 1 not measured
+
+        - PASS single_body: one solid - 1 body
+        - NOT MEASURED slot: a judgement
+        """)
+        #expect(blocks.count == 5)
+        guard case .list(let dims) = blocks[2], case .list(let acc) = blocks[4] else {
+            Issue.record("bullets are not lists"); return
+        }
+        #expect(dims.count == 2 && acc.count == 2)
+        #expect(dims[0].marker == "•")
+    }
+
+    @Test func chartBlockBecomesAChartAndBadOnesStayCode() {
+        let good = GitMarkdown.blocks("""
+        ```chart
+        {"type": "bar", "title": "Walls", "unit": "mm", "data": [{"label": "a", "value": 3.2, "target": 3}, {"label": "b", "value": 4}]}
+        ```
+        """)
+        guard case .chart(let spec) = good[0] else { Issue.record("not a chart"); return }
+        #expect(spec.kind == .bar && spec.unit == "mm" && spec.points.count == 2)
+        #expect(spec.points[0].target == 3 && spec.points[1].target == nil)
+        let bad = GitMarkdown.blocks("```chart\nnot json\n```\n\n```chart\n{\"data\": []}\n```")
+        #expect(bad == [.code("not json"), .code("{\"data\": []}")])
+        let many = (0..<20).map { "{\"label\": \"p\($0)\", \"value\": \($0)}" }.joined(separator: ",")
+        #expect(ChartSpec.parse("{\"type\": \"line\", \"data\": [\(many)]}")?.points.count == ChartSpec.maxPoints)
+    }
+
     @Test func blocksOfAnOrdinaryBody() {
         let blocks = GitMarkdown.blocks("""
         ## Summary
