@@ -566,7 +566,13 @@ struct DesignToolbar: ToolbarContent {
         ToolbarSpacer(.flexible)
 
         ToolbarItem {
-            HStack(spacing: 2) {
+            // The three icons (download, commit, the part's toggle) are ONE
+            // item: each is its glyph with 7 pt either side
+            // (`BarIconStyle.inset`) and 4 pt between them, so the glyphs are
+            // 18 pt apart, the same 18 pt the toggle's glyph is from the top
+            // of the window and from its right edge (measured on the built
+            // app). Separate toolbar items were spaced by the system instead.
+            HStack(spacing: 4) {
                 Menu {
                     ForEach(ExportFormat.allCases) { format in
                         Button(format.title) { model.exportPart(as: format) }
@@ -582,18 +588,14 @@ struct DesignToolbar: ToolbarContent {
                 .help("Export the part as STEP, STL or 3MF")
                 .accessibilityLabel("Export")
                 CommitToolbarButton()
+                // Where the part is shown: beside the chat, full, its own window, hidden.
+                DesignPaneToggle()
             }
             .background(TitleBarMarker(part: .actions))
-        }
-        .sharedBackgroundVisibility(.hidden)
-
-        // Where the part is shown: beside the chat, full, its own window, hidden.
-        ToolbarItem {
-            DesignPaneToggle()
-                // The symbol sits as far from the window's right edge as it
-                // does from its top (about 14 pt, measured on the built app);
-                // the toolbar's own trailing margin leaves it further in.
-                .padding(.trailing, -6)
+            // The last symbol sits as far from the window's right edge as it
+            // does from its top: 18 pt, measured on the built app (it was 9
+            // pt from the edge with a padding of -6).
+            .padding(.trailing, 3)
         }
         .sharedBackgroundVisibility(.hidden)
     }
@@ -603,13 +605,18 @@ struct DesignToolbar: ToolbarContent {
 /// the pointer is over it, then a soft rounded square. The name is in its
 /// tooltip and its accessibility label.
 struct BarIconStyle: ButtonStyle {
+    /// Space either side of the glyph, inside the button: two of them, 14 pt,
+    /// are the distance between neighbouring glyphs in the title bar.
+    static let inset: CGFloat = 7
+
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(hovering || configuration.isPressed ? Color.primary : Color.secondary)
-            .frame(width: 30, height: 28)
+            .padding(.horizontal, Self.inset)
+            .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.1 : hovering ? 0.06 : 0))

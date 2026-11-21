@@ -362,7 +362,8 @@ struct DesignPaneToggle: View {
         } label: {
             PanelGlyph(side: .trailing)
                 .foregroundStyle(shown ? .primary : .secondary)
-                .frame(width: 32, height: 28)
+                .padding(.horizontal, BarIconStyle.inset)
+                .frame(height: 28)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
