@@ -47,6 +47,25 @@ struct StageCardTests {
         return run
     }
 
+    @Test func aTurnThatOnlyTalkedDrawsNoCard() throws {
+        // The one agent opens a run for every turn, a chat reply included.
+        var talk = Run()
+        talk.stages = [Stage(name: "Working on the part", agent: "geometryAgent")]
+        #expect(!talk.madePart)
+        var built = talk
+        built.stages[0].details = [Detail(mark: .done, label: "hole", text: "Ran")]
+        #expect(built.madePart)
+        var moved = talk
+        moved.stages[0].added = 1
+        #expect(moved.madePart)
+        var pictured = talk
+        pictured.renderItem = UUID()
+        #expect(pictured.madePart)
+        #expect(Self.run(live: false).madePart)          // a pipeline run: several stages
+        let source = try SidebarRowTests.source("ConversationView.swift")
+        #expect(source.contains("run.madePart"))
+    }
+
     @Test func onlyTheLastFiveRowsShow() {
         #expect(StageCard.visibleRows == 5)
         let run = Self.run(live: false)

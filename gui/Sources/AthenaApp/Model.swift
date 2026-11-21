@@ -55,6 +55,15 @@ struct Run: Codable, Hashable {
     var removed: Int { stages.reduce(0) { $0 + $1.removed } }
     var seconds: Int { Int((ended ?? .now).timeIntervalSince(started)) }
     var liveIndex: Int? { stages.lastIndex { $0.status == .running } }
+
+    /// Whether the run did anything to the part: a step that ran, a change
+    /// in the timeline, a picture of the result, or several stages (a pipeline
+    /// run). A turn in which the agent only talked has none of these, and the
+    /// chat draws no card for it.
+    var madePart: Bool {
+        renderItem != nil || stages.count > 1
+            || stages.contains { !$0.details.isEmpty || $0.added != 0 || $0.removed != 0 }
+    }
 }
 
 struct Item: Identifiable, Codable, Hashable {
@@ -1404,7 +1413,11 @@ final class AppModel {
                 designs[i].items.append(Item(kind: .text, text: summary))
             }
         case "chat":
-            designs[i].items.append(Item(kind: .text, text: e["text"] as? String ?? ""))
+            // A talking-only turn is a run whose closing summary is the very
+            // reply the bridge then sends as `chat`: say it once.
+            let text = e["text"] as? String ?? ""
+            if let last = designs[i].items.last, last.kind == .text, last.text == text { break }
+            designs[i].items.append(Item(kind: .text, text: text))
         case "finished":
             finishRun(i, as: .done)
             designs[i].history = Self.history(e["history"])

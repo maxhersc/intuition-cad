@@ -132,10 +132,10 @@ struct ConversationView: View {
 
     /// Athena is working on this design but nothing on screen says so: a chat
     /// turn shows no progress card, so until its reply lands there would be
-    /// nothing. A running pipeline has its own live card and needs no row.
+    /// nothing. A run that has begun on the part has its own live card.
     private var showsThinking: Bool {
         guard model.busySession == design.id, design.status == .running else { return false }
-        if let run = design.currentRun, run.ended == nil { return false }
+        if let run = design.currentRun, run.ended == nil, run.madePart { return false }
         return true
     }
 
@@ -213,7 +213,8 @@ struct ItemView: View {
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .run:
-            if let run = item.run {
+            // No card for a turn in which the agent only talked.
+            if let run = item.run, run.madePart {
                 StageCard(run: run, ticking: design.status == .running && run.ended == nil)
             }
         case .render:
