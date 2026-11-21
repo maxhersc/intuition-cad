@@ -83,6 +83,9 @@ struct ComposerControlsTests {
 
     @Test func aMarkNeverHasABackground() throws {
         #expect(cornerAlpha(ProviderBrand.monogram("Ollama")) == 0, "the monogram is a letter, not a tile")
+        #expect(ProviderBrand.mark(forHost: "").size == NSSize(width: ProviderBrand.size, height: ProviderBrand.size),
+                "a host with no name is a blank of the same size, not a stray letter")
+        #expect(cornerAlpha(ProviderBrand.mark(forHost: "")) == 0)
 
         // The Anthropic file the app ships, read from the source folder.
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

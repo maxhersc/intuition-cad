@@ -58,11 +58,21 @@ enum ProviderBrand {
     /// name for a folder that is the app's own.
     static func mark(forHost host: String, in folder: URL? = logoFolder) -> NSImage {
         let name = key(host)
+        // No maker named: a blank of the same size, so a row lines up and shows
+        // no stray letter.
+        if name.isEmpty { return blank }
         if folder == logoFolder, let kept = cache[name] { return kept }
         let image = logo(forHost: host, in: folder) ?? monogram(host)
         if folder == logoFolder { cache[name] = image }
         return image
     }
+
+    /// Nothing drawn, at the switcher's size.
+    static let blank: NSImage = {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in true }
+        image.isTemplate = true
+        return image
+    }()
 
     /// The first letter of the host on its own, no square or circle behind it
     /// (a template, so it takes the menu's colour). "?" when the host has no
@@ -104,8 +114,11 @@ struct ProviderMark: View {
     let host: String
 
     var body: some View {
-        Image(nsImage: ProviderBrand.mark(forHost: host))
-            .renderingMode(.template)
-            .accessibilityHidden(true)
+        // A host with no name has no maker to show: nothing, not a "?".
+        if !ProviderBrand.key(host).isEmpty {
+            Image(nsImage: ProviderBrand.mark(forHost: host))
+                .renderingMode(.template)
+                .accessibilityHidden(true)
+        }
     }
 }

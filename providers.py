@@ -342,9 +342,20 @@ def provider_selected(raw: str | None = None) -> str:
 
 
 def anthropic_wanted() -> bool:
-    """True unless the environment names the NVIDIA endpoint outright. The one
-    agent needs native tool use, so it is always on Anthropic."""
-    return provider_selected() == ANTHROPIC or agent_selected() == "one"
+    """True unless the environment names the NVIDIA endpoint outright. Which
+    runtime a run uses no longer decides the host: the one agent runs on any
+    provider through `tool_backend.py`."""
+    return provider_selected() == ANTHROPIC
+
+
+def use_one_agent_by_default() -> None:
+    """Make the one agent the runtime of this process unless the environment
+    already names one (`AI_CAD_AGENT=pipeline` is how a person goes back to the
+    ten-agent pipeline, `tree` for the tree). Called by the entry points (the
+    Mac app's bridge and the terminal UI) and by nothing a test imports, so the
+    library's own default, and every test of the pipeline's functions, is
+    unchanged."""
+    os.environ.setdefault(AGENT_ENV, "one")
 
 
 def anthropic_key_set() -> bool:
@@ -396,4 +407,52 @@ def anthropic_provider(env: Mapping[str, str] | None = None,
         kind="anthropic",
         effort=effort,
         research_model=research,
+    )
+
+
+def openai_compatible_provider(pid: str, host: str, base_url: str, model: str,
+                               key_env: tuple[str, ...] = (),
+                               env: Mapping[str, str] | None = None) -> Provider:
+    """Any host that speaks the OpenAI chat-completions API (PROVIDERS.md).
+
+    One object for OpenAI, Ollama, LM Studio, OpenRouter, Gemini's compatibility
+    endpoint and a company's own gateway, because what differs between them is a
+    base URL, a key and a model id, and those are the person's to supply
+    (`provider_store.py`). Every role runs on *model*: the stages are not routed
+    to different models on a host nothing has been measured on.
+
+    **NO VISION, ON PURPOSE.** `vision_model=None` is a value, not a failure
+    (see this module's docstring): whether a given model reads images is a fact
+    about that model that nothing here can know, and attempting a call that cannot
+    succeed is the bill run `20260813_233134` paid. A render is therefore reviewed
+    from the numbers alone on these hosts until a person says otherwise.
+    `no_think` is False: `/no_think` is an NVIDIA reasoning-model contract and
+    would be a stray system turn on every call anywhere else.
+
+    The retry budget is the same SDK-level one the Anthropic provider has
+    (`AI_CAD_MODEL_RETRIES`, `AI_CAD_MODEL_TIMEOUT`), with the harness's gateway
+    layer on top; a local model that takes minutes to answer wants the long
+    timeout, which is why it is 600 s and not the hosted gateway's 300.
+    """
+    if env is None:
+        env = {"AI_CAD_MODEL_RETRIES": os.environ.get("AI_CAD_MODEL_RETRIES") or "",
+               "AI_CAD_MODEL_TIMEOUT": os.environ.get("AI_CAD_MODEL_TIMEOUT") or "",
+               "AI_CAD_GATEWAY_RETRY_WAITS": os.environ.get("AI_CAD_GATEWAY_RETRY_WAITS") or ""}
+    return Provider(
+        name=pid,
+        host=host,
+        base_url=base_url.rstrip("/"),
+        model=model,
+        code_model=model,
+        review_model=model,
+        vision_model=None,
+        no_think=False,
+        max_retries=int(env.get("AI_CAD_MODEL_RETRIES") or "2"),
+        timeout=float(env.get("AI_CAD_MODEL_TIMEOUT") or "600"),
+        gateway_retry_waits=gateway_retry_waits(env.get(GATEWAY_RETRY_ENV) or None),
+        key_env=tuple(key_env),
+        key_hint=(f"No key for {host}. Add it in Settings > Models." if key_env else ""),
+        kind="openai",
+        effort="",
+        research_model="",
     )

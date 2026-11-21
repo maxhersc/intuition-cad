@@ -35,6 +35,14 @@ if not os.environ.get("AI_CAD_LOG_DIR"):
 # The user's own parts library (`parts_library.user_parts_dir`) is read by every
 # lookup. A test must never read the developer's real one, so it is an empty
 # folder of the suite's own unless a module names another.
+# The model providers and their keys (`provider_store.py`) are the person's own,
+# in Athena's support folder. A test must never read their real list or write a
+# fixture's key beside it, so the file is in a folder of the suite's own.
+if not os.environ.get("AI_CAD_PROVIDERS_FILE"):
+    _providers_dir = tempfile.mkdtemp(prefix="athena-test-providers-")
+    os.environ["AI_CAD_PROVIDERS_FILE"] = os.path.join(_providers_dir, "providers.json")
+    atexit.register(shutil.rmtree, _providers_dir, ignore_errors=True)
+
 if not os.environ.get("AI_CAD_USER_PARTS"):
     _user_parts = tempfile.mkdtemp(prefix="athena-test-parts-")
     os.environ["AI_CAD_USER_PARTS"] = _user_parts

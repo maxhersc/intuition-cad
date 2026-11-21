@@ -36,12 +36,14 @@ scripted model at the SDK boundary, and the fork by the real kernel.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
 from dataclasses import dataclass, field
 
 import anthropic_client as AC
+import tool_backend as TB
 import design_checks
 import fusion_actions
 import kernel_pool
@@ -139,6 +141,16 @@ def tool() -> dict:
                                           "(default: the one you are working on)."}},
                 "required": ["kind", "instruction"]}}},
             "required": ["tasks"]}}
+
+
+def worker_model() -> str:
+    """The model a worker runs on: Claude's cheap one on Claude (or the one
+    `AI_CAD_WORKER_MODEL` names), and on any other provider the model in force,
+    because another host's cheap model is not something this table knows."""
+    named = (os.environ.get("AI_CAD_WORKER_MODEL") or "").strip()
+    if named or llm.ACTIVE.kind == "anthropic":
+        return providers.worker_model()
+    return llm.MODEL
 
 
 def enabled() -> bool:
@@ -476,11 +488,11 @@ def _converse(worker: _Worker, opening: str, client, pl) -> None:
         res.turns = turn
         with llm.usage_scope(f"{ledger.WORKER_AGENT_PREFIX}{task.kind}"):
             message = llm.call_with_gateway_retry(
-                lambda: AC.create(client, worker.model, WORKER_SYSTEM, tools,
+                lambda: TB.create(client, worker.model, WORKER_SYSTEM, tools,
                                   messages, WORKER_MAX_TOKENS),
                 what="worker call")
             llm.note_usage(message)
-        said = AC.read(message)
+        said = TB.read(message)
         res.log.append(({"worker": task.n, "kind": task.kind, "turn": turn,
                          "model": worker.model},
                         {"stop_reason": said.stop_reason,
@@ -492,6 +504,8 @@ def _converse(worker: _Worker, opening: str, client, pl) -> None:
         for call in said.calls:
             if said.stop_reason == "max_tokens":
                 text, bad = "Your answer was cut off; send it again, smaller.", True
+            elif call.error:
+                text, bad = call.error, True      # arguments that were not valid JSON
             else:
                 text, bad = worker.handle(call)
                 res.log.append(({"worker": task.n, "tool": call.name,
@@ -573,7 +587,7 @@ def handle(run, args: dict) -> tuple[str, bool]:
     tasks, problem = _tasks(args, pl_pool.size, getattr(run.ctx, "delegated", 0))
     if problem:
         return f"REFUSED: {problem}", True
-    client, model = llm._get_client(), providers.worker_model()
+    client, model = llm._get_client(), worker_model()
     run.ctx.delegated = getattr(run.ctx, "delegated", 0) + len(tasks)
     run.ctx.worker_model = model
     results: list[Result | None] = [None] * len(tasks)

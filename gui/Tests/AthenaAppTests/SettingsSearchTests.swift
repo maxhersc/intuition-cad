@@ -14,7 +14,8 @@ struct SettingsSearchTests {
     }
 
     @Test func wordsFindTheSettingsTheyName() {
-        #expect(Self.titles("anth key") == ["Anthropic API key"])
+        #expect(Self.titles("anth key") == ["Model providers"], "the keys are on the providers")
+        #expect(Self.titles("openai") == ["Model providers", "Add a model provider"], "OpenAI is a provider, and what Add takes")
         #expect(Self.titles("python") == ["Python"])
         #expect(Self.titles("PYTHÖN") == ["Python"], "case and accents do not matter")
         #expect(Self.titles("sleep") == ["Keep the Mac awake while a design runs"])
@@ -61,7 +62,7 @@ struct SettingsSearchTests {
     @Test func thePanesDrawTheIndexesTitles() throws {
         let source = try String(contentsOf: ShortcutTests.sources.appendingPathComponent("SettingsView.swift"),
                                 encoding: .utf8)
-        for name in ["projectFolder", "python", "restart", "keepAwake", "modelsInUse", "apiKey", "kernel"] {
+        for name in ["projectFolder", "python", "restart", "keepAwake", "providers", "addProvider", "kernel"] {
             #expect(source.contains("SettingsIndex.\(name).title"), "\(name)'s row is drawn from the index")
             #expect(source.contains(".\(name)]") || source.contains(".\(name),") || source.contains("entry: .\(name)"),
                     "\(name)'s row is hidden by the search")

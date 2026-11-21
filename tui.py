@@ -2328,6 +2328,9 @@ def main(pipeline=None) -> None:
     """
     import argparse
     import sys
+    # The terminal runs the one agent too; `AI_CAD_AGENT=pipeline` goes back.
+    import providers
+    providers.use_one_agent_by_default()
     if pipeline is None:                      # `python tui.py`
         import pipeline as pipeline_module
         pipeline = pipeline_module

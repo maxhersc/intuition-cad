@@ -153,6 +153,10 @@ class ToolCall:
     id: str
     name: str
     input: dict
+    #: Set when the call cannot be run as sent: arguments that were not valid JSON
+    #: (`tool_backend`, on a provider whose arguments arrive as a string). The
+    #: loop answers it with this sentence as the tool's error and runs nothing.
+    error: str = ""
 
 
 @dataclass

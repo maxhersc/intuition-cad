@@ -4,9 +4,11 @@ import SwiftUI
 //
 // A model switcher in the box's bottom row, left of the send button, and under
 // the box the git branch of the project the chat is in, as a menu (switch,
-// new branch). The model is Claude's three levels (`providers.EFFORTS`:
-// Haiku, Sonnet, Opus), named from the table the pipeline reports, never
-// written here; it can be changed between runs, and is remembered. The branch
+// new branch). The menu has a section for every provider that is ready (a key
+// where one is needed, and models: Settings > Models adds them), Claude's three
+// levels (`providers.EFFORTS`: Haiku, Sonnet, Opus) among them and every other
+// provider's models as that provider lists them, never written here. It can be
+// changed between runs, and the pipeline remembers the choice. The branch
 // is shown only when the project folder is a git repository, and cannot be
 // switched while a run is going: a switch rewrites design files.
 
@@ -39,6 +41,25 @@ struct ModelLevel: Equatable, Identifiable {
     }
 }
 
+/// One model in the menu: which provider serves it and what to call it.
+struct ModelChoice: Equatable, Identifiable {
+    var provider: String
+    var providerName: String
+    var model: String
+    var title: String
+    var detail: String = ""
+    /// Set for Claude's levels, for a pipeline that still takes `effort`.
+    var effort: String?
+    var id: String { provider + "\u{1F}" + model }
+}
+
+/// A provider's models in the menu, under its name.
+struct ModelSection: Identifiable, Equatable {
+    var id: String
+    var name: String
+    var choices: [ModelChoice]
+}
+
 extension AppModel {
     static let effortKey = "athena.modelEffort"
 
@@ -47,24 +68,64 @@ extension AppModel {
         UserDefaults.standard.string(forKey: Self.effortKey)
     }
 
-    /// Choose a level: the pipeline switches between runs and answers with
-    /// `provider`.
-    func chooseModel(_ level: ModelLevel) {
-        UserDefaults.standard.set(level.effort, forKey: Self.effortKey)
-        bridge.send(["cmd": "set", "effort": level.effort])
+    /// The menu's sections: every provider that is ready, each with its models.
+    /// A pipeline that has not described its providers (an older bridge) is
+    /// one section of Claude's levels.
+    var modelSections: [ModelSection] {
+        if providerList.isEmpty {
+            guard !providerLevels.isEmpty else { return [] }
+            return [ModelSection(id: "anthropic", name: providerHost.isEmpty ? "Anthropic" : providerHost,
+                                 choices: providerLevels.map {
+                                     ModelChoice(provider: "anthropic", providerName: providerHost, model: $0.model,
+                                                 title: $0.title, detail: $0.detail, effort: $0.effort)
+                                 })]
+        }
+        return providerList.compactMap { p in
+            guard (p.ready || p.id == activeProviderID), !p.models.isEmpty else { return nil }
+            return ModelSection(id: p.id, name: p.name, choices: p.models.map { m in
+                if let effort = m.effort {
+                    let level = ModelLevel(effort: effort, model: m.id, host: p.name)
+                    return ModelChoice(provider: p.id, providerName: p.name, model: m.id, title: level.title,
+                                       detail: level.detail, effort: effort)
+                }
+                return ModelChoice(provider: p.id, providerName: p.name, model: m.id, title: m.id)
+            })
+        }
     }
 
-    /// The bridge has just said what it is running: if the user chose another
-    /// level in an earlier session, put it back (once).
+    /// The id of the choice in force, for the menu's check mark.
+    var selectedModelID: String {
+        (activeProviderID.isEmpty ? "anthropic" : activeProviderID) + "\u{1F}" + providerModel
+    }
+
+    /// Choose a model of any provider: the pipeline switches between runs,
+    /// remembers the choice, and answers with `provider`.
+    func chooseModel(_ choice: ModelChoice) {
+        if let effort = choice.effort {
+            UserDefaults.standard.set(effort, forKey: Self.effortKey)
+        }
+        if providerList.isEmpty, let effort = choice.effort {
+            bridge.send(["cmd": "set", "effort": effort])
+        } else {
+            bridge.send(["cmd": "set", "provider": choice.provider, "model": choice.model])
+        }
+    }
+
+    /// The bridge has just said what it is running. The pipeline now remembers
+    /// the choice itself, so this only puts back the Claude level chosen in an
+    /// earlier session (kept in UserDefaults, and written by every Claude
+    /// choice since): when Claude is in force and is not that level. It does
+    /// nothing while another provider is in use.
     func restoreSavedEffort() {
-        guard !providerPinned, let saved = savedEffort, saved != providerEffort,
+        let claudeInForce = providerList.isEmpty || activeProviderID == "anthropic"
+        guard !providerPinned, claudeInForce, let saved = savedEffort, saved != providerEffort,
               providerLevels.contains(where: { $0.effort == saved }), busySession == nil else { return }
         bridge.send(["cmd": "set", "effort": saved])
     }
 
-    /// The switcher is shown: Claude with a table of levels, and no model
-    /// pinned by `AI_CAD_MODEL`.
-    var canChooseModel: Bool { !providerLevels.isEmpty && !providerPinned }
+    /// The switcher is shown: some provider has models to offer, and no model
+    /// is pinned by `AI_CAD_MODEL`.
+    var canChooseModel: Bool { !modelSections.isEmpty && !providerPinned }
 
     var providerLevelTitle: String {
         providerLevels.first { $0.effort == providerEffort }?.title
@@ -79,26 +140,30 @@ struct ModelMenu: View {
     var body: some View {
         if model.canChooseModel {
             Menu {
-                // A picker, not buttons, so a row can carry the company's mark
-                // AND the system's own check beside the chosen one.
-                Section("Model") {
-                    Picker("Model", selection: Binding(
-                        get: { model.providerEffort },
-                        set: { effort in
-                            if let level = model.providerLevels.first(where: { $0.effort == effort }),
-                               level.effort != model.providerEffort { model.chooseModel(level) }
-                        })) {
-                        ForEach(model.providerLevels) { level in
-                            Label {
-                                Text("\(level.title) · \(level.detail)")
-                            } icon: {
-                                Image(nsImage: ProviderBrand.mark(forHost: level.host))
+                // A picker per provider, not buttons, so a row can carry the
+                // company's mark AND the system's own check beside the chosen one.
+                ForEach(model.modelSections) { section in
+                    Section(section.name) {
+                        Picker(section.name, selection: Binding(
+                            get: { model.selectedModelID },
+                            set: { id in
+                                if let choice = section.choices.first(where: { $0.id == id }),
+                                   choice.id != model.selectedModelID { model.chooseModel(choice) }
+                            })) {
+                            ForEach(section.choices) { choice in
+                                Label {
+                                    Text(choice.detail.isEmpty ? choice.title : "\(choice.title) · \(choice.detail)")
+                                } icon: {
+                                    // An Image itself, not a view around one: a menu
+                                    // row only takes an image as its icon.
+                                    Image(nsImage: ProviderBrand.mark(forHost: choice.providerName))
+                                }
+                                .tag(choice.id)
                             }
-                            .tag(level.effort)
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
                 }
             } label: {
                 // The maker's mark, the name and the arrow. The arrow is drawn
@@ -107,14 +172,14 @@ struct ModelMenu: View {
                 // label of several views; a borderless menu flattens it to one
                 // title and one image and moved the arrow to the left.)
                 HStack(spacing: 5) {
-                    ProviderMark(host: model.providerLevels.first { $0.effort == model.providerEffort }?.host
-                                 ?? model.providerHost)
-                    Text(model.providerLevelTitle)
+                    ProviderMark(host: model.providerHost)
+                    Text(model.providerLevelTitle).lineLimit(1).truncationMode(.middle)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
                 }
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: 240)
                 .contentShape(Rectangle())
             }
             .menuStyle(.button)
