@@ -132,10 +132,18 @@ def _assistant(blocks: list) -> dict:
             texts.append(str(_get(block, "text", "") or ""))
         elif kind == "tool_use":
             raw = _get(block, "input", {})
-            calls.append({"id": str(_get(block, "id", "")), "type": "function",
-                          "function": {"name": str(_get(block, "name", "")),
-                                       "arguments": json.dumps(raw if isinstance(raw, dict) else {},
-                                                               ensure_ascii=False)}})
+            call = {"id": str(_get(block, "id", "")), "type": "function",
+                    "function": {"name": str(_get(block, "name", "")),
+                                 "arguments": json.dumps(raw if isinstance(raw, dict) else {},
+                                                         ensure_ascii=False)}}
+            # A host's own note on the call, sent back exactly as it came:
+            # Gemini's thinking models put `extra_content.google.thought_signature`
+            # on a call and answer HTTP 400 ("missing a thought_signature")
+            # to the next request if it is not there.
+            extra = _get(block, "extra_content")
+            if isinstance(extra, dict) and extra:
+                call["extra_content"] = extra
+            calls.append(call)
         # a thinking block is Anthropic's: not replayed on another host
     message: dict = {"role": "assistant", "content": "\n".join(t for t in texts if t)}
     if calls:
@@ -248,7 +256,11 @@ def read_chat(response) -> AC.Turn:
         call_id = str(_get(call, "id", "") or f"call_{n}")
         name = str(_get(function, "name", "") or "")
         turn.calls.append(AC.ToolCall(id=call_id, name=name, input=arguments, error=error))
-        blocks.append({"type": "tool_use", "id": call_id, "name": name, "input": arguments})
+        block = {"type": "tool_use", "id": call_id, "name": name, "input": arguments}
+        extra = _get(call, "extra_content")
+        if isinstance(extra, dict) and extra:
+            block["extra_content"] = extra       # kept for `_assistant`, which sends it back
+        blocks.append(block)
     finish = str(_get(choice, "finish_reason", "") or "")
     turn.stop_reason = _STOP.get(finish, finish)
     if turn.calls and turn.stop_reason in ("end_turn", ""):
