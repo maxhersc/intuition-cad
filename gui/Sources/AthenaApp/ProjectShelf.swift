@@ -168,12 +168,13 @@ extension AppModel {
 
 // MARK: - The new-chat screen's shelf
 
-/// Under the message box on the new-chat screen: the project's boards, parts
-/// and notes, as cards in rows. A card's click puts its `@` pill in the box
-/// (a board's opens it too, on its tab).
+/// What the new-chat screen's drawer holds: the project's parts, boards and
+/// notes, as cards in rows. A card's click puts its `@` pill in the box (a
+/// board's opens it too, on its tab) and lets the drawer go (`picked`).
 struct ProjectShelf: View {
     @Environment(AppModel.self) private var model
     let project: Project
+    var picked: () -> Void = {}
 
     private var target: BoardTarget { BoardTarget(project: project.id) }
     private var boards: [Board] { model.boards(in: target).filter { !$0.isBlank } }
@@ -187,14 +188,14 @@ struct ProjectShelf: View {
                 ForEach(shared.components) { card in
                     ShelfCard(title: card.name, detail: card.verified ? card.sizeText : "Unverified numbers",
                               symbol: "shippingbox", warning: !card.verified) {
-                        model.mention(Mention(kind: .component, name: card.name))
+                        model.mention(Mention(kind: .component, name: card.name)); picked()
                     }
                     .help(card.summary.isEmpty ? "Component, made in \(card.madeInName)" : card.summary)
                 }
                 ForEach(built, id: \.design.id) { part in
                     ShelfCard(title: part.design.name, detail: "From a chat", symbol: "cube",
                               image: part.image) {
-                        model.selection = part.design.id
+                        model.selection = part.design.id; picked()
                     }
                     .help("Open the chat that built it")
                 }
@@ -203,11 +204,11 @@ struct ProjectShelf: View {
                 ForEach(boards, id: \.number) { board in
                     ShelfCard(title: board.displayName, detail: board.summary, symbol: "scribble.variable",
                               board: board) {
-                        model.mention(Mention(kind: .board, name: board.displayName))
+                        model.mention(Mention(kind: .board, name: board.displayName)); picked()
                     }
                     .contextMenu {
-                        Button("Open Board") { model.openProjectBoard(board.number) }
-                        Button("Mention in Message") { model.mention(Mention(kind: .board, name: board.displayName)) }
+                        Button("Open Board") { model.openProjectBoard(board.number); picked() }
+                        Button("Mention in Message") { model.mention(Mention(kind: .board, name: board.displayName)); picked() }
                     }
                     .help("Click to mention it; right-click to open it")
                 }
@@ -216,7 +217,7 @@ struct ProjectShelf: View {
                     count: shared.notes.count) {
                 ForEach(shared.notes) { note in
                     ShelfCard(title: note.title, detail: note.path, symbol: "doc.text") {
-                        model.mention(Mention.note(path: note.path, title: note.title))
+                        model.mention(Mention.note(path: note.path, title: note.title)); picked()
                     }
                     .help(note.byAgent ? "Written by an agent" : note.path)
                 }
@@ -301,6 +302,67 @@ struct ShelfCard: View {
         } else {
             Image(systemName: symbol).font(.system(size: 26, weight: .light)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// The arrow at the bottom middle of the new-chat screen. Closed, it is only
+/// the arrow; a click lifts the project's shelf up out of the bottom edge and
+/// the arrow turns to point down, a second click puts it away. The arrow rides
+/// on top of the shelf, so it moves up with it.
+struct ShelfDrawer: View {
+    @Environment(AppModel.self) private var model
+    let project: Project
+    let height: CGFloat
+    @Binding var open: Bool
+    @State private var hovering = false
+
+    static let animation = Animation.smooth(duration: 0.38)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(Self.animation) { open.toggle() }
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(open || hovering ? Color.primary.opacity(0.7) : Color.secondary)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .frame(width: 44, height: 30)
+                    .background(Color.primary.opacity(hovering ? 0.06 : 0), in: .capsule)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .padding(.vertical, 4)
+            .help(open ? "Hide what the project shares" : "Show what the project shares")
+            .accessibilityLabel(open ? "Hide the project's parts, boards and notes"
+                                     : "Show the project's parts, boards and notes")
+            if open {
+                ScrollView {
+                    ProjectShelf(project: project) { withAnimation(Self.animation) { open = false } }
+                        .padding(.leading, ChatMargins.side)
+                        .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
+                        .padding(.top, 6)
+                        .padding(.bottom, 24)
+                        .frame(maxWidth: columnWidth)
+                        .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.never)
+                .frame(height: height)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background(alignment: .top) {
+            UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18, style: .continuous)
+                .fill(Ground.chat)
+                .shadow(color: .black.opacity(0.06), radius: 14, y: -3)
+                .overlay(alignment: .top) {
+                    UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18, style: .continuous)
+                        .strokeBorder(Ground.line, lineWidth: 1)
+                }
+                .opacity(open ? 1 : 0)
         }
     }
 }
