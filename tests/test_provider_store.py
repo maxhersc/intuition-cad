@@ -194,6 +194,55 @@ try:
 except ps.ProviderError as exc:
     check("a provider that needs a key is not asked without one", "key first" in str(exc), exc)
 
+section("only the models that can chat are offered, and the person ticks them")
+gem = [{"id": "models/gemini-chatty"}, {"id": "models/text-embedding-004"}, {"id": "models/imagen-4"},
+       {"id": "models/veo-3"}, {"id": "models/gemini-2-flash-preview-tts"}, {"id": "models/gemini-live-x"},
+       {"id": "models/gemma-3"}, {"id": "models/aqa"}, {"id": "models/gemini-native-audio"}]
+check("embedding, image, video, speech, live and audio ids are left out",
+      ps.fetch_models(e, stub({"data": gem})) == ["gemini-chatty", "gemma-3"], ps.fetch_models(e, stub({"data": gem})))
+check("OpenAI's non-chat ids are left out",
+      ps.fetch_models(e, stub({"data": [{"id": "gpt-x"}, {"id": "whisper-1"}, {"id": "dall-e-3"},
+                                         {"id": "omni-moderation-latest"}, {"id": "text-embedding-3-small"},
+                                         {"id": "gpt-x-realtime"}, {"id": "o-mini"}]})) == ["gpt-x", "o-mini"])
+check("a word inside another is not mistaken (olive is not live)", ps.compatible({"id": "olive-7b"}))
+check("what the host says counts: output that is not text",
+      not ps.compatible({"id": "pic-model", "architecture": {"output_modalities": ["image", "text"]}}))
+check("what the host says counts: no tool calling",
+      not ps.compatible({"id": "no-tools", "supported_parameters": ["temperature"]})
+      and ps.compatible({"id": "with-tools", "supported_parameters": ["tools", "temperature"]}))
+check("what the host says counts: Gemini's generation methods",
+      not ps.compatible({"id": "x", "supportedGenerationMethods": ["embedContent"]})
+      and ps.compatible({"id": "x", "supportedGenerationMethods": ["generateContent"]}))
+check("a nameless row is not a model", not ps.compatible({"id": ""}) and not ps.compatible({"nope": 1}))
+
+state = fresh()
+g = ps.add_provider(state, "Gem", "https://g.example.com/v1")
+check("a new provider has nothing offered and nothing ticked", g["available"] == [] and g["models"] == [])
+ps.set_available(state, "gem", ["a", "b", "c"])
+check("the host's list is what is on offer", g["available"] == ["a", "b", "c"] and g["models"] == [])
+check("with nothing ticked it is not ready, key or not", not ps.ready(g) and ps.describe(state)[-1]["ready"] is False)
+ps.set_key(g, "k")
+check("a key alone does not make it ready", not ps.ready(g))
+ps.set_models(state, "gem", ["b"])
+d = ps.describe(state)[-1]
+check("ticking one makes it ready, and only that one is in the menu",
+      ps.ready(g) and [m["id"] for m in d["models"]] == ["b"] and d["available"] == ["a", "b", "c"], d)
+ps.set_models(state, "gem", ["b", "typed"])
+check("a model typed by hand is ticked and is not pretended to be the host's", "typed" in g["models"] and "typed" not in g["available"])
+ps.set_available(state, "gem", ["a", "b2"])
+check("a refresh drops a ticked model the host stopped listing, keeps a typed one",
+      g["models"] == ["typed"] and g["available"] == ["a", "b2"], g)
+ps.set_key(g, "k")
+ps.clear_key(g)
+roundtrip = ps.load.__globals__["_clean_entry"](json.loads(json.dumps(g)))
+check("what was ticked and what is offered both survive a save", roundtrip["models"] == g["models"] and roundtrip["available"] == g["available"])
+legacy = ps.load.__globals__["_clean_entry"]({"id": "old", "name": "Old", "kind": "openai", "base_url": "https://o.example.com/v1",
+                                               "key_env": ["AI_CAD_KEY_OLD"],
+                                               "models": ["chatty", "text-embedding-x", "imagen-9"]})
+check("a provider saved before the choice existed offers its chat models and has none ticked",
+      legacy["available"] == ["chatty"] and legacy["models"] == [], legacy)
+check("Anthropic has nothing to tick", ps.describe(fresh())[0]["available"] == [])
+
 section("choosing a model")
 state = fresh()
 try:
@@ -273,4 +322,4 @@ if ORIGINAL_ANTHROPIC_KEY is None:
 else:
     os.environ["ANTHROPIC_API_KEY"] = ORIGINAL_ANTHROPIC_KEY
 
-raise SystemExit(report(min_checks=60))
+raise SystemExit(report(min_checks=80))

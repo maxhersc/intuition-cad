@@ -27,7 +27,10 @@ struct ProviderEntry: Equatable, Identifiable {
     /// and missing) or "not_needed".
     var key: String
     var ready: Bool
+    /// The models the person ticked: what the message box's menu offers.
     var models: [ProviderModel]
+    /// What the host offers that can chat (`provider_store.compatible`), to tick from.
+    var available: [String]
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, let name = json["name"] as? String else { return nil }
@@ -43,6 +46,21 @@ struct ProviderEntry: Equatable, Identifiable {
             guard let mid = raw["id"] as? String else { return nil }
             return ProviderModel(id: mid, effort: raw["effort"] as? String)
         }
+        available = json["available"] as? [String] ?? []
+    }
+
+    /// The checklist: what the host offers, then any ticked model it does not
+    /// list (one typed by hand), so every ticked model can be unticked.
+    var choices: [String] {
+        let offered = Set(available)
+        return available + models.map(\.id).filter { !offered.contains($0) }
+    }
+
+    func isChosen(_ name: String) -> Bool { models.contains { $0.id == name } }
+
+    /// The whole choice after one box is ticked or unticked: what is sent.
+    func choice(toggling name: String, on: Bool) -> [String] {
+        models.map(\.id).filter { $0 != name } + (on ? [name] : [])
     }
 
     /// What the key row says, in words.
@@ -85,11 +103,20 @@ extension AppModel {
         bridge.send(["cmd": "provider_refresh", "id": id])
     }
 
-    /// Add a model by name to a provider whose host did not list it.
+    /// Add a model by name to a provider whose host did not list it: it is ticked.
     func addProviderModel(_ provider: ProviderEntry, _ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        bridge.send(["cmd": "provider_edit", "id": provider.id, "models": provider.models.map(\.id) + [trimmed]])
+        setProviderModels(provider, provider.models.map(\.id) + [trimmed])
+    }
+
+    /// Say which of a provider's models are in the model menu.
+    func setProviderModels(_ provider: ProviderEntry, _ ids: [String]) {
+        bridge.send(["cmd": "provider_edit", "id": provider.id, "models": ids])
+    }
+
+    func toggleProviderModel(_ provider: ProviderEntry, _ name: String, on: Bool) {
+        setProviderModels(provider, provider.choice(toggling: name, on: on))
     }
 
     func addProvider(name: String, baseURL: String, key: String) {
@@ -136,6 +163,7 @@ struct ProviderCard: View {
     let provider: ProviderEntry
     @State private var key = ""
     @State private var modelName = ""
+    @State private var filter = ""
 
     private var result: ProviderResult? {
         model.providerResult.flatMap { $0.id == provider.id ? $0 : nil }
@@ -170,13 +198,12 @@ struct ProviderCard: View {
             if provider.kind != "anthropic" {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        Text(provider.models.isEmpty ? "No models yet."
-                             : "\(provider.models.count) model\(provider.models.count == 1 ? "" : "s") available.")
-                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                        Text(modelsLine).font(.system(size: 13)).foregroundStyle(.secondary)
                         Spacer(minLength: 8)
                         Button("Refresh Models") { model.refreshProviderModels(provider.id) }
                             .disabled(!provider.hasKey)
                     }
+                    if !provider.choices.isEmpty { checklist }
                     HStack(spacing: 10) {
                         TextField("Model name", text: $modelName, prompt: Text("Add a model by name"))
                             .settingsField()
@@ -193,9 +220,57 @@ struct ProviderCard: View {
     }
 
     private var summary: String {
-        if provider.ready { return "Ready: its models are in the model menu." }
+        if provider.ready { return "Ready: the models you ticked are in the model menu." }
         if !provider.hasKey { return "Add a key to use it." }
+        if !provider.available.isEmpty { return "Tick the models you want in the model menu." }
         return "Refresh to list its models, or add one by name."
+    }
+
+    private var modelsLine: String {
+        let chosen = provider.models.count
+        if provider.available.isEmpty && chosen == 0 { return "No models yet." }
+        let offered = provider.available.count
+        return "\(chosen) of \(offered) chat model\(offered == 1 ? "" : "s") in the model menu. "
+            + "Embedding, image and speech models are left out."
+    }
+
+    private var shown: [String] {
+        let words = filter.lowercased().split(separator: " ")
+        return provider.choices.filter { name in words.allSatisfy { name.lowercased().contains($0) } }
+    }
+
+    /// The host's chat models, each a check box: ticked ones are in the menu.
+    private var checklist: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                if provider.choices.count > 8 {
+                    TextField("Filter", text: $filter, prompt: Text("Filter the list")).settingsField()
+                }
+                Button("Select All") {
+                    model.setProviderModels(provider, provider.models.map(\.id) + shown.filter { !provider.isChosen($0) })
+                }
+                .disabled(shown.allSatisfy(provider.isChosen))
+                Button("Select None") {
+                    model.setProviderModels(provider, provider.models.map(\.id).filter { !shown.contains($0) })
+                }
+                .disabled(!shown.contains(where: provider.isChosen))
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(shown, id: \.self) { name in
+                        Toggle(isOn: Binding(get: { provider.isChosen(name) },
+                                             set: { model.toggleProviderModel(provider, name, on: $0) })) {
+                            Text(name).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                        }
+                        .toggleStyle(.checkbox)
+                        .tint(.primary)
+                        .accessibilityLabel("Show \(name) in the model menu")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 220)
+        }
     }
 
     private func save() {
