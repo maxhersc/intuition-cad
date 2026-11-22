@@ -511,15 +511,30 @@ final class AppModel {
 
     // MARK: Settings the bridge is launched with
 
+    /// A file the release build carries inside the app (`gui/make-release.sh`):
+    /// `Resources/athena` is the Python half, `Resources/python` its
+    /// interpreter. Nil in a development build, which points at a checkout.
+    static func bundledResource(_ relative: String) -> String? {
+        guard let resources = Bundle.main.resourceURL else { return nil }
+        let path = resources.appendingPathComponent(relative).path
+        return FileManager.default.fileExists(atPath: path) ? path : nil
+    }
+
+    /// What the person chose in Settings wins, then the copy inside the app,
+    /// then the checkout a development build was made from.
     var projectPath: String {
         let stored = UserDefaults.standard.string(forKey: "projectPath") ?? ""
         if !stored.isEmpty { return (stored as NSString).expandingTildeInPath }
+        if let bundled = Self.bundledResource("athena/gui_bridge.py") {
+            return (bundled as NSString).deletingLastPathComponent
+        }
         return Bundle.main.object(forInfoDictionaryKey: "AthenaProjectPath") as? String ?? ""
     }
 
     var pythonPath: String {
         let stored = UserDefaults.standard.string(forKey: "pythonPath") ?? ""
         if !stored.isEmpty { return (stored as NSString).expandingTildeInPath }
+        if let bundled = Self.bundledResource("python/bin/python3") { return bundled }
         return Bundle.main.object(forInfoDictionaryKey: "AthenaPython") as? String ?? "/usr/bin/python3"
     }
 

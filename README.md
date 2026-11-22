@@ -115,6 +115,11 @@ gui/build-app.sh --no-open    # build only
 gui/make-dmg.sh               # gui/build/Athena.dmg, a drag-to-Applications installer
 ```
 
+Those build an app for **this** Mac: it runs the pipeline from this checkout.
+To make one that runs on another Mac, with its own Python and CAD kernel inside
+and nothing to install, use `gui/make-release.sh` (`gui/RELEASE.md`: what you
+supply, what it checks, and what has not been run on a Mac yet).
+
 The first launch walks through a short onboarding: what Athena does, a demo
 build, connecting a model key and the CAD, and a first brief. **Help > Welcome to
 Athena** shows it again. `make-dmg.sh` arranges the installer window through
@@ -339,6 +344,7 @@ endpoint, kept as an opt-in for the pipeline until its code is deleted.
 | `AI_CAD_GIT` | (bundled, else system) | The git the Project page runs (`GITHUB.md`, `git_repo.py`): this path, else `vendor/git/bin/git` beside the pipeline, else the system's. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
+| `AI_CAD_RUNTIME_DIR` | the source folder (a checkout); `~/Library/Application Support/Athena/run` (the app) | Where the pipeline writes its own files: the latest renders, the part's mesh, the run logs. Read at import time. |
 | `AI_CAD_BACKEND` | — | Read only to answer it: `fusion` gets a notice that Fusion was removed on 2026-11-11. Every design is built in Athena's own kernel (`CAD_BACKEND.md`). |
 | `AI_CAD_KERNEL` | *(searched for)* | Where Athena's own CAD kernel is: a FreeCAD 1.1 `freecadcmd`, or a `FreeCAD.app`. Unset, it is looked for under `~/Library/Application Support/Athena/kernel` and then `/Applications`. |
 

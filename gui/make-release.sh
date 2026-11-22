@@ -1,0 +1,199 @@
+#!/bin/bash
+# Build a release Athena.dmg that runs on a Mac that is not this one.
+#
+#   gui/make-release.sh [--no-kernel] [--no-dmg]
+#
+# What `build-app.sh` makes only works beside this checkout: it writes the
+# checkout's path and this Mac's python3 into the app. A release carries both:
+#
+#   Athena.app/Contents/Resources/
+#       athena/    the Python half (tools/stage_bundle.py), precompiled
+#       python/    a relocatable Python with requirements.txt installed
+#       kernel/    FreeCAD.app, Athena's CAD kernel (skipped by --no-kernel)
+#
+# and the person needs nothing but their own Anthropic key (Settings > Models).
+# See gui/RELEASE.md for the inputs, what is checked and what is NOT (nothing
+# here has been run on a Mac yet).
+#
+# Inputs, all environment variables. The downloads are named by YOU with their
+# SHA-256, never guessed: the script refuses to run on a file that does not
+# match.
+#
+#   PYTHON_URL / PYTHON_SHA256   a python-build-standalone `install_only`
+#                                tarball for aarch64-apple-darwin
+#   FREECAD_URL / FREECAD_SHA256 FreeCAD 1.1's macOS (Apple silicon) disk image
+#                                (not needed with --no-kernel)
+#   SIGN_ID                      a "Developer ID Application: ..." identity.
+#                                Unset, everything is signed ad hoc ("-"): it
+#                                runs here, but Gatekeeper blocks it elsewhere.
+#   NOTARY_PROFILE               a `xcrun notarytool store-credentials` profile.
+#                                Set, the DMG is notarized and stapled (needs
+#                                SIGN_ID).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(dirname "$HERE")"
+cd "$HERE"
+
+KERNEL=1
+DMG=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-kernel) KERNEL=0 ;;
+    --no-dmg) DMG=0 ;;
+    -h|--help) awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "$0"; exit 0 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
+die() { echo "error: $*" >&2; exit 1; }
+step() { echo; echo "==> $*"; }
+
+: "${PYTHON_URL:?set PYTHON_URL (see gui/RELEASE.md)}"
+: "${PYTHON_SHA256:?set PYTHON_SHA256}"
+if (( KERNEL )); then
+  : "${FREECAD_URL:?set FREECAD_URL, or pass --no-kernel}"
+  : "${FREECAD_SHA256:?set FREECAD_SHA256}"
+fi
+SIGN_ID="${SIGN_ID:--}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
+if [[ -n "$NOTARY_PROFILE" && "$SIGN_ID" == "-" ]]; then
+  die "NOTARY_PROFILE needs SIGN_ID: Apple does not notarize ad-hoc signatures"
+fi
+if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
+  die "build on an Apple silicon Mac: the bundled Python and FreeCAD are arm64 and are run here to check them"
+fi
+
+CACHE="$HERE/build/release-cache"
+APP="$HERE/build/Athena.app"
+RES="$APP/Contents/Resources"
+mkdir -p "$CACHE"
+
+# fetch URL SHA256 -> prints the cached file's path. A file already in the
+# cache is checked again, so a corrupted or swapped one is never used.
+fetch() {
+  local url="$1" sha="$2" file="$CACHE/${1##*/}"
+  if [[ ! -f "$file" ]]; then
+    echo "downloading $url" >&2
+    curl -fL --retry 3 -o "$file.part" "$url" >&2
+    mv "$file.part" "$file"
+  fi
+  if ! echo "$sha  $file" | shasum -a 256 -c - >/dev/null 2>&1; then
+    rm -f "$file"
+    die "$file does not match the SHA-256 you gave (removed it)"
+  fi
+  echo "$file"
+}
+
+step "1/6  The app (Swift, unsigned)"
+./build-app.sh --release
+
+step "2/6  A relocatable Python with the requirements installed"
+TARBALL="$(fetch "$PYTHON_URL" "$PYTHON_SHA256")"
+rm -rf "$RES/python"
+mkdir -p "$RES/python"
+tar -xzf "$TARBALL" -C "$RES/python" --strip-components=1
+PY="$RES/python/bin/python3"
+[[ -x "$PY" ]] || die "no bin/python3 in $PYTHON_URL (it must be an install_only tarball)"
+# Binary wheels only: a release is never built from source on this Mac, so
+# what ships is what the index published.
+"$PY" -m pip install --quiet --no-cache-dir --only-binary=:all: -r "$ROOT/requirements.txt"
+# What the bundle does not need: the standard library's own tests and GUI,
+# directly under lib/python3.x (never inside site-packages).
+find "$RES/python/lib" -mindepth 2 -maxdepth 2 -type d \
+  \( -name test -o -name idlelib -o -name tkinter -o -name turtledemo \) \
+  -exec rm -rf {} + 2>/dev/null || true
+"$PY" -c "import anthropic, openai, dotenv, rich, certifi, PIL, prompt_toolkit" \
+  || die "the bundled Python is missing a requirement"
+"$PY" -c "import ssl; ssl.create_default_context()" || die "the bundled Python has no TLS"
+
+step "3/6  The pipeline, precompiled by that Python"
+"$PY" "$ROOT/tools/stage_bundle.py" "$RES/athena" --precompile "$PY"
+
+if (( KERNEL )); then
+  step "4/6  The CAD kernel (FreeCAD)"
+  IMAGE="$(fetch "$FREECAD_URL" "$FREECAD_SHA256")"
+  MOUNT="$(mktemp -d /tmp/athena-freecad.XXXXXX)"
+  hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$IMAGE" >/dev/null
+  trap 'hdiutil detach "$MOUNT" -quiet >/dev/null 2>&1 || true' EXIT
+  SRC="$(find "$MOUNT" -maxdepth 2 -name 'FreeCAD*.app' -prune | head -1)"
+  [[ -n "$SRC" ]] || die "no FreeCAD.app in $FREECAD_URL"
+  rm -rf "$RES/kernel"
+  mkdir -p "$RES/kernel"
+  # ditto, not cp: FreeCAD's frameworks are full of symlinks.
+  ditto "$SRC" "$RES/kernel/$(basename "$SRC")"
+  hdiutil detach "$MOUNT" -quiet
+  trap - EXIT
+else
+  step "4/6  The CAD kernel: skipped (--no-kernel). The person must supply one."
+fi
+cp Resources/THIRD_PARTY_NOTICES.md "$RES/THIRD_PARTY_NOTICES.md"
+
+step "5/6  Sign, inside out"
+ENT="$HERE/Resources/release.entitlements"
+if [[ "$SIGN_ID" == "-" ]]; then
+  FLAGS=(--force --sign -)
+else
+  FLAGS=(--force --sign "$SIGN_ID" --options runtime --timestamp --entitlements "$ENT")
+fi
+# 1. every Mach-O file, deepest first (a library before what loads it);
+# 2. every nested bundle, deepest first; 3. the app.
+find "$APP" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) -print0 \
+  | while IFS= read -r -d '' f; do
+  if file -b "$f" | grep -q "Mach-O"; then echo "$f"; fi
+done | awk '{ print gsub("/","/") "\t" $0 }' | sort -rn | cut -f2- | while IFS= read -r f; do
+  codesign "${FLAGS[@]}" "$f" >/dev/null
+done
+find "$APP/Contents" \( -name '*.framework' -o -name '*.app' \) -type d \
+  | awk '{ print gsub("/","/") "\t" $0 }' | sort -rn | cut -f2- | while IFS= read -r b; do
+  codesign "${FLAGS[@]}" "$b" >/dev/null
+done
+codesign "${FLAGS[@]}" "$APP" >/dev/null
+codesign --verify --deep --strict "$APP" || die "the app's signature does not verify"
+
+step "6/6  Check it runs, from a clean home, the way a stranger's Mac would"
+SMOKE="$(mktemp -d /tmp/athena-smoke.XXXXXX)"
+OUT="$(printf '{"cmd": "hello"}\n' \
+  | env -i HOME="$SMOKE" PATH=/usr/bin:/bin AI_CAD_PROVIDERS_FILE="$SMOKE/providers.json" \
+      "$PY" "$RES/athena/gui_bridge.py" 2>"$SMOKE/stderr" || true)"
+echo "$OUT" | grep -q '"kind": "ready"' || { cat "$SMOKE/stderr" >&2; die "the bundled pipeline did not say ready"; }
+RUNDIR="$(env -i HOME="$SMOKE" "$PY" -c "import sys; sys.path.insert(0, sys.argv[1]); import paths; print(paths.support_dir() / 'run')" "$RES/athena")"
+[[ -d "$RUNDIR" ]] || die "it did not make its run folder ($RUNDIR) in the support folder"
+# Running it must not have touched the sealed bundle (a stray __pycache__ would
+# break the signature).
+codesign --verify --deep --strict "$APP" || die "running it changed files inside the app: the signature no longer verifies"
+if (( KERNEL )); then
+  KBIN="$(find "$RES/kernel" -path '*Contents/Resources/bin/freecadcmd' -o -path '*Contents/MacOS/FreeCADCmd' | head -1)"
+  [[ -n "$KBIN" ]] || die "no freecadcmd inside the kernel"
+  HOME="$SMOKE" "$KBIN" --version >/dev/null 2>&1 || die "the bundled kernel does not start"
+fi
+rm -rf "$SMOKE"
+echo "ok"
+
+VERSION="$(sed -n 's|.*<key>CFBundleShortVersionString</key><string>\(.*\)</string>.*|\1|p' "$APP/Contents/Info.plist")"
+[[ -n "$VERSION" ]] || die "no version in the app's Info.plist"
+echo
+echo "Built $APP  (version $VERSION, $(du -sh "$APP" | cut -f1))"
+if (( ! DMG )); then exit 0; fi
+
+step "The disk image"
+./make-dmg.sh --prebuilt
+FINAL="$HERE/build/Athena-$VERSION.dmg"
+mv "$HERE/build/Athena.dmg" "$FINAL"
+if [[ "$SIGN_ID" != "-" ]]; then codesign --force --sign "$SIGN_ID" --timestamp "$FINAL"; fi
+if [[ -n "$NOTARY_PROFILE" ]]; then
+  step "Notarizing (Apple, a few minutes)"
+  xcrun notarytool submit "$FINAL" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$FINAL"
+  spctl --assess --type open --context context:primary-signature "$FINAL" \
+    || die "Gatekeeper rejects the notarized image"
+fi
+( cd "$HERE/build" && shasum -a 256 "Athena-$VERSION.dmg" > "Athena-$VERSION.dmg.sha256" )
+echo
+echo "Built $FINAL  ($(du -h "$FINAL" | cut -f1))"
+cat "$HERE/build/Athena-$VERSION.dmg.sha256"
+if [[ "$SIGN_ID" == "-" ]]; then
+  echo "note: signed ad hoc. It will run here; another Mac's Gatekeeper will refuse it."
+elif [[ -z "$NOTARY_PROFILE" ]]; then
+  echo "note: signed but not notarized. Set NOTARY_PROFILE before publishing it."
+fi

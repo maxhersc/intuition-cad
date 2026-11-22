@@ -1,0 +1,300 @@
+"""gui/make-release.sh — the release build, driven with stand-ins for the Mac.
+
+The script builds an Athena.dmg that runs on a Mac that is not the one that
+built it. It cannot run for real here (Swift, codesign, hdiutil, notarytool and
+the FreeCAD image are all macOS), so the Mac-only commands are replaced by
+small stubs that record how they were called, and the script's own logic runs
+for real:
+
+  * IT REFUSES TO GUESS. No URL, no SHA-256, a checksum that does not match
+    (and the cached file is deleted), a notary profile without a real signing
+    identity, a machine that is not an Apple silicon Mac: each stops with a
+    sentence before anything is built.
+  * WHAT IS IN THE APP. The pipeline (staged and precompiled), the Python, the
+    kernel and the notices, in the layout `paths.py` and `Model.swift` read.
+  * THE SIGNING ORDER. A library is signed before the bundle that holds it,
+    and every bundle before the app; the app last. A signature on the outside
+    that was made before the inside changed would not verify.
+  * THE FLAGS. Ad hoc by default (`--sign -`, it runs here and nowhere else);
+    with an identity, the hardened runtime, a timestamp and the entitlements
+    file; notarization only when a profile is named, then stapled.
+
+Not covered, and cannot be here: that the real tools accept these arguments,
+that a real Mach-O verifies, that Apple accepts it. `gui/RELEASE.md` says so.
+"""
+
+import hashlib
+import io
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+from _harness import ROOT, check, report, section
+
+BASH = shutil.which("bash")
+if not BASH or not shutil.which("shasum") or not shutil.which("file"):
+    print("SKIP  needs bash, shasum and file")
+    raise SystemExit(0)
+
+work = Path(tempfile.mkdtemp(prefix="athena-release-test-"))
+
+
+def write(path: Path, text: str, mode: int = 0o755) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(mode)
+    return path
+
+
+def sandbox(name: str) -> Path:
+    """A repository-shaped folder whose `gui/` has the real script and stubs
+    for the Swift build and the disk image; `tools/` and requirements are the
+    real ones."""
+    box = work / name
+    gui = box / "gui"
+    (gui / "Resources").mkdir(parents=True)
+    shutil.copy2(ROOT / "gui" / "make-release.sh", gui / "make-release.sh")
+    for f in ("THIRD_PARTY_NOTICES.md", "release.entitlements"):
+        shutil.copy2(ROOT / "gui" / "Resources" / f, gui / "Resources" / f)
+    os.symlink(ROOT / "tools", box / "tools")
+    os.symlink(ROOT / "requirements.txt", box / "requirements.txt")
+    write(gui / "build-app.sh", """#!/bin/bash
+[ "$1" = "--release" ] || { echo "build-app.sh without --release" >&2; exit 1; }
+mkdir -p build/Athena.app/Contents/MacOS build/Athena.app/Contents/Resources
+echo x > build/Athena.app/Contents/MacOS/Athena
+chmod +x build/Athena.app/Contents/MacOS/Athena
+cat > build/Athena.app/Contents/Info.plist <<PLIST
+<plist><dict>
+  <key>CFBundleShortVersionString</key><string>0.2</string>
+</dict></plist>
+PLIST
+""")
+    write(gui / "make-dmg.sh", """#!/bin/bash
+[ "$1" = "--prebuilt" ] || { echo "make-dmg.sh built the app again" >&2; exit 1; }
+[ -d build/Athena.app ] || exit 1
+echo dmg > build/Athena.dmg
+""")
+    return box
+
+
+def stubs(box: Path) -> Path:
+    """The macOS commands, as scripts that record their arguments."""
+    bin_ = box / "stubs"
+    log = box / "calls.log"
+    log.touch()
+    write(bin_ / "uname", """#!/bin/bash
+case "$1" in -s) echo "${STUB_OS:-Darwin}";; -m) echo arm64;; *) echo Darwin;; esac
+""")
+    write(bin_ / "codesign", f"""#!/bin/bash
+echo "codesign $*" >> "{log}"
+exit 0
+""")
+    write(bin_ / "hdiutil", f"""#!/bin/bash
+echo "hdiutil $*" >> "{log}"
+if [ "$1" = attach ]; then
+  while [ $# -gt 0 ]; do [ "$1" = -mountpoint ] && M="$2"; shift; done
+  mkdir -p "$M/FreeCAD.app/Contents/Resources/bin"
+  printf '#!/bin/sh\\nexit 0\\n' > "$M/FreeCAD.app/Contents/Resources/bin/freecadcmd"
+  chmod +x "$M/FreeCAD.app/Contents/Resources/bin/freecadcmd"
+  mkdir -p "$M/FreeCAD.app/Contents/Frameworks/Fake.framework/Versions/A"
+  # a library, with a real Mach-O header so `file` reports it as one
+  printf '\\317\\372\\355\\376\\f\\000\\000\\001\\000\\000\\000\\000\\006\\000\\000\\000' > "$M/FreeCAD.app/Contents/Resources/libfake.dylib"
+fi
+exit 0
+""")
+    write(bin_ / "ditto", f"""#!/bin/bash
+echo "ditto $*" >> "{log}"
+cp -a "$1" "$2"
+""")
+    for name in ("xcrun", "spctl"):
+        write(bin_ / name, f"""#!/bin/bash
+echo "{name} $*" >> "{log}"
+exit 0
+""")
+    return bin_
+
+
+def tarball(path: Path) -> str:
+    """A stand-in for a python-build-standalone tarball: `python/bin/python3`
+    runs this machine's interpreter, with pip and the requirements check
+    pretended."""
+    script = f"""#!/bin/sh
+if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then exit 0; fi
+case "$*" in *prompt_toolkit*) exit 0;; esac
+exec "{sys.executable}" "$@"
+"""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        data = script.encode()
+        info = tarfile.TarInfo("python/bin/python3")
+        info.size = len(data)
+        info.mode = 0o755
+        tf.addfile(info, io.BytesIO(data))
+        for d in ("python/lib/python3.14/test", "python/lib/python3.14/site-packages/pkg/tests"):
+            di = tarfile.TarInfo(d)
+            di.type = tarfile.DIRTYPE
+            di.mode = 0o755
+            tf.addfile(di)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(buf.getvalue())
+    return hashlib.sha256(buf.getvalue()).hexdigest()
+
+
+def prepare(name: str):
+    box = sandbox(name)
+    bin_ = stubs(box)
+    cache = box / "gui" / "build" / "release-cache"
+    py_sha = tarball(cache / "python.tar.gz")
+    fc = cache / "FreeCAD.dmg"
+    fc.write_bytes(b"not a real disk image")
+    fc_sha = hashlib.sha256(fc.read_bytes()).hexdigest()
+    env = {
+        "PATH": f"{bin_}:{os.environ['PATH']}",
+        "HOME": str(box / "home"),
+        "PYTHON_URL": "https://example.invalid/python.tar.gz",
+        "PYTHON_SHA256": py_sha,
+        "FREECAD_URL": "https://example.invalid/FreeCAD.dmg",
+        "FREECAD_SHA256": fc_sha,
+        "PYTHONDONTWRITEBYTECODE": "",
+    }
+    return box, env
+
+
+def run(box: Path, env: dict, *args: str, extra: dict | None = None):
+    full = {**{k: v for k, v in os.environ.items()
+               if k not in ("SIGN_ID", "NOTARY_PROFILE", "AI_CAD_RUNTIME_DIR")},
+            **env, **(extra or {})}
+    return subprocess.run([BASH, str(box / "gui" / "make-release.sh"), *args],
+                          cwd=box / "gui", env=full, capture_output=True,
+                          text=True, timeout=300)
+
+
+def calls(box: Path) -> list[str]:
+    return (box / "calls.log").read_text().splitlines()
+
+
+try:
+    # ── it refuses to guess ──────────────────────────────────────────────────
+    section("refusals, before anything is built")
+    box, env = prepare("refuse")
+    r = run(box, env, extra={"PYTHON_URL": ""})
+    check("no PYTHON_URL stops it", r.returncode != 0 and "PYTHON_URL" in r.stderr, r.stderr[-200:])
+    r = run(box, {k: v for k, v in env.items() if k != "FREECAD_SHA256"})
+    check("no FREECAD_SHA256 stops it", r.returncode != 0 and "FREECAD_SHA256" in r.stderr, r.stderr[-200:])
+    r = run(box, env, extra={"NOTARY_PROFILE": "p"})
+    check("a notary profile without a signing identity is refused",
+          r.returncode != 0 and "SIGN_ID" in r.stderr, r.stderr[-200:])
+    r = run(box, env, extra={"STUB_OS": "Linux"})
+    check("a machine that is not a Mac is refused",
+          r.returncode != 0 and "Apple silicon" in r.stderr, r.stderr[-200:])
+    r = run(box, env, "--bogus")
+    check("an unknown option is refused", r.returncode == 2 and "--bogus" in r.stderr)
+    check("none of that built anything", not (box / "gui" / "build" / "Athena.app").exists())
+
+    section("a checksum that does not match")
+    box, env = prepare("badsum")
+    r = run(box, env, extra={"PYTHON_SHA256": "0" * 64})
+    check("it stops", r.returncode != 0 and "SHA-256" in r.stderr, r.stderr[-200:])
+    check("and removes the file it will not trust",
+          not (box / "gui" / "build" / "release-cache" / "python.tar.gz").exists())
+
+    # ── a full ad-hoc run ────────────────────────────────────────────────────
+    section("a full run, signed ad hoc")
+    box, env = prepare("adhoc")
+    r = run(box, env)
+    check("it succeeds", r.returncode == 0, (r.stdout + r.stderr)[-600:])
+    app = box / "gui" / "build" / "Athena.app"
+    res = app / "Contents" / "Resources"
+    for rel in ("athena/gui_bridge.py", "athena/paths.py", "athena/kernel/main.py",
+                "athena/bundle.json", "python/bin/python3",
+                "kernel/FreeCAD.app/Contents/Resources/bin/freecadcmd",
+                "THIRD_PARTY_NOTICES.md"):
+        check(f"the app has {rel}", (res / rel).exists())
+    check("the pipeline is precompiled by the bundled Python",
+          any((res / "athena" / "__pycache__").glob("gui_bridge.*.pyc")))
+    check("the standard library's tests were removed",
+          not (res / "python" / "lib" / "python3.14" / "test").exists())
+    check("but a package's own tests folder was not",
+          (res / "python" / "lib" / "python3.14" / "site-packages" / "pkg" / "tests").is_dir())
+    dmg = box / "gui" / "build" / "Athena-0.2.dmg"
+    check("the image is named for the version", dmg.is_file())
+    check("with a checksum file beside it",
+          (box / "gui" / "build" / "Athena-0.2.dmg.sha256").read_text().split()[0]
+          == hashlib.sha256(dmg.read_bytes()).hexdigest())
+    check("and says it is signed ad hoc and will not run on another Mac",
+          "ad hoc" in r.stdout and "Gatekeeper" in r.stdout)
+
+    log = calls(box)
+    signs = [c for c in log if c.startswith("codesign") and "--verify" not in c]
+    targets = [c.split()[-1] for c in signs]
+
+    def at(suffix):
+        return next((i for i, t in enumerate(targets) if t.endswith(suffix)), -1)
+
+    lib, fc_app, main_app = at("libfake.dylib"), at("FreeCAD.app"), at("Athena.app")
+    framework = at("Fake.framework")
+    check("the library inside the kernel is signed", lib >= 0)
+    check("the library is signed before the kernel's app", 0 <= lib < fc_app)
+    check("a framework nested in the kernel's app is signed before that app",
+          0 <= framework < fc_app)
+    check("the kernel's app is signed before Athena.app", 0 <= fc_app < main_app)
+    check("Athena.app is signed last", main_app == len(targets) - 1)
+    check("ad hoc means `--sign -` and no hardened runtime",
+          all("--sign -" in c and "--options" not in c for c in signs))
+    check("the signature is verified", any("--verify" in c and "--strict" in c for c in log))
+    check("nothing is notarized", not any(c.startswith("xcrun") for c in log))
+    check("the kernel image was mounted read-only and let go",
+          any(c.startswith("hdiutil attach") and "-readonly" in c for c in log)
+          and any(c.startswith("hdiutil detach") for c in log))
+    check("the kernel was copied with ditto", any(c.startswith("ditto") for c in log))
+
+    section("--no-kernel")
+    box, env = prepare("nokernel")
+    no_freecad = {k: v for k, v in env.items() if not k.startswith("FREECAD_")}
+    r = run(box, no_freecad, "--no-kernel", "--no-dmg")
+    check("it succeeds without any FreeCAD variable", r.returncode == 0, (r.stdout + r.stderr)[-400:])
+    check("there is no kernel folder", not (box / "gui" / "build" / "Athena.app" / "Contents" / "Resources" / "kernel").exists())
+    check("and no image was asked for", not list((box / "gui" / "build").glob("*.dmg")))
+    check("no image was mounted", not any(c.startswith("hdiutil") for c in calls(box)))
+
+    # ── signed and notarized ─────────────────────────────────────────────────
+    section("a Developer ID and a notary profile")
+    box, env = prepare("notarize")
+    r = run(box, env, extra={"SIGN_ID": "Developer ID Application: Test (ABC123)",
+                             "NOTARY_PROFILE": "athena-notary"})
+    check("it succeeds", r.returncode == 0, (r.stdout + r.stderr)[-400:])
+    log = calls(box)
+    signs = [c for c in log if c.startswith("codesign") and "--verify" not in c]
+    check("every signature uses the identity, the hardened runtime and a timestamp",
+          signs and all("Developer ID Application: Test (ABC123)" in c and "--options runtime" in c
+                        and "--timestamp" in c for c in signs[:-1] if "dmg" not in c))
+    check("with the entitlements file",
+          any("--entitlements" in c and c.endswith("release.entitlements") or "release.entitlements" in c
+              for c in signs))
+    check("the image itself is signed", any(c.endswith("Athena-0.2.dmg") for c in signs))
+    submit = next((i for i, c in enumerate(log) if c.startswith("xcrun notarytool submit")), -1)
+    staple = next((i for i, c in enumerate(log) if c.startswith("xcrun stapler staple")), -1)
+    check("it is submitted with the profile and waits",
+          submit >= 0 and "--keychain-profile athena-notary" in log[submit] and "--wait" in log[submit])
+    check("then stapled, after the submission", staple > submit >= 0)
+    check("then assessed by Gatekeeper", any(c.startswith("spctl --assess") for c in log))
+    check("no notarization note is printed", "not notarized" not in r.stdout)
+
+    box, env = prepare("signednotary")
+    r = run(box, env, "--no-kernel", extra={"SIGN_ID": "Developer ID Application: Test (ABC123)"})
+    check("a signed image with no profile says it is not notarized",
+          r.returncode == 0 and "not notarized" in r.stdout, r.stdout[-300:])
+finally:
+    for p in [work, *work.rglob("*")]:
+        try:
+            p.chmod(p.stat().st_mode | stat.S_IWUSR)
+        except OSError:
+            pass
+    shutil.rmtree(work, ignore_errors=True)
+
+raise SystemExit(report(min_checks=45))

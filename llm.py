@@ -48,6 +48,7 @@ from pathlib import Path
 
 import anthropic_client
 import kernel_client
+import paths
 import providers
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
@@ -55,6 +56,9 @@ from rich.console import Console
 
 
 load_dotenv(Path(__file__).with_name(".env"))
+# The app has no writable checkout; the same file in Athena's support folder
+# does the same job there (paths.py). Never overrides what is already set.
+load_dotenv(paths.support_dir() / ".env")
 
 # ─── Rich console + theme ─────────────────────────────────────────────────────
 console = Console()
@@ -68,12 +72,13 @@ STYLE_WARNING = "yellow"
 _client = None
 
 
-RENDER_PATH   = Path(__file__).with_name("latest_render.png")
-REFERENCE_PATH = Path(__file__).with_name("reference_photo.png")
+_RUN = paths.runtime_dir()
+RENDER_PATH   = _RUN / "latest_render.png"
+REFERENCE_PATH = _RUN / "reference_photo.png"
 #: A product photo the research stage fetched off a page. Kept separate from
 #: REFERENCE_PATH so a fetched picture can never overwrite the one the user
 #: attached — the two mean different things (see pipeline.PipelineContext).
-RESEARCH_PHOTO_PATH = Path(__file__).with_name("research_photo.png")
+RESEARCH_PHOTO_PATH = _RUN / "research_photo.png"
 #: Where per-run logs go. `AI_CAD_LOG_DIR` relocates them, which is a small
 #: convenience for a developer and a real one for the TEST SUITE: several
 #: modules exercise code that writes a run directory, and without this they
@@ -84,16 +89,16 @@ RESEARCH_PHOTO_PATH = Path(__file__).with_name("research_photo.png")
 #: closing before a test that logs steps makes it real: a lesson mined from a
 #: fixture would enter EVERY future run's prompt with two fake runs behind it.
 LOG_DIR       = Path(os.environ.get("AI_CAD_LOG_DIR")
-                     or Path(__file__).with_name("self_correction_logs"))
+                     or _RUN / "self_correction_logs")
 
 # Orthographic companions to RENDER_PATH, written by the same save_render() in
 # the add-in. Order is the reading order of the contact sheet built from them.
 RENDER_VIEW_PATHS = {
-    "FRONT": Path(__file__).with_name("latest_render_front.png"),
-    "RIGHT": Path(__file__).with_name("latest_render_right.png"),
-    "TOP":   Path(__file__).with_name("latest_render_top.png"),
+    "FRONT": _RUN / "latest_render_front.png",
+    "RIGHT": _RUN / "latest_render_right.png",
+    "TOP":   _RUN / "latest_render_top.png",
 }
-REVIEW_SHEET_PATH = Path(__file__).with_name("latest_review_sheet.png")
+REVIEW_SHEET_PATH = _RUN / "latest_review_sheet.png"
 
 # ─── Constants ────────────────────────────────────────────────────────────────
 # NVIDIA build.nvidia.com hosted endpoint is OpenAI-compatible.

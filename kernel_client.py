@@ -34,6 +34,8 @@ import time
 import uuid
 from pathlib import Path
 
+import paths
+
 ROOT = Path(__file__).resolve().parent
 KERNEL_MAIN = ROOT / "kernel" / "main.py"
 
@@ -78,8 +80,9 @@ class KernelTimeout(KernelError):
 def find_kernel() -> Path | None:
     """The `freecadcmd` to run, or None when there is none on this machine.
 
-    `AI_CAD_KERNEL` wins when set. Otherwise the newest FreeCAD under
-    Athena's own support folder, then one in /Applications.
+    `AI_CAD_KERNEL` wins when set. Otherwise the FreeCAD inside the app
+    (`Resources/kernel`, paths.py), then the newest under Athena's own support
+    folder, then one in /Applications.
     """
     named = os.environ.get("AI_CAD_KERNEL", "").strip()
     if named:
@@ -89,7 +92,8 @@ def find_kernel() -> Path | None:
                 if (path / rel).exists():
                     return path / rel
         return path if path.exists() else None
-    for base in _SEARCH:
+    bundled = paths.bundled_kernel_dir()
+    for base in ((bundled,) if bundled else ()) + _SEARCH:
         if not base.is_dir():
             continue
         apps = sorted(base.glob("**/FreeCAD*.app") if base.name == "kernel"

@@ -199,6 +199,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import paths  # noqa: E402 — first: it stops bytecode being written into the app
 import backend  # noqa: E402 — must follow _claim_stdout
 import board as board_mod  # noqa: E402
 import components  # noqa: E402
@@ -231,7 +232,7 @@ SUMMARY_CHARS = 6000
 #: `self_correction_logs/` where `python ledger.py` can still read them.
 LEDGER_ROWS = 60
 #: The triangles the app draws the part from, on Athena's own kernel.
-MESH_PATH = ROOT / "latest_mesh.json"
+MESH_PATH = paths.runtime_dir() / "latest_mesh.json"
 #: How long the Library's own preview kernel is kept with nothing to build.
 PREVIEW_KERNEL_IDLE_SECONDS = 120
 #: A placeholder is a key someone was told to replace. Reading it as a key

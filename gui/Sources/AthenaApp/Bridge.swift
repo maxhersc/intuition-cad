@@ -40,6 +40,13 @@ final class BridgeProcess {
         let extra = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         env["PATH"] = (extra + [env["PATH"] ?? ""]).joined(separator: ":")
         env["PYTHONUNBUFFERED"] = "1"
+        // The interpreter inside the app has its own packages. A PYTHONPATH,
+        // PYTHONHOME or user site-packages on this Mac must not shadow them.
+        if let resources = Bundle.main.resourcePath, python.hasPrefix(resources) {
+            env["PYTHONNOUSERSITE"] = "1"
+            env.removeValue(forKey: "PYTHONPATH")
+            env.removeValue(forKey: "PYTHONHOME")
+        }
         process.environment = env
 
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()

@@ -2,7 +2,9 @@
 # Build Athena.dmg: the app and an Applications shortcut in a window over the
 # sky, with an arrow saying which way to drag.
 #
-#   gui/make-dmg.sh        -> gui/build/Athena.dmg
+#   gui/make-dmg.sh              -> gui/build/Athena.dmg (builds the app first)
+#   gui/make-dmg.sh --prebuilt   -> the same, from the build/Athena.app that is
+#                                   already there (gui/make-release.sh's)
 #
 # Arranging the window (background, icon size, icon positions) is done by
 # Finder itself over AppleScript — the only tool on a stock Mac that writes a
@@ -16,7 +18,9 @@ STAGE=build/dmg-stage
 RW=build/Athena-rw.dmg
 OUT=build/Athena.dmg
 
-./build-app.sh --no-open
+if [[ "${1:-}" != "--prebuilt" ]]; then
+  ./build-app.sh --no-open
+fi
 
 # Anything still mounted from a previous attempt would make this volume
 # "Athena 1" and every path below wrong.
