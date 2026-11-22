@@ -549,11 +549,14 @@ struct DesignRow<MenuItems: View>: View {
         // The row's layout never changes with the pointer: the name and the
         // status mark are all it holds. The age and the "…" are laid OVER its
         // trailing end and the name fades under them; the Go key (⌘ held) is
-        // laid over it too, with no fade and no shortening of the name.
+        // laid over it too, with no fade: the name ends before it.
         let fading = hovering && number == nil
         HStack(spacing: 8) {
             Text(design.name)
                 .lineLimit(1)
+                // With ⌘ held and no pull request badge, the name stops short
+                // of the Go key; a badge already holds that place.
+                .padding(.trailing, number != nil && pull == nil ? 28 : 0)
                 .mask(alignment: .leading) {
                     HStack(spacing: 0) {
                         Color.black
