@@ -329,6 +329,13 @@ final class AppModel {
     }
     /// The Project page (GITHUB.md) fills the window in place of the conversation.
     var showProject = false
+    /// Designs open in a window of their own (`DesignChatWindow`). Opening one
+    /// again brings that window forward instead of making a second.
+    var detached: Set<Design.ID> = []
+    /// The design whose own window is in front, if one is: `selection` is that
+    /// design while it is, so sending, drawing and the rest act on it, and the
+    /// main window does not follow the change (it keeps what it shows).
+    var keyPopOut: Design.ID?
     /// Settings fill the window in place of the design (as Linear's do); Back
     /// to app, Esc or the sidebar's button puts the design back.
     var showSettings = false
@@ -642,6 +649,11 @@ final class AppModel {
     var selected: Design? {
         guard let selection else { return nil }
         return designs.first { $0.id == selection }
+    }
+
+    func design(_ id: Design.ID?) -> Design? {
+        guard let id else { return nil }
+        return designs.first { $0.id == id }
     }
 
     func index(of id: Design.ID) -> Int? {

@@ -57,6 +57,22 @@ struct AthenaApp: App {
         // sit in it (`BoardTabs.swift`).
         .windowStyle(.hiddenTitleBar)
 
+        // A design's conversation in a window of its own, from the sidebar
+        // row's "…" menu. Not restored at launch: the sidebar is the way back.
+        WindowGroup("Design", id: "design-chat", for: Design.ID.self) { $id in
+            if let id {
+                DesignChatWindow(id: id)
+                    .environment(model)
+                    .frame(minWidth: 480, minHeight: 420)
+                    .font(baseFont)
+                    .appearanceApplied()
+                    .tint(.primary)
+                    .focusEffectDisabled()
+            }
+        }
+        .defaultSize(width: 760, height: 780)
+        .restorationBehavior(.disabled)
+
         // The part in a window of its own: the one instance while it is open
         // (`DesignPlacement`). Never restored by the system at launch: the
         // remembered placement decides, and the main window opens it.

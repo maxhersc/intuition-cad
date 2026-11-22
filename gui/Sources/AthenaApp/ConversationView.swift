@@ -104,7 +104,7 @@ struct ConversationView: View {
                 StatusBanner()
                 // No branch pill under the box once a chat is under way: it is
                 // on the new-chat screen only (`NewDesignView`).
-                Composer(placeholder: placeholder)
+                Composer(placeholder: placeholder, designID: design.id)
             }
             .padding(.leading, ChatMargins.side)
             .padding(.trailing, ChatMargins.trailing(model.designPlacement.placement))
@@ -942,6 +942,9 @@ struct Composer: View {
     @Environment(AppModel.self) private var model
     let placeholder: String
     var minLines = 1
+    /// The design this box belongs to, when it is a conversation's (the main
+    /// window and a design's own window each have one); nil on the new-design screen.
+    var designID: Design.ID?
     /// The sentence, with its pills. See `PromptEditor`.
     @State private var editor = PromptController()
     @State private var choosingPhoto = false
@@ -1051,7 +1054,7 @@ struct Composer: View {
                 // in from the card's edge: the row's 14 less 4.
                 ModelMenu(working: isWorking)
 
-                ContextRing(design: model.selected)
+                ContextRing(design: model.design(designID) ?? model.selected)
                     .padding(.trailing, -4)
 
                 if isWorking {
@@ -1170,8 +1173,8 @@ struct Composer: View {
 
     /// This design is running and not waiting on the user.
     private var isWorking: Bool {
-        guard let design = model.selected else { return false }
-        return model.busySession == design.id && design.status != .waiting
+        guard let live = model.design(designID) ?? model.selected else { return false }
+        return model.busySession == live.id && live.status != .waiting
     }
 
     private func send() {
