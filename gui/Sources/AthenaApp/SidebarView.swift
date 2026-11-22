@@ -20,6 +20,7 @@ let sidebarFont = Font.system(size: 14)
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     @State private var searching = false
     @State private var renaming: Design.ID?
     @State private var newName = ""
@@ -219,7 +220,11 @@ struct SidebarView: View {
                   pull: model.git.pull(for: design.file, in: model.project(of: design)?.path)) {
             menuItems(design)
         }
-        .onTapGesture { model.selection = design.id }
+        .onTapGesture {
+            // A design in a window of its own is shown there, not twice.
+            if model.detached.contains(design.id) { openWindow(id: "design-chat", value: design.id) }
+            else { model.selection = design.id }
+        }
         .contextMenu { menuItems(design) }
         .accessibilityAddTraits(model.selection == design.id ? [.isButton, .isSelected] : .isButton)
         // What a click does, for VoiceOver and the accessibility press.
@@ -228,6 +233,7 @@ struct SidebarView: View {
 
     /// The same items behind the row's "…" and its right-click menu.
     @ViewBuilder private func menuItems(_ design: Design) -> some View {
+        Button("Open in New Window") { openWindow(id: "design-chat", value: design.id) }
         if !design.imported {
             Button("Rename…") {
                 newName = design.name

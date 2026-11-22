@@ -89,6 +89,11 @@ struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.controlActiveState) private var active
+    /// The design this window shows. Each window keeps its own (a design can
+    /// be opened in a window of its own); `model.selection` follows whichever
+    /// window is in front.
+    @State private var shownID: Design.ID?
     @AppStorage("onboarded") private var onboarded = false
     @AppStorage(PanelStyle.key) private var layeredPanel = false
 
@@ -183,6 +188,14 @@ struct ContentView: View {
         .containerBackground(Ground.window, for: .window)
         // A design is opened from its file when it is selected (once per
         // launch), and again if the pipeline reports Athena's CAD late.
+        .onAppear { shownID = model.selection }
+        .onChange(of: model.selection) { _, new in
+            if model.keyPopOut == nil { shownID = new }
+        }
+        // Coming to the front, this window's design is the selected one again.
+        .onChange(of: active) { _, now in
+            if now == .key, model.selection != shownID { model.selection = shownID }
+        }
         .onChange(of: model.selection) {
             model.openSelectedIfNeeded()
             // A drawing belongs to the part it was frozen from.
@@ -211,7 +224,7 @@ struct ContentView: View {
     private var designDetail: some View {
         DesignSplit {
             Group {
-                if let design = model.selected {
+                if let design = model.design(shownID) {
                     ConversationView(design: design)
                 } else {
                     NewDesignView()
