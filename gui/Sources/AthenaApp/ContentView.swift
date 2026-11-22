@@ -173,6 +173,7 @@ struct ContentView: View {
                     ProjectView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .toolbar(removing: .title)
+                        .toolbar { KeepTitleBarHeight() }
                         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 } else {
                     designDetail
@@ -548,6 +549,23 @@ struct TitleBarGlass: View {
         .animation(.easeOut(duration: 0.15), value: shown)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// A page with no title-bar items of its own (Git, Settings) still has to
+/// have a bar as tall as the design's. The bar's height follows its tallest
+/// item, and the design's name, folder and icons are 28 pt tall; without one
+/// the bar is shorter, and the window's buttons and the sidebar toggle, which
+/// are centred in it, jump up when the page opens. This is that height and
+/// nothing else: an empty, hidden item.
+struct KeepTitleBarHeight: ToolbarContent {
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Color.clear
+                .frame(width: 1, height: 28)
+                .accessibilityHidden(true)
+        }
+        .sharedBackgroundVisibility(.hidden)
     }
 }
 

@@ -51,6 +51,7 @@ struct SettingsView: View {
             .environment(\.settingsQuery, query)
             .navigationTitle((pane ?? .general).title)
             .toolbar(removing: .title)
+            .toolbar { KeepTitleBarHeight() }
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .modifier(InsetPanel(sidebar: true))
         }
