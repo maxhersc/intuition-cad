@@ -203,7 +203,7 @@ struct AppCommand: Identifiable, Hashable {
             AppCommand(.removePhoto, "Remove Reference Photo", "File"),
             AppCommand(.openBoard, "Open Board", "File", .menu, KeyCombo("b", [.command, .shift])),
             AppCommand(.showRunFolder, "Show Run Folder in Finder", "File"),
-            AppCommand(.commit, "Commit…", "File", .menu, KeyCombo("c", [.command, .option])),
+            AppCommand(.commit, "Show Git Status", "File", .menu, KeyCombo("c", [.command, .option])),
         ]
         list += ExportFormat.allCases.map { AppCommand(.export($0), "Export \($0.title)", "File") }
         list += [

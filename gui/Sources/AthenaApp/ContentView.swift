@@ -43,6 +43,20 @@ enum Ground {
         let own = AppearanceStore.shared.nsColor(.background)
         return dynamic(window: own) { chatColor(dark: $0) }
     }
+    /// What a card floating over the window is filled with (the git card): a
+    /// solid grey a step off the chat, never the system's see-through material.
+    static var card: Color {
+        let own = AppearanceStore.shared.nsColor(.background)
+        return dynamic(window: own) { dark in
+            if let own {
+                return AppearanceStore.isDark(own)
+                    ? AppearanceStore.mix(own, toward: .white, 0.08)
+                    : AppearanceStore.mix(own, toward: .black, 0.045)
+            }
+            return dark ? NSColor(srgbRed: 28 / 255, green: 28 / 255, blue: 30 / 255, alpha: 1)
+                        : NSColor(srgbRed: 0.953, green: 0.953, blue: 0.957, alpha: 1)
+        }
+    }
     static var raised: Color {
         let own = AppearanceStore.shared.nsColor(.background)
         return dynamic(window: own) { dark in
@@ -139,6 +153,8 @@ struct ContentView: View {
                 split
             }
         }
+        // The git card hangs under the title bar's git button, on a solid card.
+        .overlay(alignment: .topTrailing) { GitCardOverlay() }
     }
 
     private var split: some View {

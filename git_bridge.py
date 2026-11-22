@@ -141,7 +141,7 @@ class GitBridge:
             fn(cmd)
         except (git_repo.GitError, github_api.GitHubError) as exc:
             self.reply(cmd, False, str(exc))
-            if op not in ("status", "log") and op not in NETWORK_READS:
+            if op not in ("status", "log", "pull_draft") and op not in NETWORK_READS:
                 self._status(cmd)
         except Exception as exc:  # noqa: BLE001 — reported, never raised
             traceback.print_exc()
@@ -333,11 +333,18 @@ class GitBridge:
             pr["designs"], pr["designs_problem"] = [], str(exc)
         self.reply(cmd, True, "", pr)
 
+    def op_pull_draft(self, cmd):
+        """The title and description a pull request would open with."""
+        self.reply(cmd, True, "", git_repo.draft_pull(self._project(cmd), cmd.get("base") or None))
+
     def op_pull_create(self, cmd):
         owner, repo = self._gh(cmd)
         project = self._project(cmd)
         head = str(cmd.get("head") or git_repo.branch(project))
-        if not git_repo.upstream(project) and head == git_repo.branch(project):
+        git_repo.save_changes(project)
+        # The branch has to be on GitHub, with everything committed so far.
+        if head == git_repo.branch(project) and (
+                not git_repo.upstream(project) or git_repo.ahead_behind(project)[0] > 0):
             git_repo.push(project, github_api.token())
         pr = github_api.create_pull(owner, repo, title=str(cmd.get("title") or head),
                                     head=head, base=str(cmd.get("base") or "main"),

@@ -469,6 +469,19 @@ def commit_design(project, file: str | Path, subject: str, body: str = "") -> st
     return head(path)
 
 
+def save_changes(project) -> int:
+    """Commit each design that changed and was not committed, one automatic
+    save each, as every accepted change is, so a pull request leaves out
+    nothing the user made. Other files and conflicted designs are left alone.
+    Returns how many were saved."""
+    path = folder(project)
+    saved = 0
+    for c in changes(path):
+        if c.design and c.status != "conflicted":
+            saved += bool(commit_design(path, path / c.path, f"{design_name(c.path)}: update"))
+    return saved
+
+
 def unpushed_auto(project) -> list[str]:
     """The automatic commits at the tip of the branch that have not been
     pushed, newest first: what the Commit button names."""
@@ -511,6 +524,55 @@ def draft_message(project) -> str:
         return ""
     subject = "Update " + (", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else ""))
     return subject + "\n\n" + "\n".join(f"- {s}" for s in dict.fromkeys(summaries))
+
+
+def default_base(project) -> str:
+    """The branch a pull request goes into: main, else master, else main."""
+    path = folder(project)
+    for name in ("main", "master"):
+        for ref in (f"refs/heads/{name}", f"refs/remotes/origin/{name}"):
+            if run(path, "show-ref", "--verify", "--quiet", ref, check=False).returncode == 0:
+                return name
+    return "main"
+
+
+def draft_pull(project, base: str | None = None) -> dict:
+    """A pull request's title and description for the branch as it stands
+    against `base`, written from what changed and without a model: the commits
+    someone named, and the designs touched, each in words. `commits` counts
+    what the branch holds that `base` does not (0: nothing to propose), and
+    `files` is each design it changes, in words (the card's "since the last
+    pull request" list)."""
+    path = folder(project)
+    base = base or default_base(path)
+    out = {"base": base, "title": "", "body": "", "commits": 0, "designs": 0, "files": []}
+    if head(path) is None:
+        return out
+    try:
+        ahead = int(_out(path, "rev-list", "--count", f"{base}..HEAD").strip() or 0)
+        files = [f for f in compare(path, base, "HEAD") if is_design(f["path"])]
+        named = [c for c in log(path, ref=f"{base}..HEAD") if not c["auto"]]
+    except (GitError, ValueError):
+        return out
+    names = list(dict.fromkeys(design_name(f["path"]) for f in files))
+    if len(named) == 1:
+        title = named[0]["subject"]
+    elif names:
+        title = "Update " + ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    else:
+        title = branch(path).replace("-", " ").replace("_", " ").strip().capitalize()
+    sections = []
+    if files:
+        sections.append("## What changed\n" + "\n".join(
+            f"- **{design_name(f['path'])}**" + (f": {f['summary']}" if f.get("summary") else "")
+            for f in files))
+    if len(named) > 1:
+        sections.append("## Commits\n" + "\n".join(f"- {c['subject']}" for c in reversed(named)))
+    out.update(title=title, body="\n\n".join(sections), commits=ahead, designs=len(files),
+               files=[{"path": f["path"], "name": design_name(f["path"]), "status": f["status"],
+                       "summary": f.get("summary", ""), "lines": f.get("lines", []), "design": True}
+                      for f in files])
+    return out
 
 
 def commit_named(project, message: str) -> str:

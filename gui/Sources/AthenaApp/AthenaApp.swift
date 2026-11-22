@@ -133,7 +133,7 @@ struct DesignCommands: Commands {
             }
             .shortcut(.showRunFolder, in: keys)
             .disabled(model.selected?.runDir == nil)
-            Button("Commit…") { model.requestCommit() }
+            Button("Show Git Status") { model.requestCommit() }
                 .shortcut(.commit, in: keys)
                 .disabled(model.commitProject == nil || model.showProject || model.showSettings)
             Divider()
