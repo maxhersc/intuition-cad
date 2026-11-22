@@ -104,12 +104,12 @@ struct SettingsSidebar: View {
     }
 }
 
-/// One row of the side list: an icon in a fixed 18 pt box and a name, a grey
-/// tint when chosen and a fainter one under the pointer. The back row, the
-/// search field and the panes all use it, so their icons line up.
+/// One row of the side list: an optional icon in a fixed 18 pt box and a name,
+/// a grey tint when chosen and a fainter one under the pointer. The back row
+/// has an icon; the panes are names alone.
 private struct SideRow: View {
     let title: String
-    let symbol: String
+    var symbol: String?
     var selected = false
     var muted = false
     let action: () -> Void
@@ -118,10 +118,12 @@ private struct SideRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13))
-                    .foregroundStyle(muted || !selected ? .secondary : .primary)
-                    .frame(width: SideRowMetrics.icon)
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13))
+                        .foregroundStyle(muted || !selected ? .secondary : .primary)
+                        .frame(width: SideRowMetrics.icon)
+                }
                 Text(title)
                     .foregroundStyle(muted ? .secondary : .primary)
                 Spacer(minLength: 0)
@@ -156,7 +158,7 @@ private struct PaneRow: View {
     let pane: SettingsPane
     let selected: Bool
     let choose: () -> Void
-    var body: some View { SideRow(title: pane.title, symbol: pane.symbol, selected: selected, action: choose) }
+    var body: some View { SideRow(title: pane.title, selected: selected, action: choose) }
 }
 
 /// The side's search field: a plain text field with a magnifier, and none of

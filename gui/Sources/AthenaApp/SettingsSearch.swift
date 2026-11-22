@@ -15,15 +15,6 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .shortcuts: "Keyboard Shortcuts"
         }
     }
-
-    var symbol: String {
-        switch self {
-        case .general: "gearshape"
-        case .appearance: "paintpalette"
-        case .models: "sparkles"
-        case .shortcuts: "keyboard"
-        }
-    }
 }
 
 /// One setting, as the search finds it: the pane it is in, the words on its
