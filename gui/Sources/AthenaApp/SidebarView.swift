@@ -541,10 +541,10 @@ struct DesignRow<MenuItems: View>: View {
 
     var body: some View {
         // The row's layout never changes with the pointer: the name and the
-        // status mark are all it holds. The age, the "…" and the Go key are
-        // laid OVER its trailing end, and the name fades under them, so
-        // nothing reflows and nothing moves as the pointer comes and goes.
-        let covered = number != nil || hovering
+        // status mark are all it holds. The age and the "…" are laid OVER its
+        // trailing end and the name fades under them; the Go key (⌘ held) is
+        // laid over it too, with no fade and no shortening of the name.
+        let fading = hovering && number == nil
         HStack(spacing: 8) {
             Text(design.name)
                 .lineLimit(1)
@@ -552,8 +552,8 @@ struct DesignRow<MenuItems: View>: View {
                     HStack(spacing: 0) {
                         Color.black
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: covered ? 22 : 0)
-                        Color.clear.frame(width: covered ? (number != nil ? 28 : 64) : 0)
+                            .frame(width: fading ? 22 : 0)
+                        Color.clear.frame(width: fading ? 64 : 0)
                     }
                 }
             kindMark
