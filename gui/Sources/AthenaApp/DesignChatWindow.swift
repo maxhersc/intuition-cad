@@ -25,6 +25,7 @@ struct DesignChatWindow: View {
         }
         .modifier(InsetPanel())
         .containerBackground(Ground.window, for: .window)
+        .toolbar { KeepTitleBarHeight() }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onAppear {
             model.detached.insert(id)

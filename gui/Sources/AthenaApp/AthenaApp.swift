@@ -71,6 +71,7 @@ struct AthenaApp: App {
             }
         }
         .defaultSize(width: 760, height: 780)
+        .windowToolbarStyle(.unified)
         .restorationBehavior(.disabled)
 
         // The part in a window of its own: the one instance while it is open
