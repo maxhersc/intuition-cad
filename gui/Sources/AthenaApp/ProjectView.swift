@@ -1538,96 +1538,38 @@ struct CommitGlyph: View {
     }
 }
 
-/// "Commit", to the right of Export: the changes to the selected design's
-/// project, a drafted message, and Commit (or Commit & Push).
+/// The git button, to the right of Export: its card is the project's git at a
+/// glance (`GitInfoPopover`: branch, what changed since the last pull request,
+/// the last versions, the pull request) so the Git page is not needed to see
+/// where things stand. A dot on the icon says it is behind GitHub or has a
+/// conflict. Every change is committed as it is made, so there is no Commit here.
 struct CommitToolbarButton: View {
     @Environment(AppModel.self) private var model
-    @State private var open = false
 
     var body: some View {
         let project = model.commitProject
         let status = model.git.status(for: project?.path)
-        Button { open.toggle(); model.refreshCommitStatus() } label: {
+        Button {
+            model.gitCardOpen.toggle()
+            if model.gitCardOpen { model.refreshGitGlance() }
+        } label: {
             CommitGlyph().frame(width: 16, height: 16)
                 .overlay(alignment: .topTrailing) {
-                    // Something to commit: a dot on the icon, where the word used to carry it.
-                    if let status, status.repo, status.hasSomethingToCommit {
-                        Circle().fill(Color.primary).frame(width: 6, height: 6).offset(x: 5, y: -4)
+                    // Behind GitHub, or a merge to finish: a dot on the icon.
+                    if let status, status.repo, status.behind > 0 || !status.conflicts.isEmpty {
+                        Circle().fill(status.conflicts.isEmpty ? Color.primary : Color.orange)
+                            .frame(width: 6, height: 6).offset(x: 5, y: -4)
                     }
                 }
         }
         .buttonStyle(BarIconStyle())
         .fixedSize()
-        .accessibilityLabel("Commit")
+        .accessibilityLabel("Git")
         .disabled(project == nil)
         .help(project == nil ? "This design is in no project"
-              : "Commit the changes to \(project?.name ?? "")" + model.shortcuts.hint(.commit))
-        .onChange(of: model.commitRequest) { if project != nil { open = true; model.refreshCommitStatus() } }
+              : "Git: where \(project?.name ?? "") stands" + model.shortcuts.hint(.commit))
+        .onChange(of: model.commitRequest) { if project != nil { model.gitCardOpen = true; model.refreshGitGlance() } }
         .onAppear { model.refreshCommitStatus() }
-        .onChange(of: model.selection) { model.refreshCommitStatus() }
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            if let project { CommitPopover(project: project) { open = false } }
-        }
-    }
-}
-
-private struct CommitPopover: View {
-    @Environment(AppModel.self) private var model
-    let project: Project
-    let close: () -> Void
-
-    var body: some View {
-        let status = model.git.status(for: project.path)
-        VStack(alignment: .leading, spacing: 12) {
-            if let status, !status.hasGit {
-                Text("git isn't installed. Run xcode-select --install in Terminal.").foregroundStyle(.secondary)
-            } else if let status, !status.repo {
-                Text("Track \(project.name)'s changes").font(.system(size: 15, weight: .semibold))
-                Text("Every change to a design becomes a version you can go back to, branch from and share.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Start Tracking Changes") { model.gitSend("init", project: project) }
-                    .buttonStyle(BarCapsuleStyle())
-            } else if let status {
-                HStack {
-                    Image(systemName: "arrow.triangle.branch").foregroundStyle(.secondary)
-                    Text(status.branch).font(.system(size: 14, weight: .semibold))
-                    Spacer()
-                    if status.ahead > 0 { Text("\(status.ahead) to push").foregroundStyle(.secondary) }
-                }
-                if status.hasSomethingToCommit {
-                    let designs = status.changes.filter(\.isDesign)
-                    ForEach(designs.prefix(4)) { c in
-                        HStack(spacing: 10) {
-                            GitPartPicture(project: project, sha: "", path: c.path, side: 44)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c.name).font(.system(size: 13, weight: .semibold))
-                                Text(c.summary).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                        }
-                    }
-                    if status.unnamed > 0 {
-                        Text("\(status.unnamed) automatic save\(status.unnamed == 1 ? "" : "s") to name as one commit.")
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
-                    CommitBox(project: project, status: status)
-                } else {
-                    Text("Everything is committed.").foregroundStyle(.secondary)
-                    if status.ahead > 0 {
-                        Button("Push to GitHub") { model.gitSend("push", project: project) }
-                            .buttonStyle(BarCapsuleStyle())
-                    }
-                }
-                if let outcome = model.git.outcome {
-                    Text(outcome.text).font(.system(size: 12)).foregroundStyle(outcome.ok ? .green : .orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Divider()
-                Button("Open Project Page") { close(); model.openProject() }.buttonStyle(.link)
-            } else {
-                SkeletonLines(count: 3)
-            }
-        }
-        .padding(16)
-        .frame(width: 380)
+        .onChange(of: model.selection) { model.refreshCommitStatus(); model.gitCardOpen = false }
     }
 }

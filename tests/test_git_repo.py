@@ -224,5 +224,39 @@ check("an older merged one still marks a design nothing newer touches", shown["C
 check("a closed, unmerged one is nobody's badge", all(v["number"] != 9 for v in shown.values()))
 check("only designs get a badge", "README.md" not in shown)
 
+# ═════════════════════════════════════════════════════════════════════════════
+section("A pull request's words are drafted from what changed")
+
+check("the base is the project's main branch", g.default_base(proj) == "main", g.default_base(proj))
+none = g.draft_pull(proj)
+check("a branch with nothing ahead of its base has nothing to propose", none["commits"] == 0, none)
+g.create_branch(proj, "wider-mug")
+design(proj, 105, hole=True)
+g.commit_named(proj, "Wider mug")
+pr = g.draft_pull(proj)
+check("one named commit is the title", pr["title"] == "Wider mug", pr["title"])
+check("the commits ahead are counted", pr["commits"] == 1, pr)
+check("the body names the design and its change in words",
+      "**Mug**" in pr["body"] and "h 130 → 105" in pr["body"], pr["body"])
+check("the base is named in the draft", pr["base"] == "main", pr)
+check("the designs it changes are listed with their words",
+      [(f["name"], f["design"]) for f in pr["files"]] == [("Mug", True)]
+      and "h 130 → 105" in pr["files"][0]["summary"], pr["files"])
+design(proj, 110, hole=True)
+g.commit_named(proj, "Taller again")
+pr2 = g.draft_pull(proj)
+check("several named commits make the title the designs", pr2["title"] == "Update Mug", pr2["title"])
+check("and are listed, oldest first, in the body",
+      pr2["body"].index("Wider mug") < pr2["body"].index("Taller again"), pr2["body"])
+
+design(proj, 120, hole=True)
+(proj / "notes.txt").write_text("not a design")
+before = len(g.log(proj))
+check("a design left uncommitted is saved before a pull request", g.save_changes(proj) == 1)
+check("as an automatic save, one commit", len(g.log(proj)) == before + 1 and g.log(proj)[0]["auto"])
+check("a file that is not a design is left alone",
+      [c["path"] for c in g.status(proj)["changes"]] == ["notes.txt"], g.status(proj)["changes"])
+check("saving again changes nothing", g.save_changes(proj) == 0)
+
 shutil.rmtree(TMP, ignore_errors=True)
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=53))

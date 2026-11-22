@@ -73,7 +73,8 @@ extension AppModel {
         var command: [String: Any] = ["cmd": "git", "op": op, "project": project.path]
         command.merge(extra) { _, new in new }
         if !["status", "log", "branches", "pulls", "issues", "releases", "people", "part",
-             "commit_detail", "pull_detail", "issue_detail", "merge_preview", "design_pulls"].contains(op) {
+             "commit_detail", "pull_detail", "issue_detail", "merge_preview", "design_pulls",
+             "pull_draft"].contains(op) {
             git.working.insert(op)
             git.outcome = nil
         }

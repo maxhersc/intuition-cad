@@ -335,6 +335,8 @@ final class AppModel {
     /// Counts the Commit command's presses; the title bar's Commit button opens
     /// its popover when it changes (`requestCommit`).
     var commitRequest = 0
+    /// Whether the git card is open under the title bar (`GitCardOverlay`).
+    var gitCardOpen = false
     /// The project picked on the Project page, when it is not the selected design's.
     var gitProjectID: Project.ID?
     /// The project as a git repository and its GitHub side (`ProjectModel.swift`).

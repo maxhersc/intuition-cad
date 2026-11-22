@@ -389,6 +389,26 @@ struct DesignPull: Equatable {
     }
 }
 
+/// The words a pull request for the current branch would open with, written
+/// by the bridge from what changed (`git_repo.draft_pull`).
+struct PullDraft: Equatable {
+    var base: String
+    var title: String
+    var body: String
+    /// What the branch holds that the base does not: 0 is nothing to propose.
+    var commits: Int
+    /// The designs the branch changes against the base, in words.
+    var changes: [GitDesignChange]
+
+    init(_ d: [String: Any]) {
+        changes = (d["files"] as? [[String: Any]] ?? []).map(GitDesignChange.init)
+        base = d["base"] as? String ?? "main"
+        title = d["title"] as? String ?? ""
+        body = d["body"] as? String ?? ""
+        commits = d["commits"] as? Int ?? 0
+    }
+}
+
 @Observable
 final class ProjectStore {
     /// Statuses by project folder: the Commit button reads the selected
@@ -418,6 +438,8 @@ final class ProjectStore {
     /// Each project's design files and the pull request one is in, by
     /// project folder and then path relative to it.
     var designPulls: [String: [String: DesignPull]] = [:]
+    /// Each project's drafted pull request, by project folder.
+    var pullDrafts: [String: PullDraft] = [:]
     /// Pictures by "sha|path" (sha "" is the file on disk).
     var pictures: [String: GitPicture] = [:]
     @ObservationIgnored var askedPictures: Set<String> = []
@@ -467,7 +489,7 @@ final class ProjectStore {
         if op == "design_pulls", !ok { return op }
         let quiet: Set<String> = ["status", "log", "branches", "commit_detail", "pulls", "pull_detail",
                                   "issues", "issue_detail", "releases", "people", "merge_preview",
-                                  "committed", "compare", "me", "design_pulls"]
+                                  "committed", "compare", "me", "design_pulls", "pull_draft"]
         if !ok, let section = Self.section(of: op) {
             problems[section] = message
         }
@@ -491,6 +513,8 @@ final class ProjectStore {
                             (d["designs"] as? [[String: Any]] ?? []).map(GitDesignChange.init))
         case "merge", "pull":
             conflicts = d["conflicts"] as? [String] ?? []
+        case "pull_draft":
+            pullDrafts[project] = PullDraft(d)
         case "design_pulls":
             designPulls[project] = (d["designs"] as? [String: [String: Any]] ?? [:]).mapValues(DesignPull.init)
         case "pulls":
