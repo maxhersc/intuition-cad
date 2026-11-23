@@ -1,4 +1,4 @@
-"""paths.py and tools/stage_bundle.py — Athena running from inside Athena.app.
+"""paths.py and tools/stage_bundle.py — Intuition CAD running from inside Intuition CAD.app.
 
 The app is built by copying the Python half into `Contents/Resources/athena/`.
 Two things have to be true of that copy, and neither shows in the terminal or
@@ -6,7 +6,7 @@ in a checkout, so each is driven here against a REAL staged tree:
 
   * IT RUNS FROM A READ-ONLY FOLDER. A signed bundle may live where the person
     cannot write, and writing into it would break its signature. Everything the
-    pipeline writes (renders, the mesh, run logs) must go to Athena's support
+    pipeline writes (renders, the mesh, run logs) must go to Intuition CAD's support
     folder instead. Proved by staging, making the tree read-only, starting the
     real `gui_bridge.py` in it with a throwaway HOME, and reading what it did.
   * A CHECKOUT IS UNCHANGED. `paths.runtime_dir()` is the source folder there,
@@ -76,7 +76,7 @@ class Env:
 # paths resolves symlinks on purpose (a path is judged by where it really is).
 work = Path(tempfile.mkdtemp(prefix="athena-bundle-test-")).resolve()
 try:
-    app = work / "Athena.app"
+    app = work / "Intuition CAD.app"
     res = app / "Contents" / "Resources"
     tree = res / "athena"
 
@@ -113,7 +113,7 @@ try:
     home.mkdir()
     with Env(HOME=str(home), AI_CAD_RUNTIME_DIR=None):
         run = paths.runtime_dir(tree)
-        check("in the app it is under Athena's support folder",
+        check("in the app it is under Intuition CAD's support folder",
               run == paths.support_dir() / "run" and run.is_dir())
     named = work / "named"
     with Env(AI_CAD_RUNTIME_DIR=str(named)):

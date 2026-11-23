@@ -3,7 +3,7 @@ import SwiftUI
 
 /// First launch: four short scenes over a drifting sky.
 ///
-///  1. Welcome — the Athena column draws itself in line, then becomes the
+///  1. Welcome — the Intuition CAD column draws itself in line, then becomes the
 ///     app icon, and the name types in.
 ///  2. See it work — a design runs in miniature: the brief types itself, the
 ///     stages tick through, and a mug draws itself as it is "built".
@@ -140,7 +140,7 @@ struct WelcomeScene: View {
     @State private var letters = 0
     @State private var showTagline = false
     @State private var showButton = false
-    private let name = Array("Athena")
+    private let name = Array("Intuition CAD")
 
     var body: some View {
         VStack(spacing: 26) {
@@ -294,7 +294,7 @@ struct PreviewScene: View {
     var body: some View {
         VStack(spacing: 22) {
             VStack(spacing: 6) {
-                Text("You describe it. Athena builds it.")
+                Text("You describe it. Intuition CAD builds it.")
                     .font(.system(size: 32, weight: .regular))
                 Text("It plans the part, checks the design, builds it in its own CAD, and looks at the result.")
                     .font(.system(size: 17))
@@ -449,7 +449,7 @@ struct ConnectScene: View {
                 Text(allSet ? "You're all set." : "Two things, and you're ready.")
                     .font(.system(size: 32, weight: .regular))
                     .contentTransition(.opacity)
-                Text("Athena needs models to think with. It builds the part itself.")
+                Text("Intuition CAD needs models to think with. It builds the part itself.")
                     .font(.system(size: 17))
                     .foregroundStyle(Color(white: 0.3))
             }
@@ -476,11 +476,11 @@ struct ConnectScene: View {
                     }
                 }
                 SetupCard(number: 2, title: "CAD", symbol: "cube", done: cadReady) {
-                    // Athena's own CAD: nothing to open and nothing to install
+                    // Intuition CAD's own CAD: nothing to open and nothing to install
                     // into. The only thing that can be missing is the kernel.
-                    Text(cadReady ? "Athena's own CAD is ready. Nothing else has to be open."
-                         : model.cad.kernelFound ? "Starting Athena's own CAD…"
-                         : "Athena's own CAD was not found on this Mac.")
+                    Text(cadReady ? "Intuition CAD's own CAD is ready. Nothing else has to be open."
+                         : model.cad.kernelFound ? "Starting Intuition CAD's own CAD…"
+                         : "Intuition CAD's own CAD was not found on this Mac.")
                         .foregroundStyle(Color(white: 0.35))
                     if !model.cad.kernelFound && !model.cad.hint.isEmpty {
                         Text(model.cad.hint)
@@ -503,7 +503,7 @@ struct ConnectScene: View {
     }
 
     private var modelsReady: Bool { model.keyOK }
-    /// The CAD half of being ready: Athena's own kernel found and in use.
+    /// The CAD half of being ready: Intuition CAD's own kernel found and in use.
     private var cadReady: Bool { model.cad.isKernel && model.cad.kernelFound }
     private var allSet: Bool { modelsReady && cadReady }
 

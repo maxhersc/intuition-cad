@@ -1,15 +1,15 @@
 #!/bin/bash
-# Build a release Athena.dmg that runs on a Mac that is not this one.
+# Build a release Intuition-CAD.dmg that runs on a Mac that is not this one.
 #
 #   gui/make-release.sh [--no-kernel] [--no-dmg]
 #
 # What `build-app.sh` makes only works beside this checkout: it writes the
 # checkout's path and this Mac's python3 into the app. A release carries both:
 #
-#   Athena.app/Contents/Resources/
+#   Intuition CAD.app/Contents/Resources/
 #       athena/    the Python half (tools/stage_bundle.py), precompiled
 #       python/    a relocatable Python with requirements.txt installed
-#       kernel/    FreeCAD.app, Athena's CAD kernel (skipped by --no-kernel)
+#       kernel/    FreeCAD.app, Intuition CAD's CAD kernel (skipped by --no-kernel)
 #
 # and the person needs nothing but their own Anthropic key (Settings > Models).
 # See gui/RELEASE.md for the inputs, what is checked and what is NOT (nothing
@@ -73,7 +73,7 @@ BUILD="${ATHENA_BUILD_DIR:-$HERE/build}"
 case "$BUILD" in /*) ;; *) die "ATHENA_BUILD_DIR must be an absolute path" ;; esac
 export ATHENA_BUILD_DIR="$BUILD"
 CACHE="$BUILD/release-cache"
-APP="$BUILD/Athena.app"
+APP="$BUILD/Intuition CAD.app"
 RES="$APP/Contents/Resources"
 mkdir -p "$CACHE"
 
@@ -243,8 +243,8 @@ if (( ! DMG )); then exit 0; fi
 
 step "The disk image"
 ./make-dmg.sh --prebuilt
-FINAL="$BUILD/Athena-$VERSION.dmg"
-mv "$BUILD/Athena.dmg" "$FINAL"
+FINAL="$BUILD/Intuition-CAD-$VERSION.dmg"
+mv "$BUILD/Intuition-CAD.dmg" "$FINAL"
 if [[ "$SIGN_ID" != "-" ]]; then codesign --force --sign "$SIGN_ID" --timestamp "$FINAL"; fi
 if [[ -n "$NOTARY_PROFILE" ]]; then
   step "Notarizing (Apple, a few minutes)"
@@ -253,10 +253,10 @@ if [[ -n "$NOTARY_PROFILE" ]]; then
   spctl --assess --type open --context context:primary-signature "$FINAL" \
     || die "Gatekeeper rejects the notarized image"
 fi
-( cd "$BUILD" && shasum -a 256 "Athena-$VERSION.dmg" > "Athena-$VERSION.dmg.sha256" )
+( cd "$BUILD" && shasum -a 256 "Intuition-CAD-$VERSION.dmg" > "Intuition-CAD-$VERSION.dmg.sha256" )
 echo
 echo "Built $FINAL  ($(du -h "$FINAL" | cut -f1))"
-cat "$BUILD/Athena-$VERSION.dmg.sha256"
+cat "$BUILD/Intuition-CAD-$VERSION.dmg.sha256"
 if [[ "$SIGN_ID" == "-" ]]; then
   echo "note: signed ad hoc. It will run here; another Mac's Gatekeeper will refuse it."
 elif [[ -z "$NOTARY_PROFILE" ]]; then

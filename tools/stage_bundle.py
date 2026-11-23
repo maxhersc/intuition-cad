@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Copy the Python half of Athena into an app bundle's `Resources/athena/`.
+"""Copy the Python half of Intuition CAD into an app bundle's `Resources/athena/`.
 
-    python3 tools/stage_bundle.py Athena.app/Contents/Resources/athena
-    python3 tools/stage_bundle.py DEST --precompile Athena.app/Contents/Resources/python/bin/python3
+    python3 tools/stage_bundle.py "Intuition CAD.app/Contents/Resources/athena"
+    python3 tools/stage_bundle.py DEST --precompile "Intuition CAD.app/Contents/Resources/python/bin/python3"
 
 `gui/make-release.sh` calls this; it is a script of its own so it can be run
 and tested anywhere (no Mac, no Swift, no network). It copies only what the
@@ -18,7 +18,7 @@ pipeline needs at run time:
 
 Not copied: `tests/`, `docs/`, `benchmark/`, `tools/`, `gui/`, the markdown
 notes, `.env`, run logs, renders. A staged tree must run from a read-only
-folder: `paths.py` sends everything the pipeline writes to Athena's support
+folder: `paths.py` sends everything the pipeline writes to Intuition CAD's support
 folder when it sits at `.../Contents/Resources/athena`.
 
 `bundle.json` records the commit it was cut from, so a bug report can say

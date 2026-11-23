@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Build Athena.app and open it.
+# Build Intuition CAD.app and open it.
 #
 #   gui/build-app.sh            build, install nothing, open the app
 #   gui/build-app.sh --no-open  build only
@@ -32,10 +32,10 @@ if (( ! RELEASE )) && ! "$PYTHON" -c "import openai, dotenv, rich" 2>/dev/null; 
 fi
 
 swift build -c release
-APP="$BUILD/Athena.app"
+APP="$BUILD/Intuition CAD.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/AthenaApp "$APP/Contents/MacOS/Athena"
+cp .build/release/AthenaApp "$APP/Contents/MacOS/Intuition CAD"
 cp Resources/Clouds.jpg "$APP/Contents/Resources/Clouds.jpg"
 # The model switcher's company marks (Resources/Logos/README.md); a host with
 # no file there gets a monogram.
@@ -61,10 +61,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Athena</string>
-  <key>CFBundleDisplayName</key><string>Athena</string>
+  <key>CFBundleName</key><string>Intuition CAD</string>
+  <key>CFBundleDisplayName</key><string>Intuition CAD</string>
   <key>CFBundleIdentifier</key><string>com.athena.app</string>
-  <key>CFBundleExecutable</key><string>Athena</string>
+  <key>CFBundleExecutable</key><string>Intuition CAD</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -84,7 +84,7 @@ codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 echo "Built $APP  (project: $ROOT, python: $PYTHON)"
 
 if [[ "${1:-}" != "--no-open" ]]; then
-  pkill -x Athena 2>/dev/null || true
+  pkill -x "Intuition CAD" 2>/dev/null || true
   sleep 0.5
   open "$APP"
 fi

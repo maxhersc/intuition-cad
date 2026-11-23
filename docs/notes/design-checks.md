@@ -1,4 +1,4 @@
-# Athena design notes — design-checks
+# Intuition CAD design notes — design-checks
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 

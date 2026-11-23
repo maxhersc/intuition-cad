@@ -13,7 +13,7 @@ import importlib.util
 from _harness import ROOT, check, report, section
 
 # Loaded by path, not imported: the kernel is a separate program (its own
-# Python, started by `kernel_client`), and Athena's side never imports it.
+# Python, started by `kernel_client`), and Intuition CAD's side never imports it.
 # `guard.py` needs nothing of FreeCAD, so it loads anywhere.
 _spec = importlib.util.spec_from_file_location(
     "athena_guard", ROOT / "kernel" / "athena_kernel" / "guard.py")

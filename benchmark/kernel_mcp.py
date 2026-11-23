@@ -1,11 +1,11 @@
-"""Condition K's MCP server: a bare CAD kernel and nothing of Athena's.
+"""Condition K's MCP server: a bare CAD kernel and nothing of Intuition CAD's.
 
     python -m benchmark.kernel_mcp          # speaks MCP on stdin/stdout
 
 `FRONTIER.md` §4.3: condition K is the same model as B with only `script`,
-`state` and `render` on Athena's kernel, so that B against K measures
-Athena's tools and nothing else. The kernel is the same headless FreeCAD the
-pipeline drives, through `kernel_client`; everything Athena puts on top of it
+`state` and `render` on Intuition CAD's kernel, so that B against K measures
+Intuition CAD's tools and nothing else. The kernel is the same headless FreeCAD the
+pipeline drives, through `kernel_client`; everything Intuition CAD puts on top of it
 is left out on purpose:
 
   * scripts run with `bare: true`, so they see FreeCAD's `App` and `Part`,
@@ -13,7 +13,7 @@ is left out on purpose:
     `assembly` or `helpers`, which are the action catalog's kernel half;
   * `state` passes on a fixed subset of the kernel's state: each body's name,
     volume, bounding box, whether it is a valid solid, and its face and edge
-    counts. Not the analysis the kernel computes for Athena's checks
+    counts. Not the analysis the kernel computes for Intuition CAD's checks
     (overhangs, tangent edges, footprints, openings), which a bare CAD would
     not give;
   * no catalog, no design checks, no parts, no rewind, no prompts.
@@ -37,7 +37,7 @@ import kernel_client  # noqa: E402
 from mcp_stdio import StdioServer, main_stdio, text_block as _text  # noqa: E402
 
 #: The body fields `state` passes on. Everything else the kernel reports is
-#: Athena's analysis, and K must not have it.
+#: Intuition CAD's analysis, and K must not have it.
 BODY_FIELDS = ("name", "volume_cm3", "bounding_box_mm", "is_solid",
                "face_count", "edge_count")
 

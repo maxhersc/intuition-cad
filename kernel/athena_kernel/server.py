@@ -55,7 +55,7 @@ def bare_globals():
     """What a script gets with `bare: true`: FreeCAD, and the document's bodies.
 
     Condition K of the benchmark (`FRONTIER.md` §4.3, `BENCHMARK.md` §7) is a
-    model with a CAD kernel and nothing of Athena's. `ops`, `assembly` and
+    model with a CAD kernel and nothing of Intuition CAD's. `ops`, `assembly` and
     `helpers` are the action catalog's kernel half, so a bare script cannot
     see them; what is left is FreeCAD's own API and the four calls that put a
     shape in the design, change it, read it back and take it out, without
@@ -265,7 +265,7 @@ def handle_revert(request):
 
 
 def handle_new_document(request):
-    label = str(request.get("label") or "Athena")
+    label = str(request.get("label") or "Intuition CAD")
     design = request.get("design")
     if design:
         model.new_design(str(design), label)
@@ -286,7 +286,7 @@ def handle_open_document(request):
         opened.UndoMode = 1
         App.setActiveDocument(opened.Name)
         if opened.getObject(model.META) is None:
-            raise model.KernelError(f"{path} is not an Athena design")
+            raise model.KernelError(f"{path} is not an Intuition CAD design")
         model.history(opened)
     return {"status": "success", "stdout": "", "error": None,
             "state": _state(), "render_updated": False}

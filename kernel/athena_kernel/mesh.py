@@ -1,8 +1,8 @@
-"""Triangles and edge lines: what Athena draws the part from.
+"""Triangles and edge lines: what Intuition CAD draws the part from.
 
 The solid in the kernel is exact. This is only its picture — every CAD
 program turns its solid into triangles to show it, and here that step is
-explicit because the program doing the drawing is Athena, not the kernel.
+explicit because the program doing the drawing is Intuition CAD, not the kernel.
 Nothing is measured from a mesh.
 """
 import math

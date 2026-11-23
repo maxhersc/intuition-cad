@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import AthenaApp
 
-/// The app builds in Athena's own CAD and offers no choice: no title-bar
+/// The app builds in Intuition CAD's own CAD and offers no choice: no title-bar
 /// switcher, no Design > Build In, no picker in Settings. It asks the pipeline
 /// for the kernel each time it starts; the pipeline still answers `fusion` on
 /// a Mac without the kernel, and these drive those answers through
@@ -44,7 +44,7 @@ struct CADTests {
         let model = AppModel(live: false)
         model.apply(Self.ready("fusion"))
         model.apply(["kind": "cad", "ok": true, "backend": "kernel", "changed": true,
-                     "message": "Designs are now built in Athena's own CAD."])
+                     "message": "Designs are now built in Intuition CAD's own CAD."])
         #expect(model.cad.isKernel, "the status moves on the answer, before the next ready")
         #expect(model.composerNotice == nil, "an accepted request needs no notice")
     }
@@ -53,12 +53,12 @@ struct CADTests {
         let model = AppModel(live: false)
         model.apply(Self.ready("fusion", kernelFound: false, hint: "Set AI_CAD_KERNEL"))
         model.apply(["kind": "cad", "ok": false, "backend": "fusion", "changed": false,
-                     "message": "Athena's CAD kernel was not found."])
-        model.apply(["kind": "notice", "text": "Athena's CAD kernel was not found."])
+                     "message": "Intuition CAD's CAD kernel was not found."])
+        model.apply(["kind": "notice", "text": "Intuition CAD's CAD kernel was not found."])
         #expect(model.cad.backend == "fusion")
         #expect(model.cad.kernelFound == false)
         #expect(model.cad.hint == "Set AI_CAD_KERNEL")
-        #expect(model.composerNotice == "Athena's CAD kernel was not found.")
+        #expect(model.composerNotice == "Intuition CAD's CAD kernel was not found.")
     }
 
     @Test func theTitleBarHasNoCADControl() throws {

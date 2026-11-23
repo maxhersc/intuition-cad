@@ -955,7 +955,7 @@ _FONT_NAMES = ("DejaVuSans-Bold.ttf", "DejaVuSans.ttf")
 def font_path():
     """The font labels are drawn in, or None when there is none.
 
-    Athena's own `fonts/` folder beside the kernel wins, then the fonts the
+    Intuition CAD's own `fonts/` folder beside the kernel wins, then the fonts the
     CAD kernel ships with.
     """
     folders = [os.path.join(os.environ.get("ATHENA_KERNEL_HOME", ""), "fonts"),

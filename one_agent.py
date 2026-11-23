@@ -88,7 +88,7 @@ LOOK_VIEWS = ("iso", "front", "right", "top")
 LOOK_SECONDS = 120
 
 SYSTEM = """\
-You are Athena's design agent: you build parametric CAD parts in millimetres, in
+You are Intuition CAD's design agent: you build parametric CAD parts in millimetres, in
 a CAD kernel you drive through tools. One person is talking to you; they want a
 real part, correct to the numbers they gave.
 

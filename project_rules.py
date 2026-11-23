@@ -293,8 +293,8 @@ def remember(project: str | Path | None, question: str, answer: str) -> bool:
         return False
     pairs = [(q, a) for q, a in load_answers(root) if not same_question(q, question)]
     pairs.append((question, answer))
-    body = ("# Athena: answers remembered for this project\n\n"
-            "Athena offers these instead of asking the same question again. "
+    body = ("# Intuition CAD: answers remembered for this project\n\n"
+            "Intuition CAD offers these instead of asking the same question again. "
             "Edit an answer, or delete its line, to change it.\n\n"
             + "\n".join(f"- {q} :: {a}" for q, a in pairs[-MAX_ANSWERS:]) + "\n")
     tmp = root / (ANSWERS_FILE + ".tmp")

@@ -406,9 +406,9 @@ check("...and that file is untouched too", impossible.read_bytes() == raw)
 
 for label, make_file, expect in (
         ("a file that is not JSON", lambda p: p.write_bytes(b"nope"), "damaged"),
-        ("a file from a newer Athena",
+        ("a file from a newer Intuition CAD",
          lambda p: df.write(p, dict(copy(df.read(FILE)), format=df.FORMAT_VERSION + 1)),
-         "newer Athena"),
+         "newer Intuition CAD"),
         ("a file with no recipe",
          lambda p: df.write(p, dict(copy(df.read(FILE)), recipe=None)), "no recipe")):
     target = PROJECT / (label.replace(" ", "-") + ".athena")

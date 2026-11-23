@@ -1,4 +1,4 @@
-"""Parts, joints and motion. Athena owns the kinematics.
+"""Parts, joints and motion. Intuition CAD owns the kinematics.
 
 A PART is a named group of bodies that leaves the machine as one piece. A
 JOINT says what one part may do relative to another. Both are records in the

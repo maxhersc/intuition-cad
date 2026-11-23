@@ -7,10 +7,10 @@ nothing installed. The person needs their own Anthropic key (Settings > Models)
 and nothing else.
 
 ```
-Athena.app/Contents/Resources/
+Intuition CAD.app/Contents/Resources/
     athena/    the Python half, copied by tools/stage_bundle.py and precompiled
     python/    a relocatable Python with requirements.txt installed
-    kernel/    FreeCAD.app, Athena's CAD kernel
+    kernel/    FreeCAD.app, Intuition CAD's CAD kernel
     THIRD_PARTY_NOTICES.md
 ```
 
@@ -41,7 +41,7 @@ gui/make-release.sh
 
 It builds the app, the Python, the pipeline and the kernel, signs inside out,
 runs the bundled pipeline from a clean home to prove it starts and writes
-nothing into the app, then builds `build/Athena-<version>.dmg`, signs and
+nothing into the app, then builds `build/Intuition-CAD-<version>.dmg`, signs and
 notarizes it and writes its `.sha256`. `--no-dmg` stops after the app.
 
 ## Where to build it
@@ -95,7 +95,7 @@ one 3.14: they are two interpreters, and the release precompiles for each.
   Apple notarizes the result (FreeCAD and Python each have many binaries; the
   entitlements in `Resources/release.entitlements` are the usual three and have
   never been through the hardened runtime: only ad hoc signing was run); that a
-  cold start on a Mac that never had Athena works end to end, with the
+  cold start on a Mac that never had Intuition CAD works end to end, with the
   Gatekeeper dialog a download brings; a real design with a model key.
 - **Not done:** an Intel build, a universal build, auto-update, a per-library
   licence audit (CAD_BACKEND.md section 2b rule 7; `THIRD_PARTY_NOTICES.md`

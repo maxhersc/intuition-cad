@@ -19,7 +19,7 @@ No model and no CAD, like `projects.py`. Pure functions over files and dicts.
 WRITTEN ATOMICALLY: a temporary file in the same folder, flushed to disk, then
 `os.replace`d over the target, so a crash leaves the old file or the new one
 and never half of either (`session._atomic_write`'s rule). A file that was
-written by a newer Athena is refused with the version it needs, never guessed
+written by a newer Intuition CAD is refused with the version it needs, never guessed
 at.
 """
 from __future__ import annotations
@@ -56,12 +56,12 @@ class DesignFileError(Exception):
 
 
 class TooNew(DesignFileError):
-    """The file is from a newer Athena. `needs` is the format it was written in."""
+    """The file is from a newer Intuition CAD. `needs` is the format it was written in."""
 
     def __init__(self, needs: int):
         super().__init__(
-            f"This design was saved by a newer Athena (file format {needs}; "
-            f"this one reads up to {FORMAT_VERSION}). Update Athena to open it.")
+            f"This design was saved by a newer Intuition CAD (file format {needs}; "
+            f"this one reads up to {FORMAT_VERSION}). Update Intuition CAD to open it.")
         self.needs = needs
 
 
@@ -163,10 +163,10 @@ def read(path: str | Path) -> dict:
     try:
         data = json.loads(raw)
     except (ValueError, RecursionError):
-        raise DesignFileError(f"{path.name} is not an Athena design file, or "
+        raise DesignFileError(f"{path.name} is not an Intuition CAD design file, or "
                               "it is damaged.")
     if not isinstance(data, dict):
-        raise DesignFileError(f"{path.name} is not an Athena design file.")
+        raise DesignFileError(f"{path.name} is not an Intuition CAD design file.")
     version = data.get("format")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
         raise DesignFileError(f"{path.name} has no readable format version.")

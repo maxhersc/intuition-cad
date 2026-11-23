@@ -72,7 +72,7 @@ model, no kernel — like `design_checks.py`). Users' own parts: a project's
 never shared without consent (section 9, Q5).
 
 Built-in entries ship as data in the repo. Whether the library is
-redistributed with Athena.app depends on source licences (section 7); an entry
+redistributed with Intuition CAD.app depends on source licences (section 7); an entry
 whose licence forbids redistribution is **not committed** — only a pointer and
 the measured values we are entitled to hold.
 
@@ -351,7 +351,7 @@ are not built):
   that resolve, `z1` above `z0`, the first step adds).
 - **`place_part`**, a kernel-only catalog action (`kernel/athena_kernel/parts.py`,
   slots `part_id`, `revision`, `result_name`, `mates`, `role`, `length_mm`,
-  `spin_deg`). The id and the REVISION are resolved on Athena's side
+  `spin_deg`). The id and the REVISION are resolved on Intuition CAD's side
   (`fusion_actions._part_spec` -> `parts_library.solid_spec`) into plain numbers and
   handed to the kernel, which holds no library: so a recipe step naming a revision
   the library no longer has fails its replay at render, as `place_part (recipe step

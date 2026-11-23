@@ -64,7 +64,7 @@ enum SettingsIndex {
     static let addProvider = SettingsEntry(pane: .models, title: "Add a model provider",
                                            keywords: ["new", "custom", "server", "address", "url", "base", "openai",
                                                       "compatible", "lm studio", "vllm", "gateway", "endpoint"])
-    static let kernel = SettingsEntry(pane: .general, title: "Athena's CAD",
+    static let kernel = SettingsEntry(pane: .general, title: "Intuition CAD's CAD",
                                       keywords: ["kernel", "freecad", "installed", "backend", "build", "cad"])
 
     static let theme = SettingsEntry(pane: .appearance, title: "Theme",

@@ -1,5 +1,5 @@
 """Run one baseline brief through condition A: Claude Code, headless, on
-Autodesk's own local Fusion MCP server, and nothing of Athena's.
+Autodesk's own local Fusion MCP server, and nothing of Intuition CAD's.
 
     python3 baseline_run.py BRIEF MODEL RUN [--dry-run] [--log-dir DIR]
 

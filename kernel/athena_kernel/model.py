@@ -1,6 +1,6 @@
 """The document: named bodies, parts, parameters and the operation log.
 
-One FreeCAD document holds one Athena design. Everything Athena itself needs
+One FreeCAD document holds one Intuition CAD design. Everything Intuition CAD itself needs
 to remember about it (parameters, the log, joints) is one JSON string on a
 single hidden object, so a transaction rolls it back together with the
 geometry and it is saved in the same file.
@@ -151,7 +151,7 @@ def _open_file(path):
     opened.UndoMode = 1
     if opened.getObject(META) is None:
         App.closeDocument(opened.Name)
-        raise KernelError(f"{path} is not an Athena design")
+        raise KernelError(f"{path} is not an Intuition CAD design")
     return opened
 
 

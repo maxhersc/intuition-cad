@@ -55,7 +55,7 @@ def token(refresh: bool = False) -> str | None:
     return _token_cache[0]
 
 
-SIGN_IN_HELP = ("Athena isn't signed in to GitHub. For now it uses the GitHub "
+SIGN_IN_HELP = ("Intuition CAD isn't signed in to GitHub. For now it uses the GitHub "
                 "command line's sign-in: run `gh auth login` in Terminal, then "
                 "press Refresh.")
 
@@ -72,7 +72,7 @@ def request(method: str, path: str, body=None, *, base: str = API,
     req.add_header("Authorization", f"Bearer {tok}")
     req.add_header("Accept", accept)
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
-    req.add_header("User-Agent", "Athena")
+    req.add_header("User-Agent", "Intuition CAD")
     if payload is not None:
         req.add_header("Content-Type", content_type or "application/json")
     try:

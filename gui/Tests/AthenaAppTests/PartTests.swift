@@ -4,7 +4,7 @@ import SceneKit
 import Testing
 @testable import AthenaApp
 
-/// The part as the app draws it on Athena's own CAD. `part-mesh.json` is a
+/// The part as the app draws it on Intuition CAD's own CAD. `part-mesh.json` is a
 /// real mesh from the kernel (a mug with a handle, standing on a coaster),
 /// so what is loaded, built and drawn here is what a run sends.
 @MainActor
@@ -198,7 +198,7 @@ struct PartTests {
 
     @Test func readySaysWhichCADIsInUse() {
         let model = AppModel(live: false)
-        #expect(model.cad.isKernel, "Athena's own CAD, the only one, before the bridge says anything")
+        #expect(model.cad.isKernel, "Intuition CAD's own CAD, the only one, before the bridge says anything")
         model.apply(["kind": "ready", "key_ok": true,
                      "cad": ["backend": "kernel", "kernel_found": true, "hint": ""]])
         #expect(model.cad.isKernel)

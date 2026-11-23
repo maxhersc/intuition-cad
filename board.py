@@ -297,7 +297,7 @@ def problem(raw) -> str:
     fmt = raw["format"]
     if isinstance(fmt, bool) or fmt != FORMAT:
         return (f"The board is in format {_text(str(fmt), 12)}, which this version of "
-                f"Athena cannot read (it reads format {FORMAT}). It was not sent to the agent.")
+                f"Intuition CAD cannot read (it reads format {FORMAT}). It was not sent to the agent.")
     return ""
 
 

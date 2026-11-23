@@ -1,4 +1,4 @@
-"""Athena's MCP server (MAX-46): what it offers, without a kernel.
+"""Intuition CAD's MCP server (MAX-46): what it offers, without a kernel.
 
 `athena_mcp.py` puts the one agent's toolset in front of any MCP client. The
 claim worth testing is that it is the SAME toolset: the specs are
@@ -55,7 +55,7 @@ check("tools/list serves them in the one agent's order",
 
 section("The instructions a client reads")
 text = athena_mcp.instructions()
-check("they are the one agent's system prompt", "Athena's design agent" in text
+check("they are the one agent's system prompt", "Intuition CAD's design agent" in text
       and "`accept`" in text and "REFUSED" in text)
 check("  ...with nothing left that names ask_user", "ask_user" not in text, text[-600:])
 

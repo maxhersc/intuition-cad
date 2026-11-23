@@ -1,6 +1,6 @@
-"""Which CAD a run builds in: Athena's own, and only that.
+"""Which CAD a run builds in: Intuition CAD's own, and only that.
 
-Athena builds every design in its own hidden kernel (`kernel/`,
+Intuition CAD builds every design in its own hidden kernel (`kernel/`,
 `kernel_client.py`, CAD_BACKEND.md). Autodesk Fusion 360 was a second backend
 behind the same bridge protocol until 2026-11-11, when it was removed
 (CAD_BACKEND.md section 11): its add-in, templates and preflight are gone, and
@@ -34,11 +34,11 @@ WORDS: dict[str, tuple[str, ...]] = {
 }
 
 #: What the CAD is called in a menu. `label()` is for the middle of a sentence.
-TITLES: dict[str, str] = {KERNEL: "Athena's own CAD"}
+TITLES: dict[str, str] = {KERNEL: "Intuition CAD's own CAD"}
 
 #: Said when anything asks for Fusion.
 FUSION_GONE = (
-    f"Fusion was removed as a CAD on {FUSION_REMOVED}: Athena builds every "
+    f"Fusion was removed as a CAD on {FUSION_REMOVED}: Intuition CAD builds every "
     f"design in its own CAD. To take a part into Fusion, export it as STEP "
     f"(/export step, or File > Export in the app) and open that in Fusion.")
 
@@ -79,7 +79,7 @@ def title(which: str | None = None) -> str:
 
 
 def choices() -> list[dict]:
-    """The rows of a CAD picker: one, Athena's own, and whether it is on this
+    """The rows of a CAD picker: one, Intuition CAD's own, and whether it is on this
     machine. Listed even when it is missing, so a front end can say so."""
     import kernel_client  # here, not at import: this module starts no CAD
     return [{"id": KERNEL, "title": title(KERNEL),
@@ -98,7 +98,7 @@ class Choice:
 def choose(word: object, running: bool = False) -> Choice:
     """Answer a request to build in the CAD *word* names.
 
-    Athena's own is already in use; Fusion is refused with `FUSION_GONE`; a
+    Intuition CAD's own is already in use; Fusion is refused with `FUSION_GONE`; a
     word naming neither is refused by name. Nothing is ever changed.
     """
     which = resolve(word)
@@ -106,7 +106,7 @@ def choose(word: object, running: bool = False) -> Choice:
         return Choice(False, KERNEL, FUSION_GONE)
     if which is None:
         return Choice(False, KERNEL,
-                      f"Unknown CAD {str(word or '').strip()!r}. Athena builds "
+                      f"Unknown CAD {str(word or '').strip()!r}. Intuition CAD builds "
                       f"in its own CAD (`{WORDS[KERNEL][0]}`).")
     if running:
         return Choice(True, KERNEL, f"Already building in {title()}.")

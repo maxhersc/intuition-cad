@@ -1,11 +1,11 @@
-"""paths.py — where Athena's files are, whether run from a checkout or from the app.
+"""paths.py — where Intuition CAD's files are, whether run from a checkout or from the app.
 
 Two ways to run the same Python:
 
   * A CHECKOUT (a developer, the terminal, the test suite). The source folder
     is writable and is where renders, the mesh and the run logs have always
     gone. Nothing here changes that.
-  * THE APP (`Athena.app/Contents/Resources/athena/`, built by
+  * THE APP (`Intuition CAD.app/Contents/Resources/athena/`, built by
     `gui/make-release.sh`). The bundle is signed and may sit in a folder the
     person cannot write to, so nothing may be written beside the source. Those
     files go to `~/Library/Application Support/Athena/run/` instead.
@@ -13,10 +13,10 @@ Two ways to run the same Python:
 The bundle's layout, which `tools/stage_bundle.py` produces and this module
 reads:
 
-    Athena.app/Contents/Resources/
+    Intuition CAD.app/Contents/Resources/
         athena/    this code (gui_bridge.py, llm.py, kernel/, parts/, ...)
         python/    a relocatable Python with the requirements installed
-        kernel/    FreeCAD.app, Athena's CAD kernel (optional; see below)
+        kernel/    FreeCAD.app, Intuition CAD's CAD kernel (optional; see below)
 
 `AI_CAD_RUNTIME_DIR` moves the writable folder in either mode. No model, no
 CAD, no network: pure functions over the environment and the file's location.
@@ -30,14 +30,14 @@ ROOT = Path(__file__).resolve().parent
 
 
 def support_dir() -> Path:
-    """Athena's per-user folder (providers, keys, designs, kernel settings)."""
+    """Intuition CAD's per-user folder (providers, keys, designs, kernel settings)."""
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "Athena"
     return Path.home() / ".local" / "share" / "Athena"
 
 
 def bundle_resources(root: Path | None = None) -> Path | None:
-    """`.../Athena.app/Contents/Resources` when this code runs from the app,
+    """`.../Intuition CAD.app/Contents/Resources` when this code runs from the app,
     else None. Decided by where the code sits, so a checkout that happens to
     be inside some other `.app` is not mistaken for it: the folder must be
     named `athena`, inside `Resources`, inside `Contents`."""

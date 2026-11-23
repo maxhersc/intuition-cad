@@ -1,7 +1,7 @@
 """A project folder as a git repository (GITHUB.md).
 
 The Project page, the Commit button and the lead's `git` tool all come here;
-nothing else in Athena runs git. Every function takes the project folder and
+nothing else in Intuition CAD runs git. Every function takes the project folder and
 runs ONE git binary (`git_binary`), so behaviour is the same however git was
 installed. No model and no kernel.
 
@@ -36,7 +36,7 @@ import edit_record
 
 #: The line every automatic commit ends with.
 AUTO_TRAILER = "Athena-Auto: yes"
-#: Lines Athena puts in a new repository's .gitignore: its own run papers,
+#: Lines Intuition CAD puts in a new repository's .gitignore: its own run papers,
 #: and exports, which reach GitHub as release files instead.
 IGNORED = (".athena/", "*.step", "*.stp", "*.stl", "*.3mf", ".DS_Store",
            ".*.tmp")
@@ -49,7 +49,7 @@ class GitError(Exception):
 
 
 def git_binary() -> str | None:
-    """The git Athena runs: `AI_CAD_GIT`, else the one shipped inside the app
+    """The git Intuition CAD runs: `AI_CAD_GIT`, else the one shipped inside the app
     (`vendor/git/bin/git` beside the pipeline), else the system's."""
     for candidate in (os.environ.get("AI_CAD_GIT"),
                       str(ROOT / "vendor" / "git" / "bin" / "git")):
@@ -73,7 +73,7 @@ def _env(extra: dict | None = None) -> dict:
     env = dict(os.environ)
     env.update({"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C",
                 "GIT_OPTIONAL_LOCKS": "0"})
-    env.setdefault("GIT_AUTHOR_NAME", _identity("user.name") or "Athena")
+    env.setdefault("GIT_AUTHOR_NAME", _identity("user.name") or "Intuition CAD")
     env.setdefault("GIT_AUTHOR_EMAIL", _identity("user.email") or "athena@localhost")
     env.setdefault("GIT_COMMITTER_NAME", env["GIT_AUTHOR_NAME"])
     env.setdefault("GIT_COMMITTER_EMAIL", env["GIT_AUTHOR_EMAIL"])
@@ -151,7 +151,7 @@ def is_repo(project: str | Path) -> bool:
 
 
 def init(project: str | Path) -> str:
-    """Start tracking changes: a repository on `main`, Athena's .gitignore
+    """Start tracking changes: a repository on `main`, Intuition CAD's .gitignore
     lines, and a first commit of everything in the folder."""
     path = folder(project)
     if is_repo(path):
@@ -164,7 +164,7 @@ def init(project: str | Path) -> str:
 
 
 def ensure_ignored(project: str | Path) -> None:
-    """Add Athena's lines to .gitignore. Adds, never removes."""
+    """Add Intuition CAD's lines to .gitignore. Adds, never removes."""
     path = folder(project) / ".gitignore"
     have = path.read_text().splitlines() if path.exists() else []
     missing = [line for line in IGNORED if line not in have]
@@ -172,7 +172,7 @@ def ensure_ignored(project: str | Path) -> None:
         text = "\n".join(have).rstrip("\n")
         block = "\n".join(missing)
         path.write_text((text + "\n\n" if text else "") +
-                        "# Athena: run papers and exports\n" + block + "\n")
+                        "# Intuition CAD: run papers and exports\n" + block + "\n")
 
 
 def head(project) -> str | None:
@@ -262,7 +262,7 @@ def describe(before: str | None, after: str | None) -> dict:
         return {"summary": "deleted", "lines": []}
     a, b = _recipe(before), _recipe(after)
     if a is None or b is None:
-        return {"summary": "the file changed (it is not a design Athena can read)",
+        return {"summary": "the file changed (it is not a design Intuition CAD can read)",
                 "lines": []}
     actions = edit_record.diff_recipes(a, b)
     params = edit_record.diff_parameters(a, b)

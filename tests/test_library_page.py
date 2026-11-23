@@ -1,5 +1,5 @@
 """The Library page: the parts library as a person scrolls and searches it, and
-a new item made by Athena for the user's own library.
+a new item made by Intuition CAD for the user's own library.
 
 No kernel, no model, no network (the kernel half is `test_kernel_library`).
 What is load-bearing:
@@ -430,7 +430,7 @@ with tempfile.TemporaryDirectory() as cache:
         b.send({"cmd": "library_mesh", "id": "iso-4762-m3"})
         ev = b.wait_for("library_mesh", id="iso-4762-m3")
         check("with no kernel installed, a preview says the kernel is what draws it",
-              ev and ev.get("ok") is False and "Athena's own CAD" in (ev.get("message") or "")
+              ev and ev.get("ok") is False and "Intuition CAD's own CAD" in (ev.get("message") or "")
               and "installed" in (ev.get("message") or ""), ev)
         check("and nothing was written to the cache", not list(Path(cache).rglob("*.json")))
         b.send({"cmd": "library_add", "description": "  "})

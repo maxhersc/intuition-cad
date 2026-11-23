@@ -1,7 +1,7 @@
-"""Entry point of Athena's CAD kernel.
+"""Entry point of Intuition CAD's CAD kernel.
 
 Run as `freecadcmd kernel/main.py` by `kernel_client.py`. Everything here runs
-under the kernel's own Python (3.11 in FreeCAD 1.1), never under Athena's, so
+under the kernel's own Python (3.11 in FreeCAD 1.1), never under Intuition CAD's, so
 this tree must not import anything from the repository root.
 """
 import os

@@ -142,7 +142,7 @@ def _body(state: dict | None, name) -> dict | str:
 def _appended(recipe, plan, body: str, slots: dict, said: str, notes=()) -> Plan | str:
     """`transform` added after the last entry: the part as it stands, then moved."""
     if fusion_actions.get("transform") is None:
-        return ("moving and turning a body are Athena's own kernel's; Fusion is "
+        return ("moving and turning a body are Intuition CAD's own kernel's; Fusion is "
                 "frozen and has no such action")
     slots = {k: v for k, v in slots.items() if v not in (0, 0.0)}
     change = {"change": "add", "after": len(recipe or []), "action": "transform",

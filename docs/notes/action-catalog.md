@@ -1,4 +1,4 @@
-# Athena design notes — action-catalog
+# Intuition CAD design notes — action-catalog
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 

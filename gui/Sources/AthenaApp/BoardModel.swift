@@ -468,13 +468,13 @@ extension AppModel {
     func picked(_ url: URL) -> PickedAttachment {
         if BoardPhotos.isImage(url) { return .photo(url.path) }
         guard let project = composerProject, project.exists else {
-            return .refused("Athena can read a file only from the design's project folder, and this design "
+            return .refused("Intuition CAD can read a file only from the design's project folder, and this design "
                             + "has none. Add the folder as a project, then attach the file from it.")
         }
         let root = project.url.standardizedFileURL.resolvingSymlinksInPath().path
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         guard path.hasPrefix(root + "/") else {
-            return .refused("Athena can read a file only from the design's project folder (\(project.name)). "
+            return .refused("Intuition CAD can read a file only from the design's project folder (\(project.name)). "
                             + "Move the file into it, then attach it.")
         }
         var folder: ObjCBool = false

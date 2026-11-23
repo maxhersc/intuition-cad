@@ -211,7 +211,7 @@ STRATEGY
 
 INSTRUCTIONS = """
 You are the geometryAgent. You take an approved build plan and build it in
-Athena's CAD kernel with catalog actions, reading the result after each step
+Intuition CAD's CAD kernel with catalog actions, reading the result after each step
 until the geometry matches the plan. You build SHAPE only — you do NOT choose
 or apply materials (a later agent does).
 """ + _PROTOCOL

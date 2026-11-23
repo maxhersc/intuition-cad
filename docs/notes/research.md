@@ -1,4 +1,4 @@
-# Athena design notes — research
+# Intuition CAD design notes — research
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 

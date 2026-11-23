@@ -1,5 +1,5 @@
 """
-Athena — the terminal UI.
+Intuition CAD — the terminal UI.
 
 THIS IS THE ONLY PLACE THAT DECIDES WHAT A USER SEES. Presentation used to be
 written twice: `pipeline.py` carried a `console.print` for the terminal and an
@@ -159,10 +159,22 @@ _GLYPHS = {
           "╚════██║",
           "███████║",
           "╚══════╝"),
+    "I": ("██╗",
+          "██║",
+          "██║",
+          "██║",
+          "██║",
+          "╚═╝"),
+    "D": ("██████╗ ",
+          "██╔══██╗",
+          "██║  ██║",
+          "██║  ██║",
+          "██████╔╝",
+          "╚═════╝ "),
     " ": ("   ",) * _BANNER_ROWS,
 }
 
-WORDMARK = "PROJECT ATHENA"
+WORDMARK = "INTUITION CAD"
 
 
 def _render_word(word: str) -> list[str]:
@@ -179,7 +191,7 @@ def wordmark(text: str = WORDMARK, width: int | None = None) -> list[str]:
     ONE FACE, on purpose. A compact four-row face was added to force the title
     onto a single line at 80 columns, and was rejected: the six-row face IS the
     wordmark, and setting the same words in a lighter face to save two rows
-    changes the brand to fit the window. `PROJECT ATHENA` needs 112 cells; a
+    changes the brand to fit the window. `INTUITION CAD` needs 92 cells; a
     terminal at least that wide gets it on one line, and anything narrower
     stacks rather than restyling.
 
@@ -276,8 +288,8 @@ _CHIP_W = 1
 _CHIP_INK = {"green": "black", "red": "bright_white"}
 
 #: Below this not even the stacked block face fits, so the wordmark falls back
-#: to plain letterspaced text. The stacked form is 58 cells plus the margins.
-TINY = 60
+#: to plain letterspaced text. The stacked form is 65 cells plus the margins.
+TINY = 68
 
 
 def _width() -> int:
@@ -1118,10 +1130,10 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
         llm.raise_if_cancelled()
         sink(event)
 
-    state1 = {"design_name": "Athena Demo", "bodies": [], "sketches": [],
+    state1 = {"design_name": "Intuition CAD Demo", "bodies": [], "sketches": [],
               "parameters": [], "timeline": []}
     state2 = {
-        "design_name": "Athena Demo",
+        "design_name": "Intuition CAD Demo",
         "bodies": [{"name": "Bracket", "volume_cm3": 12.4, "is_solid": True,
                     "face_count": 14, "edge_count": 24,
                     "bounding_box_mm": {"min": [0, 0, 0], "max": [40, 20, 5]}}],
@@ -1414,7 +1426,7 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
 
 COMMANDS: dict[str, str] = {
     "/image": "attach a reference photo — opens a file picker",
-    "/cad":   "which CAD builds the part (Athena's own)",
+    "/cad":   "which CAD builds the part (Intuition CAD's own)",
     "/export": "save the part as a file — /export step, /export stl, /export 3mf",
     "/save":  "save the design as a .athena file — /save, or /save <folder>",
     "/open":  "open a .athena file and rebuild it — /open Mug.athena",
@@ -1605,7 +1617,7 @@ def release_awake(keeper: keepawake.Keeper) -> Text | None:
     return _line(result.message) if result.changed else None
 
 
-# `/cad` says which CAD builds the part. There is one, Athena's own; asking
+# `/cad` says which CAD builds the part. There is one, Intuition CAD's own; asking
 # for Fusion is answered with `backend.FUSION_GONE`.
 
 def run_cad(arg: str, running: bool) -> Text:
@@ -1613,7 +1625,7 @@ def run_cad(arg: str, running: bool) -> Text:
 
     Both front ends call this, and the decision itself is `backend.choose`,
     which the Mac app's bridge calls too: refused mid-run, refused for a CAD
-    it has never heard of, and refused for Athena's own on a machine with
+    it has never heard of, and refused for Intuition CAD's own on a machine with
     none. Only the wording is this function's.
     """
     words = arg.split()
@@ -2338,7 +2350,7 @@ def main(pipeline=None) -> None:
         import pipeline as pipeline_module
         pipeline = pipeline_module
 
-    parser = argparse.ArgumentParser(description="Athena — natural-language CAD")
+    parser = argparse.ArgumentParser(description="Intuition CAD — natural-language CAD")
     parser.add_argument("--demo", action="store_true",
                         help="scripted run — no API key or CAD needed")
     parser.add_argument("--verbose", "-v", action="store_true",

@@ -77,7 +77,7 @@ in `open_file` writes to a file. A design the kernel already holds is not
 replayed again when it is selected (`reuse`).
 
 In the Mac app a design is opened from its file when it is selected, once per
-launch, only on Athena's own CAD, and only between runs. The bridge does it on
+launch, only on Intuition CAD's own CAD, and only between runs. The bridge does it on
 its one worker, so the app shows the design as busy and is not frozen.
 
 ## 4. Several designs open at once

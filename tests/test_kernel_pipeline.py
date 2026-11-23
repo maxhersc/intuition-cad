@@ -202,7 +202,7 @@ check("the state text the next prompt carries describes that mug",
       and "at x -42.4..85.5" in ctx.state_text
       and "1 hole(s) through it" in ctx.state_text, ctx.state_text)
 check("the builder was sent the kernel sheet, with this plan's slots",
-      "Athena's CAD kernel" in PROMPTS[0] and "path_points_mm" in PROMPTS[0]
+      "Intuition CAD's CAD kernel" in PROMPTS[0] and "path_points_mm" in PROMPTS[0]
       and "adsk" not in PROMPTS[0], PROMPTS[0][:200])
 check("all four review renders were written where the sheet reads them",
       llm.RENDER_PATH.exists()

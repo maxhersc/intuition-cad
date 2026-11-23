@@ -1,4 +1,4 @@
-"""Athena's side of the CAD kernel: start it, talk to it, stop it.
+"""Intuition CAD's side of the CAD kernel: start it, talk to it, stop it.
 
 The kernel is a headless FreeCAD running `kernel/main.py` as a child process.
 Nobody sees it. This module owns its lifetime and speaks its protocol: one
@@ -57,10 +57,10 @@ MAX_OPEN_DESIGNS = 4
 def private_home() -> Path:
     """Where the kernel keeps its own settings.
 
-    FreeCAD reads and writes a per-user configuration. Left alone, Athena's
+    FreeCAD reads and writes a per-user configuration. Left alone, Intuition CAD's
     kernel would share it with any FreeCAD the user has installed: it would
     inherit that program's preferences and write its own back. So the kernel
-    is started with a settings folder of its own, under Athena's.
+    is started with a settings folder of its own, under Intuition CAD's.
     """
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support" / "Athena"
@@ -81,7 +81,7 @@ def find_kernel() -> Path | None:
     """The `freecadcmd` to run, or None when there is none on this machine.
 
     `AI_CAD_KERNEL` wins when set. Otherwise the FreeCAD inside the app
-    (`Resources/kernel`, paths.py), then the newest under Athena's own support
+    (`Resources/kernel`, paths.py), then the newest under Intuition CAD's own support
     folder, then one in /Applications.
     """
     named = os.environ.get("AI_CAD_KERNEL", "").strip()
@@ -106,7 +106,7 @@ def find_kernel() -> Path | None:
 
 
 def install_hint() -> str:
-    return ("Athena's CAD kernel was not found. Set AI_CAD_KERNEL to a "
+    return ("Intuition CAD's CAD kernel was not found. Set AI_CAD_KERNEL to a "
             "FreeCAD 1.1 `freecadcmd`, or unpack FreeCAD.app under "
             f"{_SEARCH[0]}.")
 
@@ -153,7 +153,7 @@ class Kernel:
         env["FREECAD_USER_HOME"] = str(home)
         # FreeCAD's Python writes a .pyc the first time it imports a module
         # with none cached. Left alone that lands inside FreeCAD.app, which
-        # macOS App Management refuses to Athena ("Athena was prevented from
+        # macOS App Management refuses to Intuition CAD ("Intuition CAD was prevented from
         # modifying apps on your Mac"). Cache beside the settings instead.
         env["PYTHONPYCACHEPREFIX"] = str(home / "pycache")
         if self.autosave is not None:
@@ -347,7 +347,7 @@ _shared: Kernel | None = None
 def _design_store() -> Path:
     """This process's folder for designs the kernel closed to make room.
 
-    One folder per process, under Athena's support folder, so two Athenas
+    One folder per process, under Intuition CAD's support folder, so two Athenas
     never reopen each other's files; one left by a process that died without
     cleaning up is removed here.
     """

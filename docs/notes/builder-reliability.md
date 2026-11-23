@@ -1,4 +1,4 @@
-# Athena design notes — builder-reliability
+# Intuition CAD design notes — builder-reliability
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 
@@ -942,7 +942,7 @@ that the RIGHT line's foot is narrower than its rim — so it cannot drift back.
 Reported as: it took so long, it asked unnecessary questions, the research was
 no good, and it kept remaking things as though the design check knew things
 the designer did not. All four are right, and the run's own log says where each
-came from. On Athena's own kernel, `nvidia/nemotron-3-super-120b-a12b`
+came from. On Intuition CAD's own kernel, `nvidia/nemotron-3-super-120b-a12b`
 +no_think: **105 model calls, 2.09 M tokens, 85 minutes, cancelled by the user
 with an empty document.**
 

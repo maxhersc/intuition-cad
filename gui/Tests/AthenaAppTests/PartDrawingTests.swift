@@ -364,7 +364,7 @@ struct PartDrawingTests {
     }
 }
 
-/// Athena's own icons, drawn like the folder.
+/// Intuition CAD's own icons, drawn like the folder.
 @MainActor
 struct GlyphTests {
     @Test func eachIconDrawsInsideItsBox() {

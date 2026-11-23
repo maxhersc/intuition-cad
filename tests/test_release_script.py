@@ -1,6 +1,6 @@
 """gui/make-release.sh — the release build, driven with stand-ins for the Mac.
 
-The script builds an Athena.dmg that runs on a Mac that is not the one that
+The script builds an Intuition-CAD.dmg that runs on a Mac that is not the one that
 built it. It cannot run for real here (Swift, codesign, hdiutil, notarytool and
 the FreeCAD image are all macOS), so the Mac-only commands are replaced by
 small stubs that record how they were called, and the script's own logic runs
@@ -66,10 +66,10 @@ def sandbox(name: str) -> Path:
     write(gui / "build-app.sh", """#!/bin/bash
 [ "$1" = "--release" ] || { echo "build-app.sh without --release" >&2; exit 1; }
 B="${ATHENA_BUILD_DIR:-build}"
-mkdir -p "$B/Athena.app/Contents/MacOS" "$B/Athena.app/Contents/Resources"
-echo x > "$B/Athena.app/Contents/MacOS/Athena"
-chmod +x "$B/Athena.app/Contents/MacOS/Athena"
-cat > "$B/Athena.app/Contents/Info.plist" <<PLIST
+mkdir -p "$B/Intuition CAD.app/Contents/MacOS" "$B/Intuition CAD.app/Contents/Resources"
+echo x > "$B/Intuition CAD.app/Contents/MacOS/Intuition CAD"
+chmod +x "$B/Intuition CAD.app/Contents/MacOS/Intuition CAD"
+cat > "$B/Intuition CAD.app/Contents/Info.plist" <<PLIST
 <plist><dict>
   <key>CFBundleShortVersionString</key><string>0.2</string>
 </dict></plist>
@@ -78,8 +78,8 @@ PLIST
     write(gui / "make-dmg.sh", """#!/bin/bash
 [ "$1" = "--prebuilt" ] || { echo "make-dmg.sh built the app again" >&2; exit 1; }
 B="${ATHENA_BUILD_DIR:-build}"
-[ -d "$B/Athena.app" ] || exit 1
-echo dmg > "$B/Athena.dmg"
+[ -d "$B/Intuition CAD.app" ] || exit 1
+echo dmg > "$B/Intuition-CAD.dmg"
 """)
     return box
 
@@ -93,7 +93,7 @@ def stubs(box: Path) -> Path:
 case "$1" in -s) echo "${STUB_OS:-Darwin}";; -m) echo arm64;; *) echo Darwin;; esac
 """)
     write(bin_ / "codesign", f"""#!/bin/bash
-echo "codesign $*" >> "{log}"
+echo "codesign $* ::: ${{!#}}" >> "{log}"
 case "$*" in *--verify*) exit 0;; esac
 if [ "$STUB_CODESIGN" = detritus-once ] && [ ! -f "{box}/failed-once" ]; then
   touch "{box}/failed-once"
@@ -210,7 +210,7 @@ try:
           r.returncode != 0 and "Apple silicon" in r.stderr, r.stderr[-200:])
     r = run(box, env, "--bogus")
     check("an unknown option is refused", r.returncode == 2 and "--bogus" in r.stderr)
-    check("none of that built anything", not (box / "gui" / "build" / "Athena.app").exists())
+    check("none of that built anything", not (box / "gui" / "build" / "Intuition CAD.app").exists())
 
     section("a checksum that does not match")
     box, env = prepare("badsum")
@@ -224,7 +224,7 @@ try:
     box, env = prepare("adhoc")
     r = run(box, env)
     check("it succeeds", r.returncode == 0, (r.stdout + r.stderr)[-600:])
-    app = box / "gui" / "build" / "Athena.app"
+    app = box / "gui" / "build" / "Intuition CAD.app"
     res = app / "Contents" / "Resources"
     for rel in ("athena/gui_bridge.py", "athena/paths.py", "athena/kernel/main.py",
                 "athena/bundle.json", "python/bin/python3",
@@ -237,22 +237,22 @@ try:
           not (res / "python" / "lib" / "python3.14" / "test").exists())
     check("but a package's own tests folder was not",
           (res / "python" / "lib" / "python3.14" / "site-packages" / "pkg" / "tests").is_dir())
-    dmg = box / "gui" / "build" / "Athena-0.2.dmg"
+    dmg = box / "gui" / "build" / "Intuition-CAD-0.2.dmg"
     check("the image is named for the version", dmg.is_file())
     check("with a checksum file beside it",
-          (box / "gui" / "build" / "Athena-0.2.dmg.sha256").read_text().split()[0]
+          (box / "gui" / "build" / "Intuition-CAD-0.2.dmg.sha256").read_text().split()[0]
           == hashlib.sha256(dmg.read_bytes()).hexdigest())
     check("and says it is signed ad hoc and will not run on another Mac",
           "ad hoc" in r.stdout and "Gatekeeper" in r.stdout)
 
     log = calls(box)
     signs = [c for c in log if c.startswith("codesign") and "--verify" not in c]
-    targets = [c.split()[-1] for c in signs]
+    targets = [c.split(" ::: ")[-1] for c in signs]
 
     def at(suffix):
         return next((i for i, t in enumerate(targets) if t.endswith(suffix)), -1)
 
-    lib, fc_app, main_app = at("libfake.dylib"), at("FreeCAD.app"), at("Athena.app")
+    lib, fc_app, main_app = at("libfake.dylib"), at("FreeCAD.app"), at("Intuition CAD.app")
     framework = at("Fake.framework")
     check("the library inside the kernel is signed", lib >= 0)
     check("the library is signed before the kernel's app", 0 <= lib < fc_app)
@@ -261,8 +261,8 @@ try:
     ql = at("Fake.qlgenerator")
     check("a plugin bundle nested in the kernel's app (QuickLook) is signed before that app",
           0 <= ql < fc_app)
-    check("the kernel's app is signed before Athena.app", 0 <= fc_app < main_app)
-    check("Athena.app is signed last", main_app == len(targets) - 1)
+    check("the kernel's app is signed before Intuition CAD.app", 0 <= fc_app < main_app)
+    check("Intuition CAD.app is signed last", main_app == len(targets) - 1)
     check("ad hoc means `--sign -` and no hardened runtime",
           all("--sign -" in c and "--options" not in c for c in signs))
     check("the signature is verified", any("--verify" in c and "--strict" in c for c in log))
@@ -270,7 +270,7 @@ try:
     check("the kernel image was mounted read-only and let go",
           any(c.startswith("hdiutil attach") and "-readonly" in c for c in log)
           and any(c.startswith("hdiutil detach") for c in log))
-    kapp = box / "gui" / "build" / "Athena.app" / "Contents" / "Resources" / "kernel" / "FreeCAD.app" / "Contents"
+    kapp = box / "gui" / "build" / "Intuition CAD.app" / "Contents" / "Resources" / "kernel" / "FreeCAD.app" / "Contents"
     check("a loose file in the kernel app's Contents moves to Resources (codesign refuses it there)",
           not (kapp / "packages.txt").exists() and (kapp / "Resources" / "packages.txt").is_file())
     check("and Info.plist stays where it is", (kapp / "Info.plist").is_file())
@@ -281,14 +281,14 @@ try:
     first_sign = next((i for i, c in enumerate(log) if c.startswith("codesign")), -1)
     check("extended attributes are stripped from the app before the first signature",
           bool(strips) and 0 <= strips[0] < first_sign and strips[0] >= 0
-          and log[strips[0]].endswith("Athena.app"))
+          and log[strips[0]].endswith("Intuition CAD.app"))
 
     section("--no-kernel")
     box, env = prepare("nokernel")
     no_freecad = {k: v for k, v in env.items() if not k.startswith("FREECAD_")}
     r = run(box, no_freecad, "--no-kernel", "--no-dmg")
     check("it succeeds without any FreeCAD variable", r.returncode == 0, (r.stdout + r.stderr)[-400:])
-    check("there is no kernel folder", not (box / "gui" / "build" / "Athena.app" / "Contents" / "Resources" / "kernel").exists())
+    check("there is no kernel folder", not (box / "gui" / "build" / "Intuition CAD.app" / "Contents" / "Resources" / "kernel").exists())
     check("and no image was asked for", not list((box / "gui" / "build").glob("*.dmg")))
     check("no image was mounted", not any(c.startswith("hdiutil") for c in calls(box)))
 
@@ -328,11 +328,11 @@ try:
     shutil.copytree(box / "gui" / "build" / "release-cache", elsewhere / "release-cache")
     r = run(box, env, "--no-kernel", extra={"ATHENA_BUILD_DIR": str(elsewhere)})
     check("the app, its image and the checksum are built there",
-          r.returncode == 0 and (elsewhere / "Athena.app").is_dir()
-          and (elsewhere / "Athena-0.2.dmg").is_file()
-          and (elsewhere / "Athena-0.2.dmg.sha256").is_file(), (r.stdout + r.stderr)[-400:])
+          r.returncode == 0 and (elsewhere / "Intuition CAD.app").is_dir()
+          and (elsewhere / "Intuition-CAD-0.2.dmg").is_file()
+          and (elsewhere / "Intuition-CAD-0.2.dmg.sha256").is_file(), (r.stdout + r.stderr)[-400:])
     check("and nothing is built in the checkout's own build folder",
-          not (box / "gui" / "build" / "Athena.app").exists()
+          not (box / "gui" / "build" / "Intuition CAD.app").exists()
           and not list((box / "gui" / "build").glob("*.dmg")))
     r = run(box, env, "--no-kernel", extra={"ATHENA_BUILD_DIR": "relative/dir"})
     check("a relative one is refused", r.returncode != 0 and "absolute" in r.stderr, r.stderr[-200:])
@@ -351,7 +351,7 @@ try:
     check("with the entitlements file",
           any("--entitlements" in c and c.endswith("release.entitlements") or "release.entitlements" in c
               for c in signs))
-    check("the image itself is signed", any(c.endswith("Athena-0.2.dmg") for c in signs))
+    check("the image itself is signed", any(c.split(" ::: ")[-1].endswith("Intuition-CAD-0.2.dmg") for c in signs))
     submit = next((i for i, c in enumerate(log) if c.startswith("xcrun notarytool submit")), -1)
     staple = next((i for i, c in enumerate(log) if c.startswith("xcrun stapler staple")), -1)
     check("it is submitted with the profile and waits",

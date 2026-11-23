@@ -17,7 +17,7 @@ struct AthenaApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Athena", id: "main") {
+        WindowGroup("Intuition CAD", id: "main") {
             ContentView()
                 .environment(model)
                 .frame(minWidth: 720, minHeight: 520)
@@ -240,7 +240,7 @@ struct DesignCommands: Commands {
             }
         }
         CommandGroup(replacing: .help) {
-            Button("Welcome to Athena") { model.showWelcome = true }
+            Button("Welcome to Intuition CAD") { model.showWelcome = true }
                 .shortcut(.welcome, in: keys)
         }
         CommandGroup(before: .windowArrangement) {

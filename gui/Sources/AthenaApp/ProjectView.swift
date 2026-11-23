@@ -215,7 +215,7 @@ private struct SectionBar: View {
                             }
                         }
                     } icon: {
-                        // Pull Requests wears Athena's own pull-request icon,
+                        // Pull Requests wears Intuition CAD's own pull-request icon,
                         // the one the sidebar's Git row has.
                         if s == .pulls {
                             Glyph(shape: PullRequestShape(), width: 16, height: 16, lineWidth: 1.3)
@@ -586,7 +586,7 @@ private struct StartTracking: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Track this project's changes").font(.system(size: 18, weight: .semibold))
                 Text("Every change to a design is kept as a version you can go back to, branch from and share on GitHub. "
-                     + "Athena saves each accepted change by itself; Commit names a set of them.")
+                     + "Intuition CAD saves each accepted change by itself; Commit names a set of them.")
                     .foregroundStyle(.secondary)
                 Button("Start Tracking Changes") { model.gitSend("init", project: project) }
                     .buttonStyle(BarCapsuleStyle())
@@ -1163,7 +1163,7 @@ private struct ListRow: View {
     let symbol: String
     let tint: Color
     let selected: Bool
-    /// A pull request's state, drawn with Athena's own pull-request or merge icon.
+    /// A pull request's state, drawn with Intuition CAD's own pull-request or merge icon.
     var pullState: String?
     let tap: () -> Void
     var body: some View {

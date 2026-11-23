@@ -18,7 +18,7 @@ sheet is `benchmark/sheets/<brief>.json`, as for every other brief.
 
 The reading rules of `BASELINE_BRIEFS.md` §1 apply unchanged: the brief is the
 exact text the model is given; every item is pass, fail or **could not be
-measured**; reference values come from outside Athena or from the brief
+measured**; reference values come from outside Intuition CAD or from the brief
 itself; a number that could not be sourced is blank and its item is
 **blocked** (`BENCHMARK.md` §2), never filled by a guess; `visual` items go to
 a person blind to the condition.
@@ -156,7 +156,7 @@ Each is a new `of`, added to `benchmark/scorer.py`'s `SPEC` and
 | `clearance/props_apart` | discs of the stated diameter on each occurrence of a motor pattern are at least the stated gap apart |
 | `clearance/props_frame` | the same discs, as cylinders of a given thickness at a given height above the motor-bearing body, cut no body (the blocked item) |
 
-They share nothing with Athena's checks, like the rest of the scorer, and they
+They share nothing with Intuition CAD's checks, like the rest of the scorer, and they
 read only the STEP. `tests/test_quad_frame_sheet.py` scores a part built to
 pass each and a part built to fail it.
 

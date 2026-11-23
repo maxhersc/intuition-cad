@@ -2,13 +2,13 @@
 
 Status: **a plan, nothing built.** It answers one question from FRONTIER.md
 §6.11: users do not bring API keys (Q12), every model call goes through
-Athena's gateway, so the gateway has to know who is calling. Can that be
+Intuition CAD's gateway, so the gateway has to know who is calling. Can that be
 Google sign-in, and what does it take?
 
 **Yes.** The app opens the system browser, the user signs in with Google, the
 gateway ends up with a verified user id, and the app holds a short-lived
 session token in the Keychain. A hosted auth service (recommended: Supabase
-Auth) does the account part, so Athena does not build accounts.
+Auth) does the account part, so Intuition CAD does not build accounts.
 
 Not in this note: what the gateway meters, what a plan costs, the privacy
 policy, the model picker (MAX-34, MAX-36, MAX-37, MAX-35). Refs MAX-34.
@@ -36,7 +36,7 @@ policy, the model picker (MAX-34, MAX-36, MAX-37, MAX-35). Refs MAX-34.
   as failed because of it.
 - **Offline.** Being signed in is local state, so the app opens and everything
   that needs no model works (open a design, hand edits, rewind, undo, export).
-  A model call says "Can't reach Athena" and pauses the same way. A renewal
+  A model call says "Can't reach Intuition CAD" and pauses the same way. A renewal
   that fails because the network is down is **not** a sign-out: only the
   server saying the refresh token is invalid is.
 - **Developers keep `.env`.** If `NVIDIA_API_KEY` or `ANTHROPIC_API_KEY` is set,
@@ -47,7 +47,7 @@ policy, the model picker (MAX-34, MAX-36, MAX-37, MAX-35). Refs MAX-34.
 ## 2. The flow, end to end
 
 With a hosted auth service (§3 recommends Supabase), Google talks to the
-service, not to Athena's code:
+service, not to Intuition CAD's code:
 
 1. The user clicks **Continue with Google**. The app makes a random PKCE
    verifier and a `state`, and opens the auth service's authorize URL for
@@ -55,7 +55,7 @@ service, not to Athena's code:
 2. The browser goes to Google. The user signs in and agrees. Google redirects
    to the **auth service's** `https` callback, with a code.
 3. The auth service checks the code with Google and itself redirects to
-   Athena's own URL scheme (`athena://auth-callback?code=…`).
+   Intuition CAD's own URL scheme (`athena://auth-callback?code=…`).
    `ASWebAuthenticationSession` hands that URL back to the app.
 4. The app checks `state`, and swaps the code plus the PKCE verifier for a
    **session**: an access token (short-lived) and a refresh token.
@@ -67,9 +67,9 @@ service, not to Athena's code:
 7. Before it expires, and whenever the gateway answers 401, the app renews it
    with the refresh token and gives the bridge the new one.
 
-Google never sees Athena's scheme and the app never sees Google's tokens.
+Google never sees Intuition CAD's scheme and the app never sees Google's tokens.
 Google's rule that desktop apps use a loopback redirect (§5) applies only
-if Athena talks to Google itself, which this flow avoids.
+if Intuition CAD talks to Google itself, which this flow avoids.
 
 **What the gateway stores about a user**: the minimum metering and billing
 need, which is also what MAX-36 promises ("keeps what metering needs and
@@ -116,7 +116,7 @@ more sign-in methods) is the cost of doing it ourselves.
 | **Hand-rolled** | $0 | — | Google "Desktop app" client, loopback redirect, verify Google's ID token ourselves | everything is ours |
 
 The first three are the real candidates; their prices are far past what
-Athena needs for a long time, so **price does not decide**.
+Intuition CAD needs for a long time, so **price does not decide**.
 
 Hand-rolled is not hard for Google alone: verify the ID token against
 Google's published keys (signature, `iss`, `aud`, `exp`, `nonce`), take
@@ -135,7 +135,7 @@ The next sign-in method is the same work again. That is the part to avoid.
    retained users; WorkOS has the best price and the least evidence of a
    native macOS path.
 
-What it costs: the session token is the service's, not Athena's own, and the
+What it costs: the session token is the service's, not Intuition CAD's own, and the
 app depends on its SDK. The exit stays open because the gateway verifies the
 token in one function (slice 1) and the app talks to the service through one
 class (`AccountModel`); our own issuer would change only those two.
@@ -143,7 +143,7 @@ class (`AccountModel`); our own issuer would change only those two.
 ## 4. Other sign-in methods, and Apple
 
 - **Order**: Google first. **Email link** (no password) second, because
-  someone without a Google account must be able to use Athena, and it needs
+  someone without a Google account must be able to use Intuition CAD, and it needs
   an email sender, which the auth service provides. **Apple** third.
 - **Is Apple required?** Not for the plan in the owner's notes: direct download
   with Sparkle (MAX-69), which is Developer ID signing plus notarization, not
@@ -152,7 +152,7 @@ class (`AccountModel`); our own issuer would change only those two.
   also offer an equivalent login that limits data to name and email, lets the
   user hide the email, and does not track for advertising. Sign in with Apple
   is the usual answer. Sparkle's docs describe distribution on your own
-  website; the guideline is App Review's. **If Athena ever goes to the Mac App
+  website; the guideline is App Review's. **If Intuition CAD ever goes to the Mac App
   Store, Apple becomes required** (and App Store payment rules would then
   matter for MAX-37; not checked). Whether 4.8 reaches a Developer ID build
   through notarization is unconfirmed (§8).
@@ -231,7 +231,7 @@ Each is a real decision; the recommended default is stated.
 - **Q-S5. May anyone sign in, or an invite list first?** Default: anyone,
   with the free plan's limits (MAX-37, Q15).
 - **Q-S6. Who owns the Google Cloud project and the auth service account?**
-  Default: one account used for Athena only, not a personal one, so the
+  Default: one account used for Intuition CAD only, not a personal one, so the
   consent screen shows the right name.
 
 ## 8. Not verified

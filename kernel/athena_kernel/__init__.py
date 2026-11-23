@@ -1,6 +1,6 @@
-"""Athena's CAD kernel: the code that runs inside the hidden FreeCAD process.
+"""Intuition CAD's CAD kernel: the code that runs inside the hidden FreeCAD process.
 
-Athena never shows this program. `kernel_client.py` starts it headless and
+Intuition CAD never shows this program. `kernel_client.py` starts it headless and
 talks to it over a pipe, one JSON object per line:
 
     model.py    the document: bodies, parts, parameters and the operation log
@@ -9,7 +9,7 @@ talks to it over a pipe, one JSON object per line:
     ops.py      the catalog's operations, each with its own outcome guards
     measure.py  read-only measurements: distance, clearance, interference,
                 wall thickness, section
-    mesh.py     triangles and edge lines for Athena's own renderer
+    mesh.py     triangles and edge lines for Intuition CAD's own renderer
     render.py   the review images, drawn from that mesh
     server.py   the request loop
 

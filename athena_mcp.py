@@ -1,11 +1,11 @@
-"""Athena's toolset as an MCP server (FRONTIER.md 6.3, MAX-46).
+"""Intuition CAD's toolset as an MCP server (FRONTIER.md 6.3, MAX-46).
 
     python athena_mcp.py          # speaks MCP on stdin/stdout
 
 The same tools `one_agent.py` offers its model — `state`, `accept`, one typed
 tool per catalog action, `script`, `check`, `rewind`, `done` — for any MCP
 client to drive, so condition B can be run from any client and a better agent
-can use Athena's environment. KERNEL BACKEND ONLY (Fusion is frozen): the
+can use Intuition CAD's environment. KERNEL BACKEND ONLY (Fusion is frozen): the
 server sets `AI_CAD_BACKEND=kernel` itself.
 
 ONE SOURCE OF TRUTH. The tool specs are `one_agent.tools()` and the handlers
@@ -198,7 +198,7 @@ class AthenaServer(StdioServer):
 
     def tool_error(self, exc: Exception):
         if isinstance(exc, llm.PipelineError):
-            return [text_block(f"Athena cannot continue: {exc}")]
+            return [text_block(f"Intuition CAD cannot continue: {exc}")]
         return None
 
     def close(self) -> None:

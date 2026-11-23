@@ -36,7 +36,7 @@ if not os.environ.get("AI_CAD_LOG_DIR"):
 # lookup. A test must never read the developer's real one, so it is an empty
 # folder of the suite's own unless a module names another.
 # The model providers and their keys (`provider_store.py`) are the person's own,
-# in Athena's support folder. A test must never read their real list or write a
+# in Intuition CAD's support folder. A test must never read their real list or write a
 # fixture's key beside it, so the file is in a folder of the suite's own.
 if not os.environ.get("AI_CAD_PROVIDERS_FILE"):
     _providers_dir = tempfile.mkdtemp(prefix="athena-test-providers-")

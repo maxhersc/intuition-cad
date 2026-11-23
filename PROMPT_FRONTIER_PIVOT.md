@@ -1,27 +1,27 @@
-# Prompt: make Athena produce better CAD with frontier models
+# Prompt: make Intuition CAD produce better CAD with frontier models
 
-Paste everything below the line into a new Claude Code session in the Athena
+Paste everything below the line into a new Claude Code session in the Intuition CAD
 repo. Recommended model: **Opus 5.5** for Phase 0 and Phase 2; **Sonnet 5.5**
 is enough for Phase 1 and Phase 3 once their designs are approved.
 
 ---
 
-You are working on Athena (`CLAUDE.md` is loaded; read it, and read
-`docs/notes/` sections only as you touch them). Athena turns a plain-English
+You are working on Intuition CAD (`CLAUDE.md` is loaded; read it, and read
+`docs/notes/` sections only as you touch them). Intuition CAD turns a plain-English
 description into a parametric CAD part through a pipeline of LLM agents, a
 catalog of guarded actions, measured design checks, and a CAD kernel.
 
 ## The goal
 
-Make Athena produce **better parts than the same frontier model driving a bare
+Make Intuition CAD produce **better parts than the same frontier model driving a bare
 CAD MCP**, by giving the model what it cannot get for itself: guarded
 operations, measured facts, verified research, cheap edits, and an honest
-notion of "done". Do **not** claim Athena is "best" at anything. Make it
+notion of "done". Do **not** claim Intuition CAD is "best" at anything. Make it
 measurably better where you can, and say where you could not show it.
 
 The direction (`FRONTIER.md`, revised 2026-10-22): measure a bare Fusion MCP
 first, then replace the ten-agent pipeline with **one Claude agent** over
-Athena's toolset, without porting the pipeline. The effort level
+Intuition CAD's toolset, without porting the pipeline. The effort level
 (low / medium / high) picks that agent's model from one table.
 
 ## What is already established (verify before relying on it)
@@ -134,7 +134,7 @@ the reviewer agents once measured checks and the acceptance list exist.
 acceptance sheets written **before** any run, through the bare Fusion MCP on
 Haiku, Sonnet and Opus, and the failure list it produces. Then grow to 12
 frozen briefs, split 6 search / 6 held-out; conditions A (bare MCP) and B
-(Athena tools, one agent) on the same model; 3 runs each; a scorer that
+(Intuition CAD tools, one agent) on the same model; 3 runs each; a scorer that
 shares no code with `design_checks.py`; visual items scored blind to
 condition. A run that ends with open issues is **not** a pass. Record
 `condition` and `model` in `ledger.py`. Ask me which Fusion MCP is condition

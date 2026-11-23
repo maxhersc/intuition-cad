@@ -188,7 +188,7 @@ struct ContentView: View {
         // chat or the library is a panel set into it (`InsetPanel`).
         .containerBackground(Ground.window, for: .window)
         // A design is opened from its file when it is selected (once per
-        // launch), and again if the pipeline reports Athena's CAD late.
+        // launch), and again if the pipeline reports Intuition CAD's CAD late.
         .onAppear { shownID = model.selection }
         .onChange(of: model.selection) { _, new in
             if model.keyPopOut == nil { shownID = new }

@@ -10,7 +10,7 @@ What changed since the 2026-10-23 draft:
 
 - §7 is settled: your four decisions, and defaults for everything else that
   you can veto.
-- Every **[check]** is resolved or left blank, from sources outside Athena
+- Every **[check]** is resolved or left blank, from sources outside Intuition CAD
   (§8). Two things to know before you read it: the research stage could not
   read the Pi 5 drawing's numbers by itself, and the iPhone positions come
   from Apple's published dimensional drawing, which I read as a picture. §8
@@ -29,9 +29,9 @@ What changed since the 2026-10-23 draft:
   so each maps to one measurement. `visual` items are carried for a person
   and never counted by the scorer.
 - **Measured items** are scored from the exported STEP by the independent
-  scorer, never by Athena's `design_checks`. **Visual items** are scored by a
+  scorer, never by Intuition CAD's `design_checks`. **Visual items** are scored by a
   person blind to condition, from the same render set.
-- **Reference values come from outside Athena** (§8). A number that could
+- **Reference values come from outside Intuition CAD** (§8). A number that could
   not be sourced is **blank**, and the item says what it needs. No number in
   this note was filled from memory or from `agents/design_knowledge.py`.
 - **A run passes an item or it doesn't. A run that ends with an open issue is
@@ -41,7 +41,7 @@ What changed since the 2026-10-23 draft:
   numbers than that, several are one sheet item (§9 says which), and the
   scorer reports each number inside the item.
 
-## 2. Brief 1 — vase with vertical ribs (family Athena covers poorly)
+## 2. Brief 1 — vase with vertical ribs (family Intuition CAD covers poorly)
 
 The real run this comes from: `20261012_204700` ("Make a curved vase with
 vertical ribs"), which delivered no ribs and ended `completed`.
@@ -123,7 +123,7 @@ screen face (7.8).
 | 7 | position | Speakers | At least 7.2 mm² open (the area of five Ø1.35 holes) in the bottom edge between y 46.7 and 57.1, at mid-thickness ±1.6 mm | `position/open_area` |
 | 8 | visual | Looks like the brief | A phone case, not a tray (blind person, yes/no) | — |
 
-## 4. Brief 3 — Raspberry Pi 5 case (the family Athena covers best)
+## 4. Brief 3 — Raspberry Pi 5 case (the family Intuition CAD covers best)
 
 The real run: `20261014_000458` ("make a case for a pi5"), plausible.
 
@@ -168,7 +168,7 @@ left edge (X = 0); X along the 85 mm edge.
 | 7 | wall | Wall | Minimum wall 1.6 mm | `wall/min` |
 | 8 | visual | Looks like the brief | A Pi case with its ports reachable (blind person, yes/no) | — |
 
-## 5. Brief 4 — hinged box (a hinge: Athena covers it poorly)
+## 5. Brief 4 — hinged box (a hinge: Intuition CAD covers it poorly)
 
 The real run: `20261002_095255`, the same brief. On the kernel the builder
 once cut the hinge off; that run's hinge survived, and it never reached
@@ -196,9 +196,9 @@ No reference numbers; the tolerances are the owner's.
 Items 1 and 7 are measured on the file as exported. A model that exports the
 box open fails both, and that is recorded as what it was.
 
-## 6. Brief 5 — shelf bracket with a gusset (a family Athena doesn't know)
+## 6. Brief 5 — shelf bracket with a gusset (a family Intuition CAD doesn't know)
 
-No past run. It's here to test a part nothing in Athena is shaped for.
+No past run. It's here to test a part nothing in Intuition CAD is shaped for.
 
 **Brief**
 
@@ -253,7 +253,7 @@ vetoed** before the first run.
    environment (a key there would silently bill the API), and `--bare` is
    not used (it accepts only a key). Models are selected with `--model`.
 3. **Reference numbers** for the Pi 5 and iPhone 16 briefs are researched with
-   the project's research stage from sources outside Athena (§8).
+   the project's research stage from sources outside Intuition CAD (§8).
 4. **The five briefs stay as drafted.**
 
 ### Defaults (veto any)
@@ -265,7 +265,7 @@ vetoed** before the first run.
    "You design parts in Fusion 360 using the available tools. Units are
    millimetres. When finished, export the part as a STEP file to `<path>`."
    `<path>` is the run folder's `part.step`. Nothing else: no tips, no
-   examples. Athena's conditions get the same words in front of their own.
+   examples. Intuition CAD's conditions get the same words in front of their own.
 7. **Budget per run: 60 minutes of wall clock and 150 turns.** A run that
    hits either is scored as it stands, and its row says which cap stopped it.
    The runner counts turns itself from the output stream, because Claude Code's
@@ -277,16 +277,16 @@ vetoed** before the first run.
    the run folder's `operator_export.step` as a **recorded fallback**, and the
    row and the report say so.
 10. **Fusion's setup, every run:** record the Fusion version and the MCP tool
-    list at the start; a fresh document; units in mm; Athena's add-in
-    stopped (in Fusion's Add-Ins panel it is listed as **Athena Action
+    list at the start; a fresh document; units in mm; Intuition CAD's add-in
+    stopped (in Fusion's Add-Ins panel it is listed as **Intuition CAD Action
     Runner**; stop it, do not rely on the directory name `ai_CAD_action_runner`);
     only Autodesk's MCP enabled. The Fusion version has no source the runner
     can read (§11); write it into the run's notes by hand.
 11. **Visual items are scored blind by the owner, from the same render set**
     for every condition, with the condition hidden. **A blind judge cannot be
-    an Athena-aware model**: a model that knows Athena's conventions can tell
+    an Athena-aware model**: a model that knows Intuition CAD's conventions can tell
     its output apart, so a model judge here is not blind. (The owner knows
-    Athena too; blind means the renders are unlabelled and shuffled.)
+    Intuition CAD too; blind means the renders are unlabelled and shuffled.)
 12. **Spend: about 20 runs** (`FRONTIER.md` Q3): five briefs on three models
     once (15), then repeats on the likely product model (three runs of it per
     brief means up to 10 more; stop earlier if the variance is already
@@ -297,7 +297,7 @@ vetoed** before the first run.
 13. **Runs take up to an hour each and die if the Mac sleeps** (`CLAUDE.md`):
     run under `caffeinate -is`, with the lid open.
 14. **Run protocol** (per run): nothing else may be driving Fusion; open a
-    new document in mm; confirm the Fusion MCP is the only server and Athena's
+    new document in mm; confirm the Fusion MCP is the only server and Intuition CAD's
     add-in is stopped; then
 
     ```bash
@@ -313,7 +313,7 @@ driven through `pipeline._run_research`, which reads pages, asks the research
 model for facts, and **verifies** each by finding its quote in the fetched
 text and its number in the quote) was run on the questions below on
 2026-10-28. It skips `design_knowledge.board_answer`, the shortcut that
-answers a known board from Athena's own table, so Athena's table could not
+answers a known board from Intuition CAD's own table, so Intuition CAD's table could not
 answer. What it could and could not do:
 
 - **It cannot verify a number whose meaning is in a drawing.** The Pi 5
@@ -349,9 +349,9 @@ one page, scale 1:1 @A4. Its note: "All dimensions in mm. All dimensions are
 approximate and for reference purposes only." The product brief
 (RP-008348-DS-6, Raspberry Pi Ltd) carries the same figure, so it is **the
 same source, not a second one**. No independent source was found for any row
-below; "agree" means R1 against Athena's table.
+below; "agree" means R1 against Intuition CAD's table.
 
-| Value | mm | Where in R1 | How obtained | Independent source | Athena's table (`design_knowledge`) |
+| Value | mm | Where in R1 | How obtained | Independent source | Intuition CAD's table (`design_knowledge`) |
 |---|---|---|---|---|---|
 | Board length × width | 85 × 56 | top view, overall dimensions | read from the figure | none | agrees (85 × 56) |
 | Mounting hole Ø | 2.7 | top view, "Ø2.7" | read | none | the table states "M2.5" (a screw size; R1 gives no screw size) |
@@ -387,7 +387,7 @@ pointer, never the PDF**. Sheets 2–4 were not read. Source **A2**: Apple,
 iPhone 16 technical specifications, `https://www.apple.com/iphone-16/specs/`.
 Source **W**: `https://en.wikipedia.org/wiki/IPhone_16`.
 
-| Value | mm | Where | How obtained | Independent source | Athena's table |
+| Value | mm | Where | How obtained | Independent source | Intuition CAD's table |
 |---|---|---|---|---|---|
 | Body height × width × depth | 147.64 × 71.63 × 7.81 (A1); 147.6 × 71.6 × 7.8 (A2, W) | A1 front and side views; A2 page text | A2 and W **verified by the research stage** (quote in the fetched page); A1 read | A2 and W agree with A1 within 0.04; W is a different site but is not independent of Apple | nothing for this phone |
 | Corner profile | table reaching 17.40 per edge; sheet radius 12 | A1 Detail A | table read; radius **derived** by me | none | — |
@@ -418,7 +418,7 @@ verify, from Wikipedia pages I linked, and what it means here:
 |---|---|---|
 | micro-HDMI (Type D) connector 5.83 × 2.20 mm | `https://en.wikipedia.org/wiki/HDMI` | VERIFIED as "page the user linked": one source, the **plug**, not the receptacle opening |
 | USB Type-A connector 12 × 4.5 mm | `https://en.wikipedia.org/wiki/USB_hardware` | same: one source, the plug |
-| USB-C plug overmould maximum | **blank** | not found; the draft's 12.5 × 7 came from Athena's table and is dropped. Apple's own 12.45 × 6.60 keepout replaces it for the iPhone item |
+| USB-C plug overmould maximum | **blank** | not found; the draft's 12.5 × 7 came from Intuition CAD's table and is dropped. Apple's own 12.45 × 6.60 keepout replaces it for the iPhone item |
 | RJ45 jack size | **blank** | not found; the Pi drawing's scaled 16.0 is the only figure |
 
 ## 9. What was reworded, and why
@@ -452,7 +452,7 @@ larger" is now "at least 1.15 ×", which is how `size/profile` takes it.
   radius (§3).
 
 **Brief 3.**
-- Item 4: "at least the connector's opening size" used Athena's table, which
+- Item 4: "at least the connector's opening size" used Intuition CAD's table, which
   disagrees with the drawing (§8.1). It uses the drawing's scaled widths. The
   scorer's `admits_mm` needs a height as well: the labelled heights (USB-C
   3.2, micro-HDMI 3.4) are usable; the Ethernet and USB-A heights are scaled

@@ -1,4 +1,4 @@
-// Draws the installer window's background: the sky, the Athena name, and an
+// Draws the installer window's background: the sky, the Intuition CAD name, and an
 // arrow from where the app sits to where Applications sits.
 //
 //   swift Installer/background.swift <clouds.jpg> <out-dir>
@@ -63,8 +63,8 @@ func render(scale: CGFloat) -> Data {
         let bounds = string.size()
         string.draw(at: CGPoint(x: (size.width - bounds.width) / 2, y: centreY - bounds.height / 2))
     }
-    draw("Athena", font: .systemFont(ofSize: 34, weight: .bold), color: ink, centreY: 70, kern: -0.6)
-    draw("Drag Athena into Applications to install it.", font: .systemFont(ofSize: 14, weight: .regular),
+    draw("Intuition CAD", font: .systemFont(ofSize: 34, weight: .bold), color: ink, centreY: 70, kern: -0.6)
+    draw("Drag Intuition CAD into Applications to install it.", font: .systemFont(ofSize: 14, weight: .regular),
          color: NSColor(white: 0.25, alpha: 1), centreY: 108)
 
     // The arrow: a gentle arc from the app to Applications.

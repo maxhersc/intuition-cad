@@ -34,7 +34,7 @@ before = K.request("get_state")["state"]
 
 
 def objects():
-    """Every object in the open document, Athena's or not: a body is not the
+    """Every object in the open document, Intuition CAD's or not: a body is not the
     only thing a leak would leave there."""
     reply = kh.run("import FreeCAD\nprint(sorted(o.Name for o in FreeCAD.ActiveDocument.Objects))")
     return (reply.get("stdout") or "").strip()
@@ -77,7 +77,7 @@ check("the open design's bodies are the same",
       [(b["name"], round(b.get("volume_mm3") or b.get("volume_cm3") or 0, 3)) for b in after.get("bodies", [])]
       == [(b["name"], round(b.get("volume_mm3") or b.get("volume_cm3") or 0, 3)) for b in before.get("bodies", [])],
       (after.get("bodies"), before.get("bodies")))
-check("the document holds the same objects, Athena's or not", objects() == objects_before,
+check("the document holds the same objects, Intuition CAD's or not", objects() == objects_before,
       (objects(), objects_before))
 check("its timeline did not grow", len(after.get("timeline", [])) == len(before.get("timeline", [])),
       (len(after.get("timeline", [])), len(before.get("timeline", []))))

@@ -69,8 +69,8 @@ struct ExportTests {
         let (model, design) = Self.model(project: true)
         model.apply(["kind": "exported", "session": design.id.uuidString, "ok": false,
                      "path": NSNull(), "format": "step",
-                     "message": "Exporting needs Athena's own CAD."])
+                     "message": "Exporting needs Intuition CAD's own CAD."])
         #expect(model.designs[0].exportedFile == nil)
-        #expect(model.designs[0].items.last?.text == "Exporting needs Athena's own CAD.")
+        #expect(model.designs[0].items.last?.text == "Exporting needs Intuition CAD's own CAD.")
     }
 }

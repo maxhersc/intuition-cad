@@ -10,7 +10,7 @@ fixed values on `openai_compatible_provider` (no vision, no `/no_think`). The
 neutral tool-loop backend (stage 2) IS built, as `tool_backend.py`, after the
 owner said the ten-agent pipeline is not wanted for anything: the one agent,
 `delegate` and the tree run on any provider, and the Mac app and the terminal
-run the one agent by default. Keys are in a 0600 file in Athena's support folder, not the Keychain.
+run the one agent by default. Keys are in a 0600 file in Intuition CAD's support folder, not the Keychain.
 A provider's host-listed models are filtered to chat-capable ones and the person ticks which to offer (2026-11-21). No live request has been made to any provider but Claude. Written 2026-11-20; it follows `ANTHROPIC_PROVIDER.md`, which made Claude the only
 default, and reverses none of it: Claude stays the default and the only
 provider anything has been measured on.
@@ -157,7 +157,7 @@ standard can run a LiteLLM proxy themselves and choose `custom`.
   not a model that finishes a design. The UI says what a model lacks; it does
   not say a model is good.
 - **Ollama's context window.** Its default is a few thousand tokens and it
-  truncates silently, which would cut Athena's prompts without any error. The
+  truncates silently, which would cut Intuition CAD's prompts without any error. The
   `ollama` preset must set `num_ctx` (through the request's `options`, or the
   native `/api/chat`) from `context_tokens`, and a test must pin that it does.
 - **Prompt caching and extended thinking** are Anthropic features. Elsewhere

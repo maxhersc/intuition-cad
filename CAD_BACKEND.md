@@ -7,15 +7,15 @@ the two disagree, section 9 wins. `CLAUDE.md` records why that
 matters: the first time the Fusion catalog was actually run, 6 of 29 actions
 were broken.
 
-Goal: Athena builds in an open-source CAD that we fork and control, and Fusion
+Goal: Intuition CAD builds in an open-source CAD that we fork and control, and Fusion
 360 is removed from the product.
 
 ## 1. Recommendation
 
 **Fork FreeCAD 1.1.x.** It is the only candidate that has all five things
-Athena already depends on:
+Intuition CAD already depends on:
 
-| need (where Athena uses it) | FreeCAD | build123d / CadQuery | SolveSpace | Dune 3D | OpenSCAD | Blender |
+| need (where Intuition CAD uses it) | FreeCAD | build123d / CadQuery | SolveSpace | Dune 3D | OpenSCAD | Blender |
 |---|---|---|---|---|---|---|
 | B-rep solids, not a mesh (the product statement) | yes, OpenCASCADE | yes, OpenCASCADE | own NURBS kernel | yes, OpenCASCADE | **no**, CSG to mesh | **no** |
 | fillet, chamfer, shell, sweep, loft (the catalog) | yes | yes | **no fillet or chamfer** | fillet and chamfer | no | n/a |
@@ -39,7 +39,7 @@ OpenCASCADE underneath. Ondsel was a funded company that forked it, and what
 survived of that fork is the part that was merged back upstream. So:
 
 **A thin fork.** Our own repository tracking an upstream release tag, with the
-diff against upstream kept as close to zero as we can. Athena's integration
+diff against upstream kept as close to zero as we can. Intuition CAD's integration
 lives in an external module (a FreeCAD "Mod" directory, pure Python) that the
 fork ships with, not in patches to the core.
 
@@ -50,29 +50,29 @@ What the fork buys even at zero diff:
   happen to a build we ship.
 - **One known install.** The "installed copy vs repo copy", the stale loaded
   module, and the add-in pointing at a worktree all come from Fusion owning
-  the process. Athena launches the fork itself.
+  the process. Intuition CAD launches the fork itself.
 - **Room to patch** when a real need shows up (branding, a startup flag, a
   kernel fix), without having decided today what those are.
 
 LGPL-2.1 lets us fork and ship it; changes to FreeCAD's own files stay LGPL.
-Athena talks to it across a process boundary, as it does to Fusion. This is a
+Intuition CAD talks to it across a process boundary, as it does to Fusion. This is a
 reading of the licence, not legal advice.
 
 ## 2a. Full integration: one app, no separate CAD
 
 Asked after the first draft: can the fork be fully modified and integrated
-into Athena, so there is no second application? Yes. There are three shapes,
+into Intuition CAD, so there is no second application? Yes. There are three shapes,
 and they differ in which program owns the window.
 
 | | what the user sees | what we modify in FreeCAD | cost and risk |
 |---|---|---|---|
-| **A. Kernel inside Athena.app** | Only Athena. The SwiftUI app draws the model itself from meshes the kernel tessellates. No FreeCAD window exists. | Almost nothing: a headless build with the workbenches we use, bundled in the app. | A 3-D viewer in the Mac app (orbit, zoom, section, pick). No hand editing: the part changes only through Athena. Lowest merge debt. |
-| **B. Athena becomes the fork** | One Qt application named Athena: FreeCAD's viewport and feature tree, with Athena's conversation as a docked panel. Sketching and editing by hand all work. | Branding (documented `branding.xml`: name, icon, splash, start workbench), a trimmed workbench list, our own workbench and panels in Python, then core patches as needs arise. | The SwiftUI app is replaced by a Qt/PySide front end, or kept only as a launcher. Qt look on macOS. What Ondsel did. |
-| **C. FreeCAD's viewport embedded in the SwiftUI app** | The current Athena app with FreeCAD's real 3-D view inside one of its panes. | Deep: FreeCAD's GUI library, Qt and its Python loaded into Athena's own process. | Two UI toolkits and two event loops in one process. macOS has no supported way to embed another process's view, so it must be in-process. Highest risk, and every FreeCAD release can break it. Not recommended. |
+| **A. Kernel inside Intuition CAD.app** | Only Intuition CAD. The SwiftUI app draws the model itself from meshes the kernel tessellates. No FreeCAD window exists. | Almost nothing: a headless build with the workbenches we use, bundled in the app. | A 3-D viewer in the Mac app (orbit, zoom, section, pick). No hand editing: the part changes only through Intuition CAD. Lowest merge debt. |
+| **B. Intuition CAD becomes the fork** | One Qt application named Intuition CAD: FreeCAD's viewport and feature tree, with Intuition CAD's conversation as a docked panel. Sketching and editing by hand all work. | Branding (documented `branding.xml`: name, icon, splash, start workbench), a trimmed workbench list, our own workbench and panels in Python, then core patches as needs arise. | The SwiftUI app is replaced by a Qt/PySide front end, or kept only as a launcher. Qt look on macOS. What Ondsel did. |
+| **C. FreeCAD's viewport embedded in the SwiftUI app** | The current Intuition CAD app with FreeCAD's real 3-D view inside one of its panes. | Deep: FreeCAD's GUI library, Qt and its Python loaded into Intuition CAD's own process. | Two UI toolkits and two event loops in one process. macOS has no supported way to embed another process's view, so it must be in-process. Highest risk, and every FreeCAD release can break it. Not recommended. |
 
 The choice between A and B is one product question: **does the user ever edit
 the part by hand** (draw a sketch, drag a face, pick an edge to fillet), or is
-talking to Athena and changing parameters the only way a part changes? Hand
+talking to Intuition CAD and changing parameters the only way a part changes? Hand
 editing means B. Otherwise A keeps the app that exists and hides the CAD
 completely.
 
@@ -86,53 +86,53 @@ Two limits on "fully modify":
   release. Changes at the documented edges (branding, workbench selection,
   preferences, Python modules) carry almost none. The plan is to modify at
   the edges freely and the core only for a reason we can name.
-- **Licence.** Athena stays closed source, which constrains how the fork is
+- **Licence.** Intuition CAD stays closed source, which constrains how the fork is
   wired in. See 2b.
 
-**Decided 2026-10-01: shape A.** The user never edits by hand; Athena.app is
+**Decided 2026-10-01: shape A.** The user never edits by hand; Intuition CAD.app is
 the only interface and draws the model itself.
 
-## 2b. Keeping Athena closed source
+## 2b. Keeping Intuition CAD closed source
 
-Athena will not be open source. FreeCAD is LGPL, and the LGPL is written for
+Intuition CAD will not be open source. FreeCAD is LGPL, and the LGPL is written for
 exactly this: a closed program may use an LGPL one as long as the two stay
 separable. Shape A is the easiest shape to do that in, because the fork is a
-separate executable that Athena starts and talks to over files or a pipe.
+separate executable that Intuition CAD starts and talks to over files or a pipe.
 
 What has to be true, as engineering rules:
 
-1. **The process boundary is the licence boundary.** Athena's code (pipeline,
+1. **The process boundary is the licence boundary.** Intuition CAD's code (pipeline,
    agents, design checks, catalog, the Swift app) never links FreeCAD and
    never contains FreeCAD source. Nobody copies a function out of the fork
-   into Athena, however small.
+   into Intuition CAD, however small.
 2. **The fork is its own public repository.** Everything in it, including our
    changes to FreeCAD's files, is LGPL and published at the exact tag each
-   Athena release ships. That is the "offer the source" obligation met in the
+   Intuition CAD release ships. That is the "offer the source" obligation met in the
    simplest way.
 3. **The bridge module that runs inside FreeCAD is LGPL too, and stays thin.**
    It is protocol, state export, rollback and renders. Nothing proprietary
-   goes in it. The action templates stay on Athena's side and are sent across
+   goes in it. The action templates stay on Intuition CAD's side and are sent across
    as scripts, the way a user's macro would be.
 4. **The user can swap the fork.** The bundled FreeCAD sits in the app bundle
-   as a replaceable directory, not statically merged into Athena's binary, and
-   Athena does not verify or lock it. This also satisfies the stricter
+   as a replaceable directory, not statically merged into Intuition CAD's binary, and
+   Intuition CAD does not verify or lock it. This also satisfies the stricter
    LGPL-3 terms of the Qt pieces FreeCAD needs.
 5. **Notices ship with the app.** A third-party notices file and an About
    entry: "built on FreeCAD", the LGPL text, FreeCAD's and each dependency's
    copyright notices, and the link to the fork's source.
-6. **Athena's own licence terms must not forbid** modifying the bundled LGPL
+6. **Intuition CAD's own licence terms must not forbid** modifying the bundled LGPL
    parts or reverse engineering to debug such modifications. LGPL-2.1
    section 6 requires that carve-out; the rest of the EULA can be as closed
    as wanted.
 7. **Ship only what is needed and audit it.** Build the fork with the
-   workbenches Athena uses (Part, PartDesign, Sketcher, Assembly,
+   workbenches Intuition CAD uses (Part, PartDesign, Sketcher, Assembly,
    Spreadsheet). A headless build drops the GUI stack. Before the first
    release, list every library in the bundle with its licence; anything GPL
    (some FreeCAD add-ons and external solvers are) is left out.
 8. **The name.** A modified build is not called FreeCAD and does not use its
    logo. In shape A the user never sees it; the credit lives in About.
 
-Consequences for the plan: shape C (FreeCAD's GUI loaded into Athena's
+Consequences for the plan: shape C (FreeCAD's GUI loaded into Intuition CAD's
 process) is now ruled out on licence grounds as well as technical ones, and
 "fully modify" means modifying the fork in the open while the product around
 it stays closed.
@@ -186,7 +186,7 @@ reducer need no change.
 | cheatsheets: `agents/geometryAgent.py`, `instructions.py`, `materialsAgent.py` | 2,220 | rewritten. This is the part with the least to carry over. |
 | `fusion_selftest.py` | 2,156 | groups and declared counts stay; the probes are rewritten. |
 | installers, `FRESH_DOCUMENT_SCRIPT`, design-intent switch, App Nap activity, `messageBox` guard | — | deleted. See below. |
-| Mac app onboarding and settings, `gui_bridge` `ready` event | — | the "connect Fusion" card becomes "Athena starts its CAD". |
+| Mac app onboarding and settings, `gui_bridge` `ready` event | — | the "connect Fusion" card becomes "Intuition CAD starts its CAD". |
 | tests | 13 test files mock the bridge by name | the mocks keep working through the seam; `test_actions`, `test_preflight`, `test_addin_helpers`, `test_selftest`, `test_cheatsheet` need real rework. |
 
 ### What goes away, and it is a lot of `CLAUDE.md`'s history
@@ -214,8 +214,8 @@ reducer need no change.
   already picks faces and edges by geometry ("which way it looks", distance
   from the axis) and never by index, which is the right habit to have arrived
   with.
-- **A PartDesign Body is one contiguous solid.** Athena's plans build loose
-  bodies and `combine` them. Either each Athena body is its own PartDesign
+- **A PartDesign Body is one contiguous solid.** Intuition CAD's plans build loose
+  bodies and `combine` them. Either each Intuition CAD body is its own PartDesign
   Body with Part-level booleans between them, or the templates work at the
   Part shape level and wrap results as features. That choice decides whether
   the user gets an editable feature tree, and it needs the spike.
@@ -230,16 +230,16 @@ reducer need no change.
   model already knows of the API. That needs measuring for FreeCAD the way
   `model_bench.py` measures the contract today.
 
-## 5. How Athena runs it: the CAD is hidden
+## 5. How Intuition CAD runs it: the CAD is hidden
 
 Confirmed 2026-10-01: the user sees the part and never the CAD. There is no
 FreeCAD window, no second dock icon and nothing extra to install.
 
-- **The kernel is a helper inside Athena.app.** The fork is built headless
-  (`FreeCADCmd`, no GUI code at all) and lives in the app bundle. Athena
+- **The kernel is a helper inside Intuition CAD.app.** The fork is built headless
+  (`FreeCADCmd`, no GUI code at all) and lives in the app bundle. Intuition CAD
   starts it when a design opens and stops it on quit. It is the same JSON
   bridge as today with a pipe in place of the watched files.
-- **Athena draws the part.** After each step the kernel tessellates every
+- **Intuition CAD draws the part.** After each step the kernel tessellates every
   body and sends triangles, edge polylines, per-part transforms and colours.
   The Mac app renders them in its own view (SceneKit or RealityKit), so the
   look is ours: shading, edge lines, section cuts, exploded views, and joints
@@ -253,7 +253,7 @@ FreeCAD window, no second dock icon and nothing extra to install.
 - **Tests use the same kernel.** Headless is the only mode, so the catalog is
   executable in the test suite and in CI, which is the thing `CLAUDE.md` says
   in eight places cannot be done with Fusion.
-- **Export is how a part leaves Athena**: STEP, STL and 3MF from the kernel,
+- **Export is how a part leaves Intuition CAD**: STEP, STL and 3MF from the kernel,
   and the native document for anyone who wants to open it elsewhere.
 
 "Hidden" is about the interface. It cannot mean undisclosed: the licence
@@ -261,7 +261,7 @@ requires the credit and the source link (section 2b, points 2 and 5). An
 Acknowledgements screen in About is enough.
 
 FreeCAD bundles its own Python, almost certainly not 3.14. The kernel staying
-a separate process means Athena's interpreter and FreeCAD's never have to
+a separate process means Intuition CAD's interpreter and FreeCAD's never have to
 match.
 
 New work this adds, beyond the bridge and catalog: the mesh export in the
@@ -294,7 +294,7 @@ after each, deletions last.
    `gear_train`, `assemble_gears`.
 7. **Preflight and cheatsheets** for the new API; the unit checks deleted.
 8. **Display**: mesh export from the bridge, the offscreen renderer for the
-   review sheet, then the 3-D view in the Mac app. Athena starts and stops
+   review sheet, then the 3-D view in the Mac app. Intuition CAD starts and stops
    the kernel; the Fusion onboarding card goes.
 9. **The fork itself**: repository, pinned tag, build, and bundling.
 10. **Delete Fusion**: add-in, installers, API surface, legacy protocol, after
@@ -315,7 +315,7 @@ A live run on the mug brief after step 3 and on the hinged box after step 5.
    backend, with `unknown_action` as the only escape. It would remove the
    cheatsheet (most of the builder's prompt) and most of preflight, and the
    record in `CLAUDE.md` shows hand-written script is where builds fail.
-6. **Distribution.** Bundle the fork inside Athena.app, or install it
+6. **Distribution.** Bundle the fork inside Intuition CAD.app, or install it
    separately. A FreeCAD bundle is several hundred megabytes.
 7. **The fork's home.** A new repository under your account; I will not
    create it or push to it without being asked.
@@ -374,7 +374,7 @@ Upstream 1.1.4 (official arm64 build, checksum verified) unpacked to
 
 ### What this changes
 
-The largest risk in section 4 did not materialise on Athena's ordinary parts:
+The largest risk in section 4 did not materialise on Intuition CAD's ordinary parts:
 shell and fillet work on the mug, the vase and the hinged-box shapes. The
 kernel is **more honest** than Fusion on the collapse case and **less honest**
 on two others, so three outcome guards are mandatory on this backend: a shell
@@ -383,7 +383,7 @@ original bounding box, and every size is read from the exact bounding box.
 
 ### Decisions taken from the spike
 
-1. **Direct modelling, not a feature tree.** Each Athena body is one named
+1. **Direct modelling, not a feature tree.** Each Intuition CAD body is one named
    solid in the document; an operation replaces its shape. No recompute chain,
    no topological-naming exposure, no one-solid-per-Body rule. Nobody edits by
    hand (shape A), so a feature tree has no reader. The kernel keeps its own
@@ -392,7 +392,7 @@ original bounding box, and every size is read from the exact bounding box.
    in `kernel/athena_kernel/ops.py` in this repository, are loaded into the
    kernel process, and an action renders to one call. Each has its outcome
    guards in real code and is tested against the real kernel in the suite.
-3. **Athena owns the kinematics.** Joints, limits and couplings are records in
+3. **Intuition CAD owns the kinematics.** Joints, limits and couplings are records in
    the document; a pose is computed by rotating or sliding the moving part
    about its stated axis, a coupling by its ratio, a limit by clamping, and a
    collision by a boolean. A positive angle turns the moving part
@@ -411,7 +411,7 @@ original bounding box, and every size is read from the exact bounding box.
 
 ### Licence note on decision 2
 
-`ops.py` and the bridge are Athena's own code. They import FreeCAD's modules
+`ops.py` and the bridge are Intuition CAD's own code. They import FreeCAD's modules
 at run time inside the kernel process and contain no FreeCAD source. That is
 "a work that uses the library" under the LGPL, the same position as a
 proprietary FreeCAD add-on, so they can stay closed. This revises point 3 of
@@ -425,7 +425,7 @@ Sections 1 to 9 are the plan and the spike. This is what exists.
 ### Built
 
 `AI_CAD_BACKEND=kernel` runs the whole pipeline on a headless FreeCAD 1.1.4
-that Athena starts itself. Fusion is still the default and is untouched.
+that Intuition CAD starts itself. Fusion is still the default and is untouched.
 
 | step of section 6 | state |
 |---|---|
@@ -434,7 +434,7 @@ that Athena starts itself. Fusion is still the default and is untouched.
 | 2 the bridge and the state | done: `kernel_client.py`, `kernel/athena_kernel/server.py`, `model.py`, `state.py` |
 | 3 to 6 the catalog | done: all 42 actions (41 now: `sweep_handle` was removed, MAX-26) run on the kernel (`enclosure` was removed in OBJECT_TOOLS.md step 3: 40; `revolve_profile`, `revolve_curved_profile` and `clear_void` in step 4: 37 now) |
 | 7 preflight and prompts | partly: a kernel preflight, and kernel sheets for the geometry builder, the materials builder and the materials planner. The planner, the gate and the reviewers read the same text as on Fusion |
-| 8 display | mostly: the kernel tessellates and draws the four review views; the bridge sends the mesh after every change; the Mac app draws it in the conversation, has a CAD picker in Settings, and its onboarding no longer asks for Fusion when Athena's own CAD is chosen. The app has not been looked at on a screen |
+| 8 display | mostly: the kernel tessellates and draws the four review views; the bridge sends the mesh after every change; the Mac app draws it in the conversation, has a CAD picker in Settings, and its onboarding no longer asks for Fusion when Intuition CAD's own CAD is chosen. The app has not been looked at on a screen |
 | 9 the fork | not started |
 | 10 delete Fusion | not started |
 
@@ -680,7 +680,7 @@ nothing else:
    tab, the onboarding. Then make the kernel the app's default.
 4. Parameter replay, so "make it 20 mm taller" is an edit again.
 5. The fork: repository, a headless build without the GUI and without the
-   GPL programs, and bundling inside Athena.app.
+   GPL programs, and bundling inside Intuition CAD.app.
 6. Make the kernel the default. Then delete the Fusion add-in, installers,
    API surface and self-test, and rename the `fusion_*` files. Superseded by
    section 11, which orders it.

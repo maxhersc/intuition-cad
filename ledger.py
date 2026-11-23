@@ -328,7 +328,7 @@ def condition_now() -> str:
     benchmark runner says otherwise, or `AI_CAD_AGENT=one` (condition B). A value outside `CONDITIONS` is recorded
     as unknown rather than refused, because the ledger never raises.
     """
-    # The one agent is condition B (FRONTIER.md 4.3: Athena's tools, one agent),
+    # The one agent is condition B (FRONTIER.md 4.3: Intuition CAD's tools, one agent),
     # so a run that selected it is recorded as B without being told twice.
     # With delegation on it is B2 (FRONTIER.md 6.6): the same agent plus the
     # `delegate` tool. `providers.delegate_selected` also decides whether the

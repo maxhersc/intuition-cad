@@ -46,7 +46,7 @@ struct MessageActionsTests {
         #expect(source.contains("\"Copy message\"") && source.contains("\"Edit message\""))
         #expect(source.contains("model.editPrompt("))
         #expect(source.contains("Glyph(shape: CopyShape()") && source.contains("Glyph(shape: PencilShape()"),
-                "the buttons are Athena's own glyphs: two squares, and the new-design pencil")
+                "the buttons are Intuition CAD's own glyphs: two squares, and the new-design pencil")
         #expect(!source.contains("\"doc.on.doc\"") && !source.contains("\"pencil\""))
     }
 

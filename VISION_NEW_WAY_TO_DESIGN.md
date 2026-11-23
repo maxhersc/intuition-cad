@@ -23,7 +23,7 @@ description of the part, not the part itself.
 
 Most people find it far easier to judge something in front of them than to describe
 something that does not exist yet. So the user could work like a **director**:
-Athena puts real options in front of them, they react, and each reaction narrows the
+Intuition CAD puts real options in front of them, they react, and each reaction narrows the
 design.
 
 Words stay useful for intent and constraints. They just stop carrying the whole job.
@@ -108,7 +108,7 @@ Each of these is a small test to run before committing to a direction.
 2. **Fake it first:** for a direction that is costly to build, such as blockout or
    point and talk, try it by hand with a person playing the agent. If it doesn't feel
    better faked, it won't feel better built.
-3. **Watch other people.** The owner knows Athena too well. Ask a few people who don't
+3. **Watch other people.** The owner knows Intuition CAD too well. Ask a few people who don't
    use CAD to bring an idea to life, and note what they reach for: their hands, a
    sketch, an object, a photo.
 
@@ -121,7 +121,7 @@ slower than typing has failed.
 1. Who is this for? A CAD user and someone who has never used CAD may want different
    things, and the answer changes every direction above.
 2. Should the Mac remain the only surface? Scanning and pointing may suit a phone, a
-   tablet or a headset better, and none of those exist for Athena.
+   tablet or a headset better, and none of those exist for Intuition CAD.
 3. Does the board stay? It could become the place where variants, scans and notes sit
    side by side, or it could be replaced. Nothing here decides that.
 4. What is the first thing a new user does? A blank prompt box is the thing this vision

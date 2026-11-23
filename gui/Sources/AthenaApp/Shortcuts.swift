@@ -226,7 +226,7 @@ struct AppCommand: Identifiable, Hashable {
         list += [
             AppCommand(.pipelineLog, "Pipeline Log", "Window", .menu, KeyCombo("l", [.command, .option])),
             AppCommand(.restartPipeline, "Restart Pipeline", "Window"),
-            AppCommand(.welcome, "Welcome to Athena", "Help"),
+            AppCommand(.welcome, "Welcome to Intuition CAD", "Help"),
             AppCommand(.send, "Send the Message", "Message Box", .composer, KeyCombo("return")),
             AppCommand(.boardZoomOut, "Zoom Out", "Board", .board, KeyCombo("-")),
             AppCommand(.boardFit, "Show the Whole Board", "Board", .board, KeyCombo("0")),
@@ -253,7 +253,7 @@ struct AppCommand: Identifiable, Hashable {
 enum ReservedShortcuts {
     static let combos: [KeyCombo: String] = {
         var out: [KeyCombo: String] = [
-            KeyCombo("q"): "Quit", KeyCombo("w"): "Close Window", KeyCombo("h"): "Hide Athena",
+            KeyCombo("q"): "Quit", KeyCombo("w"): "Close Window", KeyCombo("h"): "Hide Intuition CAD",
             KeyCombo("h", [.command, .option]): "Hide Others", KeyCombo("m"): "Minimise",
             KeyCombo(","): "Settings", KeyCombo("tab"): "the app switcher",
             KeyCombo("space"): "Spotlight", KeyCombo("space", [.control]): "the input source switcher",

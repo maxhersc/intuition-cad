@@ -2,9 +2,9 @@ import AppKit
 import SceneKit
 import SwiftUI
 
-// The part, drawn by Athena itself.
+// The part, drawn by Intuition CAD itself.
 //
-// On Athena's own CAD kernel there is no CAD window to look at: the kernel
+// On Intuition CAD's own CAD kernel there is no CAD window to look at: the kernel
 // has none. After every change the bridge sends a `mesh` event naming a file
 // of triangles, and this is where they become the part on screen. The mesh is
 // in millimetres with Z up, exactly as the kernel holds it, and it is drawn

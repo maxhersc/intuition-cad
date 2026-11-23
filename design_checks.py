@@ -8837,7 +8837,7 @@ def _unmeasurable_findings(bodies, fam, intent) -> list[Finding]:
     # answered on this geometry: a box whose hinge knuckles stand above its
     # rim has no flat top face, so there is no top opening to measure. Told
     # that this was an out-of-date add-in, a user reinstalls a bridge that is
-    # fine, and on Athena's own kernel there is no add-in to reinstall.
+    # fine, and on Intuition CAD's own kernel there is no add-in to reinstall.
     unanswered = [(field, what)
                   for field, (what, scope) in _REQUIRED_FIELDS.items()
                   if applies[scope] and all(b.get(field) is None for b in bodies)]

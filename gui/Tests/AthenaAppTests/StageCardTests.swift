@@ -147,7 +147,7 @@ struct StageCardTests {
         #expect(source.contains("static let height: CGFloat = 44"))
         #expect(source.contains("LinearGradient(colors: [Ground.chat.opacity(0), Ground.chat]"))
         #expect(source.contains(".scrollEdgeEffectHidden(true, for: .bottom)"))
-        #expect(!source.contains("            .background(Ground.chat)\n        }\n    }\n\n    /// Athena is working"),
+        #expect(!source.contains("            .background(Ground.chat)\n        }\n    }\n\n    /// Intuition CAD is working"),
                 "the box's background is no longer a plain opaque block")
         let model = try DesignWindowRenderTests.model()
         let i = try #require(model.index(of: PartTests.session))

@@ -35,7 +35,7 @@ check("it names the protocol version", INFO.get("protocol") == 1, INFO)
 check("it keeps its settings in its OWN folder, not a FreeCAD the user has",
       str(INFO.get("settings", "")).startswith(str((TMP / "home").resolve()))
       or str(INFO.get("settings", "")).startswith(str(TMP / "home")), INFO)
-check("it names its own Python, which is not Athena's",
+check("it names its own Python, which is not Intuition CAD's",
       str(INFO.get("python", "")).startswith("3.") and INFO.get("pid"), INFO)
 
 

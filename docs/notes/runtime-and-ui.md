@@ -1,4 +1,4 @@
-# Athena design notes — runtime-and-ui
+# Intuition CAD design notes — runtime-and-ui
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 
@@ -45,7 +45,7 @@ Five things are load-bearing:
   folder is among them, because a mismatch otherwise surfaces only as a 90 s
   timeout that reads like a dead add-in.
 
-**On Athena's own kernel the app draws the part itself.** There is no CAD
+**On Intuition CAD's own kernel the app draws the part itself.** There is no CAD
 window to look at, so after every `state` event the bridge asks the kernel
 for the design's triangles, moves the file into place whole
 (`latest_mesh.json`) and sends a `mesh` event. The app keeps its own copy per
@@ -97,7 +97,7 @@ Codex's "open in" control: the app in use by its icon, the others under a
 chevron), in the Design menu and in Settings > CAD; in the terminal it is `/cad`, `/cad athena` and
 `/cad fusion`. All of them end at `backend.choose`, which refuses a switch
 under a run (a run cannot move between CADs, and the ledger stamps one
-configuration), a word that names neither CAD, and Athena's own CAD on a
+configuration), a word that names neither CAD, and Intuition CAD's own CAD on a
 machine that has none. Three things are load-bearing:
 
 - **The app's picker only ASKS.** The bridge answers a `backend` command
@@ -108,11 +108,11 @@ machine that has none. Three things are load-bearing:
   whether anything asked.
 - **The picker's rows come from the bridge** (`backend.choices()` in the
   `ready` event's `cad.choices`), so the menu, Settings and the terminal
-  call each CAD the same thing. Athena's own CAD is listed even when it is
+  call each CAD the same thing. Intuition CAD's own CAD is listed even when it is
   not on the machine, marked as missing.
 - **Each CAD wears an icon** (`CADIcon`). Fusion's is its own app icon,
 - One empty reply is a sample, not the model
-  found by bundle identifier. Athena's own CAD wears the column mark
+  found by bundle identifier. Intuition CAD's own CAD wears the column mark
   (`AthenaCADGlyph`), which is DRAWN from numbers measured off the supplied
   artwork rather than loaded: the app's bundled pictures exist only inside
   the built `.app`, and the title bar needs the mark when run bare and in
@@ -319,7 +319,7 @@ second:
    rewrites, every guard re-runs, and no model is called.
 
 What replay does not give: a parameter changed by hand in Fusion's own
-Parameters dialog after Athena hands the part over moves nothing. That needs
+Parameters dialog after Intuition CAD hands the part over moves nothing. That needs
 option 1, and is not built.
 
 **How it fits together:**

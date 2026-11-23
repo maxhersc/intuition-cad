@@ -192,7 +192,7 @@ class Provider:
 
 @dataclass(frozen=True)
 class ModelTable:
-    """Every Anthropic model id Athena uses, in one place (FRONTIER.md section 5).
+    """Every Anthropic model id Intuition CAD uses, in one place (FRONTIER.md section 5).
 
     The agent's model is picked by effort level; research extraction and vision
     have one model each. For the benchmark the model is FIXED per run: the

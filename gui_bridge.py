@@ -54,7 +54,7 @@ Commands (app -> bridge), one object per line:
                                              the providers, their keys (never
                                              sent back) and their model lists
                                              (`provider_store.py`).
-    {"cmd": "backend", "which": "kernel"} -> cad, then ready. Athena builds
+    {"cmd": "backend", "which": "kernel"} -> cad, then ready. Intuition CAD builds
                                              in its own CAD only; asking for
                                              Fusion is a notice saying it
                                              was removed.
@@ -165,7 +165,7 @@ the pipeline's `edit` (a change just made, with its diff) and `edit_history`
 `state` event is reduced to what a screen shows plus the `+N −M` feature delta,
 and a `render` event gains the image paths.
 
-ON ATHENA'S OWN KERNEL the app draws the part itself. Every `state` event is
+ON INTUITION CAD'S OWN KERNEL the app draws the part itself. Every `state` event is
 followed by a `mesh` event naming a file of triangles (`latest_mesh.json`),
 which the kernel wrote and this module moved into place whole, so the app
 never reads a half-written one.
@@ -231,7 +231,7 @@ SUMMARY_CHARS = 6000
 #: Ledger rows sent at startup. The sidebar lists them; older ones stay in
 #: `self_correction_logs/` where `python ledger.py` can still read them.
 LEDGER_ROWS = 60
-#: The triangles the app draws the part from, on Athena's own kernel.
+#: The triangles the app draws the part from, on Intuition CAD's own kernel.
 MESH_PATH = paths.runtime_dir() / "latest_mesh.json"
 #: How long the Library's own preview kernel is kept with nothing to build.
 PREVIEW_KERNEL_IDLE_SECONDS = 120
@@ -526,7 +526,7 @@ class Bridge:
         return any(os.environ.get(k, "").strip() not in PLACEHOLDER_KEYS for k in keys)
 
     def cad_info(self) -> dict:
-        """Which CAD a run builds in, and whether Athena's own is there.
+        """Which CAD a run builds in, and whether Intuition CAD's own is there.
 
         On the kernel there is nothing to open and nothing to install into,
         so the only thing that can be missing is the kernel itself.
@@ -847,7 +847,7 @@ class Bridge:
 
         `backend.choose` decides, and the terminal's `/cad` asks the same
         function: refused mid-run, refused for a CAD it has never heard of,
-        and refused for Athena's own when there is none on the machine.
+        and refused for Intuition CAD's own when there is none on the machine.
         """
         choice = backend.choose(which, running=self.worker is not None)
         # `cad` is the answer to THIS request, which `ready` cannot be: the
@@ -1155,7 +1155,7 @@ class Bridge:
             return True, str(path), ""
         kernel = self._preview_kernel()
         if kernel is None:
-            return False, None, ("3-D previews are drawn by Athena's own CAD, which isn't "
+            return False, None, ("3-D previews are drawn by Intuition CAD's own CAD, which isn't "
                                  "installed on this Mac.")
         path.parent.mkdir(parents=True, exist_ok=True)
         scratch = path.with_suffix(".writing.json")
