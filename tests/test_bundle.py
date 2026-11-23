@@ -72,7 +72,9 @@ class Env:
                 os.environ[k] = v
 
 
-work = Path(tempfile.mkdtemp(prefix="athena-bundle-test-"))
+# Resolved: on a Mac the temp folder is behind /var -> /private/var, and
+# paths resolves symlinks on purpose (a path is judged by where it really is).
+work = Path(tempfile.mkdtemp(prefix="athena-bundle-test-")).resolve()
 try:
     app = work / "Athena.app"
     res = app / "Contents" / "Resources"

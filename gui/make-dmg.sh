@@ -6,6 +6,8 @@
 #   gui/make-dmg.sh --prebuilt   -> the same, from the build/Athena.app that is
 #                                   already there (gui/make-release.sh's)
 #
+# Both build in gui/build, or in $ATHENA_BUILD_DIR when that is set.
+#
 # Arranging the window (background, icon size, icon positions) is done by
 # Finder itself over AppleScript — the only tool on a stock Mac that writes a
 # disk image's window layout — so the first run asks for permission to
@@ -14,9 +16,11 @@ set -euo pipefail
 cd "${0:A:h}"
 
 VOLUME="Athena"
-STAGE=build/dmg-stage
-RW=build/Athena-rw.dmg
-OUT=build/Athena.dmg
+BUILD="${ATHENA_BUILD_DIR:-$PWD/build}"   # see build-app.sh
+STAGE="$BUILD/dmg-stage"
+RW="$BUILD/Athena-rw.dmg"
+OUT="$BUILD/Athena.dmg"
+APP="$BUILD/Athena.app"
 
 if [[ "${1:-}" != "--prebuilt" ]]; then
   ./build-app.sh --no-open
@@ -28,13 +32,13 @@ if [[ -d "/Volumes/$VOLUME" ]]; then hdiutil detach "/Volumes/$VOLUME" -quiet ||
 
 rm -rf "$STAGE" "$RW" "$OUT"
 mkdir -p "$STAGE/.background"
-cp -R build/Athena.app "$STAGE/"
+cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 swift Installer/background.swift Resources/Clouds.jpg "$STAGE/.background"
 tiffutil -cathidpicheck "$STAGE/.background/background.png" "$STAGE/.background/background@2x.png" \
   -out "$STAGE/.background/background.tiff" 2>/dev/null
 rm "$STAGE/.background/background.png" "$STAGE/.background/background@2x.png"
-cp build/Athena.app/Contents/Resources/AppIcon.icns "$STAGE/.VolumeIcon.icns"
+cp "$APP/Contents/Resources/AppIcon.icns" "$STAGE/.VolumeIcon.icns"
 
 hdiutil create -volname "$VOLUME" -srcfolder "$STAGE" -ov -format UDRW -fs HFS+ "$RW" -quiet
 DEVICE=$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | grep -E '^/dev/' | head -1 | awk '{print $1}')
@@ -72,4 +76,4 @@ sync
 hdiutil detach "$DEVICE" -quiet
 hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$OUT" -quiet
 rm -f "$RW"
-echo "Built $PWD/$OUT"
+echo "Built $OUT"

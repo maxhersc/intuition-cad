@@ -65,10 +65,11 @@ def sandbox(name: str) -> Path:
     os.symlink(ROOT / "requirements.txt", box / "requirements.txt")
     write(gui / "build-app.sh", """#!/bin/bash
 [ "$1" = "--release" ] || { echo "build-app.sh without --release" >&2; exit 1; }
-mkdir -p build/Athena.app/Contents/MacOS build/Athena.app/Contents/Resources
-echo x > build/Athena.app/Contents/MacOS/Athena
-chmod +x build/Athena.app/Contents/MacOS/Athena
-cat > build/Athena.app/Contents/Info.plist <<PLIST
+B="${ATHENA_BUILD_DIR:-build}"
+mkdir -p "$B/Athena.app/Contents/MacOS" "$B/Athena.app/Contents/Resources"
+echo x > "$B/Athena.app/Contents/MacOS/Athena"
+chmod +x "$B/Athena.app/Contents/MacOS/Athena"
+cat > "$B/Athena.app/Contents/Info.plist" <<PLIST
 <plist><dict>
   <key>CFBundleShortVersionString</key><string>0.2</string>
 </dict></plist>
@@ -76,8 +77,9 @@ PLIST
 """)
     write(gui / "make-dmg.sh", """#!/bin/bash
 [ "$1" = "--prebuilt" ] || { echo "make-dmg.sh built the app again" >&2; exit 1; }
-[ -d build/Athena.app ] || exit 1
-echo dmg > build/Athena.dmg
+B="${ATHENA_BUILD_DIR:-build}"
+[ -d "$B/Athena.app" ] || exit 1
+echo dmg > "$B/Athena.dmg"
 """)
     return box
 
@@ -92,6 +94,17 @@ case "$1" in -s) echo "${STUB_OS:-Darwin}";; -m) echo arm64;; *) echo Darwin;; e
 """)
     write(bin_ / "codesign", f"""#!/bin/bash
 echo "codesign $*" >> "{log}"
+case "$*" in *--verify*) exit 0;; esac
+if [ "$STUB_CODESIGN" = detritus-once ] && [ ! -f "{box}/failed-once" ]; then
+  touch "{box}/failed-once"
+  echo "x: resource fork, Finder information, or similar detritus not allowed" >&2
+  exit 1
+fi
+if [ "$STUB_CODESIGN" = detritus-always ]; then
+  echo "x: resource fork, Finder information, or similar detritus not allowed" >&2
+  exit 1
+fi
+if [ "$STUB_CODESIGN" = refuse ]; then echo "x: some other refusal" >&2; exit 1; fi
 exit 0
 """)
     write(bin_ / "hdiutil", f"""#!/bin/bash
@@ -102,6 +115,9 @@ if [ "$1" = attach ]; then
   printf '#!/bin/sh\\nexit 0\\n' > "$M/FreeCAD.app/Contents/Resources/bin/freecadcmd"
   chmod +x "$M/FreeCAD.app/Contents/Resources/bin/freecadcmd"
   mkdir -p "$M/FreeCAD.app/Contents/Frameworks/Fake.framework/Versions/A"
+  echo "LIST OF PACKAGES:" > "$M/FreeCAD.app/Contents/packages.txt"
+  echo plist > "$M/FreeCAD.app/Contents/Info.plist"
+  mkdir -p "$M/FreeCAD.app/Contents/Library/QuickLook/Fake.qlgenerator/Contents/MacOS"
   # a library, with a real Mach-O header so `file` reports it as one
   printf '\\317\\372\\355\\376\\f\\000\\000\\001\\000\\000\\000\\000\\006\\000\\000\\000' > "$M/FreeCAD.app/Contents/Resources/libfake.dylib"
 fi
@@ -111,7 +127,7 @@ exit 0
 echo "ditto $*" >> "{log}"
 cp -a "$1" "$2"
 """)
-    for name in ("xcrun", "spctl"):
+    for name in ("xcrun", "spctl", "xattr"):
         write(bin_ / name, f"""#!/bin/bash
 echo "{name} $*" >> "{log}"
 exit 0
@@ -242,6 +258,9 @@ try:
     check("the library is signed before the kernel's app", 0 <= lib < fc_app)
     check("a framework nested in the kernel's app is signed before that app",
           0 <= framework < fc_app)
+    ql = at("Fake.qlgenerator")
+    check("a plugin bundle nested in the kernel's app (QuickLook) is signed before that app",
+          0 <= ql < fc_app)
     check("the kernel's app is signed before Athena.app", 0 <= fc_app < main_app)
     check("Athena.app is signed last", main_app == len(targets) - 1)
     check("ad hoc means `--sign -` and no hardened runtime",
@@ -251,7 +270,18 @@ try:
     check("the kernel image was mounted read-only and let go",
           any(c.startswith("hdiutil attach") and "-readonly" in c for c in log)
           and any(c.startswith("hdiutil detach") for c in log))
+    kapp = box / "gui" / "build" / "Athena.app" / "Contents" / "Resources" / "kernel" / "FreeCAD.app" / "Contents"
+    check("a loose file in the kernel app's Contents moves to Resources (codesign refuses it there)",
+          not (kapp / "packages.txt").exists() and (kapp / "Resources" / "packages.txt").is_file())
+    check("and Info.plist stays where it is", (kapp / "Info.plist").is_file())
     check("the kernel was copied with ditto", any(c.startswith("ditto") for c in log))
+    # codesign refuses a bundle with Finder information on it (iCloud adds it
+    # to ~/Documents); the first real run died on exactly that.
+    strips = [i for i, c in enumerate(log) if c.startswith("xattr -cr")]
+    first_sign = next((i for i, c in enumerate(log) if c.startswith("codesign")), -1)
+    check("extended attributes are stripped from the app before the first signature",
+          bool(strips) and 0 <= strips[0] < first_sign and strips[0] >= 0
+          and log[strips[0]].endswith("Athena.app"))
 
     section("--no-kernel")
     box, env = prepare("nokernel")
@@ -261,6 +291,41 @@ try:
     check("there is no kernel folder", not (box / "gui" / "build" / "Athena.app" / "Contents" / "Resources" / "kernel").exists())
     check("and no image was asked for", not list((box / "gui" / "build").glob("*.dmg")))
     check("no image was mounted", not any(c.startswith("hdiutil") for c in calls(box)))
+
+    # ── a synced folder (iCloud) puts Finder information back ────────────────
+    section("codesign refusing for detritus")
+    box, env = prepare("detritus")
+    r = run(box, env, "--no-kernel", "--no-dmg", extra={"STUB_CODESIGN": "detritus-once"})
+    check("one refusal for detritus is stripped and retried", r.returncode == 0, (r.stdout + r.stderr)[-400:])
+    log = calls(box)
+    check("the attributes were stripped again after it",
+          sum(c.startswith("xattr -cr") for c in log) >= 2)
+    box, env = prepare("detritusalways")
+    r = run(box, env, "--no-kernel", "--no-dmg", extra={"STUB_CODESIGN": "detritus-always"})
+    check("a refusal that never ends stops, and points at ATHENA_BUILD_DIR",
+          r.returncode != 0 and "ATHENA_BUILD_DIR" in r.stderr, r.stderr[-300:])
+    box, env = prepare("refused")
+    r = run(box, env, "--no-kernel", "--no-dmg", extra={"STUB_CODESIGN": "refuse"})
+    check("any other refusal is final, not retried",
+          r.returncode != 0 and "some other refusal" in r.stderr
+          and sum(c.startswith("codesign") and "--verify" not in c for c in calls(box)) == 1,
+          r.stderr[-300:])
+
+    section("ATHENA_BUILD_DIR")
+    box, env = prepare("builddir")
+    elsewhere = box / "elsewhere"
+    # the downloads are cached under the build folder, so seed this one's
+    shutil.copytree(box / "gui" / "build" / "release-cache", elsewhere / "release-cache")
+    r = run(box, env, "--no-kernel", extra={"ATHENA_BUILD_DIR": str(elsewhere)})
+    check("the app, its image and the checksum are built there",
+          r.returncode == 0 and (elsewhere / "Athena.app").is_dir()
+          and (elsewhere / "Athena-0.2.dmg").is_file()
+          and (elsewhere / "Athena-0.2.dmg.sha256").is_file(), (r.stdout + r.stderr)[-400:])
+    check("and nothing is built in the checkout's own build folder",
+          not (box / "gui" / "build" / "Athena.app").exists()
+          and not list((box / "gui" / "build").glob("*.dmg")))
+    r = run(box, env, "--no-kernel", extra={"ATHENA_BUILD_DIR": "relative/dir"})
+    check("a relative one is refused", r.returncode != 0 and "absolute" in r.stderr, r.stderr[-200:])
 
     # ── signed and notarized ─────────────────────────────────────────────────
     section("a Developer ID and a notary profile")
@@ -297,4 +362,4 @@ finally:
             pass
     shutil.rmtree(work, ignore_errors=True)
 
-raise SystemExit(report(min_checks=45))
+raise SystemExit(report(min_checks=55))

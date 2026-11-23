@@ -64,8 +64,16 @@ if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
   die "build on an Apple silicon Mac: the bundled Python and FreeCAD are arm64 and are run here to check them"
 fi
 
-CACHE="$HERE/build/release-cache"
-APP="$HERE/build/Athena.app"
+# Where everything is built, signed and left. NOT a folder that iCloud (Desktop
+# and Documents), Dropbox or the like syncs: such a service puts Finder
+# information back on the app as fast as it is removed, and a bundle that has it
+# cannot be signed or verified. Set ATHENA_BUILD_DIR to a folder that is not
+# synced, for example ~/Library/Caches/Athena-release.
+BUILD="${ATHENA_BUILD_DIR:-$HERE/build}"
+case "$BUILD" in /*) ;; *) die "ATHENA_BUILD_DIR must be an absolute path" ;; esac
+export ATHENA_BUILD_DIR="$BUILD"
+CACHE="$BUILD/release-cache"
+APP="$BUILD/Athena.app"
 RES="$APP/Contents/Resources"
 mkdir -p "$CACHE"
 
@@ -103,6 +111,11 @@ PY="$RES/python/bin/python3"
 find "$RES/python/lib" -mindepth 2 -maxdepth 2 -type d \
   \( -name test -o -name idlelib -o -name tkinter -o -name turtledemo \) \
   -exec rm -rf {} + 2>/dev/null || true
+# The interpreter's own bytecode, all of it, before signing: the tarball ships
+# the standard library without it, so Python would write it on first run, into
+# a sealed app (a signature that no longer verifies). unchecked-hash, as for the
+# pipeline: the files never change after this.
+"$PY" -m compileall -q --invalidation-mode unchecked-hash "$RES/python/lib"
 "$PY" -c "import anthropic, openai, dotenv, rich, certifi, PIL, prompt_toolkit" \
   || die "the bundled Python is missing a requirement"
 "$PY" -c "import ssl; ssl.create_default_context()" || die "the bundled Python has no TLS"
@@ -122,6 +135,16 @@ if (( KERNEL )); then
   mkdir -p "$RES/kernel"
   # ditto, not cp: FreeCAD's frameworks are full of symlinks.
   ditto "$SRC" "$RES/kernel/$(basename "$SRC")"
+  # codesign takes a loose file in a bundle's Contents folder (FreeCAD ships
+  # packages.txt there) for unsigned code and refuses to sign the app. Only
+  # Info.plist and PkgInfo belong there; the rest is data, so it moves to
+  # Resources, where it is sealed like any other resource.
+  KAPP="$RES/kernel/$(basename "$SRC")"
+  for f in "$KAPP"/Contents/*; do
+    if [[ -f "$f" && "$(basename "$f")" != "Info.plist" && "$(basename "$f")" != "PkgInfo" ]]; then
+      mv "$f" "$KAPP/Contents/Resources/"
+    fi
+  done
   hdiutil detach "$MOUNT" -quiet
   trap - EXIT
 else
@@ -136,28 +159,51 @@ if [[ "$SIGN_ID" == "-" ]]; then
 else
   FLAGS=(--force --sign "$SIGN_ID" --options runtime --timestamp --entitlements "$ENT")
 fi
+# codesign refuses a bundle carrying Finder information, a resource fork or
+# similar "detritus" (extended attributes), and a build folder that iCloud or
+# another File Provider syncs (~/Documents) adds them to directories. Strip
+# them all first; nothing in a release needs one.
+xattr -cr "$APP"
+# ...and again, and again if need be: a synced folder puts them back within
+# moments of every change, including the change a signature makes. So a
+# refusal for detritus strips and retries; any other refusal is final.
+sign() {
+  local target="$1" try err
+  err="$(mktemp /tmp/athena-codesign.XXXXXX)"
+  for try in 1 2 3 4 5; do
+    if codesign "${FLAGS[@]}" "$target" >/dev/null 2>"$err"; then rm -f "$err"; return 0; fi
+    grep -q "detritus" "$err" || break
+    xattr -cr "$APP"
+  done
+  cat "$err" >&2; rm -f "$err"
+  die "codesign refused $target (if it says detritus, $BUILD is in a folder that iCloud or another service syncs: set ATHENA_BUILD_DIR to one that is not, e.g. ~/Library/Caches/Athena-release)"
+}
 # 1. every Mach-O file, deepest first (a library before what loads it);
 # 2. every nested bundle, deepest first; 3. the app.
 find "$APP" -type f \( -perm -u+x -o -name '*.so' -o -name '*.dylib' \) -print0 \
   | while IFS= read -r -d '' f; do
   if file -b "$f" | grep -q "Mach-O"; then echo "$f"; fi
 done | awk '{ print gsub("/","/") "\t" $0 }' | sort -rn | cut -f2- | while IFS= read -r f; do
-  codesign "${FLAGS[@]}" "$f" >/dev/null
+  sign "$f"
 done
-find "$APP/Contents" \( -name '*.framework' -o -name '*.app' \) -type d \
+# Every kind of nested bundle, not only frameworks and apps: FreeCAD carries a
+# QuickLook plugin (.qlgenerator), and signing its app while that kept the
+# vendor's seal made codesign fail on the app.
+find "$APP/Contents" -type d \( -name '*.framework' -o -name '*.app' -o -name '*.qlgenerator' \
+    -o -name '*.xpc' -o -name '*.appex' -o -name '*.plugin' -o -name '*.bundle' \) \
   | awk '{ print gsub("/","/") "\t" $0 }' | sort -rn | cut -f2- | while IFS= read -r b; do
-  codesign "${FLAGS[@]}" "$b" >/dev/null
+  sign "$b"
 done
-codesign "${FLAGS[@]}" "$APP" >/dev/null
+sign "$APP"
 codesign --verify --deep --strict "$APP" || die "the app's signature does not verify"
 
 step "6/6  Check it runs, from a clean home, the way a stranger's Mac would"
 SMOKE="$(mktemp -d /tmp/athena-smoke.XXXXXX)"
 OUT="$(printf '{"cmd": "hello"}\n' \
-  | env -i HOME="$SMOKE" PATH=/usr/bin:/bin AI_CAD_PROVIDERS_FILE="$SMOKE/providers.json" \
+  | env -i HOME="$SMOKE" PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 AI_CAD_PROVIDERS_FILE="$SMOKE/providers.json" \
       "$PY" "$RES/athena/gui_bridge.py" 2>"$SMOKE/stderr" || true)"
 echo "$OUT" | grep -q '"kind": "ready"' || { cat "$SMOKE/stderr" >&2; die "the bundled pipeline did not say ready"; }
-RUNDIR="$(env -i HOME="$SMOKE" "$PY" -c "import sys; sys.path.insert(0, sys.argv[1]); import paths; print(paths.support_dir() / 'run')" "$RES/athena")"
+RUNDIR="$(env -i HOME="$SMOKE" PYTHONDONTWRITEBYTECODE=1 "$PY" -c "import sys; sys.path.insert(0, sys.argv[1]); import paths; print(paths.support_dir() / 'run')" "$RES/athena")"
 [[ -d "$RUNDIR" ]] || die "it did not make its run folder ($RUNDIR) in the support folder"
 # Running it must not have touched the sealed bundle (a stray __pycache__ would
 # break the signature).
@@ -178,8 +224,8 @@ if (( ! DMG )); then exit 0; fi
 
 step "The disk image"
 ./make-dmg.sh --prebuilt
-FINAL="$HERE/build/Athena-$VERSION.dmg"
-mv "$HERE/build/Athena.dmg" "$FINAL"
+FINAL="$BUILD/Athena-$VERSION.dmg"
+mv "$BUILD/Athena.dmg" "$FINAL"
 if [[ "$SIGN_ID" != "-" ]]; then codesign --force --sign "$SIGN_ID" --timestamp "$FINAL"; fi
 if [[ -n "$NOTARY_PROFILE" ]]; then
   step "Notarizing (Apple, a few minutes)"
@@ -188,10 +234,10 @@ if [[ -n "$NOTARY_PROFILE" ]]; then
   spctl --assess --type open --context context:primary-signature "$FINAL" \
     || die "Gatekeeper rejects the notarized image"
 fi
-( cd "$HERE/build" && shasum -a 256 "Athena-$VERSION.dmg" > "Athena-$VERSION.dmg.sha256" )
+( cd "$BUILD" && shasum -a 256 "Athena-$VERSION.dmg" > "Athena-$VERSION.dmg.sha256" )
 echo
 echo "Built $FINAL  ($(du -h "$FINAL" | cut -f1))"
-cat "$HERE/build/Athena-$VERSION.dmg.sha256"
+cat "$BUILD/Athena-$VERSION.dmg.sha256"
 if [[ "$SIGN_ID" == "-" ]]; then
   echo "note: signed ad hoc. It will run here; another Mac's Gatekeeper will refuse it."
 elif [[ -z "$NOTARY_PROFILE" ]]; then

@@ -44,6 +44,10 @@ final class BridgeProcess {
         // PYTHONHOME or user site-packages on this Mac must not shadow them.
         if let resources = Bundle.main.resourcePath, python.hasPrefix(resources) {
             env["PYTHONNOUSERSITE"] = "1"
+            // The app is sealed: a .pyc written into it breaks its signature.
+            // `paths.py` says the same, but only after the standard library has
+            // been imported, so the interpreter is told from the start.
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
             env.removeValue(forKey: "PYTHONPATH")
             env.removeValue(forKey: "PYTHONHOME")
         }

@@ -20,6 +20,11 @@ HERE="${0:A:h}"
 ROOT="${HERE:h}"
 cd "$HERE"
 PYTHON="$(command -v python3)"
+# Where the app is built. ATHENA_BUILD_DIR (an absolute path) moves it: a
+# signed app cannot live in a folder that iCloud or Dropbox syncs (see
+# gui/RELEASE.md), and a release has to be built outside one.
+BUILD="${ATHENA_BUILD_DIR:-$HERE/build}"
+mkdir -p "$BUILD"
 
 if (( ! RELEASE )) && ! "$PYTHON" -c "import openai, dotenv, rich" 2>/dev/null; then
   echo "warning: $PYTHON is missing the pipeline's packages." >&2
@@ -27,7 +32,7 @@ if (( ! RELEASE )) && ! "$PYTHON" -c "import openai, dotenv, rich" 2>/dev/null; 
 fi
 
 swift build -c release
-APP=build/Athena.app
+APP="$BUILD/Athena.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/AthenaApp "$APP/Contents/MacOS/Athena"
@@ -42,7 +47,7 @@ cp -R Resources/Logos "$APP/Contents/Resources/Logos"
 if xcrun --find actool >/dev/null 2>&1; then
   xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" \
     --platform macosx --minimum-deployment-target 26.0 --app-icon AppIcon \
-    --output-partial-info-plist build/icon-partial.plist >/dev/null
+    --output-partial-info-plist "$BUILD/icon-partial.plist" >/dev/null
 else
   echo "note: actool (Xcode) not found - building without the app icon." >&2
 fi
@@ -72,11 +77,11 @@ $CHECKOUT_KEYS
 </dict></plist>
 PLIST
 if (( RELEASE )); then
-  echo "Built $PWD/$APP  (release: unsigned, no checkout or Python written in)"
+  echo "Built $APP  (release: unsigned, no checkout or Python written in)"
   exit 0
 fi
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
-echo "Built $PWD/$APP  (project: $ROOT, python: $PYTHON)"
+echo "Built $APP  (project: $ROOT, python: $PYTHON)"
 
 if [[ "${1:-}" != "--no-open" ]]; then
   pkill -x Athena 2>/dev/null || true
