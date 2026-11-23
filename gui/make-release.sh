@@ -145,6 +145,16 @@ if (( KERNEL )); then
       mv "$f" "$KAPP/Contents/Resources/"
     fi
   done
+  # Bytecode, before signing, with FreeCAD's own Python (3.11, so not the
+  # bundled 3.14 that compiled the pipeline). FreeCAD imports a good deal
+  # (its Python lib, its Mod/ folders, our kernel/main.py) BEFORE kernel/main.py
+  # can point sys.pycache_prefix away from the app, and every module without a
+  # .pyc would be written into the sealed bundle on first run. A file that does
+  # not compile is not a reason to stop here: the signature check after the
+  # kernel has run (step 6) is the real test.
+  "$KAPP/Contents/Resources/bin/python" -m compileall -q --invalidation-mode unchecked-hash \
+    "$KAPP/Contents/Resources/lib/python3.11" "$KAPP/Contents/Resources/Mod" \
+    "$RES/athena/kernel" >/dev/null 2>&1 || true
   hdiutil detach "$MOUNT" -quiet
   trap - EXIT
 else
@@ -205,14 +215,23 @@ OUT="$(printf '{"cmd": "hello"}\n' \
 echo "$OUT" | grep -q '"kind": "ready"' || { cat "$SMOKE/stderr" >&2; die "the bundled pipeline did not say ready"; }
 RUNDIR="$(env -i HOME="$SMOKE" PYTHONDONTWRITEBYTECODE=1 "$PY" -c "import sys; sys.path.insert(0, sys.argv[1]); import paths; print(paths.support_dir() / 'run')" "$RES/athena")"
 [[ -d "$RUNDIR" ]] || die "it did not make its run folder ($RUNDIR) in the support folder"
-# Running it must not have touched the sealed bundle (a stray __pycache__ would
-# break the signature).
-codesign --verify --deep --strict "$APP" || die "running it changed files inside the app: the signature no longer verifies"
 if (( KERNEL )); then
   KBIN="$(find "$RES/kernel" -path '*Contents/Resources/bin/freecadcmd' -o -path '*Contents/MacOS/FreeCADCmd' | head -1)"
   [[ -n "$KBIN" ]] || die "no freecadcmd inside the kernel"
-  HOME="$SMOKE" "$KBIN" --version >/dev/null 2>&1 || die "the bundled kernel does not start"
+  # As kernel_client starts it: FreeCAD's Python caches its bytecode beside the
+  # settings, never inside FreeCAD.app.
+  HOME="$SMOKE" PYTHONPYCACHEPREFIX="$SMOKE/pycache" "$KBIN" --version >/dev/null 2>&1 \
+    || die "the bundled kernel does not start"
+  # And the real thing: the bundled Python starts the bundled kernel the way the
+  # app does and asks it for the (empty) design. This is what found the kernel's
+  # log and bytecode being written into the app.
+  env -i HOME="$SMOKE" PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+      "$PY" -c "import sys; sys.path.insert(0, sys.argv[1]); import llm; r = llm.get_fusion_state(); assert r['status'] == 'success', r" \
+      "$RES/athena" || die "the bundled Python could not run the bundled kernel"
 fi
+# Running any of it must not have touched the sealed bundle (a stray
+# __pycache__ would break the signature). Checked last, after the kernel ran.
+codesign --verify --deep --strict "$APP" || die "running it changed files inside the app: the signature no longer verifies"
 rm -rf "$SMOKE"
 echo "ok"
 

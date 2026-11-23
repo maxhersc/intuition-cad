@@ -121,6 +121,34 @@ try:
               paths.runtime_dir(tree) == named and named.is_dir())
         check("and in a checkout", paths.runtime_dir() == named)
 
+    section("the shared kernel's log is not written into the app")
+    # It was: `shared()` logged to ROOT / athena_kernel.log, which is inside the
+    # sealed bundle in the app (found by the first real run of the release).
+    import types
+    made = {}
+    saved_attrs = (kernel_client.Kernel, kernel_client._shared, kernel_client.atexit,
+                   kernel_client._design_store, paths.ROOT)
+    try:
+        kernel_client.Kernel = lambda **kw: made.update(kw) or types.SimpleNamespace(**kw)
+        kernel_client._shared = None
+        kernel_client.atexit = types.SimpleNamespace(register=lambda *a, **k: None)
+        kernel_client._design_store = lambda: None
+        paths.ROOT = tree
+        with Env(HOME=str(home), AI_CAD_RUNTIME_DIR=None):
+            kernel_client.shared()
+            check("in the app it goes to the support folder's run folder",
+                  made["log_path"] == paths.support_dir() / "run" / "athena_kernel.log",
+                  str(made.get("log_path")))
+        made.clear()
+        kernel_client._shared = None
+        paths.ROOT = saved_attrs[4]
+        kernel_client.shared()
+        check("in a checkout it is still beside the code",
+              made["log_path"] == saved_attrs[4].resolve() / "athena_kernel.log")
+    finally:
+        (kernel_client.Kernel, kernel_client._shared, kernel_client.atexit,
+         kernel_client._design_store, paths.ROOT) = saved_attrs
+
     section("the bundled kernel")
     check("none until there is a Resources/kernel",
           paths.bundled_kernel_dir(tree) is None)
@@ -214,4 +242,4 @@ finally:
     _writable(work)
     shutil.rmtree(work, ignore_errors=True)
 
-raise SystemExit(report(min_checks=40))
+raise SystemExit(report(min_checks=42))

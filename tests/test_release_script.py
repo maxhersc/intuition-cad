@@ -141,7 +141,7 @@ def tarball(path: Path) -> str:
     pretended."""
     script = f"""#!/bin/sh
 if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then exit 0; fi
-case "$*" in *prompt_toolkit*) exit 0;; esac
+case "$*" in *prompt_toolkit*|*get_fusion_state*) exit 0;; esac
 exec "{sys.executable}" "$@"
 """
     buf = io.BytesIO()
@@ -293,6 +293,16 @@ try:
     check("no image was mounted", not any(c.startswith("hdiutil") for c in calls(box)))
 
     # ── a synced folder (iCloud) puts Finder information back ────────────────
+    section("the seal is checked after everything has run")
+    text = (ROOT / "gui" / "make-release.sh").read_text()
+    kernel_run = text.index('"$KBIN" --version')
+    check("the smoke test starts the real kernel through the bundled Python",
+          "llm.get_fusion_state()" in text)
+    check("the kernel is started with its bytecode cache outside the app",
+          'PYTHONPYCACHEPREFIX="$SMOKE/pycache" "$KBIN"' in text)
+    check("the last signature check comes after the kernel ran (it writes files when it starts)",
+          text.rindex("codesign --verify --deep --strict") > kernel_run)
+
     section("codesign refusing for detritus")
     box, env = prepare("detritus")
     r = run(box, env, "--no-kernel", "--no-dmg", extra={"STUB_CODESIGN": "detritus-once"})
@@ -362,4 +372,4 @@ finally:
             pass
     shutil.rmtree(work, ignore_errors=True)
 
-raise SystemExit(report(min_checks=55))
+raise SystemExit(report(min_checks=58))

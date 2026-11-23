@@ -373,7 +373,7 @@ def shared() -> Kernel:
         folder = Path(tempfile.gettempdir()) / f"athena-kernel-{os.getpid()}"
         folder.mkdir(parents=True, exist_ok=True)
         _shared = Kernel(autosave=folder / "design.FCStd",
-                         log_path=ROOT / "athena_kernel.log",
+                         log_path=paths.runtime_dir() / "athena_kernel.log",
                          store=_design_store())
         atexit.register(stop_shared)
     return _shared
