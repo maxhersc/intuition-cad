@@ -44,19 +44,60 @@ runs the bundled pipeline from a clean home to prove it starts and writes
 nothing into the app, then builds `build/Athena-<version>.dmg`, signs and
 notarizes it and writes its `.sha256`. `--no-dmg` stops after the app.
 
+## Where to build it
+
+**Not in a folder that iCloud, Dropbox or the like syncs** (on a Mac with iCloud
+Drive's Desktop and Documents switched on, that is `~/Desktop` and
+`~/Documents`, so a checkout there too). The service puts Finder information on
+the app's folders as fast as it can be removed, and a bundle that has it can
+neither be signed nor verified ("resource fork, Finder information, or similar
+detritus not allowed"; found on the first real run). Set `ATHENA_BUILD_DIR` to
+an absolute path outside one, for example:
+
+```bash
+ATHENA_BUILD_DIR=~/Library/Caches/Athena-release gui/make-release.sh
+```
+
+The app, the downloads' cache and the disk image all go there. The same goes for
+where you copy the finished app to try it.
+
+## Inputs used for the first real run (2026-11-22)
+
+| | |
+|---|---|
+| `PYTHON_URL` | `https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10%2B20261110-aarch64-apple-darwin-install_only.tar.gz` |
+| `PYTHON_SHA256` | `42031ed5f0d38777335252c8c77d64708c8010dd67c128246bdec25000672666` |
+| `FREECAD_URL` | `https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-macOS-arm64-py311.dmg` |
+| `FREECAD_SHA256` | `071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0` |
+
+Both hashes were computed on the downloaded files and agree with the digests
+GitHub publishes for those assets. FreeCAD's own Python is 3.11, the bundled
+one 3.14: they are two interpreters, and the release precompiles for each.
+
 ## What has and has not been checked
 
-- **Checked** (`tests/test_bundle.py`, `tests/test_release_script.py`, on Linux):
+- **Checked on Linux** (`tests/test_bundle.py`, `tests/test_release_script.py`):
   the staged tree starts from a read-only folder and writes only to the support
-  folder; bytecode is never written into it; the script's refusals, layout,
-  signing order and flags, against stand-ins for the Mac tools.
-- **Not checked, because it needs a Mac and your Apple account:** that Swift
-  compiles with the `Model.swift` / `Bridge.swift` change; that the real
-  `codesign`, `hdiutil` and `notarytool` accept these arguments; that Apple
-  notarizes the result (FreeCAD and Python each have many binaries; the
-  entitlements in `Resources/release.entitlements` are the usual three and may
-  need adjusting); that a cold start on a Mac that never had Athena works end to
-  end. **Run it once and open the app on a second Mac before publishing.**
+  folder; the script's refusals, layout, signing order and flags, against
+  stand-ins for the Mac tools.
+- **Checked on a Mac, 2026-11-22, ad hoc signed, by running it** (MAX release
+  verification): Swift builds and its tests pass (one failure, in
+  `SidebarRowTests`, is in a file this work does not touch); the real
+  `codesign`, `hdiutil` and Finder arrangement accept the script's arguments
+  after the fixes in its history; the bundled Python starts the bundled
+  FreeCAD through `llm.get_fusion_state()`; the app opened from a folder outside
+  the checkout shows its own Python and pipeline in Settings > General, starts
+  its own kernel, runs Design > Run a Demo Design, makes
+  `~/Library/Application Support/Athena/run`, and `codesign --verify --deep
+  --strict` still passes after all that. The smoke test in the script checks the
+  same seal AFTER the kernel has run, which is what found that the kernel's log
+  and bytecode were being written into the app.
+- **Not checked, because it needs your Apple account or a second Mac:** that
+  Apple notarizes the result (FreeCAD and Python each have many binaries; the
+  entitlements in `Resources/release.entitlements` are the usual three and have
+  never been through the hardened runtime: only ad hoc signing was run); that a
+  cold start on a Mac that never had Athena works end to end, with the
+  Gatekeeper dialog a download brings; a real design with a model key.
 - **Not done:** an Intel build, a universal build, auto-update, a per-library
   licence audit (CAD_BACKEND.md section 2b rule 7; `THIRD_PARTY_NOTICES.md`
   names the three groups only), and the hosting: the image is large with the
