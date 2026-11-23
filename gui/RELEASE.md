@@ -80,8 +80,7 @@ one 3.14: they are two interpreters, and the release precompiles for each.
   the staged tree starts from a read-only folder and writes only to the support
   folder; the script's refusals, layout, signing order and flags, against
   stand-ins for the Mac tools.
-- **Checked on a Mac, 2026-11-22, ad hoc signed, by running it** (MAX release
-  verification): Swift builds and its tests pass (one failure, in
+- **Checked on a Mac, 2026-11-22, ad hoc signed, by running it**: Swift builds and its tests pass (one failure, in
   `SidebarRowTests`, is in a file this work does not touch); the real
   `codesign`, `hdiutil` and Finder arrangement accept the script's arguments
   after the fixes in its history; the bundled Python starts the bundled
