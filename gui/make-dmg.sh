@@ -32,7 +32,9 @@ if [[ -d "/Volumes/$VOLUME" ]]; then hdiutil detach "/Volumes/$VOLUME" -quiet ||
 
 rm -rf "$STAGE" "$RW" "$OUT"
 mkdir -p "$STAGE/.background"
-cp -R "$APP" "$STAGE/"
+# -c clones on APFS (no second copy of a 3 GB release app on disk) and falls back
+# to an ordinary copy anywhere else.
+cp -cR "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 swift Installer/background.swift Resources/Clouds.jpg "$STAGE/.background"
 tiffutil -cathidpicheck "$STAGE/.background/background.png" "$STAGE/.background/background@2x.png" \

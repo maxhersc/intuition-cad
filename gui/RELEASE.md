@@ -58,7 +58,10 @@ an absolute path outside one, for example:
 ATHENA_BUILD_DIR=~/Library/Caches/Athena-release gui/make-release.sh
 ```
 
-The app, the downloads' cache and the disk image all go there. The same goes for
+The app, the downloads' cache and the disk image all go there. Leave about 8 GB free there: the app is 3 GB, the image
+builds a second, uncompressed copy of it (the staging copy is an APFS clone and
+costs almost nothing) and ends at about 825 MiB. A full disk makes `hdiutil`
+fail with "No space left on device" and nothing else. The same goes for
 where you copy the finished app to try it.
 
 ## Inputs used for the first real run (2026-11-22)

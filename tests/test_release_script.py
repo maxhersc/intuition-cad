@@ -127,7 +127,7 @@ exit 0
 echo "ditto $*" >> "{log}"
 cp -a "$1" "$2"
 """)
-    for name in ("xcrun", "spctl", "xattr"):
+    for name in ("xcrun", "spctl", "xattr", "chflags"):
         write(bin_ / name, f"""#!/bin/bash
 echo "{name} $*" >> "{log}"
 exit 0
@@ -273,6 +273,11 @@ try:
     kapp = box / "gui" / "build" / "Intuition CAD.app" / "Contents" / "Resources" / "kernel" / "FreeCAD.app" / "Contents"
     check("a loose file in the kernel app's Contents moves to Resources (codesign refuses it there)",
           not (kapp / "packages.txt").exists() and (kapp / "Resources" / "packages.txt").is_file())
+    flags = next((i for i, c in enumerate(log) if c.startswith("chflags -R nohidden")), -1)
+    check("the hidden flag is cleared from the app before the first signature "
+          "(an HFS+ image turns it into Finder information)",
+          0 <= flags < next((i for i, c in enumerate(log) if c.startswith("codesign")), -1)
+          and log[flags].endswith("Intuition CAD.app"))
     check("and Info.plist stays where it is", (kapp / "Info.plist").is_file())
     check("the kernel was copied with ditto", any(c.startswith("ditto") for c in log))
     # codesign refuses a bundle with Finder information on it (iCloud adds it
@@ -372,4 +377,4 @@ finally:
             pass
     shutil.rmtree(work, ignore_errors=True)
 
-raise SystemExit(report(min_checks=58))
+raise SystemExit(report(min_checks=59))

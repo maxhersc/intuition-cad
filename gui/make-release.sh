@@ -174,6 +174,11 @@ fi
 # another File Provider syncs (~/Documents) adds them to directories. Strip
 # them all first; nothing in a release needs one.
 xattr -cr "$APP"
+# The BSD "hidden" flag too: files copied out of a checkout can carry it (iCloud
+# sets it), and a disk image is HFS+, which turns it into Finder information on
+# every such file, so the app inside the image no longer verifies. Nothing in a
+# release is meant to be hidden.
+chflags -R nohidden "$APP"
 # ...and again, and again if need be: a synced folder puts them back within
 # moments of every change, including the change a signature makes. So a
 # refusal for detritus strips and retries; any other refusal is final.
