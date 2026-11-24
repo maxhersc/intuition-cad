@@ -143,12 +143,29 @@ before telling anyone**: install version N, publish N+1, and watch N offer it.
   well-formed output parsed back with an XML parser), the upload folder, the
   appcast the release script writes, Sparkle's helper bundle being signed before
   its framework and the app, and every way the update configuration can be wrong.
-- **Not checked for updates, because it needs a Mac and a published release:**
-  that the Swift compiles against Sparkle; that SwiftPM puts `Sparkle.framework`
-  where `build-app.sh` looks (it also tries the artifacts folder, and stops with
-  a message if neither has it); that Sparkle accepts an app signed ad hoc and
-  replaces it; and an actual update from one version to the next. Sparkle's
-  Downloader helper is used only by sandboxed apps, which this is not.
+- **Checked for updates on a Mac, 2026-11-24, with a throwaway key**: the Swift
+  compiles against Sparkle 2.10.1 (SwiftPM puts `Sparkle.framework` in
+  `.build/out/Products/Release`, which `.build/release` points to); the app, ad hoc
+  signed, loads it from `Contents/Frameworks`; and a real update from version 0.90
+  (build 90) to 0.91 (build 91), served from a local web server: Sparkle offered
+  0.91 by itself at launch, showed the release notes, downloaded it, verified the
+  EdDSA signature, extracted it, installed over the ad hoc signed app and relaunched
+  it. Afterwards `codesign --verify --deep --strict` passed, there was no
+  quarantine attribute, Settings said 0.91 (91), and Check for Updates (the menu and
+  Settings' Check Now) said it was up to date. So Sparkle does accept and replace an
+  ad hoc signed app. For that test only, the two builds carried a different bundle
+  id and `NSAllowsLocalNetworking` (plain http to localhost), and `tools/make_appcast.py`
+  allowed `http://localhost`; none of that is in the repo (a real feed must be
+  https). The test builds were `--no-kernel`.
+- **Not checked for updates:** a Developer ID signed and notarized app (hardened
+  runtime, the entitlements file on Sparkle's helpers, and Sparkle's library
+  validation), an update from a real https release, and the production key.
+  Sparkle's Downloader helper is used only by sandboxed apps, which this is not.
+- **The first time `sign_update` reads a key from the Keychain, macOS asks to allow
+  it**: click Always Allow. Run non-interactively it refuses ("You've cancelled the
+  request to read the key from the Keychain"); `sign_update --ed-key-file <file>`
+  (the file `generate_keys -x` writes) signs without that prompt, and
+  `SPARKLE_SIGN_UPDATE` may be a small script that passes it.
 - **Checked on Linux** (`tests/test_bundle.py`, `tests/test_release_script.py`):
   the staged tree starts from a read-only folder and writes only to the support
   folder; the script's refusals, layout, signing order and flags, against
