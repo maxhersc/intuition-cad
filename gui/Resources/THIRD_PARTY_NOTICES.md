@@ -20,6 +20,12 @@ under the Python Software Foundation licence. The packages installed beside it
 (`lib/python3.*/site-packages/`) each carry their own licence in a
 `*.dist-info/` folder.
 
+## Sparkle (`Contents/Frameworks/Sparkle.framework`)
+
+The app updates itself with Sparkle, an open-source framework under the MIT
+licence (<https://sparkle-project.org>). Its licence text, with its copyright
+notices, is in `Contents/Resources/Sparkle-LICENSE.txt`.
+
 ## Intuition CAD itself
 
 Intuition CAD's own code (`Contents/Resources/athena/` and the app) is not covered by

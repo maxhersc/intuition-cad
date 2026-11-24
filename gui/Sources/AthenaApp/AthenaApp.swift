@@ -177,6 +177,10 @@ struct DesignCommands: Commands {
                 .shortcut(.demo, in: keys)
                 .disabled(model.busySession != nil)
         }
+        // Under "About": check for a new version (UpdaterModel.swift).
+        CommandGroup(after: .appInfo) {
+            CheckForUpdatesButton()
+        }
         // Settings fill the window (`SettingsView`); the system's item opened a
         // window of its own, and ⌘, is still the Mac's key for it.
         CommandGroup(replacing: .appSettings) {

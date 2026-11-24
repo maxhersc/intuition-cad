@@ -305,6 +305,33 @@ struct StatusMark: View {
     }
 }
 
+/// The Updates row: the version, whether new ones are looked for by
+/// themselves, and a button to look now. A build with no update feed says so
+/// and shows no controls (UpdaterModel.isConfigured).
+private struct UpdateSettingLine: View {
+    @ObservedObject private var updater = UpdaterModel.shared
+
+    var body: some View {
+        SettingLine(title: SettingsIndex.updates.title, detail: detail) {
+            if updater.isConfigured {
+                Toggle("Check for updates automatically", isOn: $updater.automatic)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                Button("Check Now") { updater.checkNow() }
+                    .disabled(!updater.canCheck)
+            }
+        }
+    }
+
+    private var detail: String {
+        let version = UpdaterModel.versionText
+        if updater.isConfigured {
+            return "Version \(version). New versions are downloaded from the address in the app and checked against its key before they are installed."
+        }
+        return "Version \(version). This build has no update feed, so it does not update itself."
+    }
+}
+
 private struct GeneralSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.settingsQuery) private var query
@@ -353,6 +380,11 @@ private struct GeneralSettings: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
+                }
+            }
+            if SettingsIndex.any([.updates], query) {
+                SettingsCard(header: "Updates") {
+                    UpdateSettingLine()
                 }
             }
             if SettingsIndex.any([.kernel], query) {
