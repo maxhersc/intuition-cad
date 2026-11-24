@@ -1225,6 +1225,34 @@ class Bridge:
         # calling models with nobody to show the result to.
         llm.request_cancel()
         self.keeper.stop()
+        exit_watchdog()
+
+
+#: How long the bridge gets to finish by itself once the app is gone.
+EXIT_GRACE_SECONDS = 10.0
+
+
+def exit_watchdog(grace: float = EXIT_GRACE_SECONDS, exit_fn=None) -> threading.Thread:
+    """Make sure a bridge whose app has gone does not linger.
+
+    Once the app's input closes the bridge winds down on its own and a normal
+    exit stops the kernel. If anything holds it up (a run that will not stop,
+    a kernel that will not answer) it would stay alive with FreeCAD running
+    behind it, which the first run of the release app on a Mac showed: both
+    were still there after the app was killed. So after `grace` seconds this
+    kills every kernel process and exits. A daemon thread: a bridge that exits
+    in time never notices it.
+    """
+    exit_fn = exit_fn or os._exit
+
+    def watch() -> None:
+        time.sleep(grace)
+        kernel_client.kill_all()
+        exit_fn(0)
+
+    thread = threading.Thread(target=watch, daemon=True, name="exit-watchdog")
+    thread.start()
+    return thread
 
 
 def main() -> None:

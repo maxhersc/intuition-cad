@@ -914,7 +914,7 @@ struct StatusBanner: View {
         }
         if !model.cad.kernelFound {
             return Problem(kind: .kernelMissing, symbol: "cube",
-                           title: "Intuition CAD's CAD isn't on this Mac",
+                           title: "The CAD kernel isn't on this Mac",
                            detail: model.cad.hint)
         }
         return nil

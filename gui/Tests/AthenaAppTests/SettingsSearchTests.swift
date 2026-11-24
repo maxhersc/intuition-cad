@@ -19,7 +19,7 @@ struct SettingsSearchTests {
         #expect(Self.titles("python") == ["Python"])
         #expect(Self.titles("PYTHÖN") == ["Python"], "case and accents do not matter")
         #expect(Self.titles("sleep") == ["Keep the Mac awake while a design runs"])
-        #expect(Self.titles("kernel") == ["Intuition CAD's CAD"])
+        #expect(Self.titles("kernel") == ["CAD kernel"])
         let zoom = Self.titles("zoom")
         #expect(zoom == ["Zoom Out", "Zoom In"], "the board's zoom shortcuts")
         #expect(SettingsIndex.panes("zoom") == [.shortcuts])

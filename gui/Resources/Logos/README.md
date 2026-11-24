@@ -29,6 +29,14 @@ Rules for a file:
 - **No background**: no square, circle or tile behind the mark. A file that
   has one is cut out (or not used).
 
+## Releases
+
+**A release build (`gui/build-app.sh --release`, so `gui/make-release.sh`) ships
+none of these files**: the model switcher shows each host's letter instead.
+Development builds ship them. Once a vendor has approved its mark in writing,
+build the release with `SHIP_VENDOR_MARKS=1` and record the approval under
+Sources.
+
 ## Sources
 
 | file | source URL | retrieved | terms |

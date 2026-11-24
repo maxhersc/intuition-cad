@@ -77,6 +77,13 @@ Both hashes were computed on the downloaded files and agree with the digests
 GitHub publishes for those assets. FreeCAD's own Python is 3.11, the bundled
 one 3.14: they are two interpreters, and the release precompiles for each.
 
+## Vendor marks
+
+A release leaves out the model switcher's vendor marks (`gui/Resources/Logos/`),
+because Anthropic's approval to ship its mark is not obtained: the switcher shows
+each host's letter instead. Once a vendor has approved in writing, build with
+`SHIP_VENDOR_MARKS=1 gui/make-release.sh` and record it in that folder's README.
+
 ## What has and has not been checked
 
 - **Checked on Linux** (`tests/test_bundle.py`, `tests/test_release_script.py`):

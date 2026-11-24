@@ -842,8 +842,8 @@ class Renderer:
 # Chrome
 # ═══════════════════════════════════════════════════════════════════════════
 
-SUBTITLE = "N A T U R A L - L A N G U A G E   P A R A M E T R I C   C A D"
-SUBTITLE_TINY = "P A R A M E T R I C   C A D"
+SUBTITLE = "N A T U R A L - L A N G U A G E   P A R A M E T R I C   D E S I G N"
+SUBTITLE_TINY = "P A R A M E T R I C   D E S I G N"
 
 
 def clear_screen() -> None:

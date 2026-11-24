@@ -31,6 +31,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 import uuid
 from pathlib import Path
 
@@ -111,6 +112,28 @@ def install_hint() -> str:
             f"{_SEARCH[0]}.")
 
 
+#: Every Kernel made in this process, so a bridge that has lost its app can
+#: kill them all without knowing who owns which (the shared one, the pool's, the
+#: Library's preview kernel).
+_INSTANCES: "weakref.WeakSet[Kernel]" = weakref.WeakSet()
+
+
+def kill_all() -> int:
+    """Kill every kernel process this process started, now. For a process that
+    is about to exit and must not leave one behind; returns how many it killed.
+    Never raises."""
+    killed = 0
+    for kernel in list(_INSTANCES):
+        proc = getattr(kernel, "proc", None)
+        try:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                killed += 1
+        except Exception:
+            pass
+    return killed
+
+
 class Kernel:
     """One kernel process."""
 
@@ -129,6 +152,7 @@ class Kernel:
         #: recently used first. What a restarted kernel reopens.
         self.recovery: collections.OrderedDict = collections.OrderedDict()
         self.proc: subprocess.Popen | None = None
+        _INSTANCES.add(self)
         self.info: dict = {}
         self._lines: queue.Queue = queue.Queue()
         self._lock = threading.Lock()

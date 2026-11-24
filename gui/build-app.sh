@@ -39,7 +39,14 @@ cp .build/release/AthenaApp "$APP/Contents/MacOS/Intuition CAD"
 cp Resources/Clouds.jpg "$APP/Contents/Resources/Clouds.jpg"
 # The model switcher's company marks (Resources/Logos/README.md); a host with
 # no file there gets a monogram.
-cp -R Resources/Logos "$APP/Contents/Resources/Logos"
+if (( RELEASE )) && [[ "${SHIP_VENDOR_MARKS:-}" != "1" ]]; then
+  # A release does not carry a vendor's mark until that vendor has approved it
+  # (Resources/Logos/README.md: Anthropic's approval is not obtained). The
+  # folder is there and empty, so every host shows its letter instead.
+  mkdir -p "$APP/Contents/Resources/Logos"
+else
+  cp -R Resources/Logos "$APP/Contents/Resources/Logos"
+fi
 # The app icon is an Icon Composer bundle; actool compiles it into the asset
 # catalog (Liquid Glass light/dark/tinted variants) plus a fallback .icns.
 # actool ships with Xcode; with only the command line tools it is missing, so
