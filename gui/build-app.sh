@@ -70,6 +70,9 @@ install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/Mac
 # Sparkle's licence (MIT) travels with it.
 if [[ -f .build/checkouts/Sparkle/LICENSE ]]; then
   cp .build/checkouts/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+  # The checkout keeps it read-only; a read-only file in the bundle stops `xattr -cr` in
+  # make-release.sh (and any later cleaning) with "Permission denied".
+  chmod u+w "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 else
   echo "note: .build/checkouts/Sparkle/LICENSE not found - Sparkle's licence is not in this app." >&2
 fi

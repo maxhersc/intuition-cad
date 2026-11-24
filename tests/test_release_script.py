@@ -470,4 +470,12 @@ finally:
             pass
     shutil.rmtree(work, ignore_errors=True)
 
-raise SystemExit(report(min_checks=76))
+# The real build-app.sh (the run above uses a stand-in): Sparkle's licence is read-only in
+# the SwiftPM checkout, and a read-only file in the bundle stopped `xattr -cr` in the signing
+# step with "Permission denied" on the first real release run.
+real_build = (Path(__file__).resolve().parent.parent / "gui" / "build-app.sh").read_text()
+lic = real_build.find('cp .build/checkouts/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"')
+check("build-app.sh makes the copied Sparkle licence writable straight after copying it",
+      lic >= 0 and 'chmod u+w "$APP/Contents/Resources/Sparkle-LICENSE.txt"' in real_build[lic:lic + 400])
+
+raise SystemExit(report(min_checks=77))
