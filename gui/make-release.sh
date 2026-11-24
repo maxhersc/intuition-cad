@@ -26,6 +26,11 @@
 #   SIGN_ID                      a "Developer ID Application: ..." identity.
 #                                Unset, everything is signed ad hoc ("-"): it
 #                                runs here, but Gatekeeper blocks it elsewhere.
+#   SPARKLE_SIGN_UPDATE          the path of Sparkle's `sign_update` tool, when
+#                                gui/update.conf is filled in (automatic updates:
+#                                gui/RELEASE.md, "Updates"). It signs the disk
+#                                image with the key in your Keychain.
+#   RELEASE_NOTES                optional plain text shown in the update window.
 #   NOTARY_PROFILE               a `xcrun notarytool store-credentials` profile.
 #                                Set, the DMG is notarized and stapled (needs
 #                                SIGN_ID).
@@ -56,6 +61,18 @@ if (( KERNEL )); then
   : "${FREECAD_SHA256:?set FREECAD_SHA256}"
 fi
 SIGN_ID="${SIGN_ID:--}"
+SU_FEED_URL="${SU_FEED_URL:-}"
+SU_PUBLIC_ED_KEY="${SU_PUBLIC_ED_KEY:-}"
+UPDATE_DOWNLOAD_URL="${UPDATE_DOWNLOAD_URL:-}"
+if [[ -f "$HERE/update.conf" && -z "$SU_FEED_URL$SU_PUBLIC_ED_KEY$UPDATE_DOWNLOAD_URL" ]]; then
+  # shellcheck disable=SC1091
+  source "$HERE/update.conf"
+fi
+UPDATES=0
+if [[ -n "$SU_FEED_URL" && -n "$SU_PUBLIC_ED_KEY" && -n "$UPDATE_DOWNLOAD_URL" ]]; then UPDATES=1; fi
+if [[ -n "$SU_FEED_URL$SU_PUBLIC_ED_KEY$UPDATE_DOWNLOAD_URL" ]] && (( ! UPDATES )); then
+  die "gui/update.conf is half filled in: SU_FEED_URL, SU_PUBLIC_ED_KEY and UPDATE_DOWNLOAD_URL are all needed, or none"
+fi
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 if [[ -n "$NOTARY_PROFILE" && "$SIGN_ID" == "-" ]]; then
   die "NOTARY_PROFILE needs SIGN_ID: Apple does not notarize ad-hoc signatures"
@@ -242,6 +259,13 @@ echo "ok"
 
 VERSION="$(sed -n 's|.*<key>CFBundleShortVersionString</key><string>\(.*\)</string>.*|\1|p' "$APP/Contents/Info.plist")"
 [[ -n "$VERSION" ]] || die "no version in the app's Info.plist"
+BUILD_NUMBER="$(sed -n 's|.*<key>CFBundleVersion</key><string>\(.*\)</string>.*|\1|p' "$APP/Contents/Info.plist")"
+[[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || die "the app's build number ($BUILD_NUMBER) is not a whole number: set BUILD_NUMBER in gui/version.conf"
+if (( UPDATES )); then
+  grep -q "<key>SUFeedURL</key><string>$SU_FEED_URL</string>" "$APP/Contents/Info.plist" \
+    && grep -q "<key>SUPublicEDKey</key><string>$SU_PUBLIC_ED_KEY</string>" "$APP/Contents/Info.plist" \
+    || die "gui/update.conf is filled in but the app was built without its update feed and key"
+fi
 echo
 echo "Built $APP  (version $VERSION, $(du -sh "$APP" | cut -f1))"
 if (( ! DMG )); then exit 0; fi
@@ -262,6 +286,31 @@ fi
 echo
 echo "Built $FINAL  ($(du -h "$FINAL" | cut -f1))"
 cat "$BUILD/Intuition-CAD-$VERSION.dmg.sha256"
+
+step "The upload folder"
+# What goes on the release, under the names the website and the app look for.
+# Computed on the FINAL image (after notarizing and stapling), because an update
+# signature is over the exact bytes people download.
+UPLOAD="$BUILD/upload"
+rm -rf "$UPLOAD"
+mkdir -p "$UPLOAD"
+ln "$FINAL" "$UPLOAD/Intuition-CAD.dmg" 2>/dev/null || cp "$FINAL" "$UPLOAD/Intuition-CAD.dmg"
+( cd "$UPLOAD" && shasum -a 256 Intuition-CAD.dmg > Intuition-CAD.dmg.sha256 )
+if (( UPDATES )); then
+  SIGN_UPDATE="${SPARKLE_SIGN_UPDATE:-$(command -v sign_update || true)}"
+  [[ -n "$SIGN_UPDATE" && -x "$SIGN_UPDATE" ]] \
+    || die "gui/update.conf is filled in, so the update must be signed: set SPARKLE_SIGN_UPDATE to Sparkle's bin/sign_update"
+  SIG_OUT="$("$SIGN_UPDATE" "$UPLOAD/Intuition-CAD.dmg")" \
+    || die "sign_update failed (is the update key in your Keychain? gui/RELEASE.md, \"Updates\")"
+  "$PY" "$ROOT/tools/make_appcast.py" --version "$VERSION" --build "$BUILD_NUMBER" \
+    --url "${UPDATE_DOWNLOAD_URL//\{version\}/$VERSION}" --sign-update-output "$SIG_OUT" \
+    --notes "${RELEASE_NOTES:-}" --out "$UPLOAD/appcast.xml" \
+    || die "could not write the appcast"
+else
+  echo "note: automatic updates are not configured (gui/update.conf), so there is no appcast."
+fi
+echo "Upload these to the release:"
+ls -1 "$UPLOAD"
 if [[ "$SIGN_ID" == "-" ]]; then
   echo "note: signed ad hoc. It will run here; another Mac's Gatekeeper will refuse it."
 elif [[ -z "$NOTARY_PROFILE" ]]; then

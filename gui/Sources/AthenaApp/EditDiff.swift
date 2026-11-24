@@ -110,7 +110,10 @@ struct EditCard: View {
                     if edit.isPending {
                         HStack {
                             Button("Accept") { model.decideEdit(in: design, edit: edit.id, decision: "accept") }
-                                .buttonStyle(.borderedProminent)
+                                // The ink capsule with the window's colour for its word, as
+                                // the board's Done is: `.borderedProminent` tinted with the
+                                // ink drew dark words on a dark button in the light.
+                                .buttonStyle(InkButtonStyle())
                             Button("Reject") { model.decideEdit(in: design, edit: edit.id, decision: "reject") }
                                 .disabled(!edit.restorable)
                             if busy { SkeletonPill() }

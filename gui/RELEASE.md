@@ -84,8 +84,92 @@ because Anthropic's approval to ship its mark is not obtained: the switcher show
 each host's letter instead. Once a vendor has approved in writing, build with
 `SHIP_VENDOR_MARKS=1 gui/make-release.sh` and record it in that folder's README.
 
+## Updates
+
+The app updates itself with [Sparkle](https://sparkle-project.org) (MIT). About
+once a day it reads a small feed, `appcast.xml`, from the releases repo; when the
+feed names a newer build it shows Sparkle's window, downloads the disk image,
+checks the signature on it against a key built into the app, replaces itself and
+relaunches. An update Sparkle installs is not quarantined, so macOS does not show
+the "can't verify" warning again: that warning only happens at the first install.
+There is also **Intuition CAD > Check for Updates…** and a row in Settings >
+General.
+
+Nothing is looked up until the app has an address and a key. Until
+`gui/update.conf` is filled in, a release builds without them and Settings says
+the build has no update feed.
+
+**One-time setup (on your Mac, no cost):**
+
+1. Download Sparkle's release archive (`Sparkle-2.x.tar.xz`) from
+   <https://github.com/sparkle-project/Sparkle/releases> and unpack it somewhere
+   it can stay, e.g. `~/Sparkle`. It holds `bin/generate_keys` and `bin/sign_update`.
+2. Run `~/Sparkle/bin/generate_keys`. It puts the signing key in your login
+   Keychain and prints the **public** key. (`generate_keys -p` prints it again.)
+3. **Back up the private key now**: `~/Sparkle/bin/generate_keys -x ~/sparkle-private.key`,
+   keep that file in a password manager, then delete it from disk. If the key is
+   lost, no update you publish will be accepted, so everyone would have to
+   reinstall by hand; if it leaks, anyone can push an update to your users.
+4. In `gui/update.conf`, put the public key from step 2 in `SU_PUBLIC_ED_KEY`.
+   The other two are already set, for the public releases-only repo
+   **`maxhersc/intuition-cad`** (it holds only the finished app and the feed, never
+   source): `SU_FEED_URL` is
+   `https://github.com/maxhersc/intuition-cad/releases/latest/download/appcast.xml`
+   and `UPDATE_DOWNLOAD_URL` is
+   `https://github.com/maxhersc/intuition-cad/releases/download/v{version}/Intuition-CAD.dmg`
+   (`{version}` stands for `VERSION`). Until the key is there `make-release.sh`
+   refuses to build a release, on purpose: the FIRST release must carry the key.
+
+**Every release:**
+
+1. In `gui/version.conf`, raise `BUILD_NUMBER` (a whole number that must go up
+   every release, or nobody is offered the update) and set `VERSION`.
+2. `SPARKLE_SIGN_UPDATE=~/Sparkle/bin/sign_update gui/make-release.sh`
+   (plus the inputs above). Optional: `RELEASE_NOTES="plain text"` for the update window.
+3. Create a release tagged `v<VERSION>` in the releases repo, attach everything in
+   `build/upload/` (`Intuition-CAD.dmg`, `Intuition-CAD.dmg.sha256`, `appcast.xml`)
+   and make it the **latest** release. The feed address follows the latest
+   release, so it must contain the appcast.
+
+The script refuses to publish an update when the configuration is half filled in,
+when the app was built without the feed and key, when the build number is not a
+whole number, or when `sign_update` is missing.
+
+**Know before the first one:** the first build that contains Sparkle has to be
+installed by hand (the website's button or Terminal command): earlier builds have
+no updater. Updates start from the build after it. **Test it with two versions
+before telling anyone**: install version N, publish N+1, and watch N offer it.
+
 ## What has and has not been checked
 
+- **Checked for updates, on Linux** (`tests/test_appcast.py`,
+  `tests/test_release_script.py`): the appcast generator (its refusals, and
+  well-formed output parsed back with an XML parser), the upload folder, the
+  appcast the release script writes, Sparkle's helper bundle being signed before
+  its framework and the app, and every way the update configuration can be wrong.
+- **Checked for updates on a Mac, 2026-11-24, with a throwaway key**: the Swift
+  compiles against Sparkle 2.10.1 (SwiftPM puts `Sparkle.framework` in
+  `.build/out/Products/Release`, which `.build/release` points to); the app, ad hoc
+  signed, loads it from `Contents/Frameworks`; and a real update from version 0.90
+  (build 90) to 0.91 (build 91), served from a local web server: Sparkle offered
+  0.91 by itself at launch, showed the release notes, downloaded it, verified the
+  EdDSA signature, extracted it, installed over the ad hoc signed app and relaunched
+  it. Afterwards `codesign --verify --deep --strict` passed, there was no
+  quarantine attribute, Settings said 0.91 (91), and Check for Updates (the menu and
+  Settings' Check Now) said it was up to date. So Sparkle does accept and replace an
+  ad hoc signed app. For that test only, the two builds carried a different bundle
+  id and `NSAllowsLocalNetworking` (plain http to localhost), and `tools/make_appcast.py`
+  allowed `http://localhost`; none of that is in the repo (a real feed must be
+  https). The test builds were `--no-kernel`.
+- **Not checked for updates:** a Developer ID signed and notarized app (hardened
+  runtime, the entitlements file on Sparkle's helpers, and Sparkle's library
+  validation), an update from a real https release, and the production key.
+  Sparkle's Downloader helper is used only by sandboxed apps, which this is not.
+- **The first time `sign_update` reads a key from the Keychain, macOS asks to allow
+  it**: click Always Allow. Run non-interactively it refuses ("You've cancelled the
+  request to read the key from the Keychain"); `sign_update --ed-key-file <file>`
+  (the file `generate_keys -x` writes) signs without that prompt, and
+  `SPARKLE_SIGN_UPDATE` may be a small script that passes it.
 - **Checked on Linux** (`tests/test_bundle.py`, `tests/test_release_script.py`):
   the staged tree starts from a read-only folder and writes only to the support
   folder; the script's refusals, layout, signing order and flags, against
@@ -107,7 +191,7 @@ each host's letter instead. Once a vendor has approved in writing, build with
   never been through the hardened runtime: only ad hoc signing was run); that a
   cold start on a Mac that never had Intuition CAD works end to end, with the
   Gatekeeper dialog a download brings; a real design with a model key.
-- **Not done:** an Intel build, a universal build, auto-update, a per-library
+- **Not done:** an Intel build, a universal build, a per-library
   licence audit (CAD_BACKEND.md section 2b rule 7; `THIRD_PARTY_NOTICES.md`
   names the three groups only), and the hosting: the image is large with the
   kernel in it, and this repository is private, so a GitHub release here is not

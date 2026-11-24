@@ -7,9 +7,15 @@ import PackageDescription
 let package = Package(
     name: "Intuition CAD",
     platforms: [.macOS(.v26)],
+    dependencies: [
+        // Automatic updates (UpdaterModel.swift; gui/RELEASE.md, "Updates").
+        // MIT licensed; its LICENSE is copied into the app by build-app.sh.
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
+    ],
     targets: [
         .executableTarget(
             name: "AthenaApp",
+            dependencies: [.product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/AthenaApp",
             // An app is UI code from top to bottom: default everything to the
             // main actor and opt the few background pieces (the pipe reader)
@@ -25,7 +31,7 @@ let package = Package(
             path: "Tests/AthenaAppTests",
             // part-mesh.json is a real mesh from the kernel: a mug with a
             // handle standing on a coaster, two bodies. athena-cad-glyph.png
-            // is the picture the Intuition CAD CAD mark was drawn from.
+            // is the picture the Intuition CAD mark was drawn from.
             resources: [.copy("demo-run.jsonl"), .copy("part-mesh.json"),
                         .copy("athena-cad-glyph.png")],
             swiftSettings: [.defaultIsolation(MainActor.self)]

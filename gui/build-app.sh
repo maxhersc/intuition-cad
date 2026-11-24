@@ -26,6 +26,21 @@ PYTHON="$(command -v python3)"
 BUILD="${ATHENA_BUILD_DIR:-$HERE/build}"
 mkdir -p "$BUILD"
 
+# The version, and (for a release) where updates come from.
+VERSION=0.0
+BUILD_NUMBER=0
+SU_FEED_URL=
+SU_PUBLIC_ED_KEY=
+UPDATE_DOWNLOAD_URL=
+if [[ -f "$HERE/version.conf" ]]; then
+  # shellcheck disable=SC1091
+  source "$HERE/version.conf"
+fi
+if [[ -f "$HERE/update.conf" ]]; then
+  # shellcheck disable=SC1091
+  source "$HERE/update.conf"
+fi
+
 if (( ! RELEASE )) && ! "$PYTHON" -c "import openai, dotenv, rich" 2>/dev/null; then
   echo "warning: $PYTHON is missing the pipeline's packages." >&2
   echo "         run: $PYTHON -m pip install -r $ROOT/requirements.txt" >&2
@@ -36,6 +51,31 @@ APP="$BUILD/Intuition CAD.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/AthenaApp "$APP/Contents/MacOS/Intuition CAD"
+# Sparkle (automatic updates, UpdaterModel.swift) is a framework the executable
+# loads at launch, so it has to be inside the app in every build, not only a
+# release. SwiftPM puts it beside the product; the artifacts folder is the
+# fallback. The executable is told to look in Contents/Frameworks.
+SPARKLE_FW=""
+for candidate in .build/release/Sparkle.framework \
+    .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework; do
+  if [[ -d "$candidate" ]]; then SPARKLE_FW="$candidate"; break; fi
+done
+if [[ -z "$SPARKLE_FW" ]]; then
+  echo "error: Sparkle.framework was not found after swift build (looked in .build/release and .build/artifacts)." >&2
+  exit 1
+fi
+mkdir -p "$APP/Contents/Frameworks"
+ditto "$SPARKLE_FW" "$APP/Contents/Frameworks/Sparkle.framework"
+install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/Intuition CAD"
+# Sparkle's licence (MIT) travels with it.
+if [[ -f .build/checkouts/Sparkle/LICENSE ]]; then
+  cp .build/checkouts/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+  # The checkout keeps it read-only; a read-only file in the bundle stops `xattr -cr` in
+  # make-release.sh (and any later cleaning) with "Permission denied".
+  chmod u+w "$APP/Contents/Resources/Sparkle-LICENSE.txt"
+else
+  echo "note: .build/checkouts/Sparkle/LICENSE not found - Sparkle's licence is not in this app." >&2
+fi
 cp Resources/Clouds.jpg "$APP/Contents/Resources/Clouds.jpg"
 # The model switcher's company marks (Resources/Logos/README.md); a host with
 # no file there gets a monogram.
@@ -64,6 +104,16 @@ else
   CHECKOUT_KEYS="  <key>AthenaProjectPath</key><string>$ROOT</string>
   <key>AthenaPython</key><string>$PYTHON</string>"
 fi
+# A release that has an update feed and a key looks for updates; anything else
+# (a development build, a release with nothing set) does not, and Sparkle is
+# never started.
+UPDATE_KEYS=""
+if (( RELEASE )) && [[ -n "$SU_FEED_URL" && -n "$SU_PUBLIC_ED_KEY" ]]; then
+  UPDATE_KEYS="  <key>SUFeedURL</key><string>$SU_FEED_URL</string>
+  <key>SUPublicEDKey</key><string>$SU_PUBLIC_ED_KEY</string>
+  <key>SUEnableAutomaticChecks</key><true/>
+  <key>SUScheduledCheckInterval</key><integer>86400</integer>"
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -75,12 +125,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.2</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 $CHECKOUT_KEYS
+$UPDATE_KEYS
 </dict></plist>
 PLIST
 if (( RELEASE )); then

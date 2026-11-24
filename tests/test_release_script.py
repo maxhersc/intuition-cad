@@ -31,6 +31,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import xml.etree.ElementTree as ET
 import tempfile
 from pathlib import Path
 
@@ -69,9 +70,21 @@ B="${ATHENA_BUILD_DIR:-build}"
 mkdir -p "$B/Intuition CAD.app/Contents/MacOS" "$B/Intuition CAD.app/Contents/Resources"
 echo x > "$B/Intuition CAD.app/Contents/MacOS/Intuition CAD"
 chmod +x "$B/Intuition CAD.app/Contents/MacOS/Intuition CAD"
+# Sparkle's framework and its helper bundle, with a real Mach-O header so
+# `file` reports the helper's binary as one
+X="$B/Intuition CAD.app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/MacOS"
+mkdir -p "$X"
+printf '\\317\\372\\355\\376\\f\\000\\000\\001\\000\\000\\000\\000\\006\\000\\000\\000' > "$X/Installer"
+chmod +x "$X/Installer"
+KEYS=""
+if [ -n "$SU_FEED_URL" ] && [ -n "$SU_PUBLIC_ED_KEY" ] && [ -z "$STUB_NO_UPDATE_KEYS" ]; then
+  KEYS="<key>SUFeedURL</key><string>$SU_FEED_URL</string><key>SUPublicEDKey</key><string>$SU_PUBLIC_ED_KEY</string>"
+fi
 cat > "$B/Intuition CAD.app/Contents/Info.plist" <<PLIST
 <plist><dict>
   <key>CFBundleShortVersionString</key><string>0.2</string>
+  <key>CFBundleVersion</key><string>${STUB_BUILD:-3}</string>
+  $KEYS
 </dict></plist>
 PLIST
 """)
@@ -135,6 +148,22 @@ exit 0
     return bin_
 
 
+SIG = "dGVzdC1zaWduYXR1cmUtMDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3OA=="
+UPDATES = {
+    "SU_FEED_URL": "https://github.com/someone/releases/releases/latest/download/appcast.xml",
+    "SU_PUBLIC_ED_KEY": "cHVibGljLWtleS1mb3ItdGhlLXRlc3Q=",
+    "UPDATE_DOWNLOAD_URL": "https://github.com/someone/releases/releases/download/v{version}/Intuition-CAD.dmg",
+}
+
+
+def sign_update_stub(box: Path) -> Path:
+    """Sparkle's `sign_update`: prints what it prints for a file it signed."""
+    return write(box / "stubs" / "sign_update", f"""#!/bin/bash
+echo "sign_update $*" >> "{box}/calls.log"
+echo 'sparkle:edSignature="{SIG}" length="12345"'
+""")
+
+
 def tarball(path: Path) -> str:
     """A stand-in for a python-build-standalone tarball: `python/bin/python3`
     runs this machine's interpreter, with pip and the requirements check
@@ -183,7 +212,9 @@ def prepare(name: str):
 
 def run(box: Path, env: dict, *args: str, extra: dict | None = None):
     full = {**{k: v for k, v in os.environ.items()
-               if k not in ("SIGN_ID", "NOTARY_PROFILE", "AI_CAD_RUNTIME_DIR")},
+               if k not in ("SIGN_ID", "NOTARY_PROFILE", "AI_CAD_RUNTIME_DIR", "SU_FEED_URL",
+                            "SU_PUBLIC_ED_KEY", "UPDATE_DOWNLOAD_URL", "SPARKLE_SIGN_UPDATE",
+                            "RELEASE_NOTES")},
             **env, **(extra or {})}
     return subprocess.run([BASH, str(box / "gui" / "make-release.sh"), *args],
                           cwd=box / "gui", env=full, capture_output=True,
@@ -263,6 +294,9 @@ try:
           0 <= ql < fc_app)
     check("the kernel's app is signed before Intuition CAD.app", 0 <= fc_app < main_app)
     check("Intuition CAD.app is signed last", main_app == len(targets) - 1)
+    inst_bin, inst_xpc, sparkle_fw = at("Installer"), at("Installer.xpc"), at("Sparkle.framework")
+    check("Sparkle's helper is signed, binary then bundle then framework then the app",
+          0 <= inst_bin < inst_xpc < sparkle_fw < main_app, str((inst_bin, inst_xpc, sparkle_fw, main_app)))
     check("ad hoc means `--sign -` and no hardened runtime",
           all("--sign -" in c and "--options" not in c for c in signs))
     check("the signature is verified", any("--verify" in c and "--strict" in c for c in log))
@@ -287,6 +321,65 @@ try:
     check("extended attributes are stripped from the app before the first signature",
           bool(strips) and 0 <= strips[0] < first_sign and strips[0] >= 0
           and log[strips[0]].endswith("Intuition CAD.app"))
+
+    section("the upload folder, with automatic updates not configured")
+    up = box / "gui" / "build" / "upload"
+    check("it holds the image under the name the site and app use", (up / "Intuition-CAD.dmg").is_file())
+    check("its checksum is of that file",
+          (up / "Intuition-CAD.dmg.sha256").read_text().split()[0]
+          == hashlib.sha256((up / "Intuition-CAD.dmg").read_bytes()).hexdigest())
+    check("and there is no appcast, and the output says why",
+          not (up / "appcast.xml").exists() and "updates are not configured" in r.stdout)
+
+    section("automatic updates configured")
+    box, env = prepare("updates")
+    sign_update_stub(box)
+    notes = "Fixes <one> thing & another."
+    r = run(box, env, extra={**UPDATES, "SPARKLE_SIGN_UPDATE": str(box / "stubs" / "sign_update"),
+                             "RELEASE_NOTES": notes})
+    check("it succeeds", r.returncode == 0, (r.stdout + r.stderr)[-500:])
+    up = box / "gui" / "build" / "upload"
+    check("the upload folder holds the image, its checksum and the appcast",
+          sorted(p.name for p in up.iterdir()) == ["Intuition-CAD.dmg", "Intuition-CAD.dmg.sha256", "appcast.xml"],
+          str(sorted(p.name for p in up.iterdir())))
+    feed = ET.parse(up / "appcast.xml").getroot()
+    sp = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+    item = feed.find("channel/item")
+    enc = item.find("enclosure")
+    check("the feed names the version and the build number the app was built with",
+          item.find(sp + "shortVersionString").text == "0.2" and item.find(sp + "version").text == "3")
+    check("the download address has the version in it and no placeholder left",
+          enc.get("url") == "https://github.com/someone/releases/releases/download/v0.2/Intuition-CAD.dmg",
+          enc.get("url"))
+    check("the signature and length are the ones sign_update printed",
+          enc.get(sp + "edSignature") == SIG and enc.get("length") == "12345")
+    check("the release notes are in, escaped", "&lt;one&gt;" in item.find("description").text)
+    signed = [c for c in calls(box) if c.startswith("sign_update")]
+    check("sign_update was run once, on the image in the upload folder",
+          len(signed) == 1 and signed[0].endswith("upload/Intuition-CAD.dmg"), str(signed))
+    check("the app was built with the feed and the key",
+          UPDATES["SU_FEED_URL"] in (box / "gui" / "build" / "Intuition CAD.app" / "Contents" / "Info.plist").read_text())
+
+    section("automatic updates configured wrongly")
+    box, env = prepare("halfconf")
+    r = run(box, env, extra={"SU_FEED_URL": UPDATES["SU_FEED_URL"]})
+    check("a half-filled configuration is refused before anything is built",
+          r.returncode != 0 and "half filled in" in r.stderr and not (box / "gui" / "build" / "Intuition CAD.app").exists(),
+          r.stderr[-300:])
+    box, env = prepare("nosigner")
+    r = run(box, env, extra={**UPDATES})
+    check("with no sign_update the update cannot be published, and it says what to set",
+          r.returncode != 0 and "SPARKLE_SIGN_UPDATE" in r.stderr, r.stderr[-300:])
+    box, env = prepare("nokeys")
+    sign_update_stub(box)
+    r = run(box, env, extra={**UPDATES, "SPARKLE_SIGN_UPDATE": str(box / "stubs" / "sign_update"),
+                             "STUB_NO_UPDATE_KEYS": "1"})
+    check("an app built without the feed and key is refused, not published",
+          r.returncode != 0 and "without its update feed and key" in r.stderr, r.stderr[-300:])
+    box, env = prepare("badbuild")
+    r = run(box, env, extra={"STUB_BUILD": "3.1"})
+    check("a build number that is not a whole number is refused",
+          r.returncode != 0 and "build number" in r.stderr, r.stderr[-300:])
 
     section("--no-kernel")
     box, env = prepare("nokernel")
@@ -377,4 +470,12 @@ finally:
             pass
     shutil.rmtree(work, ignore_errors=True)
 
-raise SystemExit(report(min_checks=59))
+# The real build-app.sh (the run above uses a stand-in): Sparkle's licence is read-only in
+# the SwiftPM checkout, and a read-only file in the bundle stopped `xattr -cr` in the signing
+# step with "Permission denied" on the first real release run.
+real_build = (Path(__file__).resolve().parent.parent / "gui" / "build-app.sh").read_text()
+lic = real_build.find('cp .build/checkouts/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"')
+check("build-app.sh makes the copied Sparkle licence writable straight after copying it",
+      lic >= 0 and 'chmod u+w "$APP/Contents/Resources/Sparkle-LICENSE.txt"' in real_build[lic:lic + 400])
+
+raise SystemExit(report(min_checks=77))

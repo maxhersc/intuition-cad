@@ -28,6 +28,7 @@ struct SettingsEntry: Identifiable, Hashable {
     static let providers = SettingsIndex.providers
     static let addProvider = SettingsIndex.addProvider
     static let kernel = SettingsIndex.kernel
+    static let updates = SettingsIndex.updates
     static let theme = SettingsIndex.theme
     static let background = SettingsIndex.background
     static let textColor = SettingsIndex.textColor
@@ -67,6 +68,9 @@ enum SettingsIndex {
     static let kernel = SettingsEntry(pane: .general, title: "CAD kernel",
                                       keywords: ["kernel", "freecad", "installed", "backend", "build", "cad"])
 
+    static let updates = SettingsEntry(pane: .general, title: "Software updates",
+                                       keywords: ["update", "upgrade", "version", "release", "download", "automatic", "check"])
+
     static let theme = SettingsEntry(pane: .appearance, title: "Theme",
                                      keywords: ["light", "dark", "system", "mode", "appearance", "night", "day", "automatic"])
     static let background = SettingsEntry(pane: .appearance, title: "Background colour",
@@ -92,7 +96,7 @@ enum SettingsIndex {
     }
 
     static var entries: [SettingsEntry] {
-        [projectFolder, python, restart, keepAwake, providers, addProvider, kernel,
+        [projectFolder, python, restart, keepAwake, providers, addProvider, kernel, updates,
          theme, background, textColor, bubbleColor, sidebarUnderWindow, boardDots]
             + AppCommand.all.map(shortcut)
     }
