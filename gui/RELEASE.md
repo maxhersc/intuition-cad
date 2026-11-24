@@ -110,11 +110,15 @@ the build has no update feed.
    keep that file in a password manager, then delete it from disk. If the key is
    lost, no update you publish will be accepted, so everyone would have to
    reinstall by hand; if it leaks, anyone can push an update to your users.
-4. Fill in `gui/update.conf`: `SU_PUBLIC_ED_KEY` (step 2),
-   `SU_FEED_URL` (`https://github.com/<owner>/<repo>/releases/latest/download/appcast.xml`)
-   and `UPDATE_DOWNLOAD_URL`
-   (`https://github.com/<owner>/<repo>/releases/download/v{version}/Intuition-CAD.dmg`;
-   `{version}` stands for `VERSION`). The repo is the public releases-only one.
+4. In `gui/update.conf`, put the public key from step 2 in `SU_PUBLIC_ED_KEY`.
+   The other two are already set, for the public releases-only repo
+   **`maxhersc/intuition-cad`** (it holds only the finished app and the feed, never
+   source): `SU_FEED_URL` is
+   `https://github.com/maxhersc/intuition-cad/releases/latest/download/appcast.xml`
+   and `UPDATE_DOWNLOAD_URL` is
+   `https://github.com/maxhersc/intuition-cad/releases/download/v{version}/Intuition-CAD.dmg`
+   (`{version}` stands for `VERSION`). Until the key is there `make-release.sh`
+   refuses to build a release, on purpose: the FIRST release must carry the key.
 
 **Every release:**
 
