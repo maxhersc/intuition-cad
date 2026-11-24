@@ -1,6 +1,6 @@
 """The catalog of build actions: what this system knows how to make.
 
-Each action is one operation of Athena's own CAD kernel
+Each action is one operation of Intuition CAD's own CAD kernel
 (`kernel/athena_kernel/ops.py`): `render` turns an action and its slot values
 into ONE call, `ops.<id>(slot=literal, ...)`. Fusion 360, which each action
 also had a script template for, was removed on 2026-11-11 (CAD_BACKEND.md
@@ -141,7 +141,7 @@ class Slot:
     choices: tuple[str, ...] = ()
     required: bool = True
     default: object = None
-    #: A slot only Athena's own CAD kernel understands (Fusion is frozen, so a
+    #: A slot only Intuition CAD's own CAD kernel understands (Fusion is frozen, so a
     #: new capability on an old action is a new slot that Fusion refuses and
     #: never lists). Fusion's template never reads it.
     kernel_only: bool = False
@@ -603,7 +603,7 @@ def render(action: Action, args: dict) -> str:
     return _kernel_macro(action, values)
 
 
-#: The actions Athena's own kernel can perform (`kernel/athena_kernel/ops.py`).
+#: The actions Intuition CAD's own kernel can perform (`kernel/athena_kernel/ops.py`).
 #:
 #: On the kernel backend THIS is the catalog: `ids()`, `get()` and all three
 #: views show these and nothing else, so a plan cannot name an action the

@@ -3,7 +3,7 @@
 JSON-RPC 2.0, one message per line: `initialize`, `ping`, `tools/list` and
 `tools/call` are all a tool server needs, and the official package would be a
 new dependency for about a hundred lines. Shared by condition K's bare-kernel
-server (`benchmark/kernel_mcp.py`) and Athena's own (`athena_mcp.py`).
+server (`benchmark/kernel_mcp.py`) and Intuition CAD's own (`athena_mcp.py`).
 
 A subclass supplies `SERVER` (name, version), `tool_list()` (the MCP tool
 dicts: name, description, inputSchema) and `call_tool(name, arguments)`, which

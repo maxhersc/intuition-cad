@@ -204,7 +204,7 @@ investment and is slice 5.
 
 Needs accounts and a server. Neither exists: MAX-34's gateway is a plan
 (`FRONTIER.md` section 6.11), and a shared board would also put every user's
-photos and notes through Athena's servers, which needs the privacy policy that
+photos and notes through Intuition CAD's servers, which needs the privacy policy that
 section says must come first. **I do not design a server here.** The smallest
 honest options:
 

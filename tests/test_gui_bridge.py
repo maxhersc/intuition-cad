@@ -140,14 +140,14 @@ check("it carries no Fusion add-in status: Fusion was removed",
 provider = ready.get("provider") or {}
 check("it names the active model provider", provider.get("name") in {"anthropic", "cloud"})
 cad = ready.get("cad") or {}
-check("it names the CAD a run builds in, and says whether Athena's own "
+check("it names the CAD a run builds in, and says whether Intuition CAD's own "
       "kernel is on this machine",
       cad.get("backend") == "kernel"
       and isinstance(cad.get("kernel_found"), bool), cad)
 check("with no kernel it says where to put one; with one, where it is",
       bool(cad.get("hint")) != bool(cad.get("kernel")), cad)
 rows = cad.get("choices") or []
-check("it names the picker's one row: Athena's own CAD",
+check("it names the picker's one row: Intuition CAD's own CAD",
       [r.get("id") for r in rows] == ["kernel"]
       and all(isinstance(r.get("title"), str) and r["title"] for r in rows), rows)
 check("  available only when it is on this machine",
@@ -300,7 +300,7 @@ check("every stdout line of the whole session was JSON", not not_json, not_json[
 check("the bridge exits when the app closes its stdin", s.proc.returncode is not None)
 
 # ─────────────────────────────────────────────────────────────────────────────
-section("on Athena's own kernel the app is sent the part to draw")
+section("on Intuition CAD's own kernel the app is sent the part to draw")
 
 import kernel_client  # noqa: E402
 

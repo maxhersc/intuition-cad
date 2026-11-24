@@ -29,7 +29,7 @@ first version can find it:
   agent's vocabulary: CAD operations in any orientation, selectors, features
   that follow the body's own surface, and part kinds (enclosures, hinges,
   gears) as a library built on the core.
-- **The claim and the principle are reframed** (§1, §3): Athena gives a
+- **The claim and the principle are reframed** (§1, §3): Intuition CAD gives a
   model four things it cannot get elsewhere and that a smarter model gets
   more out of (an environment built for agents, the real world as verified
   solids, physics, outcome data). Every section is sorted into what grows
@@ -46,18 +46,18 @@ first version can find it:
   accepted or rejected edit becomes outcome data (§6.8).
 - **Fusion goes as a backend** (decided 2026-10-23; the order is
   `CAD_BACKEND.md` §11). B and B2 run on the kernel, a bare-kernel
-  condition K isolates Athena's tools from the CAD system (§4.3), and
+  condition K isolates Intuition CAD's tools from the CAD system (§4.3), and
   nothing new gets a Fusion template. Q5 and Q9 are settled by it.
 - **A model picker** (§6.11): Auto by default, choosing a model per level;
   a short list of models, each shown with its measured results; a new
   model joins only after it passes the suite; a retired one falls back to
-  Auto; the list is served, so it changes without an app update. Athena
+  Auto; the list is served, so it changes without an app update. Intuition CAD
   pays for model use (decided 2026-10-23): users never enter an API key,
-  and every call goes through a model gateway Athena runs.
+  and every call goes through a model gateway Intuition CAD runs.
 
 ## 1. The claim this pivot has to earn
 
-> Athena is where an AI designs physical things. It gives a model four
+> Intuition CAD is where an AI designs physical things. It gives a model four
 > things it cannot get anywhere else, and a **smarter model gets more out of
 > them, not less**:
 >
@@ -81,12 +81,12 @@ first version can find it:
 >    and trained on (§6.8).
 
 **The product is the editor: Cursor for CAD** (§6.10). The four things
-above are what Athena gives the model. What it gives the person is an
+above are what Intuition CAD gives the model. What it gives the person is an
 editor where AI works at every level of an edit, from a suggested next
 feature to a whole design, and every change arrives as a measured diff to
 accept or reject. Cursor did not win by having a better model; it won by
 being the place the work happens. A CAD tool with a copilot added is the
-other way round, and that is the comparison Athena has to win.
+other way round, and that is the comparison Intuition CAD has to win.
 
 What the claim is not: a harness that makes up for what today's models do
 badly. Those parts are worth building only while they measurably help, and
@@ -96,13 +96,13 @@ are expected to be deleted (§3).
 
 - **The sanity check.** On a fixed, held-out set of briefs, the same model
   produces parts that meet the brief more often, at a cost a user will pay,
-  inside Athena than with a bare Fusion MCP (§4). If Athena cannot beat
+  inside Intuition CAD than with a bare Fusion MCP (§4). If Intuition CAD cannot beat
   that, nothing else here matters.
-- **The test of the thesis.** Athena's lead over the bare MCP **holds or
+- **The test of the thesis.** Intuition CAD's lead over the bare MCP **holds or
   grows** as models improve. The suite (§4.6) is re-run on each new model;
-  a lead that shrinks release after release means Athena is supplying
+  a lead that shrinks release after release means Intuition CAD is supplying
   stopgaps, not leverage.
-- **The editor test.** On edit briefs (§4.7), Athena makes the asked-for
+- **The editor test.** On edit briefs (§4.7), Intuition CAD makes the asked-for
   change, and nothing else, within each level's latency budget; in real
   use, the share of proposed edits users accept rises over time (§6.8).
 - **The bar for "best".** The same suite against at least one third-party
@@ -142,7 +142,7 @@ in the way.
 **Build what grows with the model. Keep a stopgap only while it measurably
 helps, and plan its deletion.**
 
-Everything in Athena is one of two kinds:
+Everything in Intuition CAD is one of two kinds:
 
 - **Grows**: its value rises as models improve, because a better model uses
   it more. An environment, real-world data, physics, outcome data. A better
@@ -198,7 +198,7 @@ re-measured on each new model.
 | §6.8 outcome data | Grows | Nobody else has it |
 | §6.9 parts library | Grows | Exact real-world geometry no model holds; corrected by outcomes |
 | §6.10 the editor | Grows | Where the person works; every level improves with the model, and every edit is data |
-| §6.11 model picker | Grows | Turns each new model into a better Athena on the day it passes the suite |
+| §6.11 model picker | Grows | Turns each new model into a better Intuition CAD on the day it passes the suite |
 | §7 Decide | Instrument | |
 | §8 Remove what lost | Removes stopgaps | |
 
@@ -214,7 +214,7 @@ Build this first. Without it, no later phase can show it helped.
 ### 4.1 The baseline, before anything else (1–2 days)
 
 - **5 briefs**, each with its acceptance sheet (§4.4) written before any run:
-  the vase with ribs, an iPhone case, the Pi 5 case, one family Athena knows
+  the vase with ribs, an iPhone case, the Pi 5 case, one family Intuition CAD knows
   poorly (a gear pair or a hinge), and one it does not know at all (a bracket
   with a gusset, a cable clip or a knob).
 - Run them through condition A only: the Claude app with a Fusion MCP, on
@@ -226,7 +226,7 @@ Build this first. Without it, no later phase can show it helped.
 
 Two outputs:
 
-1. **The bar** Athena has to beat, per model.
+1. **The bar** Intuition CAD has to beat, per model.
 2. **The failure list**: what a frontier model still gets wrong with no help.
    Each entry is tagged with the tool in §6.1 that would answer it, or "none".
    A §6.1 tool no entry points at is not built until one does.
@@ -252,10 +252,10 @@ If the bare MCP already passes most items on Sonnet, that is the finding
 
 | | Condition | What the model gets |
 |---|---|---|
-| A | Bare Fusion MCP | A general Fusion MCP: run API code, read state, screenshot. No Athena. |
-| K | Bare kernel | The same model with only `script`, `state` and `render` on Athena's kernel. No catalog, checks, parts or rewind. |
-| B | Athena tools, one agent | Phase 2's toolset, one frontier agent, no pipeline. |
-| B2 | Athena tools, lead + workers | B's toolset plus `delegate`: an Opus lead hands bounded tasks to Haiku workers running in parallel (§6.6). |
+| A | Bare Fusion MCP | A general Fusion MCP: run API code, read state, screenshot. No Intuition CAD. |
+| K | Bare kernel | The same model with only `script`, `state` and `render` on Intuition CAD's kernel. No catalog, checks, parts or rewind. |
+| B | Intuition CAD tools, one agent | Phase 2's toolset, one frontier agent, no pipeline. |
+| B2 | Intuition CAD tools, lead + workers | B's toolset plus `delegate`: an Opus lead hands bounded tasks to Haiku workers running in parallel (§6.6). |
 | D | A third-party text-to-CAD tool | Added once B beats A; its own model, recorded as such. |
 
 B2 is the one condition that is not "the same model in each": its point is
@@ -270,7 +270,7 @@ it is not worth building in advance.
 backend, `CAD_BACKEND.md` §11):
 
 - **A runs in Fusion**, because a bare Fusion MCP is what a user would
-  actually compare Athena against. It needs no Fusion code in Athena: it
+  actually compare Intuition CAD against. It needs no Fusion code in Intuition CAD: it
   is a third-party MCP.
 - **K, B and B2 run on the kernel.** So does every edit brief (§4.7).
 
@@ -278,17 +278,17 @@ That makes each comparison answer one question:
 
 | Comparison | What it isolates |
 |---|---|
-| B against K | Athena's tools: same model, same CAD, tools or none |
+| B against K | Intuition CAD's tools: same model, same CAD, tools or none |
 | K against A | The CAD system: same model, no tools, kernel or Fusion. This is where the kernel's weaker fillets show (`CAD_BACKEND.md` §11, step 3) |
-| B against A | The whole of Athena against what a user has today |
+| B against A | The whole of Intuition CAD against what a user has today |
 
 K needs a small MCP over `kernel_client` with three tools and nothing else
 (§10, step 0f). It must not use the catalog or the checks, or it stops
 being bare.
 
-### 4.4 Scoring — must not be Athena grading itself
+### 4.4 Scoring — must not be Intuition CAD grading itself
 
-This is the trap: if parts are scored with `design_checks`, Athena wins by
+This is the trap: if parts are scored with `design_checks`, Intuition CAD wins by
 grading its own homework.
 
 - Each brief gets an **acceptance sheet written with the brief**, before any
@@ -398,11 +398,11 @@ Then re-run the §4.1 briefs as condition B with only these tools. That
 measures what the existing harness is worth to a frontier model before
 anything new is built.
 
-## 6. Phase 2 — Athena as a toolset (condition B)
+## 6. Phase 2 — Intuition CAD as a toolset (condition B)
 
 One frontier agent, the toolset below, the harness enforcing budgets and
 recording everything. This is the thing most likely to beat bare MCP, and
-the cheapest version of Athena to maintain if it does.
+the cheapest version of Intuition CAD to maintain if it does.
 
 ### 6.1 Tools
 
@@ -420,7 +420,7 @@ waits.
 | `check(scope)` | `check_geometry`, `check_plan`, spec findings, the acceptance list | Measurement on demand, as findings with numbers |
 | `part(query)` / `place(part, at, mate)` | the parts library (§6.9) | Real parts as solids with interfaces and keep-outs, placed by mate |
 | `fit(reference)` | the parts placed from §6.9 | Clearance, interference, keep-outs and port access against real geometry |
-| `manufacture(process)` | new: overhangs, minimum wall, hole sizes, fit tolerances | A part that prints on the first try; arithmetic, so Athena's to own |
+| `manufacture(process)` | new: overhangs, minimum wall, hole sizes, fit tolerances | A part that prints on the first try; arithmetic, so Intuition CAD's to own |
 | `render(views)` | review sheet, front/right/top, section, dimensions drawn on | Perception from several angles, beside the numbers, never instead |
 | `research(question)` | `research.py`, fixed per §6.4 | Real dimensions with sources |
 | `snapshot` / `rewind(n)` / `undo` | session, rewind | Cheap exploration and recovery; branching (§6.2) |
@@ -477,7 +477,7 @@ as a face count, not as eight ribs), and the pipeline has no list.
 *Kind: grows (§3.1).*
 
 Build it as an **MCP server** over the same code, as well as inside the
-Athena app. Then condition B can be run from any MCP client, and Athena's
+Intuition CAD app. Then condition B can be run from any MCP client, and Intuition CAD's
 toolset can be compared with a bare Fusion MCP on equal terms.
 
 **Built (MAX-46):** `athena_mcp.py`, a stdio MCP server over the one agent's
@@ -542,9 +542,9 @@ And fix research, which currently marks irrelevant pages VERIFIED:
 *Kind: grows (§3.1).*
 
 A bare MCP leaves a Fusion timeline of whatever the model happened to do.
-Athena's output is a replayable recipe with named parameters, editable
+Intuition CAD's output is a replayable recipe with named parameters, editable
 without a rebuild (`rewind`, `REWIND.md`), exported to STEP and STL, and
-built on Athena's own kernel with no Fusion needed. That and the Mac app are
+built on Intuition CAD's own kernel with no Fusion needed. That and the Mac app are
 the product; the agent is what fills them.
 
 ### 6.6 Condition B2 — an Opus lead with Haiku workers
@@ -768,7 +768,7 @@ The names and style are modelled on **CadQuery or build123d**: open-source
 Python CAD libraries on OpenCASCADE, the kernel FreeCAD uses, which models
 already know from training data. Whether to adopt one or only borrow its
 vocabulary is open (§9): neither its licence nor whether it runs inside
-Athena's FreeCAD process has been checked.
+Intuition CAD's FreeCAD process has been checked.
 
 **What must not break.** Four modules read action ids and slots directly:
 `plan_repair.py` (29 references), `design_checks.py` (33), `face_origin.py`
@@ -830,7 +830,7 @@ holds the part before, the request (words, picked faces, level), the
 proposal and its measured diff, and the user's response. It costs the user
 nothing, because accepting and rejecting is already what they are doing.
 This is the signal Cursor's own models were trained on, and it is the
-fastest of Athena's data to accumulate: one session yields dozens of
+fastest of Intuition CAD's data to accumulate: one session yields dozens of
 records, where a printed part yields one.
 
 **How it is collected.** It has to cost the user seconds, or it will not
@@ -842,7 +842,7 @@ happen:
 - A photo of the made part next to the render, compared by the user, not
   graded by a model.
 - Opt-in only, stated plainly, with the user able to see and delete their
-  records. A design is the user's property; Athena keeps the measurements
+  records. A design is the user's property; Intuition CAD keeps the measurements
   and outcome only with consent.
 
 **What it feeds**, each of which grows with use:
@@ -872,7 +872,7 @@ the record format; its design is its own note once there are users (§9).
 This is the second of §1's four things, built out. No model will hold the
 exact position of a phone's buttons or a board's mounting holes in its
 weights, and reading them off the web is how the iPhone case went wrong. A
-library of real parts as verified solids is something Athena builds up and
+library of real parts as verified solids is something Intuition CAD builds up and
 keeps; every entry stays useful however good the model gets.
 
 **What exists today.** `design_knowledge.BOARDS` holds 5 boards (Pi 5,
@@ -982,12 +982,12 @@ way new entries are proposed.
 kernel is for the agent; a better model makes every level of it better.*
 
 Cursor did not win by having a smarter model. It won by being the editor
-people work in, with AI at every level of an edit. Athena's product is the
+people work in, with AI at every level of an edit. Intuition CAD's product is the
 same thing for CAD: the Mac app is where the part lives, and the agent is
 something the user works with inside it, not a service they send a brief to
 and wait for.
 
-`CURSOR.md` (2026-08-06) mapped Cursor's seven decisions onto Athena in the
+`CURSOR.md` (2026-08-06) mapped Cursor's seven decisions onto Intuition CAD in the
 Fusion era. Most of its ranking has since been built or overtaken (the
 parametric fast path is `revise.py`; carrying a design forward is
 `rewind`/`amend`, `REWIND.md` and `CHANGES.md`; `@` mentions are
@@ -1082,23 +1082,23 @@ only when being wrong is cheap (`CURSOR.md`, decision 4):
 6. The constrained sketcher.
 
 **The hard part, honestly.** Cursor started from VS Code, a mature editor it
-got for free. Athena's editor is a SwiftUI app over a headless kernel, and
+got for free. Intuition CAD's editor is a SwiftUI app over a headless kernel, and
 enough direct-manipulation CAD that users do not leave for Fusion to finish
 a part (above all the sketcher) is the largest build in this note. The
 competition is Fusion and Onshape with copilots added: mature editors with
-AI bolted on. Athena's bet is the reverse, and its risk is that they close
-the AI gap faster than Athena closes the editor gap. Which edits users leave
-Athena to make is the number that shows it (§11).
+AI bolted on. Intuition CAD's bet is the reverse, and its risk is that they close
+the AI gap faster than Intuition CAD closes the editor gap. Which edits users leave
+Intuition CAD to make is the number that shows it (§11).
 
 ### 6.11 The model picker
 
-*Kind: grows (§3.1). It is how a better model becomes a better Athena on
+*Kind: grows (§3.1). It is how a better model becomes a better Intuition CAD on
 the day it ships.*
 
 Cursor lets a user choose the model and adds new ones as they are released.
-Athena does the same, with one rule Cursor needs less: **a model is on the
+Intuition CAD does the same, with one rule Cursor needs less: **a model is on the
 list only once it has passed the suite** (§4.6). The list is a statement of
-what Athena has measured, not of what exists.
+what Intuition CAD has measured, not of what exists.
 
 **What exists today.** `providers.py` holds the model configuration as one
 object, so a second host is a new `Provider`, not a branch in the call path
@@ -1161,7 +1161,7 @@ date) and a documented model the account could not call (404). So:
   removed; the provider's retry budget (`providers.py`) is for that. It is
   shown as degraded, and Auto routes around it.
 
-**The list is served, not built into the app.** A small signed file Athena
+**The list is served, not built into the app.** A small signed file Intuition CAD
 publishes holds the list: each model's provider, id, the levels it may
 serve, its measured results, Auto's choices, and any end-of-life date. The
 app fetches it at launch and keeps the last good copy. So a model is added,
@@ -1175,16 +1175,16 @@ or retired, without an app release.
 
 **What it costs.** Every model on the list is another column in every suite
 run, which is the strongest reason to keep the list short. And a weak model
-on the list makes Athena look weak; the measured results and the
+on the list makes Intuition CAD look weak; the measured results and the
 Recommended mark are the defence, and so is leaving models off.
 
-**Who pays: Athena** (decided 2026-10-23, Q12). Users do not bring their own
-API keys. Model use is part of what they pay Athena for, as in Cursor. That
+**Who pays: Intuition CAD** (decided 2026-10-23, Q12). Users do not bring their own
+API keys. Model use is part of what they pay Intuition CAD for, as in Cursor. That
 decides five things:
 
 1. **A model gateway.** No provider key can ship inside the app: anyone can
    pull a key out of an app bundle. Every model call goes through a service
-   Athena runs, which signs the user in, holds the provider keys, forwards
+   Intuition CAD runs, which signs the user in, holds the provider keys, forwards
    the call, meters tokens and dollars per user, enforces the plan's
    limits, and serves the model list above. To the bridge it is one more
    `Provider` with an OpenAI-compatible endpoint, so `llm.py`'s call path
@@ -1194,14 +1194,14 @@ decides five things:
    happens at the limit: Auto moves to cheaper models first, and the user
    is told before anything stops. Expensive models may be limited by plan,
    so the list is also a price list.
-3. **Cost per passing part is Athena's margin**, not just a column in the
+3. **Cost per passing part is Intuition CAD's margin**, not just a column in the
    benchmark. Auto's routing and B2's workers (§6.6) are where it is
    controlled, and `budget.py`'s ceilings become per-plan.
 4. **Privacy.** Every brief, every project file mentioned with `@` and
-   every photo passes through Athena's servers. That needs a stated
+   every photo passes through Intuition CAD's servers. That needs a stated
    policy before the first user: the gateway keeps what metering needs and
    nothing else by default, outcome data stays opt-in (§6.8), and the
-   providers' own retention terms are ones Athena can state to users.
+   providers' own retention terms are ones Intuition CAD can state to users.
 5. **Development stays as it is.** The test suite and developers keep
    using keys from `.env` through the same provider switch. The gateway
    is the product's provider, not the only one.
@@ -1284,8 +1284,8 @@ Only after Phase 3, as its own commits, after listing every reference:
 7. **B2's lead and workers.** Opus lead with Haiku workers as proposed, or
    also Sonnet as the lead? Each lead model is another full set of runs.
 8. **The core API's shape (§6.7).** Adopt CadQuery or build123d inside the
-   kernel, or write Athena's own API borrowing their names? Their licences
-   and whether they run inside Athena's FreeCAD process are unchecked.
+   kernel, or write Intuition CAD's own API borrowing their names? Their licences
+   and whether they run inside Intuition CAD's FreeCAD process are unchecked.
 9. ~~**The core on Fusion.**~~ **Decided 2026-10-23:** no. The core is
    kernel-only and Fusion is removed as a backend (§6.7,
    `CAD_BACKEND.md` §11).
@@ -1294,10 +1294,10 @@ Only after Phase 3, as its own commits, after listing every reference:
    design with screws needs? And may user-added parts be shared between
    users, with consent, from the start?
 11. **The editor's first release (§6.10).** How much direct manipulation
-   must ship before users would choose Athena over Fusion for a part:
+   must ship before users would choose Intuition CAD over Fusion for a part:
    steps 1–3 of §6.10's order, or the sketcher too?
-12. ~~**Who pays for models (§6.11).**~~ **Decided 2026-10-23:** Athena.
-   Users do not bring their own API keys; calls go through Athena's model
+12. ~~**Who pays for models (§6.11).**~~ **Decided 2026-10-23:** Intuition CAD.
+   Users do not bring their own API keys; calls go through Intuition CAD's model
    gateway (§6.11).
 13. **Outcome data (§6.8).** Is collecting outcomes, opt-in, part of the
    product from the first public version? It decides whether the record
@@ -1306,7 +1306,7 @@ Only after Phase 3, as its own commits, after listing every reference:
    4 may delete the gate entirely and the vase run suggests it may skip a
    rebuild that was right?
 15. **Free tier.** The free NVIDIA path was the user's own key, which Q12
-   rules out. With Athena paying, is there a free plan, and on which
+   rules out. With Intuition CAD paying, is there a free plan, and on which
    model? That is now a pricing decision, not a provider one.
 16. **Plans and limits (§6.11).** What a plan includes, and what happens
    at its limit beyond moving to cheaper models: a wait, a top-up, or an
@@ -1359,14 +1359,14 @@ mutation-checked, and a "not verified" list at the end.
 - The core API does not raise the pass rate on uncovered families, or
   lowers it on covered ones: the catalog's narrowness was not what limited
   the agent.
-- B's lead over A shrinks with each model release: Athena is supplying
+- B's lead over A shrinks with each model release: Intuition CAD is supplying
   stopgaps, not leverage (§1). Check which column of §3 the lead came from;
   if it was the right-hand one, the plan is wrong.
 - Most of the lead comes from stopgaps even on the first pass: the left
   column of §3 is not yet built enough to matter, and the effort goes there
   before anything else.
 
-- Users keep leaving Athena to finish parts in Fusion or Onshape: the
+- Users keep leaving Intuition CAD to finish parts in Fusion or Onshape: the
   editor gap is bigger than the AI lead (§6.10). Which edits they leave to
   make is the next thing to build.
 - The accept rate on proposed edits does not rise over months of use:

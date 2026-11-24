@@ -167,7 +167,7 @@ check("a design closes", reply["status"] == "success" and reply["closed"] is Tru
       and "zeta" not in held()["open"], reply.get("error"))
 check("closing one the kernel never held is said so",
       K.request("close_document", design="nobody")["closed"] is False)
-check("a document that is not an Athena design is refused",
+check("a document that is not an Intuition CAD design is refused",
       K.request("open_document", design="bad",
                 path=str(Path(__file__)))["status"] == "failure")
 

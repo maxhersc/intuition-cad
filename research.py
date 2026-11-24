@@ -145,7 +145,7 @@ MAX_TEXT_CHARS   = 8_000       # of one page, after extraction, into the prompt
 MAX_REDIRECTS    = 4
 MAX_SEARCH_HITS  = 6
 # A browser's User-Agent, on purpose. The old one announced a bot
-# ("Athena/1.0 (parametric CAD research; ...)"), and the pages research most
+# ("Intuition CAD/1.0 (parametric CAD research; ...)"), and the pages research most
 # needs — a maker's own product page — answer a self-declared bot with 403:
 # the Pi 5 live run met exactly that on raspberrypi.com, and the only pages
 # left were marketplaces. This reads a page once, on a request the user made,

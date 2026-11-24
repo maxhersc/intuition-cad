@@ -5,7 +5,7 @@ per-run logs stay in ``self_correction_logs/`` — ``lessons.py`` mines that tre
 across every run and ``ledger.py`` groups it into the rows that compare model
 configurations, and splitting it per project would silently starve both. What
 the user came for is the *result*, so after a run this copies the parts of it
-a person wants into a folder of Athena's own inside theirs:
+a person wants into a folder of Intuition CAD's own inside theirs:
 
     <project>/.athena/<run id> <what was asked>/
         request.txt      the brief, in the user's words
@@ -33,7 +33,7 @@ import re
 import shutil
 from pathlib import Path
 
-#: The folder Athena keeps its exports in, inside the project. A leading dot
+#: The folder Intuition CAD keeps its exports in, inside the project. A leading dot
 #: hides it from Finder and from the message box's `@` list.
 HIDDEN = ".athena"
 

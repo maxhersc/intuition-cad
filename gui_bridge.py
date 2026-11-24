@@ -54,7 +54,7 @@ Commands (app -> bridge), one object per line:
                                              the providers, their keys (never
                                              sent back) and their model lists
                                              (`provider_store.py`).
-    {"cmd": "backend", "which": "kernel"} -> cad, then ready. Athena builds
+    {"cmd": "backend", "which": "kernel"} -> cad, then ready. Intuition CAD builds
                                              in its own CAD only; asking for
                                              Fusion is a notice saying it
                                              was removed.
@@ -165,7 +165,7 @@ the pipeline's `edit` (a change just made, with its diff) and `edit_history`
 `state` event is reduced to what a screen shows plus the `+N −M` feature delta,
 and a `render` event gains the image paths.
 
-ON ATHENA'S OWN KERNEL the app draws the part itself. Every `state` event is
+ON INTUITION CAD'S OWN KERNEL the app draws the part itself. Every `state` event is
 followed by a `mesh` event naming a file of triangles (`latest_mesh.json`),
 which the kernel wrote and this module moved into place whole, so the app
 never reads a half-written one.
@@ -199,6 +199,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import paths  # noqa: E402 — first: it stops bytecode being written into the app
 import backend  # noqa: E402 — must follow _claim_stdout
 import board as board_mod  # noqa: E402
 import components  # noqa: E402
@@ -230,8 +231,8 @@ SUMMARY_CHARS = 6000
 #: Ledger rows sent at startup. The sidebar lists them; older ones stay in
 #: `self_correction_logs/` where `python ledger.py` can still read them.
 LEDGER_ROWS = 60
-#: The triangles the app draws the part from, on Athena's own kernel.
-MESH_PATH = ROOT / "latest_mesh.json"
+#: The triangles the app draws the part from, on Intuition CAD's own kernel.
+MESH_PATH = paths.runtime_dir() / "latest_mesh.json"
 #: How long the Library's own preview kernel is kept with nothing to build.
 PREVIEW_KERNEL_IDLE_SECONDS = 120
 #: A placeholder is a key someone was told to replace. Reading it as a key
@@ -525,7 +526,7 @@ class Bridge:
         return any(os.environ.get(k, "").strip() not in PLACEHOLDER_KEYS for k in keys)
 
     def cad_info(self) -> dict:
-        """Which CAD a run builds in, and whether Athena's own is there.
+        """Which CAD a run builds in, and whether Intuition CAD's own is there.
 
         On the kernel there is nothing to open and nothing to install into,
         so the only thing that can be missing is the kernel itself.
@@ -846,7 +847,7 @@ class Bridge:
 
         `backend.choose` decides, and the terminal's `/cad` asks the same
         function: refused mid-run, refused for a CAD it has never heard of,
-        and refused for Athena's own when there is none on the machine.
+        and refused for Intuition CAD's own when there is none on the machine.
         """
         choice = backend.choose(which, running=self.worker is not None)
         # `cad` is the answer to THIS request, which `ready` cannot be: the
@@ -1154,7 +1155,7 @@ class Bridge:
             return True, str(path), ""
         kernel = self._preview_kernel()
         if kernel is None:
-            return False, None, ("3-D previews are drawn by Athena's own CAD, which isn't "
+            return False, None, ("3-D previews are drawn by Intuition CAD's own CAD, which isn't "
                                  "installed on this Mac.")
         path.parent.mkdir(parents=True, exist_ok=True)
         scratch = path.with_suffix(".writing.json")
@@ -1224,6 +1225,34 @@ class Bridge:
         # calling models with nobody to show the result to.
         llm.request_cancel()
         self.keeper.stop()
+        exit_watchdog()
+
+
+#: How long the bridge gets to finish by itself once the app is gone.
+EXIT_GRACE_SECONDS = 10.0
+
+
+def exit_watchdog(grace: float = EXIT_GRACE_SECONDS, exit_fn=None) -> threading.Thread:
+    """Make sure a bridge whose app has gone does not linger.
+
+    Once the app's input closes the bridge winds down on its own and a normal
+    exit stops the kernel. If anything holds it up (a run that will not stop,
+    a kernel that will not answer) it would stay alive with FreeCAD running
+    behind it, which the first run of the release app on a Mac showed: both
+    were still there after the app was killed. So after `grace` seconds this
+    kills every kernel process and exits. A daemon thread: a bridge that exits
+    in time never notices it.
+    """
+    exit_fn = exit_fn or os._exit
+
+    def watch() -> None:
+        time.sleep(grace)
+        kernel_client.kill_all()
+        exit_fn(0)
+
+    thread = threading.Thread(target=watch, daemon=True, name="exit-watchdog")
+    thread.start()
+    return thread
 
 
 def main() -> None:

@@ -322,7 +322,7 @@ check("  ...while the form's own controls are still dropped",
       "Add to basket" not in ftext and "gift message" not in ftext
       and "\n2\n" not in ftext, ftext[:300])
 
-# The fetcher announced itself as a bot ("Athena/1.0 ..."), and a maker's own
+# The fetcher announced itself as a bot ("Intuition CAD/1.0 ..."), and a maker's own
 # product page answers that with 403 — the Pi 5 live run met it on the one
 # page that states the board's size. Drive the real fetch and read the header
 # it actually sent, not the constant.
@@ -344,7 +344,7 @@ finally:
     research.reset_reachability()
 check("a page is requested with a browser's User-Agent, not a bot's",
       _sent.get("ua", "").startswith("Mozilla/5.0")
-      and "Athena" not in _sent.get("ua", "")
+      and "Intuition CAD" not in _sent.get("ua", "")
       and "bot" not in _sent.get("ua", "").lower(), str(_sent))
 
 hits = research._search_hits(

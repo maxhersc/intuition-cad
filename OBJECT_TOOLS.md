@@ -6,7 +6,7 @@ the removal then lands as small ordered commits.
 
 ## 1. The rule
 
-Athena keeps tools that are **operations**, **mechanisms** and
+Intuition CAD keeps tools that are **operations**, **mechanisms** and
 **features**, and removes tools that **make or lay out one particular kind of
 object**.
 

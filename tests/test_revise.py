@@ -475,7 +475,7 @@ def drive(text):
     return calls
 
 
-# Athena's own CAD models directly: a parameter is a recorded number and no
+# Intuition CAD's own CAD models directly: a parameter is a recorded number and no
 # solid is recomputed from it, so with no recipe to replay (this session has
 # none) the edit is RESOLVED, said, and handed on rather than scripted.
 got = drive("make it 20 mm taller")

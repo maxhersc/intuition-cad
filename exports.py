@@ -116,10 +116,10 @@ def holds_design(sess: "design_session.DesignSession | None",
         # with nothing in it, and a design does not reopen from a file yet.
         held = ("holds no part right now" if not (state or {}).get("bodies")
                 else "is holding another design's part right now, not this one's")
-        return (f"Athena's CAD {held}. Send this design a message to rebuild "
+        return (f"The CAD kernel {held}. Send this design a message to rebuild "
                 "it, then export it.")
     if verdict.kind == design_session.UNKNOWN:
-        return "The part could not be read from Athena's CAD: " + verdict.detail
+        return "The part could not be read from the CAD kernel: " + verdict.detail
     return None
 
 
@@ -139,7 +139,7 @@ def export(fmt: object, *, sess: "design_session.DesignSession | None",
     """
     which = resolve(fmt)
     if which is None:
-        return Exported(False, f"Athena exports STEP, STL or 3MF, not "
+        return Exported(False, f"Intuition CAD exports STEP, STL or 3MF, not "
                                f"{str(fmt).strip()!r}.")
     if running:
         return Exported(False, "Wait for the run to finish, or stop it, "

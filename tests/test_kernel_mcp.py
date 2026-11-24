@@ -1,11 +1,11 @@
 """Condition K's MCP server, driven over stdio against the real kernel.
 
-`benchmark/kernel_mcp.py` is the bare CAD the benchmark compares Athena's
+`benchmark/kernel_mcp.py` is the bare CAD the benchmark compares Intuition CAD's
 tools with (`FRONTIER.md` §4.3), so two things matter and both are checked
 here by speaking MCP to it as a client would: it answers the protocol, and it
-is bare. A script cannot reach Athena's operations, and `state` carries none
-of the analysis the kernel computes for Athena's checks. If either leaked,
-B against K would stop measuring Athena's tools.
+is bare. A script cannot reach Intuition CAD's operations, and `state` carries none
+of the analysis the kernel computes for Intuition CAD's checks. If either leaked,
+B against K would stop measuring Intuition CAD's tools.
 
 SKIPS when no kernel is installed, which is a result and not a failure.
 """

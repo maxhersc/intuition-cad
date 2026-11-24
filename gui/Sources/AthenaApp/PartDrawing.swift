@@ -163,7 +163,7 @@ extension AppModel {
     }
 
     /// The part as seen, written to a file of the app's own: the live view on
-    /// Athena's CAD, else the latest picture.
+    /// Intuition CAD's CAD, else the latest picture.
     private func freezePart() -> String? {
         if selected?.latestMeshPath != nil, let image = partSnapshotter.image(),
            let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

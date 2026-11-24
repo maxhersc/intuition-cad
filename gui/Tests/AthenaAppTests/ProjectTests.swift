@@ -56,8 +56,8 @@ import Testing
     @Test func aFailedGitHubCallIsSaidOnItsSection() {
         let model = AppModel(live: false)
         model.apply(["kind": "git", "op": "pulls", "project": Self.folder, "ok": false,
-                     "message": "Athena isn't signed in to GitHub."])
-        #expect(model.git.problems[.pulls] == "Athena isn't signed in to GitHub.")
+                     "message": "Intuition CAD isn't signed in to GitHub."])
+        #expect(model.git.problems[.pulls] == "Intuition CAD isn't signed in to GitHub.")
         model.apply(["kind": "git", "op": "pulls", "project": Self.folder, "ok": true, "message": "",
                      "data": ["pulls": [["number": 4, "title": "Wide lid", "state": "open", "head": "wide-lid",
                                          "base": "main", "author": ["login": "sam"]]]]])

@@ -271,7 +271,7 @@ def format_summary(rows: list[dict]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`python edit_stream.py` — what you did with the edits Athena proposed."""
+    """`python edit_stream.py` — what you did with the edits Intuition CAD proposed."""
     import argparse
 
     parser = argparse.ArgumentParser(description=main.__doc__)

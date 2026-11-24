@@ -281,7 +281,7 @@ enum ProjectFiles {
         "DerivedData", "self_correction_logs", "Pods",
     ]
     /// A folder an earlier version exported a run into, straight inside the
-    /// project: the run id then the request. Athena's own working papers, not
+    /// project: the run id then the request. Intuition CAD's own working papers, not
     /// the person's files, so never offered. Exports now go into the hidden
     /// `.athena` folder, which the hidden-file rule already leaves out. The
     /// same pattern as `projects.py`'s `_RUN_FOLDER`; a test reads both.

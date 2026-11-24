@@ -4,9 +4,9 @@
 
 Writes one STEP per part into the folder. Every measurement kind gets a part
 built to pass it and one built to fail it, and each failing part fails for a
-reason written beside it. Nothing here imports Athena: the parts are made the
+reason written beside it. Nothing here imports Intuition CAD: the parts are made the
 way any CAD would make them, so the scorer is tested on geometry, not on
-Athena's way of building it.
+Intuition CAD's way of building it.
 
 The board and phone numbers are the example sheet's, so the fixtures and the
 sheets agree by construction; they are test geometry, not reference data.

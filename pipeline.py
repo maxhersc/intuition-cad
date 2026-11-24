@@ -1,5 +1,5 @@
 """
-Athena — multi-agent design pipeline harness.
+Intuition CAD — multi-agent design pipeline harness.
 
 This is the runtime that drives the ten agents in `agents/` through the exact
 pipeline they were written for:
@@ -2421,7 +2421,7 @@ def _envelope_check(ctx: PipelineContext, audience: str = "reviewer") -> str:
                 "document is measured here, so if the oversize is temporary, "
                 "carry on and re-read this after the boolean."
             )
-            # The first hinge built on Athena's own kernel (20261002_071405)
+            # The first hinge built on Intuition CAD's own kernel (20261002_071405)
             # was correct — three holes through the base, two through the
             # lid — and was cut off again two steps later: the plan's envelope
             # was the box alone, the knuckles stood 1.7 mm above it, and the
@@ -8498,11 +8498,11 @@ def try_parametric_edit(request: str,
         if replayed is not None:
             return replayed
 
-    # Said BEFORE a run is announced. Athena's own CAD models directly: a
+    # Said BEFORE a run is announced. Intuition CAD's own CAD models directly: a
     # parameter is a recorded number and no solid is recomputed from it, so
     # setting one changes nothing (CAD_BACKEND.md, decision 5). A recipe that
     # reads the parameter is replayed above; anything else is rebuilt.
-    emit("note", text=f"{edit.why}. Athena's own CAD cannot change one "
+    emit("note", text=f"{edit.why}. Intuition CAD's own CAD cannot change one "
                       f"parameter and recompute the part yet, so the part "
                       f"is being rebuilt with {edit.name} = {edit.new}.")
     return None

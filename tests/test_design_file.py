@@ -4,7 +4,7 @@ What is load-bearing:
 
   * A WRITE IS ATOMIC. A write that fails part way leaves the file that was
     there, byte for byte, and no temporary file behind it.
-  * A FILE IS READ DEFENSIVELY. A file from a newer Athena is refused with the
+  * A FILE IS READ DEFENSIVELY. A file from a newer Intuition CAD is refused with the
     version it needs; a file that is not JSON, not an object, missing its
     version, its id or its recipe, or holding a field of the wrong type each
     has a sentence for the user and never a traceback.
@@ -145,17 +145,17 @@ section("A file that cannot be trusted is refused with a sentence")
 
 bad = TMP / "Garbage.athena"
 bad.write_bytes(b"this is not json")
-check("a file that is not JSON", refuses(bad, "not an Athena design file"))
+check("a file that is not JSON", refuses(bad, "not an Intuition CAD design file"))
 check("a file that is not there", refuses(TMP / "Gone.athena", "is not there"))
 binary = TMP / "Binary.athena"
 binary.write_bytes(b"\xff\xfe\x00\x80")
 check("a file that is not text", refuses(binary, "could not be read"))
 listing = TMP / "List.athena"
 listing.write_text("[1, 2]")
-check("JSON that is not an object", refuses(listing, "not an Athena design file"))
+check("JSON that is not an object", refuses(listing, "not an Intuition CAD design file"))
 deep = TMP / "Deep.athena"
 deep.write_text("[" * 100000)
-check("JSON nested too deep to parse", refuses(deep, "not an Athena design file"))
+check("JSON nested too deep to parse", refuses(deep, "not an Intuition CAD design file"))
 
 try:
     df.read(make("Newer.athena", format=df.FORMAT_VERSION + 1))

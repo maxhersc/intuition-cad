@@ -13,7 +13,7 @@ It is never in `agents.AGENTS` otherwise.
 
 NAME = "scriptBuilderAgent"
 
-# On Athena's own CAD kernel (the only CAD since Fusion was removed), where a
+# On Intuition CAD's own CAD kernel (the only CAD since Fusion was removed), where a
 # material is one call.
 KERNEL_INSTRUCTIONS = """
 You are the scriptBuilderAgent, with ONE narrow job: give the existing bodies the

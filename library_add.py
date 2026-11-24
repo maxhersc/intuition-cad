@@ -1,4 +1,4 @@
-"""library_add.py: a new item for the user's own parts library, made by Athena.
+"""library_add.py: a new item for the user's own parts library, made by Intuition CAD.
 
 The Library page's + button and the `/part` command both come here with a
 person's words ("608-2RS bearing", "Arduino Nano"). The library's one rule
@@ -44,7 +44,7 @@ MAX_FACTS = 40
 #: Every user entry's id starts with this, so it can never take the id of a
 #: built-in entry added later.
 ID_PREFIX = "user-"
-LICENCE = ("Dimensions recorded as facts with this citation by Athena's research, "
+LICENCE = ("Dimensions recorded as facts with this citation by Intuition CAD's research, "
            "which checked that the page states each one; no text of the page is "
            "reproduced.")
 
@@ -151,7 +151,7 @@ def build_entry(description: str, facts: list, answer: dict, *, titles: dict[str
         return None, left_out, "The model's answer was not a JSON object."
     category = answer.get("category")
     if category not in pl.CATEGORIES:
-        return None, left_out, f"The model gave no category Athena knows ({category!r})."
+        return None, left_out, f"The model gave no category Intuition CAD knows ({category!r})."
     name = " ".join(str(answer.get("name") or "").split())[:160]
     if not name:
         return None, left_out, "The model gave the part no name."
@@ -241,7 +241,7 @@ def build_entry(description: str, facts: list, answer: dict, *, titles: dict[str
         "keepouts": [],
         "sources": sources,
         "notes": (" ".join(str(answer.get("notes") or "").split())[:600]
-                  + " Added by Athena's research from the pages cited; check a value "
+                  + " Added by Intuition CAD's research from the pages cited; check a value "
                     "against its page before relying on it.").strip(),
     }
     problems = pl.validate_entry(entry, lib.sources)
@@ -304,7 +304,7 @@ def make(description: str, *, research_fn=None, ask_model=None, progress=None,
     facts = [f for f in found.verified() if f.field][:MAX_FACTS]
     if not facts:
         read = len(found.read())
-        return Result(False, f"No page Athena could read states the dimensions of "
+        return Result(False, f"No page Intuition CAD could read states the dimensions of "
                              f"{description} ({read} page{'s' if read != 1 else ''} read), "
                              f"so nothing was added. Try the maker's part number.")
     titles = {s.url: s.title for s in found.sources if s.title}

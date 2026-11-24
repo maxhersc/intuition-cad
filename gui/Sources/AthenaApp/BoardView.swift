@@ -809,7 +809,7 @@ struct EmptyBoard: View {
                 .font(.title2.weight(.semibold))
             Text("Lay out what the part should be like: notes, photos, and 3D models of the "
                  + "project's parts, grouped in sections, with comments pinned on. Drag the dot on "
-                 + "any side to point one at another. Athena reads your words exactly and looks at the picture.")
+                 + "any side to point one at another. Intuition CAD reads your words exactly and looks at the picture.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 360)

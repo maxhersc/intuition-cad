@@ -21,7 +21,7 @@ The owner's answers (2026-11-10):
 4. Branches, with merging. How a merge of two designs works is still open
    (§6).
 5. Every real GitHub feature, done through GitHub, with the page drawing parts
-   in place of code so Athena controls the UX.
+   in place of code so Intuition CAD controls the UX.
 
 ## 1. What already exists
 
@@ -77,7 +77,7 @@ repositories in a temporary folder.
   a repository (the user's own) is used as it is.
 - **What is committed:** the `.athena` files and anything else the user keeps
   in the folder (photos, notes, `ATHENA.md`). **What is not:** the hidden
-  `.athena/` run folder and exports. Athena writes those lines into a
+  `.athena/` run folder and exports. Intuition CAD writes those lines into a
   `.gitignore` when it starts tracking, and adds lines to it, never removes
   any. Exports reach GitHub as release assets (§2), so there are no large
   binaries in history and no LFS in the first version.
@@ -92,7 +92,7 @@ repositories in a temporary folder.
   a replay of its recipe, about 6 s for the Pi 5 case). Switching is refused
   mid-run. If there are uncommitted changes, the app asks: commit them, take
   them along, or discard them.
-- **git ships inside Athena.app** (Q1), so a Mac without the Command Line
+- **git ships inside Intuition CAD.app** (Q1), so a Mac without the Command Line
   Tools works the same as one with them.
 - **Every accepted edit is a commit** (Q5), made locally on the current
   branch; pushing is never automatic.
@@ -103,15 +103,15 @@ repositories in a temporary folder.
   opens github.com/login/device, the user approves, and the app gets a user
   token. It is stored in the Keychain, never in `.env` or in the user's git
   config. A GitHub App, not an OAuth App, because the user picks which
-  repositories Athena can touch and the tokens expire and refresh. The device
+  repositories Intuition CAD can touch and the tokens expire and refresh. The device
   flow needs no client secret in the app. This is a separate sign-in from the
   model gateway's Google one (`SIGNIN.md`); one account system later is Q2.
 - **git uses the token through `GIT_ASKPASS`**, set only on the processes
-  Athena starts, so the user's own git setup is untouched.
+  Intuition CAD starts, so the user's own git setup is untouched.
 - **Everything else is the REST API** (`github_api.py`, plain HTTPS through
   `urllib`, no new dependency): repos, pulls, reviews, issues, releases,
   collaborators. Not `gh`, which the user may not have.
-- **Repositories are private by default** when Athena creates them.
+- **Repositories are private by default** when Intuition CAD creates them.
 - **Offline**: everything local (commit, branch, switch, history, merge) works.
   Sync and the GitHub sections say "Can't reach GitHub" and keep what they
   last fetched.
@@ -132,7 +132,7 @@ repositories in a temporary folder.
 - **Pointing at a face in a comment.** A PR review comment or an issue can
   carry picked faces. They are written into the comment's body as a short
   hidden marker (`faces.py`'s whitelist) under the text, so github.com shows
-  the text and Athena draws the face. The comment is anchored to the
+  the text and Intuition CAD draws the face. The comment is anchored to the
   `.athena` file, because GitHub anchors review comments to file lines.
 
 ## 6. Merging two designs (open, per the owner)
@@ -201,11 +201,11 @@ server (the way `test_baseline_run` fakes its MCP server).
 
 ## 9. The owner's answers to the questions (2026-11-10)
 
-- **Q1. git on the user's Mac: ship it inside Athena.app.** A git build
+- **Q1. git on the user's Mac: ship it inside Intuition CAD.app.** A git build
   (about 30 MB) goes in the app bundle, and `git_repo.py` always runs that
   one, never `/usr/bin/git`, so behaviour is the same on every Mac and nobody
   is asked to install the Command Line Tools. Consequences: the bundled git is
-  updated with Athena's releases (git security fixes become Athena releases);
+  updated with Intuition CAD's releases (git security fixes become Intuition CAD releases);
   it is signed and notarized with the app; development runs from a checkout
   use `AI_CAD_GIT` if set, else the system git. Where the build comes from
   (Homebrew's bottle, a build of our own in CI) is decided in slice 1.
@@ -223,10 +223,10 @@ server (the way `test_baseline_run` fakes its MCP server).
   commands and `library_page.py`, keeping `library_add` for `/part`.
 - **Q4. The GitHub App's registration.** For a Mac app to sign in to GitHub,
   it must be registered on github.com once, by the company, as a "GitHub App".
-  That registration gives it the name users see on the "Authorize Athena?"
+  That registration gives it the name users see on the "Authorize Intuition CAD?"
   screen, the permissions it asks for (repository contents, pull requests,
   issues) and a client id the app ships with. It takes about ten minutes in
-  github.com's settings. Decided default: register it as **Athena**, under a
+  github.com's settings. Decided default: register it as **Intuition CAD**, under a
   GitHub organization that owns the product, not a personal account, so it
   can be handed over. Needed before slice 3; slices 1 and 2 need no GitHub.
 - **Q5. Commit by itself: yes.** Every accepted edit (agent run, fast path,
@@ -238,7 +238,7 @@ server (the way `test_baseline_run` fakes its MCP server).
   commits into one row per working session ("12 edits to Lid plate, 10:02 to
   10:40"), opened on click; a commit the user or the AI made with a message
   of its own is always a row of its own. Changes then usually shows nothing
-  uncommitted, except files the user changed outside Athena. A design in a
+  uncommitted, except files the user changed outside Intuition CAD. A design in a
   project that is not a repository is not committed (no repository is
   created without asking).
 
@@ -270,7 +270,7 @@ Not done:
   for `vendor/git/bin/git` first, but nothing puts one there: the system git
   is used.
 - **GitHub sign-in uses the `gh` command line's token** until the GitHub App
-  is registered (Q4); no device flow, no Keychain item of Athena's own.
+  is registered (Q4); no device flow, no Keychain item of Intuition CAD's own.
 - **Merges are git's text merge**, with mine/theirs per design on a conflict.
   The merged recipe is not yet built on a copy before it is committed (§6,
   step 1), and there is no recipe-aware merge driver (step 3).

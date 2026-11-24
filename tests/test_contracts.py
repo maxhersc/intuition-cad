@@ -772,8 +772,8 @@ LOCAL = ({p.stem for p in ROOT.glob("*.py")} | {"agents", "tests", "benchmark"}
 import sys as _sys  # noqa: E402
 
 #: Modules FreeCAD's own Python provides. Only scripts that run INSIDE a
-#: `freecadcmd` import them (the benchmark's fixture builder); Athena's Python
-#: never can, so they are no requirement of Athena's.
+#: `freecadcmd` import them (the benchmark's fixture builder); Intuition CAD's Python
+#: never can, so they are no requirement of Intuition CAD's.
 FREECAD_SIDE = {"FreeCAD", "Part", "Mesh"}
 
 unlisted = set()
@@ -1639,12 +1639,12 @@ check("the reviewer grows an outer size too small for its cavities, never asks",
       and "derived from the cavities and the walls" in _dra.INSTRUCTIONS)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("the benchmark's scorer shares no code with Athena's judgement")
-# FRONTIER.md §4.4: if parts were scored by design_checks, Athena would win by
+section("the benchmark's scorer shares no code with Intuition CAD's judgement")
+# FRONTIER.md §4.4: if parts were scored by design_checks, Intuition CAD would win by
 # grading its own homework. So nothing under benchmark/ may import the checks,
 # the agents, the catalog, the plan repairs or the kernel's own code (whose
 # state export computes what the checks read), and the measuring script, which
-# runs inside FreeCAD, imports nothing of Athena's at all. The scorer may ask
+# runs inside FreeCAD, imports nothing of Intuition CAD's at all. The scorer may ask
 # `kernel_client` where FreeCAD is; that is all.
 _JUDGEMENT = {"design_checks", "agents", "pipeline", "fusion_actions",
               "plan_repair", "athena_kernel", "kernel", "design_knowledge",
@@ -1668,15 +1668,15 @@ check("the benchmark package has its scorer and measurer",
       {"scorer", "measure"} <= {p.stem for p in _bench})
 for _path in _bench:
     _used = _imports(_path)
-    check(f"benchmark/{_path.name} imports none of Athena's judgement",
+    check(f"benchmark/{_path.name} imports none of Intuition CAD's judgement",
           not (_used & _JUDGEMENT), sorted(_used & _JUDGEMENT))
-check("the measuring script imports nothing of Athena's",
+check("the measuring script imports nothing of Intuition CAD's",
       not (_imports(ROOT / "benchmark" / "measure.py") & _ATHENA),
       sorted(_imports(ROOT / "benchmark" / "measure.py") & _ATHENA))
-check("the scorer takes only the FreeCAD binary's location from Athena",
+check("the scorer takes only the FreeCAD binary's location from Intuition CAD",
       _imports(ROOT / "benchmark" / "scorer.py") & _ATHENA == {"kernel_client"},
       sorted(_imports(ROOT / "benchmark" / "scorer.py") & _ATHENA))
-check("the fixture parts are built without Athena too",
+check("the fixture parts are built without Intuition CAD too",
       not (_imports(ROOT / "tests" / "_benchmark_fixtures.py") & _ATHENA))
 
 

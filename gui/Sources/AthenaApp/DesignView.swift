@@ -189,7 +189,7 @@ struct DesignPane: View {
     }
 }
 
-/// The part on Athena's own CAD: turn it with two fingers (shift: slide it),
+/// The part on Intuition CAD's own CAD: turn it with two fingers (shift: slide it),
 /// pinch to zoom, double-click to reset, click an edge to see its size.
 struct DesignPartView: View {
     @Environment(AppModel.self) private var model

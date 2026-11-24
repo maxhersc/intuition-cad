@@ -1,11 +1,11 @@
 // swift-tools-version: 6.2
-// The Athena Mac app. A SwiftPM package so it builds from the terminal;
+// The Intuition CAD Mac app. A SwiftPM package so it builds from the terminal;
 // `build-app.sh` wraps the executable into a real .app bundle and compiles the
 // Icon Composer icon into it.
 import PackageDescription
 
 let package = Package(
-    name: "Athena",
+    name: "Intuition CAD",
     platforms: [.macOS(.v26)],
     targets: [
         .executableTarget(
@@ -25,7 +25,7 @@ let package = Package(
             path: "Tests/AthenaAppTests",
             // part-mesh.json is a real mesh from the kernel: a mug with a
             // handle standing on a coaster, two bodies. athena-cad-glyph.png
-            // is the picture the Athena CAD mark was drawn from.
+            // is the picture the Intuition CAD CAD mark was drawn from.
             resources: [.copy("demo-run.jsonl"), .copy("part-mesh.json"),
                         .copy("athena-cad-glyph.png")],
             swiftSettings: [.defaultIsolation(MainActor.self)]

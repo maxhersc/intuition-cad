@@ -10,7 +10,7 @@ Every case here is a real regression. The first build capped the width at
     window — "it doesn't adapt to the size of the window fully";
   * and the cap lied to `wordmark()`, which asks whether the single-line
     banner fits. At 96 the answer was always no, so a terminal wide enough to
-    hold `PROJECT ATHENA` on one line still got the stacked version.
+    hold `INTUITION CAD` on one line still got the stacked version.
 
 The overflow check is the load-bearing one, and it is asserted on the RENDERED
 line rather than on the arithmetic that produced it: the bug was never in the
@@ -106,7 +106,8 @@ check("  ...and it actually reaches near the edge",
 
 section("the banner sets on one line only when one line fits")
 single_w = len(tui._render_word(tui.WORDMARK)[0])
-check("the single-line banner is measured, not guessed", single_w > 96, f"{single_w}")
+check("the single-line banner is measured, not guessed",
+      single_w + tui._INDENT > 80, f"{single_w}")
 check("  and sets on one line at exactly its own width",
       len(tui.wordmark(width=single_w + tui._INDENT)) == tui._BANNER_ROWS)
 # ONE FACE. A compact four-row face was tried, to force one line at 80, and

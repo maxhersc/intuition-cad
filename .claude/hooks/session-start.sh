@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs Athena's Python dependencies so Claude Code can actually run the
+# Installs Intuition CAD's Python dependencies so Claude Code can actually run the
 # software (tests/run_tests.py, pipeline.py --demo) rather than only reading
 # it. CLAUDE.md's own words: "A fresh clone must pip install -r
 # requirements.txt first" — this hook is what makes that true automatically,
@@ -12,7 +12,7 @@ cd "${CLAUDE_PROJECT_DIR:-.}"
 
 PYTHON_BIN="$(command -v python3 || command -v python || true)"
 if [ -z "$PYTHON_BIN" ]; then
-  echo "session-start: no python3/python on PATH — Athena needs Python 3.11+, skipping dependency install." >&2
+  echo "session-start: no python3/python on PATH — Intuition CAD needs Python 3.11+, skipping dependency install." >&2
   exit 0
 fi
 
@@ -33,10 +33,10 @@ import importlib.util
 missing = [m for m in ("anthropic", "openai", "dotenv", "rich") if importlib.util.find_spec(m) is None]
 if missing:
     raise SystemExit(f"session-start: still missing required modules after install: {missing}")
-print("session-start: Athena's required dependencies (anthropic, openai, python-dotenv, rich) are installed.")
+print("session-start: Intuition CAD's required dependencies (anthropic, openai, python-dotenv, rich) are installed.")
 for m in ("prompt_toolkit", "PIL"):
     if importlib.util.find_spec(m) is None:
-        print(f"session-start: optional dependency {m!r} not installed — Athena degrades gracefully without it.")
+        print(f"session-start: optional dependency {m!r} not installed — Intuition CAD degrades gracefully without it.")
 PYEOF
 
 # .env is gitignored (it holds ANTHROPIC_API_KEY) so it never exists on a
@@ -56,8 +56,8 @@ else
   echo "session-start: no ANTHROPIC_API_KEY found (env var or .env) — add one before running python3 pipeline.py for real."
 fi
 
-# Every design is built in Athena's own CAD kernel (Fusion was removed on
-# 2026-11-11). It is a headless FreeCAD 1.1 that Athena starts itself; the
+# Every design is built in Intuition CAD's own CAD kernel (Fusion was removed on
+# 2026-11-11). It is a headless FreeCAD 1.1 that Intuition CAD starts itself; the
 # kernel test modules skip when none is installed.
 if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; then
   "$PYTHON_BIN" -c "import kernel_client as k; f = k.find_kernel(); print('session-start: CAD kernel found at ' + str(f) if f else 'session-start: no CAD kernel found — ' + k.install_hint())" 2>/dev/null || true

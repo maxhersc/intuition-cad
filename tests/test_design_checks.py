@@ -3527,7 +3527,7 @@ check("  ...and the exclusion comes from the catalog, not a list written here",
 check("an engraved label is not read as a body",
       _bodies([
           "1. [extrude_rectangle] Extrude a plate -> body 'Block'.",
-          "2. [emboss_text] Engrave 'Athena' 0.6 deep on the top face of 'Block'.",
+          "2. [emboss_text] Engrave 'Intuition CAD' 0.6 deep on the top face of 'Block'.",
       ]) == [])
 check("a body-MAKING step is never judged as a consumer",
       _bodies(["1. [revolve_outline] Revolve the half-profile -> body 'MugBody'."]) == [],

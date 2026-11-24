@@ -69,12 +69,12 @@ struct Item: Identifiable, Codable, Hashable {
     enum Kind: String, Codable {
         /// What the user wrote. `image` is the photo they attached.
         case user
-        /// Athena's prose — a chat reply, the run's closing summary.
+        /// Intuition CAD's prose — a chat reply, the run's closing summary.
         case text
         /// A pipeline run, drawn as the stage card.
         case run
-        /// The part as it now stands. `image` is Athena's own copy of the
-        /// latest picture; `mesh`, on Athena's own CAD, is its copy of the
+        /// The part as it now stands. `image` is Intuition CAD's own copy of the
+        /// latest picture; `mesh`, on Intuition CAD's own CAD, is its copy of the
         /// triangles the part is drawn from, and is shown in its place.
         case render
         /// A clarifying question; `answered` once the user has replied.
@@ -300,11 +300,11 @@ enum ExportFormat: String, CaseIterable, Identifiable {
 
 // MARK: - App state
 
-/// The CAD a run builds in, from the bridge's `ready` event: always Athena's
+/// The CAD a run builds in, from the bridge's `ready` event: always Intuition CAD's
 /// own (`kernel`). Fusion was removed (CAD_BACKEND.md section 11).
 struct CADStatus: Equatable {
     var backend = "kernel"
-    /// Whether Athena's own CAD is on this machine at all.
+    /// Whether Intuition CAD's own CAD is on this machine at all.
     var kernelFound = false
     /// Where to put it, when it is not.
     var hint = ""
@@ -466,7 +466,7 @@ final class AppModel {
     /// otherwise, so nothing warns before it has answered.
     var hasVision = true
     var root = ""
-    /// Help > Welcome to Athena replays the onboarding.
+    /// Help > Welcome to Intuition CAD replays the onboarding.
     var showWelcome = false
 
     var keepAwake: Bool {
@@ -511,15 +511,30 @@ final class AppModel {
 
     // MARK: Settings the bridge is launched with
 
+    /// A file the release build carries inside the app (`gui/make-release.sh`):
+    /// `Resources/athena` is the Python half, `Resources/python` its
+    /// interpreter. Nil in a development build, which points at a checkout.
+    static func bundledResource(_ relative: String) -> String? {
+        guard let resources = Bundle.main.resourceURL else { return nil }
+        let path = resources.appendingPathComponent(relative).path
+        return FileManager.default.fileExists(atPath: path) ? path : nil
+    }
+
+    /// What the person chose in Settings wins, then the copy inside the app,
+    /// then the checkout a development build was made from.
     var projectPath: String {
         let stored = UserDefaults.standard.string(forKey: "projectPath") ?? ""
         if !stored.isEmpty { return (stored as NSString).expandingTildeInPath }
+        if let bundled = Self.bundledResource("athena/gui_bridge.py") {
+            return (bundled as NSString).deletingLastPathComponent
+        }
         return Bundle.main.object(forInfoDictionaryKey: "AthenaProjectPath") as? String ?? ""
     }
 
     var pythonPath: String {
         let stored = UserDefaults.standard.string(forKey: "pythonPath") ?? ""
         if !stored.isEmpty { return (stored as NSString).expandingTildeInPath }
+        if let bundled = Self.bundledResource("python/bin/python3") { return bundled }
         return Bundle.main.object(forInfoDictionaryKey: "AthenaPython") as? String ?? "/usr/bin/python3"
     }
 
@@ -533,7 +548,7 @@ final class AppModel {
         bridge.send(Self.cadRequest)
     }
 
-    /// Sent each time the pipeline starts: build in Athena's own CAD. There is
+    /// Sent each time the pipeline starts: build in Intuition CAD's own CAD. There is
     /// no picker; the pipeline refuses on a Mac without the kernel, and its
     /// reason arrives as a notice.
     static let cadRequest: [String: Any] = ["cmd": "backend", "which": "kernel"]
@@ -561,7 +576,7 @@ final class AppModel {
         return command
     }
 
-    /// Called when a design is selected. Only on Athena's own CAD (a design
+    /// Called when a design is selected. Only on Intuition CAD's own CAD (a design
     /// built in Fusion stays in its Fusion document), only between runs, and
     /// only once per design per launch.
     func openSelectedIfNeeded() {
@@ -607,13 +622,13 @@ final class AppModel {
         bridge.send(["cmd": "library_mesh", "id": id])
     }
 
-    /// Have Athena research a part and add it to the user's own library.
+    /// Have Intuition CAD research a part and add it to the user's own library.
     func addLibraryItem(_ description: String) {
         let words = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         library.composing = false
         if library.adding != nil {
-            library.outcome = (false, "Athena is still adding \(library.adding ?? "a part"). Wait for it to finish.")
+            library.outcome = (false, "Intuition CAD is still adding \(library.adding ?? "a part"). Wait for it to finish.")
             return
         }
         guard busySession == nil else {
@@ -1064,7 +1079,7 @@ final class AppModel {
     }
 
     /// Drag `dragged` onto `target`: it takes the target's place. Purely a
-    /// display order kept in Athena's own data: no folder is renamed or moved.
+    /// display order kept in Intuition CAD's own data: no folder is renamed or moved.
     /// Dragging while a computed sort is on first freezes the order that is
     /// on screen as the custom one, so the result is what the user saw.
     func moveProject(_ dragged: Project.ID, onto target: Project.ID) {
@@ -1090,7 +1105,7 @@ final class AppModel {
         scheduleSave()
     }
 
-    /// Take the project out of Athena. The folder on disk is never touched.
+    /// Take the project out of Intuition CAD. The folder on disk is never touched.
     /// Its designs either stay (unfiled) or go with it; a design that is
     /// running is always kept, since it cannot be deleted mid-run.
     func removeProject(_ id: Project.ID, deleteDesigns: Bool) {
@@ -1493,7 +1508,7 @@ final class AppModel {
     /// the second copy failed, and the part on screen stayed the old one.
     private static func unique() -> String { String(UUID().uuidString.prefix(6)) }
 
-    /// Copy Fusion's render into Athena's own folder: the pipeline overwrites
+    /// Copy Fusion's render into Intuition CAD's own folder: the pipeline overwrites
     /// `latest_render.png` on every build, and the conversation should keep
     /// showing what each run actually made.
     private func addRender(_ i: Int, from path: String) {
@@ -1520,7 +1535,7 @@ final class AppModel {
         }
     }
 
-    /// Keep Athena's own copy of the part's triangles on the run's render
+    /// Keep Intuition CAD's own copy of the part's triangles on the run's render
     /// item. The bridge overwrites its file on every change, so the copy is
     /// what lets an older design still show its part, and a new path per
     /// mesh is what tells the view it has something new to draw.

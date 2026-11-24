@@ -1,4 +1,4 @@
-"""project_rules.py — ATHENA.md and the answers Athena remembers (MAX-55).
+"""project_rules.py — ATHENA.md and the answers Intuition CAD remembers (MAX-55).
 
 What is load-bearing:
 

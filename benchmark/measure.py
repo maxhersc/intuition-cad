@@ -6,7 +6,7 @@
 from the file the job names, because `freecadcmd` prints its banner on
 stdout. Everything here is FreeCAD's own `Part` API on `Part.read(step)`:
 nothing from `kernel/athena_kernel`, nothing from the harness. Written fresh,
-on purpose, so Athena is not graded by its own measurements (`BENCHMARK.md`).
+on purpose, so Intuition CAD is not graded by its own measurements (`BENCHMARK.md`).
 
 Four primitives do the work:
 

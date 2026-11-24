@@ -73,7 +73,7 @@ Do NOT write Fusion code and do NOT change geometry — only choose the material
 """
 
 
-#: The materials Athena's own kernel knows (`kernel/athena_kernel/ops.py`,
+#: The materials Intuition CAD's own kernel knows (`kernel/athena_kernel/ops.py`,
 #: MATERIALS). `tests/test_kernel_pipeline.py` holds every name here to one
 #: the kernel accepts, so the planner cannot be told to pick a material the
 #: next agent is then refused.
@@ -88,7 +88,7 @@ so the next agent can apply it directly — e.g. "Aluminum", "ABS Plastic",
 "Steel, Mild", "Plastic - Glossy (Yellow)"."""
 assert _FUSION_PICK in _BASE
 
-# Athena's own CAD kernel is the only CAD (Fusion was removed, CAD_BACKEND.md
+# Intuition CAD's own CAD kernel is the only CAD (Fusion was removed, CAD_BACKEND.md
 # section 11): the planner picks from the names `ops.set_material` knows.
 INSTRUCTIONS = _BASE.replace(
     _FUSION_PICK,

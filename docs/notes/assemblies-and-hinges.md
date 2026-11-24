@@ -1,4 +1,4 @@
-# Athena design notes — assemblies-and-hinges
+# Intuition CAD design notes — assemblies-and-hinges
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 

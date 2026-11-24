@@ -20,7 +20,7 @@ import os
 import re
 from pathlib import Path
 
-from _harness import check, report, section
+from _harness import ROOT, check, report, section
 
 import kernel_client
 
@@ -35,7 +35,7 @@ check("it names the protocol version", INFO.get("protocol") == 1, INFO)
 check("it keeps its settings in its OWN folder, not a FreeCAD the user has",
       str(INFO.get("settings", "")).startswith(str((TMP / "home").resolve()))
       or str(INFO.get("settings", "")).startswith(str(TMP / "home")), INFO)
-check("it names its own Python, which is not Athena's",
+check("it names its own Python, which is not Intuition CAD's",
       str(INFO.get("python", "")).startswith("3.") and INFO.get("pid"), INFO)
 
 
@@ -2801,9 +2801,20 @@ if _os_pat is None:
 else:
     os.environ["AI_CAD_BACKEND"] = _os_pat
 
+# FreeCAD's embedded Python ignores PYTHONPYCACHEPREFIX, so kernel/main.py
+# applies it; without that the release app has bytecode written into it.
+_pyc = list((TMP / "home" / "pycache").rglob("*.pyc"))
+check("the kernel's bytecode goes to its cache folder beside the settings",
+      len(_pyc) > 10, f"{len(_pyc)} files")
+# (a checkout may hold older ones from before this; only a new one counts)
+_kernel_started = TMP.stat().st_mtime
+check("and none is written beside the kernel's own source",
+      not [f for f in (ROOT / "kernel").rglob("*.cpython-311.pyc")
+           if f.stat().st_mtime >= _kernel_started])
+
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
 check("no operation took longer than a minute",
       all(took < 60 for took, _ in SLOW), SLOW)
 
-raise SystemExit(report(min_checks=460))
+raise SystemExit(report(min_checks=462))

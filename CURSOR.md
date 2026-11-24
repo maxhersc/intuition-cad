@@ -1,4 +1,4 @@
-# What makes Cursor valuable, and which of it Athena can actually have
+# What makes Cursor valuable, and which of it Intuition CAD can actually have
 
 > **2026-10-23:** written in the Fusion era, when a user wrote one brief and
 > waited. Items 1, 2 and 7 of Part 4 are built (`revise.py`, `rewind`/`amend`,
@@ -6,7 +6,7 @@
 > environment. The plan from here, and where it departs from Part 5, is
 > `FRONTIER.md` §6.10.
 
-Cursor is worth studying here not because Athena should look like an IDE, but
+Cursor is worth studying here not because Intuition CAD should look like an IDE, but
 because Cursor solved the *same* problem this repo keeps writing sections
 about: a language model that is right often enough to be useful and wrong
 often enough to be dangerous, driving a real artifact a user cares about.
@@ -15,12 +15,12 @@ decisions about where the model sits relative to the artifact, the human, and
 the clock.
 
 This document separates those decisions from the features that advertise them,
-then says — file by file — what Athena already has, what it does not, and what
+then says — file by file — what Intuition CAD already has, what it does not, and what
 it would cost to close each gap.
 
 **Method.** Web research on Cursor's published architecture and on the 2026
 rules/memories/background-agent surface (sources at the bottom), plus a read of
-this checkout at `11e7b2c`. Every claim about Athena below is cited to a line.
+this checkout at `11e7b2c`. Every claim about Intuition CAD below is cited to a line.
 
 ---
 
@@ -126,17 +126,17 @@ extension-shaped competitors could not follow.
 
 ## Part 2 — Two differences that change every recommendation
 
-Before mapping: two ways Athena is *not* Cursor. Ignoring either produces
+Before mapping: two ways Intuition CAD is *not* Cursor. Ignoring either produces
 plausible advice that would make this system worse.
 
 ### The inner loop is three orders of magnitude slower
 
-Cursor's Tab loop is ~300 ms. Athena's agent call is **60–1000 s**, measured
+Cursor's Tab loop is ~300 ms. Intuition CAD's agent call is **60–1000 s**, measured
 (`CLAUDE.md`, "The loop has to close"), and a Fusion round-trip sits on top of
 it. Observed builds take 36–61 minutes and get abandoned before the inspector.
 
 So **every Cursor affordance that assumes cheap iteration must be re-founded on
-something in Athena that is actually cheap.** "Let the user try again" is not
+something in Intuition CAD that is actually cheap.** "Let the user try again" is not
 advice here; it costs an hour. The good news is that parametric CAD has
 something Cursor would kill for — see the parametric-edit section, which is the
 central recommendation in this document.
@@ -144,7 +144,7 @@ central recommendation in this document.
 ### The user probably cannot read the diff
 
 Cursor's user is a programmer who reads the diff, which is what makes
-accept/reject a real review. Athena's user describes a part in plain English and
+accept/reject a real review. Intuition CAD's user describes a part in plain English and
 may never have seen the Fusion API.
 
 So the accept/reject surface **cannot be the generated Python**. It has to be
@@ -160,7 +160,7 @@ first-class objects, which makes this cheaper than it sounds.
 
 **Cursor:** every request is a diff against a live artifact.
 
-**Athena today:** every request is a fresh generation into an empty document,
+**Intuition CAD today:** every request is a fresh generation into an empty document,
 including the ones that are explicitly edits.
 
 The chain is short and worth reading in order:
@@ -184,7 +184,7 @@ still open in its own tab, untouched, beside a new one that is a different
 part that happens to be taller.
 
 This is Cursor's core value proposition inverted. And it is not a small
-efficiency loss: it is *the* reason a Athena session cannot converge. Design is
+efficiency loss: it is *the* reason a Intuition CAD session cannot converge. Design is
 iterative, each iteration costs 36–61 minutes, and iteration N+1 does not build
 on iteration N.
 
@@ -216,11 +216,11 @@ in `run_pipeline`. Days, not weeks. **Payoff:** the highest in this document.
 
 ---
 
-### 3.2 Retrieval over the artifact — Athena has the index and does not use it as one
+### 3.2 Retrieval over the artifact — Intuition CAD has the index and does not use it as one
 
 **Cursor:** embeddings over the repo; relevant slices selected per request.
 
-**Athena today:** `llm.format_state_for_prompt` (`llm.py:659`) is genuinely
+**Intuition CAD today:** `llm.format_state_for_prompt` (`llm.py:659`) is genuinely
 good — bodies with volumes, bounding boxes, `bbox_fill`, `top_opening_mm2`,
 `through_holes`, `max_overhang_deg`, sketches, **parameters with their
 expressions**, fillet radii, and the timeline with the middle elided. That is a
@@ -232,7 +232,7 @@ dimension", or "what did the fillet step actually select". And because §3.1
 starts every run in an empty document, on most runs there is nothing in it to
 retrieve from anyway.
 
-The honest framing: **Athena does not need embeddings.** A Fusion design is a
+The honest framing: **Intuition CAD does not need embeddings.** A Fusion design is a
 few dozen named entities with typed relationships — it is a *database*, not a
 corpus. Vector search is what you use when you have no schema; here there is
 one.
@@ -253,11 +253,11 @@ one.
 
 ---
 
-### 3.3 Verification before the human sees it — Athena is closest here
+### 3.3 Verification before the human sees it — Intuition CAD is closest here
 
 **Cursor:** Shadow Workspace + LSP/linter loop.
 
-**Athena today:** genuinely comparable, and in one respect ahead.
+**Intuition CAD today:** genuinely comparable, and in one respect ahead.
 
 - `llm.check_script` (`llm.py:1186`) is the linter: AST parse, undefined names
   with a did-you-mean, `adsk.core.val_deg` typos, nested-helper double
@@ -271,7 +271,7 @@ one.
   Cursor at all** — arithmetic over the plan and over the built geometry, whose
   blocking findings the harness refuses to overrule. Cursor has nothing that
   checks whether the code is *good*, only whether it *compiles*. This is
-  Athena's genuine advantage and should not be traded away for anything on this
+  Intuition CAD's genuine advantage and should not be traded away for anything on this
   list.
 
 **The gap is the shadow workspace itself.** Every script runs in the user's
@@ -344,11 +344,11 @@ asks `shadow.preview` before it asks `build_rewind`.
 
 ---
 
-### 3.4 Accept/reject — **Athena has no human checkpoint at all**
+### 3.4 Accept/reject — **Intuition CAD has no human checkpoint at all**
 
 **Cursor:** diff shown, accept or reject per hunk, undo always available.
 
-**Athena today:** the user types a brief and waits. The only controls are
+**Intuition CAD today:** the user types a brief and waits. The only controls are
 `/stop` (`tui.py:1502`) and answering a question an agent chose to ask via
 `pause`. The user cannot see the plan before an hour is spent building it,
 cannot approve or edit it, and cannot revert the result.
@@ -450,7 +450,7 @@ length and angle sinks, so the enforcement machinery is in place.
 
 **Cursor:** `.cursor/rules/*.mdc`, `AGENTS.md`, auto-extracted memories.
 
-**Athena today:** `agents/design_knowledge.py` is excellent and is **entirely
+**Intuition CAD today:** `agents/design_knowledge.py` is excellent and is **entirely
 vendor-owned** — ergonomic clearances, family dimension tables, process rules,
 the D1–D9 rubric, `FUNCTIONAL_FIT`, all in the repo, all identical for every
 user. A user with a Bambu A1, a 0.4 mm nozzle, a no-supports rule, and a
@@ -484,11 +484,11 @@ let them be overridden.
 
 ---
 
-### 3.7 Owning the environment — Athena already made this call
+### 3.7 Owning the environment — Intuition CAD already made this call
 
 **Cursor:** forked VS Code.
 
-**Athena:** ships a Fusion add-in (`fusion_addin/ai_CAD_action_runner/`) that
+**Intuition CAD:** ships a Fusion add-in (`fusion_addin/ai_CAD_action_runner/`) that
 runs arbitrary Python on Fusion's main thread and reads geometry back. That is
 the same bet, correctly placed. The bridge can already do everything §3.2–3.5
 need: create documents, read selection, walk dependencies, recompute. Nothing
@@ -545,7 +545,7 @@ Cursor's actual product, expressed in CAD.
   one. That decision is right and Cursor is not a counter-example — its users
   read the diff because they are programmers.
 - **Background agents.** Cursor's run against a repo, which is cheap to branch
-  and merge. Athena's would run against a single Fusion document on the user's
+  and merge. Intuition CAD's would run against a single Fusion document on the user's
   machine, which is neither. Two agents on one `fusion_request.json` is the
   exact race `CLAUDE.md` warns about for the add-in directory rename.
 - **Speed at the cost of the checks.** `design_checks.py` is the thing Cursor

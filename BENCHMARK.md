@@ -15,15 +15,15 @@ they share is an exported solid. K, B and B2 export with the kernel's own
 `export` request; A exports from Fusion. An edit brief is scored from two
 STEPs: the starting part and the result.
 
-**The scorer is two files and shares no code with Athena's judgement:**
+**The scorer is two files and shares no code with Intuition CAD's judgement:**
 
 - `benchmark/scorer.py` reads a sheet, validates it, and runs the measuring
   script in a *fresh one-shot `freecadcmd` process* with its own settings
   folder. It imports the standard library and `kernel_client.find_kernel`
-  (to locate the binary). Nothing else from Athena.
+  (to locate the binary). Nothing else from Intuition CAD.
 - `benchmark/measure.py` runs inside that process and uses only FreeCAD's own
   `Part` API on `Part.read(step)`. It never loads `kernel/athena_kernel`, so
-  neither Athena's operations nor its state export (which computes things the
+  neither Intuition CAD's operations nor its state export (which computes things the
   checks read: overhangs, tangent edges, footprints) are involved.
 
 `test_contracts` gets one more pin: neither file imports `design_checks`,
@@ -278,11 +278,11 @@ Three tools, over `kernel_client`:
   body list.
 - **`state`**: bodies (name, volume, exact bounding box, solid or not, face
   and edge counts) and nothing derived: the kernel's full state carries
-  Athena's own analysis (overhang, tangent edges, footprints), which a bare
+  Intuition CAD's own analysis (overhang, tangent edges, footprints), which a bare
   CAD would not give, so the server passes a fixed subset of it.
 - **`render`**: the iso view as an MCP image.
 
-**The one kernel change:** the kernel's script namespace includes Athena's
+**The one kernel change:** the kernel's script namespace includes Intuition CAD's
 operations (`ops`, `assembly`, `helpers`), which are the catalog's kernel
 half. K must not have them. `execute_script` gains `bare: true`, which runs
 the script with `App`, `Part`, `math` and the four body calls the document

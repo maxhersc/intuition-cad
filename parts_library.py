@@ -31,14 +31,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent / "parts"
-#: The user's own library: items they asked Athena to add (`library_add.py`),
+#: The user's own library: items they asked Intuition CAD to add (`library_add.py`),
 #: kept on this Mac rather than in any one project. `AI_CAD_USER_PARTS`
 #: relocates it, and the test suite points it at an empty folder.
 USER_PARTS_ENV = "AI_CAD_USER_PARTS"
 
 
 def user_parts_dir() -> Path:
-    """Where the user's own entries live (`USER_PARTS_ENV`, else Athena's
+    """Where the user's own entries live (`USER_PARTS_ENV`, else Intuition CAD's
     support folder)."""
     named = os.environ.get(USER_PARTS_ENV)
     if named:
@@ -463,7 +463,7 @@ class Library:
     #: Entry ids that came from the project folder, not the built-in set.
     private: set[str] = field(default_factory=set)
     #: Entry ids from the user's own library (`user_parts_dir`): added by the
-    #: user through Athena, on this Mac, in no project.
+    #: user through Intuition CAD, on this Mac, in no project.
     mine: set[str] = field(default_factory=set)
 
 
@@ -669,7 +669,7 @@ def render_entry(lib: Library, eid: str) -> str:
     if eid in lib.private:
         lines.append("From this project's own parts folder (private to the project).")
     if eid in lib.mine:
-        lines.append("From the user's own library: added through Athena, from the sources below.")
+        lines.append("From the user's own library: added through Intuition CAD, from the sources below.")
     if e.get("status") == "proposed":
         lines.append("STATUS PROPOSED: this part is known by name and has NO numbers in the library. "
                      "Nothing here may be used as a dimension.")

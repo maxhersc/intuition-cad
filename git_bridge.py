@@ -480,13 +480,13 @@ class GitBridge:
         try:
             data = json.loads(text or "")
         except ValueError:
-            return False, None, "That version of the file is not a design Athena can read.", blob
+            return False, None, "That version of the file is not a design Intuition CAD can read.", blob
         recipe = data.get("recipe") if isinstance(data, dict) else None
         if not isinstance(recipe, list) or not recipe:
             return False, None, "That version has no part yet.", blob
         kernel = self.bridge._preview_kernel()
         if kernel is None:
-            return False, None, "Past versions are drawn by Athena's own CAD, which isn't installed.", blob
+            return False, None, "Past versions are drawn by Intuition CAD's own CAD, which isn't installed.", blob
         sess = design_session.DesignSession(
             id=f"git-{blob[:16]}", brief=data.get("brief") or "",
             requirements=data.get("requirements"), plan=data.get("plan"),

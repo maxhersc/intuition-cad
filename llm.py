@@ -1,5 +1,5 @@
 """
-Athena — agentic parametric CAD pipeline.
+Intuition CAD — agentic parametric CAD pipeline.
 
 Usage:
     python llm.py
@@ -48,6 +48,7 @@ from pathlib import Path
 
 import anthropic_client
 import kernel_client
+import paths
 import providers
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
@@ -55,6 +56,9 @@ from rich.console import Console
 
 
 load_dotenv(Path(__file__).with_name(".env"))
+# The app has no writable checkout; the same file in Intuition CAD's support folder
+# does the same job there (paths.py). Never overrides what is already set.
+load_dotenv(paths.support_dir() / ".env")
 
 # ─── Rich console + theme ─────────────────────────────────────────────────────
 console = Console()
@@ -68,12 +72,13 @@ STYLE_WARNING = "yellow"
 _client = None
 
 
-RENDER_PATH   = Path(__file__).with_name("latest_render.png")
-REFERENCE_PATH = Path(__file__).with_name("reference_photo.png")
+_RUN = paths.runtime_dir()
+RENDER_PATH   = _RUN / "latest_render.png"
+REFERENCE_PATH = _RUN / "reference_photo.png"
 #: A product photo the research stage fetched off a page. Kept separate from
 #: REFERENCE_PATH so a fetched picture can never overwrite the one the user
 #: attached — the two mean different things (see pipeline.PipelineContext).
-RESEARCH_PHOTO_PATH = Path(__file__).with_name("research_photo.png")
+RESEARCH_PHOTO_PATH = _RUN / "research_photo.png"
 #: Where per-run logs go. `AI_CAD_LOG_DIR` relocates them, which is a small
 #: convenience for a developer and a real one for the TEST SUITE: several
 #: modules exercise code that writes a run directory, and without this they
@@ -84,16 +89,16 @@ RESEARCH_PHOTO_PATH = Path(__file__).with_name("research_photo.png")
 #: closing before a test that logs steps makes it real: a lesson mined from a
 #: fixture would enter EVERY future run's prompt with two fake runs behind it.
 LOG_DIR       = Path(os.environ.get("AI_CAD_LOG_DIR")
-                     or Path(__file__).with_name("self_correction_logs"))
+                     or _RUN / "self_correction_logs")
 
 # Orthographic companions to RENDER_PATH, written by the same save_render() in
 # the add-in. Order is the reading order of the contact sheet built from them.
 RENDER_VIEW_PATHS = {
-    "FRONT": Path(__file__).with_name("latest_render_front.png"),
-    "RIGHT": Path(__file__).with_name("latest_render_right.png"),
-    "TOP":   Path(__file__).with_name("latest_render_top.png"),
+    "FRONT": _RUN / "latest_render_front.png",
+    "RIGHT": _RUN / "latest_render_right.png",
+    "TOP":   _RUN / "latest_render_top.png",
 }
-REVIEW_SHEET_PATH = Path(__file__).with_name("latest_review_sheet.png")
+REVIEW_SHEET_PATH = _RUN / "latest_review_sheet.png"
 
 # ─── Constants ────────────────────────────────────────────────────────────────
 # NVIDIA build.nvidia.com hosted endpoint is OpenAI-compatible.
@@ -486,7 +491,7 @@ class scoped_design:
 
 def send_request_to_fusion(request_type: str, script: str | None = None,
                            *, timeout: float | None = None, **extra) -> dict:
-    """Send one request to Athena's own CAD kernel and return its response.
+    """Send one request to Intuition CAD's own CAD kernel and return its response.
 
     The name is the bridge protocol's, kept from when Fusion was the other
     backend (removed 2026-11-11, CAD_BACKEND.md section 11): every caller and
@@ -504,7 +509,7 @@ def send_request_to_fusion(request_type: str, script: str | None = None,
 
 def _kernel_request(request_type: str, script: str | None = None,
                     *, timeout: float | None = None, **extra) -> dict:
-    """The same request, sent to Athena's own kernel instead of to Fusion.
+    """The same request, sent to Intuition CAD's own kernel instead of to Fusion.
 
     Everything above this function is unchanged by which CAD is underneath:
     the request types, the response's keys and the state inside it are the
@@ -766,8 +771,8 @@ def revert_design_to(timeline_marker: int, param_names: list[str],
 
 
 def ensure_fusion_ready():
-    """Start Athena's own CAD kernel (or find it running). There is nothing
-    for the user to open, so "ready" is something Athena does rather than
+    """Start Intuition CAD's own CAD kernel (or find it running). There is nothing
+    for the user to open, so "ready" is something Intuition CAD does rather than
     checks. Raises PipelineError with the kernel's sentence when it cannot."""
     try:
         kernel_client.active().start()
@@ -1426,7 +1431,7 @@ FUSION_SCRIPT_GLOBALS = frozenset({
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-#: What a script running in Athena's own kernel can use without importing
+#: What a script running in Intuition CAD's own kernel can use without importing
 #: anything. The kernel's own answer (`describe`) is the truth; this copy is
 #: what lets a script be checked with no kernel running, and
 #: `tests/test_kernel.py` holds the two equal.
@@ -1710,7 +1715,7 @@ def _swallowed_failures(tree: ast.AST) -> list[str]:
 
 
 def _check_kernel_script(script: str) -> str | None:
-    """`check_script` for a script bound for Athena's own kernel.
+    """`check_script` for a script bound for Intuition CAD's own kernel.
 
     Far shorter than the Fusion one, and that is the point of the move rather
     than a gap in it. Nine of the Fusion checks exist because that API works
@@ -1740,7 +1745,7 @@ def _check_kernel_script(script: str) -> str | None:
             if module.split(".")[0] == "adsk":
                 problems.append(
                     "`adsk` is Fusion's API and there is no Fusion here: this "
-                    "design is built in Athena's own kernel. Use `ops.<action>"
+                    "design is built in Intuition CAD's own kernel. Use `ops.<action>"
                     "(...)` or the `Part` module, in millimetres.")
         if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
                 and node.value.id == "ops" and not node.attr.startswith("_")
@@ -1836,7 +1841,7 @@ def stale_addin_note(helper: str) -> str:
     """
     return (
         f"The Fusion add-in that is RUNNING does not provide `{helper}()`, "
-        f"which this version of Athena expects it to inject.\n\n"
+        f"which this version of Intuition CAD expects it to inject.\n\n"
         f"Most likely Fusion still has an OLD COPY LOADED: it keeps the module "
         f"in memory until the add-in is stopped and re-run, so a correct file "
         f"on disk changes nothing by itself. Do this first:\n"
@@ -2861,7 +2866,7 @@ def create_run_log_dir(user_prompt: str) -> Path:
 def main():
     """`python llm.py` used to be a single-agent loop that wrote Fusion API
     scripts. Fusion was removed (CAD_BACKEND.md section 11), and the one agent
-    (`AI_CAD_AGENT=one python pipeline.py`) is its replacement on Athena's own
+    (`AI_CAD_AGENT=one python pipeline.py`) is its replacement on Intuition CAD's own
     CAD, so this only says where to go."""
     console.print("The single-agent loop was retired with Fusion. Run "
                   "`python pipeline.py` (the ten-agent pipeline), or "

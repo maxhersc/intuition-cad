@@ -189,7 +189,7 @@ if True:
           one([fit_item], two)["f"].status == A.UNCHECKED)
 
     def cannot(q, **a):
-        raise A.Unavailable("Athena's own CAD is needed to measure this")
+        raise A.Unavailable("Intuition CAD's own CAD is needed to measure this")
     check("on Fusion, which has no `fit`, it is NOT MEASURED, never a pass",
           one([fit_item], two, measure=cannot)["f"].status == A.UNMEASURED)
     merged, _, notes = A.merge([fit_item], [{**fit_item, "min_engagement_mm": 2}])
@@ -228,7 +228,7 @@ if True:
           == A.FAIL)
 
     def no_kernel(q, **a):
-        raise A.Unavailable("Athena's own CAD is needed to measure this")
+        raise A.Unavailable("Intuition CAD's own CAD is needed to measure this")
     check("a measurement that cannot be made is NOT MEASURED, never a pass",
           one(geo, two, measure=no_kernel)["gap"].status == A.UNMEASURED)
 

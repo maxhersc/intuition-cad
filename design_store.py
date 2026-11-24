@@ -14,7 +14,7 @@ action's guard runs again and the history rewind needs is recorded as it goes.
 If an entry fails, the answer names the action and says why, and the file is
 not touched: nothing here ever writes to a file it is opening.
 
-Only Athena's own kernel: Fusion is frozen (CAD_BACKEND.md, section 11), and a
+Only Intuition CAD's own kernel: Fusion is frozen (CAD_BACKEND.md, section 11), and a
 design built in Fusion stays in its Fusion document.
 
 No model. The CAD is reached only through `llm`'s bridge functions, like

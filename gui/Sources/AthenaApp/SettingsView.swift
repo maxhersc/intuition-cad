@@ -403,7 +403,7 @@ private struct ModelSettings: View {
                     ForEach(model.providerList) { provider in
                         ProviderCard(provider: provider)
                     }
-                    Text("A saved key is kept in a file in Athena's folder in Application Support, readable only by you, and is never shown again. Every provider that has a key and models is in the model menu of the message box.")
+                    Text("A saved key is kept in a file in Intuition CAD's folder in Application Support, readable only by you, and is never shown again. Every provider that has a key and models is in the model menu of the message box.")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }

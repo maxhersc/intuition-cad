@@ -1,11 +1,11 @@
-# Athena
+# Intuition CAD
 
 Natural-language agentic CAD, powered by Claude.
 
 Describe what you want. A pipeline of LLM agents plans the part, builds it as
 parametric solids from a catalog of typed operations, reads back the resulting
 geometry and a render, and iterates until the design is correct. It builds in
-**Athena's own headless kernel** (FreeCAD 1.1, started and stopped by Athena) —
+**Intuition CAD's own headless kernel** (FreeCAD 1.1, started and stopped by Intuition CAD) —
 see [The CAD](#the-cad-athenas-own-kernel).
 
 ---
@@ -35,7 +35,7 @@ pipeline.py — run_pipeline(brief)
       │
       ├── geometryAgent        plan → build           ─┐
       │                                                │  the action catalog:
-      │   Athena's own kernel: one ops.<action>(...) call
+      │   Intuition CAD's own kernel: one ops.<action>(...) call
       │         per step (state + stdout + render.png) ─┘  typed operations
       │                                                    in fusion_actions.py
       ├── GEOMETRY REVIEW      analysisAgent → critiqueAgent → rebuild
@@ -52,10 +52,10 @@ success without proving what it built.
 
 ---
 
-## The CAD: Athena's own kernel
+## The CAD: Intuition CAD's own kernel
 
-Every design is built in Athena's own CAD kernel, a headless FreeCAD 1.1 that
-Athena starts and stops itself, with no window and nothing to install into.
+Every design is built in Intuition CAD's own CAD kernel, a headless FreeCAD 1.1 that
+Intuition CAD starts and stops itself, with no window and nothing to install into.
 `CAD_BACKEND.md` is the design note and records what is built and what is not
 yet verified. **Autodesk Fusion was removed as a CAD on 2026-11-11**
 (`CAD_BACKEND.md` section 11): to take a part into Fusion, export it as STEP
@@ -84,11 +84,11 @@ Every agent runs on Claude. Copy `.env.example` to `.env` and set
 picks the model: `low` (Haiku 5.5, the default), `medium` (Sonnet 5.5) or
 `high` (Opus 5.5).
 
-### 2. The CAD: FreeCAD 1.1, unpacked where Athena looks
+### 2. The CAD: FreeCAD 1.1, unpacked where Intuition CAD looks
 
 Unpack FreeCAD 1.1's `FreeCAD.app` under
 `~/Library/Application Support/Athena/kernel`, or set `AI_CAD_KERNEL` to its
-`freecadcmd`. Athena starts it itself; nothing is opened.
+`freecadcmd`. Intuition CAD starts it itself; nothing is opened.
 
 ### 3. Check that it works
 
@@ -101,7 +101,7 @@ python tests/run_tests.py     # the suite; the kernel modules drive a real kerne
 
 ## The Mac app
 
-Athena is a native macOS app (SwiftUI, **macOS 26 or later**). It runs the same
+Intuition CAD is a native macOS app (SwiftUI, **macOS 26 or later**). It runs the same
 pipeline as the terminal UI, as a child process, and draws each run as a
 conversation: your brief, the stages as they work, and questions to answer
 inline. The part itself is one view beside the chat, updated live as it is
@@ -110,19 +110,24 @@ or in its own window), and the chat says "Part updated" where it changed.
 Every command's keyboard shortcut can be changed in **Settings > Shortcuts**.
 
 ```bash
-gui/build-app.sh              # build gui/build/Athena.app and open it
+gui/build-app.sh              # build gui/build/Intuition CAD.app and open it
 gui/build-app.sh --no-open    # build only
-gui/make-dmg.sh               # gui/build/Athena.dmg, a drag-to-Applications installer
+gui/make-dmg.sh               # gui/build/Intuition-CAD.dmg, a drag-to-Applications installer
 ```
 
-The first launch walks through a short onboarding: what Athena does, a demo
+Those build an app for **this** Mac: it runs the pipeline from this checkout.
+To make one that runs on another Mac, with its own Python and CAD kernel inside
+and nothing to install, use `gui/make-release.sh` (`gui/RELEASE.md`: what you
+supply, what it checks, and what has not been run on a Mac yet).
+
+The first launch walks through a short onboarding: what Intuition CAD does, a demo
 build, connecting a model key and the CAD, and a first brief. **Help > Welcome to
-Athena** shows it again. `make-dmg.sh` arranges the installer window through
+Intuition CAD** shows it again. `make-dmg.sh` arranges the installer window through
 Finder, so its first run asks for permission to control Finder.
 
 The build writes this checkout's path and the `python3` on your PATH into the
 app; change either in **Settings > General**. Paste your Anthropic key in
-**Settings > Models** (it is saved to this checkout's `.env`). If Athena's CAD
+**Settings > Models** (it is saved to this checkout's `.env`). If Intuition CAD's CAD
 is not on this Mac, the app says so and where to put it.
 **Design > Run a Demo Design** runs the scripted demo with no key and no CAD.
 
@@ -339,8 +344,9 @@ endpoint, kept as an opt-in for the pipeline until its code is deleted.
 | `AI_CAD_GIT` | (bundled, else system) | The git the Project page runs (`GITHUB.md`, `git_repo.py`): this path, else `vendor/git/bin/git` beside the pipeline, else the system's. |
 | `AI_CAD_FAST_EDIT` | `1` | Resolve "make it 20 mm taller" as one parameter assignment plus a recompute, instead of re-planning and rebuilding. `0` sends every message through the full pipeline. |
 | `AI_CAD_LOG_DIR` | `self_correction_logs/` | Where per-run logs go. Read at import time, so it must be set before the process starts. |
-| `AI_CAD_BACKEND` | — | Read only to answer it: `fusion` gets a notice that Fusion was removed on 2026-11-11. Every design is built in Athena's own kernel (`CAD_BACKEND.md`). |
-| `AI_CAD_KERNEL` | *(searched for)* | Where Athena's own CAD kernel is: a FreeCAD 1.1 `freecadcmd`, or a `FreeCAD.app`. Unset, it is looked for under `~/Library/Application Support/Athena/kernel` and then `/Applications`. |
+| `AI_CAD_RUNTIME_DIR` | the source folder (a checkout); `~/Library/Application Support/Athena/run` (the app) | Where the pipeline writes its own files: the latest renders, the part's mesh, the run logs. Read at import time. |
+| `AI_CAD_BACKEND` | — | Read only to answer it: `fusion` gets a notice that Fusion was removed on 2026-11-11. Every design is built in Intuition CAD's own kernel (`CAD_BACKEND.md`). |
+| `AI_CAD_KERNEL` | *(searched for)* | Where Intuition CAD's own CAD kernel is: a FreeCAD 1.1 `freecadcmd`, or a `FreeCAD.app`. Unset, it is looked for under `~/Library/Application Support/Athena/kernel` and then `/Applications`. |
 
 ### Choosing models
 
@@ -439,7 +445,7 @@ The design and the reasoning come from [Meta-Harness](https://arxiv.org/abs/2603
 
 - **Python 3.14**
 - An **Anthropic API key** (`sk-ant-...`)
-- **FreeCAD 1.1** where Athena looks for its kernel (see [Quick Start](#quick-start))
+- **FreeCAD 1.1** where Intuition CAD looks for its kernel (see [Quick Start](#quick-start))
 - **macOS 26 or later** for the Mac app; the terminal UI runs on macOS
 
 ### Installation
@@ -467,7 +473,7 @@ The design and the reasoning come from [Meta-Harness](https://arxiv.org/abs/2603
    ```
    It makes each check return nothing in turn and reports any the suite does not
    notice. It is slow, so use it when you write a check, not as a gate.
-5. Put the CAD kernel where Athena looks (see [Quick Start](#quick-start)).
+5. Put the CAD kernel where Intuition CAD looks (see [Quick Start](#quick-start)).
 
 ---
 
@@ -510,7 +516,7 @@ the script's own transaction; `guarded_script.py`).
 
 ## Troubleshooting
 
-### "Athena's CAD kernel was not found"
+### "Intuition CAD's CAD kernel was not found"
 - Unpack FreeCAD 1.1's `FreeCAD.app` under `~/Library/Application Support/Athena/kernel`, or set `AI_CAD_KERNEL` to its `freecadcmd`.
 
 ### Script execution fails with "Timed out ... waiting for the CAD kernel"
@@ -533,7 +539,7 @@ the script's own transaction; `guarded_script.py`).
 
 ## Brand
 
-**Athena** is the product name.
+**Intuition CAD** is the product name.
 
 **The mark** is an isometric solid with its top face resolved and the rest still
 an open outline. It ships as `docs/brand/mark.svg` (white on ink, rounded
@@ -550,11 +556,16 @@ it is `--surface-2` (`#e7e3d9`).
 (model name, dimensions, status metadata), in a monospace stack, because this is a
 measuring instrument and its numbers should read like one.
 
-**Names that stay.** The `AI_CAD_*` environment variables are unchanged:
-renaming them would silently ignore existing `.env` files. The Fusion add-in
-(directory `ai_CAD_action_runner`, shown as `Athena Action Runner`) was
-deleted with Fusion on 2026-11-11; a copy still installed in Fusion is inert and
-can be removed from Fusion's Add-Ins panel.
+**Names that stay.** The product was `ai_CAD`, then `Nurbs`, then `Athena`, and
+is now `Intuition CAD`. Anything that would break an install or lose a person's
+data kept its older name: the `AI_CAD_*` environment variables (renaming them
+would silently ignore existing `.env` files), the `Athena` folders in
+`~/Library/Application Support` and `~/Documents`, the `.athena` design-file
+extension, `ATHENA.md` in a project folder, and the bundle identifier
+`com.athena.app`. CLAUDE.md lists them all. The Fusion add-in (directory
+`ai_CAD_action_runner`, shown as `Athena Action Runner`) was deleted with Fusion
+on 2026-11-11; a copy still installed in Fusion is inert and can be removed from
+Fusion's Add-Ins panel.
 
 ---
 

@@ -200,7 +200,7 @@ struct SidebarView: View {
             }
             Button("Cancel", role: .cancel) { removingProject = nil }
         } message: {
-            Text("The folder and the files in it are not touched. Its designs stay in Athena unless you delete them too.")
+            Text("The folder and the files in it are not touched. Its designs stay in Intuition CAD unless you delete them too.")
         }
         .alert("Rename design", isPresented: Binding(get: { renaming != nil },
                                                       set: { if !$0 { renaming = nil } })) {
@@ -500,7 +500,7 @@ private struct NavRow<Icon: View>: View {
             Label {
                 Text(title)
             } icon: {
-                // Athena's own (`Glyphs.swift`), drawn lighter than the 15 pt
+                // Intuition CAD's own (`Glyphs.swift`), drawn lighter than the 15 pt
                 // text beside it.
                 icon
             }

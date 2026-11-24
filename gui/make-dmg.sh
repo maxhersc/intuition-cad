@@ -1,8 +1,12 @@
 #!/bin/zsh
-# Build Athena.dmg: the app and an Applications shortcut in a window over the
+# Build Intuition-CAD.dmg: the app and an Applications shortcut in a window over the
 # sky, with an arrow saying which way to drag.
 #
-#   gui/make-dmg.sh        -> gui/build/Athena.dmg
+#   gui/make-dmg.sh              -> gui/build/Intuition-CAD.dmg (builds the app first)
+#   gui/make-dmg.sh --prebuilt   -> the same, from the build/Intuition CAD.app that is
+#                                   already there (gui/make-release.sh's)
+#
+# Both build in gui/build, or in $ATHENA_BUILD_DIR when that is set.
 #
 # Arranging the window (background, icon size, icon positions) is done by
 # Finder itself over AppleScript — the only tool on a stock Mac that writes a
@@ -11,26 +15,32 @@
 set -euo pipefail
 cd "${0:A:h}"
 
-VOLUME="Athena"
-STAGE=build/dmg-stage
-RW=build/Athena-rw.dmg
-OUT=build/Athena.dmg
+VOLUME="Intuition CAD"
+BUILD="${ATHENA_BUILD_DIR:-$PWD/build}"   # see build-app.sh
+STAGE="$BUILD/dmg-stage"
+RW="$BUILD/Intuition-CAD-rw.dmg"
+OUT="$BUILD/Intuition-CAD.dmg"
+APP="$BUILD/Intuition CAD.app"
 
-./build-app.sh --no-open
+if [[ "${1:-}" != "--prebuilt" ]]; then
+  ./build-app.sh --no-open
+fi
 
 # Anything still mounted from a previous attempt would make this volume
-# "Athena 1" and every path below wrong.
+# "Intuition CAD 1" and every path below wrong.
 if [[ -d "/Volumes/$VOLUME" ]]; then hdiutil detach "/Volumes/$VOLUME" -quiet || true; fi
 
 rm -rf "$STAGE" "$RW" "$OUT"
 mkdir -p "$STAGE/.background"
-cp -R build/Athena.app "$STAGE/"
+# -c clones on APFS (no second copy of a 3 GB release app on disk) and falls back
+# to an ordinary copy anywhere else.
+cp -cR "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 swift Installer/background.swift Resources/Clouds.jpg "$STAGE/.background"
 tiffutil -cathidpicheck "$STAGE/.background/background.png" "$STAGE/.background/background@2x.png" \
   -out "$STAGE/.background/background.tiff" 2>/dev/null
 rm "$STAGE/.background/background.png" "$STAGE/.background/background@2x.png"
-cp build/Athena.app/Contents/Resources/AppIcon.icns "$STAGE/.VolumeIcon.icns"
+cp "$APP/Contents/Resources/AppIcon.icns" "$STAGE/.VolumeIcon.icns"
 
 hdiutil create -volname "$VOLUME" -srcfolder "$STAGE" -ov -format UDRW -fs HFS+ "$RW" -quiet
 DEVICE=$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | grep -E '^/dev/' | head -1 | awk '{print $1}')
@@ -53,7 +63,7 @@ tell application "Finder"
     set icon size of viewOptions to 112
     set text size of viewOptions to 13
     set background picture of viewOptions to (POSIX file "$MOUNT/.background/background.tiff") as alias
-    set position of item "Athena.app" of container window to {170, 250}
+    set position of item "Intuition CAD.app" of container window to {170, 250}
     set position of item "Applications" of container window to {490, 250}
     close
     open
@@ -68,4 +78,4 @@ sync
 hdiutil detach "$DEVICE" -quiet
 hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$OUT" -quiet
 rm -f "$RW"
-echo "Built $PWD/$OUT"
+echo "Built $OUT"

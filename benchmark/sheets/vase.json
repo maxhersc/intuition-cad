@@ -4,7 +4,7 @@
   "title": "Brief 1: vase with vertical ribs (BASELINE_BRIEFS.md section 2)",
   "note": "No reference numbers: every number is in the brief or is a tolerance. Only the height is tested on the extent item; the brief gives no width, so the X and Y tolerances are 1000 mm (not tested).",
   "sources": {
-    "numbers": "Every value is stated in the brief or is the owner's tolerance (BASELINE_BRIEFS.md section 2). Nothing is taken from a drawing or from Athena's tables."
+    "numbers": "Every value is stated in the brief or is the owner's tolerance (BASELINE_BRIEFS.md section 2). Nothing is taken from a drawing or from Intuition CAD's tables."
   },
   "kind": "new",
   "frame": ["middle", "shortest", "longest"],

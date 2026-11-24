@@ -1,6 +1,6 @@
 """The review images: iso, front, right and top, drawn from the mesh.
 
-A headless FreeCAD has no viewport to capture, and Athena draws the part
+A headless FreeCAD has no viewport to capture, and Intuition CAD draws the part
 itself anyway. This is a small orthographic z-buffer rasteriser over the
 triangles `mesh.py` produces, with the solid's real edges drawn on top. It is
 for the reviewers' contact sheet; the Mac app has its own view.

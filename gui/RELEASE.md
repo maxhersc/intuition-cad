@@ -1,0 +1,114 @@
+# Building a release
+
+`gui/build-app.sh` makes an app that only works beside this checkout: it writes
+the checkout's path and this Mac's `python3` into the app. `gui/make-release.sh`
+makes one that runs on any Apple silicon Mac running macOS 26 or later, with
+nothing installed. The person needs their own Anthropic key (Settings > Models)
+and nothing else.
+
+```
+Intuition CAD.app/Contents/Resources/
+    athena/    the Python half, copied by tools/stage_bundle.py and precompiled
+    python/    a relocatable Python with requirements.txt installed
+    kernel/    FreeCAD.app, Intuition CAD's CAD kernel
+    THIRD_PARTY_NOTICES.md
+```
+
+The app finds them by where they are (`AppModel.bundledResource`,
+`paths.py`, `kernel_client.find_kernel`). A development build is unchanged, and
+what a person picks in Settings > General still wins. Everything the pipeline
+writes goes to `~/Library/Application Support/Athena/` (`paths.runtime_dir`):
+the app is sealed and nothing may be written into it.
+
+## What you supply
+
+The script takes no download on trust. Each is a URL plus the SHA-256 of the
+file you checked, and it refuses a file that does not match.
+
+| Variable | What |
+|---|---|
+| `PYTHON_URL`, `PYTHON_SHA256` | a [python-build-standalone](https://github.com/astral-sh/python-build-standalone) `install_only` tarball for `aarch64-apple-darwin`, the Python version the repo targets (3.14) |
+| `FREECAD_URL`, `FREECAD_SHA256` | FreeCAD 1.1's macOS Apple-silicon disk image. Not needed with `--no-kernel`, but then the person has to supply a kernel themselves |
+| `SIGN_ID` | `Developer ID Application: Your Name (TEAMID)`. Unset, everything is signed ad hoc |
+| `NOTARY_PROFILE` | a profile from `xcrun notarytool store-credentials`. Needs `SIGN_ID` |
+
+```bash
+PYTHON_URL=... PYTHON_SHA256=... \
+FREECAD_URL=... FREECAD_SHA256=... \
+SIGN_ID="Developer ID Application: ..." NOTARY_PROFILE=athena-notary \
+gui/make-release.sh
+```
+
+It builds the app, the Python, the pipeline and the kernel, signs inside out,
+runs the bundled pipeline from a clean home to prove it starts and writes
+nothing into the app, then builds `build/Intuition-CAD-<version>.dmg`, signs and
+notarizes it and writes its `.sha256`. `--no-dmg` stops after the app.
+
+## Where to build it
+
+**Not in a folder that iCloud, Dropbox or the like syncs** (on a Mac with iCloud
+Drive's Desktop and Documents switched on, that is `~/Desktop` and
+`~/Documents`, so a checkout there too). The service puts Finder information on
+the app's folders as fast as it can be removed, and a bundle that has it can
+neither be signed nor verified ("resource fork, Finder information, or similar
+detritus not allowed"; found on the first real run). Set `ATHENA_BUILD_DIR` to
+an absolute path outside one, for example:
+
+```bash
+ATHENA_BUILD_DIR=~/Library/Caches/Athena-release gui/make-release.sh
+```
+
+The app, the downloads' cache and the disk image all go there. Leave about 8 GB free there: the app is 3 GB, the image
+builds a second, uncompressed copy of it (the staging copy is an APFS clone and
+costs almost nothing) and ends at about 825 MiB. A full disk makes `hdiutil`
+fail with "No space left on device" and nothing else. The same goes for
+where you copy the finished app to try it.
+
+## Inputs used for the first real run (2026-11-22)
+
+| | |
+|---|---|
+| `PYTHON_URL` | `https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.14.10%2B20261110-aarch64-apple-darwin-install_only.tar.gz` |
+| `PYTHON_SHA256` | `42031ed5f0d38777335252c8c77d64708c8010dd67c128246bdec25000672666` |
+| `FREECAD_URL` | `https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/FreeCAD_1.1.4-macOS-arm64-py311.dmg` |
+| `FREECAD_SHA256` | `071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0` |
+
+Both hashes were computed on the downloaded files and agree with the digests
+GitHub publishes for those assets. FreeCAD's own Python is 3.11, the bundled
+one 3.14: they are two interpreters, and the release precompiles for each.
+
+## Vendor marks
+
+A release leaves out the model switcher's vendor marks (`gui/Resources/Logos/`),
+because Anthropic's approval to ship its mark is not obtained: the switcher shows
+each host's letter instead. Once a vendor has approved in writing, build with
+`SHIP_VENDOR_MARKS=1 gui/make-release.sh` and record it in that folder's README.
+
+## What has and has not been checked
+
+- **Checked on Linux** (`tests/test_bundle.py`, `tests/test_release_script.py`):
+  the staged tree starts from a read-only folder and writes only to the support
+  folder; the script's refusals, layout, signing order and flags, against
+  stand-ins for the Mac tools.
+- **Checked on a Mac, 2026-11-22, ad hoc signed, by running it**: Swift builds and its tests pass (one failure, in
+  `SidebarRowTests`, is in a file this work does not touch); the real
+  `codesign`, `hdiutil` and Finder arrangement accept the script's arguments
+  after the fixes in its history; the bundled Python starts the bundled
+  FreeCAD through `llm.get_fusion_state()`; the app opened from a folder outside
+  the checkout shows its own Python and pipeline in Settings > General, starts
+  its own kernel, runs Design > Run a Demo Design, makes
+  `~/Library/Application Support/Athena/run`, and `codesign --verify --deep
+  --strict` still passes after all that. The smoke test in the script checks the
+  same seal AFTER the kernel has run, which is what found that the kernel's log
+  and bytecode were being written into the app.
+- **Not checked, because it needs your Apple account or a second Mac:** that
+  Apple notarizes the result (FreeCAD and Python each have many binaries; the
+  entitlements in `Resources/release.entitlements` are the usual three and have
+  never been through the hardened runtime: only ad hoc signing was run); that a
+  cold start on a Mac that never had Intuition CAD works end to end, with the
+  Gatekeeper dialog a download brings; a real design with a model key.
+- **Not done:** an Intel build, a universal build, auto-update, a per-library
+  licence audit (CAD_BACKEND.md section 2b rule 7; `THIRD_PARTY_NOTICES.md`
+  names the three groups only), and the hosting: the image is large with the
+  kernel in it, and this repository is private, so a GitHub release here is not
+  a public link.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Trace the Athena mascot's silhouette into cubic Bezier paths (MAX-21).
+"""Trace the Intuition CAD mascot's silhouette into cubic Bezier paths (MAX-21).
 
     python3 tools/trace_character.py tools/character.png --swift gui/Sources/AthenaApp/CharacterGeometry.swift --check
 

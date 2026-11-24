@@ -3,7 +3,7 @@ git in a temporary folder (GITHUB.md). GitHub is never called.
 
 What is load-bearing:
 
-  * A FOLDER INSIDE ANOTHER REPOSITORY IS NOT TRACKED. Athena must never
+  * A FOLDER INSIDE ANOTHER REPOSITORY IS NOT TRACKED. Intuition CAD must never
     commit into a repository the project folder merely sits in.
   * AUTOMATIC COMMITS ARE MARKED, AND THE COMMIT BUTTON FOLDS ONLY UNPUSHED
     ONES. A commit on the remote is never rewritten.

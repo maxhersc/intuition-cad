@@ -1,8 +1,8 @@
-"""Athena's MCP server, driven over stdio against the REAL kernel (MAX-46).
+"""Intuition CAD's MCP server, driven over stdio against the REAL kernel (MAX-46).
 
 A client here is this script speaking JSON-RPC to `python athena_mcp.py`, as
 Claude Code or any MCP client would. No model is involved at all: the claim is
-that the harness's guards hold for a client that is not Athena's own loop —
+that the harness's guards hold for a client that is not Intuition CAD's own loop —
 `done` is refused on a measured miss and accepted once the part meets the
 list, a guarded script that misses its declaration is rolled back, `rewind`
 replays the recipe, and the run is recorded (ledger row) as any run is.
@@ -74,7 +74,7 @@ SIZE = {"id": "size", "says": "60 mm long", "kind": "size", "axis": "longest",
 
 c = Client()
 try:
-    section("A client sees Athena's tools")
+    section("A client sees Intuition CAD's tools")
     tools = c.send("tools/list")["result"]["tools"]
     names = {t["name"] for t in tools}
     check("the catalog's actions and the harness's tools are listed",

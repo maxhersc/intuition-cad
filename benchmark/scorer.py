@@ -6,11 +6,11 @@ The part is a STEP file, the one artefact every condition shares (condition A
 builds in Fusion, K, B and B2 on the kernel). This file reads and validates
 the sheet; `measure.py` does the measuring, in a fresh one-shot `freecadcmd`
 with its own settings folder, using FreeCAD's `Part` API and nothing of
-Athena's. See `BENCHMARK.md`.
+Intuition CAD's. See `BENCHMARK.md`.
 
-WHY IT SHARES NOTHING WITH `design_checks`: if Athena's parts were scored by
-Athena's checks, Athena would win by grading its own homework
-(`FRONTIER.md` §4.4). So the only thing imported from Athena is
+WHY IT SHARES NOTHING WITH `design_checks`: if Intuition CAD's parts were scored by
+Intuition CAD's checks, Intuition CAD would win by grading its own homework
+(`FRONTIER.md` §4.4). So the only thing imported from Intuition CAD is
 `kernel_client.find_kernel`, to locate the FreeCAD binary, and every
 reference number (a board's holes, a phone's size, a connector's opening)
 comes from the sheet. `test_contracts` pins both.

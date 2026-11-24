@@ -1,7 +1,7 @@
 """Library parts in the design: a solid built from an entry's numbers, and a
 rigid placement solved from mates (PARTS_LIBRARY.md sections 4 and 5, MAX-22).
 
-THE KERNEL HOLDS NO LIBRARY. `parts_library.solid_spec` (Athena's side) turns
+THE KERNEL HOLDS NO LIBRARY. `parts_library.solid_spec` (Intuition CAD's side) turns
 an entry at a revision into plain numbers: the steps of its solid and the
 frames of its interfaces. That is all `place_part` is given, so the kernel
 cannot build a part from a dimension nobody sourced, and an entry that
@@ -328,7 +328,7 @@ def place_part(part_id, revision, result_name, mates, role="reference",
                length_mm=None, spin_deg=0.0, spec=None):
     """Put a library part in the design, positioned by its mates.
 
-    *spec* is the entry resolved into numbers by the library (Athena's side,
+    *spec* is the entry resolved into numbers by the library (Intuition CAD's side,
     where the id and the revision are checked). The part is a `reference`
     (for fit; not exported) or a `component` (a part of the product, exported
     and counted). Refused, and nothing changes, when the mates do not fix the

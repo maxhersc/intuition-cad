@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
     project.mkdir()
     run = make_run(runs)
     target = projects.export_run(run, project)
-    check("it lands in Athena's own hidden folder inside the project",
+    check("it lands in Intuition CAD's own hidden folder inside the project",
           target.parent == project / ".athena" and target.parent.name.startswith("."))
     check("and the project folder itself gets nothing else",
           [p.name for p in project.iterdir()] == [".athena"], [p.name for p in project.iterdir()])

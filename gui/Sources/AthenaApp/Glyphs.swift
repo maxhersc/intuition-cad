@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Athena's own icons
+// MARK: - Intuition CAD's own icons
 
 /// The sidebar's and title bar's icons, drawn here in the folder's manner
 /// (`FolderGlyph`): one thin round-capped stroke on a small grid, so they read

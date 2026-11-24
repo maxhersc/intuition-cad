@@ -1,4 +1,4 @@
-# Athena design notes — layout
+# Intuition CAD design notes — layout
 
 Moved verbatim out of the root `CLAUDE.md`, which is loaded into every session. Read only the section you are touching; `CLAUDE.md` has the index.
 
@@ -13,10 +13,10 @@ Sections in this file:
   `kernel`. One function reads `AI_CAD_BACKEND` at call time, so a test or a
   session can switch it. `choose()` is the switch both front ends use, and
   `choices()` names the picker's rows.
-- `kernel_client.py` — Athena's side of the kernel: find it, start it, send a
+- `kernel_client.py` — Intuition CAD's side of the kernel: find it, start it, send a
   request, restart it after a crash. No model and no Fusion.
 - `kernel/` — the code that runs INSIDE the kernel process (FreeCAD's own
-  Python, not Athena's): `server.py` (the request loop), `model.py` (bodies,
+  Python, not Intuition CAD's): `server.py` (the request loop), `model.py` (bodies,
   parts, history), `state.py` (the state dict), `ops.py`, `surface.py`,
   `assembly.py` and `gears.py` (the catalog's operations), `measure.py` (read-only
   measurements), `mesh.py` and `render.py` (triangles and the review pictures). See **The CAD kernel**
@@ -191,7 +191,7 @@ Sections in this file:
   The toolbar carries two lines (closing border + hint/counters), which is what
   puts the hint under the box. It falls back to plain `input()` when stdin is
   not a tty, since that is how `--demo` gets verified.
-  The wordmark is `PROJECT ATHENA` as Unicode banner text — full blocks for the
+  The wordmark is `INTUITION CAD` as Unicode banner text — full blocks for the
   face, box-drawing for the bevel. It is 112 cells on one line, so it stacks
   onto two whenever that would not fit, measured against the real glyph widths
   rather than a guess; `_check_glyphs()` asserts every row of a letter is the
@@ -226,7 +226,7 @@ Sections in this file:
   both. A copy that fails is a `notice`, never an exception, since the run has
   already finished. No model and no Fusion, like `ledger.py`.
 - `gui/` — the SwiftUI app (a SwiftPM package; `gui/build-app.sh` wraps it into
-  `Athena.app` and compiles `gui/Resources/AppIcon.icon`, an Icon Composer
+  `Intuition CAD.app` and compiles `gui/Resources/AppIcon.icon`, an Icon Composer
   file, with `actool`).
 - `fusion_addin/ai_CAD_action_runner/` — current Fusion add-in. See `fusion_addin/CLAUDE.md`.
 - `fusion_addin/ai_CAD/`, `command_variables.py`, `test_fusion_watch.py` — **legacy**
@@ -277,7 +277,7 @@ Sections in this file:
 *MAX-43, 2026-10-27. `kernel/athena_kernel/measure.py`, tested by `test_kernel_measure`.*
 
 `FRONTIER.md` §6.1 lists the numbers a model misjudges from a picture. Five of
-them are built; `mass()` (volume times a material density Athena does not yet
+them are built; `mass()` (volume times a material density Intuition CAD does not yet
 keep for every material), `fit` and `manufacture` are not. Each is a function
 of the live bodies and nothing else:
 

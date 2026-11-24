@@ -12,7 +12,7 @@ import SceneKit
 // render marked up. It is a picture taken when the view was added: a part
 // rebuilt later is not redrawn under marks made on the old one.
 //
-// Only Athena's own CAD sends a mesh; on Fusion the part's latest render is
+// Only Intuition CAD's own CAD sends a mesh; on Fusion the part's latest render is
 // the one picture there is to draw over.
 
 /// Where a view of the part is seen from. Kernel axes: Z up, Y away from the

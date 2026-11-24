@@ -215,7 +215,7 @@ struct CharacterFigure: View {
     }
 }
 
-/// "Athena is working on it", as the thing it is doing: hammering away while it
+/// "Intuition CAD is working on it", as the thing it is doing: hammering away while it
 /// builds (two blows and a blink a loop), typing on a laptop while it researches,
 /// writing on a pad while it plans, sweeping a magnifier while it inspects,
 /// and thinking (dots, a sway, eyes up) otherwise. Takes the foreground colour,

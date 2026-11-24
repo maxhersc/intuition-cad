@@ -15,7 +15,7 @@ struct LibraryItem: Identifiable, Equatable, Hashable {
     var status: String
     /// Whether the library defines a solid, so it can be drawn in 3-D.
     var solid: Bool
-    /// From the user's own library: added through Athena.
+    /// From the user's own library: added through Intuition CAD.
     var mine: Bool
     var aliases: [String]
 

@@ -1,13 +1,13 @@
 """The acceptance-sheet format: what the validator accepts and what it refuses.
 
-No FreeCAD here: this is the half of the scorer that runs in Athena's own
+No FreeCAD here: this is the half of the scorer that runs in Intuition CAD's own
 Python. A sheet is written before any run (`FRONTIER.md` §4.4), so a mistake
 in one has to be refused when it is written, not discovered as a strange
 score after twenty runs. Each refusal below is one a hand-written sheet can
 plausibly make.
 
 `test_benchmark_scorer` measures parts; `test_contracts` pins that the scorer
-imports nothing of Athena's judgement.
+imports nothing of Intuition CAD's judgement.
 """
 import ast
 import copy

@@ -4,8 +4,8 @@
 
     ATHENA_FIXTURES=<out dir> freecadcmd tests/_quad_frame_fixture.py
 
-Nothing here imports Athena: the parts are made the way any CAD would make
-them, so the scorer is tested on geometry, not on Athena's way of building it.
+Nothing here imports Intuition CAD: the parts are made the way any CAD would make
+them, so the scorer is tested on geometry, not on Intuition CAD's way of building it.
 The numbers are the brief's own (`TREE_BRIEFS.md`, brief 6); the dimensions of
 motors, stacks and propellers in them come from the pages recorded there, and
 the rest (plate size, arm width, the stand-off layout) are this fixture's

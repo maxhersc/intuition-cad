@@ -1,5 +1,5 @@
 """
-Athena agent package.
+Intuition CAD agent package.
 
 One module per teachable agent in the /design pipeline. Each module exposes:
     NAME          — the agent's id (exact name from the pipeline diagram)

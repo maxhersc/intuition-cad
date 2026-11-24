@@ -130,7 +130,7 @@ struct ConversationView: View {
         .scrollEdgeEffectHidden(true, for: .bottom)
     }
 
-    /// Athena is working on this design but nothing on screen says so: a chat
+    /// Intuition CAD is working on this design but nothing on screen says so: a chat
     /// turn shows no progress card, so until its reply lands there would be
     /// nothing. A run that has begun on the part has its own live card.
     private var showsThinking: Bool {
@@ -144,7 +144,7 @@ struct ConversationView: View {
         // A design exists only once its first prompt has been sent, so from
         // then on the box asks for a change. A pending question is the one
         // exception: the box is answering it.
-        case .waiting: "Answer Athena"
+        case .waiting: "Answer Intuition CAD"
         default: "Describe a change"
         }
     }
@@ -184,7 +184,7 @@ struct ThinkingRow: View {
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Athena is thinking")
+        .accessibilityLabel("Intuition CAD is thinking")
     }
 }
 
@@ -204,7 +204,7 @@ struct ItemView: View {
                            model.editPrompt(text: edit.text, mentions: edit.mentions)
                        })
         case .text:
-            // Athena's replies are set like what the user types in the
+            // Intuition CAD's replies are set like what the user types in the
             // message box (17 pt); everything else in the conversation keeps
             // the reading size.
             // Drawn as blocks (paragraphs, lists, headings, code, tables), not
@@ -413,7 +413,7 @@ struct QuestionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(answered ? "Athena asked" : "Waiting for your answer")
+                Text(answered ? "Intuition CAD asked" : "Waiting for your answer")
                     .fontWeight(.medium)
                     .foregroundStyle(answered ? .secondary : .primary)
                 Spacer()
@@ -914,7 +914,7 @@ struct StatusBanner: View {
         }
         if !model.cad.kernelFound {
             return Problem(kind: .kernelMissing, symbol: "cube",
-                           title: "Athena's CAD isn't on this Mac",
+                           title: "The CAD kernel isn't on this Mac",
                            detail: model.cad.hint)
         }
         return nil
@@ -1009,7 +1009,7 @@ struct Composer: View {
                     }
                 }
             }
-            // Typing stays open while Athena works, so the next message can be
+            // Typing stays open while Intuition CAD works, so the next message can be
             // written ahead; it is sent once the run is over.
             PromptEditor(controller: editor, placeholder: placeholder, minLines: minLines,
                          onCommand: command, onDropImage: dropped, hoverContext: hoverContext)

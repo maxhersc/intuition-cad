@@ -16,7 +16,7 @@ gateway. "Add a provider" is therefore a name, a base URL and a key, never code
 (PROVIDERS.md, "One generic OpenAI-compatible provider").
 
 WHERE THINGS ARE KEPT. `providers.json` and `provider-keys.json` live in
-Athena's support folder (`~/Library/Application Support/Athena`), the person's
+Intuition CAD's support folder (`~/Library/Application Support/Athena`), the person's
 and not a project's: a provider is added once, not per folder.
 `AI_CAD_PROVIDERS_FILE` moves the first (the tests do), and the keys file sits
 beside it. The keys file is written with mode 0600, atomically, and a key is
@@ -41,7 +41,7 @@ of a run.
 
 TWO LISTS, AND THE PERSON CHOOSES BETWEEN THEM. A host reports everything it
 serves: a Gemini key lists a hundred ids, embedding, image, speech and video
-models among them. `available` is that list reduced to what can drive Athena's
+models among them. `available` is that list reduced to what can drive Intuition CAD's
 tool loop (`compatible`: what the host says about a model where it says
 anything, else its id), and `models` is the ones the person ticked in Settings.
 Only `models` reach the message box's menu. A provider with nothing ticked is
@@ -64,7 +64,7 @@ import providers
 ANTHROPIC_ID = "anthropic"
 
 #: Moves the providers file (and the keys file beside it): the tests, and a
-#: person who keeps Athena's settings somewhere else.
+#: person who keeps Intuition CAD's settings somewhere else.
 FILE_ENV = "AI_CAD_PROVIDERS_FILE"
 
 #: Bounds, so a hostile or mistyped file cannot make the app draw a thousand rows.
@@ -261,7 +261,7 @@ def add_provider(state: dict, name: str, base_url: str, models: list[str] | None
 
 def remove_provider(state: dict, pid: str) -> None:
     if pid == ANTHROPIC_ID:
-        raise ProviderError("Anthropic stays in the list: it is how Athena was built and measured.")
+        raise ProviderError("Anthropic stays in the list: it is how Intuition CAD was built and measured.")
     target = entry(state, pid)
     state["providers"] = [e for e in state["providers"] if e["id"] != pid]
     clear_key(target)
@@ -417,7 +417,7 @@ def _chat_id(mid: str) -> bool:
 
 
 def compatible(row) -> bool:
-    """Whether a listed model can take part in Athena's tool loop: text in and
+    """Whether a listed model can take part in Intuition CAD's tool loop: text in and
     out, through chat completions. Reads what the host says about it where it
     says anything (OpenRouter's modalities and supported parameters, Gemini's
     generation methods) and otherwise judges by the id (`_NOT_CHAT`)."""
@@ -446,7 +446,7 @@ def fetch_models(e: dict, opener=None, timeout: float = 15.0) -> list[str]:
     `urllib.request.urlopen` (the tests)."""
     if e["kind"] != "openai":
         raise ProviderError("Anthropic's models are fixed.")
-    headers = {"Accept": "application/json", "User-Agent": "Athena"}
+    headers = {"Accept": "application/json", "User-Agent": "Intuition CAD"}
     key = key_value(e)
     if key:
         headers["Authorization"] = f"Bearer {key}"

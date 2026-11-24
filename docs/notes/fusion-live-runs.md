@@ -1,4 +1,4 @@
-# Athena design notes — fusion-live-runs
+# Intuition CAD design notes — fusion-live-runs
 
 **Fusion was removed as a CAD on 2026-11-11** (`CAD_BACKEND.md` section 11,
 "Done"). Everything below is history.
@@ -309,7 +309,7 @@ readings, and says to bring Fusion forward to see which.
 **Both fixes verified live after install, 2026-09-11**, through the real
 request handler with no fix code in the scripts. Fusion was hidden and at
 priority 4 when the request arrived. It went to 46, and `pmset` listed the
-add-in's `Athena is running a request` activity for exactly the request's
+add-in's `Intuition CAD is running a request` activity for exactly the request's
 lifetime, released within a second of the response. The 812-edge workload
 took 13.87 s in-script, against 87–91 s throttled. A `messageBox` script
 returned in 7.3 s with its text in stdout under the marker. The same request

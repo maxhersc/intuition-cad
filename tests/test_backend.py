@@ -1,6 +1,6 @@
 """The backend switch: which CAD a run builds in.
 
-`AI_CAD_BACKEND=kernel` sends the same pipeline through Athena's own kernel
+`AI_CAD_BACKEND=kernel` sends the same pipeline through Intuition CAD's own kernel
 instead of through Fusion. This module checks the switch itself, with no
 kernel running: every case here replaces `kernel_client.shared` with a fake,
 so it runs on a machine that has neither CAD.
@@ -71,7 +71,7 @@ def with_fake(fake):
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The CAD is always Athena's own; asking for Fusion is answered")
+section("The CAD is always Intuition CAD's own; asking for Fusion is answered")
 
 check("unset, the backend is the kernel", backend.name() == "kernel")
 for value in ("", "fusion", "Fusion", "freecad", "1", "kernel"):
@@ -381,7 +381,7 @@ try:
         check("a revert carries its baseline unchanged",
               kind == "revert" and fields == {"timeline_marker": 3,
                                               "param_names": ["h"],
-                                              "design_name": "Athena"}, fields)
+                                              "design_name": "Intuition CAD"}, fields)
         llm.ensure_fusion_ready()
         check("being ready means STARTING the kernel, not checking a file",
               fake.started == 1)
@@ -568,8 +568,8 @@ os.environ.pop("AI_CAD_BACKEND", None)
 REAL_FIND = kernel_client.find_kernel
 kernel_client.find_kernel = lambda: "/somewhere/freecadcmd"
 
-for word in ("athena", "kernel", "native", "Athena ", "KERNEL"):
-    check(f"{word!r} names Athena's own CAD", backend.resolve(word) == backend.KERNEL)
+for word in ("athena", "kernel", "native", "Intuition CAD ", "KERNEL"):
+    check(f"{word!r} names Intuition CAD's own CAD", backend.resolve(word) == backend.KERNEL)
 for word in ("fusion", "Fusion", "autodesk"):
     check(f"{word!r} still names Fusion, so it can be answered",
           backend.resolve(word) == backend.FUSION)
@@ -577,10 +577,10 @@ for word in ("", None, "plasticine", "kern", "fusion kernel"):
     check(f"{word!r} names neither", backend.resolve(word) is None)
 check("the first word for each is one it answers to itself",
       all(backend.resolve(words[0]) == which for which, words in backend.WORDS.items()))
-check("only Athena's own CAD has a menu title", set(backend.TITLES) == {backend.KERNEL})
+check("only Intuition CAD's own CAD has a menu title", set(backend.TITLES) == {backend.KERNEL})
 
 choice = backend.choose("athena")
-check("asking for Athena's own CAD is answered: already in use",
+check("asking for Intuition CAD's own CAD is answered: already in use",
       choice.ok and not choice.changed and choice.backend == backend.KERNEL
       and "Already" in choice.message, choice)
 gone = backend.choose("fusion")
@@ -599,7 +599,7 @@ missing = backend.choose("athena")
 check("on a machine with no kernel the answer says where to put one",
       not missing.ok and missing.message == kernel_client.install_hint(), missing)
 rows = backend.choices()
-check("with no kernel the picker lists Athena's own CAD, marked as not here",
+check("with no kernel the picker lists Intuition CAD's own CAD, marked as not here",
       [r["id"] for r in rows] == [backend.KERNEL] and rows[0]["available"] is False,
       rows)
 kernel_client.find_kernel = lambda: "/somewhere/freecadcmd"
@@ -616,14 +616,14 @@ def said(renderable) -> str:
 check("/cad is offered in the terminal", "/cad" in tui.COMMANDS, list(tui.COMMANDS))
 asked = said(tui.run_cad("", running=False))
 check("bare /cad says which CAD is in use",
-      "Athena's own CAD" in asked.splitlines()[0], asked)
+      "Intuition CAD's own CAD" in asked.splitlines()[0], asked)
 held = said(tui.run_cad("fusion", running=False))
 check("/cad fusion is refused with the reason",
       "not switched" in held and "Fusion was removed" in held, held)
 check("/cad with a word it does not know is refused the same way",
       "not switched" in said(tui.run_cad("plasticine", running=False)))
 check("/cad athena says it is already in use",
-      "already building in Athena's own CAD" in said(tui.run_cad("athena", running=False)))
+      "already building in Intuition CAD's own CAD" in said(tui.run_cad("athena", running=False)))
 
 # The call sites. Every check above passes with `/cad` wired to nothing, so
 # both front ends are driven: the plain loop here, the bridge in
@@ -645,7 +645,7 @@ try:
 finally:
     tui.console = _real_console
 check("typed at the plain prompt, /cad athena answers",
-      keep_going is not False and "Athena's own CAD" in printed, printed)
+      keep_going is not False and "Intuition CAD's own CAD" in printed, printed)
 import inspect  # noqa: E402
 
 check("the full-screen shell dispatches /cad to the same function",
@@ -654,7 +654,7 @@ check("the full-screen shell dispatches /cad to the same function",
 
 banner = tui._banner_renderable(80).plain
 check("the banner says which CAD builds the part",
-      "builds in Athena's own CAD" in banner, banner[-200:])
+      "builds in Intuition CAD's own CAD" in banner, banner[-200:])
 check("  and dropped where it does not fit, like the line above it",
       "builds in" not in tui._banner_renderable(24).plain)
 
@@ -693,7 +693,7 @@ finally:
 kernel_client.find_kernel = REAL_FIND
 
 section("The kernel never writes bytecode into FreeCAD.app")
-# macOS App Management refuses Athena a write inside another app's bundle and
+# macOS App Management refuses Intuition CAD a write inside another app's bundle and
 # says so in a notification. FreeCAD's Python writes a .pyc beside any module
 # it imports with none cached, so the kernel is told to cache elsewhere.
 import subprocess  # noqa: E402

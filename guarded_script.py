@@ -5,7 +5,7 @@ The escape hatch for when no catalog action fits: the vase's ribs failed for
 lack of one. The agent writes kernel Python and DECLARES the change it makes
 (`expect`); the kernel runs it in its own transaction and checks the declared
 postconditions inside it (`kernel/athena_kernel/guard.py`), so a violated one
-rolls the script back with the numbers. This file is what is on Athena's side
+rolls the script back with the numbers. This file is what is on Intuition CAD's side
 of that boundary, and it has no model and no CAD:
 
     the declaration the tool takes, and the sentence a result is told in

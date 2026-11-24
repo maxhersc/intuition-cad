@@ -15,7 +15,7 @@ communicate.
 
 ## What exists today
 
-- **`one_agent.py`** (condition B): one agent with Athena's tools.
+- **`one_agent.py`** (condition B): one agent with Intuition CAD's tools.
 - **`delegate.py`** (condition B2): that agent hands bounded jobs to Haiku-class
   workers. It is **one level deep**. Workers cannot talk to each other, cannot
   make sub-agents, and have no `done`, `ask_user`, `rewind`, `script` or `accept`.

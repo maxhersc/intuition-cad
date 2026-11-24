@@ -1,13 +1,13 @@
 # Physics in the loop — design note
 
 **Status: proposal, 2026-10-20. Nothing is built.** Written to be reviewed and
-answered before any code. It follows `FRONTIER.md`: that note makes Athena's
+answered before any code. It follows `FRONTIER.md`: that note makes Intuition CAD's
 claim "same model, better parts than a bare MCP". This one adds something a
 model cannot get for itself, which is what the physics of the part says.
 
 ## 1. The claim this has to earn
 
-> After a change to a part, Athena's result still meets the load, stiffness
+> After a change to a part, Intuition CAD's result still meets the load, stiffness
 > and thermal items of the brief, because the change was followed through
 > with numbers. A tool that only changes the dimension does not.
 
@@ -96,7 +96,7 @@ I = pi (D^4 - d^4) / 64:
   satisfies both.
 
 That sequence, a physics result followed by a geometry check, is the part
-that is Athena's and not any single formula's. It also shows the two ways a
+that is Intuition CAD's and not any single formula's. It also shows the two ways a
 change propagates, which the design needs both of:
 
 1. **Explicit relations** where the dependency is known: the recipe stores
