@@ -9,6 +9,8 @@ protocol.
     mass(pose)          mass and centre of mass per body, per part, and for the
                         assembly, from volume x density
     balance(pose)       whether the centre of mass lies over the support
+    sweep(joints)       drive joints through a range: the first collision, and
+                        how far a body reaches
     statics(pose)       the torque (or force) each joint must hold at a pose,
                         for the weight of everything outboard of it and a payload
 
@@ -29,10 +31,12 @@ printed as one.
 Units: millimetres, degrees, grams, newtons, newton-metres. Gravity is -Z.
 """
 import functools
+import math
+import time
 
 import FreeCAD as App
 
-from . import assembly, model, structural
+from . import assembly, measure, model, structural
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -647,4 +651,346 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
     return out
 
 
-QUERIES = {"mass": mass, "balance": balance, "statics": statics}
+# ── sweeps and reach ────────────────────────────────────────────────────────
+
+#: The longest a sweep may run before it returns what it has. Seconds.
+SWEEP_SECONDS = 30.0
+#: Most poses one call may test (every step of every joint counts).
+MAX_POSES = 200
+#: How finely the onset of a collision is bisected: degrees or millimetres.
+ONSET_TOL = 0.05
+#: A shared volume under this is a touch, not a collision. mm3.
+HIT_MM3 = 1e-3
+#: Most collisions bisected for their onset in one sweep (each costs ~10 poses).
+MAX_ONSETS = 5
+
+
+def _unit(record):
+    return "mm" if record["motion"] == "slider" else "deg"
+
+
+def _sequences(scene, joints, at, steps, mode):
+    """The sweeps to run: [{names, ends {name: (from, to)}, base, n}]."""
+    movable = ("revolute", "slider", "cylindrical")
+    if joints in (None, []):
+        joints = [j["name"] for j in scene.meta["joints"]
+                  if j["motion"] in movable and not j.get("is_suppressed")
+                  and j.get("min") is not None and j.get("max") is not None]
+        if not joints:
+            raise ValueError(
+                "no joint here has both limits, so there is no stated range "
+                "to sweep. Name the joints with `from` and `to`, or bound "
+                "them with `joint_limit`")
+    if not isinstance(joints, list):
+        raise ValueError("`joints` is a list: names, or {joint, from, to}")
+    ends = {}
+    for entry in joints:
+        if isinstance(entry, str):
+            entry = {"joint": entry}
+        _only(entry, ("joint", "from", "to"), "a `joints` entry")
+        name = entry.get("joint")
+        record = scene.joints.get(name)
+        if record is None:
+            raise ValueError(f"no joint named {name!r}. The joints are "
+                             f"{sorted(scene.joints) or 'none yet'}")
+        if record["motion"] not in movable:
+            raise ValueError(f"{name!r} is a {record['motion']} joint: it has "
+                             f"no value to sweep")
+        if name in ends:
+            raise ValueError(f"joint {name!r} is listed twice")
+        low = entry.get("from", record.get("min"))
+        high = entry.get("to", record.get("max"))
+        if low is None or high is None:
+            raise ValueError(
+                f"joint {name!r} has no limit to sweep to: give `from` and "
+                f"`to` ({_unit(record)}), or bound it with `joint_limit`")
+        low = structural.number(low, f"{name}.from")
+        high = structural.number(high, f"{name}.to")
+        if low == high:
+            raise ValueError(f"joint {name!r} is swept from {low:g} to itself")
+        ends[name] = (low, high)
+    base = scene._values(at)
+    steps = int(structural.number(steps, "steps", positive=True))
+    if mode not in ("each", "together"):
+        raise ValueError("`mode` is each (one joint at a time) or together "
+                         "(all in lockstep)")
+    if mode == "together" and len(ends) > 1:
+        groups = [list(ends)]
+    else:
+        groups = [[n] for n in ends]
+    poses = len(groups) * (steps + 1)
+    if poses > MAX_POSES:
+        raise ValueError(
+            f"{poses} poses is more than the {MAX_POSES} one call may test "
+            f"({len(groups)} sweep(s) x {steps + 1}). Use fewer steps")
+    return [{"names": g, "ends": {n: ends[n] for n in g}, "base": base,
+             "n": steps} for g in groups]
+
+
+def _values_at(seq, s):
+    out = dict(seq["base"])
+    for name, (low, high) in seq["ends"].items():
+        out[name] = low + (high - low) * s
+    return out
+
+
+def _members(scene):
+    """{part label (or a loose body's name): [its bodies]}."""
+    out = {}
+    for obj in scene.bodies:
+        out.setdefault(scene.part[obj.Label] or obj.Label, []).append(obj.Label)
+    return out
+
+
+def _ignored(ignore, members):
+    if ignore in (None, []):
+        return {}, []
+    if not isinstance(ignore, list):
+        raise ValueError("`ignore` is a list of [part, part, reason]")
+    out, echoed = {}, []
+    for entry in ignore:
+        if (not isinstance(entry, (list, tuple)) or len(entry) != 3
+                or not all(isinstance(x, str) for x in entry)):
+            raise ValueError("every `ignore` entry is [part, part, reason]")
+        a, b, why = entry[0], entry[1], " ".join(entry[2].split())
+        for name in (a, b):
+            if name not in members:
+                raise ValueError(f"`ignore` names {name!r}, which is not a "
+                                 f"part. The parts are {sorted(members)}")
+        if len(why) < 8:
+            raise ValueError(f"ignoring {a!r} and {b!r} needs a reason, in a "
+                             f"sentence (a shaft in its bearing)")
+        out[frozenset((a, b))] = why
+        echoed.append({"a": a, "b": b, "why": why})
+    return out, echoed
+
+
+def _pair_state(shapes, bodies_a, bodies_b, want_gap, slack):
+    """(overlap mm3, gap mm or None) between two parts' bodies. The gap is
+    only measured when asked, and is 0 when they overlap."""
+    overlap, gap = 0.0, None
+    for x in bodies_a:
+        for y in bodies_b:
+            if not measure._boxes_meet(shapes[x].BoundBox, shapes[y].BoundBox,
+                                       slack):
+                continue
+            _, volume = measure._shared_volume(shapes[x], shapes[y])
+            overlap += volume
+            if want_gap and volume <= measure.OVERLAP_MM3:
+                d = shapes[x].distToShape(shapes[y])[0]
+                gap = d if gap is None else min(gap, d)
+    if want_gap and overlap > measure.OVERLAP_MM3:
+        gap = 0.0
+    return overlap, (gap if gap is not None else (math.inf if want_gap else None))
+
+
+def _is_hit(state, base, thr, min_gap):
+    overlap, gap = state
+    if overlap > base[0] + thr:
+        return "overlap"
+    if min_gap is not None and gap is not None and gap < min_gap \
+            and gap < base[1] - 1e-6:
+        return "gap"
+    return None
+
+
+@_refuse
+def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
+          max_overlap_mm3=HIT_MM3, min_gap_mm=None, reach=None,
+          time_limit_s=SWEEP_SECONDS):
+    """Drive joints through a range, step by step, and report the first
+    collision (which parts, at what value, the overlap volume, and the onset
+    bisected to 0.05) and, for a named body, how far it reaches.
+
+    `joints`: names or {joint, from, to}; the default range is the joint's
+    limits. `mode` each (one at a time, the others at `at`) or together
+    (lockstep). A pair of parts that already overlaps at the start is
+    reported as that, and only growth beyond it counts. `ignore`:
+    [[part, part, reason]] for what is meant to touch. `min_gap_mm`: also
+    count a closer approach than this. `reach`: {body, from_point}: the
+    farthest distance of that body's surface from the point."""
+    started = time.monotonic()
+    limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), 60.0)
+    thr = structural.number(max_overlap_mm3, "max_overlap_mm3", nonneg=True)
+    min_gap = (structural.number(min_gap_mm, "min_gap_mm", positive=True)
+               if min_gap_mm is not None else None)
+    scene = Scene()
+    if not scene.meta["joints"]:
+        raise KernelError("there are no joints to sweep: add them with `joint`")
+    seqs = _sequences(scene, joints, at, steps, mode)
+    members = _members(scene)
+    skip, echoed = _ignored(ignore, members)
+    reach_spec = None
+    if reach is not None:
+        _only(reach, ("body", "from_point"), "`reach`")
+        if reach.get("body") not in {o.Label for o in scene.bodies}:
+            raise ValueError(f"`reach` needs `body`, one of "
+                             f"{sorted(o.Label for o in scene.bodies)}")
+        origin = (structural.point(reach["from_point"], "reach.from_point")
+                  if reach.get("from_point") is not None else
+                  tuple(scene.joints[seqs[0]["names"][0]]["origin"]))
+        reach_spec = (reach["body"], origin)
+        reach_best = {"max": -1.0}
+        reach_lo, reach_hi = [math.inf] * 3, [-math.inf] * 3
+    pairs_all = [(a, b) for i, a in enumerate(sorted(members))
+                 for b in sorted(members)[i + 1:]]
+    out_seqs, preexisting, errors = [], [], []
+    complete, poses_tested, pairs_seen = True, 0, set()
+    for seq in seqs:
+        n = seq["n"]
+        poses = [scene.at(_values_at(seq, k / n)) for k in range(n + 1)]
+        first = poses[0]
+        moving = {label for label in first.motions
+                  if any(not pz.motions[label].isSame(first.motions[label], 1e-9)
+                         for pz in poses[1:])}
+        pairs = [(a, b) for a, b in pairs_all
+                 if (a in moving or b in moving) and frozenset((a, b)) not in skip]
+        base, hits = {}, {}
+        seq_complete = True
+        slack = min_gap or 0.0
+        for k, pz in enumerate(poses):
+            if time.monotonic() - started > limit:
+                seq_complete = False
+                break
+            shapes = pz.shapes()
+            poses_tested += 1
+            if reach_spec:
+                body, origin = reach_spec
+                for v in shapes[body].tessellate(DEFLECTION_MM)[0]:
+                    d = math.dist((v.x, v.y, v.z), origin)
+                    if d > reach_best["max"]:
+                        reach_best = {"max": d, "point": (v.x, v.y, v.z),
+                                      "pose": dict(pz.wanted)}
+                    for i, c in enumerate((v.x, v.y, v.z)):
+                        reach_lo[i], reach_hi[i] = (min(reach_lo[i], c),
+                                                    max(reach_hi[i], c))
+            for pair in pairs:
+                if pair in hits and k > 0:
+                    continue
+                try:
+                    state = _pair_state(shapes, members[pair[0]], members[pair[1]],
+                                        min_gap is not None, slack)
+                except KernelError as exc:
+                    errors.append(str(exc))
+                    continue
+                pairs_seen.add(pair)
+                if k == 0:
+                    base[pair] = state
+                    if state[0] > thr:
+                        preexisting.append({
+                            "a": pair[0], "b": pair[1],
+                            "overlap_mm3": _r(state[0], 3),
+                            "pose": {j: _r(v) for j, v in pz.wanted.items()},
+                            "note": "already overlapping before the sweep"})
+                    continue
+                kind = _is_hit(state, base.get(pair, (0.0, math.inf)), thr, min_gap)
+                if kind and pair not in hits:
+                    hits[pair] = (k, state, kind)
+        found = []
+        for rank, (pair, (k, state, kind)) in enumerate(
+                sorted(hits.items(), key=lambda kv: kv[1][0])):
+            lo, hi = (k - 1) / n, k / n
+            if rank < MAX_ONSETS and kind == "overlap":
+                span = max(abs(h - l_) for l_, h in seq["ends"].values())
+                for _ in range(24):
+                    if (hi - lo) * span <= ONSET_TOL:
+                        break
+                    mid = (lo + hi) / 2
+                    sh = scene.at(_values_at(seq, mid)).shapes()
+                    try:
+                        st = _pair_state(sh, members[pair[0]], members[pair[1]],
+                                         min_gap is not None, slack)
+                    except KernelError:
+                        break
+                    if _is_hit(st, base[pair], thr, min_gap) == "overlap":
+                        hi = mid
+                    else:
+                        lo = mid
+            at_hit = _values_at(seq, k / n)
+            row = {"a": pair[0], "b": pair[1], "kind": kind,
+                   "step": k, "overlap_mm3": _r(state[0], 3),
+                   "pose": {j: _r(v) for j, v in at_hit.items()},
+                   "last_clear_pose": {j: _r(v) for j, v in
+                                       _values_at(seq, (k - 1) / n).items()}}
+            if kind == "gap":
+                row["gap_mm"] = _r(state[1], 3)
+            if kind == "overlap":
+                row["onset"] = {j: _r(v, 3) for j, v in
+                                _values_at(seq, hi).items() if j in seq["ends"]}
+            found.append(row)
+        steps_of = {j: _r((h - l_) / n, 4) for j, (l_, h) in seq["ends"].items()}
+        out_seqs.append({
+            "joints": seq["names"],
+            "range": {j: [_r(l_), _r(h)] for j, (l_, h) in seq["ends"].items()},
+            "step": steps_of, "poses": n + 1, "complete": seq_complete,
+            "moving_parts": sorted(moving), "collisions": found})
+        complete = complete and seq_complete
+    collisions = [(c, s_) for s_ in out_seqs for c in s_["collisions"]]
+    # Cut short with nothing found is `None`: neither clear nor a collision.
+    ok = False if collisions else (True if complete and not errors else None)
+    out = {"ok": ok, "complete": complete and not errors,
+           "sequences": out_seqs, "preexisting": preexisting,
+           "ignored": echoed, "poses_tested": poses_tested,
+           "pairs_tested": len(pairs_seen), "errors": sorted(set(errors))[:3],
+           "assumptions": [
+               "poses are computed from the joint records, in steps; a part "
+               "thinner than one step's movement can pass through another "
+               "between two steps and be missed (the step sizes are listed)",
+               "a collision is a shared volume above "
+               f"{thr:g} mm3 BEYOND what the pair shared at the start of that "
+               "sweep",
+               "parts are tested against parts; the bodies of one part move "
+               "together and are never tested against each other",
+               "positions only: no speed, acceleration, cables or tolerances"
+               + (f"; a gap under {min_gap:g} mm counts if it is closer than "
+                  f"at the start" if min_gap else "")]}
+    if reach_spec:
+        d = reach_best["max"]
+        out["reach"] = {
+            "body": reach_spec[0], "from_mm": _pt(reach_spec[1]),
+            "max_mm": _r(d, 3) if d >= 0 else None,
+            "point_mm": _pt(reach_best["point"]) if d >= 0 else None,
+            "pose": {j: _r(v) for j, v in reach_best.get("pose", {}).items()},
+            "box_mm": {"min": _pt(reach_lo), "max": _pt(reach_hi)},
+            "note": f"the body's surface points (tessellated to "
+                    f"{DEFLECTION_MM:g} mm) all lie on it, so this reads "
+                    f"short by at most {DEFLECTION_MM:g} mm, never long"}
+    lines = []
+    if collisions:
+        (c, s_) = min(collisions, key=lambda cs: (cs[0]["step"]))
+        where = ", ".join(f"{j} = {v:g}" for j, v in c.get("onset", c["pose"]).items()
+                          if j in s_["joints"])
+        lines.append(
+            f"COLLISION: {c['a']} meets {c['b']} "
+            + (f"from about {where}" if c["kind"] == "overlap" else
+               f"within {min_gap:g} mm (gap {c.get('gap_mm', 0):g} mm) at {where}")
+            + f"; {c['overlap_mm3']:g} mm3 shared at the first step that hit "
+            f"({', '.join(f'{j} = {v:g}' for j, v in c['pose'].items() if j in s_['joints'])})."
+            + (f" {len(collisions) - 1} more pair(s) collide." if len(collisions) > 1 else ""))
+    else:
+        steps_txt = "; ".join(f"{', '.join(s_['joints'])} step "
+                              f"{', '.join(f'{v:g}' for v in s_['step'].values())}"
+                              for s_ in out_seqs)
+        lines.append(f"no collision over {poses_tested} poses ({steps_txt}), "
+                     f"{len(pairs_seen)} part pair(s) tested"
+                     + ("" if complete else " in the poses reached"))
+    if not complete:
+        lines.append("CUT SHORT by the time limit: the rest of the range was "
+                     "not tested, so this does not say the range is clear")
+    if errors:
+        lines.append(f"{len(set(errors))} pair(s) could not be intersected: "
+                     f"{sorted(set(errors))[0]}")
+    if preexisting:
+        lines.append("already overlapping before the sweep: "
+                     + ", ".join(f"{p['a']} and {p['b']} ({p['overlap_mm3']:g} mm3)"
+                                 for p in preexisting))
+    if reach_spec and out["reach"]["max_mm"] is not None:
+        r = out["reach"]
+        lines.append(f"reach: {r['body']} gets {r['max_mm']:.2f} mm from "
+                     f"({r['from_mm'][0]:g}, {r['from_mm'][1]:g}, {r['from_mm'][2]:g})")
+    out["summary"] = "\n".join(lines)
+    return out
+
+
+QUERIES = {"mass": mass, "balance": balance, "statics": statics,
+           "sweep": sweep}
