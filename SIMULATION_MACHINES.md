@@ -165,7 +165,8 @@ lowest point (or the agent's `footprint`); the answer is the assembly centre of
 mass projected on the ground, **inside or outside the hull, and the signed margin
 to its nearest edge in mm**, and the pose it was computed at. It says it is a
 static test with gravity -Z, nothing about tipping under acceleration; with a
-lower-bound mass it can prove a **fail** but not a pass, and says so.
+missing mass it proves **neither** (an unweighed body can move the centre
+anywhere), and says so.
 
 Acceptance kinds: `mass` (`body` optional, `min_g`/`max_g`, `pose`, `extra`;
 a lower-bound total is a **FAIL** against `max_g` when the bound already
@@ -186,7 +187,9 @@ and origin (revolute and cylindrical: N·m about the axis; slider: N along the
 axis). `Fᵢ = −mᵢ g ẑ` plus the payload and the extra force. The answer lists
 each term: "forearm 41.2 g at 83.0 mm lever: 0.0335 N·m" — so the person can
 check it by hand. Bodies with no mass are listed and the figure is marked as a
-**lower bound** (outboard weight unknown).
+**INCOMPLETE** (outboard weight unknown): an unweighed body can add torque of
+either sign, so the figure is the load of the known masses only and proves
+neither a pass nor a fail.
 
 Compared with a **rating that the agent supplies** (`rating_nm`, and
 `rating_source`, free text, mandatory): the answer is the load, the rating, the
@@ -202,7 +205,7 @@ static only, no acceleration, friction, or bearing preload; a servo's stall
 torque is not its continuous torque, so a rating is the agent's choice and
 shown as such. Acceptance kind `joint_torque`: `joint`, `pose`, `payload`,
 `max_nm` (the brief's number, or a rating with its source), `limit_source`.
-A lower-bound load over the limit FAILS; under it, `NOT MEASURED`.
+An INCOMPLETE load is `NOT MEASURED` against any limit.
 
 ### 5.4 `beam` — bending deflection and stress
 
@@ -316,8 +319,8 @@ the same commit as the module.
 
 | # | Commit | Known answers it is tested against | Broken on purpose |
 |---|---|---|---|
-| 1 | `mechanics.placements` + `mass` + `balance` (`structural.py` hull and CoM arithmetic) | a 10 × 20 × 30 mm steel block: 11.7 g at its centre; two blocks' joint CoM by hand; a CoM 3 mm inside, on and 3 mm outside a 40 × 40 square footprint; `placements` equals real `pose` for a chained two-joint arm | drop the density factor; use the bbox centre for the CoM of an L-shaped body (must read wrong); signed margin sign flipped; a body with no material counted as 0 g and not reported |
-| 2 | `statics` | **two-link arm**, steel bars: the shoulder holds `g (m₁ L₁/2 + m₂ (L₁ + L₂/2) + m_p (L₁+L₂))`, hand-computed; at 90° the lever shrinks to the horizontal projection; the elbow holds only the outboard terms; a slider's load is the weight along its axis | omit the payload; use the joint origin and not the axis for the lever; count inboard links; drop `cos` of the pose; a missing mass not marked a lower bound |
+| 1 | `mechanics.placements` + `mass` + `balance` (`structural.py` hull and CoM arithmetic) | a 10 × 20 × 30 mm steel block: 47.1 g at its centre; two blocks' joint CoM by hand; a CoM 3 mm inside, on and 3 mm outside a 40 × 40 square footprint; `placements` equals real `pose` for a chained two-joint arm | drop the density factor; use the bbox centre for the CoM of an L-shaped body (must read wrong); signed margin sign flipped; a body with no material counted as 0 g and not reported |
+| 2 | `statics` | **two-link arm**, steel bars: the shoulder holds `g (m₁ L₁/2 + m₂ (L₁ + L₂/2) + m_p (L₁+L₂))`, hand-computed; at 90° the lever shrinks to the horizontal projection; the elbow holds only the outboard terms; a slider's load is the weight along its axis | omit the payload; use the joint origin and not the axis for the lever; count inboard links; drop `cos` of the pose; a missing mass not marked INCOMPLETE |
 | 3 | `sweep` and `reach` | a bar swung by a revolute joint into a fixed block: onset angle `atan` of the hand-solved geometry within the bisection tolerance; a bar that clears for the whole range: no hit; a collision that exists at rest is reported and not a "new" one; chained shoulder + elbow reach = `√((L₁ + L₂ cos θ)² + (L₂ sin θ)²)` on a known pose; fingerprint before and after is identical | step too coarse and the thin wall missed (the answer must say step size); bisection off; treat rest overlap as a collision; reach from the wrong origin; a cut-short sweep reported "clear" |
 | 4 | `beam` and `buckle`, explicit sections | `SIMULATION.md`'s cantilever, 10 × 10 mm steel bar, 100 mm, 100 N: 0.20 mm with E = 200 GPa; SS centre `PL³/48EI`; UDL `5wL⁴/384EI`; Euler column of a 10 × 10 × 500 mm bar pinned-pinned; tube section I = 4637 mm⁴ for 20/16; slenderness below the Euler limit refused as invalid | `3EI` → `8EI`; `K` for fixed-free taken as 1; σ with the wrong fibre distance; no unit check on GPa vs MPa; Euler value printed without the validity warning |
 | 5 | `structure` section from a body (the slice), `place` | the slice of a modelled tube equals the explicit tube | wrong axis; the hole not subtracted |
@@ -356,3 +359,25 @@ arm in the real kernel before commit, and a "not verified" list in the message.
   (none exists).
 - That an agent uses the tools: **no live run has been made** with them, and
   none has been made on any machine brief at all.
+
+## 12. Changes made after approval (2026-11-25)
+
+- **Missing masses prove nothing for torque or balance.** The note first said
+  an incomplete load or balance could prove a fail. It cannot: an unweighed body
+  can add torque of either sign, and move the centre of mass anywhere. Only a
+  total MASS is monotone, so `mass` keeps "bound above `max_g` fails, bound at
+  or above `min_g` passes"; `statics` and `balance` are `NOT MEASURED` when
+  incomplete.
+- **A stated mass or load carries a tagged source** (`datasheet`, `brief`,
+  `measured`, `calculated`, `guess`: `structural.parse_source`), not free text,
+  and a `guess` reads `NOT MEASURED` in acceptance.
+- **`pose` means every joint at the value given, the rest at 0 (as built)**,
+  never the pose a previous call left, so an acceptance item gives the same
+  answer whatever else was posed. A pose outside a joint's limits is refused.
+- **`assembly.pose` now shares its arithmetic** with the queries
+  (`assembly.pose_state`) instead of the queries re-deriving it; the equality
+  test stays, against the real applied pose.
+- Worked example fixed: the 10 x 20 x 30 mm steel block is 47.1 g (6 cm3 x 7.85),
+  not 11.7 g.
+- A stated mass is given per body (`masses`) or as a point mass carried by a
+  body (`extra`, with `at` in the as-built pose).
