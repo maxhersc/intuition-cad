@@ -11,6 +11,7 @@ protocol.
     balance(pose)       whether the centre of mass lies over the support
     sweep(joints)       drive joints through a range: the first collision, and
                         how far a body reaches
+    beam, buckle        closed-form deflection, stress and Euler buckling
     statics(pose)       the torque (or force) each joint must hold at a pose,
                         for the weight of everything outboard of it and a payload
 
@@ -992,5 +993,51 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
     return out
 
 
+# ── beams and columns ───────────────────────────────────────────────────────
+#
+# Closed form, in `structural.py`; the kernel's part is only to be the one door
+# the agent asks (and, from a body, to read a section off the exact solid).
+
+def _density(material, density_g_cm3):
+    if density_g_cm3 is not None:
+        return density_g_cm3
+    if material is None:
+        return None
+    from . import ops
+    found = ops.material_of(material)
+    if found is None:
+        raise ValueError(f"no material matches {material!r}. Give "
+                         f"`density_g_cm3` instead")
+    return found[1]
+
+
+@_refuse
+def beam(case, length_mm, section, E_gpa, source, load_n=None,
+         load_n_per_mm=None, yield_mpa=None, self_weight=False, material=None,
+         density_g_cm3=None):
+    """Deflection and nominal bending stress of a uniform beam: Euler-
+    Bernoulli, closed form. `case`: cantilever_tip, cantilever_udl,
+    supported_center, supported_udl, fixed_center, fixed_udl. `section`:
+    {rect: [b, h]}, {circle: d} or {tube: [D, d]} (mm). `E_gpa` and
+    `yield_mpa` are the CALLER's, with a tagged `source`: no strength value
+    is stored anywhere. `self_weight` adds the beam's own weight, with the
+    density of a named `material` (the kernel's table) or `density_g_cm3`."""
+    return structural.beam(
+        case, length_mm, section, E_gpa, source, load_n=load_n,
+        load_n_per_mm=load_n_per_mm, yield_mpa=yield_mpa,
+        self_weight=bool(self_weight),
+        density_g_cm3=_density(material, density_g_cm3) if self_weight else None)
+
+
+@_refuse
+def buckle(length_mm, section, E_gpa, source, end="pinned", k=None,
+           yield_mpa=None, load_n=None):
+    """Euler's critical load of a slender column and the slenderness limit
+    below which it does not hold. `end`: pinned, fixed_free, fixed_pinned,
+    fixed_fixed (or `k`, the effective-length factor)."""
+    return structural.buckle(length_mm, section, E_gpa, source, end=end, k=k,
+                             yield_mpa=yield_mpa, load_n=load_n)
+
+
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
-           "sweep": sweep}
+           "sweep": sweep, "beam": beam, "buckle": buckle}

@@ -123,4 +123,165 @@ check("the margin is the same turned 45 degrees",
           [(math.cos(a) * 10 * 2 ** 0.5, math.sin(a) * 10 * 2 ** 0.5)
            for a in (math.pi / 4 + k * math.pi / 2 for k in range(4))])), 10, 1e-9))
 
-raise SystemExit(report(min_checks=30))
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Sections: area and second moment, from the textbook")
+
+rect = S.section_props({"rect": [10, 10]})
+check("a 10 x 10 mm bar: I = b h^3 / 12 = 833.33 mm4, c = 5, A = 100",
+      near(rect["i_mm4"], 10000 / 12, 1e-9) and rect["c_mm"] == 5 and rect["area_mm2"] == 100)
+flat = S.section_props({"rect": [20, 5]})
+check("a 20 x 5 mm flat bent across its 5 mm depth: I = 20 x 125 / 12 = 208.3 mm4, also its weak axis",
+      near(flat["i_mm4"], 20 * 125 / 12, 1e-9) and near(flat["i_min_mm4"], 20 * 125 / 12, 1e-9))
+upright = S.section_props({"rect": [5, 20]})
+check("the same flat on edge (depth 20): bending I = 5 x 8000 / 12 = 3333 mm4, but its weak axis is still 208.3",
+      near(upright["i_mm4"], 5 * 8000 / 12, 1e-9) and near(upright["i_min_mm4"], 20 * 125 / 12, 1e-9))
+check("a 10 mm round bar: I = pi d^4 / 64 = 490.87 mm4", near(S.section_props({"circle": 10})["i_mm4"],
+      math.pi * 10 ** 4 / 64, 1e-9))
+tube = S.section_props({"tube": [20, 16]})
+check("the 20 / 16 mm tube of SIMULATION.md: I = 4637 mm4 (4636.6)",
+      near(tube["i_mm4"], math.pi * (20 ** 4 - 16 ** 4) / 64, 1e-9) and round(tube["i_mm4"]) == 4637, tube)
+check("and its area is pi (20^2 - 16^2) / 4 = 113.1 mm2", near(tube["area_mm2"], 113.097, 1e-3))
+check("a 24 / 20 tube (same 2 mm wall) is 1.82 times as stiff, the note's figure",
+      near(S.section_props({"tube": [24, 20]})["i_mm4"] / tube["i_mm4"], 1.8187, 1e-3))
+check("a section must be one kind", "one of" in raises(S.section_props, {"rect": [1, 1], "circle": 2})
+      and "one of" in raises(S.section_props, [10]))
+check("an unknown kind is refused", "no kind" in raises(S.section_props, {"hexagon": 5}))
+check("a rect needs two sizes above 0", bool(raises(S.section_props, {"rect": [10]}))
+      and bool(raises(S.section_props, {"rect": [10, 0]})))
+check("a tube with a bore as big as its outside is refused",
+      "smaller" in raises(S.section_props, {"tube": [10, 10]}))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Beams: the textbook cases, 10 x 10 mm steel bar, 100 mm, E = 200 GPa")
+
+SEC = {"rect": [10, 10]}
+EI = 200000 * 10000 / 12            # N.mm2
+SRC = "datasheet: textbook steel"
+
+
+def b(case, **kw):
+    return S.beam(case, 100, SEC, 200, SRC, yield_mpa=250, **kw)
+
+
+tip = b("cantilever_tip", load_n=100)
+check("SIMULATION.md's worked example: a 100 N tip load on the cantilever deflects 0.200 mm",
+      near(tip["deflection_mm"], 0.2, 1e-9), tip["deflection_mm"])
+check("its fixed-end moment is P L = 10000 N.mm and the stress M c / I = 60 MPa",
+      near(tip["max_moment_nmm"], 10000) and near(tip["max_bending_stress_mpa"], 60, 1e-9), tip)
+check("the safety factor against 250 MPa is 4.17", near(tip["safety_factor"], 250 / 60, 1e-9))
+check("the reaction is the load and a moment P L", near(tip["reactions"]["force_n"], 100)
+      and near(tip["reactions"]["moment_nmm"], 10000))
+check("the answer writes the formula and the numbers in words",
+      "P L^3 / 3 E I" in tip["summary"] and "0.2 mm" in tip["summary"]
+      and "datasheet: textbook steel" in tip["summary"] and "(nominal)" in tip["summary"], tip["summary"])
+check("cantilever, uniform 1 N/mm: w L^4 / 8 E I = 0.075 mm, M = w L^2 / 2 = 5000",
+      near(b("cantilever_udl", load_n_per_mm=1)["deflection_mm"], 1e8 / (8 * EI), 1e-12)
+      and near(b("cantilever_udl", load_n_per_mm=1)["deflection_mm"], 0.075, 1e-9)
+      and near(b("cantilever_udl", load_n_per_mm=1)["max_moment_nmm"], 5000))
+ss = b("supported_center", load_n=100)
+check("simply supported, 100 N at the middle: P L^3 / 48 E I = 0.0125 mm, M = P L / 4 = 2500, 15 MPa",
+      near(ss["deflection_mm"], 0.0125, 1e-9) and near(ss["max_moment_nmm"], 2500)
+      and near(ss["max_bending_stress_mpa"], 15, 1e-9) and near(ss["reactions"]["each_end_n"], 50), ss)
+check("simply supported, uniform 1 N/mm: 5 w L^4 / 384 E I = 0.0078125 mm, M = w L^2 / 8",
+      near(b("supported_udl", load_n_per_mm=1)["deflection_mm"], 0.0078125, 1e-9)
+      and near(b("supported_udl", load_n_per_mm=1)["max_moment_nmm"], 1250))
+check("fixed at both ends, 100 N at the middle: P L^3 / 192 E I = 0.003125 mm, M = P L / 8",
+      near(b("fixed_center", load_n=100)["deflection_mm"], 0.003125, 1e-9)
+      and near(b("fixed_center", load_n=100)["max_moment_nmm"], 1250))
+check("fixed at both ends, uniform 1 N/mm: w L^4 / 384 E I = 0.0015625 mm, M = w L^2 / 12",
+      near(b("fixed_udl", load_n_per_mm=1)["deflection_mm"], 0.0015625, 1e-9)
+      and near(b("fixed_udl", load_n_per_mm=1)["max_moment_nmm"], 1e4 / 12, 1e-9))
+check("the stiffer 20 / 16 tube bends less than the bar in the same ratio as its I",
+      near(S.beam("cantilever_tip", 100, {"tube": [20, 16]}, 200, SRC, load_n=100)["deflection_mm"],
+           1e8 / (3 * 200000 * tube["i_mm4"]), 1e-9))
+check("a deflection scales as the cube of the length",
+      near(S.beam("cantilever_tip", 200, SEC, 200, SRC, load_n=100)["deflection_mm"], 0.2 * 8, 1e-9))
+check("and the stress as the load", near(S.beam("cantilever_tip", 100, SEC, 200, SRC,
+      load_n=50)["max_bending_stress_mpa"], 30, 1e-9))
+check("with no yield given there is no safety factor and the summary says so",
+      S.beam("cantilever_tip", 100, SEC, 200, SRC, load_n=100)["safety_factor"] is None
+      and "no yield given" in S.beam("cantilever_tip", 100, SEC, 200, SRC, load_n=100)["summary"])
+
+# Self weight: steel 7.85 g/cm3, area 100 mm2: 0.785 g/mm... w = 7.85e-3 g/mm3 x 100 mm2
+# = 0.785 g per mm = 0.000785 kg/mm x g = 0.0076979 N/mm.
+sw = S.beam("cantilever_tip", 100, SEC, 200, SRC, load_n=100, self_weight=True, density_g_cm3=7.85)
+w_self = 7.85 / 1000 * 100 / 1000 * S.G      # g/cm3 -> g/mm3, x area -> g/mm, -> kg/mm, x g: N per mm
+check("its own weight adds w L^4 / 8 E I and w L^2 / 2 by superposition",
+      near(sw["inputs"]["self_weight_n_per_mm"], w_self, 1e-12)
+      and near(sw["deflection_mm"], 0.2 + w_self * 1e8 / (8 * EI), 1e-12)
+      and near(sw["max_moment_nmm"], 10000 + w_self * 1e4 / 2, 1e-9), sw)
+check("self weight with no density is refused", "needs a density" in raises(
+      S.beam, "cantilever_tip", 100, SEC, 200, SRC, load_n=100, self_weight=True))
+
+short = S.beam("cantilever_tip", 30, SEC, 200, SRC, load_n=100)
+check("a stubby beam (3 times its depth) warns that shear is ignored and the deflection reads low",
+      any("reads LOW" in w for w in short["warnings"]) and "reads LOW" in short["summary"], short["warnings"])
+check("a slender one does not", not tip["warnings"], tip["warnings"])
+huge = S.beam("cantilever_tip", 1000, {"rect": [10, 5]}, 200, SRC, load_n=500)
+check("a deflection over a tenth of the span warns the linear theory fails and is not reliable",
+      any("no longer holds" in w for w in huge["warnings"]) and huge["reliable"] is False, huge["warnings"])
+check("a guessed source is printed as a guess",
+      "GUESSED" in S.beam("cantilever_tip", 100, SEC, 200, "guess", load_n=100)["summary"]
+      and S.beam("cantilever_tip", 100, SEC, 200, "guess", load_n=100)["guessed"] is True)
+
+check("no source is refused", "needs a `source`" in raises(S.beam, "cantilever_tip", 100, SEC, 200, "", load_n=100))
+check("a free-text source is refused", "must start with" in raises(S.beam, "cantilever_tip", 100, SEC, 200,
+      "steel, I think", load_n=100))
+check("a point case with a line load is refused and says which to give",
+      "`load_n` (N)" in raises(S.beam, "cantilever_tip", 100, SEC, 200, SRC, load_n_per_mm=1))
+check("a line-load case with a point load is refused",
+      "`load_n_per_mm`" in raises(S.beam, "supported_udl", 100, SEC, 200, SRC, load_n=10))
+check("an unknown case lists the cases", "cantilever_tip" in raises(S.beam, "propped", 100, SEC, 200, SRC, load_n=1))
+check("a zero length, modulus or load is refused",
+      bool(raises(S.beam, "cantilever_tip", 0, SEC, 200, SRC, load_n=1))
+      and bool(raises(S.beam, "cantilever_tip", 100, SEC, 0, SRC, load_n=1))
+      and bool(raises(S.beam, "cantilever_tip", 100, SEC, 200, SRC, load_n=0)))
+
+# ═════════════════════════════════════════════════════════════════════════════
+section("Buckling: Euler, and where it stops holding")
+
+
+def col(**kw):
+    kw.setdefault("end", "pinned")
+    return S.buckle(500, SEC, 200, SRC, yield_mpa=250, **kw)
+
+
+pin = col()
+check("a 10 x 10 x 500 mm bar, pinned: pi^2 E I / L^2 = 6579.7 N",
+      near(pin["critical_load_n"], math.pi ** 2 * EI / 500 ** 2, 1e-6)
+      and round(pin["critical_load_n"], 1) == 6579.7, pin["critical_load_n"])
+check("fixed-free is a quarter of it (K = 2), fixed-fixed four times (K = 0.5), fixed-pinned 1 / 0.49",
+      near(col(end="fixed_free")["euler_load_n"], pin["euler_load_n"] / 4, 1e-6)
+      and near(col(end="fixed_fixed")["euler_load_n"], pin["euler_load_n"] * 4, 1e-6)
+      and near(col(end="fixed_pinned")["euler_load_n"], pin["euler_load_n"] / 0.49, 1e-6))
+check("but fixed-fixed (slenderness 86.6) and fixed-pinned (121.2) are BELOW the limit: Euler is not a result there",
+      col(end="fixed_fixed")["euler_valid"] is False and col(end="fixed_fixed")["critical_load_n"] is None
+      and col(end="fixed_pinned")["euler_valid"] is False and col(end="fixed_free")["euler_valid"] is True)
+check("an explicit K is used", near(col(k=1.2, end=None)["critical_load_n"], pin["critical_load_n"] / 1.44, 1e-6))
+check("slenderness K L / r = 500 / 2.8868 = 173.2, above the limit pi sqrt(2E / yield) = 125.66",
+      near(pin["slenderness"], 500 / math.sqrt(10000 / 12 / 100), 1e-9)
+      and near(pin["slenderness_limit"], math.pi * math.sqrt(2 * 200000 / 250), 1e-9)
+      and pin["euler_valid"] is True, pin)
+check("the factor on a 3000 N load is 2.19", near(col(load_n=3000)["factor"], pin["critical_load_n"] / 3000, 1e-9))
+check("the summary says Euler holds and gives the load",
+      "Euler holds" in pin["summary"] and "6579.7" in pin["summary"], pin["summary"])
+stub = S.buckle(100, SEC, 200, SRC, yield_mpa=250, load_n=1000)
+check("a 100 mm bar (slenderness 34.6) is BELOW the limit: Euler is not given as a result",
+      stub["euler_valid"] is False and stub["critical_load_n"] is None and "factor" not in stub
+      and near(stub["yield_load_n"], 25000), stub)
+check("and the summary says it yields before it buckles and the yield load is only an upper bound",
+      "BELOW" in stub["summary"] and "upper bound only" in stub["summary"], stub["summary"])
+noy = S.buckle(500, SEC, 200, SRC)
+check("without a yield stress Euler cannot be judged: no result, and the summary says why",
+      noy["euler_valid"] is None and noy["critical_load_n"] is None
+      and "NOT a result" in noy["summary"], noy)
+flat_col = S.buckle(500, {"rect": [20, 5]}, 200, SRC, yield_mpa=250)
+check("a flat bar buckles about its WEAKER axis: I = 20 x 5^3 / 12",
+      near(flat_col["second_moment_mm4"], 20 * 125 / 12, 1e-9), flat_col)
+check("a column needs a known end and a source",
+      "one of" in raises(S.buckle, 500, SEC, 200, SRC, end="welded")
+      and "needs a `source`" in raises(S.buckle, 500, SEC, 200, ""))
+
+raise SystemExit(report(min_checks=78))
