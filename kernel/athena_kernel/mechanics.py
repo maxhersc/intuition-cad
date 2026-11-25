@@ -36,6 +36,7 @@ import math
 import time
 
 import FreeCAD as App
+import Part
 
 from . import assembly, measure, model, structural
 from .model import KernelError
@@ -995,8 +996,109 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
 
 # ── beams and columns ───────────────────────────────────────────────────────
 #
-# Closed form, in `structural.py`; the kernel's part is only to be the one door
-# the agent asks (and, from a body, to read a section off the exact solid).
+# Closed form, in `structural.py`. The kernel's part is to be the one door the
+# agent asks and, for a section that is not a rectangle, circle or tube, to read
+# it off the exact solid: the body is sliced across its length and the cut's
+# area, centroid and second moments are summed over the triangles of the cut.
+
+#: Chord deflection of the slice's triangles. Millimetres; a Ø20 circle then
+#: has I within 0.1 % of pi d^4 / 64.
+SECTION_DEFLECTION_MM = 0.002
+
+
+def _slice_moments(shape, axis, at, load_axis):
+    """Moments of the cut of *shape* across *axis* at *at* (mm). The plane's
+    two coordinates are the other two axes in x, y, z order; the load acts
+    along `load_axis`."""
+    normal = [0.0, 0.0, 0.0]
+    normal[axis] = 1.0
+    wires = shape.slice(App.Vector(*normal), at)
+    if not wires:
+        raise ValueError(f"the body has no section at {'xyz'[axis]} = {at:g}")
+    face = Part.makeFace(wires, "Part::FaceMakerBullseye")
+    pts, tris = face.tessellate(SECTION_DEFLECTION_MM)
+    plane = [i for i in range(3) if i != axis]
+    uv = [(p[plane[0]], p[plane[1]]) for p in pts]
+    triangles = [(uv[a], uv[b], uv[c]) for a, b, c in tris]
+    m = structural.triangle_moments(triangles)
+    ui = load_axis != plane[0]       # load along v (plane[1]) when True
+    return m, uv, ui
+
+
+def read_section(spec):
+    """{measured: ...} for `structural.section_props`, from a body.
+
+    `{body, axis, at, load_along}`: the member's length runs along `axis`
+    (x, y or z); `at` is where to cut (default the middle of the body along it);
+    the load acts along `load_along` (an in-plane axis; default z, or x when the
+    member runs along z). Returns (the section spec, the body's extent along
+    `axis`, notes).
+    """
+    _only(spec, ("body", "axis", "at", "load_along"), "`section`")
+    name = spec.get("body")
+    shape = model.shape_of(name)            # refuses an unknown body, listing them
+    axis_name = str(spec.get("axis") or "").lower()
+    if axis_name not in ("x", "y", "z"):
+        raise ValueError("a section read from a body needs `axis` (x, y or z): "
+                         "the direction the member's length runs")
+    axis = "xyz".index(axis_name)
+    load_name = str(spec.get("load_along") or ("x" if axis == 2 else "z")).lower()
+    if load_name not in ("x", "y", "z") or load_name == axis_name:
+        raise ValueError(f"`load_along` is an axis across the member, not "
+                         f"{axis_name!r} or {load_name!r}")
+    load_axis = "xyz".index(load_name)
+    bb = model.bbox(shape)
+    lo, hi = (bb.XMin, bb.YMin, bb.ZMin)[axis], (bb.XMax, bb.YMax, bb.ZMax)[axis]
+    at = structural.number(spec["at"], "section.at") if spec.get("at") is not None \
+        else (lo + hi) / 2.0
+    if not lo < at < hi:
+        raise ValueError(f"`at` {at:g} is outside the body along {axis_name} "
+                         f"({lo:.2f} to {hi:.2f})")
+    m, uv, load_is_v = _slice_moments(shape, axis, at, load_axis)
+    i_load = m["iv"] if load_is_v else m["iu"]
+    coords = [p[1] if load_is_v else p[0] for p in uv]
+    centroid = m["cv"] if load_is_v else m["cu"]
+    c = max(abs(x - centroid) for x in coords)
+    i_min = structural.principal_min(m["iu"], m["iv"], m["puv"])
+    depth = max(coords) - min(coords)
+    notes = []
+    if abs(m["puv"]) > 1e-3 * (m["iu"] * m["iv"]) ** 0.5:
+        notes.append("the section is not symmetric about the load's plane "
+                     "(its product of inertia is not zero): it would bend "
+                     "sideways as well, which this formula does not model")
+    areas = []
+    for frac in (0.25, 0.75):
+        try:
+            areas.append(_slice_moments(shape, axis, lo + (hi - lo) * frac,
+                                        load_axis)[0]["area"])
+        except ValueError:
+            areas.append(0.0)
+    if any(abs(a - m["area"]) > 0.01 * m["area"] for a in areas):
+        notes.append(f"the section VARIES along the body (area "
+                     f"{areas[0]:.1f} at a quarter, {m['area']:.1f} here, "
+                     f"{areas[1]:.1f} at three quarters mm2): the beam formulas "
+                     f"assume one uniform section, so this uses the one at "
+                     f"{axis_name} = {at:g}")
+    text = (f"the section of {name} at {axis_name} = {at:g} mm (area "
+            f"{m['area']:.1f} mm2, loaded along {load_name})")
+    return ({"measured": {"area_mm2": m["area"], "i_mm4": i_load,
+                          "i_min_mm4": i_min, "c_mm": c, "depth_mm": depth,
+                          "text": text}}, hi - lo, notes)
+
+
+def _section_and_length(section, length_mm):
+    notes = []
+    if isinstance(section, dict) and "body" in section:
+        section, extent, notes = read_section(section)
+        if length_mm is None:
+            length_mm = extent
+            notes.append(f"the length is the body's extent along the member, "
+                         f"{extent:g} mm")
+    if length_mm is None:
+        raise ValueError("`length_mm` is needed (the span, or the column's "
+                         "length), unless the section is read from a body")
+    return section, length_mm, notes
+
 
 def _density(material, density_g_cm3):
     if density_g_cm3 is not None:
@@ -1012,31 +1114,43 @@ def _density(material, density_g_cm3):
 
 
 @_refuse
-def beam(case, length_mm, section, E_gpa, source, load_n=None,
+def beam(case, section, E_gpa, source, length_mm=None, load_n=None,
          load_n_per_mm=None, yield_mpa=None, self_weight=False, material=None,
          density_g_cm3=None):
     """Deflection and nominal bending stress of a uniform beam: Euler-
     Bernoulli, closed form. `case`: cantilever_tip, cantilever_udl,
     supported_center, supported_udl, fixed_center, fixed_udl. `section`:
-    {rect: [b, h]}, {circle: d} or {tube: [D, d]} (mm). `E_gpa` and
-    `yield_mpa` are the CALLER's, with a tagged `source`: no strength value
-    is stored anywhere. `self_weight` adds the beam's own weight, with the
-    density of a named `material` (the kernel's table) or `density_g_cm3`."""
-    return structural.beam(
+    {rect: [b, h]}, {circle: d}, {tube: [D, d]} (mm), or {body, axis, at,
+    load_along}: read from the body's exact solid. `E_gpa` and `yield_mpa`
+    are the CALLER's, with a tagged `source`: no strength value is stored
+    anywhere. `self_weight` adds the beam's own weight, with the density of a
+    named `material` (the kernel's table) or `density_g_cm3`."""
+    section, length_mm, notes = _section_and_length(section, length_mm)
+    out = structural.beam(
         case, length_mm, section, E_gpa, source, load_n=load_n,
         load_n_per_mm=load_n_per_mm, yield_mpa=yield_mpa,
         self_weight=bool(self_weight),
         density_g_cm3=_density(material, density_g_cm3) if self_weight else None)
+    out["warnings"] += [n for n in notes if "VARIES" in n or "symmetric" in n]
+    out["assumptions"] += [n for n in notes if n not in out["warnings"]]
+    if notes:
+        out["summary"] += "".join(" " + n[0].upper() + n[1:] + "." for n in notes
+                                  if n in out["warnings"])
+    return out
 
 
 @_refuse
-def buckle(length_mm, section, E_gpa, source, end="pinned", k=None,
+def buckle(section, E_gpa, source, length_mm=None, end="pinned", k=None,
            yield_mpa=None, load_n=None):
     """Euler's critical load of a slender column and the slenderness limit
     below which it does not hold. `end`: pinned, fixed_free, fixed_pinned,
-    fixed_fixed (or `k`, the effective-length factor)."""
-    return structural.buckle(length_mm, section, E_gpa, source, end=end, k=k,
-                             yield_mpa=yield_mpa, load_n=load_n)
+    fixed_fixed (or `k`, the effective-length factor). `section` as for
+    `beam`; a section read from a body uses its WEAKER principal axis."""
+    section, length_mm, notes = _section_and_length(section, length_mm)
+    out = structural.buckle(length_mm, section, E_gpa, source, end=end, k=k,
+                            yield_mpa=yield_mpa, load_n=load_n)
+    out["assumptions"] += notes
+    return out
 
 
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,

@@ -284,4 +284,32 @@ check("a column needs a known end and a source",
       "one of" in raises(S.buckle, 500, SEC, 200, SRC, end="welded")
       and "needs a `source`" in raises(S.buckle, 500, SEC, 200, ""))
 
-raise SystemExit(report(min_checks=78))
+# ═════════════════════════════════════════════════════════════════════════════
+section("A section from triangles: the moments, exact for the triangles")
+
+sq = S.triangle_moments([((0, 0), (10, 0), (10, 10)), ((0, 0), (10, 10), (0, 10))])
+check("a 10 x 10 square as two triangles: A = 100, centroid (5, 5), I = 833.33 about each axis",
+      near(sq["area"], 100) and near(sq["cu"], 5) and near(sq["cv"], 5)
+      and near(sq["iu"], 10000 / 12, 1e-9) and near(sq["iv"], 10000 / 12, 1e-9)
+      and near(sq["puv"], 0, 1e-9), sq)
+far = S.triangle_moments([((100, 200), (110, 200), (110, 210)), ((100, 200), (110, 210), (100, 210))])
+check("moved 100 and 200 mm away it has the same moments (they are about its own centroid)",
+      near(far["iu"], 10000 / 12, 1e-6) and near(far["cu"], 105) and near(far["cv"], 205), far)
+bar = S.triangle_moments([((0, 0), (20, 0), (20, 5)), ((0, 0), (20, 5), (0, 5))])
+check("a 20 wide x 5 deep bar: I about the u axis (load along v) = 20 x 125 / 12, the other 5 x 8000 / 12",
+      near(bar["iv"], 20 * 125 / 12, 1e-9) and near(bar["iu"], 5 * 8000 / 12, 1e-9), bar)
+tri = S.triangle_moments([((0, 0), (30, 0), (0, 30))])
+check("a right triangle 30 x 30: I = b h^3 / 36 = 22500 and the product of inertia -b^2 h^2 / 72",
+      near(tri["iu"], 22500, 1e-6) and near(tri["iv"], 22500, 1e-6) and near(tri["puv"], -11250, 1e-6), tri)
+check("its weaker principal moment is 22500 - 11250 = 11250",
+      near(S.principal_min(tri["iu"], tri["iv"], tri["puv"]), 11250, 1e-6))
+check("a symmetric section's principal minimum is its smaller moment",
+      near(S.principal_min(bar["iu"], bar["iv"], 0), min(bar["iu"], bar["iv"]), 1e-9))
+check("no triangles is refused", "no area" in raises(S.triangle_moments, []))
+meas = S.section_props({"measured": {"area_mm2": 100, "i_mm4": 833.3, "i_min_mm4": 833.3,
+                                     "c_mm": 5, "depth_mm": 10, "text": "from a body"}})
+check("a measured section is passed through with its text", meas["i_mm4"] == 833.3 and meas["text"] == "from a body")
+check("a measured section missing a number is refused",
+      "measured needs" in raises(S.section_props, {"measured": {"area_mm2": 1}}))
+
+raise SystemExit(report(min_checks=86))

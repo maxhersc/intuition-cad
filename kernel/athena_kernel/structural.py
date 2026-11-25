@@ -182,6 +182,14 @@ def section_props(spec, what="`section`"):
         raise ValueError(f"{what} is one of {{rect: [b, h]}}, "
                          f"{{circle: d}}, {{tube: [D, d]}} (mm)")
     kind, value = next(iter(spec.items()))
+    if kind == "measured":
+        # Read off a body's exact solid by `mechanics.read_section`.
+        keys = ("area_mm2", "i_mm4", "i_min_mm4", "c_mm", "depth_mm")
+        if not isinstance(value, dict) or any(k not in value for k in keys):
+            raise ValueError(f"{what} measured needs {', '.join(keys)}")
+        out = {k: number(value[k], f"{what}.{k}", positive=True) for k in keys}
+        out.update(kind="measured", text=str(value.get("text") or "a measured section"))
+        return out
     if kind == "rect":
         if not isinstance(value, (list, tuple)) or len(value) != 2:
             raise ValueError(f"{what} rect is [width b, depth h] in mm")
@@ -210,6 +218,39 @@ def section_props(spec, what="`section`"):
                 "area_mm2": math.pi * (big ** 2 - small ** 2) / 4.0,
                 "i_mm4": i, "i_min_mm4": i, "c_mm": big / 2.0, "depth_mm": big}
     raise ValueError(f"{what} has no kind {kind!r}: use rect, circle or tube")
+
+
+def triangle_moments(triangles):
+    """Area, centroid and second moments of a planar region given as triangles
+    [((u1, v1), (u2, v2), (u3, v3)), ...] (mm), exact for the triangles.
+
+    Returns {area, cu, cv, iu, iv, puv}: the area, the centroid, and about the
+    centroid: iu = integral (u - cu)^2 dA, iv = integral (v - cv)^2 dA,
+    puv = integral (u - cu)(v - cv) dA. Bending about the u axis (the load
+    along v) uses iv; the weaker principal moment is `principal_min`.
+    """
+    area = su = sv = suu = svv = suv = 0.0
+    for (u1, v1), (u2, v2), (u3, v3) in triangles:
+        a = 0.5 * ((u2 - u1) * (v3 - v1) - (u3 - u1) * (v2 - v1))
+        a = abs(a)
+        area += a
+        su += a * (u1 + u2 + u3) / 3.0
+        sv += a * (v1 + v2 + v3) / 3.0
+        suu += a / 6.0 * (u1 * u1 + u2 * u2 + u3 * u3 + u1 * u2 + u2 * u3 + u3 * u1)
+        svv += a / 6.0 * (v1 * v1 + v2 * v2 + v3 * v3 + v1 * v2 + v2 * v3 + v3 * v1)
+        suv += a / 12.0 * (2 * u1 * v1 + 2 * u2 * v2 + 2 * u3 * v3
+                           + u1 * v2 + u2 * v1 + u1 * v3 + u3 * v1 + u2 * v3 + u3 * v2)
+    if area <= 0:
+        raise ValueError("the section has no area")
+    cu, cv = su / area, sv / area
+    return {"area": area, "cu": cu, "cv": cv,
+            "iu": suu - area * cu * cu, "iv": svv - area * cv * cv,
+            "puv": suv - area * cu * cv}
+
+
+def principal_min(iu, iv, puv):
+    """The smaller principal second moment of a section."""
+    return (iu + iv) / 2.0 - math.sqrt(((iu - iv) / 2.0) ** 2 + puv * puv)
 
 
 # ── beams (Euler-Bernoulli, small deflection, linear elastic) ───────────────
