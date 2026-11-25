@@ -799,7 +799,7 @@ def _is_hit(state, base, thr, min_gap):
 @_refuse
 def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
           max_overlap_mm3=HIT_MM3, min_gap_mm=None, reach=None,
-          time_limit_s=SWEEP_SECONDS):
+          time_limit_s=SWEEP_SECONDS, collisions=True):
     """Drive joints through a range, step by step, and report the first
     collision (which parts, at what value, the overlap volume, and the onset
     bisected to 0.05) and, for a named body, how far it reaches.
@@ -810,7 +810,9 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
     reported as that, and only growth beyond it counts. `ignore`:
     [[part, part, reason]] for what is meant to touch. `min_gap_mm`: also
     count a closer approach than this. `reach`: {body, from_point}: the
-    farthest distance of that body's surface from the point."""
+    farthest distance of that body's surface from the point. With
+    `collisions` false nothing is tested for collision (the reach alone: much
+    quicker) and `ok` is null."""
     started = time.monotonic()
     limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), 60.0)
     thr = structural.number(max_overlap_mm3, "max_overlap_mm3", nonneg=True)
@@ -846,7 +848,8 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                   if any(not pz.motions[label].isSame(first.motions[label], 1e-9)
                          for pz in poses[1:])}
         pairs = [(a, b) for a, b in pairs_all
-                 if (a in moving or b in moving) and frozenset((a, b)) not in skip]
+                 if collisions and (a in moving or b in moving)
+                 and frozenset((a, b)) not in skip]
         base, hits = {}, {}
         seq_complete = True
         slack = min_gap or 0.0
@@ -927,9 +930,10 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
             "step": steps_of, "poses": n + 1, "complete": seq_complete,
             "moving_parts": sorted(moving), "collisions": found})
         complete = complete and seq_complete
-    collisions = [(c, s_) for s_ in out_seqs for c in s_["collisions"]]
+    collisions_found = [(c, s_) for s_ in out_seqs for c in s_["collisions"]]
     # Cut short with nothing found is `None`: neither clear nor a collision.
-    ok = False if collisions else (True if complete and not errors else None)
+    ok = (False if collisions_found else
+          (True if complete and not errors and collisions else None))
     out = {"ok": ok, "complete": complete and not errors,
            "sequences": out_seqs, "preexisting": preexisting,
            "ignored": echoed, "poses_tested": poses_tested,
@@ -958,8 +962,8 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                     f"{DEFLECTION_MM:g} mm) all lie on it, so this reads "
                     f"short by at most {DEFLECTION_MM:g} mm, never long"}
     lines = []
-    if collisions:
-        (c, s_) = min(collisions, key=lambda cs: (cs[0]["step"]))
+    if collisions_found:
+        (c, s_) = min(collisions_found, key=lambda cs: (cs[0]["step"]))
         where = ", ".join(f"{j} = {v:g}" for j, v in c.get("onset", c["pose"]).items()
                           if j in s_["joints"])
         lines.append(
@@ -968,7 +972,10 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                f"within {min_gap:g} mm (gap {c.get('gap_mm', 0):g} mm) at {where}")
             + f"; {c['overlap_mm3']:g} mm3 shared at the first step that hit "
             f"({', '.join(f'{j} = {v:g}' for j, v in c['pose'].items() if j in s_['joints'])})."
-            + (f" {len(collisions) - 1} more pair(s) collide." if len(collisions) > 1 else ""))
+            + (f" {len(collisions_found) - 1} more pair(s) collide."
+               if len(collisions_found) > 1 else ""))
+    elif not collisions:
+        lines.append("collisions were not tested (reach only)")
     else:
         steps_txt = "; ".join(f"{', '.join(s_['joints'])} step "
                               f"{', '.join(f'{v:g}' for v in s_['step'].values())}"

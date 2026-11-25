@@ -99,6 +99,12 @@ got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=
 check("a COARSE sweep (two poses, 90 degrees apart) misses the post, and says its step is 90",
       got and got["ok"] is True and got["sequences"][0]["step"] == {"Swing": 90.0}, got or err)
 
+got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=30,
+               collisions=False, reach={"body": "Bar"})
+check("with collisions off the post in the way is not looked for: ok is None, nothing listed, said so",
+      got and got["ok"] is None and got["pairs_tested"] == 0 and not first(got)
+      and "collisions were not tested" in got["summary"] and got["reach"]["max_mm"] > 100, got or err)
+
 # ═════════════════════════════════════════════════════════════════════════════
 section("A pair that is meant to touch")
 
@@ -279,4 +285,4 @@ check("the joint is still at 20 degrees where the design left it", "('Swing', 20
 
 if SLOW:
     print("slow scripts:", SLOW)
-raise SystemExit(report(min_checks=46))
+raise SystemExit(report(min_checks=48))

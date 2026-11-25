@@ -102,8 +102,25 @@ HOW YOU WORK
 - `measure` answers what a number settles and a picture does not: the distance
   or clearance between two bodies, faces or points, the volume two bodies share,
   the thinnest wall, a cross-section, how a placed part fits. It reads and never
-  changes anything. `look` shows you the part (iso, front, right or top) for
+  changes anything. `simulate` TESTS A MACHINE the way a picture cannot (below).
+  `look` shows you the part (iso, front, right or top) for
   what only an eye judges: proportion, whether it reads as the object asked for.
+- `simulate` answers whether a design with joints works: `sweep` drives joints
+  through a range and reports the first collision (which parts, at what angle,
+  how much overlap) and how far a body reaches; `mass` and `balance` weigh it and
+  say whether its centre of mass is over its base; `statics` gives the torque
+  each joint must hold at a pose, with a payload; `beam` and `buckle` check a
+  thin member in closed form. Each answer is a number with its assumptions: read
+  them. A mass, a rating, a modulus or a yield you did not read from `part`, a
+  datasheet or the person is a GUESS: give it `source: "guess"` and say so, and
+  never present it as a fact. A body with no material has no mass until you state
+  one (`masses`); a joint's rating is never looked up, you supply it.
+- For any design with joints, declare `motion` items; with a payload, a
+  `joint_torque` item per joint that matters; with a weight limit or a base,
+  `mass` or `balance`; with a slender member, `structure`. These are measured by
+  the harness, so `done` is refused while one fails. An item whose masses,
+  rating or material you cannot source reads NOT MEASURED: say so in your
+  summary, do not hide it.
 - A screw, nut, washer or hole size is read with `part`, which gives sourced
   numbers; never write such a dimension from memory. If `part` finds nothing,
   ask the person for the figure or say that yours is an assumption.
@@ -204,6 +221,47 @@ def _object(**props) -> dict:
     return {"type": "object", "properties": props}
 
 
+#: The machine tests `simulate` answers (`kernel/athena_kernel/mechanics.py`).
+SIMULATE_QUERIES = ("sweep", "mass", "balance", "statics", "beam", "buckle")
+
+SIMULATE_HELP = (
+    "Test a machine, from the exact solids and the joint records; reads and "
+    "changes nothing (a pose is computed, never applied). Every answer is a "
+    "number with its assumptions in words. A pose is {joint: degrees or mm}; "
+    "joints not named are at 0 (as built); a pose past a joint's limits is "
+    "refused. A stated number carries `source`: datasheet | brief | measured | "
+    "calculated | guess (then text). Queries and their args:\n"
+    "- sweep: joints (names or {joint, from, to}; default range the joint's "
+    "limits), steps (default 24), mode (each | together), at, ignore "
+    "([[part, part, reason]] for what is meant to touch), min_gap_mm, reach "
+    "({body, from_point}) - the FIRST COLLISION per pair of parts (step, onset "
+    "angle bisected to 0.05, shared volume), and a body's farthest point. A pair "
+    "already overlapping at the start is said so; only growth is a collision. "
+    "Tested at the steps, so a thin obstacle can be missed: the step is "
+    "reported\n"
+    "- mass: pose, masses ({body: {mass_g, source}} for a body with no "
+    "material), extra ([{name, mass_g, source, body, at}]) - mass and centre of "
+    "mass per body, part and assembly; a body with no mass is MISSING and the "
+    "total INCOMPLETE\n"
+    "- balance: pose, masses, extra, footprint - whether the centre of mass is "
+    "over the grounded base (or a stated footprint) and the margin in mm\n"
+    "- statics: pose, payload ({mass_g, source, body, at}: `at` is where it "
+    "sits in the as-built pose and it moves with `body`), force, joints, masses, "
+    "extra, ratings ({joint: {value, source}}) - the torque (N*m) or force (N) "
+    "each joint must hold, every term with its lever. Joint-side and static "
+    "only; INCOMPLETE if a body outboard has no mass\n"
+    "- beam: case (cantilever_tip, cantilever_udl, supported_center, "
+    "supported_udl, fixed_center, fixed_udl), section ({rect: [b, h]}, "
+    "{circle: d}, {tube: [D, d]} or {body, axis, at, load_along} read from a "
+    "body), length_mm, E_gpa, source, load_n or load_n_per_mm, yield_mpa, "
+    "self_weight - deflection and nominal bending stress\n"
+    "- buckle: section, length_mm, E_gpa, source, yield_mpa, end (pinned, "
+    "fixed_free, fixed_pinned, fixed_fixed), load_n - Euler's critical load and "
+    "whether it holds\n"
+    "No modulus, yield, mass or torque rating is stored anywhere: you supply "
+    "them, with their source.")
+
+
 def core_tools() -> list[dict]:
     from agents import leadAgent
     return [
@@ -247,6 +305,13 @@ def core_tools() -> list[dict]:
              "query": {"type": "string", "enum": [
                  "distance", "clearance", "interference", "wall_thickness",
                  "section", "fit"]},
+             "args": {"type": "object",
+                      "description": "the query's arguments, as listed"}},
+             "required": ["query"]}},
+        {"name": "simulate",
+         "description": SIMULATE_HELP,
+         "input_schema": {"type": "object", "properties": {
+             "query": {"type": "string", "enum": list(SIMULATE_QUERIES)},
              "args": {"type": "object",
                       "description": "the query's arguments, as listed"}},
              "required": ["query"]}},
@@ -399,6 +464,21 @@ class _Run:
         except llm.PipelineError as exc:
             return f"Could not measure: {exc}", True
         return json.dumps(answer, default=str), False
+
+    def simulate(self, args):
+        query = str(args.get("query") or "").strip()
+        if query not in SIMULATE_QUERIES:
+            return f"`query` is one of {', '.join(SIMULATE_QUERIES)}.", True
+        given = args.get("args") or {}
+        if not isinstance(given, dict):
+            return "`args` is an object of the query's arguments.", True
+        try:
+            answer = llm.measure(query, **given)
+        except llm.PipelineCancelled:
+            raise
+        except llm.PipelineError as exc:
+            return f"Could not simulate: {exc}", True
+        return simulate_text(answer), False
 
     def look(self, args):
         view = str(args.get("view") or "iso").strip().lower()
@@ -654,7 +734,8 @@ class _Run:
             except Exception as exc:    # noqa: BLE001 — a tool's bug is the model's result
                 return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
-                   "measure": self.measure, "look": self.look,
+                   "measure": self.measure, "simulate": self.simulate,
+                   "look": self.look,
                    "script": self.script, "delegate": self.delegate,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
@@ -668,6 +749,33 @@ class _Run:
         except Exception as exc:    # noqa: BLE001 — a tool's bug is the model's result
             return f"{call.name} failed: {type(exc).__name__}: {exc}", True
         return f"There is no tool `{call.name}`.", True
+
+
+#: A simulate answer is clipped from the FRONT by the result limit (the end of
+#: a tool result is what usually matters), so its own text puts the summary and
+#: the assumptions first and holds the whole under it.
+SIMULATE_CHARS = 1700
+
+
+def simulate_text(answer) -> str:
+    """A machine-test answer for the model: the summary, the assumptions, then
+    the numbers, all inside SIMULATE_CHARS so nothing is clipped off the top."""
+    if not isinstance(answer, dict):
+        return json.dumps(answer, default=str)[:SIMULATE_CHARS]
+    head = [str(answer.get("summary") or "")]
+    if answer.get("assumptions"):
+        head.append("Assumptions: " + "; ".join(answer["assumptions"]))
+    detail = {k: v for k, v in answer.items()
+              if k not in ("summary", "assumptions")}
+    body = json.dumps(detail, default=str, separators=(",", ":"))
+    text = "\n".join(h for h in head if h)
+    room = SIMULATE_CHARS - len(text) - 20
+    if room < 200:
+        text = text[:SIMULATE_CHARS - 220].rstrip() + "..."
+        room = 180
+    if len(body) > room:
+        body = body[:room] + "...(numbers cut)"
+    return f"{text}\nNumbers: {body}"
 
 
 def _measure(query: str, **args):

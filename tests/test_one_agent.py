@@ -675,6 +675,115 @@ try:
         os.environ.pop("AI_CAD_BACKEND", None)
 
     # ═══════════════════════════════════════════════════════════════════════
+    section("simulate: machine tests, and the machine items that gate done")
+    # ═══════════════════════════════════════════════════════════════════════
+    check("`simulate` is a core tool and lists its six queries",
+          "simulate" in names and next(t for t in tl if t["name"] == "simulate")[
+              "input_schema"]["properties"]["query"]["enum"]
+          == ["sweep", "mass", "balance", "statics", "beam", "buckle"])
+    check("its description says nothing is looked up and a guess is a guess",
+          "No modulus, yield, mass or torque rating is stored anywhere"
+          in next(t for t in tl if t["name"] == "simulate")["description"])
+    check("the prompt tells the agent to declare machine items and to source or say GUESS",
+          "declare `motion` items" in one_agent.SYSTEM and '`source: "guess"`' in one_agent.SYSTEM)
+    check("`accept` shows the six machine kinds",
+          all(k in next(t for t in tl if t["name"] == "accept")["description"]
+              for k in ("motion:", "reach:", "mass:", "balance:", "joint_torque:", "structure:")))
+
+    asked = []
+    answer = {"ok": True, "summary": "no collision over 31 poses (Swing step 3)",
+              "assumptions": ["positions only"], "poses_tested": 31}
+    llm.measure = lambda q, **a: (asked.append((q, a)), answer)[1]
+    try:
+        result, client, sess = run(
+            reply(("simulate", {"query": "sweep", "args": {"joints": ["Swing"], "steps": 30}})),
+            reply(("simulate", {"query": "fea"})),
+            reply(("simulate", {"query": "mass", "args": "nope"})),
+            reply(("done", {"summary": "x"})), sess_id="oa-sim")
+    finally:
+        llm.measure = real_llm_measure
+    res = tool_results(client)
+    check("simulate asks the kernel ONE query with the arguments given",
+          asked == [("sweep", {"joints": ["Swing"], "steps": 30})], asked)
+    check("  ...and hands the model the summary, then the assumptions, then the numbers",
+          res[0]["content"].startswith("no collision over 31 poses")
+          and "Assumptions: positions only" in res[0]["content"]
+          and '"poses_tested":31' in res[0]["content"] and not res[0].get("is_error"),
+          str(res[0]))
+    check("an unknown query is the model's error and lists the queries",
+          res[1].get("is_error") is True and "sweep, mass, balance, statics, beam, buckle"
+          in res[1]["content"], str(res[1]))
+    check("args that are not an object are refused", res[2].get("is_error") is True
+          and "object" in res[2]["content"], str(res[2]))
+
+    def _refused(q, **a):
+        raise llm.PipelineError("joint 'Elbow' is asked for 150 deg, outside its limits 0 to 120")
+    llm.measure = _refused
+    try:
+        result, client, sess = run(
+            reply(("simulate", {"query": "statics", "args": {"pose": {"Elbow": 150}}})),
+            reply(("done", {"summary": "x"})), sess_id="oa-sim-bad")
+    finally:
+        llm.measure = real_llm_measure
+    res = tool_results(client)
+    check("a kernel refusal is the model's error with the kernel's sentence, not the run's end",
+          res[0].get("is_error") is True and "outside its limits 0 to 120" in res[0]["content"]
+          and "Could not simulate" in res[0]["content"], str(res[0]))
+
+    huge = {"summary": "COLLISION: A meets B from about Swing = 12.01", "assumptions": ["a"] * 3,
+            "bodies": [{"name": f"B{i}", "mass_g": i, "com_mm": [i, i, i]} for i in range(400)]}
+    text = one_agent.simulate_text(huge)
+    check("a huge answer is cut inside the limit, from its NUMBERS, never the summary",
+          len(text) <= one_agent.SIMULATE_CHARS + 60 and text.startswith("COLLISION: A meets B")
+          and "(numbers cut)" in text, len(text))
+    check("an answer that is not an object is still returned",
+          one_agent.simulate_text([1, 2]) == "[1, 2]")
+
+    # A failing motion item refuses done with the kernel's numbers; a passing one lets it end.
+    SWING = ("accept", {"items": [
+        {"id": "height", "says": "a box 25 mm tall", "kind": "size", "axis": "z", "mm": 25, "tol_mm": 0.5},
+        {"id": "swing", "says": "the arm swings 0-90 with no collision", "kind": "motion",
+         "joints": [{"joint": "Swing", "from": 0, "to": 90}], "steps": 30}]})
+    hit = {"ok": False, "complete": True,
+           "summary": "COLLISION: BarPart meets FramePart from about Swing = 12.01; 3.2 mm3 shared"}
+    asked = []
+    llm.measure = lambda q, **a: (asked.append((q, a)), hit)[1]
+    try:
+        result, client, sess = run(
+            reply(SWING, BOX), reply(("done", {"summary": "x"})),
+            reply(("done", {"summary": "x", "give_up": [
+                {"id": "swing", "why": "the bar is meant to touch the post"}]})),
+            sess_id="oa-swing")
+    finally:
+        llm.measure = real_llm_measure
+    refusal = next(b["content"] for b in tool_results(client) if "REFUSED" in b.get("content", ""))
+    check("done is REFUSED while the sweep finds a collision, with the parts and the angle",
+          "FAIL swing" in refusal and "BarPart" in refusal and "12.01" in refusal, refusal)
+    check("  ...the kernel was asked the item's own arguments, at done",
+          asked and asked[0][0] == "sweep" and asked[0][1]["steps"] == 30, asked)
+    check("  ...and giving the item up ends the run NOT DONE, naming it",
+          sess.ended.startswith("not done") and "swing" in result.text, f"{sess.ended}: {result.text}")
+    clear = {"ok": True, "complete": True, "summary": "no collision over 31 poses"}
+    llm.measure = lambda q, **a: clear
+    try:
+        result, client, sess = run(reply(SWING, BOX), reply(("done", {"summary": "x"})),
+                                   sess_id="oa-swing-ok")
+    finally:
+        llm.measure = real_llm_measure
+    check("with the sweep clear, done ends the run completed and the report says PASS swing",
+          sess.ended == "completed" and "PASS swing" in result.text, f"{sess.ended}: {result.text}")
+    cut = {"ok": None, "complete": False, "summary": "no collision over 6 poses in the poses reached"}
+    llm.measure = lambda q, **a: cut
+    try:
+        result, client, sess = run(reply(SWING, BOX), reply(("done", {"summary": "x"})),
+                                   sess_id="oa-swing-cut")
+    finally:
+        llm.measure = real_llm_measure
+    check("a sweep cut short is NOT MEASURED: it does not block done, and is never reported PASS",
+          sess.ended == "completed" and "NOT MEASURED swing" in result.text
+          and "PASS swing" not in result.text, f"{sess.ended}: {result.text}")
+
+    # ═══════════════════════════════════════════════════════════════════════
     section("ask_user, the call ceiling and the key")
     # ═══════════════════════════════════════════════════════════════════════
     result, client, sess = run(reply(("ask_user", {"question": "how wide?"})),
@@ -730,4 +839,4 @@ finally:
     llm._client = None
     os.environ.pop("AI_CAD_AGENT", None)
 
-raise SystemExit(report(min_checks=87))
+raise SystemExit(report(min_checks=102))

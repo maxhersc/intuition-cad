@@ -1,7 +1,8 @@
 # Testing machines while they are built — design note
 
-**Status: proposal, 2026-11-25. Nothing is built. Waiting for the owner's
-approval (section 10) before any code.** It is the machines half of
+**Status: approved as written by the owner, 2026-11-25, and built in six
+commits (section 9). Section 12 lists what changed after approval; section 13
+what is built and what is not verified.** It is the machines half of
 `SIMULATION.md`: that note covers closed-form physics for a part (its section
 3); this one adds what a robot arm, a quad frame, a gantry or a gearbox needs
 before `done` can mean anything: does it move without hitting itself, what does
@@ -381,3 +382,32 @@ arm in the real kernel before commit, and a "not verified" list in the message.
   not 11.7 g.
 - A stated mass is given per body (`masses`) or as a point mass carried by a
   body (`extra`, with `at` in the as-built pose).
+
+## 13. Built (2026-11-25) and still not verified
+
+Built, one commit each, every check broken on purpose and its test seen to fail:
+`mass` and `balance`; `statics`; `sweep` and `reach`; `beam` and `buckle`; a
+section read from a body; the `simulate` tool, the six acceptance kinds and the
+prompt paragraph. Tests: `test_structural` (pure arithmetic), `test_kernel_mechanics`,
+`test_kernel_statics`, `test_kernel_motion`, `test_kernel_beams`,
+`test_kernel_sections`, `test_acceptance_machines`,
+`test_kernel_acceptance_machines`, and the `simulate` section of `test_one_agent`.
+
+Not verified, in addition to section 11:
+
+- **No live run.** No model has called `simulate` or declared a machine item. The
+  loop is proven with a scripted model at the SDK boundary against the real
+  kernel; whether an agent uses the tools well is the open question of section 10.
+- **No sourced materials table** (decision 2): every modulus, yield, mass and
+  rating is the caller's, with a tagged source, and `datasheet` is a claim the
+  harness cannot check. The densities in `ops.MATERIALS` are still unsourced.
+- Speed of a 200-pose sweep on an assembly of dozens of parts; the prefilter
+  is a bounding-box test only.
+- Cylindrical joints (the axial force is ignored in `statics`), ball joints
+  (skipped), and the ratio of a `motion_link` (not shown beside a torque).
+- Sections that are not prismatic along an axis, bodies of several solids, and
+  walls thinner than the 0.002 mm tessellation of the section.
+- Below the Euler limit there is no Johnson parabola: no critical load is given.
+- `delegate.py`'s workers other than `diagnose` do not have `simulate`; `diagnose`
+  reaches the queries through its free-form `measure`.
+- The Swift app has not been touched and shows a `simulate` call as any tool.

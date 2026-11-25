@@ -317,7 +317,9 @@ class _Worker:
         if kind == "diagnose":
             out.append({"name": "measure", "description":
                         "Read-only measurement: distance, clearance, interference, "
-                        "wall_thickness or section; `args` as the kernel names them.",
+                        "wall_thickness or section, or a machine test "
+                        "(sweep, mass, balance, statics, beam, buckle); `args` "
+                        "as the kernel names them.",
                         "input_schema": {"type": "object", "properties": {
                             "query": {"type": "string"},
                             "args": {"type": "object"}}, "required": ["query"]}})
