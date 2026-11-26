@@ -1,6 +1,6 @@
 # Physics in the loop — design note
 
-**Status: proposal, 2026-10-20. Nothing is built.** Written to be reviewed and
+**Status: proposal, 2026-10-20. Nothing is built.** The machines half (motion sweeps, mass, statics, beam and buckling as acceptance items) is in `SIMULATION_MACHINES.md`. Written to be reviewed and
 answered before any code. It follows `FRONTIER.md`: that note makes Intuition CAD's
 claim "same model, better parts than a bare MCP". This one adds something a
 model cannot get for itself, which is what the physics of the part says.

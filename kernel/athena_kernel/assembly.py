@@ -375,10 +375,15 @@ def linked_values(values, m=None):
     return {j["name"]: known.get(j["name"], 0.0) for j in m["joints"]}
 
 
-def pose(values=None, clamp=False):
-    """Put the assembly in the pose *values* ({joint: deg or mm}) describes.
+def pose_state(values=None, clamp=False):
+    """What a pose IS, computed and applied to nothing.
 
-    With no values, the rest pose. Returns the value each joint ended at.
+    Returns (wanted, motions, bases): every joint's value, and for each part
+    the motion its joints give it (the chain of its joints from the grounded
+    part down, in world coordinates as built) and the placement it was filed
+    with. A part's placement in the pose is `motions[part] * bases[part]`.
+    `pose` applies it to the document; the simulation queries
+    (`mechanics.py`) read it and touch nothing, so the two cannot disagree.
     """
     m = model.meta()
     wanted = linked_values(values or {}, m)
@@ -410,10 +415,23 @@ def pose(values=None, clamp=False):
         moved[name] = transform
         return transform
 
+    motions, bases = {}, {}
     for part in model.parts():
-        base = _placement_from(rest[part.Label]) if part.Label in rest \
-            else App.Placement()
-        part.Placement = motion_of(part.Label).multiply(base)
+        bases[part.Label] = _placement_from(rest[part.Label]) \
+            if part.Label in rest else App.Placement()
+        motions[part.Label] = motion_of(part.Label)
+    return wanted, motions, bases
+
+
+def pose(values=None, clamp=False):
+    """Put the assembly in the pose *values* ({joint: deg or mm}) describes.
+
+    With no values, the rest pose. Returns the value each joint ended at.
+    """
+    wanted, motions, bases = pose_state(values, clamp)
+    m = model.meta()
+    for part in model.parts():
+        part.Placement = motions[part.Label].multiply(bases[part.Label])
     for record in m["joints"]:
         record["value"] = wanted[record["name"]]
     model.set_meta(m)

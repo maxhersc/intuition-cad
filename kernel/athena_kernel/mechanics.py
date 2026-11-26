@@ -1,0 +1,1164 @@
+"""Testing a machine while it is built: mass, balance, statics, sweeps, beams.
+
+The queries of `SIMULATION_MACHINES.md`, answered from the exact solids and the
+joint records, and changing nothing. They are reached through the same
+`measure` request as `measure.py`'s (`measure.run` falls back here), so the
+bridge, the timeout, the kernel pool and the acceptance list need no new
+protocol.
+
+    mass(pose)          mass and centre of mass per body, per part, and for the
+                        assembly, from volume x density
+    balance(pose)       whether the centre of mass lies over the support
+    sweep(joints)       drive joints through a range: the first collision, and
+                        how far a body reaches
+    beam, buckle        closed-form deflection, stress and Euler buckling
+    statics(pose)       the torque (or force) each joint must hold at a pose,
+                        for the weight of everything outboard of it and a payload
+
+THEY READ AND NEVER WRITE. A pose is COMPUTED (`assembly.pose_state`) and
+applied to private copies of the shapes, never to the document: no joint value,
+no part placement and no history step changes, which the tests compare through
+the design's fingerprint.
+
+THEY ARE NOT ABOUT ANY KIND OF PART. A body has a name, a material and a
+shape; a joint has an origin and an axis. Nothing here knows what an arm is.
+
+EVERY ANSWER CARRIES ITS ASSUMPTIONS in words and the numbers it used, and
+says what it could not know. A mass nobody gave is `missing` and the answer is
+INCOMPLETE; it is never defaulted to zero and never guessed. A number the
+caller stated carries its `source`, and `guess` is an allowed source that is
+printed as one.
+
+Units: millimetres, degrees, grams, newtons, newton-metres. Gravity is -Z.
+"""
+import functools
+import math
+import time
+
+import FreeCAD as App
+import Part
+
+from . import assembly, measure, model, structural
+from .model import KernelError
+
+#: The distance from the lowest point within which a body's points count as
+#: touching the ground, for the support polygon. Millimetres.
+CONTACT_MM = 0.5
+#: Chord deflection of the tessellation the support and reach read. Points lie
+#: on the surface, so a distance read from them is short by at most this.
+DEFLECTION_MM = 0.2
+
+GRAVITY_NOTE = ("gravity acts along -Z (Z is up); g = 9.80665 m/s2")
+DENSITY_NOTE = ("densities are the kernel's material table (ops.MATERIALS), "
+                "which cites no datasheet")
+
+
+def _r(value, places=4):
+    return round(float(value), places) + 0.0
+
+
+def _pt(p):
+    return [_r(p[0]), _r(p[1]), _r(p[2])]
+
+
+def _refuse(fn):
+    """A bad argument is a refusal in a sentence, as everywhere in the kernel."""
+    @functools.wraps(fn)      # `measure.run` reads the signature through this
+    def run(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ValueError as exc:
+            raise KernelError(str(exc)) from None
+    return run
+
+
+def _only(raw, allowed, label):
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label} must be an object with {', '.join(allowed)}")
+    stray = sorted(set(raw) - set(allowed))
+    if stray:
+        raise ValueError(f"{label} has no field {stray[0]!r}. Its fields are "
+                         f"{', '.join(allowed)}")
+    return raw
+
+
+# ── a pose, computed ────────────────────────────────────────────────────────
+
+class Scene:
+    """The design's bodies, ready to be put in any pose without touching it.
+
+    Each body's shape is copied once; `at(values)` computes the pose and
+    places the copies. The shapes a `Pose` hands out are valid until the next
+    `at` on the same scene.
+    """
+
+    def __init__(self):
+        self.meta = model.meta()
+        self.bodies = model.bodies()
+        self.work = {o.Label: o.Shape.copy() for o in self.bodies}
+        self.part = {}
+        for o in self.bodies:
+            parent = model.part_of(o)
+            self.part[o.Label] = parent.Label if parent is not None else None
+        self.joints = {j["name"]: j for j in self.meta["joints"]}
+
+    def at(self, values=None, clamp=False, limits=True):
+        values = self._values(values)
+        wanted, motions, bases = assembly.pose_state(values, clamp)
+        if limits and not clamp:
+            for name, record in self.joints.items():
+                low, high = record.get("min"), record.get("max")
+                v = wanted[name]
+                if (low is not None and v < low - 1e-9) or \
+                        (high is not None and v > high + 1e-9):
+                    unit = "mm" if record["motion"] == "slider" else "deg"
+                    raise KernelError(
+                        f"joint {name!r} is asked for {v:g} {unit}, outside "
+                        f"its limits {low if low is not None else '-inf'} to "
+                        f"{high if high is not None else '+inf'}. A test "
+                        f"beyond the limits is not a pose the machine can "
+                        f"take: change the pose, or the limits on purpose")
+        return Pose(self, wanted, motions, bases)
+
+    def _values(self, values):
+        if values in (None, {}):
+            return {}
+        if not isinstance(values, dict):
+            raise KernelError("`pose` is {joint: degrees or mm}")
+        out = {}
+        for name, v in values.items():
+            if name not in self.joints:
+                raise KernelError(
+                    f"no joint named {name!r}. The joints are "
+                    f"{sorted(self.joints) or 'none yet'}")
+            try:
+                out[name] = structural.number(v, f"pose[{name}]")
+            except ValueError as exc:
+                raise KernelError(str(exc)) from None
+        return out
+
+
+class Pose:
+    def __init__(self, scene, wanted, motions, bases):
+        self.scene, self.wanted = scene, wanted
+        self.motions, self.bases = motions, bases
+        self._placed = False
+
+    def shapes(self):
+        """{body: its solid in this pose}, in world coordinates."""
+        s = self.scene
+        for obj in s.bodies:
+            label = s.part[obj.Label]
+            if label is None:
+                placement = obj.Placement
+            else:
+                placement = self.motions[label].multiply(
+                    self.bases[label]).multiply(obj.Placement)
+            s.work[obj.Label].Placement = placement
+        self._placed = True
+        return s.work
+
+    def carried(self, p, body):
+        """A point given in the as-built pose, moved as *body* moves."""
+        label = self.scene.part.get(body)
+        v = App.Vector(*p)
+        return _tuple(self.motions[label].multVec(v)) if label else tuple(p)
+
+    def part_of(self, body):
+        return self.scene.part.get(body)
+
+
+def _tuple(v):
+    return (v.x, v.y, v.z)
+
+
+def _solid_com(shape):
+    """(volume mm3, (x, y, z)) of a shape's solids, or (0, None)."""
+    solids = [x for x in shape.Solids if x.Volume > 0]
+    total = sum(x.Volume for x in solids)
+    if total <= 0:
+        return 0.0, None
+    centre = [0.0, 0.0, 0.0]
+    for x in solids:
+        c = x.CenterOfMass
+        for i, k in enumerate((c.x, c.y, c.z)):
+            centre[i] += x.Volume * k
+    return total, tuple(c / total for c in centre)
+
+
+# ── what has mass ───────────────────────────────────────────────────────────
+
+def _stated_masses(masses, scene):
+    if masses in (None, {}):
+        return {}
+    if not isinstance(masses, dict):
+        raise ValueError("`masses` is {body name: {mass_g, source}}")
+    out = {}
+    names = {o.Label for o in scene.bodies}
+    for body, entry in masses.items():
+        if body not in names:
+            raise ValueError(
+                f"`masses` names {body!r}, which is not a body. The bodies "
+                f"are {sorted(names)}")
+        _only(entry, ("mass_g", "source"), f"`masses[{body}]`")
+        grams = structural.number(entry.get("mass_g"), f"masses[{body}].mass_g",
+                                  positive=True)
+        tag, text = structural.parse_source(entry.get("source"),
+                                            f"the mass stated for {body!r}")
+        out[body] = (grams, tag, text)
+    return out
+
+
+def _extras(extra, scene):
+    if extra in (None, []):
+        return []
+    if not isinstance(extra, list):
+        raise ValueError("`extra` is a list of {name, mass_g, source, body, at}")
+    names = {o.Label for o in scene.bodies}
+    out = []
+    for n, entry in enumerate(extra):
+        label = f"`extra[{n}]`"
+        _only(entry, ("name", "mass_g", "source", "body", "at"), label)
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            raise ValueError(f"{label} needs a `name`")
+        grams = structural.number(entry.get("mass_g"), f"{label}.mass_g",
+                                  positive=True)
+        tag, text = structural.parse_source(entry.get("source"),
+                                            f"the extra mass {name!r}")
+        body = entry.get("body")
+        if body is not None and body not in names:
+            raise ValueError(f"{label}: {body!r} is not a body. The bodies "
+                             f"are {sorted(names)}")
+        at = (structural.point(entry["at"], f"{label}.at")
+              if entry.get("at") is not None else None)
+        if at is None and body is None:
+            raise ValueError(f"{label} ({name}) needs `at` [x, y, z], or the "
+                             f"`body` it sits on")
+        out.append({"name": name, "mass_g": grams, "tag": tag, "source": text,
+                    "body": body, "at": at})
+    return out
+
+
+def mass_model(pose, masses=None, extra=None):
+    """Everything with a mass at *pose*: (items, missing, shapes).
+
+    An item is {name, kind, part, mass_g, com, tag, source, volume_mm3,
+    density}. A body with no material and no stated mass is `missing`: it is
+    named, never counted as zero.
+    """
+    scene = pose.scene
+    stated = _stated_masses(masses, scene)
+    extras = _extras(extra, scene)
+    shapes = pose.shapes()
+    items, missing = [], []
+    for obj in scene.bodies:
+        name = obj.Label
+        volume, com = _solid_com(shapes[name])
+        material = model.stamp_of(obj, "material") or {}
+        density = material.get("density_g_cm3")
+        item = {"name": name, "part": scene.part[name], "volume_mm3": volume,
+                "material": material.get("name"), "density": density,
+                "com": com, "mass_g": None, "tag": None, "source": None,
+                "kind": "body"}
+        if name in stated:
+            grams, tag, text = stated[name]
+            item.update(mass_g=grams, tag=tag, source=text, kind="stated")
+            if com is None:
+                bb = model.bbox(shapes[name])
+                item["com"] = (bb.Center.x, bb.Center.y, bb.Center.z)
+        elif density and com is not None:
+            item["mass_g"] = volume / 1000.0 * float(density)
+        else:
+            why = ("it is not a solid" if com is None and density
+                   else "it has no material")
+            item["why_missing"] = why
+            missing.append(name)
+        items.append(item)
+    for e in extras:
+        if e["body"] is not None:
+            at = (pose.carried(e["at"], e["body"]) if e["at"] is not None
+                  else _solid_com(shapes[e["body"]])[1])
+            if at is None:
+                raise ValueError(f"extra mass {e['name']!r} sits on "
+                                 f"{e['body']!r}, which has no solid to take "
+                                 f"a position from: give `at`")
+        else:
+            at = e["at"]
+        items.append({"name": e["name"], "part": pose.part_of(e["body"])
+                      if e["body"] else None, "kind": "extra", "com": at,
+                      "mass_g": e["mass_g"], "tag": e["tag"],
+                      "source": e["source"], "volume_mm3": None,
+                      "material": None, "density": None, "body": e["body"]})
+    return items, missing, shapes
+
+
+def _guessed(items):
+    return [i["name"] for i in items if i.get("tag") == "guess"]
+
+
+def _item_out(i):
+    out = {"name": i["name"], "kind": i["kind"], "part": i["part"],
+           "mass_g": None if i["mass_g"] is None else _r(i["mass_g"]),
+           "com_mm": None if i["com"] is None else _pt(i["com"])}
+    if i.get("volume_mm3") is not None:
+        out["volume_mm3"] = _r(i["volume_mm3"], 3)
+    if i.get("material"):
+        out["material"] = i["material"]
+    if i.get("tag"):
+        out["source"] = i["source"]
+    if i.get("why_missing"):
+        out["why_missing"] = i["why_missing"]
+    return out
+
+
+def _pose_words(pose):
+    moved = {k: v for k, v in pose.wanted.items() if abs(v) > 1e-12}
+    return ", ".join(f"{k} = {v:g}" for k, v in moved.items()) or "all joints at 0"
+
+
+def _totals(items):
+    known = [(i["mass_g"], i["com"]) for i in items if i["mass_g"] is not None]
+    return structural.combine(known)
+
+
+@_refuse
+def mass(pose=None, masses=None, extra=None):
+    """Mass and centre of mass of every body, every part and the assembly at
+    a pose: volume x density per body (the exact solid's centre of mass),
+    plus the masses the caller states. A body with no mass is listed under
+    `missing` and the total is INCOMPLETE: a lower bound, never a guess."""
+    scene = Scene()
+    if not scene.bodies:
+        raise KernelError("there is no body to weigh")
+    p = scene.at(pose)
+    items, missing, _ = mass_model(p, masses, extra)
+    total, com = _totals(items)
+    parts = {}
+    for i in items:
+        if i["mass_g"] is None or i["part"] is None:
+            continue
+        parts.setdefault(i["part"], []).append((i["mass_g"], i["com"]))
+    part_rows = []
+    for name, group in parts.items():
+        grams, c = structural.combine(group)
+        part_rows.append({"part": name, "mass_g": _r(grams),
+                          "com_mm": None if c is None else _pt(c),
+                          "complete": not any(
+                              i["part"] == name and i["mass_g"] is None
+                              for i in items)})
+    guessed = _guessed(items)
+    out = {"pose": {k: _r(v) for k, v in p.wanted.items()},
+           "bodies": [_item_out(i) for i in items],
+           "parts": part_rows, "missing": missing,
+           "total_mass_g": _r(total), "com_mm": None if com is None else _pt(com),
+           "complete": not missing, "lower_bound": bool(missing),
+           "guessed": guessed,
+           "assumptions": [DENSITY_NOTE,
+                           f"pose: {_pose_words(p)}",
+                           "mass = solid volume x density; the centre of mass "
+                           "is the exact solid's, at that pose"]}
+    if any(i["kind"] == "stated" for i in items):
+        out["assumptions"].append("a stated mass replaces the density mass of "
+                                  "that body, with the source the caller gave")
+    head = f"total {out['total_mass_g']:.2f} g"
+    if com is not None:
+        head += (f", centre of mass ({com[0]:.2f}, {com[1]:.2f}, "
+                 f"{com[2]:.2f}) mm")
+    if missing:
+        head += (f". INCOMPLETE: no mass for {', '.join(missing)}, so the "
+                 f"total is a lower bound and the centre of mass is only that "
+                 f"of what has one")
+    if guessed:
+        head += f". GUESSED: {', '.join(guessed)}"
+    out["summary"] = head
+    return out
+
+
+def _support_points(grounded, shapes, contact_mm):
+    pts = []
+    for name, shape in shapes.items():
+        if name not in grounded:
+            continue
+        vertices = shape.tessellate(DEFLECTION_MM)[0]
+        pts += [(v.x, v.y, v.z) for v in vertices]
+    if not pts:
+        return []
+    low = min(p[2] for p in pts)
+    return [(p[0], p[1]) for p in pts if p[2] <= low + contact_mm]
+
+
+@_refuse
+def balance(pose=None, masses=None, extra=None, footprint=None,
+            contact_mm=CONTACT_MM):
+    """Whether the assembly's centre of mass lies over its support: the convex
+    hull of the lowest points of the grounded part (or a `footprint`
+    polygon [[x, y], ...] the caller states), and the signed distance in mm
+    from the centre of mass, projected down, to the hull's nearest edge."""
+    scene = Scene()
+    p = scene.at(pose)
+    items, missing, shapes = mass_model(p, masses, extra)
+    total, com = _totals(items)
+    if com is None:
+        raise KernelError("nothing has a mass, so there is no centre of mass "
+                          "to test. Give a material, or `masses`")
+    contact = structural.number(contact_mm, "contact_mm", positive=True)
+    if footprint is not None:
+        if not isinstance(footprint, list) or len(footprint) < 3:
+            raise ValueError("`footprint` is a polygon: three or more [x, y] "
+                             "points in mm")
+        pts = [tuple(structural.number(v, "footprint") for v in q)
+               for q in footprint if isinstance(q, (list, tuple)) and len(q) == 2]
+        if len(pts) != len(footprint):
+            raise ValueError("every `footprint` point is [x, y]")
+        source = "the polygon the caller stated"
+    else:
+        grounded = scene.meta.get("grounded") or []
+        if not grounded:
+            raise KernelError(
+                "nothing is grounded, so there is no base to stand on. Ground "
+                "the base part (make_component grounded='yes'), or give "
+                "`footprint` [[x, y], ...]")
+        on = {n for n, part in scene.part.items() if part in grounded}
+        pts = _support_points(on, shapes, contact)
+        source = (f"the points of {', '.join(grounded)} within {contact:g} mm "
+                  f"of its lowest point")
+    hull = structural.convex_hull(pts)
+    if len(hull) < 3:
+        raise KernelError(
+            "the support is a point or a line, so there is no area to stand "
+            "on. Give `footprint` [[x, y], ...] where it really rests")
+    margin = structural.signed_margin((com[0], com[1]), hull)
+    guessed = _guessed(items)
+    out = {"pose": {k: _r(v) for k, v in p.wanted.items()},
+           "com_mm": _pt(com), "total_mass_g": _r(total),
+           "support_hull_mm": [[_r(x), _r(y)] for x, y in hull],
+           "support_from": source, "margin_mm": _r(margin),
+           "over_support": margin >= 0, "complete": not missing,
+           "missing": missing, "guessed": guessed,
+           "assumptions": [GRAVITY_NOTE, DENSITY_NOTE,
+                           f"pose: {_pose_words(p)}",
+                           "a static test: the centre of mass, projected "
+                           "straight down, against the support. Nothing "
+                           "about tipping under acceleration or a push"]}
+    word = (f"centre of mass ({com[0]:.2f}, {com[1]:.2f}) is "
+            f"{abs(margin):.2f} mm {'inside' if margin >= 0 else 'OUTSIDE'} "
+            f"the support")
+    if missing:
+        word += (f". INCOMPLETE: no mass for {', '.join(missing)}; a missing "
+                 f"mass can move the centre anywhere, so this proves neither "
+                 f"that it stands nor that it tips")
+    if guessed:
+        word += f". GUESSED: {', '.join(guessed)}"
+    out["summary"] = word
+    return out
+
+
+# ── statics ─────────────────────────────────────────────────────────────────
+
+def _payload(payload, scene):
+    """A payload as an `extra` entry: it must sit on a body, or no joint can
+    be told to hold it."""
+    if payload is None:
+        return []
+    _only(payload, ("mass_g", "source", "body", "at"), "`payload`")
+    if not payload.get("body"):
+        raise ValueError("`payload` needs `body`, the body that carries it "
+                         "(so the joints outboard of that body hold it)")
+    return [dict(payload, name="payload")]
+
+
+def _force(force, scene):
+    """(name, tag, text, body, at (as built), vector N) or None."""
+    if force is None:
+        return None
+    _only(force, ("n", "source", "body", "at"), "`force`")
+    vec = structural.point(force.get("n"), "force.n")
+    tag, text = structural.parse_source(force.get("source"), "the force")
+    body = force.get("body")
+    if body not in {o.Label for o in scene.bodies}:
+        raise ValueError("`force` needs `body`, the body that carries it "
+                         f"(one of {sorted(o.Label for o in scene.bodies)})")
+    at = structural.point(force.get("at"), "force.at")
+    return body, at, vec, tag, text
+
+
+def _ratings(ratings, names):
+    if ratings in (None, {}):
+        return {}
+    if not isinstance(ratings, dict):
+        raise ValueError("`ratings` is {joint: {value, source}}")
+    out = {}
+    for joint, entry in ratings.items():
+        if joint not in names:
+            raise ValueError(f"`ratings` names {joint!r}, which is not one of "
+                             f"the joints being tested ({sorted(names)})")
+        _only(entry, ("value", "source"), f"`ratings[{joint}]`")
+        value = structural.number(entry.get("value"), f"ratings[{joint}].value",
+                                  positive=True)
+        tag, text = structural.parse_source(entry.get("source"),
+                                            f"the rating of {joint!r}")
+        out[joint] = (value, tag, text)
+    return out
+
+
+def _outboard(scene):
+    """{joint: the set of parts it carries}: the mover and everything reached
+    through the joints below it."""
+    live = [j for j in scene.meta["joints"] if not j.get("is_suppressed")]
+    below = {}
+    for j in live:
+        below.setdefault(j["part_two"], []).append(j["part_one"])
+
+    def carried(part, seen):
+        if part in seen:
+            return seen
+        seen.add(part)
+        for child in below.get(part, []):
+            carried(child, seen)
+        return seen
+
+    return {j["name"]: carried(j["part_one"], set()) for j in live}
+
+
+def _lever_mm(point, origin, axis):
+    r = structural.sub(point, origin)
+    along = structural.dot(r, axis)
+    perp = (r[0] - along * axis[0], r[1] - along * axis[1], r[2] - along * axis[2])
+    return (perp[0] ** 2 + perp[1] ** 2 + perp[2] ** 2) ** 0.5
+
+
+@_refuse
+def statics(pose=None, payload=None, force=None, joints=None, masses=None,
+            extra=None, ratings=None):
+    """The load each joint must hold at a pose, from the weight of everything
+    outboard of it: a revolute or cylindrical joint, the torque about its
+    axis in N*m (axis . sum(r x F) over each mass's weight); a slider, the
+    force along its axis in N. `payload` {mass_g, source, body, at} and
+    `force` {n, source, body, at} are loads the caller states, carried by a
+    body (`at` is in the as-built pose and moves with it). `ratings`
+    {joint: {value, source}} compares each load with a rating the CALLER
+    gives: none is looked up, because no library part holds a sourced one."""
+    scene = Scene()
+    if not scene.meta["joints"]:
+        raise KernelError("there are no joints to hold anything: add them "
+                          "with `joint`")
+    p = scene.at(pose)
+    carried_by = _outboard(scene)
+    wanted_joints = list(carried_by)
+    if joints not in (None, []):
+        if not isinstance(joints, list):
+            raise ValueError("`joints` is a list of joint names")
+        unknown = [j for j in joints if j not in scene.joints]
+        if unknown:
+            raise ValueError(f"no joint named {unknown[0]!r}. The joints are "
+                             f"{sorted(scene.joints)}")
+        wanted_joints = [j for j in wanted_joints if j in joints]
+    extras = list(extra or [])
+    if not isinstance(extras, list):
+        raise ValueError("`extra` is a list of {name, mass_g, source, body, at}")
+    for n, e in enumerate(extras):
+        if isinstance(e, dict) and not e.get("body"):
+            raise ValueError(f"`extra[{n}]` needs `body`: a mass no body "
+                             f"carries loads no joint")
+    items, missing, _ = mass_model(p, masses, extras + _payload(payload, scene))
+    pushed = _force(force, scene)
+    rating = _ratings(ratings, set(wanted_joints))
+    rows, skipped = [], []
+    for name in wanted_joints:
+        record = scene.joints[name]
+        if record["motion"] in ("ball", "rigid"):
+            skipped.append(f"{name} ({record['motion']}): "
+                           f"{'three torque components, not reported' if record['motion'] == 'ball' else 'a fixed joint holds everything, nothing is asked of it'}")
+            continue
+        parent = record["part_two"]
+        origin = _tuple(p.motions[parent].multVec(App.Vector(*record["origin"])))
+        axis = _tuple(p.motions[parent].Rotation.multVec(
+            App.Vector(*assembly.AXES[record["axis"]])))
+        mine = carried_by[name]
+        unit = "N" if record["motion"] == "slider" else "N*m"
+        terms, loads, unknown = [], [], []
+        for i in items:
+            if i["part"] not in mine:
+                continue
+            if i["mass_g"] is None:
+                unknown.append(i["name"])
+                continue
+            load = (i["com"], (0.0, 0.0, -structural.weight_n(i["mass_g"])))
+            loads.append(load)
+            terms.append({"name": i["name"], "mass_g": _r(i["mass_g"]),
+                          "at_mm": _pt(i["com"]),
+                          "lever_mm": _r(_lever_mm(i["com"], origin, axis), 3),
+                          "load": _r(structural.joint_load(
+                              record["motion"], origin, axis, [load]), 6)})
+        guessed = [i["name"] for i in items
+                   if i["part"] in mine and i.get("tag") == "guess"]
+        if pushed is not None and p.part_of(pushed[0]) in mine:
+            at = p.carried(pushed[1], pushed[0])
+            load = (at, pushed[2])
+            loads.append(load)
+            terms.append({"name": "the stated force", "force_n": _pt(pushed[2]),
+                          "at_mm": _pt(at),
+                          "lever_mm": _r(_lever_mm(at, origin, axis), 3),
+                          "load": _r(structural.joint_load(
+                              record["motion"], origin, axis, [load]), 6)})
+            if pushed[3] == "guess":
+                guessed.append("the stated force")
+        total = structural.joint_load(record["motion"], origin, axis, loads)
+        mass_out = sum(i["mass_g"] for i in items
+                       if i["part"] in mine and i["mass_g"] is not None)
+        row = {"joint": name, "motion": record["motion"],
+               "axis_world": [_r(a, 6) for a in axis],
+               "origin_world_mm": _pt(origin), "outboard_parts": sorted(mine),
+               "outboard_mass_g": _r(mass_out), "terms": terms,
+               "load": _r(total, 6), "load_abs": _r(abs(total), 6), "unit": unit,
+               "complete": not unknown, "missing": unknown, "guessed": guessed}
+        if name in rating:
+            value, tag, text = rating[name]
+            row["rating"] = {"value": value, "unit": unit, "source": text,
+                             "guess": tag == "guess"}
+            row["ratio"] = _r(abs(total) / value, 4)
+            row["within_rating"] = None if unknown else abs(total) <= value
+        words = (f"{name} ({record['motion']}) holds {abs(total):.4f} {unit}"
+                )
+        if unknown:
+            words += (f". INCOMPLETE: no mass for {', '.join(unknown)} outboard "
+                      f"of it, which can add load of either sign, so this is "
+                      f"the load of the known masses only")
+        if name in rating:
+            words += (f"; rating {rating[name][0]:g} {unit} ({rating[name][2]}): "
+                      f"{row['ratio'] * 100:.0f}% of it")
+        if guessed:
+            words += f". GUESSED: {', '.join(guessed)}"
+        row["summary"] = words
+        rows.append(row)
+    if not rows:
+        raise KernelError("no joint here can be loaded: " + "; ".join(skipped)
+                          if skipped else "no joint was asked for")
+    out = {"pose": {k: _r(v) for k, v in p.wanted.items()}, "joints": rows,
+           "skipped": skipped, "missing": missing,
+           "assumptions": [
+               GRAVITY_NOTE, DENSITY_NOTE, f"pose: {_pose_words(p)}",
+               "static only: the weights of the bodies outboard of each joint "
+               "and the loads stated; no acceleration, friction, bearing "
+               "preload or cable pull",
+               "JOINT-SIDE load: a motor's torque is this divided by the gear "
+               "ratio and efficiency, which are the caller's to state",
+               "a rating is the caller's, with its source: none is looked up "
+               "(no library part holds a sourced torque). A servo's stall "
+               "torque is not its continuous torque",
+               "a load beyond a joint's own range is not tested; each joint's "
+               "axis and origin are those of the pose"]}
+    out["summary"] = "\n".join(r["summary"] for r in rows)
+    return out
+
+
+# ── sweeps and reach ────────────────────────────────────────────────────────
+
+#: The longest a sweep may run before it returns what it has. Seconds.
+SWEEP_SECONDS = 30.0
+#: Most poses one call may test (every step of every joint counts).
+MAX_POSES = 200
+#: How finely the onset of a collision is bisected: degrees or millimetres.
+ONSET_TOL = 0.05
+#: A shared volume under this is a touch, not a collision. mm3.
+HIT_MM3 = 1e-3
+#: Most collisions bisected for their onset in one sweep (each costs ~10 poses).
+MAX_ONSETS = 5
+
+
+def _unit(record):
+    return "mm" if record["motion"] == "slider" else "deg"
+
+
+def _sequences(scene, joints, at, steps, mode):
+    """The sweeps to run: [{names, ends {name: (from, to)}, base, n}]."""
+    movable = ("revolute", "slider", "cylindrical")
+    if joints in (None, []):
+        joints = [j["name"] for j in scene.meta["joints"]
+                  if j["motion"] in movable and not j.get("is_suppressed")
+                  and j.get("min") is not None and j.get("max") is not None]
+        if not joints:
+            raise ValueError(
+                "no joint here has both limits, so there is no stated range "
+                "to sweep. Name the joints with `from` and `to`, or bound "
+                "them with `joint_limit`")
+    if not isinstance(joints, list):
+        raise ValueError("`joints` is a list: names, or {joint, from, to}")
+    ends = {}
+    for entry in joints:
+        if isinstance(entry, str):
+            entry = {"joint": entry}
+        _only(entry, ("joint", "from", "to"), "a `joints` entry")
+        name = entry.get("joint")
+        record = scene.joints.get(name)
+        if record is None:
+            raise ValueError(f"no joint named {name!r}. The joints are "
+                             f"{sorted(scene.joints) or 'none yet'}")
+        if record["motion"] not in movable:
+            raise ValueError(f"{name!r} is a {record['motion']} joint: it has "
+                             f"no value to sweep")
+        if name in ends:
+            raise ValueError(f"joint {name!r} is listed twice")
+        low = entry.get("from", record.get("min"))
+        high = entry.get("to", record.get("max"))
+        if low is None or high is None:
+            raise ValueError(
+                f"joint {name!r} has no limit to sweep to: give `from` and "
+                f"`to` ({_unit(record)}), or bound it with `joint_limit`")
+        low = structural.number(low, f"{name}.from")
+        high = structural.number(high, f"{name}.to")
+        if low == high:
+            raise ValueError(f"joint {name!r} is swept from {low:g} to itself")
+        ends[name] = (low, high)
+    base = scene._values(at)
+    steps = int(structural.number(steps, "steps", positive=True))
+    if mode not in ("each", "together"):
+        raise ValueError("`mode` is each (one joint at a time) or together "
+                         "(all in lockstep)")
+    if mode == "together" and len(ends) > 1:
+        groups = [list(ends)]
+    else:
+        groups = [[n] for n in ends]
+    poses = len(groups) * (steps + 1)
+    if poses > MAX_POSES:
+        raise ValueError(
+            f"{poses} poses is more than the {MAX_POSES} one call may test "
+            f"({len(groups)} sweep(s) x {steps + 1}). Use fewer steps")
+    return [{"names": g, "ends": {n: ends[n] for n in g}, "base": base,
+             "n": steps} for g in groups]
+
+
+def _values_at(seq, s):
+    out = dict(seq["base"])
+    for name, (low, high) in seq["ends"].items():
+        out[name] = low + (high - low) * s
+    return out
+
+
+def _members(scene):
+    """{part label (or a loose body's name): [its bodies]}."""
+    out = {}
+    for obj in scene.bodies:
+        out.setdefault(scene.part[obj.Label] or obj.Label, []).append(obj.Label)
+    return out
+
+
+def _ignored(ignore, members):
+    if ignore in (None, []):
+        return {}, []
+    if not isinstance(ignore, list):
+        raise ValueError("`ignore` is a list of [part, part, reason]")
+    out, echoed = {}, []
+    for entry in ignore:
+        if (not isinstance(entry, (list, tuple)) or len(entry) != 3
+                or not all(isinstance(x, str) for x in entry)):
+            raise ValueError("every `ignore` entry is [part, part, reason]")
+        a, b, why = entry[0], entry[1], " ".join(entry[2].split())
+        for name in (a, b):
+            if name not in members:
+                raise ValueError(f"`ignore` names {name!r}, which is not a "
+                                 f"part. The parts are {sorted(members)}")
+        if len(why) < 8:
+            raise ValueError(f"ignoring {a!r} and {b!r} needs a reason, in a "
+                             f"sentence (a shaft in its bearing)")
+        out[frozenset((a, b))] = why
+        echoed.append({"a": a, "b": b, "why": why})
+    return out, echoed
+
+
+def _pair_state(shapes, bodies_a, bodies_b, want_gap, slack):
+    """(overlap mm3, gap mm or None) between two parts' bodies. The gap is
+    only measured when asked, and is 0 when they overlap."""
+    overlap, gap = 0.0, None
+    for x in bodies_a:
+        for y in bodies_b:
+            if not measure._boxes_meet(shapes[x].BoundBox, shapes[y].BoundBox,
+                                       slack):
+                continue
+            _, volume = measure._shared_volume(shapes[x], shapes[y])
+            overlap += volume
+            if want_gap and volume <= measure.OVERLAP_MM3:
+                d = shapes[x].distToShape(shapes[y])[0]
+                gap = d if gap is None else min(gap, d)
+    if want_gap and overlap > measure.OVERLAP_MM3:
+        gap = 0.0
+    return overlap, (gap if gap is not None else (math.inf if want_gap else None))
+
+
+def _is_hit(state, base, thr, min_gap):
+    overlap, gap = state
+    if overlap > base[0] + thr:
+        return "overlap"
+    if min_gap is not None and gap is not None and gap < min_gap \
+            and gap < base[1] - 1e-6:
+        return "gap"
+    return None
+
+
+@_refuse
+def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
+          max_overlap_mm3=HIT_MM3, min_gap_mm=None, reach=None,
+          time_limit_s=SWEEP_SECONDS, collisions=True):
+    """Drive joints through a range, step by step, and report the first
+    collision (which parts, at what value, the overlap volume, and the onset
+    bisected to 0.05) and, for a named body, how far it reaches.
+
+    `joints`: names or {joint, from, to}; the default range is the joint's
+    limits. `mode` each (one at a time, the others at `at`) or together
+    (lockstep). A pair of parts that already overlaps at the start is
+    reported as that, and only growth beyond it counts. `ignore`:
+    [[part, part, reason]] for what is meant to touch. `min_gap_mm`: also
+    count a closer approach than this. `reach`: {body, from_point}: the
+    farthest distance of that body's surface from the point. With
+    `collisions` false nothing is tested for collision (the reach alone: much
+    quicker) and `ok` is null."""
+    started = time.monotonic()
+    limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), 60.0)
+    thr = structural.number(max_overlap_mm3, "max_overlap_mm3", nonneg=True)
+    min_gap = (structural.number(min_gap_mm, "min_gap_mm", positive=True)
+               if min_gap_mm is not None else None)
+    scene = Scene()
+    if not scene.meta["joints"]:
+        raise KernelError("there are no joints to sweep: add them with `joint`")
+    seqs = _sequences(scene, joints, at, steps, mode)
+    members = _members(scene)
+    skip, echoed = _ignored(ignore, members)
+    reach_spec = None
+    if reach is not None:
+        _only(reach, ("body", "from_point"), "`reach`")
+        if reach.get("body") not in {o.Label for o in scene.bodies}:
+            raise ValueError(f"`reach` needs `body`, one of "
+                             f"{sorted(o.Label for o in scene.bodies)}")
+        origin = (structural.point(reach["from_point"], "reach.from_point")
+                  if reach.get("from_point") is not None else
+                  tuple(scene.joints[seqs[0]["names"][0]]["origin"]))
+        reach_spec = (reach["body"], origin)
+        reach_best = {"max": -1.0}
+        reach_lo, reach_hi = [math.inf] * 3, [-math.inf] * 3
+    pairs_all = [(a, b) for i, a in enumerate(sorted(members))
+                 for b in sorted(members)[i + 1:]]
+    out_seqs, preexisting, errors = [], [], []
+    complete, poses_tested, pairs_seen = True, 0, set()
+    for seq in seqs:
+        n = seq["n"]
+        poses = [scene.at(_values_at(seq, k / n)) for k in range(n + 1)]
+        first = poses[0]
+        moving = {label for label in first.motions
+                  if any(not pz.motions[label].isSame(first.motions[label], 1e-9)
+                         for pz in poses[1:])}
+        pairs = [(a, b) for a, b in pairs_all
+                 if collisions and (a in moving or b in moving)
+                 and frozenset((a, b)) not in skip]
+        base, hits = {}, {}
+        seq_complete = True
+        slack = min_gap or 0.0
+        for k, pz in enumerate(poses):
+            if time.monotonic() - started > limit:
+                seq_complete = False
+                break
+            shapes = pz.shapes()
+            poses_tested += 1
+            if reach_spec:
+                body, origin = reach_spec
+                for v in shapes[body].tessellate(DEFLECTION_MM)[0]:
+                    d = math.dist((v.x, v.y, v.z), origin)
+                    if d > reach_best["max"]:
+                        reach_best = {"max": d, "point": (v.x, v.y, v.z),
+                                      "pose": dict(pz.wanted)}
+                    for i, c in enumerate((v.x, v.y, v.z)):
+                        reach_lo[i], reach_hi[i] = (min(reach_lo[i], c),
+                                                    max(reach_hi[i], c))
+            for pair in pairs:
+                if pair in hits and k > 0:
+                    continue
+                try:
+                    state = _pair_state(shapes, members[pair[0]], members[pair[1]],
+                                        min_gap is not None, slack)
+                except KernelError as exc:
+                    errors.append(str(exc))
+                    continue
+                pairs_seen.add(pair)
+                if k == 0:
+                    base[pair] = state
+                    if state[0] > thr:
+                        preexisting.append({
+                            "a": pair[0], "b": pair[1],
+                            "overlap_mm3": _r(state[0], 3),
+                            "pose": {j: _r(v) for j, v in pz.wanted.items()},
+                            "note": "already overlapping before the sweep"})
+                    continue
+                kind = _is_hit(state, base.get(pair, (0.0, math.inf)), thr, min_gap)
+                if kind and pair not in hits:
+                    hits[pair] = (k, state, kind)
+        found = []
+        for rank, (pair, (k, state, kind)) in enumerate(
+                sorted(hits.items(), key=lambda kv: kv[1][0])):
+            lo, hi = (k - 1) / n, k / n
+            if rank < MAX_ONSETS and kind == "overlap":
+                span = max(abs(h - l_) for l_, h in seq["ends"].values())
+                for _ in range(24):
+                    if (hi - lo) * span <= ONSET_TOL:
+                        break
+                    mid = (lo + hi) / 2
+                    sh = scene.at(_values_at(seq, mid)).shapes()
+                    try:
+                        st = _pair_state(sh, members[pair[0]], members[pair[1]],
+                                         min_gap is not None, slack)
+                    except KernelError:
+                        break
+                    if _is_hit(st, base[pair], thr, min_gap) == "overlap":
+                        hi = mid
+                    else:
+                        lo = mid
+            at_hit = _values_at(seq, k / n)
+            row = {"a": pair[0], "b": pair[1], "kind": kind,
+                   "step": k, "overlap_mm3": _r(state[0], 3),
+                   "pose": {j: _r(v) for j, v in at_hit.items()},
+                   "last_clear_pose": {j: _r(v) for j, v in
+                                       _values_at(seq, (k - 1) / n).items()}}
+            if kind == "gap":
+                row["gap_mm"] = _r(state[1], 3)
+            if kind == "overlap":
+                row["onset"] = {j: _r(v, 3) for j, v in
+                                _values_at(seq, hi).items() if j in seq["ends"]}
+            found.append(row)
+        steps_of = {j: _r((h - l_) / n, 4) for j, (l_, h) in seq["ends"].items()}
+        out_seqs.append({
+            "joints": seq["names"],
+            "range": {j: [_r(l_), _r(h)] for j, (l_, h) in seq["ends"].items()},
+            "step": steps_of, "poses": n + 1, "complete": seq_complete,
+            "moving_parts": sorted(moving), "collisions": found})
+        complete = complete and seq_complete
+    collisions_found = [(c, s_) for s_ in out_seqs for c in s_["collisions"]]
+    # Cut short with nothing found is `None`: neither clear nor a collision.
+    ok = (False if collisions_found else
+          (True if complete and not errors and collisions else None))
+    out = {"ok": ok, "complete": complete and not errors,
+           "sequences": out_seqs, "preexisting": preexisting,
+           "ignored": echoed, "poses_tested": poses_tested,
+           "pairs_tested": len(pairs_seen), "errors": sorted(set(errors))[:3],
+           "assumptions": [
+               "poses are computed from the joint records, in steps; a part "
+               "thinner than one step's movement can pass through another "
+               "between two steps and be missed (the step sizes are listed)",
+               "a collision is a shared volume above "
+               f"{thr:g} mm3 BEYOND what the pair shared at the start of that "
+               "sweep",
+               "parts are tested against parts; the bodies of one part move "
+               "together and are never tested against each other",
+               "positions only: no speed, acceleration, cables or tolerances"
+               + (f"; a gap under {min_gap:g} mm counts if it is closer than "
+                  f"at the start" if min_gap else "")]}
+    if reach_spec:
+        d = reach_best["max"]
+        out["reach"] = {
+            "body": reach_spec[0], "from_mm": _pt(reach_spec[1]),
+            "max_mm": _r(d, 3) if d >= 0 else None,
+            "point_mm": _pt(reach_best["point"]) if d >= 0 else None,
+            "pose": {j: _r(v) for j, v in reach_best.get("pose", {}).items()},
+            "box_mm": {"min": _pt(reach_lo), "max": _pt(reach_hi)},
+            "note": f"the body's surface points (tessellated to "
+                    f"{DEFLECTION_MM:g} mm) all lie on it, so this reads "
+                    f"short by at most {DEFLECTION_MM:g} mm, never long"}
+    lines = []
+    if collisions_found:
+        (c, s_) = min(collisions_found, key=lambda cs: (cs[0]["step"]))
+        where = ", ".join(f"{j} = {v:g}" for j, v in c.get("onset", c["pose"]).items()
+                          if j in s_["joints"])
+        lines.append(
+            f"COLLISION: {c['a']} meets {c['b']} "
+            + (f"from about {where}" if c["kind"] == "overlap" else
+               f"within {min_gap:g} mm (gap {c.get('gap_mm', 0):g} mm) at {where}")
+            + f"; {c['overlap_mm3']:g} mm3 shared at the first step that hit "
+            f"({', '.join(f'{j} = {v:g}' for j, v in c['pose'].items() if j in s_['joints'])})."
+            + (f" {len(collisions_found) - 1} more pair(s) collide."
+               if len(collisions_found) > 1 else ""))
+    elif not collisions:
+        lines.append("collisions were not tested (reach only)")
+    else:
+        steps_txt = "; ".join(f"{', '.join(s_['joints'])} step "
+                              f"{', '.join(f'{v:g}' for v in s_['step'].values())}"
+                              for s_ in out_seqs)
+        lines.append(f"no collision over {poses_tested} poses ({steps_txt}), "
+                     f"{len(pairs_seen)} part pair(s) tested"
+                     + ("" if complete else " in the poses reached"))
+    if not complete:
+        lines.append("CUT SHORT by the time limit: the rest of the range was "
+                     "not tested, so this does not say the range is clear")
+    if errors:
+        lines.append(f"{len(set(errors))} pair(s) could not be intersected: "
+                     f"{sorted(set(errors))[0]}")
+    if preexisting:
+        lines.append("already overlapping before the sweep: "
+                     + ", ".join(f"{p['a']} and {p['b']} ({p['overlap_mm3']:g} mm3)"
+                                 for p in preexisting))
+    if reach_spec and out["reach"]["max_mm"] is not None:
+        r = out["reach"]
+        lines.append(f"reach: {r['body']} gets {r['max_mm']:.2f} mm from "
+                     f"({r['from_mm'][0]:g}, {r['from_mm'][1]:g}, {r['from_mm'][2]:g})")
+    out["summary"] = "\n".join(lines)
+    return out
+
+
+# ── beams and columns ───────────────────────────────────────────────────────
+#
+# Closed form, in `structural.py`. The kernel's part is to be the one door the
+# agent asks and, for a section that is not a rectangle, circle or tube, to read
+# it off the exact solid: the body is sliced across its length and the cut's
+# area, centroid and second moments are summed over the triangles of the cut.
+
+#: Chord deflection of the slice's triangles. Millimetres; a Ø20 circle then
+#: has I within 0.1 % of pi d^4 / 64.
+SECTION_DEFLECTION_MM = 0.002
+
+
+def _slice_moments(shape, axis, at, load_axis):
+    """Moments of the cut of *shape* across *axis* at *at* (mm). The plane's
+    two coordinates are the other two axes in x, y, z order; the load acts
+    along `load_axis`."""
+    normal = [0.0, 0.0, 0.0]
+    normal[axis] = 1.0
+    wires = shape.slice(App.Vector(*normal), at)
+    if not wires:
+        raise ValueError(f"the body has no section at {'xyz'[axis]} = {at:g}")
+    face = Part.makeFace(wires, "Part::FaceMakerBullseye")
+    pts, tris = face.tessellate(SECTION_DEFLECTION_MM)
+    plane = [i for i in range(3) if i != axis]
+    uv = [(p[plane[0]], p[plane[1]]) for p in pts]
+    triangles = [(uv[a], uv[b], uv[c]) for a, b, c in tris]
+    m = structural.triangle_moments(triangles)
+    ui = load_axis != plane[0]       # load along v (plane[1]) when True
+    return m, uv, ui
+
+
+def read_section(spec):
+    """{measured: ...} for `structural.section_props`, from a body.
+
+    `{body, axis, at, load_along}`: the member's length runs along `axis`
+    (x, y or z); `at` is where to cut (default the middle of the body along it);
+    the load acts along `load_along` (an in-plane axis; default z, or x when the
+    member runs along z). Returns (the section spec, the body's extent along
+    `axis`, notes).
+    """
+    _only(spec, ("body", "axis", "at", "load_along"), "`section`")
+    name = spec.get("body")
+    shape = model.shape_of(name)            # refuses an unknown body, listing them
+    axis_name = str(spec.get("axis") or "").lower()
+    if axis_name not in ("x", "y", "z"):
+        raise ValueError("a section read from a body needs `axis` (x, y or z): "
+                         "the direction the member's length runs")
+    axis = "xyz".index(axis_name)
+    load_name = str(spec.get("load_along") or ("x" if axis == 2 else "z")).lower()
+    if load_name not in ("x", "y", "z") or load_name == axis_name:
+        raise ValueError(f"`load_along` is an axis across the member, not "
+                         f"{axis_name!r} or {load_name!r}")
+    load_axis = "xyz".index(load_name)
+    bb = model.bbox(shape)
+    lo, hi = (bb.XMin, bb.YMin, bb.ZMin)[axis], (bb.XMax, bb.YMax, bb.ZMax)[axis]
+    at = structural.number(spec["at"], "section.at") if spec.get("at") is not None \
+        else (lo + hi) / 2.0
+    if not lo < at < hi:
+        raise ValueError(f"`at` {at:g} is outside the body along {axis_name} "
+                         f"({lo:.2f} to {hi:.2f})")
+    m, uv, load_is_v = _slice_moments(shape, axis, at, load_axis)
+    i_load = m["iv"] if load_is_v else m["iu"]
+    coords = [p[1] if load_is_v else p[0] for p in uv]
+    centroid = m["cv"] if load_is_v else m["cu"]
+    c = max(abs(x - centroid) for x in coords)
+    i_min = structural.principal_min(m["iu"], m["iv"], m["puv"])
+    depth = max(coords) - min(coords)
+    notes = []
+    if abs(m["puv"]) > 1e-3 * (m["iu"] * m["iv"]) ** 0.5:
+        notes.append("the section is not symmetric about the load's plane "
+                     "(its product of inertia is not zero): it would bend "
+                     "sideways as well, which this formula does not model")
+    areas = []
+    for frac in (0.25, 0.75):
+        try:
+            areas.append(_slice_moments(shape, axis, lo + (hi - lo) * frac,
+                                        load_axis)[0]["area"])
+        except ValueError:
+            areas.append(0.0)
+    if any(abs(a - m["area"]) > 0.01 * m["area"] for a in areas):
+        notes.append(f"the section VARIES along the body (area "
+                     f"{areas[0]:.1f} at a quarter, {m['area']:.1f} here, "
+                     f"{areas[1]:.1f} at three quarters mm2): the beam formulas "
+                     f"assume one uniform section, so this uses the one at "
+                     f"{axis_name} = {at:g}")
+    text = (f"the section of {name} at {axis_name} = {at:g} mm (area "
+            f"{m['area']:.1f} mm2, loaded along {load_name})")
+    return ({"measured": {"area_mm2": m["area"], "i_mm4": i_load,
+                          "i_min_mm4": i_min, "c_mm": c, "depth_mm": depth,
+                          "text": text}}, hi - lo, notes)
+
+
+def _section_and_length(section, length_mm):
+    notes = []
+    if isinstance(section, dict) and "body" in section:
+        section, extent, notes = read_section(section)
+        if length_mm is None:
+            length_mm = extent
+            notes.append(f"the length is the body's extent along the member, "
+                         f"{extent:g} mm")
+    if length_mm is None:
+        raise ValueError("`length_mm` is needed (the span, or the column's "
+                         "length), unless the section is read from a body")
+    return section, length_mm, notes
+
+
+def _density(material, density_g_cm3):
+    if density_g_cm3 is not None:
+        return density_g_cm3
+    if material is None:
+        return None
+    from . import ops
+    found = ops.material_of(material)
+    if found is None:
+        raise ValueError(f"no material matches {material!r}. Give "
+                         f"`density_g_cm3` instead")
+    return found[1]
+
+
+@_refuse
+def beam(case, section, E_gpa, source, length_mm=None, load_n=None,
+         load_n_per_mm=None, yield_mpa=None, self_weight=False, material=None,
+         density_g_cm3=None):
+    """Deflection and nominal bending stress of a uniform beam: Euler-
+    Bernoulli, closed form. `case`: cantilever_tip, cantilever_udl,
+    supported_center, supported_udl, fixed_center, fixed_udl. `section`:
+    {rect: [b, h]}, {circle: d}, {tube: [D, d]} (mm), or {body, axis, at,
+    load_along}: read from the body's exact solid. `E_gpa` and `yield_mpa`
+    are the CALLER's, with a tagged `source`: no strength value is stored
+    anywhere. `self_weight` adds the beam's own weight, with the density of a
+    named `material` (the kernel's table) or `density_g_cm3`."""
+    section, length_mm, notes = _section_and_length(section, length_mm)
+    out = structural.beam(
+        case, length_mm, section, E_gpa, source, load_n=load_n,
+        load_n_per_mm=load_n_per_mm, yield_mpa=yield_mpa,
+        self_weight=bool(self_weight),
+        density_g_cm3=_density(material, density_g_cm3) if self_weight else None)
+    out["warnings"] += [n for n in notes if "VARIES" in n or "symmetric" in n]
+    out["assumptions"] += [n for n in notes if n not in out["warnings"]]
+    if notes:
+        out["summary"] += "".join(" " + n[0].upper() + n[1:] + "." for n in notes
+                                  if n in out["warnings"])
+    return out
+
+
+@_refuse
+def buckle(section, E_gpa, source, length_mm=None, end="pinned", k=None,
+           yield_mpa=None, load_n=None):
+    """Euler's critical load of a slender column and the slenderness limit
+    below which it does not hold. `end`: pinned, fixed_free, fixed_pinned,
+    fixed_fixed (or `k`, the effective-length factor). `section` as for
+    `beam`; a section read from a body uses its WEAKER principal axis."""
+    section, length_mm, notes = _section_and_length(section, length_mm)
+    out = structural.buckle(length_mm, section, E_gpa, source, end=end, k=k,
+                            yield_mpa=yield_mpa, load_n=load_n)
+    out["assumptions"] += notes
+    return out
+
+
+QUERIES = {"mass": mass, "balance": balance, "statics": statics,
+           "sweep": sweep, "beam": beam, "buckle": buckle}
