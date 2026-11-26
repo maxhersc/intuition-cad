@@ -1,6 +1,8 @@
 """Score a built part against its acceptance sheet.
 
     python -m benchmark.scorer SHEET.json PART.step [--before START.step] [--json]
+    python -m benchmark.scorer SHEET.json --run RUN_DIR [--json]
+    python -m benchmark.scorer SHEET.json PART.step --joints J.json --state S.json
 
 The part is a STEP file, the one artefact every condition shares (condition A
 builds in Fusion, K, B and B2 on the kernel). This file reads and validates
@@ -59,6 +61,9 @@ FRAME_WORDS = ("longest", "middle", "shortest")
 SELECTOR_BY = ("volume", "zmax", "zmin")
 
 RESULTS = ("pass", "fail", "could_not_measure", "for_a_person")
+
+#: A joint's motion, as `joints.json` names it.
+MOTIONS = ("revolute", "slider", "cylindrical", "ball", "rigid")
 
 #: Every `kind/of` the scorer measures: (required fields, optional fields),
 #: each field mapped to the type `_check_value` knows. `measure.MEASURES` has
@@ -150,6 +155,27 @@ SPEC: dict[str, tuple[dict, dict]] = {
                                "rotations_deg": "nums", "max_mm3": "num"}),
     "edit/unchanged": ({"tol_mm3": "num", "size_tol_mm": "num"},
                        {"except": "boxes"}),
+    # A machine: read from `joints.json` (and `state.json`, to find each body
+    # among the STEP's solids). Joints are numbered from 1 in chain order.
+    "count/joints": ({}, {"equals": "int", "min": "int", "max": "int",
+                          "motion": MOTIONS, "chained": "bool"}),
+    "position/joint_axis": ({"joint": "jindex", "axis": "axis",
+                             "through_mm": "nums2", "tol_mm": "num"}, {}),
+    "position/joint_axes_alike": ({"joints": "jindexes"}, {"horizontal": "bool"}),
+    "size/reach": ({"from_joint": "jindex", "to_joint": "jindex",
+                    "min_mm": "num"},
+                   {"towards": "nums2", "tol_deg": "num"}),
+    "count/servos": ({"box_mm": "nums3", "tol_mm": "num", "volume_mm3": "num"},
+                     {"volume_tol": "num", "equals": "int", "min": "int",
+                      "max": "int"}),
+    "position/servo_axes": ({"box_mm": "nums3", "tol_mm": "num",
+                             "volume_mm3": "num", "shaft_mm": "num",
+                             "shaft_tol_mm": "num", "axis_tol_mm": "num"},
+                            {"volume_tol": "num"}),
+    "motion/sweep": ({"sweeps": "sweeps"},
+                     {"combined": "turns", "step_deg": "num", "max_mm3": "num"}),
+    "size/envelope": ({"bed_mm": "nums2", "max_height_mm": "num"},
+                      {"body": "body"}),
 }
 
 #: Fields every item may carry whatever its kind.
@@ -270,6 +296,30 @@ def _check_value(kind: str | tuple, value, sheet: dict) -> str:
               and _is_num(value.get("inset_mm"))
               and _is_num(value.get("min_fraction")))
         return "" if ok else "must be {side, inset_mm, min_fraction}"
+    if kind == "jindex":
+        return ("" if isinstance(value, int) and not isinstance(value, bool)
+                and value >= 1 else "must be a joint number from 1")
+    if kind == "jindexes":
+        return ("" if isinstance(value, list) and len(value) >= 2
+                and all(isinstance(n, int) and not isinstance(n, bool) and n >= 1
+                        for n in value) else "must be two or more joint numbers")
+    if kind == "sweeps":
+        ok = isinstance(value, list) and bool(value)
+        for sw in value if ok else []:
+            ways = {"both_ways_deg", "either_way_deg"} & set(sw or {})
+            ok = (ok and isinstance(sw, dict) and set(sw) <= {"joint", *ways}
+                  and len(ways) == 1
+                  and _check_value("jindex", sw.get("joint"), sheet) == ""
+                  and all(_is_num(sw[w]) and sw[w] > 0 for w in ways))
+        return "" if ok else ("must be a list of {joint, both_ways_deg} or "
+                              "{joint, either_way_deg}, the angle above 0")
+    if kind == "turns":
+        ok = isinstance(value, list) and bool(value)
+        for t in value if ok else []:
+            ok = (ok and isinstance(t, dict) and set(t) == {"joint", "deg"}
+                  and _check_value("jindex", t["joint"], sheet) == ""
+                  and _is_num(t["deg"]) and t["deg"] > 0)
+        return "" if ok else "must be a list of {joint, deg}, deg above 0"
     if kind == "ports":
         if not isinstance(value, list) or not value:
             return "must be a list of ports"
@@ -541,9 +591,30 @@ def _in_order(part: dict, measured: list[dict], prefix: str = "") -> list[dict]:
     return out
 
 
-def score_many(pairs: list[tuple[dict, str, str | None]], *,
+def read_machine_file(source, what: str) -> dict | None:
+    """A run folder's `joints.json` or `state.json` as a dict.
+
+    *source* is a dict (passed through), a path, or None. A file that is not
+    there or not JSON is refused in words: the caller said it exists.
+    """
+    if source is None or isinstance(source, dict):
+        return source
+    try:
+        data = json.loads(Path(source).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SheetError(f"{what} {source}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SheetError(f"{what} {source}: a JSON object was expected")
+    return data
+
+
+def score_many(pairs: list[tuple], *,
                sheets_dir: Path | None = None) -> list[dict]:
-    """Score several (sheet, step, before) in one measuring process.
+    """Score several (sheet, step, before[, machine]) in one measuring process.
+
+    *machine* is optional: `{"joints": ..., "state": ...}`, each a dict or a
+    path (see `score`). Without it, an item that reads joints is
+    `could_not_measure`.
 
     An edit sheet is scored twice over: its own items against the result, and
     every item of its starting part's sheet again (`FRONTIER.md` §4.7: an edit
@@ -551,7 +622,11 @@ def score_many(pairs: list[tuple[dict, str, str | None]], *,
     """
     sheets_dir = Path(sheets_dir or SHEETS)
     jobs, layout = [], []
-    for sheet, step, before in pairs:
+    for pair in pairs:
+        sheet, step, before = pair[:3]
+        machine = pair[3] if len(pair) > 3 and pair[3] else {}
+        joints = read_machine_file(machine.get("joints"), "joints")
+        state = read_machine_file(machine.get("state"), "state")
         problems = validate(sheet, strict=False)
         if problems:
             raise SheetError("\n  ".join(problems))
@@ -568,7 +643,8 @@ def score_many(pairs: list[tuple[dict, str, str | None]], *,
                                  if i.get("kind") != "visual"
                                  and "blocked" not in i]
             jobs.append({"sheet": measured, "step": str(step),
-                         "before": str(before) if before else None})
+                         "before": str(before) if before else None,
+                         "joints": joints, "state": state})
     raw = measure(jobs) if jobs else []
     out, cursor = [], 0
     for sheet, n in layout:
@@ -583,11 +659,35 @@ def score_many(pairs: list[tuple[dict, str, str | None]], *,
     return out
 
 
-def score(sheet, step, *, before=None, sheets_dir=None) -> dict:
-    """Score the part in *step* against *sheet* (a dict or a path)."""
+def score(sheet, step, *, before=None, sheets_dir=None, joints=None,
+          state=None) -> dict:
+    """Score the part in *step* against *sheet* (a dict or a path).
+
+    *joints* and *state* are a machine's `joints.json` and `state.json` (a dict
+    or a path each), written by `run_output.py` beside `part.step`. The joints
+    name the bodies that move; the state is what finds those bodies among the
+    STEP's solids. Without them every item that reads a joint is
+    `could_not_measure`, and the rest is scored as before.
+    """
     if not isinstance(sheet, dict):
         sheet = load_sheet(sheet)
-    return score_many([(sheet, step, before)], sheets_dir=sheets_dir)[0]
+    return score_many([(sheet, step, before, {"joints": joints, "state": state})],
+                      sheets_dir=sheets_dir)[0]
+
+
+def _machine_files(run_dir: Path) -> dict:
+    return {k: (run_dir / f"{k}.json" if (run_dir / f"{k}.json").is_file() else None)
+            for k in ("joints", "state")}
+
+
+def score_run(sheet, run_dir, *, sheets_dir=None) -> dict:
+    """Score a run folder: its `part.step`, with its `joints.json` and
+    `state.json` when they are there."""
+    run_dir = Path(run_dir)
+    step = run_dir / "part.step"
+    if not step.is_file():
+        raise SheetError(f"{run_dir} has no part.step")
+    return score(sheet, step, sheets_dir=sheets_dir, **_machine_files(run_dir))
 
 
 def format_result(result: dict) -> str:
@@ -610,13 +710,27 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m benchmark.scorer",
                                      description=__doc__.splitlines()[0])
     parser.add_argument("sheet")
-    parser.add_argument("step")
+    parser.add_argument("step", nargs="?",
+                        help="the part's STEP (or give --run)")
     parser.add_argument("--before", help="the starting part, for an edit sheet")
+    parser.add_argument("--run", help="a run folder: part.step, and its "
+                        "joints.json and state.json when present")
+    parser.add_argument("--joints", help="joints.json, for a machine's joints")
+    parser.add_argument("--state", help="state.json, which finds the bodies "
+                        "joints.json names among the STEP's solids")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if bool(args.step) == bool(args.run):
+        parser.error("give the STEP, or --run DIR, and not both")
     try:
-        result = score(args.sheet, args.step, before=args.before,
-                       sheets_dir=Path(args.sheet).resolve().parent)
+        files = _machine_files(Path(args.run)) if args.run else {}
+        step = Path(args.run) / "part.step" if args.run else args.step
+        if not Path(step).is_file():
+            raise SheetError(f"{step}: no such file")
+        result = score(args.sheet, step, before=args.before,
+                       sheets_dir=Path(args.sheet).resolve().parent,
+                       joints=args.joints or files.get("joints"),
+                       state=args.state or files.get("state"))
     except SheetError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2

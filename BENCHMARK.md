@@ -166,6 +166,14 @@ around the part's axis), and **booleans** (intersection volume).
 | clearance | `props_apart` | the `hole_patterns` fields, `motors`, `prop_diameter_mm`, `min_gap_mm` | a disc of the propeller's diameter on each occurrence's centre (the motor pattern's middle) is at least the gap from every other. Exactly `motors` occurrences are needed to place them, else `could_not_measure` |
 | clearance | `props_frame` | as `props_apart`, with `plane_mm` and `margin_mm`, optional `max_mm3` | the same discs, widened by the margin, as cylinders spanning `plane_mm` above the top of the body carrying the motor holes, cut no body |
 | edit | `unchanged` | `except`, `tol_mm3`, `size_tol_mm` | edit briefs: the symmetric difference of before and after outside the edited boxes is at most `tol_mm3`, and the overall size is unchanged. An edit sheet names `base_sheet`, and every item of the starting part's sheet is scored again (§4.7) |
+| count | `joints` | `equals`/`min`/`max`, `motion`, `chained` | the run's non-suppressed joints (`joints.json`), counted by motion; `chained` also needs them to form ONE chain from a grounded part (each joint's fixed part is the previous joint's moving part; a branch, a loop, two chains or an ungrounded start is a fail with the reason). Added for `benchmark/sheets/robot-arm.json` |
+| position | `joint_axis` | `joint` (n-th of the chain, from 1), `axis`, `through_mm`, `tol_mm` | the joint's axis letter, and its line within `tol_mm` of the point given in the two coordinates square to the axis (x, y for Z) |
+| position | `joint_axes_alike` | `joints: [n, m, ...]`, optional `horizontal` | the same axis letter, and not Z when `horizontal` |
+| size | `reach` | `from_joint`, `to_joint`, `min_mm`, `towards`, `tol_deg` | the farthest point of the part that `to_joint` moves (and every part below it), horizontally from `from_joint`'s vertical axis, on the exact vertices and a 0.05 mm tessellation (a curved link reads at most that much short); and the direction of that point within `tol_deg` of `towards` |
+| count | `servos` | `box_mm`, `tol_mm`, `volume_mm3`, `volume_tol`, `equals`/`min`/`max` | solids whose exact bounding box matches `box_mm` in some axis-aligned orientation (sorted sizes, each within `tol_mm`) and whose volume is within the fraction of `volume_mm3` |
+| position | `servo_axes` | the `servos` fields, `shaft_mm`, `shaft_tol_mm`, `axis_tol_mm` | every joint's axis is parallel (2 deg) to, and within `axis_tol_mm` of, the axis of a cylindrical face of `shaft_mm` ± `shaft_tol_mm` diameter on one of those servo solids, a servo of its own for each joint |
+| motion | `sweep` | `sweeps` (`{joint, both_ways_deg}` or `{joint, either_way_deg}`), optional `combined` (`{joint, deg}`), `step_deg` (default 5), `max_mm3` (default 1) | each joint turned alone from the exported pose, in equal steps of at most `step_deg`: a joint turns its moving part and every part below it about its stated origin and axis, and a pair of parts fails when it overlaps by more than `max_mm3` BEYOND what it overlapped at rest. `both_ways_deg`: both signs must be clear. `either_way_deg`: whichever sign stays clear furthest (a tie going to +) must be clear to the angle. `combined`: the joints together at their angles in the signs chosen, the joint furthest down the chain turned first. The report is the first collision: joint, angle, the two parts, the extra volume |
+| size | `envelope` | `bed_mm`, `max_height_mm`, optional `body` | every solid's exact bounding box fits the bed in some axis-aligned orientation: one axis within the height, the other two within the bed in either order |
 
 **Openings** are found by casting rays along the face's inward normal over a
 1 mm grid of the face (0.25 mm inside an `admits_mm` rectangle). A cell is
@@ -174,6 +182,58 @@ outer face. Open cells are joined into connected regions. A region touching
 the grid's side or bottom border is the air beside a rounded corner, not an
 opening, and is dropped. A notch that runs up to the top edge (a case whose
 lid is separate) is kept. Each opening has a size, an area and a centre.
+
+### 3.1 Joints: a machine's `joints.json`
+
+A brief for a machine (`benchmark/sheets/robot-arm.json`, text in
+`benchmark/briefs.py`) is scored on what the run DECLARED as well as on the
+solids. The folder `run_output.py` leaves (`SWARM.md`) holds `part.step`,
+`state.json` and `joints.json`; the scorer takes the last two as optional
+inputs, `score(sheet, step, joints=..., state=...)` (a dict or a path each),
+`score_run(sheet, run_dir)`, and `--joints J --state S` or `--run DIR` on the
+command line. `score_many` takes a fourth tuple member, `{"joints", "state"}`.
+
+* `joints.json` is `joints[]` (`name`, `motion`, `part_one` the part that
+  MOVES, `part_two` the fixed one, `origin` in world mm, `axis` a world axis
+  letter, `value`, `min`, `max`, `is_suppressed`), `parts[]` (`name`,
+  `bodies[]`, `is_grounded`) and `loose_bodies[]`. Suppressed joints are
+  ignored. Joints are numbered from 1 in CHAIN order, not file order.
+* **Bodies are found by what they are.** A joint names bodies; a STEP solid has
+  no name once read. Each body of `state.json` is matched to the solid with
+  the same volume (0.5 mm³ and 0.1 %) and exact bounding box (0.05 mm), the
+  cheapest pairing first, each solid taken once. A body that matches no solid
+  is named in a `could_not_measure`. Two identical bodies in the same place
+  are interchangeable: the same geometry either way, so either assignment
+  gives the same poses and overlaps.
+* **A turn** moves the joint's `part_one` and every part below it in the
+  chain, about the line through `origin` along the axis letter, positive
+  right-handed, from the EXPORTED pose. Several turns at once are applied the
+  joint furthest down the chain first, each about its exported axis, so an
+  upstream turn carries the downstream axes with it. A recorded `value` other
+  than 0 is not undone: the sweep starts where the part was exported.
+* **Collisions are new overlap.** A pair of parts that already overlapped at
+  rest is not a collision for that, only for what a turn adds beyond it
+  (`rest-interference` is the other item's business), so a boss sunk into a
+  base fails one item and not two.
+* **Missing input is `could_not_measure`, never a fail**: no `joints.json`,
+  no joints (or all suppressed), no `state.json` for an item that names
+  bodies, a body that matches no solid, an axis that is not a letter or an
+  axis-aligned vector, a sheet in a named frame (joints are in world
+  coordinates), or joints that are no chain for an item that numbers them
+  (`count/joints` with `chained` is the item that FAILS for that, with the
+  reason). Items that need no joints (`count/servos`, `interference/pairwise`,
+  `wall/min`, `size/envelope`) are scored as before.
+* **Approximate:** the reach reads vertices and a 0.05 mm tessellation (a
+  curved tip reads that much short); a sweep samples every `step_deg` (5 on
+  the arm), so a collision that is entered and left between two samples is
+  missed; the servo stand-in is matched by box and volume in an axis-aligned
+  orientation only; "whichever sign is more favourable" is the sign that stays
+  clear furthest, a tie going to +, and the combined pose uses those signs;
+  `wall/min` is the usual sampled wall at its 2 mm grid.
+* The hand-made arm and its 11 broken variants (`tests/_robot_arm_fixture.py`,
+  `tests/test_robot_arm_sheet.py`) and a run folder written by the real kernel
+  (`tests/test_kernel_robot_arm_run.py`) pin all of this. No model-built arm has
+  been scored yet.
 
 ## 4. The worked example: the Pi 5 case
 

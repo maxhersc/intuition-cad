@@ -2074,6 +2074,525 @@ def m_clearance_props_frame(item, ctx):
                    "; ".join(bad[:5]))
 
 
+# ── machines: joints, servos and the sweeps (`joints.json`) ─────────────────
+#
+# The run folder's `joints.json` says which part moves about which axis. Its
+# bodies are NAMES, and a STEP solid has none after `Part.read`, so a body is
+# found by what it is: its volume and its exact bounding box, both in the
+# run's `state.json`. Two bodies that are identical AND coincide cannot be told
+# apart, and need not be: they are the same geometry, so either assignment of
+# the two names gives the same poses and the same overlaps.
+
+#: A state's volume is rounded to 1e-4 cm3 (0.1 mm3) and its box to 1e-3 mm.
+MATCH_VOL_MM3, MATCH_VOL_REL, MATCH_BOX_MM = 0.5, 1e-3, 0.05
+#: Two joint axes (or a servo's and a joint's) are parallel within this.
+AXIS_PARALLEL_DEG = 2.0
+#: Tessellation of a link, for its farthest point (mm; the reach reads a
+#: curved link at most this much short).
+REACH_DEFLECTION = 0.05
+
+
+def match_bodies(bodies, infos):
+    """{body name: index into infos} and the names that matched nothing.
+
+    *bodies* are the state's (`name`, `volume_cm3`, `bounding_box_mm`),
+    *infos* are (volume_mm3, lo, hi) of the STEP's solids. Cheapest first,
+    each solid taken once.
+    """
+    cands = []
+    for n, body in enumerate(bodies):
+        box = body.get("bounding_box_mm") or {}
+        if body.get("volume_cm3") is None or "min" not in box:
+            continue
+        for k, (vol, lo, hi) in enumerate(infos):
+            dv = abs(vol - 1000.0 * body["volume_cm3"])
+            db = max([abs(lo[i] - box["min"][i]) for i in range(3)]
+                     + [abs(hi[i] - box["max"][i]) for i in range(3)])
+            if dv <= MATCH_VOL_MM3 + MATCH_VOL_REL * vol and db <= MATCH_BOX_MM:
+                cands.append((db + dv / max(vol, 1.0), n, k))
+    cands.sort()
+    out, used = {}, set()
+    for _, n, k in cands:
+        if bodies[n]["name"] in out or k in used:
+            continue
+        out[bodies[n]["name"]] = k
+        used.add(k)
+    return out, [b.get("name") for b in bodies if b.get("name") not in out]
+
+
+def axis_of(joint):
+    """(unit vector, letter or None) of a joint record's axis.
+
+    The record holds a world axis LETTER ("x"); a vector is read too. The
+    letter is None when the vector is not along an axis.
+    """
+    a = joint.get("axis")
+    if isinstance(a, str):
+        s = a.strip().lower()
+        sign = -1.0 if s.startswith("-") else 1.0
+        letter = s.lstrip("+-")[:1]
+        if letter in ("x", "y", "z"):
+            v = [0.0, 0.0, 0.0]
+            v[("x", "y", "z").index(letter)] = sign
+            return v, letter
+    elif (isinstance(a, (list, tuple)) and len(a) == 3
+          and all(isinstance(x, (int, float)) for x in a)):
+        n = math.sqrt(sum(x * x for x in a))
+        if n > 1e-9:
+            v = [x / n for x in a]
+            hot = [i for i in range(3) if abs(v[i]) > 1 - 1e-6]
+            return v, ("xyz"[hot[0]] if hot else None)
+    raise CouldNotMeasure(f"joint {joint.get('name')!r} has an axis this "
+                          f"scorer cannot read: {a!r}")
+
+
+def order_chain(joints, parts):
+    """(joints in chain order, [what is wrong]) for the active joints.
+
+    A chain starts at a part that is fixed in a joint and never moves in one,
+    and each joint's fixed part is the previous joint's moving part. The first
+    part must be grounded when the parts say whether it is.
+    """
+    problems = []
+    moving = {}
+    for j in joints:
+        if j["part_one"] in moving:
+            problems.append(f"{j['part_one']} moves in two joints")
+        moving[j["part_one"]] = j
+    fixed_by = {}
+    for j in joints:
+        fixed_by.setdefault(j["part_two"], []).append(j)
+    for part, js in fixed_by.items():
+        if len(js) > 1:
+            problems.append(f"{part} carries {len(js)} joints (a branch, not a chain)")
+    roots = [p for p in fixed_by if p not in moving]
+    if len(roots) != 1:
+        problems.append(f"{len(roots)} fixed starting parts, a chain has one")
+        return [], problems
+    ordered, at = [], roots[0]
+    while at in fixed_by and len(ordered) <= len(joints):
+        j = fixed_by[at][0]
+        ordered.append(j)
+        at = j["part_one"]
+    if len(ordered) != len(joints):
+        problems.append(f"only {len(ordered)} of {len(joints)} joints are "
+                        f"reached from {roots[0]}")
+    known = {p.get("name"): p for p in parts or []}
+    root = known.get(roots[0])
+    if root is not None and root.get("is_grounded") is False:
+        problems.append(f"the first part, {roots[0]}, is not grounded")
+    return ordered, problems
+
+
+def fits_bed(extents, bed, max_height):
+    """Some axis can stand up (<= max_height) while the other two lie on the
+    bed, in either order. Returns the axis index that does, or None."""
+    for up in range(3):
+        a, b = [extents[i] for i in range(3) if i != up]
+        if extents[up] <= max_height + 1e-6 and (
+                (a <= bed[0] + 1e-6 and b <= bed[1] + 1e-6)
+                or (b <= bed[0] + 1e-6 and a <= bed[1] + 1e-6)):
+            return up
+    return None
+
+
+def line_distance(point, origin, direction):
+    """Distance from *point* to the line through *origin* along unit *direction*."""
+    d = [point[i] - origin[i] for i in range(3)]
+    t = sum(d[i] * direction[i] for i in range(3))
+    return math.sqrt(max(0.0, sum((d[i] - t * direction[i]) ** 2 for i in range(3))))
+
+
+def parallel_within(a, b, deg):
+    dot = abs(sum(a[i] * b[i] for i in range(3)))
+    return dot >= math.cos(math.radians(deg))
+
+
+def sweep_angles(limit_deg, step_deg):
+    """Equal steps of at most *step_deg* up to *limit_deg*, smallest first."""
+    n = max(1, int(math.ceil(limit_deg / step_deg - 1e-9)))
+    return [limit_deg * k / n for k in range(1, n + 1)]
+
+
+class Machine:
+    """The parts of a run folder's `joints.json`, found among the STEP's solids."""
+
+    def __init__(self, sheet, joints_doc, state, solids):
+        self.sheet, self.doc, self.state, self.solids = sheet, joints_doc, state, solids
+        self._map = None
+        self._rest = {}
+
+    # -- what must be there -------------------------------------------------
+    def _need_doc(self):
+        if self.sheet.get("frame") not in (None, "as_built"):
+            raise CouldNotMeasure("joints are in world coordinates, so the sheet's "
+                                  "frame must be as_built")
+        if not isinstance(self.doc, dict):
+            raise CouldNotMeasure("no joints.json was given")
+
+    def active(self):
+        self._need_doc()
+        js = [j for j in self.doc.get("joints") or [] if not j.get("is_suppressed")]
+        if not js:
+            raise CouldNotMeasure("joints.json lists no joints")
+        return js
+
+    def chain(self):
+        """(ordered joints, problems)."""
+        return order_chain(self.active(), self.doc.get("parts"))
+
+    def joint(self, n):
+        """The n-th joint (from 1) of the chain."""
+        ordered, problems = self.chain()
+        if problems:
+            raise CouldNotMeasure("the joints do not form a chain, so there is no "
+                                  f"joint {n}: " + "; ".join(problems))
+        if not 1 <= n <= len(ordered):
+            raise CouldNotMeasure(f"the chain has {len(ordered)} joint(s), not {n}")
+        return ordered[n - 1]
+
+    # -- bodies and parts ---------------------------------------------------
+    def mapping(self):
+        if self._map is None:
+            self._need_doc()
+            bodies = (self.state or {}).get("bodies")
+            if not bodies:
+                raise CouldNotMeasure("no state.json (or none with bodies), so "
+                                      "joints.json's body names cannot be matched "
+                                      "to the STEP's solids")
+            infos = []
+            for s in self.solids:
+                b = s.optimalBoundingBox()
+                infos.append((s.Volume, (b.XMin, b.YMin, b.ZMin),
+                              (b.XMax, b.YMax, b.ZMax)))
+            found, missing = match_bodies(bodies, infos)
+            if missing:
+                raise CouldNotMeasure("no STEP solid matches the volume and box of "
+                                      f"body {missing[:4]} in state.json")
+            self._map = {name: self.solids[k] for name, k in found.items()}
+        return self._map
+
+    def part_names(self):
+        self._need_doc()
+        names = [p["name"] for p in self.doc.get("parts") or []]
+        return names + [b for b in self.doc.get("loose_bodies") or []
+                        if b not in names]
+
+    def solids_of(self, part):
+        for p in self.doc.get("parts") or []:
+            if p["name"] == part:
+                names = p.get("bodies") or []
+                break
+        else:
+            names = [part]            # a loose body is a part of one body
+        mapping = self.mapping()
+        absent = [n for n in names if n not in mapping]
+        if absent:
+            raise CouldNotMeasure(f"part {part!r} names bodies the state does not "
+                                  f"have: {absent}")
+        return [mapping[n] for n in names]
+
+    def below(self, part):
+        """*part* and every part that moves with it (further down the chain)."""
+        out, todo = {part}, [part]
+        while todo:
+            at = todo.pop()
+            for j in self.active():
+                if j["part_two"] == at and j["part_one"] not in out:
+                    out.add(j["part_one"])
+                    todo.append(j["part_one"])
+        return out
+
+    # -- poses --------------------------------------------------------------
+    def pose(self, turns):
+        """{part: solids} and {part: which turns moved it} with each (joint, deg)
+        of *turns* applied about its exported axis, the joint furthest down the
+        chain first, so an upstream turn carries the downstream axes with it."""
+        ordered, _ = self.chain()
+        depth = {j["name"]: k for k, j in enumerate(ordered)}
+        out = {p: list(self.solids_of(p)) for p in self.part_names()}
+        moved = {p: () for p in out}
+        for n in sorted(range(len(turns)), key=lambda n: -depth[turns[n][0]["name"]]):
+            j, deg = turns[n]
+            axis, _ = axis_of(j)
+            base = vec(*j["origin"])
+            about = vec(*axis)
+            for p in self.below(j["part_one"]):
+                copies = []
+                for s in out[p]:
+                    c = s.copy()
+                    c.rotate(base, about, deg)
+                    copies.append(c)
+                out[p] = copies
+                moved[p] += (n,)
+        return out, moved
+
+    def rest_overlap(self, p, q):
+        if (p, q) not in self._rest:
+            self._rest[(p, q)] = shared_volume(self.solids_of(p), self.solids_of(q))
+        return self._rest[(p, q)]
+
+    def collision(self, turns, limit):
+        """The first pair of parts that overlap by more than *limit* mm3 beyond
+        what they overlapped in the exported pose, or None."""
+        out, moved = self.pose(turns)
+        names = sorted(out)
+        for a in range(len(names)):
+            for b in range(a + 1, len(names)):
+                p, q = names[a], names[b]
+                if moved[p] == moved[q]:
+                    continue                   # they turned together
+                excess = shared_volume(out[p], out[q]) - self.rest_overlap(p, q)
+                if excess > limit:
+                    return {"parts": [p, q], "overlap_mm3": round(excess, 3)}
+        return None
+
+
+def _machine(ctx):
+    if ctx.machine is None:
+        ctx.machine = Machine(ctx.sheet, ctx.joints, ctx.state, ctx.model.solids)
+    return ctx.machine
+
+
+def _label(j):
+    return j.get("name") or "?"
+
+
+def m_count_joints(item, ctx):
+    m = _machine(ctx)
+    js = m.active()
+    if "motion" in item:
+        js = [j for j in js if j.get("motion") == item["motion"]]
+    ok, why = _count_ok(item, len(js))
+    measured = {"joints": [_label(j) for j in js]}
+    if item.get("chained"):
+        ordered, problems = order_chain(m.active(), m.doc.get("parts"))
+        if problems:
+            ok, why = False, "; ".join(problems)
+        else:
+            measured["chain"] = [f"{j['part_two']} -> {j['part_one']}" for j in ordered]
+    return _result(ok, measured, why)
+
+
+def m_position_joint_axis(item, ctx):
+    j = _machine(ctx).joint(item["joint"])
+    _, letter = axis_of(j)
+    origin = j.get("origin")
+    if not (isinstance(origin, list) and len(origin) == 3):
+        raise CouldNotMeasure(f"joint {_label(j)!r} has no origin")
+    want = item["axis"].lower()
+    bad = []
+    if letter != want:
+        bad.append(f"axis {letter or 'not along an axis'}, not {want}")
+    # The point is given in the two coordinates square to the axis.
+    keep = [i for i in range(3) if "xyz"[i] != want]
+    off = math.hypot(origin[keep[0]] - item["through_mm"][0],
+                     origin[keep[1]] - item["through_mm"][1])
+    if off > item["tol_mm"] + 1e-9:
+        bad.append(f"the axis passes {off:.2f} mm from the point, over "
+                   f"{item['tol_mm']}")
+    return _result(not bad, {"joint": _label(j), "axis": letter,
+                             "origin_mm": origin, "off_mm": round(off, 3)},
+                   "; ".join(bad))
+
+
+def m_position_joint_axes_alike(item, ctx):
+    m = _machine(ctx)
+    letters = {}
+    for n in item["joints"]:
+        j = m.joint(n)
+        letters[_label(j)] = axis_of(j)[1]
+    bad = []
+    if len(set(letters.values())) != 1 or None in letters.values():
+        bad.append(f"the axes differ: {letters}")
+    elif item.get("horizontal") and "z" in letters.values():
+        bad.append("the axes are vertical")
+    return _result(not bad, {"axes": letters}, "; ".join(bad))
+
+
+def _horizontal_points(solid):
+    pts = [v.Point for v in solid.Vertexes]
+    try:
+        pts += solid.tessellate(REACH_DEFLECTION)[0]
+    except Exception:   # noqa: BLE001 — the vertices alone still bound it
+        pass
+    return pts
+
+
+def m_size_reach(item, ctx):
+    m = _machine(ctx)
+    base = m.joint(item["from_joint"])
+    last = m.joint(item["to_joint"])
+    _, letter = axis_of(base)
+    if letter != "z":
+        raise CouldNotMeasure("reach is horizontal distance from a vertical axis; "
+                              f"joint {_label(base)!r} turns about {letter}")
+    cx, cy = base["origin"][0], base["origin"][1]
+    best = (-1.0, None)
+    for part in m.below(last["part_one"]):
+        for s in m.solids_of(part):
+            for p in _horizontal_points(s):
+                d = math.hypot(p.x - cx, p.y - cy)
+                if d > best[0]:
+                    best = (d, p)
+    reach, p = best
+    want = item.get("towards", [1.0, 0.0])
+    angle = abs(math.degrees(math.atan2(p.y - cy, p.x - cx)
+                             - math.atan2(want[1], want[0])))
+    angle = min(angle, 360.0 - angle)
+    bad = []
+    if reach < item["min_mm"] - 1e-9:
+        bad.append(f"reaches {reach:.1f} mm from the base axis, under {item['min_mm']}")
+    tol = item.get("tol_deg", 10.0)
+    if angle > tol + 1e-9:
+        bad.append(f"the tip is {angle:.1f} deg off the wanted direction, over {tol}")
+    return _result(not bad, {"reach_mm": round(reach, 2), "off_deg": round(angle, 2),
+                             "tip_mm": [round(p.x, 2), round(p.y, 2), round(p.z, 2)]},
+                   "; ".join(bad))
+
+
+def servo_bodies(solids, item):
+    """The solids that match the servo stand-in: bounding box in some
+    axis-aligned orientation, and volume."""
+    want = sorted(item["box_mm"])
+    tol = item["tol_mm"]
+    frac = item.get("volume_tol", 0.04)
+    found = []
+    for s in solids:
+        box = Box.of([s])
+        got = sorted(box.size(i) for i in range(3))
+        if (all(abs(a - b) <= tol + 1e-9 for a, b in zip(got, want))
+                and abs(s.Volume - item["volume_mm3"]) <= frac * item["volume_mm3"]):
+            found.append(s)
+    return found
+
+
+def m_count_servos(item, ctx):
+    found = servo_bodies(ctx.model.solids, item)
+    ok, why = _count_ok(item, len(found))
+    return _result(ok, {"servos": len(found)}, why)
+
+
+def _shaft_axes(solid, item):
+    """(point on axis, unit direction) of each cylinder face of the shaft's size."""
+    out = []
+    lo = (item["shaft_mm"] - item["shaft_tol_mm"]) / 2.0
+    hi = (item["shaft_mm"] + item["shaft_tol_mm"]) / 2.0
+    for f in solid.Faces:
+        if type(f.Surface).__name__ != "Cylinder":
+            continue
+        r = f.Surface.Radius
+        if lo - 1e-9 <= r <= hi + 1e-9:
+            c, a = f.Surface.Center, f.Surface.Axis
+            out.append(((c.x, c.y, c.z), (a.x, a.y, a.z)))
+    return out
+
+
+def m_position_servo_axes(item, ctx):
+    m = _machine(ctx)
+    servos = servo_bodies(ctx.model.solids, item)
+    if not servos:
+        return _result(False, {"servos": 0}, "no servo stand-in to drive a joint")
+    shafts = [_shaft_axes(s, item) for s in servos]
+    joints = m.chain()[0] or m.active()
+    tol = item["axis_tol_mm"]
+    reach = []
+    for j in joints:
+        direction, _ = axis_of(j)
+        ok = []
+        for k, axes in enumerate(shafts):
+            for point, d in axes:
+                if (parallel_within(direction, d, AXIS_PARALLEL_DEG)
+                        and line_distance(point, j["origin"], direction) <= tol + 1e-9):
+                    ok.append(k)
+                    break
+        reach.append(set(ok))
+
+    def assign(n, taken):
+        # Each joint needs a servo of its own: try the assignments.
+        if n == len(joints):
+            return True
+        return any(assign(n + 1, taken | {k}) for k in reach[n] - taken)
+
+    ok = assign(0, frozenset())
+    names = {_label(j): len(r) for j, r in zip(joints, reach)}
+    bad = []
+    if not ok:
+        none = [_label(j) for j, r in zip(joints, reach) if not r]
+        bad.append("no servo shaft on the axis of " + ", ".join(none) if none
+                   else "the joints cannot each have a servo of their own")
+    return _result(ok, {"servos": len(servos), "joints": len(joints),
+                        "servos_on_axis": names}, "; ".join(bad))
+
+
+def m_motion_sweep(item, ctx):
+    m = _machine(ctx)
+    step = item.get("step_deg", 5.0)
+    limit = item.get("max_mm3", 1.0)
+    first = None
+    report, chosen = [], {}
+    for sw in item["sweeps"]:
+        j = m.joint(sw["joint"])
+        both = "both_ways_deg" in sw
+        deg = sw["both_ways_deg"] if both else sw["either_way_deg"]
+        reached = {}
+        for sign in (1, -1):
+            clear, hit = 0.0, None
+            for a in sweep_angles(deg, step):
+                hit = m.collision([(j, sign * a)], limit)
+                if hit:
+                    hit = dict(hit, joint=_label(j), angle_deg=sign * a)
+                    break
+                clear = a
+            reached[sign] = (clear, hit)
+        if both:
+            for sign in (1, -1):
+                if first is None and reached[sign][1]:
+                    first = reached[sign][1]
+        else:
+            # whichever sign is more favourable: clear furthest, a tie going to +
+            pick = max((1, -1), key=lambda s: (reached[s][0], s == 1))
+            chosen[sw["joint"]] = pick
+            if first is None and reached[pick][1]:
+                first = reached[pick][1]
+        report.append({"joint": _label(j),
+                       "clear_to_deg": {"+": reached[1][0], "-": reached[-1][0]},
+                       **({} if both else {"chosen_sign": chosen[sw["joint"]]})})
+    combined = None
+    if item.get("combined"):
+        turns = [(m.joint(c["joint"]), chosen.get(c["joint"], 1) * c["deg"])
+                 for c in item["combined"]]
+        hit = m.collision(turns, limit)
+        combined = {"turns": [[_label(j), a] for j, a in turns], "collides": bool(hit)}
+        if hit and first is None:
+            first = dict(hit, joint="combined", angle_deg=[a for _, a in turns])
+    why = ""
+    if first:
+        a = first["angle_deg"]
+        at = (f"at {a:+g} deg" if not isinstance(a, list)
+              else "with " + ", ".join(f"{n} at {g:+g} deg"
+                                       for (n, _), g in zip(combined["turns"], a)))
+        why = (f"{first['joint']} collides {at}: {first['parts'][0]} and "
+               f"{first['parts'][1]} overlap by {first['overlap_mm3']} mm3 more "
+               f"than at rest")
+    return _result(first is None, {"sweeps": report, "combined": combined,
+                                   "first_collision": first}, why)
+
+
+def m_size_envelope(item, ctx):
+    bed, tall = item["bed_mm"], item["max_height_mm"]
+    bad, worst = [], []
+    for s in ctx.model.select(item.get("body", "all")):
+        box = Box.of([s])
+        ext = [box.size(i) for i in range(3)]
+        worst.append([round(e, 1) for e in ext])
+        if fits_bed(ext, bed, tall) is None:
+            bad.append(f"a body {ext[0]:.1f} x {ext[1]:.1f} x {ext[2]:.1f} mm fits no "
+                       f"way up on {bed[0]:g} x {bed[1]:g} mm and {tall:g} mm tall")
+    return _result(not bad, {"bodies": len(worst), "extents_mm": worst},
+                   "; ".join(bad[:5]))
+
+
 MEASURES = {
     "size/extent": m_size_extent,
     "size/profile": m_size_profile,
@@ -2105,6 +2624,14 @@ MEASURES = {
     "clearance/props_apart": m_clearance_props_apart,
     "clearance/props_frame": m_clearance_props_frame,
     "edit/unchanged": m_edit_unchanged,
+    "count/joints": m_count_joints,
+    "position/joint_axis": m_position_joint_axis,
+    "position/joint_axes_alike": m_position_joint_axes_alike,
+    "size/reach": m_size_reach,
+    "count/servos": m_count_servos,
+    "position/servo_axes": m_position_servo_axes,
+    "motion/sweep": m_motion_sweep,
+    "size/envelope": m_size_envelope,
 }
 
 #: The kinds that read a placed reference, so its orientation is chosen by them.
@@ -2115,8 +2642,10 @@ REF_KINDS = {"position/hole", "position/opening", "position/opening_or_bump",
 # ── a job ───────────────────────────────────────────────────────────────────
 
 class Context:
-    def __init__(self, sheet, model, before):
+    def __init__(self, sheet, model, before, joints=None, state=None):
         self.sheet, self.model, self.before = sheet, model, before
+        #: A machine's `joints.json` and `state.json` as dicts, or None.
+        self.joints, self.state, self.machine = joints, state, None
         self.placed = {}
         self.ref_notes = {}
 
@@ -2163,7 +2692,8 @@ def run_job(job):
         return [{"id": i["id"], "kind": i["kind"], "of": i.get("of"),
                  "says": i["says"], "result": "could_not_measure",
                  "measured": {}, "why": str(exc)} for i in items]
-    ctx = Context(sheet, Model(solids, sheet), before)
+    ctx = Context(sheet, Model(solids, sheet), before, job.get("joints"),
+                  job.get("state"))
     results = {}
     for name, ref in (sheet.get("refs") or {}).items():
         users = [i for i in items if _uses(i, name)]
