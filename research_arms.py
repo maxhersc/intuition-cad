@@ -50,7 +50,16 @@ ARMS = {
     "freecad-python": ("script",),
     "geom-layout": ("layout", "program"),
     "geom-feedback": ("program",),
+    "b123d-python": ("program",),
 }
+
+#: The build123d arm's own Python (a separate virtual environment: OCP cannot
+#: share a process with FreeCAD's OpenCascade) and its runner.
+B123D_PYTHON = os.environ.get("ATHENA_B123D_PYTHON",
+                              os.path.expanduser("~/athena-bench/_venvs/b123d/bin/python"))
+B123D_RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "research", "b123d_runner.py")
+B123D_SECONDS = 300
 
 
 def current() -> str | None:
@@ -116,6 +125,22 @@ _PROGRAM = ("- Build with `program`: ONE ordinary Python program that builds the
             "  hold (a gap, a clearance, a size): a failing assert refuses the program\n"
             "  with its message. Only `math` can be imported.\n")
 
+_B123D = ("- Build with `program`: ONE ordinary Python program that builds the WHOLE\n"
+          "  design with build123d (`from build123d import *`; algebra or builder mode).\n"
+          "  Every call to `program` replaces the design with what that program builds,\n"
+          "  so to change the part, send the whole program again with the change. A\n"
+          "  program either builds completely or is refused and the design is\n"
+          "  unchanged, and a refusal says why. Register each finished solid with\n"
+          "  `body(name, shape)` (one solid each), group bodies that move together with\n"
+          "  `part(name, [body names], grounded=False)` (exactly one part grounded when\n"
+          "  there are joints) and declare motion with `joint(name, moving=part,\n"
+          "  fixed=part, kind='revolute'|'slider'|'rigid', origin=(x, y, z),\n"
+          "  axis='x'|'y'|'z', range=(lo, hi))`; build123d's own Joint objects are not\n"
+          "  read. `overlap(a, b)` (mm3 shared) and `distance(a, b)` (mm) are in scope.\n"
+          "  Write `assert`s for what must hold: a failing assert refuses the program\n"
+          "  with its message. Only `build123d` and `math` can be imported. Lengths mm,\n"
+          "  world coordinates, Z up.\n")
+
 _KERNEL_SCRIPT = ("- Build with `script`: kernel Python, one step per call, that calls the\n"
                   "  kernel's operations (`ops.<name>(...)`, listed below with their\n"
                   "  arguments), plus `assembly`, `pick`, `body`, `bbox` and FreeCAD's `Part`.\n"
@@ -177,7 +202,7 @@ def instructions(arm: str) -> str:
         return base
     build = {"kernel-python": _KERNEL_SCRIPT, "geom-python": _PROGRAM,
              "freecad-python": _FREECAD, "geom-layout": _LAYOUT + _PROGRAM,
-             "geom-feedback": _PROGRAM + _FEEDBACK}[arm]
+             "geom-feedback": _PROGRAM + _FEEDBACK, "b123d-python": _B123D}[arm]
     text = base.replace(_BUILD, build).replace(_SCRIPT, "").replace(_REWIND, "")
     text = text.replace(_CHECK_STEP, "Every build reports how many items pass.")
     if arm.startswith("geom"):
@@ -362,6 +387,43 @@ def _apply(run, response, code, why, tool):
     run.run.log(one_agent.AGENT, {"tool": tool, "why": why}, {**response, "script": code})
 
 
+_B123D_KINDS = (("fillet", "fillet"), ("chamfer", "chamfer"), ("offset", "shell"),
+                ("extrude", "extrude"), ("revolve", "revolve"), ("+", "join"), ("-", "cut"))
+
+
+def _b123d(code: str) -> dict:
+    """Run a build123d program in its own process, then file its bodies in the
+    kernel. Returns a reply shaped like `run_script_in_fusion`'s."""
+    import subprocess
+    import tempfile
+    work = tempfile.mkdtemp(prefix="athena-b123d-")
+    src = os.path.join(work, "program.py")
+    with open(src, "w", encoding="utf-8") as f:
+        f.write(code)
+    out = os.path.join(work, "out")
+    try:
+        proc = subprocess.run([B123D_PYTHON, "-I", B123D_RUNNER, src, out],
+                              capture_output=True, text=True, timeout=B123D_SECONDS,
+                              cwd=work)
+    except subprocess.TimeoutExpired:
+        return {"status": "failure", "error": f"the program ran over {B123D_SECONDS} s",
+                "state": llm.get_fusion_state()}
+    err_path = os.path.join(out, "error.json")
+    if os.path.exists(err_path):
+        with open(err_path, encoding="utf-8") as f:
+            return {"status": "failure", "error": json.load(f)["error"],
+                    "state": llm.get_fusion_state()}
+    man_path = os.path.join(out, "manifest.json")
+    if proc.returncode != 0 or not os.path.exists(man_path):
+        return {"status": "failure",
+                "error": f"the build123d process failed: {(proc.stderr or '')[-800:]}",
+                "state": llm.get_fusion_state()}
+    with open(man_path, encoding="utf-8") as f:
+        manifest = json.load(f)
+    used = [k for needle, k in _B123D_KINDS if needle in code]
+    return llm.run_script_in_fusion(f"geom_file_breps({manifest!r}, used={used!r})")
+
+
 def _plan_step(run, tool, why):
     """A plan line per build, as every typed action and script writes one, so the
     checks that read the plan see what the design is (its parts and joints)."""
@@ -385,7 +447,10 @@ def _program(arm, ast_, run, args):
                 "envelope for every part)."), True
     ast_.programs += 1
     layout = ast_.layout if arm == "geom-layout" else None
-    response = llm.run_script_in_fusion(f"geom_program({code!r}, layout={layout!r})")
+    if arm == "b123d-python":
+        response = _b123d(code)
+    else:
+        response = llm.run_script_in_fusion(f"geom_program({code!r}, layout={layout!r})")
     ok = response.get("status") == "success"
     _apply(run, response, code, why, "program")
     if not ok:

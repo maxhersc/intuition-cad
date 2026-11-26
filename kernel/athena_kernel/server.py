@@ -51,6 +51,7 @@ def script_globals():
         # The research arm's whole-design program (`geom.py`); the harness
         # calls it, and no catalog action or prompt names it.
         "geom_program": geom.run,
+        "geom_file_breps": geom.file_breps,
     }
 
 

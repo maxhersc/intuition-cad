@@ -514,6 +514,40 @@ def run(code, layout=None):
         d = _current
     finally:
         _current = None
+    _file(d, layout)
+
+
+def file_breps(manifest, layout=None, used=()):
+    """File a design built OUTSIDE the kernel (the `b123d-python` arm: a
+    build123d program run in its own process, `research/b123d_runner.py`):
+    each body a BREP file, plus the parts and joints, exactly as `run` files
+    a program's. The kernel reads only the files the manifest names."""
+    d = _Design()
+    for name, path in manifest["bodies"].items():
+        shape = Part.Shape()
+        shape.read(str(path))
+        if not shape.Solids:
+            raise GeomError(f"body {name!r}: the BREP file held no solid")
+        d.bodies[name] = shape.Solids[0] if len(shape.Solids) == 1 else shape
+    for name, p in (manifest.get("parts") or {}).items():
+        d.parts[name] = (list(p["bodies"]), bool(p.get("grounded")))
+    for j in manifest.get("joints") or []:
+        d.joints.append(dict(name=j["name"], moving=j["moving"], fixed=j["fixed"],
+                             kind=j.get("kind", "revolute"),
+                             origin=tuple(float(c) for c in j["origin"]),
+                             axis=_axis(j.get("axis", "z")),
+                             range=tuple(j["range"]) if j.get("range") else None))
+    # The operations the program's text names (as the kernel reads a script's,
+    # `server._script_kind`): the checks read a fillet as a fillet.
+    _USED.clear()
+    for kind in used:
+        if kind in _KINDS:
+            _used(kind)
+    _file(d, layout)
+
+
+def _file(d, layout):
+    """Check a registered design and put it in the document."""
     if not d.bodies:
         raise GeomError("the program registered no body: call body(name, solid)")
     in_part = {}

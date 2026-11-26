@@ -98,7 +98,8 @@ harness = set(research_arms.HARNESS)
 expected = {"kernel-python": harness | {"script"}, "geom-python": harness | {"program"},
             "freecad-python": harness | {"script"},
             "geom-layout": harness | {"program", "layout"},
-            "geom-feedback": harness | {"program"}}
+            "geom-feedback": harness | {"program"},
+            "b123d-python": harness | {"program"}}
 for arm, want in expected.items():
     c = Client(arm, f"list-{arm}")
     try:
@@ -126,7 +127,7 @@ for arm in expected:
     a = research_arms.instructions(arm)
     rest = a
     for piece in (research_arms._PROGRAM, research_arms._KERNEL_SCRIPT, research_arms._FREECAD,
-                  research_arms._LAYOUT, research_arms._FEEDBACK):
+                  research_arms._LAYOUT, research_arms._FEEDBACK, research_arms._B123D):
         rest = rest.replace(piece, "")
     rest = rest.split("THE GEOMETRY API")[0].split("THE KERNEL OPERATIONS")[0].rstrip() + "\n"
     base = one_agent.SYSTEM
@@ -231,6 +232,36 @@ finally:
     c.close()
 joints = json.loads((c.run_dir / "joints.json").read_text()) if (c.run_dir / "joints.json").exists() else {}
 check("its joint reaches joints.json", [j["name"] for j in joints.get("joints", [])] == ["j"], joints)
+
+# ── b123d-python ────────────────────────────────────────────────────────────
+section("b123d-python: a build123d program in its own process, filed in the kernel")
+if not os.path.exists(research_arms.B123D_PYTHON):
+    print("SKIP  build123d's environment is not installed")
+else:
+    c = Client("b123d-python", "b123d")
+    try:
+        code = ("from build123d import *\n"
+                "base = fillet(Box(60, 60, 10).edges().group_by(Axis.Z)[-1], 1) if False else Box(60, 60, 10)\n"
+                "base = fillet(base.edges().group_by(Axis.Z)[-1], radius=1)\n"
+                "arm = Pos(40, 0, 10) * Box(80, 10, 10)\n"
+                "body('base', base); body('arm', arm)\n"
+                "part('Base', ['base'], grounded=True); part('Arm', ['arm'])\n"
+                "joint('j', moving='Arm', fixed='Base', origin=(0, 0, 5), axis='z')\n"
+                "assert overlap(base, arm) < 1\n")
+        bad, text = c.call("program", code=code)
+        check("a build123d program builds parts and a joint in the kernel", not bad, text[-400:])
+        bad, text = c.call("program", code="from build123d import *\nimport os\nbody('x', Box(1,1,1))")
+        check("an import beyond build123d is refused", bad and "not allowed" in text, text[-200:])
+        bad, text = c.call("program", code="from build123d import *\nopen('/etc/hosts')")
+        check("open() is not available", bad and "open" in text, text[-200:])
+        bad, text = c.call("program", code="from build123d import *\nbody('b', Box(1,1,1))\nassert False, 'stop here'")
+        check("a failed assert is refused with its message", bad and "stop here" in text, text[-200:])
+        bad, text = c.call("state")
+        check("and the design is the previous one", "arm" in text and "base" in text, text[:200])
+    finally:
+        c.close()
+    j = json.loads((c.run_dir / "joints.json").read_text()) if (c.run_dir / "joints.json").exists() else {}
+    check("its joint reaches joints.json", [x["name"] for x in j.get("joints", [])] == ["j"], j)
 
 # ── kernel-python ───────────────────────────────────────────────────────────
 section("kernel-python: the kernel's own operations as Python")
