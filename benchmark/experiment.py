@@ -216,9 +216,12 @@ def _read(folder: Path, name: str) -> dict:
 
 
 def _items(score: dict) -> list[dict]:
-    """The scored items, without the ones left for a person to judge."""
+    """The scored items, without the ones left for a person to judge and the
+    ones the sheet itself blocks (the same for every arm, so they say nothing
+    about an arm; they are reported, not counted)."""
     return [i for i in score.get("items") or []
-            if isinstance(i, dict) and i.get("result") != "for_a_person"]
+            if isinstance(i, dict) and i.get("result") != "for_a_person"
+            and not str(i.get("why") or "").startswith("blocked")]
 
 
 def summarise(brief: str, arm: str, folder: Path) -> dict:
@@ -247,7 +250,9 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
         "built": (folder / "part.step").exists(),
         "items_passed": passed, "items_failed": failed, "items_unmeasured": unmeasured,
         "items_scored": scored,
-        "sheet_passed": bool(score.get("pass")),
+        # Every countable item passes (a blocked item would stop the sheet's own
+        # `pass` for every arm alike, so it is left out here).
+        "sheet_passed": scored > 0 and passed == scored,
         "could_not_score": score.get("could_not_score", ""),
         "item_results": {str(i.get("id")): s for i, s in zip(items, status)},
     }
