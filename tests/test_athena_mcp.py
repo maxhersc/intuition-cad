@@ -14,6 +14,7 @@ import re
 from _harness import ROOT, check, report, section
 
 import athena_mcp
+import athena_research
 import fusion_actions
 import mcp_stdio
 import one_agent
@@ -35,10 +36,37 @@ check("every one-agent tool but ask_user and look is offered (look is render her
       set(agent) - set(offered) == {"ask_user", "look"}, set(agent) - set(offered))
 check("the only additions are begin and render",
       set(offered) - set(agent) == {"begin", "render"}, set(offered) - set(agent))
-check("descriptions and schemas are the one agent's, verbatim",
+def _without_session(schema):
+    schema = json.loads(json.dumps(schema))
+    schema["properties"].pop("session", None)
+    return schema
+
+
+check("descriptions and schemas are the one agent's, verbatim (bar the optional `session`)",
       all(offered[n]["description"] == agent[n]["description"]
-          and offered[n]["inputSchema"] == agent[n]["input_schema"]
+          and _without_session(offered[n]["inputSchema"]) == agent[n]["input_schema"]
           for n in offered if n in agent))
+check("every tool takes an optional `session`, and none requires it",
+      all("session" in t["inputSchema"]["properties"]
+          and "session" not in t["inputSchema"].get("required", [])
+          for t in offered.values()))
+check("the research tools are not offered without --dev",
+      not ({"score", "runs", "tests", "swarm"} & set(offered)))
+dev_names = {t["name"] for t in athena_mcp.mcp_tools(dev=True)}
+check("--dev adds the research tools, and `brief`",
+      {"briefs", "brief", "score", "runs", "run", "compare", "lessons",
+       "script_shapes", "edit_summary", "swarm", "tests", "job"} <= dev_names)
+check("  ...and nothing else", dev_names - set(offered) == set(athena_research.NAMES))
+# Defence in depth behind the tool list: a research tool called by name on a
+# server not started with --dev is refused, not run. (Over the protocol the
+# list already says "unknown tool", so only a direct call reaches this.)
+plain = athena_mcp.AthenaServer(session_id="mcp-plain")
+refused = plain.call_tool("runs", {})
+check("a research tool called on a plain server is refused",
+      refused[1] is True and "--dev" in refused[0][0]["text"], refused)
+check("  ...and so is `brief`", plain.call_tool("brief", {"name": "vase"})[1] is True)
+check("a bad session name is refused before anything runs",
+      plain.call_tool("state", {"session": "a b"})[1] is True and plain.state is None)
 check("every catalog action is a tool",
       {a.id for a in fusion_actions.available()} <= set(offered),
       {a.id for a in fusion_actions.available()} - set(offered))
