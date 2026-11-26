@@ -24,7 +24,7 @@ os.dup2(2, 1)
 import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
-from . import (PROTOCOL, assembly, guard, helpers, measure, mesh,  # noqa: E402
+from . import (PROTOCOL, assembly, geom, guard, helpers, measure, mesh,  # noqa: E402
                model, ops, parts, pick, render, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
@@ -48,6 +48,9 @@ def script_globals():
         "round_loop": helpers.round_loop, "cap_face": helpers.cap_face,
         "flat_faces": helpers.flat_faces, "pick_edges": helpers.pick_edges,
         "one_solid": helpers.one_solid,
+        # The research arm's whole-design program (`geom.py`); the harness
+        # calls it, and no catalog action or prompt names it.
+        "geom_program": geom.run,
     }
 
 
@@ -188,9 +191,20 @@ def handle_execute_script(request):
     document.openTransaction("script")
     try:
         code = compile(script, SCRIPT_NAME, "exec")
+        namespace = bare_globals() if request.get("bare") else script_globals()
+        if request.get("bare") and request.get("with_assembly"):
+            # The research arm `freecad-python`: FreeCAD's API, plus the three
+            # calls that declare parts and joints (the scorer reads joints).
+            namespace.update({"make_part": assembly.make_component,
+                              "make_joint": assembly.joint,
+                              "joint_limit": assembly.joint_limit})
+        if os.environ.get("ATHENA_SCRIPT_SANDBOX") == "1":
+            # Benchmark runs: an agent's script may not read the disk (the
+            # sheets and the scorer are in this checkout). Not a security
+            # boundary; it stops the casual `open()` seen in real runs.
+            namespace["__builtins__"] = geom.safe_builtins()
         with contextlib.redirect_stdout(out):
-            exec(code, bare_globals() if request.get("bare") else
-                 script_globals())
+            exec(code, namespace)
         # A script that changed the design without going through an
         # operation still has to show up in the log, or the harness reads it
         # as one that built nothing. Parameters alone are not a build step:

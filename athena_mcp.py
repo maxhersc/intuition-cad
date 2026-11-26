@@ -110,6 +110,7 @@ import one_agent  # noqa: E402
 import pipeline  # noqa: E402
 from mcp_stdio import StdioServer, text_block  # noqa: E402
 import athena_research  # noqa: E402
+import research_arms  # noqa: E402
 import run_output  # noqa: E402
 
 #: The tools the model has in `one_agent` that a client cannot offer, or that
@@ -150,7 +151,9 @@ _ASK_HERE = ("- Ask the person only when a size you cannot choose is missing. "
 
 
 def instructions() -> str:
-    return one_agent.SYSTEM.replace(_ASK, _ASK_HERE)
+    arm = research_arms.current()
+    text = research_arms.instructions(arm) if arm else one_agent.SYSTEM
+    return text.replace(_ASK, _ASK_HERE)
 
 
 SESSION = {"type": "string",
@@ -180,7 +183,12 @@ def mcp_tools(dev: bool = False) -> list[dict]:
         tools.append({"name": tool["name"], "description": tool["description"],
                       "inputSchema": tool["input_schema"]})
     tools.append(RENDER)
-    if dev:
+    arm = research_arms.current()
+    if arm:
+        # A research arm (CAD_RESEARCH.md): the harness tools plus the arm's
+        # own way to build. Never with the research tools.
+        tools = research_arms.tools(arm, tools)
+    elif dev:
         tools += athena_research.TOOLS
     return [_with_session(t) for t in tools]
 
@@ -197,6 +205,7 @@ class _Slot:
         self.run = None
         self.ctx = None
         self.brief_name: str | None = None
+        self.arm = research_arms.ArmState()
 
     # The research tools ask their context for these.
     def scores_dir(self) -> Path:
@@ -289,6 +298,12 @@ class AthenaServer(StdioServer):
     def _write_output(self, slot: _Slot, state, ctx) -> None:
         """The finished design for a runner (`run_output.py`). Never a tool."""
         folder = self.run_dir if slot.name == MAIN else self.run_dir / slot.name
+        arm = research_arms.current()
+        if arm:
+            import json
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "arm.json").write_text(json.dumps(
+                research_arms.summary(arm, slot.arm)) + "\n", encoding="utf-8")
         run_output.write(folder, session=slot.name, design_id=slot.design_id,
                          finished=bool(state is not None and state.finished),
                          brief=getattr(ctx, "brief", "") or "")
@@ -319,12 +334,19 @@ class AthenaServer(StdioServer):
                                    "server with --dev.")], True
             text, bad = athena_research.HANDLERS[name](arguments, slot)
             return [text_block(text)], bad
+        arm = research_arms.current()
+        if arm and not any(t["name"] == name for t in self.tool_list()):
+            return [text_block(f"There is no tool `{name}`.")], True
         if slot.state is None:
             self._open("(no request given; opened by a tool call)")
         state = slot.state
         state.calls += 1
-        text, bad = state.dispatch(
-            SimpleNamespace(name=name, input=arguments))
+        answer = research_arms.handle(arm, slot.arm, state, name, arguments) if arm else None
+        if answer is not None:
+            text, bad = answer
+        else:
+            text, bad = state.dispatch(
+                SimpleNamespace(name=name, input=arguments))
         text = one_agent._clip(text)
         if state.finished:
             summary = state.summary
