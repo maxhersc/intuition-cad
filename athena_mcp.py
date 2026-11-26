@@ -347,6 +347,8 @@ class AthenaServer(StdioServer):
         else:
             text, bad = state.dispatch(
                 SimpleNamespace(name=name, input=arguments))
+            if arm:
+                research_arms.after_product_tool(arm, state, name, bad)
         text = one_agent._clip(text)
         if state.finished:
             summary = state.summary

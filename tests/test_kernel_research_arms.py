@@ -274,6 +274,18 @@ try:
     check("an ops call builds", not bad, text[-300:])
     bad, text = c.call("script", code="import os", expect={"volume": "same"})
     check("an import is refused", bad, text[-200:])
+    code = ("ops.extrude_rectangle(body_name='post', length_mm=10, width_mm=10, height_mm=10, "
+            "center_x_mm=40, center_y_mm=0, base_z_mm=0)\n"
+            "assembly.make_component('Base', 'plate', grounded='yes')\n"
+            "assembly.make_component('Post', 'post')\n"
+            "assembly.joint('j', 'Post', 'Base', 'revolute', origin_x_mm=40, origin_y_mm=0,"
+            " origin_z_mm=5, axis='z')\n")
+    bad, text = c.call("script", code=code, expect={"volume": "increase", "bodies": 2})
+    check("parts and a joint are filed by a script", not bad, text[-300:])
+    c.call("accept", items=[{"id": "two", "says": "two bodies", "kind": "bodies", "count": 2}])
+    bad, text = c.call("check")
+    check("the checks read the script's parts: no D5 'separate bodies' block",
+          "D5" not in text, text[-400:])
 finally:
     c.close()
 

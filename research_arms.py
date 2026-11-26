@@ -437,6 +437,24 @@ def _plan_step(run, tool, why):
     run.ctx.plan["steps"].append(line)
 
 
+def after_product_tool(arm: str, run, name: str, bad: bool) -> None:
+    """kernel-python builds through the PRODUCT's `script` handler, which
+    writes `[script] why` and nothing about parts; the other code arms write
+    their parts and joints (`_plan_step`). Without this, a robot arm filed in
+    seven parts with `ops.make_component` was blocked from `done` as "7
+    separate bodies nothing describes as multi-part" (exp1, 2026-11-26)."""
+    if arm != "kernel-python" or name != "script" or bad:
+        return
+    st = run.ctx.state or {}
+    parts = [c.get("name") for c in st.get("components") or []]
+    if not parts or not run.ctx.plan.get("steps"):
+        return
+    joints = [j.get("name") for j in st.get("joints") or []]
+    line = f" (an assembly of separate parts: {', '.join(map(str, parts))}"
+    line += f"; joints: {', '.join(map(str, joints))})" if joints else ")"
+    run.ctx.plan["steps"][-1] += line
+
+
 def _program(arm, ast_, run, args):
     code = str(args.get("code") or "")
     why = " ".join(str(args.get("why") or "").split())
