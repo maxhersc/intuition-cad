@@ -69,6 +69,19 @@ def folders(root: Path):
 
 # ── run ─────────────────────────────────────────────────────────────────────
 
+def system_prompt(arm: str) -> str:
+    """The one line, then the arm's WHOLE prompt. Claude Code truncates an MCP
+    server's instructions at about 2,000 characters, which cut every arm's
+    prompt mid-paragraph and dropped the API references entirely; the system
+    prompt is delivered whole. The competitor's own instructions (1,784
+    characters) fit, so it runs as it ships."""
+    import athena_mcp
+    import benchmark_launch
+    import research_arms
+    text = research_arms.instructions(arm).replace(athena_mcp._ASK, athena_mcp._ASK_HERE)
+    return benchmark_launch.SYSTEM_LINE + "\n\n" + text
+
+
 def _competitor(brief_text, model, folder, max_turns, max_seconds):
     """One run of the third-party server, with the same client flags and the
     same tools-only gate as `benchmark_launch.launch`."""
@@ -159,7 +172,8 @@ def _one(brief, arm, folder, model, max_turns, max_seconds):
     try:
         result = benchmark_launch.launch(
             briefs()[brief], model, folder, max_turns=max_turns, max_seconds=max_seconds,
-            extra_env={"ATHENA_ARM": arm, "ATHENA_SCRIPT_SANDBOX": "1"})
+            extra_env={"ATHENA_ARM": arm, "ATHENA_SCRIPT_SANDBOX": "1"},
+            system=system_prompt(arm))
     except Exception as exc:   # noqa: BLE001 — one run's refusal never stops the rest
         say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
         return

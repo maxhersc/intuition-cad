@@ -1,3 +1,4 @@
+# ruff: noqa: F821  -- the geom API (box, cylinder, body...) is injected by the kernel
 # Reference robot arm in the geom-python vocabulary, written by hand.
 def servo(x0, x1, y0, y1, z0, z1, shaft_at, shaft_axis, shaft_from, shaft_len=4):
     block = box(x1 - x0, y1 - y0, z1 - z0, center=((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))

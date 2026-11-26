@@ -169,7 +169,7 @@ def launch(brief: str, model: str, run_dir: str | Path, *,
            max_turns: int = baseline_run.MAX_TURNS,
            max_seconds: float = baseline_run.MAX_SECONDS,
            claude: str | None = None, python: str | None = None,
-           extra_env: dict | None = None) -> Launch:
+           extra_env: dict | None = None, system: str | None = None) -> Launch:
     """Run one brief. Raises `RunnerError` before anything starts if it cannot
     be a fair run; afterwards it never raises on the child (the outcome is in
     the returned `Launch` and `claude_run.json`)."""
@@ -196,7 +196,12 @@ def launch(brief: str, model: str, run_dir: str | Path, *,
     config_path.write_text(json.dumps(mcp_config(folder, model_id=model_id, python=python,
                                                  extra_env=extra_env),
                                       indent=2) + "\n", encoding="utf-8")
-    command = baseline_run.build_command(claude, model_id, config_path, SYSTEM_LINE,
+    # Claude Code cuts an MCP server's `instructions` at about 2,000
+    # characters (seen 2026-11-26: the model quoted "… [truncated]" in the
+    # middle of the acceptance paragraph), so a runner that needs the whole
+    # prompt to arrive passes it here, as the system prompt.
+    system = system or SYSTEM_LINE
+    command = baseline_run.build_command(claude, model_id, config_path, system,
                                          max_turns, server_name=SERVER_NAME)
     env = {k: v for k, v in os.environ.items() if k not in baseline_run.SCRUBBED_ENV}
     seen: dict = {}
@@ -216,7 +221,7 @@ def launch(brief: str, model: str, run_dir: str | Path, *,
         "route": "B-mcp", "requested_model": model_id, "alias": alias,
         "model_seen": seen.get("model", ""),
         "claude_version": baseline_run.claude_version(claude),
-        "brief": brief, "system_line": SYSTEM_LINE,
+        "brief": brief, "system_line": system,
         "tools_seen": seen.get("tools", []),
         "refused": refused, "stopped": run.stopped,
         "returncode": run.returncode, "turns": run.turns,
