@@ -33,7 +33,8 @@ if str(ROOT) not in sys.path:
 
 SHEETS = ROOT / "benchmark" / "sheets"
 ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
-        "geom-layout", "geom-feedback", "b123d-python", "build123d-mcp")
+        "geom-layout", "geom-feedback", "b123d-python", "build123d-mcp",
+        "freecad-sim", "freecad-plus")
 
 #: The third-party competitor, run as it ships (CAD_RESEARCH.md): its own MCP
 #: server, its own tools and prompt, nothing of Intuition CAD's.
@@ -69,7 +70,7 @@ def folders(root: Path):
 
 # ── run ─────────────────────────────────────────────────────────────────────
 
-def system_prompt(arm: str) -> str:
+def system_prompt(arm: str, prompt: str = "full") -> str:
     """The one line, then the arm's WHOLE prompt. Claude Code truncates an MCP
     server's instructions at about 2,000 characters, which cut every arm's
     prompt mid-paragraph and dropped the API references entirely; the system
@@ -78,6 +79,10 @@ def system_prompt(arm: str) -> str:
     import athena_mcp
     import benchmark_launch
     import research_arms
+    if prompt == "compact":
+        os.environ["ATHENA_PROMPT"] = "compact"
+    else:
+        os.environ.pop("ATHENA_PROMPT", None)
     text = research_arms.instructions(arm).replace(athena_mcp._ASK, athena_mcp._ASK_HERE)
     return benchmark_launch.SYSTEM_LINE + "\n\n" + text
 
@@ -149,7 +154,7 @@ def _competitor(brief_text, model, folder, max_turns, max_seconds):
     return run
 
 
-def _one(brief, arm, folder, model, max_turns, max_seconds):
+def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
     import benchmark_launch
     if arm == COMPETITOR:
         if folder.exists() and any(folder.iterdir()):
@@ -172,8 +177,9 @@ def _one(brief, arm, folder, model, max_turns, max_seconds):
     try:
         result = benchmark_launch.launch(
             briefs()[brief], model, folder, max_turns=max_turns, max_seconds=max_seconds,
-            extra_env={"ATHENA_ARM": arm, "ATHENA_SCRIPT_SANDBOX": "1"},
-            system=system_prompt(arm))
+            extra_env={"ATHENA_ARM": arm, "ATHENA_SCRIPT_SANDBOX": "1",
+                       "ATHENA_PROMPT": prompt, "ATHENA_BRIEF": briefs()[brief]},
+            system=system_prompt(arm, prompt))
     except Exception as exc:   # noqa: BLE001 — one run's refusal never stops the rest
         say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
         return
@@ -197,7 +203,7 @@ def run(args) -> int:
     say(f"{len(jobs)} run(s), {args.parallel} at a time, model {args.model}")
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
         for job in jobs:
-            pool.submit(_one, *job, args.model, args.max_turns, args.max_seconds)
+            pool.submit(_one, *job, args.model, args.max_turns, args.max_seconds, args.prompt)
     return 0
 
 
@@ -350,6 +356,8 @@ def main(argv=None) -> int:
     r.add_argument("--parallel", type=int, default=2)
     r.add_argument("--max-turns", type=int, default=120)
     r.add_argument("--max-seconds", type=float, default=2700)
+    r.add_argument("--prompt", choices=("full", "compact"), default="full",
+                   help="compact: exp2's short shared prompt for every arm")
     s = sub.add_parser("score")
     s.add_argument("--root", required=True)
     s.add_argument("--force", action="store_true")
