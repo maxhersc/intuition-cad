@@ -183,11 +183,6 @@ def run(args) -> int:
 
 # ── score ───────────────────────────────────────────────────────────────────
 
-def _scorer_takes_joints() -> bool:
-    text = (ROOT / "benchmark" / "scorer.py").read_text(encoding="utf-8")
-    return "--joints" in text
-
-
 def score_one(brief: str, folder: Path, force: bool = False) -> dict | None:
     out = folder / "score.json"
     if out.exists() and not force:
@@ -200,12 +195,9 @@ def score_one(brief: str, folder: Path, force: bool = False) -> dict | None:
         result = {"could_not_score": "no part.step (nothing was built, or the run "
                                      "never ended cleanly)"}
     else:
-        cmd = [sys.executable, "-m", "benchmark.scorer", str(sheet), str(step), "--json"]
-        if _scorer_takes_joints() and (folder / "joints.json").exists():
-            cmd += ["--joints", str(folder / "joints.json")]
-            if (folder / "state.json").exists() and "--state" in (
-                    ROOT / "benchmark" / "scorer.py").read_text():
-                cmd += ["--state", str(folder / "state.json")]
+        # The run folder: part.step, and joints.json and state.json when present.
+        cmd = [sys.executable, "-m", "benchmark.scorer", str(sheet), "--run", str(folder),
+               "--json"]
         proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=3600)
         try:
             result = json.loads(proc.stdout)
