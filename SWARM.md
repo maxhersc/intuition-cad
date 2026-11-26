@@ -85,3 +85,53 @@ call blocks the others, and the kernel keeps four designs open at once.
   `benchmark/sheets/`.
 - Several agents on one subscription share its usage limit. Use Sonnet or
   Haiku for the swarm (an Opus sub-session burned the limit once).
+
+## Benchmark mode: Claude Code with Intuition CAD's tools and nothing else
+
+For a scored experiment use `benchmark_launch.launch(brief, model, run_dir)`
+(or `python3 benchmark_launch.py vase sonnet ~/athena-bench/run-001`), not a
+hand-written `claude -p`. It is condition `B-mcp`.
+
+**What it restricts.** `--tools ""` (no Bash, Read, Write, Edit, WebFetch),
+`--allowedTools mcp__athena`, `--strict-mcp-config`, `--permission-mode dontAsk`,
+a one-line `--system-prompt`, `--setting-sources project`,
+`--disable-slash-commands`, `--no-session-persistence`, an empty working folder,
+the API key removed from the child's environment, and the server started
+WITHOUT `--dev` (so no `score`, `briefs` or `runs` to show the agent the
+sheets). It then reads the stream's `init` event and **refuses the run before a
+turn is spent** if any offered tool is not this server's or the server is not
+connected, and stops it if a later call is outside the server.
+
+**What stays Claude Code's, and is part of the condition.** `--system-prompt`
+replaces the default prompt text, but the tool schemas, the server's own
+`instructions` (the in-app agent's prompt), turn handling, context management
+and the model's behaviour under Claude Code are not ours to remove. So the
+result is "Claude Code + Intuition CAD's tools": not a bare model, and not the
+in-app agent (`B`). Whether Claude Code adds anything of its own under
+`--setting-sources project` beyond that has not been inspected. The run folder
+must sit under no `CLAUDE.md`, `.claude` or `.mcp.json` (the launcher refuses
+one that does), and the line given in place of the default prompt differs from
+condition A's because there is no export tool.
+
+**What a run leaves, all in `run_dir`** (the join key, also on the ledger row as
+`run_dir`):
+
+| file | from | holds |
+|---|---|---|
+| `claude_run.json` | the launcher | model asked for, `model_seen` (what Claude Code reported at init), turns, tokens, stop reason, cost as reported, tool-call counts, whether refused |
+| `transcript.jsonl` | the launcher | the client's whole stream |
+| `part.step`, `state.json`, `joints.json`, `run_output.json` | the SERVER, when the run ends | the finished part; the state; the joints; how it ended (written last) |
+| `workspace/run/self_correction_logs/runs.jsonl` | the server | the ledger row: condition `B-mcp`, the REQUESTED model, `run_dir` |
+
+The agent has no tool that reads or writes any of it. The server writes it at an
+accepted `done` or when the client disconnects (`ended` says which), so a run
+that ran out of turns still leaves its part.
+
+**`joints.json`**: the kernel's own records, as stored: `name`, `motion`
+(revolute / slider / cylindrical / ball / rigid), `part_one` (the part that
+moves), `part_two` (the fixed one), `origin` (mm, the point the joint was
+stated at, world coordinates), `axis` (a world axis letter `x`/`y`/`z`, as the
+joint action took it, not a vector), `min` / `max` (None unless a limit was
+set; degrees for a revolute joint, mm for a slider), `value`, `is_suppressed`;
+and `parts`, each with its `bodies`, `origin_mm` and `is_grounded`, plus
+`loose_bodies`. `state["joints"]` alone has none of the axis, origin or limits.

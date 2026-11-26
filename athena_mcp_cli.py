@@ -142,6 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     serve = sub.add_parser("serve", help="speak MCP on stdin/stdout")
     serve.add_argument("--workspace", help="this worker's own folder")
     serve.add_argument("--dev", action="store_true", help="add the research tools")
+    serve.add_argument("--run-dir", help="write the finished part and joints here "
+                                         "(for a benchmark runner; no tool exposes it)")
     sub.add_parser("doctor", help="check this machine can serve")
     inst = sub.add_parser("install", help="register the server with a client")
     inst.add_argument("--client", default="claude-code",

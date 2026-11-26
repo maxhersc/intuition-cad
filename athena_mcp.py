@@ -44,6 +44,15 @@ SEVERAL AGENTS AT ONCE (`SWARM.md`). Two ways, and they combine:
     Claude Code session do not build on one another's part.
 `--dev` adds the research tools (`athena_research.py`): the briefs, the real
 scorer, the ledger, the run logs and the test suite.
+
+`--run-dir DIR` (env `ATHENA_RUN_DIR`) is for a benchmark RUNNER, not the agent:
+when a run ends (an accepted `done`, or the client disconnecting) the server
+writes the finished design into DIR as `part.step`, `state.json`,
+`joints.json` and, last, `run_output.json`. No tool exposes this, so the agent
+can neither call it nor read it. A session other than the default writes to
+`DIR/<session>/`. The same folder is recorded on the run's ledger row
+(`run_dir`), which is how a runner joins the row, the client's own record of the
+run and the part. See `benchmark_launch.py`.
 """
 
 from __future__ import annotations
@@ -78,6 +87,12 @@ def _early_workspace(argv: list[str]) -> None:
     named = named or os.environ.get(workspace.WORKSPACE_ENV)
     if named:
         workspace.apply(named)
+    for i, arg in enumerate(argv):
+        if arg == "--run-dir" and i + 1 < len(argv):
+            os.environ["ATHENA_RUN_DIR"] = str(Path(argv[i + 1]).expanduser().resolve())
+        elif arg.startswith("--run-dir="):
+            os.environ["ATHENA_RUN_DIR"] = str(
+                Path(arg.split("=", 1)[1]).expanduser().resolve())
 
 
 if __name__ == "__main__":
@@ -95,6 +110,7 @@ import one_agent  # noqa: E402
 import pipeline  # noqa: E402
 from mcp_stdio import StdioServer, text_block  # noqa: E402
 import athena_research  # noqa: E402
+import run_output  # noqa: E402
 
 #: The tools the model has in `one_agent` that a client cannot offer, or that
 #: this server offers in MCP's own shape (`look` is `render` here: an MCP
@@ -204,6 +220,9 @@ class AthenaServer(StdioServer):
         self.pl = pl
         self.session_id = session_id or f"mcp-{uuid.uuid4().hex[:8]}"
         self.dev = dev
+        named = os.environ.get("ATHENA_RUN_DIR", "").strip()
+        #: Where a finished run's part and joints are written for a runner.
+        self.run_dir = Path(named) if named else None
         self.tmp = Path(tempfile.mkdtemp(prefix="athena-mcp-"))
         self.slots: dict[str, _Slot] = {}
         self.cur = self._slot(MAIN)
@@ -256,11 +275,23 @@ class AthenaServer(StdioServer):
         slot.stack = slot.state = slot.ctx = slot.run = None
         if stack is None:
             return
+        if self.run_dir is not None:
+            try:
+                self._write_output(slot, state, ctx)
+            except Exception as exc:   # noqa: BLE001 — a runner reads run_output.json
+                print(f"athena_mcp: could not write the run's output: {exc}", file=sys.stderr)
         try:
             one_agent.conclude(self.pl, state, ctx)
             run.summary = state.summary
         finally:
             stack.close()
+
+    def _write_output(self, slot: _Slot, state, ctx) -> None:
+        """The finished design for a runner (`run_output.py`). Never a tool."""
+        folder = self.run_dir if slot.name == MAIN else self.run_dir / slot.name
+        run_output.write(folder, session=slot.name, design_id=slot.design_id,
+                         finished=bool(state is not None and state.finished),
+                         brief=getattr(ctx, "brief", "") or "")
 
     # ── tools ───────────────────────────────────────────────────────────────
 
