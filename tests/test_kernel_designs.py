@@ -15,6 +15,7 @@ from pathlib import Path
 
 from _harness import check, report, section
 
+os.environ["AI_CAD_KERNEL_UNFENCED"] = "1"   # this module probes the kernel's internals through scripts (server.UNFENCED)
 from _kernel_harness import K, TMP, names  # noqa: E402 — SKIPs without a kernel
 
 import kernel_client  # noqa: E402
