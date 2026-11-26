@@ -39,7 +39,7 @@ ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
 #: server, its own tools and prompt, nothing of Intuition CAD's.
 COMPETITOR = "build123d-mcp"
 COMPETITOR_BIN = os.environ.get(
-    "ATHENA_B123D_MCP", os.path.expanduser("~/athena-bench/_venvs/b123dmcp/bin/build123d-mcp"))
+    "ATHENA_BD_MCP", os.path.expanduser("~/athena-bench/_venvs/b123dmcp/bin/build123d-mcp"))
 COMPETITOR_LINE = ("You design parts with the tools of a CAD kernel. Units are "
                    "millimetres. Build the part the user describes with the tools, "
                    "and export it when it is finished.")

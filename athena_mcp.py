@@ -150,10 +150,28 @@ _ASK_HERE = ("- Ask the person only when a size you cannot choose is missing. "
              "chose.\n")
 
 
+#: Claude Code cuts a server's `instructions` at about 2,000 characters (seen
+#: 2026-11-26: the model quoted a truncation marker mid-paragraph, so it never
+#: saw how `check`, `done` or `script` work). The MCP prompt is therefore the
+#: one agent's cut to what fits, with each tool's own rules in its description
+#: (which arrives whole). `test_athena_mcp` pins the length.
+MCP_LIMIT = 1900
+
+_BUILD_TYPED = """\
+- Build with the action tools: each is one guarded operation that happens or is
+  refused with the reason, and leaves the part unchanged when refused. Copy body
+  names exactly; give `why` in one line.
+- When no action fits, `script` runs kernel Python as one step; declare in
+  `expect` how the volume changes, and a script that misses is rolled back.
+- To change what exists, `rewind` (numbers on the recipe), not a second copy.
+"""
+
+
 def instructions() -> str:
     arm = research_arms.current()
-    text = research_arms.instructions(arm) if arm else one_agent.SYSTEM
-    return text.replace(_ASK, _ASK_HERE)
+    if arm:
+        return research_arms.instructions(arm).replace(_ASK, _ASK_HERE)
+    return research_arms.COMPACT + _BUILD_TYPED
 
 
 SESSION = {"type": "string",

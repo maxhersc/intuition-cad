@@ -51,11 +51,50 @@ ARMS = {
     "geom-layout": ("layout", "program"),
     "geom-feedback": ("program",),
     "b123d-python": ("program",),
+    "freecad-sim": ("script", "simulate"),
+    "freecad-plus": ("script", "simulate"),
 }
+
+#: exp2's shared harness prompt (#6 of REPORT.md's plan): the product prompt
+#: cut to what a code-writing agent over MCP needs, under Claude Code's
+#: 2,000-character cap on server instructions. The rules for `accept`, `check`
+#: and `done` live in those tools' own descriptions, which arrive whole.
+COMPACT = """You design parts and assemblies in a CAD kernel through tools. Millimetres, Z up.
+- `state` reads the design as measured; take numbers from it or from `measure`,
+  not from a picture (`render`).
+- Before building, `accept` an acceptance list: 3 to 8 checkable items with the
+  brief's numbers. `check` measures the design against it and the design rules;
+  a BLOCKING finding is a defect to fix.
+- `part` gives sourced sizes for screws, nuts and other library parts.
+- A size the brief does not give is yours to choose; say what you chose.
+- Call `done` when finished. It is refused while an item fails; name an item you
+  cannot meet in `give_up`, with the reason.
+"""
+
+_SIMULATE = ("- `simulate` tests a machine when you choose: joint sweeps with the first\n"
+             "  collision, reach, mass, balance, joint torque, beam and buckling. It\n"
+             "  answers in numbers with their assumptions and changes nothing.\n")
+
+_PLUS = """- Build with `script`: FreeCAD's own `Part` API (`Part`, `App`, `math`; no
+  imports), one transaction per call. `add_body(name, shape)`, `set_body`,
+  `body(name)`, `remove_body`.
+- Added, all by name, nothing defaulted: `frame(name, origin, x="+X", z="+Z")`,
+  `direction("+X")`, `make_part(name, [bodies], grounded=)`,
+  `joint(name, moving=, fixed=, kind=, origin=, axis=, range=(lo, hi))` (positive
+  turns `moving` right-handed about `axis`); measurements `bbox volume overlap
+  clearance diametral(shaft, bore) farthest(name) angle_from(point, toward)
+  strap_passes(body, at, size) wall sweep(joint, lo, hi)`.
+- `require(id, expr, says)` keeps a requirement: `expr` is text over those, e.g.
+  "angle_from(farthest('Fore'), '+X') <= 10". Every script re-checks them all
+  with their numbers; `done` is refused while one fails (or name it in
+  `give_up`). You are told which numbers and directions in the brief no
+  requirement mentions yet.
+"""
+
 
 #: The build123d arm's own Python (a separate virtual environment: OCP cannot
 #: share a process with FreeCAD's OpenCascade) and its runner.
-B123D_PYTHON = os.environ.get("ATHENA_B123D_PYTHON",
+B123D_PYTHON = os.environ.get("ATHENA_BD_PYTHON",
                               os.path.expanduser("~/athena-bench/_venvs/b123d/bin/python"))
 B123D_RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "research", "b123d_runner.py")
@@ -193,7 +232,19 @@ def _ops_reference() -> str:
 
 
 def instructions(arm: str) -> str:
-    """The product's prompt with only the build paragraphs replaced."""
+    """The product's prompt with only the build paragraphs replaced, or, with
+    `ATHENA_PROMPT=compact` (exp2) or for an exp2-only arm, COMPACT plus the
+    arm's build paragraph."""
+    if arm in ("freecad-sim", "freecad-plus") or os.environ.get("ATHENA_PROMPT") == "compact":
+        build = {"freecad-python": _FREECAD, "freecad-sim": _FREECAD + _SIMULATE,
+                 "freecad-plus": _PLUS + _SIMULATE, "b123d-python": _B123D,
+                 "geom-python": _PROGRAM}.get(arm)
+        if build is None:
+            raise RuntimeError(f"no compact prompt for {arm}")
+        text = COMPACT + build
+        if arm == "geom-python":
+            text += "\n" + GEOM_API + "\n"
+        return text
     base = one_agent.SYSTEM
     for needle in (_BUILD, _SCRIPT, _REWIND):
         if needle not in base:
@@ -260,8 +311,10 @@ def tools(arm: str, product_tools: list[dict]) -> list[dict]:
     keep = [t for t in product_tools if t["name"] in HARNESS]
     if "script" in builds and arm == "kernel-python":
         keep += [t for t in product_tools if t["name"] == "script"]
-    if arm == "freecad-python":
+    if arm in ("freecad-python", "freecad-sim", "freecad-plus"):
         keep.append(FREECAD_SCRIPT)
+    if "simulate" in builds:
+        keep += [t for t in product_tools if t["name"] == "simulate"]
     if "layout" in builds:
         keep.append(LAYOUT)
     if "program" in builds:
@@ -374,8 +427,10 @@ def handle(arm: str, ast_: ArmState, run, name: str, args: dict):
                 f"{len(args['envelopes'])} envelopes. Programs are now held to it."), False
     if name == "program":
         return _program(arm, ast_, run, args)
-    if name == "script" and arm == "freecad-python":
-        return _freecad_script(run, args)
+    if name == "script" and arm in ("freecad-python", "freecad-sim", "freecad-plus"):
+        return _freecad_script(run, args, plus=(arm == "freecad-plus"))
+    if name == "done" and arm == "freecad-plus":
+        return _plus_done(run, args)
     return None
 
 
@@ -493,13 +548,60 @@ def _program(arm, ast_, run, args):
     return text + run.acceptance_line(), False
 
 
-def _freecad_script(run, args):
+_PLUS_REPORT = "print('PLUS=' + repr(plus.evaluate_all()))"
+
+
+def plus_requirements():
+    """The agent's own requirements, re-checked on the design as it stands."""
+    rows, error = _kernel_read(_PLUS_REPORT, "PLUS")
+    return rows, error
+
+
+def _plus_lines(rows) -> str:
+    if not rows:
+        return "REQUIREMENTS: none yet (require(id, expr, says))."
+    fails = [r for r in rows if not r["ok"]]
+    out = [f"REQUIREMENTS: {len(rows) - len(fails)}/{len(rows)} hold"]
+    out += [f"  {'PASS' if r['ok'] else 'FAIL'} {r['id']}: {r['says']} -> {r['value']}"
+            for r in rows]
+    return "\n".join(out)
+
+
+def _brief_nudge(rows) -> str:
+    brief = os.environ.get("ATHENA_BRIEF", "")
+    if not brief:
+        return ""
+    import brief_terms
+    texts = [f"{r.get('says', '')} {r.get('expr', '')}" for r in rows or []]
+    left = brief_terms.uncovered(brief, texts)
+    if not left:
+        return "Every number and direction in the brief is named by a requirement."
+    return ("In the brief, no requirement mentions yet: " + ", ".join(left[:20])
+            + ". Decide for each whether it needs one.")
+
+
+def _plus_done(run, args):
+    rows, error = plus_requirements()
+    if rows is None:
+        return None                      # cannot read them: the product's gate decides
+    give = args.get("give_up") or []
+    given = {str(g.get("id") if isinstance(g, dict) else g) for g in give} if isinstance(give, list) else set()
+    failing = [r for r in rows if not r["ok"] and r["id"] not in given]
+    if failing:
+        run.refusals = getattr(run, "refusals", 0) + 1
+        return ("`done` REFUSED: your own requirements fail:\n"
+                + "\n".join(f"  FAIL {r['id']}: {r['says']} -> {r['value']}" for r in failing)
+                + "\nFix the design, or name the id in `give_up` with the reason."), True
+    return None                          # then the product's acceptance gate
+
+
+def _freecad_script(run, args, plus=False):
     code = str(args.get("code") or "")
     why = " ".join(str(args.get("why") or "").split())
     if not code.strip():
         return "`script` needs `code`.", True
     response = llm.send_request_to_fusion("execute_script", script=code, bare=True,
-                                          with_assembly=True, render=False)
+                                          with_assembly=True, with_plus=plus, render=False)
     ok = response.get("status") == "success"
     _apply(run, response, code, why, "script")
     if not ok:
@@ -509,8 +611,25 @@ def _freecad_script(run, args):
     run.actions += 1
     _plan_step(run, "script", why or "a FreeCAD script")
     stdout = str(response.get("stdout") or "").strip()[-1500:]
-    return ((stdout + "\n" if stdout else "") + llm.state_digest(run.ctx.state)
-            + run.acceptance_line()), False
+    text = (stdout + "\n" if stdout else "") + llm.state_digest(run.ctx.state)
+    if plus:
+        rows, error = plus_requirements()
+        text += "\n" + (_plus_lines(rows) if rows is not None else
+                        f"REQUIREMENTS: could not be checked ({error})")
+        nudge = _brief_nudge(_with_expr(rows))
+        if nudge:
+            text += "\n" + nudge
+    return text + run.acceptance_line(), False
+
+
+def _with_expr(rows):
+    """Requirement rows with their expression text, for the brief nudge."""
+    if rows is None:
+        return []
+    exprs, _ = _kernel_read("print('PX=' + repr({k: v['expr'] for k, v in "
+                            "model.meta().get('plus', {}).get('requirements', {}).items()}))", "PX")
+    exprs = exprs or {}
+    return [{**r, "expr": exprs.get(r["id"], "")} for r in rows]
 
 
 def summary(arm: str, ast_: ArmState) -> dict:

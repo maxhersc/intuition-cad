@@ -25,7 +25,7 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
 from . import (PROTOCOL, assembly, geom, guard, helpers, measure, mesh,  # noqa: E402
-               model, ops, parts, pick, render, state)
+               model, ops, parts, pick, plus, render, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
@@ -52,6 +52,7 @@ def script_globals():
         # calls it, and no catalog action or prompt names it.
         "geom_program": geom.run,
         "geom_file_breps": geom.file_breps,
+        "plus": plus,
     }
 
 
@@ -199,6 +200,11 @@ def handle_execute_script(request):
             namespace.update({"make_part": assembly.make_component,
                               "make_joint": assembly.joint,
                               "joint_limit": assembly.joint_limit})
+        if request.get("bare") and request.get("with_plus"):
+            # The research arm `freecad-plus`: FreeCAD's API, plus frames,
+            # explicit parts and joints, measurements and requirements
+            # (`plus.py`).
+            namespace.update(plus.API)
         if os.environ.get("ATHENA_SCRIPT_SANDBOX") == "1":
             # Benchmark runs: an agent's script may not read the disk (the
             # sheets and the scorer are in this checkout). Not a security

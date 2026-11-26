@@ -83,8 +83,10 @@ check("tools/list serves them in the one agent's order",
 
 section("The instructions a client reads")
 text = athena_mcp.instructions()
-check("they are the one agent's system prompt", "Intuition CAD's design agent" in text
-      and "`accept`" in text and "REFUSED" in text)
+check("they fit under Claude Code's cap on server instructions (about 2,000 characters)",
+      len(text) <= athena_mcp.MCP_LIMIT, len(text))
+check("  ...and still say how accept, check, done, script and rewind work",
+      all(f"`{t}`" in text for t in ("accept", "check", "done", "script", "rewind")))
 check("  ...with nothing left that names ask_user", "ask_user" not in text, text[-600:])
 
 section("The protocol")
