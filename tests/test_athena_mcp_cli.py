@@ -1,0 +1,96 @@
+"""`athena_mcp.py install | swarm | doctor`: the easy install (`MCP.md` §7).
+
+The server is only easy to install if the one command works the first time and
+says what is wrong when it cannot, so this runs the real commands in a
+subprocess with a throwaway HOME (no config of the person's is touched). No
+kernel is needed: `doctor` is pointed at a kernel that is not there, which is
+the case it exists for.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from _harness import ROOT, check, report, section
+
+TMP = Path(tempfile.mkdtemp(prefix="athena-cli-test-"))
+HOME = TMP / "home"
+HOME.mkdir()
+ENV = {**os.environ, "HOME": str(HOME)}
+ENV.pop("AI_CAD_KERNEL", None)
+
+
+def cli(*args, env=None, stdin=""):
+    done = subprocess.run([sys.executable, str(ROOT / "athena_mcp.py"), *args],
+                          capture_output=True, text=True, env=env or ENV,
+                          input=stdin, timeout=120)
+    return done.returncode, done.stdout, done.stderr
+
+
+section("install --client print: the config for any client")
+code, out, _ = cli("install", "--client", "print", "--workspace", str(TMP / "ws"), "--dev")
+config = json.loads(out)
+entry = config["mcpServers"]["athena"]
+check("it is valid JSON naming this Python and this checkout's server",
+      code == 0 and entry["command"] == sys.executable
+      and entry["args"][0] == str(ROOT / "athena_mcp.py") and entry["args"][1] == "serve", entry)
+check("the workspace and --dev are carried", "--dev" in entry["args"]
+      and str(TMP / "ws") in " ".join(entry["args"])
+      or str((TMP / "ws").resolve()) in " ".join(entry["args"]), entry)
+code, out, _ = cli("install", "--client", "print")
+check("without them it is the plain server", "--dev" not in out and "--workspace" not in out)
+
+section("install --client claude-desktop: merged, never clobbered")
+target = HOME / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+target.parent.mkdir(parents=True)
+target.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}))
+code, out, _ = cli("install", "--client", "claude-desktop")
+merged = json.loads(target.read_text())
+check("athena is added, the other server and setting are kept",
+      code == 0 and "athena" in merged["mcpServers"] and merged["mcpServers"]["other"] == {"command": "x"}
+      and merged["theme"] == "dark", merged)
+backup = target.with_name(target.name + ".bak")
+check("a backup of the old file is kept", backup.exists()
+      and "athena" not in json.loads(backup.read_text())["mcpServers"])
+code, out, _ = cli("install", "--client", "claude-desktop")
+check("running it again does not duplicate", code == 0
+      and list(json.loads(target.read_text())["mcpServers"]) == ["other", "athena"])
+target.write_text("{ not json")
+code, out, _ = cli("install", "--client", "claude-desktop")
+check("a config that is not JSON is refused and left alone",
+      code == 1 and target.read_text() == "{ not json", out)
+
+section("swarm: one config per worker")
+root = TMP / "swarm"
+code, out, _ = cli("swarm", "--root", str(root), "--count", "3")
+files = sorted(p.name for p in root.glob("*.mcp.json"))
+check("three configs, w1..w3", code == 0 and files == ["w1.mcp.json", "w2.mcp.json", "w3.mcp.json"], files)
+w = {n: json.loads((root / f"{n}.mcp.json").read_text())["mcpServers"] for n in ("w1", "w2")}
+check("each names its own server and workspace",
+      list(w["w1"]) == ["athena-w1"] and list(w["w2"]) == ["athena-w2"]
+      and w["w1"]["athena-w1"]["args"] != w["w2"]["athena-w2"]["args"])
+check("the command it prints is one a swarm can copy", "--strict-mcp-config" in out, out)
+for bad in ("0", "65"):
+    code, out, _ = cli("swarm", "--root", str(root), "--count", bad)
+    check(f"--count {bad} is refused", code == 2, out)
+
+section("doctor says what is wrong, in a line, and exits 1")
+env = {**ENV, "AI_CAD_KERNEL": str(TMP / "no-such-kernel")}
+code, out, _ = cli("doctor", env=env)
+check("no kernel: a FAIL line with the fix, and a non-zero exit",
+      code == 1 and "FAIL  CAD kernel" in out and "AI_CAD_KERNEL" in out, out)
+check("  ...and the packages and Python are reported ok",
+      "ok    package anthropic" in out and "ok    Python" in out, out)
+
+section("no arguments means serve (how every existing config launches it)")
+code, out, err = cli(stdin="")
+check("with stdin closed it exits cleanly and prints nothing to stdout",
+      code == 0 and out == "", (code, out[:100], err[-200:]))
+code, out, _ = cli(stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n")
+check("  ...and it answers the protocol", json.loads(out)["result"] == {}, out)
+
+import shutil  # noqa: E402
+shutil.rmtree(TMP, ignore_errors=True)
+raise SystemExit(report(min_checks=16))

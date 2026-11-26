@@ -29,13 +29,39 @@ The model behind the client is not known here, so the ledger row carries
 this process's configured model, not the client's.
 
 The protocol is `mcp_stdio.py`'s. STDOUT BELONGS TO THE PROTOCOL.
+
+    python3 athena_mcp.py [serve] [--workspace DIR] [--dev]
+    python3 athena_mcp.py doctor
+    python3 athena_mcp.py install [--client claude-code|claude-desktop|print]
+    python3 athena_mcp.py swarm --root DIR --count N
+
+SEVERAL AGENTS AT ONCE (`SWARM.md`). Two ways, and they combine:
+  * one server per agent, each with its own `--workspace` (its own kernel
+    settings, run logs, ledger and renders; `workspace.py`): the way for a
+    swarm of `claude -p` processes;
+  * one server shared by agents that name a `session` in each call: every
+    session is a design of its own and a run of its own, so subagents of one
+    Claude Code session do not build on one another's part.
+`--dev` adds the research tools (`athena_research.py`): the briefs, the real
+scorer, the ledger, the run logs and the test suite.
+
+`--run-dir DIR` (env `ATHENA_RUN_DIR`) is for a benchmark RUNNER, not the agent:
+when a run ends (an accepted `done`, or the client disconnecting) the server
+writes the finished design into DIR as `part.step`, `state.json`,
+`joints.json` and, last, `run_output.json`. No tool exposes this, so the agent
+can neither call it nor read it. A session other than the default writes to
+`DIR/<session>/`. The same folder is recorded on the run's ledger row
+(`run_dir`), which is how a runner joins the row, the client's own record of the
+run and the part. See `benchmark_launch.py`.
 """
 
 from __future__ import annotations
 
 import base64
 import contextlib
+import copy
 import os
+import re
 import sys
 import tempfile
 import uuid
@@ -46,6 +72,34 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import workspace  # noqa: E402  (no model, no CAD: safe before the rest)
+
+
+def _early_workspace(argv: list[str]) -> None:
+    """Move this process into its workspace BEFORE `llm` is imported: the log
+    folder, the renders and the kernel's settings are read at import time."""
+    named = None
+    for i, arg in enumerate(argv):
+        if arg == "--workspace" and i + 1 < len(argv):
+            named = argv[i + 1]
+        elif arg.startswith("--workspace="):
+            named = arg.split("=", 1)[1]
+    named = named or os.environ.get(workspace.WORKSPACE_ENV)
+    if named:
+        workspace.apply(named)
+    for i, arg in enumerate(argv):
+        if arg == "--run-dir" and i + 1 < len(argv):
+            os.environ["ATHENA_RUN_DIR"] = str(Path(argv[i + 1]).expanduser().resolve())
+        elif arg.startswith("--run-dir="):
+            os.environ["ATHENA_RUN_DIR"] = str(
+                Path(arg.split("=", 1)[1]).expanduser().resolve())
+
+
+if __name__ == "__main__":
+    _early_workspace(sys.argv[1:])
+else:
+    _early_workspace([])
+
 # Before anything reads it: this server is the kernel's, and a benchmark row
 # from it is condition B unless the runner says otherwise.
 os.environ["AI_CAD_BACKEND"] = "kernel"
@@ -54,7 +108,9 @@ os.environ.setdefault("AI_CAD_CONDITION", "B")
 import llm  # noqa: E402
 import one_agent  # noqa: E402
 import pipeline  # noqa: E402
-from mcp_stdio import StdioServer, main_stdio, text_block  # noqa: E402
+from mcp_stdio import StdioServer, text_block  # noqa: E402
+import athena_research  # noqa: E402
+import run_output  # noqa: E402
 
 #: The tools the model has in `one_agent` that a client cannot offer, or that
 #: this server offers in MCP's own shape (`look` is `render` here: an MCP
@@ -87,7 +143,7 @@ RENDER = {
 #: test asserts nothing of `ask_user` is left).
 _ASK = ("- Ask the person (`ask_user`) only when a size you cannot choose is "
         "missing. A\n  size they did not give is yours to choose; say what you "
-        "chose.\n")
+        "chose. When the answer\n  is one of a few, pass them as `options`.\n")
 _ASK_HERE = ("- Ask the person only when a size you cannot choose is missing. "
              "A size they\n  did not give is yours to choose; say what you "
              "chose.\n")
@@ -97,36 +153,107 @@ def instructions() -> str:
     return one_agent.SYSTEM.replace(_ASK, _ASK_HERE)
 
 
-def mcp_tools() -> list[dict]:
-    """`one_agent.tools()` in MCP's shape, plus `begin` and `render`."""
+SESSION = {"type": "string",
+           "description": ("Optional. A name for YOUR work when several agents "
+                           "share this server: each session is a design and a "
+                           "run of its own. Leave it out when you are the only "
+                           "agent. Letters, digits, `_` and `-`, up to 32.")}
+
+_SESSION_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+MAIN = "main"
+
+
+def _with_session(tool: dict) -> dict:
+    tool = copy.deepcopy(tool)
+    tool["inputSchema"].setdefault("properties", {})["session"] = SESSION
+    return tool
+
+
+def mcp_tools(dev: bool = False) -> list[dict]:
+    """`one_agent.tools()` in MCP's shape, plus `begin` and `render`, and with
+    `dev` the research tools (`athena_research.py`). Every tool takes an
+    optional `session`."""
     tools = [BEGIN]
     for tool in one_agent.tools():
         if tool["name"] in LEFT_OUT:
             continue
         tools.append({"name": tool["name"], "description": tool["description"],
                       "inputSchema": tool["input_schema"]})
-    return tools + [RENDER]
+    tools.append(RENDER)
+    if dev:
+        tools += athena_research.TOOLS
+    return [_with_session(t) for t in tools]
 
 
-class AthenaServer(StdioServer):
-    SERVER = {"name": "athena", "version": "1"}
+class _Slot:
+    """One session's run: what the server used to hold once."""
 
-    def __init__(self, pl=pipeline, session_id: str | None = None):
-        self.pl = pl
-        self.session_id = session_id or f"mcp-{uuid.uuid4().hex[:8]}"
+    def __init__(self, name: str, design_id: str, tmp: Path):
+        self.name = name
+        self.design_id = design_id
+        self.tmp = tmp
         self.stack: contextlib.ExitStack | None = None
         self.state: one_agent._Run | None = None
         self.run = None
         self.ctx = None
+        self.brief_name: str | None = None
+
+    # The research tools ask their context for these.
+    def scores_dir(self) -> Path:
+        return self._folder("scores")
+
+    def jobs_dir(self) -> Path:
+        return self._folder("jobs")
+
+    def _folder(self, name: str) -> Path:
+        here = workspace.current()
+        folder = (here / name) if here is not None else (self.tmp / name)
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+
+class AthenaServer(StdioServer):
+    SERVER = {"name": "athena", "version": "2"}
+
+    def __init__(self, pl=pipeline, session_id: str | None = None,
+                 dev: bool = False):
+        self.pl = pl
+        self.session_id = session_id or f"mcp-{uuid.uuid4().hex[:8]}"
+        self.dev = dev
+        named = os.environ.get("ATHENA_RUN_DIR", "").strip()
+        #: Where a finished run's part and joints are written for a runner.
+        self.run_dir = Path(named) if named else None
         self.tmp = Path(tempfile.mkdtemp(prefix="athena-mcp-"))
+        self.slots: dict[str, _Slot] = {}
+        self.cur = self._slot(MAIN)
         self.INSTRUCTIONS = instructions()
+
+    # The one session most callers have, as the attributes the server used to
+    # have; the tests and `_open` read them.
+    state = property(lambda self: self.cur.state)
+    run = property(lambda self: self.cur.run)
+    ctx = property(lambda self: self.cur.ctx)
+
+    def _slot(self, name: str) -> _Slot:
+        slot = self.slots.get(name)
+        if slot is None:
+            design = self.session_id if name == MAIN else f"{self.session_id}.{name}"
+            slot = self.slots[name] = _Slot(name, design, self.tmp)
+        return slot
+
+    def _select(self, name: str) -> _Slot:
+        """Make *name* the session this call is about, and aim the kernel at
+        its design: the kernel keeps several open and a request names one."""
+        self.cur = self._slot(name)
+        llm.use_design(self.cur.design_id)
+        return self.cur
 
     # ── the run ─────────────────────────────────────────────────────────────
 
     def _open(self, brief: str, new_design: bool = False) -> None:
         """Open a run exactly as `one_agent.turn` does, minus its model loop."""
-        pl = self.pl
-        sess = pl.get_session(self.session_id)
+        pl, slot = self.pl, self.cur
+        sess = pl.get_session(slot.design_id)
         if new_design:
             sess.start_new_design(brief)
         ctx, new = one_agent.begin_turn(pl, brief, sess)
@@ -137,56 +264,106 @@ class AthenaServer(StdioServer):
         except BaseException:
             stack.close()
             raise
-        self.stack, self.ctx, self.run = stack, ctx, run
-        self.state = one_agent._Run(pl, ctx, run, sess)
+        slot.stack, slot.ctx, slot.run = stack, ctx, run
+        slot.state = one_agent._Run(pl, ctx, run, sess)
         one_agent.start_stage(pl, ctx)
 
-    def _close(self) -> None:
+    def _close(self, slot: _Slot | None = None) -> None:
         """End the run: how it ended, the outcome, the ledger row, the save."""
-        stack, state, ctx, run = self.stack, self.state, self.ctx, self.run
-        self.stack = self.state = self.ctx = self.run = None
+        slot = slot or self.cur
+        stack, state, ctx, run = slot.stack, slot.state, slot.ctx, slot.run
+        slot.stack = slot.state = slot.ctx = slot.run = None
         if stack is None:
             return
+        if self.run_dir is not None:
+            try:
+                self._write_output(slot, state, ctx)
+            except Exception as exc:   # noqa: BLE001 — a runner reads run_output.json
+                print(f"athena_mcp: could not write the run's output: {exc}", file=sys.stderr)
         try:
             one_agent.conclude(self.pl, state, ctx)
             run.summary = state.summary
         finally:
             stack.close()
 
+    def _write_output(self, slot: _Slot, state, ctx) -> None:
+        """The finished design for a runner (`run_output.py`). Never a tool."""
+        folder = self.run_dir if slot.name == MAIN else self.run_dir / slot.name
+        run_output.write(folder, session=slot.name, design_id=slot.design_id,
+                         finished=bool(state is not None and state.finished),
+                         brief=getattr(ctx, "brief", "") or "")
+
     # ── tools ───────────────────────────────────────────────────────────────
 
     def tool_list(self) -> list[dict]:
-        return mcp_tools()
+        return mcp_tools(self.dev)
 
     def call_tool(self, name: str, arguments: dict):
+        arguments = dict(arguments or {})
+        session = arguments.pop("session", None)
+        if session in (None, ""):
+            session = MAIN
+        if not isinstance(session, str) or not _SESSION_NAME.match(session):
+            return [text_block("`session` is letters, digits, `_` and `-`, "
+                               "up to 32 characters.")], True
+        slot = self._select(session)
         if name == "render":
             return self._render()
         if name == "begin":
-            brief = str(arguments.get("brief") or "").strip()
-            if not brief:
-                return [text_block("`begin` needs the request as `brief`.")], True
-            self._close()
-            self._open(brief, bool(arguments.get("new_design")))
-            built = "the part built so far" if self.ctx.recipe else "nothing yet"
-            return [text_block(f"Run open ({built}). {llm.state_digest(self.ctx.state)}")], False
-        if self.state is None:
+            return self._begin(arguments)
+        if name == "brief":
+            return self._brief(arguments)
+        if name in athena_research.HANDLERS:
+            if not self.dev:
+                return [text_block(f"`{name}` is a research tool: start the "
+                                   "server with --dev.")], True
+            text, bad = athena_research.HANDLERS[name](arguments, slot)
+            return [text_block(text)], bad
+        if slot.state is None:
             self._open("(no request given; opened by a tool call)")
-        state = self.state
+        state = slot.state
         state.calls += 1
         text, bad = state.dispatch(
-            SimpleNamespace(name=name, input=arguments or {}))
+            SimpleNamespace(name=name, input=arguments))
         text = one_agent._clip(text)
         if state.finished:
             summary = state.summary
-            self._close()
+            self._close(slot)
             text = f"{text}\n{summary}"
         return [text_block(text)], bad
 
+    def _begin(self, arguments: dict):
+        brief = str(arguments.get("brief") or "").strip()
+        if not brief:
+            return [text_block("`begin` needs the request as `brief`.")], True
+        self._close()
+        self._open(brief, bool(arguments.get("new_design")))
+        built = "the part built so far" if self.ctx.recipe else "nothing yet"
+        return [text_block(f"Run open ({built}). {llm.state_digest(self.ctx.state)}")], False
+
+    def _brief(self, arguments: dict):
+        """Start a held brief on an empty design (a research tool)."""
+        if not self.dev:
+            return [text_block("`brief` is a research tool: start the server "
+                               "with --dev.")], True
+        name = str(arguments.get("name") or "").strip()
+        held = athena_research._briefs()
+        if name not in held:
+            return [text_block(f"No brief named {name!r}. `briefs` lists "
+                               "them.")], True
+        self._close()
+        self._open(held[name], new_design=True)
+        self.cur.brief_name = name
+        return [text_block(f"Brief {name!r}, on a new empty design:\n\n"
+                           f"{held[name]}\n\nBuild it, then `done`; `score` "
+                           "measures the part.")], False
+
     def _render(self):
-        path = self.tmp / "iso.png"
+        slot = self.cur
+        path = slot.tmp / f"iso-{slot.name}.png"
         if path.exists():
             path.unlink()
-        if self.state is None:
+        if slot.state is None:
             self._open("(no request given; opened by a tool call)")
         reply = llm.send_request_to_fusion("render", render={"iso": str(path)},
                                            timeout=120)
@@ -198,18 +375,21 @@ class AthenaServer(StdioServer):
 
     def tool_error(self, exc: Exception):
         if isinstance(exc, llm.PipelineError):
-            return [text_block(f"Intuition CAD cannot continue: {exc}")]
+            return [text_block(f"Athena cannot continue: {exc}")]
         return None
 
     def close(self) -> None:
-        try:
-            self._close()
-        except Exception as exc:   # noqa: BLE001 — an epitaph never blocks exit
-            print(f"athena_mcp: could not close the run: {exc}", file=sys.stderr)
+        for slot in list(self.slots.values()):
+            try:
+                self._close(slot)
+            except Exception as exc:   # noqa: BLE001 — an epitaph never blocks exit
+                print(f"athena_mcp: could not close the run: {exc}", file=sys.stderr)
 
 
-def main() -> int:
-    return main_stdio(AthenaServer())
+def main(argv: list[str] | None = None) -> int:
+    """`serve`, or one of the commands in `athena_mcp_cli.py`."""
+    import athena_mcp_cli
+    return athena_mcp_cli.main(argv)
 
 
 if __name__ == "__main__":

@@ -152,7 +152,8 @@ def system_prompt(step_path: Path | str) -> str:
 
 
 def build_command(claude: str, model_id: str, config_path: Path,
-                  system: str, max_turns: int = MAX_TURNS) -> list[str]:
+                  system: str, max_turns: int = MAX_TURNS,
+                  server_name: str = SERVER_NAME) -> list[str]:
     """The `claude -p` command line. The brief is NOT on it: it goes on stdin.
 
     Three of the options below take a list (`--mcp-config <configs...>`,
@@ -171,7 +172,7 @@ def build_command(claude: str, model_id: str, config_path: Path,
         # so the model has Fusion and what it already knows, which is what a
         # user with this MCP and nothing else has.
         "--tools", "",
-        "--allowedTools", f"mcp__{SERVER_NAME}",
+        "--allowedTools", f"mcp__{server_name}",
         "--permission-mode", "dontAsk",
         "--system-prompt", system,
         "--setting-sources", "project",
@@ -322,13 +323,17 @@ def _stop(proc: subprocess.Popen) -> None:
 
 def run_claude(cmd: list[str], *, brief: str, cwd: Path, transcript: Path,
                renders: Path, env: dict, max_seconds: float = MAX_SECONDS,
-               max_turns: int = MAX_TURNS) -> RunResult:
+               max_turns: int = MAX_TURNS, on_event=None) -> RunResult:
     """Launch, read the stream, enforce both caps. Never raises on the child.
 
     The turn cap is counted here, from the stream, as the distinct assistant
     messages, because the CLI's own `--max-turns` is not documented and its
     behaviour has not been observed. The wall-clock cap is the deadline of the
     read loop, so a child that prints nothing is still stopped.
+
+    `on_event(event)` sees every parsed stream event; a non-empty string it
+    returns stops the child and becomes `stopped` (`benchmark_launch.py` uses
+    it to refuse a run whose client has a tool it must not have).
     """
     out = RunResult()
     stderr_path = transcript.with_name("stderr.txt")
@@ -375,6 +380,11 @@ def run_claude(cmd: list[str], *, brief: str, cwd: Path, transcript: Path,
                 if not isinstance(event, dict):
                     out.bad_lines += 1
                     continue
+                if on_event is not None:
+                    verdict = on_event(event)
+                    if verdict:
+                        out.stopped = str(verdict)
+                        break
                 kind = event.get("type")
                 if kind == "assistant":
                     message = event.get("message") or {}

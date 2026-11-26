@@ -63,6 +63,11 @@ def private_home() -> Path:
     inherit that program's preferences and write its own back. So the kernel
     is started with a settings folder of its own, under Intuition CAD's.
     """
+    named = os.environ.get("AI_CAD_KERNEL_HOME", "").strip()
+    if named:
+        # A worker of a swarm (workspace.py) has a settings folder of its own:
+        # two kernels writing one FreeCAD configuration corrupt each other's.
+        return Path(named).expanduser()
     if sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support" / "Athena"
     else:
