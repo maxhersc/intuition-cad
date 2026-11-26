@@ -112,15 +112,19 @@ def ancestor_context(folder: Path) -> list[Path]:
     return found
 
 
-def mcp_config(run_dir: Path, *, model_id: str, python: str | None = None) -> dict:
+def mcp_config(run_dir: Path, *, model_id: str, python: str | None = None,
+               extra_env: dict | None = None) -> dict:
     """The `--mcp-config` content: this server, in its own workspace, writing
-    its output to *run_dir*, and WITHOUT `--dev`."""
+    its output to *run_dir*, and WITHOUT `--dev`. *extra_env* is for a
+    research runner (`ATHENA_ARM`, `ATHENA_SCRIPT_SANDBOX`, CAD_RESEARCH.md)."""
+    env = {"AI_CAD_CONDITION": "B-mcp", "ATHENA_CLIENT_MODEL": model_id}
+    env.update(extra_env or {})
     return {"mcpServers": {SERVER_NAME: {
         "command": python or sys.executable,
         "args": [str(ROOT / "athena_mcp.py"), "serve",
                  "--workspace", str(run_dir / "workspace"),
                  "--run-dir", str(run_dir)],
-        "env": {"AI_CAD_CONDITION": "B-mcp", "ATHENA_CLIENT_MODEL": model_id}}}}
+        "env": env}}}
 
 
 def check_event(event: dict, seen: dict) -> str:
@@ -156,7 +160,8 @@ def check_event(event: dict, seen: dict) -> str:
 def launch(brief: str, model: str, run_dir: str | Path, *,
            max_turns: int = baseline_run.MAX_TURNS,
            max_seconds: float = baseline_run.MAX_SECONDS,
-           claude: str | None = None, python: str | None = None) -> Launch:
+           claude: str | None = None, python: str | None = None,
+           extra_env: dict | None = None) -> Launch:
     """Run one brief. Raises `RunnerError` before anything starts if it cannot
     be a fair run; afterwards it never raises on the child (the outcome is in
     the returned `Launch` and `claude_run.json`)."""
@@ -180,7 +185,8 @@ def launch(brief: str, model: str, run_dir: str | Path, *,
     cwd = folder / "cwd"
     cwd.mkdir()
     config_path = folder / "mcp.json"
-    config_path.write_text(json.dumps(mcp_config(folder, model_id=model_id, python=python),
+    config_path.write_text(json.dumps(mcp_config(folder, model_id=model_id, python=python,
+                                                 extra_env=extra_env),
                                       indent=2) + "\n", encoding="utf-8")
     command = baseline_run.build_command(claude, model_id, config_path, SYSTEM_LINE,
                                          max_turns, server_name=SERVER_NAME)
