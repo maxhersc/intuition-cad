@@ -84,11 +84,11 @@ _PLUS = """- Build with `script`: FreeCAD's own `Part` API (`Part`, `App`, `math
   turns `moving` right-handed about `axis`); measurements `bbox volume overlap
   clearance diametral(shaft, bore) farthest(name) angle_from(point, toward)
   strap_passes(body, at, size) wall sweep(joint, lo, hi)`.
-- `require(id, expr, says)` keeps a requirement: `expr` is text over those, e.g.
-  "angle_from(farthest('Fore'), '+X') <= 10". Every script re-checks them all
-  with their numbers; `done` is refused while one fails (or name it in
-  `give_up`). You are told which numbers and directions in the brief no
-  requirement mentions yet.
+- `require(id, expr, says)` checks what `accept` cannot: a direction, a fit, a
+  motion, a strap or part passing through. `expr` is text over the measurements,
+  e.g. "angle_from(farthest('Fore'), '+X') <= 10". Every script re-checks them
+  with numbers; `done` is refused while one fails (or name it in `give_up`). You
+  are told which brief numbers and directions no item or requirement names.
 """
 
 
@@ -616,10 +616,21 @@ def _freecad_script(run, args, plus=False):
         rows, error = plus_requirements()
         text += "\n" + (_plus_lines(rows) if rows is not None else
                         f"REQUIREMENTS: could not be checked ({error})")
-        nudge = _brief_nudge(_with_expr(rows))
+        nudge = _brief_nudge(_with_expr(rows) + _accept_rows(run))
         if nudge:
             text += "\n" + nudge
     return text + run.acceptance_line(), False
+
+
+def _accept_rows(run):
+    """The acceptance items, as texts the brief nudge can read: an item names a
+    brief's number as surely as a requirement does."""
+    out = []
+    for item in getattr(run, "items", None) or []:
+        out.append({"says": str(item.get("says", "")),
+                    "expr": json.dumps({k: v for k, v in item.items() if k != "says"},
+                                       default=str)})
+    return out
 
 
 def _with_expr(rows):

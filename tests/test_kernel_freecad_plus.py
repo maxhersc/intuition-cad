@@ -88,6 +88,11 @@ check("brief terms: the direction and the reach are found",
       {"+X", "150 mm"} <= set(brief_terms.terms(BRIEF)), brief_terms.terms(BRIEF))
 check("brief terms: a requirement naming 150 covers it",
       "150 mm" not in brief_terms.uncovered(BRIEF, ["reach >= 150 mm"]))
+run = type("R", (), {"items": [{"id": "reach", "says": "tip far out", "kind": "size",
+                                "axis": "x", "lo": 150, "hi": None}]})()
+texts = [f"{r['says']} {r['expr']}" for r in research_arms._accept_rows(run)]
+check("an acceptance item counts as naming a brief number (exp2 pilot)",
+      "150 mm" not in brief_terms.uncovered(BRIEF, texts), texts)
 
 c = Client("freecad-sim", "sim")
 try:
