@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "brief": "robot-arm",
+  "title": "A 3D-printed desktop robot arm, three joints, three SG90 servos (benchmark/briefs.py)",
+  "note": "The first sheet that reads joints.json (BENCHMARK.md, 'Joints'): every item but wall, print-bed and rest-interference is a measurement of the machine the run declared. Joints are numbered from 1 in chain order (base, shoulder, elbow). Nothing is in a named frame: joints are in world coordinates, so the sheet is scored as built. The exported pose is the starting pose; a turn is about the joint's stated origin and axis letter, applied to its moving part and every part further down the chain, the joint furthest down first. no-collision counts an overlap only beyond what the pair already had at rest (rest-interference is the other item's business). 'Whichever sign is more favourable' for the shoulder and the elbow is the sign that stays clear furthest, a tie going to +; the combined pose uses those signs. wall uses the default 2 mm grid; the hand-made arm of seven bodies scores in about 3 s.",
+  "sources": {
+    "servo": "23 x 12.2 x 29 mm is TowerPro's own 'Dimension: 23x12.2x29mm' and Rapid Electronics' 37-1330 sheet 'Dimensions - 23 x 12.2 x 29mm', both retrieved 2026-11-07 and recorded in parts/motion/towerpro-sg90.json; neither says which axis is which or whether the tabs and the spline are inside it, so the brief's stand-in is the block plus a shaft.",
+    "shaft": "The 5 mm shaft diameter, its 4 mm length and its position (centre 6 mm from one 12.2 mm edge of a 23 x 12.2 mm face, centred across it) are the brief's own stand-in numbers, not a datasheet's. The scorer's box is 23 x 12.2 x 33 mm (29 + 4) and its volume 23 x 12.2 x 29 + pi x 2.5^2 x 4 = 8215.9 mm3, both within the stand-in's own tolerances (0.6 mm, 4 %).",
+    "numbers": "180 mm reach, 90 deg each way, 2 mm minimum wall, the 220 x 220 mm bed and 250 mm height are in the brief. The 10 deg direction tolerance, the 2 mm axis tolerance, the 0.6 mm shaft-to-axis tolerance, the 5 deg sweep step and the 1 mm3 collision threshold are the sheet's own."
+  },
+  "kind": "new",
+  "max_items": 16,
+  "items": [
+    {"id": "joint-chain", "says": "exactly three revolute joints in a chain from a grounded part: base, link 1, link 2, link 3",
+     "kind": "count", "of": "joints", "equals": 3, "motion": "revolute", "chained": true},
+    {"id": "base-axis", "says": "joint 1 turns about the vertical axis through x = 0, y = 0 (within 2 mm)",
+     "kind": "position", "of": "joint_axis", "joint": 1, "axis": "Z", "through_mm": [0, 0], "tol_mm": 2},
+    {"id": "arm-axes", "says": "the shoulder and the elbow turn about the same horizontal axis",
+     "kind": "position", "of": "joint_axes_alike", "joints": [2, 3], "horizontal": true},
+    {"id": "reach", "says": "in the exported pose the last link's far tip is at least 180 mm from the base axis, within 10 deg of +X",
+     "kind": "size", "of": "reach", "from_joint": 1, "to_joint": 3, "min_mm": 180, "towards": [1, 0], "tol_deg": 10},
+    {"id": "servos", "says": "at least three bodies are the SG90 stand-in: 23 x 12.2 x 29 mm with a 5 mm shaft, 4 mm long",
+     "kind": "count", "of": "servos", "min": 3,
+     "box_mm": [23, 12.2, 33], "tol_mm": 0.6, "volume_mm3": 8215.9, "volume_tol": 0.04},
+    {"id": "servo-drives-joint", "says": "each joint's axis is the axis of a servo's 5 mm shaft (within 0.6 mm), a servo of its own",
+     "kind": "position", "of": "servo_axes",
+     "box_mm": [23, 12.2, 33], "tol_mm": 0.6, "volume_mm3": 8215.9, "volume_tol": 0.04,
+     "shaft_mm": 5, "shaft_tol_mm": 0.2, "axis_tol_mm": 0.6},
+    {"id": "no-collision", "says": "base turns 90 deg each way, shoulder and elbow 90 deg from the start, and both together, with no two parts overlapping beyond what they did at rest",
+     "kind": "motion", "of": "sweep", "step_deg": 5, "max_mm3": 1,
+     "sweeps": [{"joint": 1, "both_ways_deg": 90},
+                {"joint": 2, "either_way_deg": 90},
+                {"joint": 3, "either_way_deg": 90}],
+     "combined": [{"joint": 2, "deg": 90}, {"joint": 3, "deg": 90}]},
+    {"id": "rest-interference", "says": "in the exported pose no two bodies overlap by more than 1 mm3",
+     "kind": "interference", "of": "pairwise", "max_mm3": 1},
+    {"id": "wall", "says": "nothing thinner than 2 mm",
+     "kind": "wall", "of": "min", "min_mm": 2},
+    {"id": "print-bed", "says": "every body fits 220 x 220 mm and 250 mm tall, in some axis-aligned orientation",
+     "kind": "size", "of": "envelope", "bed_mm": [220, 220], "max_height_mm": 250}
+  ]
+}

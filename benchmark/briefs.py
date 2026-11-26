@@ -1,0 +1,71 @@
+"""The brief texts of the benchmark's own sheets, word for word.
+
+`benchmark/sheets/<id>.json` is scored against the part built from the text
+here, so a brief edited in one place only would be a different experiment from
+the one the sheet measures. `hinged-box` is `baseline_run.BRIEFS`' (one of the
+five baseline briefs, `BASELINE_BRIEFS.md`), `quad-frame` is the quoted brief
+of `TREE_BRIEFS.md` section 1 (its three paragraphs, each joined into one
+line, unchanged in wording), and `robot-arm` is the machine brief whose sheet
+reads `joints.json` (`BENCHMARK.md`, "Joints").
+
+Nothing here is imported by the scorer, and the scorer imports nothing of
+Intuition CAD's. `tests/test_robot_arm_sheet.py` pins that each text still
+agrees with its source.
+"""
+
+BRIEFS = {
+    "hinged-box": (
+        "A small hinged box for earrings and jewellery, 80 mm long × 60 mm "
+        "wide × 45 mm tall outside, with 2 mm walls and a pin hinge along "
+        "the back edge. 3D printed in PETG."),
+    "quad-frame": (
+        "A 5-inch FPV quadcopter frame, to be 3D printed, as separate parts "
+        "that bolt together. Z is up and the front of the quad is +X. It is "
+        "for 2207 motors (the 22 × 07 mm class), which mount on a 16 × 16 "
+        "mm square of four M3 screws, and it carries 5.1-inch propellers. "
+        "Motor centres are on a square 158 mm on a side (223 mm corner to "
+        "corner), so the four arms leave the middle at 45° and each ends in "
+        "a round motor boss 32 mm across.\n\n"
+        "Make eleven bodies: two square plates, 100 × 100 × 3 mm, one under "
+        "the other with 30 mm between them; four flat arms, 5 mm thick and "
+        "22 mm wide; four round standoffs, 8 mm across and 30 mm long, with "
+        "a 3.4 mm hole along the middle; and one camera mount. The arms lie "
+        "on top of the bottom plate and each is held by four M3 bolts on a "
+        "14 mm square, centred 36 mm out from the middle of the plate along "
+        "the arm. The standoffs stand between the plates at (±12, ±36) mm "
+        "and each is held by an M3 bolt through both plates. A "
+        "flight-controller stack goes between the plates, on the usual 30.5 "
+        "mm square of four M3 holes through both plates. A battery strap "
+        "passes through two slots in the bottom plate, each at least 16 × 3 "
+        "mm. The camera mount holds a 19 × 19 mm camera at the front, "
+        "wholly between the plates, and bolts to the bottom plate with two "
+        "M3 bolts. Every bolt hole is 3.2–3.6 mm, and no bolt is modelled: "
+        "the holes just have to line up. The motors and propellers are not "
+        "modelled either.\n\n"
+        "No two bodies may overlap. Nothing may be thinner than 2 mm. The "
+        "propeller discs may come no closer to each other than 20 mm, and "
+        "may clear the frame by a margin the designer chooses. The whole "
+        "frame must take no more than 125 cm³ of material. Export it as one "
+        "STEP file with the eleven bodies separate."),
+    "robot-arm": (
+        "A 3D-printed desktop robot arm with three joints, in PLA. Z is up "
+        "and the table is z = 0. A fixed base sits flat on the table. Joint "
+        "1 (the base joint) turns everything above the base about the "
+        "vertical axis through x = 0, y = 0. Joint 2 (the shoulder) and "
+        "joint 3 (the elbow) turn about horizontal axes that are parallel "
+        "to each other. With every joint at its starting position the arm "
+        "points straight out along +X, horizontally, and its far tip is at "
+        "least 180 mm from the base axis. Each joint is driven by a "
+        "TowerPro SG90 micro servo. Model each servo as a stand-in body: a "
+        "23 × 12.2 × 29 mm block with a 5 mm diameter output shaft, 4 mm "
+        "long, standing out of one of its 23 × 12.2 mm faces, the shaft's "
+        "centre 6 mm from one 12.2 mm edge of that face and centred across "
+        "it. The joint's axis is the axis of its servo's shaft. Each servo "
+        "sits in a pocket of the part that carries it. Make the base and "
+        "each moving link separate parts, and declare the three joints. The "
+        "parts must not collide: the base joint turns at least 90° each "
+        "way, and the shoulder and the elbow each turn at least 90° from "
+        "the starting position, with no two parts overlapping at any point. "
+        "Nothing may be thinner than 2 mm, and every body must fit on a 220 "
+        "× 220 mm print bed and be at most 250 mm tall."),
+}
