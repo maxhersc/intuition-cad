@@ -153,7 +153,15 @@ def check_event(event: dict, seen: dict) -> str:
         for block in (event.get("message") or {}).get("content") or []:
             if (isinstance(block, dict) and block.get("type") == "tool_use"
                     and not str(block.get("name", "")).startswith(TOOL_PREFIX)):
-                return f"refused: a tool call outside the server: {block.get('name')}"
+                name = str(block.get("name", ""))
+                # A call to a tool the client OFFERED and is not ours stops
+                # the run. A name that was never offered (a model writing
+                # `execute` for `mcp__x__execute`) runs nothing: the client
+                # answers "no such tool". It is counted, not fatal; a pilot
+                # run was killed on its first turn for exactly that.
+                if name in seen.get("tools", []):
+                    return f"refused: a tool call outside the server: {name}"
+                seen["phantom_calls"] = seen.get("phantom_calls", 0) + 1
     return ""
 
 
@@ -220,6 +228,7 @@ def launch(brief: str, model: str, run_dir: str | Path, *,
         "is_error": reported.get("is_error"), "subtype": reported.get("subtype"),
         "result_text": str(reported.get("result") or "")[:2000],
         "tool_calls": run.tool_calls,
+        "phantom_calls": seen.get("phantom_calls", 0),
         "max_turns": max_turns, "max_seconds": max_seconds,
     }
     (folder / "claude_run.json").write_text(json.dumps(record, indent=2, default=str) + "\n",

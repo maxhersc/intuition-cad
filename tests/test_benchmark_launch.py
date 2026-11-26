@@ -48,7 +48,7 @@ if mode in ("bash", "disconnected"):
 if mode == "later_bash":
     emit({{"type": "assistant", "message": {{"id": "m1", "usage": {{"input_tokens": 1, "output_tokens": 1}},
          "content": [{{"type": "tool_use", "id": "t", "name": "Bash", "input": {{}}}}]}}}})
-    time.sleep(30)
+    time.sleep(1)
 for i, name in enumerate(["mcp__athena__state", "mcp__athena__done"]):
     emit({{"type": "assistant", "message": {{"id": f"m{{i}}", "usage": {{"input_tokens": 100, "output_tokens": 10,
          "cache_read_input_tokens": 50}}, "content": [{{"type": "tool_use", "id": f"t{{i}}", "name": name, "input": {{}}}}]}}}})
@@ -129,8 +129,15 @@ gone = go("disconnected", "disconnected")
 check("a server that did not connect is refused, not run with no tools",
       "not connected" in gone.refused and "failed" in gone.refused, gone.refused)
 late = go("late", "later_bash")
-check("a tool call outside the server, later in the stream, is refused too",
-      "outside the server" in late.refused and "Bash" in late.refused, late.refused)
+check("a later call to a tool the client never offered is not fatal (it runs nothing)",
+      not late.refused, late.refused)
+check("  ...it is counted as a phantom call in claude_run.json",
+      json.loads((late.run_dir / "claude_run.json").read_text()).get("phantom_calls") == 1)
+seen = {"tools": ["mcp__athena__state", "Bash"]}
+check("a later call to a tool that WAS offered and is not ours stops the run",
+      "outside the server" in bl.check_event(
+          {"type": "assistant", "message": {"content": [
+              {"type": "tool_use", "name": "Bash", "input": {}}]}}, seen))
 check("the event gate on its own: no tools at all is refused",
       bl.check_event({"type": "system", "subtype": "init", "tools": [],
                       "mcp_servers": [{"name": "athena", "status": "connected"}]}, {}).startswith("refused"))

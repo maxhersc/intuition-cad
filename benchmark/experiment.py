@@ -102,7 +102,10 @@ def _competitor(brief_text, model, folder, max_turns, max_seconds):
             for block in (event.get("message") or {}).get("content") or []:
                 if (isinstance(block, dict) and block.get("type") == "tool_use"
                         and not str(block.get("name", "")).startswith(prefix)):
-                    return f"refused: a tool call outside the server: {block.get('name')}"
+                    name = str(block.get("name", ""))
+                    if name in seen.get("tools", []):
+                        return f"refused: a tool call outside the server: {name}"
+                    seen["phantom_calls"] = seen.get("phantom_calls", 0) + 1
         return ""
 
     started = datetime.now().isoformat(timespec="seconds")
@@ -124,7 +127,8 @@ def _competitor(brief_text, model, folder, max_turns, max_seconds):
               "tokens_total": baseline_run.total_tokens(run.usage),
               "total_cost_usd_reported": reported.get("total_cost_usd"),
               "result_text": str(reported.get("result") or "")[:2000],
-              "tool_calls": run.tool_calls, "max_turns": max_turns, "max_seconds": max_seconds}
+              "tool_calls": run.tool_calls, "phantom_calls": seen.get("phantom_calls", 0),
+              "max_turns": max_turns, "max_seconds": max_seconds}
     (folder / "claude_run.json").write_text(json.dumps(record, indent=2, default=str) + "\n")
     (folder / "run_output.json").write_text(json.dumps(
         {"ended": "done (exported final.step)" if final.exists() else "not done (no final.step)",
