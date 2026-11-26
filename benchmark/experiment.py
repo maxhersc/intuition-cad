@@ -33,7 +33,20 @@ if str(ROOT) not in sys.path:
 
 SHEETS = ROOT / "benchmark" / "sheets"
 ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
-        "geom-layout", "geom-feedback")
+        "geom-layout", "geom-feedback", "b123d-python", "build123d-mcp")
+
+#: The third-party competitor, run as it ships (CAD_RESEARCH.md): its own MCP
+#: server, its own tools and prompt, nothing of Intuition CAD's.
+COMPETITOR = "build123d-mcp"
+COMPETITOR_BIN = os.environ.get(
+    "ATHENA_B123D_MCP", os.path.expanduser("~/athena-bench/_venvs/b123dmcp/bin/build123d-mcp"))
+COMPETITOR_LINE = ("You design parts with the tools of a CAD kernel. Units are "
+                   "millimetres. Build the part the user describes with the tools, "
+                   "and export it when it is finished.")
+COMPETITOR_TAIL = ("\n\nWhen the design is finished, give every separate body its own "
+                   "name with show(), then export them all together as one STEP file: "
+                   "call `export` with filename \"final.step\", format \"step\" and "
+                   "object_name \"*\".")
 
 _PRINT = threading.Lock()
 
@@ -56,8 +69,82 @@ def folders(root: Path):
 
 # ── run ─────────────────────────────────────────────────────────────────────
 
+def _competitor(brief_text, model, folder, max_turns, max_seconds):
+    """One run of the third-party server, with the same client flags and the
+    same tools-only gate as `benchmark_launch.launch`."""
+    import shutil
+    from datetime import datetime
+
+    import baseline_run
+    alias, model_id = baseline_run.resolve_model(model)
+    folder.mkdir(parents=True, exist_ok=False)
+    cwd = folder / "cwd"
+    cwd.mkdir()
+    config = {"mcpServers": {"build123d": {"command": COMPETITOR_BIN, "args": []}}}
+    config_path = folder / "mcp.json"
+    config_path.write_text(json.dumps(config, indent=2) + "\n")
+    claude = shutil.which("claude")
+    command = baseline_run.build_command(claude, model_id, config_path, COMPETITOR_LINE,
+                                         max_turns, server_name="build123d")
+    env = {k: v for k, v in os.environ.items() if k not in baseline_run.SCRUBBED_ENV}
+    seen: dict = {}
+    prefix = "mcp__build123d__"
+
+    def gate(event):
+        kind = event.get("type")
+        if kind == "system" and event.get("subtype") == "init":
+            tools = [str(t) for t in event.get("tools") or []]
+            seen["tools"], seen["model"] = tools, str(event.get("model") or "")
+            outside = [t for t in tools if not t.startswith(prefix)]
+            if outside or not tools:
+                return f"refused: tools outside the server: {outside[:8]}"
+        elif kind == "assistant":
+            for block in (event.get("message") or {}).get("content") or []:
+                if (isinstance(block, dict) and block.get("type") == "tool_use"
+                        and not str(block.get("name", "")).startswith(prefix)):
+                    return f"refused: a tool call outside the server: {block.get('name')}"
+        return ""
+
+    started = datetime.now().isoformat(timespec="seconds")
+    run = baseline_run.run_claude(
+        command, brief=brief_text + COMPETITOR_TAIL, cwd=cwd,
+        transcript=folder / "transcript.jsonl", renders=folder / "renders", env=env,
+        max_seconds=max_seconds, max_turns=max_turns, on_event=gate)
+    final = cwd / "final.step"
+    if final.exists():
+        shutil.copy(final, folder / "part.step")
+    reported = run.result or {}
+    record = {"schema": 1, "run_dir": str(folder), "started": started,
+              "route": "competitor:build123d-mcp", "requested_model": model_id,
+              "model_seen": seen.get("model", ""), "tools_seen": seen.get("tools", []),
+              "claude_version": baseline_run.claude_version(claude),
+              "stopped": run.stopped, "refused": run.stopped if run.stopped.startswith("refused") else "",
+              "returncode": run.returncode, "turns": run.turns,
+              "elapsed_s": round(run.elapsed, 1), "usage": run.usage,
+              "tokens_total": baseline_run.total_tokens(run.usage),
+              "total_cost_usd_reported": reported.get("total_cost_usd"),
+              "result_text": str(reported.get("result") or "")[:2000],
+              "tool_calls": run.tool_calls, "max_turns": max_turns, "max_seconds": max_seconds}
+    (folder / "claude_run.json").write_text(json.dumps(record, indent=2, default=str) + "\n")
+    (folder / "run_output.json").write_text(json.dumps(
+        {"ended": "done (exported final.step)" if final.exists() else "not done (no final.step)",
+         "errors": []}) + "\n")
+    return run
+
+
 def _one(brief, arm, folder, model, max_turns, max_seconds):
     import benchmark_launch
+    if arm == COMPETITOR:
+        if folder.exists() and any(folder.iterdir()):
+            say(f"skip  {brief}/{arm}/{folder.name} (already run)")
+            return
+        say(f"start {brief}/{arm}/{folder.name}")
+        try:
+            r = _competitor(briefs()[brief], model, folder, max_turns, max_seconds)
+            say(f"end   {brief}/{arm}/{folder.name}: stopped={r.stopped or 'ended'} turns={r.turns}")
+        except Exception as exc:   # noqa: BLE001
+            say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
+        return
     if (folder / "claude_run.json").exists():
         say(f"skip  {brief}/{arm}/{folder.name} (already run)")
         return
