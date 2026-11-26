@@ -1444,29 +1444,36 @@ def m_interference_overlap(item, ctx):
     if vol > item.get("max_mm3", TOUCH_MM3):
         bad.append(f"they share {vol:.1f} mm³")
     if "max_gap_mm" in item:
-        # The rim is the highest upward flat face that spans the body (at
-        # least 80 % of its footprint each way), not whatever sits at the
-        # body's very top: hinge knuckles standing above the rim made every
-        # pilot design unmeasurable here (2026-11-26). A floor spans the body
+        # The rim is the highest LEVEL of upward flat faces that together
+        # span the body (at least 80 % of its footprint each way): a rim cut
+        # into pieces by a hinge is still the rim. Not the body's very top
+        # (hinge knuckles stand above the rim) and not one face (no single
+        # piece spans the box, so the floor was taken and a closed lid read
+        # as a 28 mm gap; pilot and exp1, 2026-11-26). A floor spans the body
         # too, but lies lower.
         box_a = Box.of(a)
         span = (box_a.size(0), box_a.size(1))
-        ups = []
+        levels: dict = {}
         for s in a:
             for f in s.Faces:
                 if type(f.Surface).__name__ != "Plane":
                     continue
                 nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
+                if nrm.z <= 0.99:
+                    continue
                 fb = f.optimalBoundingBox()
-                if (nrm.z > 0.99 and fb.XLength >= 0.8 * span[0]
-                        and fb.YLength >= 0.8 * span[1]):
-                    ups.append((fb.ZMax, f))
-        top = max((z for z, _ in ups), default=None)
+                key = round(fb.ZMax / 0.05)
+                levels.setdefault(key, []).append((fb, f))
         pts = []
-        for z, f in ups:
-            if abs(z - top) < 0.05:
-                pts += [vv.Point for vv in f.Vertexes]
-                pts += f.tessellate(1.0)[0]
+        for key in sorted(levels, reverse=True):
+            fbs = [fb for fb, _ in levels[key]]
+            x = max(b.XMax for b in fbs) - min(b.XMin for b in fbs)
+            y = max(b.YMax for b in fbs) - min(b.YMin for b in fbs)
+            if x >= 0.8 * span[0] and y >= 0.8 * span[1]:
+                for _, f in levels[key]:
+                    pts += [vv.Point for vv in f.Vertexes]
+                    pts += f.tessellate(1.0)[0]
+                break
         if not pts:
             raise CouldNotMeasure("no flat rim on top of the first body")
         step = max(1, len(pts) // 300)
