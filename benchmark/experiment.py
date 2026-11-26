@@ -177,6 +177,8 @@ def _one(brief, arm, folder, model, max_turns, max_seconds):
     except Exception as exc:   # noqa: BLE001 — one run's refusal never stops the rest
         say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
         return
+    if cut_off(folder):
+        say(f"LIMIT {brief}/{arm}/{folder.name}: stopped by the usage limit; left out")
     say(f"end   {brief}/{arm}/{folder.name}: stopped={result.stopped or 'ended'} "
         f"turns={result.turns} {result.elapsed:.0f}s refused={result.refused or '-'}")
 
@@ -291,8 +293,19 @@ def score(args) -> int:
 
 # ── table ───────────────────────────────────────────────────────────────────
 
+_LIMITED = ("session limit", "usage limit", "rate limit")
+
+
+def cut_off(folder: Path) -> bool:
+    """A run the subscription's usage limit stopped is not a run of the arm:
+    it is left out of every table (exp1 lost four runs this way)."""
+    text = str(_read(folder, "claude_run.json").get("result_text") or "").lower()
+    return any(k in text for k in _LIMITED)
+
+
 def rows(root: Path) -> list[dict]:
-    return [summarise(b, a, f) for b, a, f in folders(root) if (f / "claude_run.json").exists()]
+    return [summarise(b, a, f) for b, a, f in folders(root)
+            if (f / "claude_run.json").exists() and not cut_off(f)]
 
 
 def table(args) -> int:
