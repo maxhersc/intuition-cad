@@ -305,7 +305,8 @@ def cut_off(folder: Path) -> bool:
 
 def rows(root: Path) -> list[dict]:
     return [summarise(b, a, f) for b, a, f in folders(root)
-            if (f / "claude_run.json").exists() and not cut_off(f)]
+            if (f / "claude_run.json").exists() and (f / "score.json").exists()
+            and not cut_off(f)]
 
 
 def table(args) -> int:
