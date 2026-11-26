@@ -993,9 +993,14 @@ def _tols(item):
 def m_size_extent(item, ctx):
     solids = ctx.model.select(item.get("body", "all"))
     if item.get("by", "bbox") == "faces":
+        # The OUTERMOST large flat face each way. "Largest" alone picked a
+        # shelled box's inner wall (larger than its outer face once the outer
+        # corners are rounded) and read a 60 mm box as 2 mm (pilot run,
+        # 2026-11-26). A face counts as large at a quarter of the largest
+        # facing that way, which still leaves out a knuckle's or boss's end.
         ext = []
         for i in range(3):
-            pos, neg = None, None
+            pos, neg = [], []
             for s in solids:
                 for f in s.Faces:
                     if type(f.Surface).__name__ != "Plane":
@@ -1003,13 +1008,16 @@ def m_size_extent(item, ctx):
                     nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
                     c = coord(nrm, i)
                     at = coord(f.CenterOfMass, i)
-                    if c > 0.999 and (pos is None or f.Area > pos[0]):
-                        pos = (f.Area, at)
-                    if c < -0.999 and (neg is None or f.Area > neg[0]):
-                        neg = (f.Area, at)
-            if pos is None or neg is None:
+                    if c > 0.999:
+                        pos.append((f.Area, at))
+                    if c < -0.999:
+                        neg.append((f.Area, at))
+            if not pos or not neg:
                 raise CouldNotMeasure(f"no flat outer face facing ±{AXIS_NAME[i]}")
-            ext.append(pos[1] - neg[1])
+            big_p, big_n = max(a for a, _ in pos), max(a for a, _ in neg)
+            top = max(at for a, at in pos if a >= 0.25 * big_p)
+            bottom = min(at for a, at in neg if a >= 0.25 * big_n)
+            ext.append(top - bottom)
     else:
         box = Box.of(solids)
         ext = [box.size(i) for i in range(3)]
@@ -1436,17 +1444,29 @@ def m_interference_overlap(item, ctx):
     if vol > item.get("max_mm3", TOUCH_MM3):
         bad.append(f"they share {vol:.1f} mm³")
     if "max_gap_mm" in item:
-        top = Box.of(a).hi[2]
-        pts = []
+        # The rim is the highest upward flat face that spans the body (at
+        # least 80 % of its footprint each way), not whatever sits at the
+        # body's very top: hinge knuckles standing above the rim made every
+        # pilot design unmeasurable here (2026-11-26). A floor spans the body
+        # too, but lies lower.
+        box_a = Box.of(a)
+        span = (box_a.size(0), box_a.size(1))
+        ups = []
         for s in a:
             for f in s.Faces:
                 if type(f.Surface).__name__ != "Plane":
                     continue
                 nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
                 fb = f.optimalBoundingBox()
-                if nrm.z > 0.99 and abs(fb.ZMax - top) < 0.05:
-                    pts += [vv.Point for vv in f.Vertexes]
-                    pts += f.tessellate(1.0)[0]
+                if (nrm.z > 0.99 and fb.XLength >= 0.8 * span[0]
+                        and fb.YLength >= 0.8 * span[1]):
+                    ups.append((fb.ZMax, f))
+        top = max((z for z, _ in ups), default=None)
+        pts = []
+        for z, f in ups:
+            if abs(z - top) < 0.05:
+                pts += [vv.Point for vv in f.Vertexes]
+                pts += f.tessellate(1.0)[0]
         if not pts:
             raise CouldNotMeasure("no flat rim on top of the first body")
         step = max(1, len(pts) // 300)
