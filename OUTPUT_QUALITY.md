@@ -248,7 +248,7 @@ Each is a hypothesis to test, not a change to make.
 | E6 | **Decomposition for machines.** On tier 3, the agent tree (condition `T`, `agent_tree.py`: section leads, a contract between sections) against one agent | one against tree, same model and total budget | Built and never run; machines are what it was built for |
 | E7 | **Bought parts as real solids.** Servos, motors and bearings placed from the library with `place_part`, against drawn from memory | required against optional | A servo pocket 0.5 mm small is the most likely way a printed arm fails |
 | E8 | **Engineering calculations as tools.** Torque at each joint, mass and centre of mass, thrust-to-weight, gear ratio, returned as numbers the agent can check against the brief | with against without | The specified/open gap (§5.2) says whether this is where the loss is |
-| E9 | **The part as one program, in a vocabulary models know.** The agent writes the whole part as a parametric program in build123d or CadQuery style (parameters at the top, loops for patterns), run as one guarded script, against today's one typed tool call per operation | program against typed tools, same model, briefs and checks | The largest body of CAD-as-text a model has seen; the laptop holder took 19 round trips and 700k tokens in a vocabulary invented here |
+| E9 | **The part as one program, in a vocabulary models know.** The agent writes the whole part as one parametric program, run as one guarded script. Two arms (§6.1): **E9a** in CadQuery or build123d style; **E9b** in plain Python with about 15 explicit geometry operations, real parts, and `assert`s as its tests | E9a, E9b and today's one typed tool call per operation, same model, briefs and checks | The laptop holder took 19 round trips and 700k tokens in a vocabulary invented here. E9a against E9b says whether "familiar" means a CAD library or plain Python |
 | E10 | **Skeleton first.** The agent declares the layout before any solid: joint axes, mounting planes, motor and bearing positions, each part's envelope. Each part is then built relative to it | skeleton first against building directly | Machines fail where parts meet, and an edit ("forearm 40 mm longer") has to move what hangs off it |
 
 E0 runs every tier. E1–E5 are tuned on tiers 1 and 2, where runs are cheap,
@@ -258,35 +258,82 @@ for its one arm, plus the runs. E9 takes more (§6.1).
 
 ### 6.1 E9 in more detail
 
-Why it might win:
-- **Familiar.** Models have seen far more CadQuery, build123d and OpenSCAD
-  code than any catalog of ours.
+Both arms share the reasons it might win:
 - **Whole-part.** It plans the part in one place instead of one call at a
   time.
 - **Patterns are loops.** "Twelve ribs" is a `for`, not twelve calls.
 - **Edits are diffs.** A change to the part is a change to the program,
   which is what `FRONTIER.md` §6.10 ("Cursor for CAD") asks for.
 
-What stays: the script runs in one transaction and declares its
-postconditions (`guarded_script.py`, `expect`). The acceptance list, the
+And they share what stays: the program runs in one transaction and declares
+its postconditions (`guarded_script.py`, `expect`). The acceptance list, the
 measurements and `simulate` read the result exactly as they do now. The
 program is kept as the recipe entry, so `rewind` and `undo` replay it.
 
-What has to be checked before the arm can be built:
+**E9a: a CAD library's style.** The agent writes CadQuery or build123d.
+Models have seen far more of that than of any catalog of ours. But their
+method chains and selector strings (`.faces(">Z").workplane()`) are still a
+specialised vocabulary, and a small corpus next to Python itself.
+
+Checked before E9a can be built:
 - Whether build123d or CadQuery runs inside the kernel's FreeCAD process.
   Both sit on OpenCascade, as FreeCAD does, but their bindings are their own.
 - Their licences and their dependencies' licences (not checked here).
 - Whether they run on Python 3.14.
 
-The fallback, if neither fits: Intuition CAD's own core API (`core.py`),
-exposed under their function names and argument shapes. That keeps the
-familiarity without the dependency.
+If neither fits, E9a uses `core.py` exposed under their function names and
+argument shapes.
 
-What it would cost to adopt, if it wins: the recipe, `rewind_edit`,
-`face_origin` and `face_edit` assume catalog actions with typed slots. A
-program has none, so picking a face and saying "3 mm thicker" would need the
-program's parameters mapped to faces. That cost is why E9 is measured
-before anything is rewritten.
+**E9b: plain Python with a tiny geometry vocabulary.** The CAD-specific part
+is kept as small as possible. Everything else is ordinary Python: arithmetic,
+loops, functions, dataclasses, `assert`. A sketch of what the agent writes:
+
+```python
+reach = 200
+servo = part("towerpro-sg90")              # the library's solid
+
+upper_arm = box(120, 24, 8).move(x=60)
+upper_arm -= servo.pocket(at=(0, 0, 4))
+for i in range(4):
+    upper_arm -= hole(d=2.2, at=(10 + i * 30, 0, 0))
+upper_arm = fillet(upper_arm, edges=longest(4), r=1)
+
+assert clearance(servo, upper_arm) >= 0.2
+assert sweep(shoulder, 0, 120).first_collision is None
+```
+
+- **About 15 operations**, each explicit about where it goes, as three.js
+  is: solids (`box`, `cylinder`, `sphere`, `extrude` and `revolve` of a 2D
+  outline given as points, `loft`, `sweep`), booleans as `+` and `-`, `move`
+  and `rotate`, `shell`, `fillet` and `chamfer` on edges picked by geometry
+  (`kernel/athena_kernel/pick.py`), `mirror`, and `part()` and `joint()`. No
+  operation refers to a face by a name an earlier one made.
+- **Tests are `assert`s** over the measurement and simulation tools
+  (`clearance`, `fit`, `wall`, `sweep`, `mass`, `torque`). A failing assert
+  aborts the transaction with its numbers, as a missed `expect` does, and
+  `done` counts the program's asserts as acceptance items.
+- **Engineering arithmetic is just Python** beside the geometry: a torque
+  budget or a gear ratio is a few lines the model writes and the asserts
+  check.
+- **Exact underneath.** Each operation calls the kernel, so the result is a
+  B-rep solid, measured exactly and exported to STEP as now.
+
+What E9b needs that E9a does not:
+- **A face picked in the app maps to a line.** The runtime records which
+  source line made each face while the program runs. Then a click on a face
+  names the line and the parameters on it, and "3 mm thicker" edits that
+  parameter. This replaces `face_origin`'s slot matching.
+- **A sandbox.** Arbitrary Python can do anything. The 11 scripts in
+  `script_shapes.jsonl` (all from `20261122_222013`, Gemini) built no
+  geometry: they listed directories, called `open()` and read an STL file
+  byte by byte. So kernel scripts can read files from the kernel process
+  today. That needs closing whatever E9 decides: no `open`, `os` or imports
+  beyond `math` and the geometry module.
+
+What it would cost to adopt either arm, if one wins: the recipe,
+`rewind_edit`, `face_origin` and `face_edit` assume catalog actions with
+typed slots. A program has none. That cost is why E9 is measured before
+anything is rewritten.
 
 ### 6.2 E10 in more detail
 
