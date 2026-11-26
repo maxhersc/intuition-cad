@@ -1,7 +1,7 @@
 # Which CAD interface makes an AI agent design working assemblies best?
 
-**Status: experiment built and tested on the real kernel, 2026-11-26. No model has
-run yet** (`claude` on this Mac was logged out). The research plan this follows is
+**Status: run, 2026-11-26.** 44 scored Sonnet 5.5 runs. The report is
+`research/REPORT.md`. The research plan this follows is
 `OUTPUT_QUALITY.md` (E9, E10 and the feedback factor); the related work is
 `research/related_work.md`. Results go in §7 once they exist; nothing below is a
 result.
@@ -123,4 +123,8 @@ python3 -m benchmark.experiment table --root ~/athena-bench/exp1
 
 ## 7. Results
 
-None yet.
+In `research/REPORT.md`. In short: pooled item pass rates 0.67–0.86, with
+build123d, FreeCAD `Part` and geom-feedback highest and typed tools at 0.79. Typed
+tools used 4–6× the tokens of every code arm. Layout-first gave no gain. Every
+run said `done`; 12 of 44 met every countable item. The specified machine briefs
+were at a ceiling for every arm.
