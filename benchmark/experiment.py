@@ -34,7 +34,15 @@ if str(ROOT) not in sys.path:
 SHEETS = ROOT / "benchmark" / "sheets"
 ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
         "geom-layout", "geom-feedback", "b123d-python", "build123d-mcp",
-        "freecad-sim", "freecad-plus", "freecad-gate", "build123d-mcp-checks")
+        "freecad-sim", "freecad-plus", "freecad-gate", "build123d-mcp-checks",
+        "program", "program-review")
+
+#: The PRODUCT as it builds since 2026-11-27, not a research arm: the MCP
+#: server with no ATHENA_ARM, building with `program` (program_recipe.py),
+#: and with the design review switched on or off (exp3).
+PRODUCT_ARMS = {"program": {"AI_CAD_AUTHORING": "program"},
+                "program-review": {"AI_CAD_AUTHORING": "program",
+                                   "AI_CAD_DESIGN_REVIEW": "1"}}
 
 #: The third-party competitor, run as it ships (CAD_RESEARCH.md): its own MCP
 #: server, its own tools and prompt, nothing of Intuition CAD's.
@@ -78,6 +86,27 @@ def folders(root: Path):
 
 
 # ── run ─────────────────────────────────────────────────────────────────────
+
+def product_prompt(arm: str) -> str:
+    """A product arm's whole prompt: the MCP server's own instructions, plus
+    the design review's paragraph when it is on (render is the MCP's look)."""
+    import athena_mcp
+    import benchmark_launch
+    import one_agent
+    saved = {k: os.environ.get(k) for k in PRODUCT_ARMS[arm]}
+    os.environ.update(PRODUCT_ARMS[arm])
+    try:
+        text = athena_mcp.instructions()
+        if one_agent.design_review():
+            text += one_agent._REVIEW_NOTE.replace("`look` at it", "`render` it")
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return benchmark_launch.SYSTEM_LINE + "\n\n" + text
+
 
 def system_prompt(arm: str, prompt: str = "full") -> str:
     """The one line, then the arm's WHOLE prompt. Claude Code truncates an MCP
@@ -234,11 +263,16 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
         say(f"skip  {brief}/{arm}/{folder.name}: a half-written folder; move it away to rerun")
         return
     say(f"start {brief}/{arm}/{folder.name}")
+    if arm in PRODUCT_ARMS:
+        env = {**PRODUCT_ARMS[arm], "ATHENA_ARM": ""}
+        system = product_prompt(arm)
+    else:
+        env = {"ATHENA_ARM": arm, "ATHENA_PROMPT": prompt, "ATHENA_BRIEF": briefs()[brief]}
+        system = system_prompt(arm, prompt)
     try:
         result = benchmark_launch.launch(
             briefs()[brief], model, folder, max_turns=max_turns, max_seconds=max_seconds,
-            extra_env={"ATHENA_ARM": arm, "ATHENA_PROMPT": prompt, "ATHENA_BRIEF": briefs()[brief]},
-            system=system_prompt(arm, prompt))
+            extra_env=env, system=system)
     except Exception as exc:   # noqa: BLE001 — one run's refusal never stops the rest
         say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
         return
