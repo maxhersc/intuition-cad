@@ -45,6 +45,13 @@ Not done: B7 (competitor joint records, low priority).
   jewellery-box, arm-payload x program, program-review, b123d-python x 5 (log `exp3.log`).
   Still to run: gearbox and shelf-bracket once merged; an Opus `program-review` cell
   (`--model opus`, small); the looks judge over every exp3 run; rescore, analyze, REPORT §.
+- **exp3 first batch (2026-11-27 afternoon):** the account hit its WEEKLY limit (resets
+  Dec 1, 4am Toronto) after 9 of 30 runs; the other 21 are in `exp3_excluded/ratelimited`
+  (rerun with `--retry-cut` after the reset). Done: arm-payload r1 x 3 setups (12/12 each);
+  jewellery-box r1-r2 x 3 setups (program 0.94, review 0.81, build123d 0.81 after the
+  two-reading `outside` fix f419aa0). Review costs 2-3x the tokens; no gain seen in 9 runs.
+  Picture: `research/renders/exp3_first.png`. Blocked until the reset: the remaining runs,
+  gearbox and shelf-bracket-load runs, the Opus cell, and the looks judge (it uses claude -p).
 - Untracked `one_agent 2.py` and three `* 2.png` in the worktree are old sync duplicates, not ours:
   never commit them (use explicit `git add` paths).
 
