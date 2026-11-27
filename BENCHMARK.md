@@ -174,6 +174,8 @@ around the part's axis), and **booleans** (intersection volume).
 | position | `servo_axes` | the `servos` fields, `shaft_mm`, `shaft_tol_mm`, `axis_tol_mm` | every joint's axis is parallel (2 deg) to, and within `axis_tol_mm` of, the axis of a cylindrical face of `shaft_mm` ± `shaft_tol_mm` diameter on one of those servo solids, a servo of its own for each joint |
 | motion | `sweep` | `sweeps` (`{joint, both_ways_deg}` or `{joint, either_way_deg}`), optional `combined` (`{joint, deg}`), `step_deg` (default 5), `max_mm3` (default 1) | each joint turned alone from the exported pose, in equal steps of at most `step_deg`: a joint turns its moving part and every part below it about its stated origin and axis, and a pair of parts fails when it overlaps by more than `max_mm3` BEYOND what it overlapped at rest. `both_ways_deg`: both signs must be clear. `either_way_deg`: whichever sign stays clear furthest (a tie going to +) must be clear to the angle. `combined`: the joints together at their angles in the signs chosen, the joint furthest down the chain turned first. The report is the first collision: joint, angle, the two parts, the extra volume |
 | size | `envelope` | `bed_mm`, `max_height_mm`, optional `body` | every solid's exact bounding box fits the bed in some axis-aligned orientation: one axis within the height, the other two within the bed in either order |
+| count | `openings` option `clear_of: "all"` | | the rays also meet every other body, so an arm lying over a slot blocks it (the face and the cells stay the body's). Added for `quad-frame-open`; without it only the slotted body's own material is read |
+| size | `footprint` | `max_mm` (two sizes) | the grounded part's extent in plan (x and y) at most `max_mm` in either order: the union of every body of every part `joints.json` marks grounded (else the first part of the chain), found among the STEP's solids as for the other machine kinds. Added for `benchmark/sheets/robot-arm-4.json`: a "base" has no single lowest body (it holds its servo), so no `bodies` selector can name it. An axis-aligned rectangle, not the least one: a base that fits only turned is read as too big. `could_not_measure` with no `joints.json` or `state.json`, or when no part is grounded and the joints start from none or two parts |
 
 **Openings** are found by casting rays along the face's inward normal over a
 1 mm grid of the face (0.25 mm inside an `admits_mm` rectangle). A cell is
@@ -234,6 +236,58 @@ command line. `score_many` takes a fourth tuple member, `{"joints", "state"}`.
   `tests/test_robot_arm_sheet.py`) and a run folder written by the real kernel
   (`tests/test_kernel_robot_arm_run.py`) pin all of this. No model-built arm has
   been scored yet.
+
+### 3.2 The two open machine briefs
+
+The specified briefs (`robot-arm`, `quad-frame`) gave the layout, and every
+authoring interface scored 0.90 to 1.00 on them, so they cannot tell one
+interface from another. These two give the NUMBERS the machine must meet and
+leave the LAYOUT to the agent, so it has to engineer, not model. Their sheets
+were written before any agent run and are not tuned to results; their texts are
+in `benchmark/briefs.py` word for word.
+
+**`robot-arm-4`** (`benchmark/sheets/robot-arm-4.json`, 11 items,
+`tests/test_robot_arm_4_sheet.py`): `robot-arm` plus a fourth joint (the wrist),
+230 mm of reach from joint 1 to joint 4, the three horizontal joints all
+turned 90 deg TOGETHER (`combined` with three entries, each in the sign it was
+clear in on its own), and `base-footprint`, the one new kind (`size/footprint`,
+above): the grounded base at most 120 x 120 mm in plan. The other ten items are
+`robot-arm`'s with the numbers the brief changed. `tests/_robot_arm_4_fixture.py`
+is one hand-made layout (five parts, nine bodies, 251 mm tip) that passes all
+eleven, and 11 variants each fail one item and no other, but for the inherent
+cascade that a missing servo is also a joint with no servo. A real-kernel run
+folder is scored in `tests/test_kernel_robot_arm_4_run.py`. Approximate, as
+`robot-arm`: a sweep samples every 5 deg; the shoulder, elbow and wrist take
+the sign that stays clear furthest (a tie to +) and a joint blocked in BOTH
+signs below 90 deg is what fails; the footprint is axis-aligned and "sits flat
+on the table" is not scored. No model-built arm has been scored.
+
+**`quad-frame-open`** (`benchmark/sheets/quad-frame-open.json`, 9 items,
+`tests/test_quad_frame_open_sheet.py`): `quad-frame`'s kinds with no number
+that belongs to a layout: at least five bodies; four motor squares (16 mm of
+3.2-3.6 mm holes); 130 mm discs on them at least 15 mm apart; the 30.5 mm stack
+square through at least two bodies; at least six holes through two or more
+bodies (`bolted`); two slots of at least 16 x 3 mm in the bottommost body's -Z
+face with nothing within 5 mm above; no overlap (0.5 mm3); no wall under 2 mm;
+at most 110 cm3. The sheet is `as_built` (Z is up in the brief; `quad-frame`'s
+`longest/middle/shortest` frame would move the slots' face), and every pattern
+is tried at each whole degree 0 to 89 because the brief does not turn the
+motors or the stack. `props-over-frame` of `quad-frame` has no equivalent (it
+is blocked there on two numbers the owner has not decided; this brief states
+neither). One new option (`clear_of`, above) and no new kind, and three approximate items, written in the sheet's note:
+- **`bolted`.** `hole_patterns` with `in_bodies_min` needs a pattern. A pattern
+  of ONE hole counts sites instead, so the item is "at least 6 holes (a site is
+  every hole of the right size within 0.3 mm of one another across Z) go
+  through two or more bodies": the stack's four and at least two more, the least
+  a bolted joint is. It cannot say which two bodies a joint joins, so a pair
+  bolted nowhere is not found.
+- **`stack-holes`.** "Two separate plates, one above the other" is read as the
+  square going through two bodies, which a plate and a bored stand-off also
+  satisfy (`open_stack_plate_and_post` in the test records it).
+- **`strap-slots`** takes the bottommost body by `zmin`. A tie on the lowest
+  plane (to 0.001 mm) now goes to the LARGER body, so a plate and an arm level
+  with it read as the plate (`Model.select`, the same for `zmax`); no existing
+  sheet has such a tie.
 
 ## 4. The worked example: the Pi 5 case
 

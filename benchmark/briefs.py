@@ -6,7 +6,8 @@ the one the sheet measures. `hinged-box` is `baseline_run.BRIEFS`' (one of the
 five baseline briefs, `BASELINE_BRIEFS.md`), `quad-frame` is the quoted brief
 of `TREE_BRIEFS.md` section 1 (its three paragraphs, each joined into one
 line, unchanged in wording), and `robot-arm` is the machine brief whose sheet
-reads `joints.json` (`BENCHMARK.md`, "Joints").
+reads `joints.json` (`BENCHMARK.md`, "Joints"). `robot-arm-4` and
+`quad-frame-open` are the harder, open ones (`BENCHMARK.md` 3.2).
 
 Nothing here is imported by the scorer, and the scorer imports nothing of
 Intuition CAD's. `tests/test_robot_arm_sheet.py` pins that each text still
@@ -68,4 +69,46 @@ BRIEFS = {
         "the starting position, with no two parts overlapping at any point. "
         "Nothing may be thinner than 2 mm, and every body must fit on a 220 "
         "× 220 mm print bed and be at most 250 mm tall."),
+    "robot-arm-4": (
+        "A 3D-printed desktop robot arm with four joints, in PLA. Z is up "
+        "and the table is z = 0. A fixed base sits flat on the table and "
+        "fits within a 120 × 120 mm square. Joint 1 (the base joint) turns "
+        "everything above the base about the vertical axis through x = 0, "
+        "y = 0. Joint 2 (the shoulder), joint 3 (the elbow) and joint 4 "
+        "(the wrist) turn about horizontal axes that are all parallel to "
+        "each other. With every joint at its starting position the arm "
+        "points straight out along +X, horizontally, and its far tip is at "
+        "least 230 mm from the base axis. Each joint is driven by a "
+        "TowerPro SG90 micro servo. Model each servo as a stand-in body: a "
+        "23 × 12.2 × 29 mm block with a 5 mm diameter output shaft, 4 mm "
+        "long, standing out of one of its 23 × 12.2 mm faces, the shaft's "
+        "centre 6 mm from one 12.2 mm edge of that face and centred across "
+        "it. The joint's axis is the axis of its servo's shaft. Each servo "
+        "sits in a pocket of the part that carries it. Make the base and "
+        "each moving link separate parts, and declare the four joints. The "
+        "parts must not collide: the base joint turns at least 90° each "
+        "way, and the shoulder, elbow and wrist each turn at least 90° from "
+        "the starting position, also all three together, with no two parts "
+        "overlapping at any point. Nothing may be thinner than 2 mm, and "
+        "every body must fit on a 220 × 220 mm print bed and be at most "
+        "250 mm tall."),
+    "quad-frame-open": (
+        "A 5-inch FPV quadcopter frame, to be 3D printed, as separate parts "
+        "that bolt together. Z is up and the front is +X. It carries four "
+        "2207-class motors, each mounting on a 16 × 16 mm square of four M3 "
+        "holes, and 5.1-inch (130 mm) propellers. A flight-controller stack "
+        "mounts on the usual 30.5 × 30.5 mm square of four M3 holes, and "
+        "those holes must go through two separate plates, one above the "
+        "other, so the stack sits between them. A battery strap passes "
+        "through two slots in the bottommost part, each at least 16 × 3 mm, "
+        "with nothing above the slot within 5 mm to block the strap. You "
+        "choose the layout: the size and shape of the plates and arms, the "
+        "wheelbase, and how the parts bolt together. Every bolt hole is 3.2 "
+        "to 3.6 mm, and no bolt is modelled: wherever two parts bolt "
+        "together, their holes line up through both. The motors and "
+        "propellers are not modelled. No two bodies may overlap. Nothing "
+        "may be thinner than 2 mm. The propeller discs, centred on the "
+        "motor squares, must be at least 15 mm apart from each other. The "
+        "whole frame must take no more than 110 cm³ of material. Export it "
+        "as one STEP file with every body separate."),
 }

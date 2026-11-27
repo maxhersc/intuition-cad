@@ -423,9 +423,13 @@ class Model:
             return list(self.solids)
         sel = self.bodies[name]
         rank = int(sel.get("rank", 1))
+        # A tie (two bodies on the same plane, to a micron) goes to the larger
+        # body: the plate, not the arm that lies level with it.
         key = {"volume": lambda s: -s.Volume,
-               "zmax": lambda s: -s.optimalBoundingBox().ZMax,
-               "zmin": lambda s: s.optimalBoundingBox().ZMin}[sel["by"]]
+               "zmax": lambda s: (-round(s.optimalBoundingBox().ZMax, 3),
+                                  -s.Volume),
+               "zmin": lambda s: (round(s.optimalBoundingBox().ZMin, 3),
+                                  -s.Volume)}[sel["by"]]
         ordered = sorted(self.solids, key=key)
         if rank > len(ordered):
             raise CouldNotMeasure(
@@ -438,11 +442,13 @@ class Model:
             self._holes[name] = find_holes(self.select(name))
         return self._holes[name]
 
-    def openings(self, name, face, grid, depth):
-        key = (name, face, grid, depth)
+    def openings(self, name, face, grid, depth, clear_of=None):
+        key = (name, face, grid, depth, clear_of)
         if key not in self._openings:
-            self._openings[key] = raster_openings(self.select(name), face,
-                                                  grid, depth)
+            body = self.select(name)
+            others = ([s for s in self.solids if not any(s.isSame(b) for b in body)]
+                      if clear_of == "all" else [])
+            self._openings[key] = raster_openings(body, face, grid, depth, others)
         return self._openings[key]
 
 
@@ -592,7 +598,7 @@ def _face_ray(solids, box, face, u_val, v_val, depth, exact=False):
     return cast(solids, vec(*p), axis_vec(n, -sign), depth + 1.0)
 
 
-def raster_openings(solids, face, grid, depth):
+def raster_openings(solids, face, grid, depth, others=()):
     """Through-openings on a face, from rays along its inward normal.
 
     A cell is open when its ray meets no material within *depth* of the
@@ -600,8 +606,13 @@ def raster_openings(solids, face, grid, depth):
     grid's side borders, or its bottom, is the air beside a rounded corner
     or under a step, not an opening. A notch running up to the top edge of a
     vertical face (a case whose lid is separate) is kept.
+
+    *others* are solids that are not the body but block a ray all the same
+    (the arm lying over a strap slot): the face and the cells are the body's,
+    the rays meet the body's material and theirs.
     """
     box = Box.of(solids)
+    solids = list(solids) + list(others)
     n, sign, u, v = face_axes(face)
     # Off the cells' exact middles, so no ray runs along a mesh edge.
     us = [box.lo[u] + grid * (k + 0.5) + 0.0137
@@ -1093,7 +1104,8 @@ def m_count_openings(item, ctx):
     min_w, min_h = item.get("min_mm", [0.0, 0.0])
     tried = {}
     for face in _faces_for(item["face"]):
-        found = ctx.model.openings(item.get("body", "all"), face, grid, depth)
+        found = ctx.model.openings(item.get("body", "all"), face, grid, depth,
+                                   item.get("clear_of"))
         ops = [o for o in found["openings"]
                if o["size"][0] >= min_w and o["size"][1] >= min_h]
         ok, why = _count_ok(item, len(ops))
@@ -2620,6 +2632,31 @@ def m_size_envelope(item, ctx):
                    "; ".join(bad[:5]))
 
 
+def m_size_footprint(item, ctx):
+    """The grounded part's extent in plan (x and y) against a rectangle it must
+    fit within, as built: every body of every part `joints.json` marks
+    grounded, else the part the chain starts from."""
+    m = _machine(ctx)
+    m._need_doc()
+    names = [p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")]
+    if not names:
+        ordered, problems = m.chain()
+        if not ordered:
+            raise CouldNotMeasure("no part is marked grounded and the joints "
+                                  "are no chain, so there is no base to measure"
+                                  + (": " + "; ".join(problems) if problems else ""))
+        names = [ordered[0]["part_two"]]
+    box = Box.of([s for n in names for s in m.solids_of(n)])
+    ext = [box.size(0), box.size(1)]
+    cap = item["max_mm"]
+    ok = ((ext[0] <= cap[0] + 1e-6 and ext[1] <= cap[1] + 1e-6)
+          or (ext[0] <= cap[1] + 1e-6 and ext[1] <= cap[0] + 1e-6))
+    why = ("" if ok else f"the grounded part ({', '.join(names)}) is "
+           f"{ext[0]:.1f} x {ext[1]:.1f} mm in plan, over {cap[0]:g} x {cap[1]:g}")
+    return _result(ok, {"parts": names, "extent_mm": [round(e, 2) for e in ext],
+                        "lowest_mm": round(box.lo[2], 2)}, why)
+
+
 MEASURES = {
     "size/extent": m_size_extent,
     "size/profile": m_size_profile,
@@ -2659,6 +2696,7 @@ MEASURES = {
     "position/servo_axes": m_position_servo_axes,
     "motion/sweep": m_motion_sweep,
     "size/envelope": m_size_envelope,
+    "size/footprint": m_size_footprint,
 }
 
 #: The kinds that read a placed reference, so its orientation is chosen by them.

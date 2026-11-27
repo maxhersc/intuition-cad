@@ -87,7 +87,8 @@ SPEC: dict[str, tuple[dict, dict]] = {
     "count/openings": ({"face": "face_or_either"},
                        {"equals": "int", "min": "int", "max": "int",
                         "body": "body", "min_mm": "nums2",
-                        "depth_mm": "num", "grid_mm": "num"}),
+                        "depth_mm": "num", "grid_mm": "num",
+                        "clear_of": ("all",)}),
     "count/ribs": ({"equals": "int"},
                    {"body": "body", "spacing_tol_deg": "num",
                     "min_height_mm": "num", "min_coverage": "num",
@@ -176,6 +177,7 @@ SPEC: dict[str, tuple[dict, dict]] = {
                      {"combined": "turns", "step_deg": "num", "max_mm3": "num"}),
     "size/envelope": ({"bed_mm": "nums2", "max_height_mm": "num"},
                       {"body": "body"}),
+    "size/footprint": ({"max_mm": "nums2"}, {}),
 }
 
 #: Fields every item may carry whatever its kind.
