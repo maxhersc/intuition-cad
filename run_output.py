@@ -37,7 +37,9 @@ JOINTS_SCRIPT = "print('JOINTS=' + repr(model.meta()['joints']))"
 
 def joints(snapshot: dict | None) -> dict:
     """The joint records, the parts with their bodies, and the loose bodies."""
-    reply = llm.send_request_to_fusion("execute_script", timeout=60,
+    # 180 s, not 60: on 2026-11-27 an exp3 gearbox (involute gears, three runs
+    # sharing the machine) timed out at 60 s and its run folder had no joints.json.
+    reply = llm.send_request_to_fusion("execute_script", timeout=180,
                                        script=JOINTS_SCRIPT)
     records, error = [], ""
     text = str(reply.get("stdout") or "")
