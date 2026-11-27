@@ -493,7 +493,11 @@ def handle_describe(request):
                 or target.__module__.endswith((".helpers", ".model"))):
             continue
         found[name] = [
-            {"name": p.name, "required": p.default is inspect.Parameter.empty}
+            {"name": p.name, "required": p.default is inspect.Parameter.empty,
+             # a plain literal default, so the harness can hold its own
+             # replay defaults to the kernel's (`Slot.replay_default`)
+             **({"default": p.default} if isinstance(
+                 p.default, (int, float, str, bool, type(None))) else {})}
             for p in inspect.signature(target).parameters.values()]
     return {"status": "success", "stdout": "", "error": None, "state": {},
             "render_updated": False,

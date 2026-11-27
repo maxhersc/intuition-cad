@@ -116,12 +116,22 @@ for action in operations:
     # saying it; whether Python needs the argument positionally is not the
     # contract, so those are compared as optional on both sides
     skip = {s.name for s in action.slots if s.kernel_optional}
-    slots = {s.name: s.required and s.name not in skip for s in action.slots}
+    # A FIT IS REQUIRED OF A NEW CALL and the kernel keeps the old default for
+    # a recipe saved before (`Slot.replay_default`, 2026-11-26): such a slot is
+    # optional to the operation, and its default must BE the replay default.
+    replayed = {s.name: s.replay_default for s in action.slots
+                if s.replay_default is not None}
+    slots = {s.name: s.required and s.name not in skip and s.name not in replayed
+             for s in action.slots}
     injected = set(fusion_actions.KERNEL_INJECTED.get(action.id, ()))
-    params = {p["name"]: p["required"] and p["name"] not in skip
-              for p in described["signatures"][action.id] if p["name"] not in injected}
+    sig = [p for p in described["signatures"][action.id] if p["name"] not in injected]
+    params = {p["name"]: p["required"] and p["name"] not in skip for p in sig}
     check(f"`{action.id}`: the action's slots are the operation's arguments",
           slots == params, (slots, params))
+    for name, value in replayed.items():
+        kernel = next((p.get("default") for p in sig if p["name"] == name), None)
+        check(f"`{action.id}`: {name}'s replay default is the operation's default",
+              kernel == value, (kernel, value))
 check("and that loop ran over every ported action",
       len(operations) == len(fusion_actions.KERNEL_PORTED) >= 12)
 

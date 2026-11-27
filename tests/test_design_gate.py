@@ -678,9 +678,11 @@ check("a real gate prompt carries the catalog heading",
 check("  ...and every action in it", all(
       f"[{a.id}]" in _GATE for a in fusion_actions.available()),
       str([a.id for a in fusion_actions.available() if f"[{a.id}]" not in _GATE]))
-check("  ...and what [hinge] already applies, the number three verdicts "
-      "asked a correct plan to add",
-      "clearance_mm=0.35" in _GATE)
+# Since 2026-11-26 a fit has no default: [hinge] no longer applies a
+# clearance of its own, so the gate is not told it does, and the slot is one
+# the plan must state.
+check("  ...and that [hinge] applies NO clearance of its own (a fit is stated)",
+      "clearance_mm=0.35" not in _GATE and "clearance_mm" in _GATE)
 check("  ...and that [joint] works on FILED parts",
       "[joint] (part)" in _GATE)
 check("  ...and it reaches the reviewer BEFORE the plan it judges",
