@@ -205,7 +205,8 @@ def _limit_hit(brief, arm, folder) -> bool:
         return False
     first = not _STOP.is_set()
     _STOP.set()
-    say(f"LIMIT {brief}/{arm}/{folder.name}: stopped by the usage limit; left out")
+    why = "the usage limit" if cut_reason(folder) == "ratelimited" else "an API failure"
+    say(f"LIMIT {brief}/{arm}/{folder.name}: stopped by {why}; left out")
     if first:
         say(f"LIMIT no more runs start. {reset_time(folder) or 'The reset time was not given.'} "
             f"Rerun the same command with --retry-cut after it.")
@@ -221,13 +222,15 @@ def reset_time(folder: Path) -> str:
 
 
 def move_cut(root: Path) -> list[Path]:
-    """Move every limit-cut run folder to `<root>_excluded/ratelimited/`, so
-    the next `run` starts it again. Returns where each went."""
+    """Move every cut run folder to `<root>_excluded/ratelimited/` (the usage
+    limit) or `<root>_excluded/apierror/` (the API not reached), so the next
+    `run` starts it again. Returns where each went."""
     moved = []
     for brief, arm, folder in folders(root):
-        if not cut_off(folder):
+        reason = cut_reason(folder)
+        if not reason:
             continue
-        dest = root.parent / f"{root.name}_excluded" / "ratelimited" / brief / arm / folder.name
+        dest = root.parent / f"{root.name}_excluded" / reason / brief / arm / folder.name
         k = 1
         while dest.exists():
             k += 1
@@ -406,11 +409,31 @@ _LIMITED = ("session limit", "weekly limit", "usage limit", "rate limit",
             "hit your 5-hour limit")
 
 
-def cut_off(folder: Path) -> bool:
-    """A run the subscription's usage limit stopped is not a run of the arm:
-    it is left out of every table (exp1 lost four runs this way)."""
+#: The words of an API failure that is the machine's, not the arm's: on
+#: 2026-11-27 DNS failed mid-batch and 28 exp3 runs ended "API Error: Can't
+#: reach the API server ... (ENOTFOUND)" after 1 turn, and the Opus cell ended
+#: on a CLI too old for the model. Matched only in a result that starts
+#: "API Error:", so a run that mentions an overload in its own words is a run.
+_UNREACHED = ("can't reach the api server", "enotfound", "econnrefused",
+              "econnreset", "etimedout", "does not support this model",
+              "overloaded", "internal server error")
+
+
+def cut_reason(folder: Path) -> str:
+    """'ratelimited' or 'apierror' for a run that is not a run of the arm, else ''."""
     text = str(_read(folder, "claude_run.json").get("result_text") or "").lower()
-    return any(k in text for k in _LIMITED)
+    if any(k in text for k in _LIMITED):
+        return "ratelimited"
+    if text.lstrip().startswith("api error:") and any(k in text for k in _UNREACHED):
+        return "apierror"
+    return ""
+
+
+def cut_off(folder: Path) -> bool:
+    """A run the subscription's usage limit stopped, or one the API never
+    reached, is not a run of the arm: it is left out of every table (exp1 lost
+    four runs to the limit, exp3 28 to a DNS outage)."""
+    return bool(cut_reason(folder))
 
 
 def rows(root: Path) -> list[dict]:

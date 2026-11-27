@@ -93,6 +93,17 @@ weekly = make("hinged-box", "c", "r1",
               result_text="You've hit your weekly limit · resets Dec 1 at 4am (America/Toronto)")
 check("a run cut by the WEEKLY limit is cut too (21 exp3 runs started after one)",
       experiment.cut_off(weekly) and experiment.reset_time(weekly).startswith("resets Dec 1"))
+dns = make("hinged-box", "c", "r2", result_text=(
+    "API Error: Can't reach the API server \u2014 check your internet or DNS (ENOTFOUND)"))
+old_cli = make("hinged-box", "c", "r3", result_text=(
+    "API Error: 400 Claude Code 2.1.241 does not support this model; version 2.1.280 "
+    "or newer is required."))
+own = make("hinged-box", "c", "r4", result_text="Done. The server was overloaded with parts, so I merged two.")
+check("a run the API never reached is cut (28 exp3 runs, DNS down), and says why",
+      experiment.cut_reason(dns) == "apierror" and experiment.cut_reason(old_cli) == "apierror",
+      (experiment.cut_reason(dns), experiment.cut_reason(old_cli)))
+check("  ...but a run that says 'overloaded' in its own words is a run",
+      not experiment.cut_off(own) and experiment.cut_reason(weekly) == "ratelimited")
 import shutil as _sh  # noqa: E402
 _sh.rmtree(weekly.parent)
 check("reset_time quotes when it resets", experiment.reset_time(cut).startswith("resets 3am"),
@@ -175,4 +186,4 @@ check("the sensitivity drops only the named item",
 md = analyze.markdown(a)
 check("the table shows full sheets and overclaims", "| 0/3 | 3/3 |" in md, md)
 
-raise SystemExit(report(min_checks=22))
+raise SystemExit(report(min_checks=24))
