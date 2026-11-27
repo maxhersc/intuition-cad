@@ -214,9 +214,12 @@ schemas) and its one-call-per-operation turns cost the most.
 - **Robot arm: kernel-python's second run declared two joints backwards**
   (`joint(component_one, component_two)`, where the first named part moves). So
   there was no joint chain, and 5 items could not be measured.
-- **Quad frame: `strap-slots` failed in 5 of 16 runs.** The agents cut the strap
-  slots where the arms lie on the plate, so a strap could not pass. The scorer
-  found this functional defect correctly.
+- **Quad frame: `strap-slots` failed in 5 of 16 runs: the scorer found no
+  16 × 3 mm opening on the bottom plate's underside.** The cause is not
+  established. An earlier draft of this report said the arms covered the
+  slots. They do not in the run checked, and the check only reads the
+  plate's own material. A later check (`clear_of: all`, exp2) also tests
+  other parts.
 
 ### Self-verification
 
