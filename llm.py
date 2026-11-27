@@ -1442,6 +1442,9 @@ KERNEL_SCRIPT_GLOBALS = frozenset({
     "rename_body", "body_names", "bbox", "param", "genus", "log", "face_xy",
     "face_xz", "round_loop", "cap_face", "flat_faces", "pick_edges",
     "one_solid",
+    # The research arms' entry points (CAD_RESEARCH.md): the harness calls
+    # them; no catalog action or prompt names them.
+    "geom_program", "geom_file_breps", "plus",
 })
 
 
