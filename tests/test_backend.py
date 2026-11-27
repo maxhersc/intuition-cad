@@ -156,7 +156,8 @@ with on_kernel():
     try:
         fusion_actions.render(fusion_actions._BY_ID["hinge"],
                               {"base_body": "A", "lid_body": "B",
-                               "edge": "max_y", "pin_dia_mm": 4})
+                               "edge": "max_y", "pin_dia_mm": 4,
+                               "clearance_mm": 0.35})
         said = ""
     except fusion_actions.ActionError as exc:
         said = str(exc)
@@ -381,7 +382,7 @@ try:
         check("a revert carries its baseline unchanged",
               kind == "revert" and fields == {"timeline_marker": 3,
                                               "param_names": ["h"],
-                                              "design_name": "Intuition CAD"}, fields)
+                                              "design_name": "Athena"}, fields)
         llm.ensure_fusion_ready()
         check("being ready means STARTING the kernel, not checking a file",
               fake.started == 1)

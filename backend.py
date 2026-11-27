@@ -29,7 +29,10 @@ FUSION_REMOVED = "2026-11-11"
 #: What a person may type, or a front end may send, for the CAD. The first
 #: word is the one the terminal shows.
 WORDS: dict[str, tuple[str, ...]] = {
-    KERNEL: ("athena", "kernel", "native", "own", "builtin", "built-in"),
+    # The product's own name says its own CAD too; the rename to Intuition
+    # CAD (426a3a9) changed the test and not this list.
+    KERNEL: ("athena", "intuition", "intuition cad", "intuitioncad", "kernel",
+             "native", "own", "builtin", "built-in"),
     FUSION: ("fusion", "fusion360", "autodesk"),
 }
 
