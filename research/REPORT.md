@@ -242,6 +242,46 @@ the most, build123d the least.
      on the agents.
    - **Holes on B-spline faces** (a mirrored cylinder) were not seen as holes.
 
+### Rescored with the B-spline scorer, and without the ambiguous items (2026-11-27)
+
+The scorer now reads planes, circles and cones made of B-splines (FIX_PLAN B2).
+Both experiments were rescored with it: **no run's result changed**, so the
+tables above stand. `research/analyze.py` now also prints full-sheet passes,
+`done` claimed on a failed sheet, and the same table without the two items
+whose brief reads two ways (hinged-box `hinge-axis`, robot arm `reach`).
+That view is for sensitivity only: it shows the ranking does not hinge on
+those items, not that the arms are better than §4 says.
+
+exp1, without the ambiguous items:
+
+| arm | hinged-box | quad-frame | robot-arm | pooled (95% CI) | full sheet | done, sheet failed |
+|---|---|---|---|---|---|---|
+| b123d-python | 0.83 / 0.83 | 1.00 / 1.00 | 1.00 / 1.00 | 0.94 (0.94–0.94) | 4/6 | 2/6 |
+| build123d-mcp | 0.67 / 0.83 | 1.00 / 1.00 | — | 0.88 (0.83–0.92) | 2/4 | 2/4 |
+| freecad-python | 0.83 / 0.67 | 1.00 / 1.00 | 1.00 / 1.00 | 0.92 (0.89–0.94) | 4/6 | 2/6 |
+| geom-feedback | 0.83 | 1.00 / 1.00 | 1.00 / 1.00 | 0.94 (0.94–0.94) | 4/5 | 1/5 |
+| geom-layout | 0.50 | 1.00 / 1.00 | 1.00 / 1.00 | 0.83 (0.83–0.83) | 4/5 | 1/5 |
+| geom-python | 0.67 / 0.67 | 1.00 / 1.00 | 1.00 / 1.00 | 0.89 (0.89–0.89) | 4/6 | 2/6 |
+| kernel-python | 0.33 / 0.50 | 1.00 / 1.00 | 1.00 / 0.44 | 0.71 (0.59–0.83) | 3/6 | 3/6 |
+| typed | 0.50 / 0.67 | 1.00 / 1.00 | 1.00 / 1.00 | 0.86 (0.83–0.89) | 4/6 | 2/6 |
+
+exp2, without the ambiguous items:
+
+| arm | hinged-box | quad-frame-open | robot-arm-4 | pooled (95% CI) | full sheet | done, sheet failed |
+|---|---|---|---|---|---|---|
+| b123d-python | 0.83 / 0.67 / 0.83 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 0.93 (0.89–0.94) | 6/9 | 3/9 |
+| build123d-mcp | 0.67 / 0.67 / 0.83 | 0.89 / 1.00 / 0.89 | — | 0.82 (0.78–0.88) | 1/6 | 5/6 |
+| freecad-gate | 0.67 / 0.83 / 0.67 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 0.90 | 0.90 (0.87–0.93) | 5/9 | 4/9 |
+| freecad-plus | 0.83 / 0.67 / 0.83 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 0.93 (0.89–0.94) | 6/9 | 3/9 |
+| freecad-python | 0.50 / 0.67 / 0.83 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 0.89 (0.83–0.94) | 6/9 | 3/9 |
+| freecad-sim | 0.67 / 0.67 / 0.67 | 1.00 / 1.00 / 1.00 | 1.00 / 1.00 / 1.00 | 0.89 (0.89–0.89) | 6/9 | 3/9 |
+
+The order holds. In exp2, b123d-python and freecad-plus lead at 0.93 and the
+competitor trails at 0.82. In exp1, typed (0.86) is below b123d-python,
+geom-feedback, freecad-python and geom-python (0.89–0.94) and above
+geom-layout (0.83) and kernel-python (0.71). Every arm still says `done` on
+some failed sheets.
+
 ## 5. Which approach performed best
 
 - **Best:** a whole-design program in a library the model already knows.

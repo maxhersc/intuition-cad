@@ -4,6 +4,24 @@
 whole. Results are in `research/REPORT.md`, the method in `CAD_RESEARCH.md`,
 related work in `research/related_work.md`.*
 
+## Progress (2026-11-27)
+
+Done, each with tests and a break-on-purpose run:
+
+| Item | Commit | What |
+|---|---|---|
+| P2 | 914df58 | D5 silent when two parts hold bodies or a joint links parts; D1 counts a tangent edge as a fillet (kernel: filleted box 8, box/cylinder/hole/chamfer 0) |
+| P3, P4 | 61a6ee5 | `hinge` / `pin_socket` require `clearance_mm` (`Slot.replay_default` keeps old recipes building); joint slots say which part MOVES, `moving=` / `fixed=` aliases; `tests/test_fit_and_joint_slots.py` |
+| P6 | 5029139 | both `test_backend` failures came from the rename 426a3a9 (fail on base 60a9fec too): test fixed for the revert name, `backend.WORDS` learned "intuition" |
+| P5 | (no code) | live probe, Sonnet via `claude -p`, product server: the compact prompt arrives whole (last sentence quoted, not truncated), and `done` / `give_up` / `expect` / joint / clearance rules are read from the tool descriptions. $0.21 |
+| B2 | 939db9c | `is_flat`, `circle_of`, `cone_about` in `benchmark/measure.py`; every fixture scored again as its B-spline twin (14 twins failed before) |
+| B3 | fc659a6 | BENCHMARK.md §3 says how B-spline faces are read; the other approximations were already in §3.1–3.2 |
+| B4, B5, B6 code | a08882f | limit hold + reset words, `--retry-cut`, `build123d-mcp-checks` arm (not run), table widths; analyze: full sheets, overclaims, sensitivity; `tests/test_experiment.py` |
+| Housekeeping | e067612 | CLAUDE.md Layout line |
+
+Not done: B7 (competitor joint records, low priority); P7, P8, B1 and R1–R5
+wait for the owner (§6 step 3).
+
 ## 0. Where things are (read first)
 
 **Checkout and branch**
