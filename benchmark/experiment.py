@@ -34,7 +34,7 @@ if str(ROOT) not in sys.path:
 SHEETS = ROOT / "benchmark" / "sheets"
 ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
         "geom-layout", "geom-feedback", "b123d-python", "build123d-mcp",
-        "freecad-sim", "freecad-plus", "freecad-gate")
+        "freecad-sim", "freecad-plus", "freecad-gate", "build123d-mcp-checks")
 
 #: The third-party competitor, run as it ships (CAD_RESEARCH.md): its own MCP
 #: server, its own tools and prompt, nothing of Intuition CAD's.
@@ -44,6 +44,15 @@ COMPETITOR_BIN = os.environ.get(
 COMPETITOR_LINE = ("You design parts with the tools of a CAD kernel. Units are "
                    "millimetres. Build the part the user describes with the tools, "
                    "and export it when it is finished.")
+#: The competitor with the one thing our harness adds that it lacks: being
+#: told to declare checkable requirements and measure them before finishing
+#: (REPORT §5: our build123d arm beat it, and the prompt and the gate were not
+#: separated). Its tools are unchanged; there is no gate, only the words.
+COMPETITOR_CHECKS = COMPETITOR + "-checks"
+CHECKS_LINE = (" Before building, write down the brief's checkable requirements, "
+               "each with its number and tolerance. Before exporting, measure "
+               "every one with the tools and fix what fails; if one cannot be "
+               "met, say which and why.")
 COMPETITOR_TAIL = ("\n\nWhen the design is finished, give every separate body its own "
                    "name with show(), then export them all together as one STEP file: "
                    "call `export` with filename \"final.step\", format \"step\" and "
@@ -87,9 +96,10 @@ def system_prompt(arm: str, prompt: str = "full") -> str:
     return benchmark_launch.SYSTEM_LINE + "\n\n" + text
 
 
-def _competitor(brief_text, model, folder, max_turns, max_seconds):
+def _competitor(brief_text, model, folder, max_turns, max_seconds, checks=False):
     """One run of the third-party server, with the same client flags and the
-    same tools-only gate as `benchmark_launch.launch`."""
+    same tools-only gate as `benchmark_launch.launch`. *checks* adds
+    `CHECKS_LINE` to its one-line prompt (arm `build123d-mcp-checks`)."""
     import shutil
     from datetime import datetime
 
@@ -102,8 +112,9 @@ def _competitor(brief_text, model, folder, max_turns, max_seconds):
     config_path = folder / "mcp.json"
     config_path.write_text(json.dumps(config, indent=2) + "\n")
     claude = shutil.which("claude")
-    command = baseline_run.build_command(claude, model_id, config_path, COMPETITOR_LINE,
-                                         max_turns, server_name="build123d")
+    command = baseline_run.build_command(
+        claude, model_id, config_path, COMPETITOR_LINE + (CHECKS_LINE if checks else ""),
+        max_turns, server_name="build123d")
     env = {k: v for k, v in os.environ.items() if k not in baseline_run.SCRUBBED_ENV}
     seen: dict = {}
     prefix = "mcp__build123d__"
@@ -136,7 +147,8 @@ def _competitor(brief_text, model, folder, max_turns, max_seconds):
         shutil.copy(final, folder / "part.step")
     reported = run.result or {}
     record = {"schema": 1, "run_dir": str(folder), "started": started,
-              "route": "competitor:build123d-mcp", "requested_model": model_id,
+              "route": "competitor:build123d-mcp" + ("+checks" if checks else ""),
+              "requested_model": model_id,
               "model_seen": seen.get("model", ""), "tools_seen": seen.get("tools", []),
               "claude_version": baseline_run.claude_version(claude),
               "stopped": run.stopped, "refused": run.stopped if run.stopped.startswith("refused") else "",
@@ -154,15 +166,63 @@ def _competitor(brief_text, model, folder, max_turns, max_seconds):
     return run
 
 
+#: Set once a run comes back cut by the usage limit: every run after it would
+#: be cut too, so none is started and each is said to be HELD (B5).
+_STOP = threading.Event()
+
+
+def _limit_hit(brief, arm, folder) -> bool:
+    if not cut_off(folder):
+        return False
+    first = not _STOP.is_set()
+    _STOP.set()
+    say(f"LIMIT {brief}/{arm}/{folder.name}: stopped by the usage limit; left out")
+    if first:
+        say(f"LIMIT no more runs start. {reset_time(folder) or 'The reset time was not given.'} "
+            f"Rerun the same command with --retry-cut after it.")
+    return True
+
+
+def reset_time(folder: Path) -> str:
+    """The limit message's own words about when it resets, or ''."""
+    import re
+    text = str(_read(folder, "claude_run.json").get("result_text") or "")
+    m = re.search(r"resets?\b[^\n.|]*", text, re.I)
+    return m.group(0).strip() if m else ""
+
+
+def move_cut(root: Path) -> list[Path]:
+    """Move every limit-cut run folder to `<root>_excluded/ratelimited/`, so
+    the next `run` starts it again. Returns where each went."""
+    moved = []
+    for brief, arm, folder in folders(root):
+        if not cut_off(folder):
+            continue
+        dest = root.parent / f"{root.name}_excluded" / "ratelimited" / brief / arm / folder.name
+        k = 1
+        while dest.exists():
+            k += 1
+            dest = dest.with_name(f"{folder.name}-{k}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        folder.rename(dest)
+        moved.append(dest)
+    return moved
+
+
 def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
     import benchmark_launch
-    if arm == COMPETITOR:
+    if _STOP.is_set():
+        say(f"HELD  {brief}/{arm}/{folder.name}: the usage limit was hit; not started")
+        return
+    if arm in (COMPETITOR, COMPETITOR_CHECKS):
         if folder.exists() and any(folder.iterdir()):
             say(f"skip  {brief}/{arm}/{folder.name} (already run)")
             return
         say(f"start {brief}/{arm}/{folder.name}")
         try:
-            r = _competitor(briefs()[brief], model, folder, max_turns, max_seconds)
+            r = _competitor(briefs()[brief], model, folder, max_turns, max_seconds,
+                            checks=arm == COMPETITOR_CHECKS)
+            _limit_hit(brief, arm, folder)
             say(f"end   {brief}/{arm}/{folder.name}: stopped={r.stopped or 'ended'} turns={r.turns}")
         except Exception as exc:   # noqa: BLE001
             say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
@@ -183,8 +243,7 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
     except Exception as exc:   # noqa: BLE001 — one run's refusal never stops the rest
         say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")
         return
-    if cut_off(folder):
-        say(f"LIMIT {brief}/{arm}/{folder.name}: stopped by the usage limit; left out")
+    _limit_hit(brief, arm, folder)
     say(f"end   {brief}/{arm}/{folder.name}: stopped={result.stopped or 'ended'} "
         f"turns={result.turns} {result.elapsed:.0f}s refused={result.refused or '-'}")
 
@@ -198,6 +257,9 @@ def run(args) -> int:
     for a in args.arms:
         if a not in ARMS:
             raise SystemExit(f"no arm {a!r}: {ARMS}")
+    if args.retry_cut:
+        for dest in move_cut(root):
+            say(f"moved a limit-cut run aside to rerun it: {dest}")
     jobs = [(b, a, root / b / a / f"r{k}") for k in range(1, args.reps + 1)
             for b in args.briefs for a in args.arms]
     say(f"{len(jobs)} run(s), {args.parallel} at a time, model {args.model}")
@@ -324,7 +386,9 @@ def table(args) -> int:
     groups: dict[tuple, list[dict]] = {}
     for r in data:
         groups.setdefault((r["brief"], r["arm"]), []).append(r)
-    head = (f"{'brief':<13}{'arm':<16}{'n':>2} {'items passed':>15} {'sheet':>6} "
+    bw = max([13] + [len(r["brief"]) + 1 for r in data])
+    aw = max([16] + [len(r["arm"]) + 1 for r in data])
+    head = (f"{'brief':<{bw}}{'arm':<{aw}}{'n':>2} {'items passed':>15} {'sheet':>6} "
             f"{'done':>5} {'done&fail':>9} {'built':>6} {'min':>6} {'Mtok':>6}")
     print(head)
     print("-" * len(head))
@@ -338,7 +402,7 @@ def table(args) -> int:
         built = sum(r["built"] for r in rs)
         mins = statistics.mean([(r["elapsed_s"] or 0) / 60 for r in rs])
         toks = statistics.mean([(r["tokens_total"] or 0) / 1e6 for r in rs])
-        print(f"{brief:<13}{arm:<16}{len(rs):>2} {mean:>9.2f}{spread:>6} {sheet:>4}/{len(rs)} "
+        print(f"{brief:<{bw}}{arm:<{aw}}{len(rs):>2} {mean:>9.2f}{spread:>6} {sheet:>4}/{len(rs)} "
               f"{done:>3}/{len(rs)} {overclaim:>7}/{len(rs)} {built:>4}/{len(rs)} "
               f"{mins:>6.1f} {toks:>6.2f}")
     return 0
@@ -358,6 +422,9 @@ def main(argv=None) -> int:
     r.add_argument("--max-seconds", type=float, default=2700)
     r.add_argument("--prompt", choices=("full", "compact"), default="full",
                    help="compact: exp2's short shared prompt for every arm")
+    r.add_argument("--retry-cut", action="store_true",
+                   help="move runs the usage limit cut to <root>_excluded/ratelimited "
+                        "first, so they run again")
     s = sub.add_parser("score")
     s.add_argument("--root", required=True)
     s.add_argument("--force", action="store_true")

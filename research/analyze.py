@@ -25,13 +25,29 @@ from benchmark.experiment import rows  # noqa: E402
 SEED = 20261126
 B = 10000
 
+#: Items whose brief reads two ways (REPORT §5, FIX_PLAN B1): every arm built
+#: the other reading. Dropped for the SENSITIVITY table only, never the main one.
+AMBIGUOUS = ("hinged-box|hinge-axis", "robot-arm|reach", "robot-arm-4|reach")
+
 
 def frac(r):
     return r["items_passed"] / r["items_scored"] if r["items_scored"] else 0.0
 
 
-def analyse(root: Path) -> dict:
-    data = rows(root)
+def without(r: dict, drop=AMBIGUOUS) -> dict:
+    """*r* rescored with the items in *drop* (`brief|item`) left out."""
+    gone = {k.split("|", 1)[1] for k in drop if k.split("|", 1)[0] == r["brief"]}
+    if not gone:
+        return r
+    kept = {i: v for i, v in r["item_results"].items() if i not in gone}
+    passed = sum(1 for v in kept.values() if v == "pass")
+    scored = sum(1 for v in kept.values() if v in ("pass", "fail", "could_not_measure"))
+    return dict(r, item_results=kept, items_passed=passed, items_scored=scored,
+                sheet_passed=scored > 0 and passed == scored)
+
+
+def analyse(root: Path, drop=()) -> dict:
+    data = [without(r, drop) for r in rows(root)] if drop else rows(root)
     cells = defaultdict(list)
     for r in data:
         cells[(r["arm"], r["brief"])].append(r)
@@ -54,7 +70,8 @@ def analyse(root: Path) -> dict:
         return {"mean": point, "lo": draws[int(0.025 * B)], "hi": draws[int(0.975 * B)],
                 "briefs": bs, "n": sum(len(cells[(arm, b)]) for b in bs)}
 
-    out = {"arms": {}, "cells": {}, "items": {}, "paired_vs_typed": {}}
+    out = {"arms": {}, "cells": {}, "items": {}, "paired_vs_typed": {},
+           "dropped": list(drop)}
     for (arm, brief), rs in cells.items():
         out["cells"][f"{arm}|{brief}"] = {
             "n": len(rs), "fracs": [round(frac(r), 3) for r in rs],
@@ -72,7 +89,14 @@ def analyse(root: Path) -> dict:
                 key = f"{brief}|{item}"
                 out["items"].setdefault(key, {}).setdefault(arm, []).append(res)
     for arm in arms:
-        out["arms"][arm] = {"all": pooled(arm)}
+        rs = [r for b in briefs for r in cells.get((arm, b), [])]
+        out["arms"][arm] = {
+            "all": pooled(arm), "runs": len(rs),
+            # every countable item of the sheet passed
+            "sheet_passed": sum(r["sheet_passed"] for r in rs),
+            # said `done` and the sheet did not pass: the claim the gate exists for
+            "done": sum(r["done"] for r in rs),
+            "overclaim": sum(1 for r in rs if r["done"] and not r["sheet_passed"])}
     # Paired by brief against `typed`, on the briefs both ran.
     for arm in arms:
         if arm == "typed":
@@ -101,15 +125,19 @@ def analyse(root: Path) -> dict:
 
 
 def markdown(a: dict) -> str:
-    lines = ["| arm | " + " | ".join(a["briefs"]) + " | pooled (95% CI) |",
-             "|---|" + "---|" * len(a["briefs"]) + "---|"]
+    lines = ["| arm | " + " | ".join(a["briefs"]) + " | pooled (95% CI) "
+             "| full sheet | done, sheet failed |",
+             "|---|" + "---|" * len(a["briefs"]) + "---|---|---|"]
     for arm in a["arm_list"]:
         row = [arm]
         for b in a["briefs"]:
             c = a["cells"].get(f"{arm}|{b}")
             row.append("—" if not c else " / ".join(f"{x:.2f}" for x in c["fracs"]))
-        p = a["arms"][arm]["all"]
+        d = a["arms"][arm]
+        p = d["all"]
         row.append(f"{p['mean']:.2f} ({p['lo']:.2f}–{p['hi']:.2f})" if p else "—")
+        row.append(f"{d['sheet_passed']}/{d['runs']}")
+        row.append(f"{d['overclaim']}/{d['done']}")
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines)
 
@@ -118,6 +146,10 @@ if __name__ == "__main__":
     root = Path(sys.argv[1])
     result = analyse(root)
     print(markdown(result))
+    print()
+    print("Sensitivity, without " + ", ".join(AMBIGUOUS) + ":")
+    result["sensitivity"] = analyse(root, drop=AMBIGUOUS)
+    print(markdown(result["sensitivity"]))
     print()
     for arm, d in result["paired_vs_typed"].items():
         print(f"{arm:15} vs typed: {d['mean']:+.2f} ({d['lo']:+.2f}..{d['hi']:+.2f}) "

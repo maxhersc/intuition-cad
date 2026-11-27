@@ -1,0 +1,166 @@
+"""The research runner's bookkeeping, on fake run folders (no model, no CAD).
+
+`benchmark/experiment.py` runs `claude -p` per (brief, arm, rep). Its rules
+here each came from a real loss in the 2026-11-26 experiments:
+
+* a run the subscription's usage limit cut is not a run of the arm: left out
+  of every table, and once one is cut no further run starts (two batches lost
+  runs to the limit, and every run started after the first cut was cut too);
+* `--retry-cut` moves cut folders aside so they run again, matching the
+  limit's own words ("session limit"), never the word "limit" alone: a real
+  run that said "joint limit" was once moved by mistake;
+* a run with no score.json is not a zero;
+* the competitor-with-checks arm differs from the competitor by one sentence.
+
+And `research/analyze.py`'s sensitivity view drops the named ambiguous items
+only, and counts full-sheet passes and `done` claims on failed sheets.
+"""
+import contextlib
+import io
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "research"))
+
+from benchmark import experiment  # noqa: E402
+import analyze  # noqa: E402
+
+PASSED, FAILED = [], []
+
+
+def check(label, ok, detail=""):
+    (PASSED if ok else FAILED).append(label)
+    print(("PASS  " if ok else "FAIL  ") + label + (f"  — {detail}" if detail and not ok else ""))
+
+
+def section(title):
+    print(f"\n═══ {title} ═══")
+
+
+def report(min_checks):
+    total = len(PASSED) + len(FAILED)
+    if total < min_checks:
+        print(f"\nRESULT: only {total} assertions ran, floor {min_checks}")
+        return 1
+    print(f"\nRESULT: {'ALL PASSED' if not FAILED else f'{len(FAILED)} FAILED'}  ({total} assertions)")
+    return 0 if not FAILED else 1
+
+
+TMP = Path(tempfile.mkdtemp(prefix="athena-experiment-test-"))
+ROOT = TMP / "exp"
+
+
+def make(brief, arm, rep, result_text="Done.", items=None, done=True, scored=True):
+    f = ROOT / brief / arm / rep
+    f.mkdir(parents=True)
+    (f / "claude_run.json").write_text(json.dumps(
+        {"result_text": result_text, "turns": 10, "elapsed_s": 60, "tokens_total": 1000}))
+    (f / "run_output.json").write_text(json.dumps(
+        {"ended": "done" if done else "not done"}))
+    (f / "part.step").write_text("")
+    if scored:
+        (f / "score.json").write_text(json.dumps({"items": [
+            {"id": k, "result": v, "why": ""} for k, v in (items or {}).items()]}))
+    return f
+
+
+HB = {"outside": "pass", "wall": "pass", "hinge-axis": "fail", "pin-fit": "pass"}
+make("hinged-box", "a", "r1", items=HB)
+make("hinged-box", "a", "r2", items=dict(HB, wall="fail"))
+make("hinged-box", "b", "r1", items=dict(HB, **{"hinge-axis": "pass"}), done=False)
+make("hinged-box", "b", "r2", items=HB, scored=False)
+cut = make("hinged-box", "b", "r3", items=HB,
+           result_text="You've hit your session limit · resets 3am (Europe/London)")
+joint = make("hinged-box", "a", "r3", items=HB,
+             result_text="Set the joint limit to 110 degrees; done.")
+
+section("cut runs and unscored runs are not rows")
+reps = {(r["arm"], r["rep"]) for r in experiment.rows(ROOT)}
+check("a cut run is left out", ("b", "r3") not in reps, reps)
+check("a run with no score.json is left out, not a zero", ("b", "r2") not in reps, reps)
+check("a run that says 'joint limit' is a run", ("a", "r3") in reps, reps)
+check("cut_off reads the limit's words", experiment.cut_off(cut) and not experiment.cut_off(joint))
+check("reset_time quotes when it resets", experiment.reset_time(cut).startswith("resets 3am"),
+      experiment.reset_time(cut))
+
+section("--retry-cut moves only the cut run aside")
+moved = experiment.move_cut(ROOT)
+check("one folder moved", len(moved) == 1, moved)
+check("  ...to <root>_excluded/ratelimited/<brief>/<arm>/<rep>",
+      moved and moved[0] == TMP / "exp_excluded" / "ratelimited" / "hinged-box" / "b" / "r3",
+      moved)
+check("  ...and the joint-limit run stayed", joint.exists())
+check("  ...and the cut folder's place is free for the rerun", not cut.exists())
+make("hinged-box", "b", "r3", result_text="You've hit your session limit · resets 4am")
+again = experiment.move_cut(ROOT)
+check("a second cut of the same rep does not overwrite the first",
+      again and again[0].name == "r3-2" and moved[0].exists(), again)
+
+section("once the limit is hit, no run starts")
+experiment._STOP.clear()
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    hit = experiment._limit_hit("hinged-box", "b", make("hinged-box", "b", "r9",
+                                result_text="You've hit your session limit · resets 5am"))
+    experiment._one("hinged-box", "b", ROOT / "hinged-box" / "b" / "r10", "sonnet", 1, 1)
+said = out.getvalue()
+check("a cut run sets the stop", hit and experiment._STOP.is_set())
+check("  ...says when the limit resets", "resets 5am" in said, said)
+check("  ...and the next run is HELD, not started",
+      "HELD  hinged-box/b/r10" in said and not (ROOT / "hinged-box" / "b" / "r10").exists(), said)
+experiment._STOP.clear()
+
+section("the competitor-with-checks arm is one sentence apart")
+seen = {}
+import baseline_run  # noqa: E402
+real = baseline_run.build_command
+
+
+def capture(claude, model_id, config_path, line, max_turns, server_name=""):
+    seen["line"] = line
+    raise RuntimeError("stop here")
+
+
+baseline_run.build_command = capture
+try:
+    for checks in (False, True):
+        try:
+            experiment._competitor("a brief", "sonnet", TMP / f"comp{checks}", 1, 1, checks=checks)
+        except RuntimeError:
+            pass
+        seen[checks] = seen.pop("line", None)
+finally:
+    baseline_run.build_command = real
+check("the plain competitor gets its own line only", seen[False] == experiment.COMPETITOR_LINE,
+      seen[False])
+check("the checks arm gets that line plus the checks sentence",
+      seen[True] == experiment.COMPETITOR_LINE + experiment.CHECKS_LINE, seen[True])
+check("  ...and it is an arm the runner knows", experiment.COMPETITOR_CHECKS in experiment.ARMS)
+
+section("analysis: sensitivity, full sheets and overclaims")
+for f in (ROOT / "hinged-box" / "b").glob("r9*"):
+    import shutil
+    shutil.rmtree(f)
+a = analyze.analyse(ROOT)
+s = analyze.analyse(ROOT, drop=analyze.AMBIGUOUS)
+check("arm a: 0.67 of items with hinge-axis, 0.83 without",
+      abs(a["arms"]["a"]["all"]["mean"] - (0.75 + 0.5 + 0.75) / 3) < 1e-9
+      and abs(s["arms"]["a"]["all"]["mean"] - (1 + 2 / 3 + 1) / 3) < 1e-9,
+      (a["arms"]["a"]["all"]["mean"], s["arms"]["a"]["all"]["mean"]))
+check("no full sheet with the ambiguous item, two without",
+      a["arms"]["a"]["sheet_passed"] == 0 and s["arms"]["a"]["sheet_passed"] == 2,
+      (a["arms"]["a"], s["arms"]["a"]))
+check("every done of arm a is an overclaim with it, one without",
+      a["arms"]["a"]["overclaim"] == 3 and s["arms"]["a"]["overclaim"] == 1)
+check("arm b passed its sheet and did not say done: no overclaim",
+      a["arms"]["b"]["overclaim"] == 0 and a["arms"]["b"]["sheet_passed"] == 1)
+check("the sensitivity drops only the named item",
+      set(s["items"]) == {"hinged-box|outside", "hinged-box|wall", "hinged-box|pin-fit"},
+      sorted(s["items"]))
+md = analyze.markdown(a)
+check("the table shows full sheets and overclaims", "| 0/3 | 3/3 |" in md, md)
+
+raise SystemExit(report(min_checks=22))
