@@ -123,8 +123,12 @@ python3 -m benchmark.experiment table --root ~/athena-bench/exp1
 
 ## 7. Results
 
-In `research/REPORT.md`. In short: pooled item pass rates 0.67–0.86, with
-build123d, FreeCAD `Part` and geom-feedback highest and typed tools at 0.79. Typed
-tools used 4–6× the tokens of every code arm. Layout-first gave no gain. Every
-run said `done`; 12 of 44 met every countable item. The specified machine briefs
-were at a ceiling for every arm.
+In `research/REPORT.md`: exp1 (44 runs, rescored after the scorer fixes) and
+exp2 (51 runs: freecad-sim, freecad-plus, freecad-gate against freecad-python,
+build123d and the competitor, on the hinged box and the two open briefs).
+
+- Code arms score 0.82–0.87 against typed tools' 0.80, at about 6× fewer tokens.
+- No exp2 aid moved quality beyond noise (0.83–0.86).
+- Agents used `simulate`, never used `require` unforced, and under the gate
+  wrote loose checks or waived real requirements.
+- 34 of 95 runs met every countable item; all 95 said `done`.

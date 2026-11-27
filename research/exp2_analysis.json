@@ -1,0 +1,1265 @@
+{
+ "arms": {
+  "b123d-python": {
+   "all": {
+    "mean": 0.8585858585858586,
+    "lo": 0.8268398268398268,
+    "hi": 0.8744588744588745,
+    "briefs": [
+     "hinged-box",
+     "quad-frame-open",
+     "robot-arm-4"
+    ],
+    "n": 9
+   }
+  },
+  "build123d-mcp": {
+   "all": {
+    "mean": 0.7724867724867726,
+    "lo": 0.7301587301587301,
+    "hi": 0.8201058201058201,
+    "briefs": [
+     "hinged-box",
+     "quad-frame-open"
+    ],
+    "n": 6
+   }
+  },
+  "freecad-gate": {
+   "all": {
+    "mean": 0.8326118326118326,
+    "lo": 0.8066378066378066,
+    "hi": 0.8643578643578643,
+    "briefs": [
+     "hinged-box",
+     "quad-frame-open",
+     "robot-arm-4"
+    ],
+    "n": 9
+   }
+  },
+  "freecad-plus": {
+   "all": {
+    "mean": 0.8585858585858586,
+    "lo": 0.8268398268398268,
+    "hi": 0.8744588744588745,
+    "briefs": [
+     "hinged-box",
+     "quad-frame-open",
+     "robot-arm-4"
+    ],
+    "n": 9
+   }
+  },
+  "freecad-python": {
+   "all": {
+    "mean": 0.8369408369408369,
+    "lo": 0.7950937950937951,
+    "hi": 0.8845598845598845,
+    "briefs": [
+     "hinged-box",
+     "quad-frame-open",
+     "robot-arm-4"
+    ],
+    "n": 9
+   }
+  },
+  "freecad-sim": {
+   "all": {
+    "mean": 0.8268398268398268,
+    "lo": 0.8268398268398268,
+    "hi": 0.8268398268398268,
+    "briefs": [
+     "hinged-box",
+     "quad-frame-open",
+     "robot-arm-4"
+    ],
+    "n": 9
+   }
+  }
+ },
+ "cells": {
+  "b123d-python|hinged-box": {
+   "n": 3,
+   "fracs": [
+    0.714,
+    0.571,
+    0.714
+   ],
+   "mean": 0.6666666666666666,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 2.457222222222222,
+   "mtok": 0.13546166666666667,
+   "turns": 8,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "build123d-mcp|hinged-box": {
+   "n": 3,
+   "fracs": [
+    0.571,
+    0.571,
+    0.714
+   ],
+   "mean": 0.6190476190476191,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 1.4100000000000001,
+   "mtok": 0.202699,
+   "turns": 6.666666666666667,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-gate|hinged-box": {
+   "n": 3,
+   "fracs": [
+    0.571,
+    0.714,
+    0.571
+   ],
+   "mean": 0.6190476190476191,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 3.9066666666666667,
+   "mtok": 0.35892666666666667,
+   "turns": 15,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-plus|hinged-box": {
+   "n": 3,
+   "fracs": [
+    0.714,
+    0.571,
+    0.714
+   ],
+   "mean": 0.6666666666666666,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 4.126111111111111,
+   "mtok": 0.41151366666666667,
+   "turns": 15,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-python|hinged-box": {
+   "n": 3,
+   "fracs": [
+    0.429,
+    0.571,
+    0.714
+   ],
+   "mean": 0.5714285714285714,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 3.575555555555556,
+   "mtok": 0.3258416666666667,
+   "turns": 13.666666666666666,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-sim|hinged-box": {
+   "n": 3,
+   "fracs": [
+    0.571,
+    0.571,
+    0.571
+   ],
+   "mean": 0.5714285714285714,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 4.503888888888889,
+   "mtok": 0.3676446666666667,
+   "turns": 15,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "b123d-python|quad-frame-open": {
+   "n": 3,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 3,
+   "built": 3,
+   "done": 3,
+   "overclaim": 0,
+   "minutes": 2.8833333333333333,
+   "mtok": 0.11257733333333333,
+   "turns": 7.333333333333333,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "build123d-mcp|quad-frame-open": {
+   "n": 3,
+   "fracs": [
+    0.889,
+    1.0,
+    0.889
+   ],
+   "mean": 0.9259259259259259,
+   "sheet_passed": 1,
+   "built": 3,
+   "done": 3,
+   "overclaim": 2,
+   "minutes": 1.5883333333333334,
+   "mtok": 0.17197533333333334,
+   "turns": 5.333333333333333,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-gate|quad-frame-open": {
+   "n": 3,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 3,
+   "built": 3,
+   "done": 3,
+   "overclaim": 0,
+   "minutes": 3.65,
+   "mtok": 0.2941276666666667,
+   "turns": 14,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-plus|quad-frame-open": {
+   "n": 3,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 3,
+   "built": 3,
+   "done": 3,
+   "overclaim": 0,
+   "minutes": 2.9622222222222225,
+   "mtok": 0.20416833333333334,
+   "turns": 10.666666666666666,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-python|quad-frame-open": {
+   "n": 3,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 3,
+   "built": 3,
+   "done": 3,
+   "overclaim": 0,
+   "minutes": 3.338888888888889,
+   "mtok": 0.16259466666666667,
+   "turns": 10.333333333333334,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-sim|quad-frame-open": {
+   "n": 3,
+   "fracs": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "mean": 1.0,
+   "sheet_passed": 3,
+   "built": 3,
+   "done": 3,
+   "overclaim": 0,
+   "minutes": 3.01,
+   "mtok": 0.15382200000000001,
+   "turns": 9,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "b123d-python|robot-arm-4": {
+   "n": 3,
+   "fracs": [
+    0.909,
+    0.909,
+    0.909
+   ],
+   "mean": 0.9090909090909091,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 4.396111111111111,
+   "mtok": 0.19175,
+   "turns": 6.333333333333333,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-gate|robot-arm-4": {
+   "n": 3,
+   "fracs": [
+    0.909,
+    0.909,
+    0.818
+   ],
+   "mean": 0.8787878787878788,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 5.835,
+   "mtok": 0.6738103333333333,
+   "turns": 17.666666666666668,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-plus|robot-arm-4": {
+   "n": 3,
+   "fracs": [
+    0.909,
+    0.909,
+    0.909
+   ],
+   "mean": 0.9090909090909091,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 4.4061111111111115,
+   "mtok": 0.420842,
+   "turns": 13,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-python|robot-arm-4": {
+   "n": 3,
+   "fracs": [
+    1.0,
+    0.909,
+    0.909
+   ],
+   "mean": 0.9393939393939393,
+   "sheet_passed": 1,
+   "built": 3,
+   "done": 3,
+   "overclaim": 2,
+   "minutes": 4.865,
+   "mtok": 0.376824,
+   "turns": 11,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  },
+  "freecad-sim|robot-arm-4": {
+   "n": 3,
+   "fracs": [
+    0.909,
+    0.909,
+    0.909
+   ],
+   "mean": 0.9090909090909091,
+   "sheet_passed": 0,
+   "built": 3,
+   "done": 3,
+   "overclaim": 3,
+   "minutes": 4.227777777777778,
+   "mtok": 0.29241233333333333,
+   "turns": 9,
+   "stopped": [
+    "",
+    "",
+    ""
+   ]
+  }
+ },
+ "items": {
+  "hinged-box|outside": {
+   "b123d-python": [
+    "pass",
+    "fail",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "fail",
+    "pass"
+   ],
+   "freecad-plus": [
+    "fail",
+    "fail",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "fail",
+    "fail"
+   ],
+   "freecad-sim": [
+    "fail",
+    "fail",
+    "fail"
+   ]
+  },
+  "hinged-box|wall": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "hinged-box|three-bodies": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "hinged-box|hinge-axis": {
+   "b123d-python": [
+    "fail",
+    "fail",
+    "fail"
+   ],
+   "build123d-mcp": [
+    "fail",
+    "fail",
+    "fail"
+   ],
+   "freecad-gate": [
+    "fail",
+    "fail",
+    "fail"
+   ],
+   "freecad-plus": [
+    "fail",
+    "fail",
+    "fail"
+   ],
+   "freecad-python": [
+    "fail",
+    "fail",
+    "fail"
+   ],
+   "freecad-sim": [
+    "fail",
+    "fail",
+    "fail"
+   ]
+  },
+  "hinged-box|pin-fit": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "fail",
+    "fail",
+    "pass"
+   ],
+   "freecad-gate": [
+    "fail",
+    "pass",
+    "fail"
+   ],
+   "freecad-plus": [
+    "pass",
+    "fail",
+    "pass"
+   ],
+   "freecad-python": [
+    "fail",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "fail",
+    "pass",
+    "pass"
+   ]
+  },
+  "hinged-box|opens": {
+   "b123d-python": [
+    "fail",
+    "pass",
+    "fail"
+   ],
+   "build123d-mcp": [
+    "fail",
+    "pass",
+    "fail"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "fail"
+   ],
+   "freecad-python": [
+    "fail",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "hinged-box|closes": {
+   "b123d-python": [
+    "pass",
+    "fail",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "fail",
+    "pass"
+   ],
+   "freecad-gate": [
+    "fail",
+    "pass",
+    "fail"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "fail",
+    "fail",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "fail",
+    "fail"
+   ]
+  },
+  "quad-frame-open|parts": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame-open|motor-holes": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame-open|props-apart": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame-open|stack-holes": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame-open|bolted": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame-open|strap-slots": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "fail",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame-open|no-overlap": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame-open|wall": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "fail"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "quad-frame-open|volume": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "build123d-mcp": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|joint-chain": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|base-axis": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|arm-axes": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|reach": {
+   "b123d-python": [
+    "fail",
+    "fail",
+    "fail"
+   ],
+   "freecad-gate": [
+    "fail",
+    "fail",
+    "fail"
+   ],
+   "freecad-plus": [
+    "fail",
+    "fail",
+    "fail"
+   ],
+   "freecad-python": [
+    "pass",
+    "fail",
+    "fail"
+   ],
+   "freecad-sim": [
+    "fail",
+    "fail",
+    "fail"
+   ]
+  },
+  "robot-arm-4|servos": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|servo-drives-joint": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|no-collision": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|rest-interference": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "fail"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|wall": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|print-bed": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  },
+  "robot-arm-4|base-footprint": {
+   "b123d-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-gate": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-plus": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-python": [
+    "pass",
+    "pass",
+    "pass"
+   ],
+   "freecad-sim": [
+    "pass",
+    "pass",
+    "pass"
+   ]
+  }
+ },
+ "paired_vs_typed": {},
+ "briefs": [
+  "hinged-box",
+  "quad-frame-open",
+  "robot-arm-4"
+ ],
+ "arm_list": [
+  "b123d-python",
+  "build123d-mcp",
+  "freecad-gate",
+  "freecad-plus",
+  "freecad-python",
+  "freecad-sim"
+ ]
+}
