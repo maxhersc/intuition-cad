@@ -332,6 +332,7 @@ endpoint, kept as an opt-in for the pipeline until its code is deleted.
 | `AI_CAD_VISION_MODEL` | `claude-sonnet-5-5` | The Anthropic model that judges a render. |
 | `AI_CAD_DELEGATE` | — | `1` with `AI_CAD_AGENT=one` is condition B2 (`FRONTIER.md` §6.6): the agent gets a `delegate` tool that hands bounded jobs to cheap workers on copies of the part, and the ledger row is `B2`. Kernel only. |
 | `AI_CAD_AUTHORING` | `program` | How the one agent builds: `program` is one FreeCAD Part program that is the whole design (`program_recipe.py`); `actions` gives back the typed catalog tools and `script`. |
+| `AI_CAD_DESIGN_REVIEW` | — | `1`: the one agent states what a real version of the object has (`intent`) and `done` waits for a `critique` made after looking at the latest build. Off until exp3 measures it. |
 | `AI_CAD_WORKER_MODEL` | `claude-haiku-5-5` | The model `delegate` workers run on. |
 | `AI_CAD_KERNEL_POOL` | `3` | Kernel processes the pool holds: the most `delegate` workers that run at once. |
 | `AI_CAD_AGENT=tree` | — | Condition `T` (`VISION_AGENT_TREE.md`, **Built**): the one agent is the ROOT of a tree of agents, with `spawn`, `message`, `status`, `wait`, `stop`, `collect`, `apply`, `integrate` and `contract` tools. Section leads and workers run in parallel on copies of the part (each holds one pool kernel) and build against a shared contract; budgets are carved out of the parent's. Kernel only. Not tried against a live model. |

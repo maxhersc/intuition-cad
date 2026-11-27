@@ -172,6 +172,56 @@ def authoring() -> str:
     return value if value in AUTHORING else "program"
 
 
+def design_review() -> bool:
+    """`AI_CAD_DESIGN_REVIEW=1`: the agent states what a real one has before
+    building (`intent`), and `done` waits for a `critique` made after looking at
+    the latest build (2026-11-27). Off by default until exp3 measures it."""
+    return os.environ.get("AI_CAD_DESIGN_REVIEW", "").strip() == "1"
+
+
+INTENT_TOOL = {
+    "name": "intent",
+    "description": (
+        "Before building, list what a REAL version of this object has, the way a "
+        "mechanical designer would see it: its mounting and fastening (bosses, "
+        "screw seats, horns, bearing seats), how parts join and move, proportions, "
+        "printable details, finish. 3 to 12 features, each with why. These are "
+        "what your `critique` is checked against. Call again to revise the list."),
+    "input_schema": {"type": "object", "properties": {
+        "features": {"type": "array", "items": {"type": "object", "properties": {
+            "feature": {"type": "string"}, "why": {"type": "string"}},
+            "required": ["feature", "why"]}}},
+        "required": ["features"]}}
+
+CRITIQUE_TOOL = {
+    "name": "critique",
+    "description": (
+        "After LOOKING at the latest build (`look`, or `render`), judge it as a "
+        "mechanical designer would: does it read as the object, are its proportions "
+        "believable, does it have each feature from `intent`? List each issue you "
+        "see and whether you fixed it (fix it, then look and critique again), or "
+        "why it stays. `done` waits for a critique of the design as it stands."),
+    "input_schema": {"type": "object", "properties": {
+        "features": {"type": "array", "description": "Every `intent` feature: present or not, and if not, why",
+                     "items": {"type": "object", "properties": {
+                         "feature": {"type": "string"}, "present": {"type": "boolean"},
+                         "why": {"type": "string"}}, "required": ["feature", "present"]}},
+        "issues": {"type": "array", "description": "What still looks wrong; empty when nothing does",
+                   "items": {"type": "object", "properties": {
+                       "issue": {"type": "string"}, "why_it_stays": {"type": "string"}},
+                       "required": ["issue", "why_it_stays"]}}},
+        "required": ["features", "issues"]}}
+
+_REVIEW_NOTE = """
+DESIGN REVIEW
+- Before the first build, call `intent`: what a real one of these has.
+- After each build that matters, `look` at it and call `critique`: every intent
+  feature present or not, and every issue you still see. Fix what you can and
+  look again. `done` is refused until the latest build has been looked at and
+  critiqued.
+"""
+
+
 _BUILD_ACTIONS = """- Build with the action tools. Each one is a single guarded operation: it either
   happens or it is refused and the part is unchanged, and a refusal says why.
   Copy body names exactly. Every length is mm. Give `why` (one short line) so the
@@ -202,8 +252,13 @@ _NO_ACTION = """- When NO action fits (a feature the catalog does not have), `sc
 def system_text(mode: str | None = None) -> str:
     """The system prompt for the authoring mode in force."""
     mode = mode or authoring()
+    note = _REVIEW_NOTE if design_review() else ""
     if mode == "actions":
-        return SYSTEM
+        return SYSTEM + note
+    return _program_system() + note
+
+
+def _program_system() -> str:
     return (SYSTEM.replace(_BUILD_ACTIONS, _BUILD_PROGRAM).replace(_NO_ACTION, "")
             .replace("- To change a part that already exists, use `rewind` (numbers on the recipe, then\n"
                      "  a replay) rather than building a second copy.\n",
@@ -488,9 +543,10 @@ def tools(mode: str | None = None) -> list[dict]:
     plus `program`. `actions`: the core tools plus one tool per catalog action,
     as before 2026-11-27."""
     mode = mode or authoring()
+    review = [INTENT_TOOL, CRITIQUE_TOOL] if design_review() else []
     if mode == "actions":
-        return core_tools() + action_tools()
-    return [t for t in core_tools() if t["name"] != "script"] + [program_tool()]
+        return core_tools() + review + action_tools()
+    return [t for t in core_tools() if t["name"] != "script"] + review + [program_tool()]
 
 
 # ─── the run ────────────────────────────────────────────────────────────────
@@ -525,6 +581,11 @@ class _Run:
         self.finished = False
         self.refusals = 0
         self.picture = None
+        # The design review (`design_review()`): how many builds have
+        # succeeded, which one was last looked at and last critiqued.
+        self.intent: list[dict] | None = None
+        self.builds = self.looked_at = self.critiqued_at = 0
+        self.critique_record: dict | None = None
         self.settled: list = []
         #: The acceptance list, the same list object the context and the
         #: session hold, so what is declared is what is saved.
@@ -590,7 +651,60 @@ class _Run:
         if not path.exists():
             return f"No picture: {reply.get('error') or 'the CAD drew none'}", True
         self.picture = path
+        self.saw_picture()
         return f"The part from the {view}, as it stands.", False
+
+    def saw_picture(self):
+        """The latest build has been looked at (`look`, or the MCP `render`)."""
+        self.looked_at = self.builds
+
+    def built(self):
+        self.builds += 1
+
+    def intent_(self, args):
+        features = args.get("features")
+        if not isinstance(features, list) or not 3 <= len(features) <= 12 or not all(
+                isinstance(f, dict) and str(f.get("feature") or "").strip()
+                and str(f.get("why") or "").strip() for f in features):
+            return ("`intent` takes 3 to 12 features, each {feature, why}: what a real "
+                    "one of these has."), True
+        self.intent = [{"feature": " ".join(str(f["feature"]).split()),
+                        "why": " ".join(str(f["why"]).split())} for f in features]
+        self.run.log(AGENT, {"tool": "intent"}, {"features": self.intent})
+        return ("Intent noted: " + "; ".join(f["feature"] for f in self.intent)
+                + ". Build it, look at it, and critique it against this list."), False
+
+    def critique(self, args):
+        if not self.builds:
+            return "There is nothing built to critique yet.", True
+        if self.looked_at != self.builds:
+            return ("Look at the design as it stands first (`look`): the critique is "
+                    "of what you see, after your last build."), True
+        features, issues = args.get("features"), args.get("issues")
+        if not isinstance(features, list) or not isinstance(issues, list):
+            return "`critique` takes `features` and `issues` (lists).", True
+        said = {" ".join(str(f.get("feature") or "").split()).lower(): f
+                for f in features if isinstance(f, dict)}
+        missing = [f["feature"] for f in (self.intent or [])
+                   if f["feature"].lower() not in said]
+        if missing:
+            return ("Say for every intent feature whether it is present: missing "
+                    + "; ".join(missing) + "."), True
+        absent = [k for k, f in said.items() if f.get("present") is False
+                  and not str(f.get("why") or "").strip()]
+        if absent:
+            return ("A feature that is not present needs `why`: " + "; ".join(absent)
+                    + ". Or build it and look again."), True
+        if any(not isinstance(i, dict) or not str(i.get("issue") or "").strip()
+               or not str(i.get("why_it_stays") or "").strip() for i in issues):
+            return "Each issue needs `issue` and `why_it_stays`.", True
+        self.critiqued_at = self.builds
+        self.critique_record = {"features": features, "issues": issues, "build": self.builds}
+        self.run.log(AGENT, {"tool": "critique"}, self.critique_record)
+        present = sum(1 for f in features if isinstance(f, dict) and f.get("present"))
+        return (f"Critique noted: {present}/{len(features)} intent features present, "
+                f"{len(issues)} issue(s) left. Fix what you can; `done` accepts this "
+                f"critique until the next build."), False
 
     def take_picture(self):
         """The picture `look` just drew, once: it goes into that tool result."""
@@ -664,6 +778,13 @@ class _Run:
         give_up, bad = acceptance.parse_give_up(args.get("give_up"))
         if bad:
             return "`done` REFUSED: " + "; ".join(bad) + ".", True
+        if design_review() and self.builds and self.critiqued_at != self.builds:
+            self.refusals += 1
+            return ("`done` REFUSED: the design as it stands has not been critiqued. "
+                    "`look` at it, then `critique` it against your `intent` list."
+                    if self.intent else
+                    "`done` REFUSED: state what a real one has with `intent`, then "
+                    "`look` at the design and `critique` it."), True
         if self.actions and not self.items:
             return ("`done` REFUSED: this turn built the part and declared no "
                     "acceptance list. Call `accept` with the numbers the "
@@ -699,6 +820,7 @@ class _Run:
         if not ok:
             return f"DID NOT BUILD: {why}", True
         self.actions += len(rewound.changed)
+        self.built()
         return ("Changed the part: " + "; ".join(rewound.lines[:6])
                 + ". " + llm.state_digest(ctx.state) + self.acceptance_line()), False
 
@@ -738,6 +860,7 @@ class _Run:
             self.failures += 1
             return (f"FAILED, and the part is unchanged: {_clip(error)}"), True
         self.actions += 1
+        self.built()
         steps = ctx.plan["steps"]
         steps.append(f"[{action_id}] {why or action.purpose}")
         number = len(steps)
@@ -799,6 +922,7 @@ class _Run:
             self.failures += 1
             return text, True
         self.actions += 1
+        self.built()
         steps = ctx.plan["steps"]
         steps.append(f"[{guarded_script.ACTION}] {why or 'a guarded script'}")
         number = len(steps)
@@ -819,6 +943,9 @@ class _Run:
         why = " ".join(str(args.get("why") or "").split())
         if not code.strip():
             return "`program` needs the whole program as `code`.", True
+        if design_review() and self.intent is None:
+            return ("REFUSED: first say what a real one of these has with `intent`; "
+                    "then build it."), True
         try:
             stated = program_recipe.params(code)
         except program_recipe.ProgramError as exc:
@@ -843,6 +970,7 @@ class _Run:
             return (f"FAILED, and the design is as it was: "
                     f"{_clip(str(error or '').replace('<fusion_script>', '<harness>'))}"), True
         self.actions += 1
+        self.built()
         st = ctx.state or {}
         parts = [c.get("name") for c in st.get("components") or []]
         joints = [j.get("name") for j in st.get("joints") or []]
@@ -885,6 +1013,7 @@ class _Run:
                    "measure": self.measure, "simulate": self.simulate,
                    "look": self.look,
                    "script": self.script, "program": self.program,
+                   "intent": self.intent_, "critique": self.critique,
                    "delegate": self.delegate,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)

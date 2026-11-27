@@ -426,6 +426,8 @@ class AthenaServer(StdioServer):
             why = reply.get("error") or "the design is empty"
             return [text_block(f"no picture: {why}")], True
         data = base64.b64encode(path.read_bytes()).decode("ascii")
+        if slot.state is not None:
+            slot.state.saw_picture()       # the design review's "looked at it"
         return [{"type": "image", "data": data, "mimeType": "image/png"}], False
 
     def tool_error(self, exc: Exception):
