@@ -8616,11 +8616,12 @@ def _replay_entries(entries: list, plan: dict | None, state: dict, *,
                         if n in program_recipe.params(code)}
                 if mine:
                     code = program_recipe.with_params(code, mine)
+                script = program_recipe.script_for(code)
             except program_recipe.ProgramError as exc:
                 return (f"program (recipe step {number}): {exc}", replayed, state)
             args["code"] = code
             entry = {**entry, "args": args}
-            label, script = program_recipe.ACTION, program_recipe.script(code)
+            label = program_recipe.ACTION
         elif guarded:
             # A script step (MAX-45): the code and what it declared, run again
             # with the same postconditions, so a change earlier in the recipe

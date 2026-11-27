@@ -24,11 +24,12 @@ from __future__ import annotations
 import ast
 import math
 import os
+import types
 
 import FreeCAD as App
 import Part
 
-from . import finish, geom, model, plus, sandbox
+from . import finish, geom, model, parts, plus, sandbox
 
 
 class ProgramError(model.KernelError):
@@ -60,6 +61,58 @@ def namespace():
     return names
 
 
+class LibraryPart:
+    """A real part from the parts library, built from its sourced numbers.
+
+    `shape` is the solid in the part's own frame; `interfaces` maps each named
+    interface (a shaft, a seat, a hole) to `origin` and `axis` in that frame;
+    `at(origin, x, z)` is the solid moved so its frame's origin is at `origin`
+    and its x and z axes point along `x` and `z`; `point(name, ...)` and
+    `axis(name, ...)` give an interface after the same move."""
+
+    def __init__(self, spec):
+        self.id = spec.get("id")
+        self.name = spec.get("name")
+        self.shape = parts.build(spec)
+        self.interfaces = {i["name"]: types.SimpleNamespace(
+            origin=App.Vector(*i["origin"]), axis=App.Vector(*i["axis"]),
+            kind=i.get("kind"), dia=i.get("dia")) for i in spec.get("interfaces") or []}
+
+    def _placement(self, origin, x, z):
+        f = plus.Frame(f"{self.id}", tuple(origin), x, z)
+        return f.placement()
+
+    def at(self, origin=(0, 0, 0), x="+X", z="+Z"):
+        moved = self.shape.copy()
+        moved.Placement = self._placement(origin, x, z)
+        return moved
+
+    def point(self, name, origin=(0, 0, 0), x="+X", z="+Z"):
+        return self._placement(origin, x, z).multVec(self._iface(name).origin)
+
+    def axis(self, name, origin=(0, 0, 0), x="+X", z="+Z"):
+        return self._placement(origin, x, z).Rotation.multVec(self._iface(name).axis)
+
+    def _iface(self, name):
+        if name not in self.interfaces:
+            raise ProgramError(f"{self.id} has no interface {name!r}; it has "
+                               f"{', '.join(self.interfaces) or 'none'}")
+        return self.interfaces[name]
+
+    def __repr__(self):
+        return f"LibraryPart({self.id!r}, interfaces {sorted(self.interfaces)})"
+
+
+def _library(specs):
+    def library_part(part_id, length_mm=None):
+        k = part_id if length_mm is None else f"{part_id}@{float(length_mm):g}"
+        if k not in specs:
+            raise ProgramError(f"library_part({part_id!r}) was not resolved before the "
+                               f"program ran: give the id (and length_mm) as literals")
+        return LibraryPart(specs[k])
+    return library_part
+
+
 def _params(code):
     """`P`'s literal numbers, as the harness reads them (program_recipe.params)."""
     try:
@@ -83,9 +136,11 @@ def _params(code):
     return {}
 
 
-def run(code):
+def run(code, parts=None):
     """Replace the design with what *code* builds. Raises (rolling the
-    transaction back) on any error, a refusal by the fence, or no body."""
+    transaction back) on any error, a refusal by the fence, or no body.
+    *parts* holds the library parts the program names, resolved by the harness
+    (`program_recipe.resolve_parts`): the kernel holds no library."""
     code = str(code or "")
     if not code.strip():
         raise ProgramError("the program is empty")
@@ -100,6 +155,7 @@ def run(code):
     m["params"] = {}
     model.set_meta(m)
     names = namespace()
+    names["library_part"] = _library(dict(parts or {}))
     if fenced:
         names = sandbox.sandboxed(names)
     else:

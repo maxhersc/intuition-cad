@@ -144,6 +144,71 @@ def states(entry: dict, name: str) -> bool:
         return False
 
 
-def script(code: str) -> str:
-    """The kernel script that runs *code* as the whole design."""
+#: The program call that brings a real part from the parts library.
+LIBRARY_CALL = "library_part"
+
+
+def library_calls(code: str) -> list[tuple[str, float | None]]:
+    """Every `library_part("id", length_mm=...)` the program makes, as
+    (id, length). The id and the length must be literals: the harness resolves
+    each into numbers before the program runs (the kernel holds no library)."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        raise ProgramError(f"the program does not parse: {exc.msg} (line {exc.lineno})")
+    found: list[tuple[str, float | None]] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == LIBRARY_CALL):
+            continue
+        if not node.args or not (isinstance(node.args[0], ast.Constant)
+                                 and isinstance(node.args[0].value, str)):
+            raise ProgramError(f"{LIBRARY_CALL}() takes the part's id as a literal "
+                               f"string, e.g. {LIBRARY_CALL}(\"towerpro-sg90\") (line {node.lineno})")
+        length = None
+        for kw in node.keywords:
+            if kw.arg == "length_mm":
+                length = _number(kw.value)
+                if length is None:
+                    raise ProgramError(f"{LIBRARY_CALL}(length_mm=) must be a literal "
+                                       f"number (line {node.lineno})")
+        key = (node.args[0].value, length)
+        if key not in found:
+            found.append(key)
+    return found
+
+
+def key(part_id: str, length_mm: float | None) -> str:
+    return part_id if length_mm is None else f"{part_id}@{length_mm:g}"
+
+
+def resolve_parts(code: str, lib=None) -> dict[str, dict]:
+    """The library's numbers for every part the program names, by `key`.
+    Raises ProgramError naming a part the library cannot build."""
+    import parts_library
+    lib = lib or parts_library.library()
+    out = {}
+    for part_id, length in library_calls(code):
+        entry = lib.entries.get(part_id)
+        if entry is None:
+            raise ProgramError(f"the parts library has no {part_id!r}; look the part "
+                               f"up with `part` and use the id it gives")
+        try:
+            out[key(part_id, length)] = parts_library.solid_spec(
+                part_id, entry["revision"], length, lib=lib)
+        except parts_library.PartError as exc:
+            raise ProgramError(str(exc))
+    return out
+
+
+def script(code: str, parts: dict | None = None) -> str:
+    """The kernel script that runs *code* as the whole design, with the
+    library parts it names already resolved into numbers."""
+    if parts:
+        return f"program_run({code!r}, parts={parts!r})"
     return f"program_run({code!r})"
+
+
+def script_for(code: str) -> str:
+    """`script`, resolving the program's library parts first."""
+    return script(code, resolve_parts(code))

@@ -521,8 +521,13 @@ PROGRAM_HELP = (
     "`rib(start_xy, end_xy, h, t, base_z)`, `hole(shape, at, d, depth=None, "
     "axis='-Z')`, `counterbore(shape, at, d, cb_d, cb_depth, depth=None, "
     "axis='-Z')`. State the numbers a person might change in a top-level "
-    "`P = {\"name\": number, ...}`: they become the design's parameters. No "
-    "imports beyond math; no files.")
+    "`P = {\"name\": number, ...}`: they become the design's parameters. "
+    "`library_part(\"towerpro-sg90\")` is a REAL part from the library (find its "
+    "id with `part`): `.shape` in its own frame, `.interfaces` (shaft, seat...: "
+    "origin, axis), `.at(origin, x='+X', z='+Z')` the solid placed there, "
+    "`.point(name, ...)` / `.axis(name, ...)` an interface after the same move. "
+    "Design around it: pockets, bores and mounts sized from it. No imports beyond "
+    "math; no files.")
 
 
 def program_tool() -> dict:
@@ -948,13 +953,14 @@ class _Run:
                     "then build it."), True
         try:
             stated = program_recipe.params(code)
+            kernel_script = program_recipe.script_for(code)
         except program_recipe.ProgramError as exc:
             return f"REFUSED: {exc}", True
         pl.emit("tool", agent="geometryAgent", tool="run_program", step=self.calls)
         pl.emit("script", agent="geometryAgent", code=code)
         before_len = llm.timeline_len(ctx.state)
         before_params = pl._param_names(ctx.state)
-        response = pl.run_script_in_fusion(program_recipe.script(code))
+        response = pl.run_script_in_fusion(kernel_script)
         ok = response.get("status") == "success"
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = llm.format_state_for_prompt(ctx.state)

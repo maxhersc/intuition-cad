@@ -94,6 +94,23 @@ check("a slot change on a program is refused with what to do instead",
 bad = rewind_edit.apply([entry], plan, [{"change": "number", "parameter": "height", "to": 5}])
 check("a number P does not state is refused", isinstance(bad, str), bad)
 
+section("library parts are resolved before the program runs")
+LIB = 'sg = library_part("towerpro-sg90")\nb = library_part("bearing-608")\nsg2 = library_part("towerpro-sg90")\n'
+check("each part the program names, once", pr.library_calls(LIB) == [("towerpro-sg90", None), ("bearing-608", None)],
+      pr.library_calls(LIB))
+specs = pr.resolve_parts(LIB)
+check("resolved into numbers the kernel builds from (steps and interfaces)",
+      set(specs) == {"towerpro-sg90", "bearing-608"}
+      and specs["towerpro-sg90"]["steps"] and any(i["name"] == "shaft" for i in specs["towerpro-sg90"]["interfaces"]))
+check("the kernel script carries them", "parts=" in pr.script_for(LIB) and pr.script_for("x = 1\n") == pr.script("x = 1\n"))
+check("an id that is not a literal is refused", "literal string" in refusal(pr.library_calls, "n = 'a'\nlibrary_part(n)\n"))
+check("a length that is not a literal is refused",
+      "literal number" in refusal(pr.library_calls, "library_part('x', length_mm=L)\n"))
+check("a part the library does not have is refused, pointing at `part`",
+      "`part`" in refusal(pr.resolve_parts, "library_part('no-such-part')\n"))
+check("a part with no solid says so", "no solid" in refusal(pr.resolve_parts, "library_part('sg90-horn-set')\n"),
+      refusal(pr.resolve_parts, "library_part('sg90-horn-set')\n"))
+
 section("the authoring modes")
 os.environ.pop(one_agent.AUTHORING_ENV, None)
 names = [t["name"] for t in one_agent.tools()]
@@ -132,4 +149,4 @@ check("a research arm still gets the typed list it was measured with",
       "extrude_rectangle" in arm and "program" not in arm, arm[:12])
 os.environ.pop("ATHENA_ARM", None)
 
-raise SystemExit(report(min_checks=30))
+raise SystemExit(report(min_checks=39))

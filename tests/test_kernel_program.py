@@ -62,6 +62,17 @@ def body(state, name):
     return next((b for b in state["bodies"] if b["name"] == name), None)
 
 
+def _overlap_mm3(state):
+    """The servo's volume between z 16 and 20 (the plate's thickness), from
+    the kernel itself: its section is not a box, so it is measured, not typed."""
+    script = ("import Part\n"
+              "s = body('Servo')\n"
+              "slab = Part.makeBox(1000, 1000, 4, App.Vector(-500, -500, 16))\n"
+              "print('OV=%r' % s.common(slab).Volume)\n")
+    out = KERNEL.request("execute_script", script=script, timeout=60)
+    return float(out["stdout"].split("OV=")[1].split()[0])
+
+
 def size(state, name):
     bb = body(state, name)["bounding_box_mm"]
     return [round(hi - lo, 3) for lo, hi in zip(bb["min"], bb["max"])]
@@ -139,6 +150,38 @@ try:
           body(state, "Lid")["bounding_box_mm"]["min"][2] == 40.5
           and next(j for j in state["joints"] if j["name"] == "hinge") is not None)
 
+    section("a real part from the library, designed around")
+    servo = (
+        'P = {"plate_t": 4}\n'
+        'sg = library_part("towerpro-sg90")\n'
+        'placed = sg.at((50, 30, 20), x="+X", z="+Z")\n'
+        'add_body("Servo", placed)\n'
+        'plate = Part.makeBox(100, 60, P["plate_t"], V(0, 0, 20 - P["plate_t"]))\n'
+        'plate = plate.cut(placed)\n'
+        'add_body("Plate", plate)\n'
+        'shaft = sg.point("shaft", (50, 30, 20))\n'
+        'assert abs(shaft.x - 50) < 1e-6 and abs(shaft.y - 30) < 1e-6, shaft\n'
+        'assert sg.axis("shaft", (50, 30, 20), z="+Y").y > 0.999\n')
+    r = llm.run_script_in_fusion(pr.script_for(servo))
+    st = r.get("state") or {}
+    check("a program places an SG90 from the library and pockets a plate around it",
+          r["status"] == "success" and [b["name"] for b in st["bodies"]] == ["Servo", "Plate"],
+          (r.get("error") or "")[-300:])
+    check("  ...the servo is the library's solid (32.3 x 12.2 x 30.3, its own drawing)",
+          size(st, "Servo") == [32.3, 12.2, 30.3], size(st, "Servo") if st.get("bodies") else None)
+    sb = body(st, "Servo")["bounding_box_mm"] if st.get("bodies") else {"min": [0] * 3, "max": [0] * 3}
+    check("  ...where it was put: its frame (tab underside, shaft axis) at (50, 30, 20), "
+          "so the case hangs to z 3 and the shaft tops out at 33.3",
+          abs(sb["min"][2] - 3.0) < 1e-3 and abs(sb["max"][2] - 33.3) < 1e-3
+          and sb["min"][0] < 50 < sb["max"][0] and sb["min"][1] < 30 < sb["max"][1], sb)
+    check("  ...and the plate lost exactly the servo's volume inside it",
+          abs(body(st, "Plate")["volume_cm3"] * 1000
+              - (100 * 60 * 4 - _overlap_mm3(st))) < 1.0 if st.get("bodies") else False)
+    bad = llm.run_script_in_fusion(pr.script('library_part("towerpro-sg90")\n'))
+    check("a part the harness did not resolve is refused in the kernel, in words",
+          bad["status"] != "success" and "not resolved" in (bad.get("error") or ""),
+          (bad.get("error") or "")[-200:])
+
     section("the finishing helpers, against known answers")
     probe = ('P = {"t": 1}\n'
              'b = Part.makeBox(40, 40, 10)\n'
@@ -178,4 +221,4 @@ try:
 finally:
     KERNEL.stop()
 
-raise SystemExit(report(min_checks=36))
+raise SystemExit(report(min_checks=41))
