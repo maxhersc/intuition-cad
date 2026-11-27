@@ -8616,7 +8616,7 @@ def _replay_entries(entries: list, plan: dict | None, state: dict, *,
             lookup.plan, lookup.state = plan, state
             try:
                 script = fusion_actions.render(
-                    action, _resolve_slot_names(action, args, lookup))
+                    action, _resolve_slot_names(action, args, lookup), replay=True)
             except fusion_actions.ActionError as exc:
                 return (f"{action.id} (recipe step {number}): {exc}", replayed, state)
         before = llm.timeline_len(state)
@@ -9604,7 +9604,8 @@ def _dry_render(entry: dict, plan: dict, state: dict) -> str:
     lookup.plan, lookup.state = plan, state
     try:
         fusion_actions.render(
-            action, _resolve_slot_names(action, dict(entry.get("args") or {}), lookup))
+            action, _resolve_slot_names(action, dict(entry.get("args") or {}), lookup),
+            replay=True)
     except fusion_actions.ActionError as exc:
         return f"{action.id}: {exc}"
     return ""

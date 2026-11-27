@@ -529,7 +529,9 @@ One step, `[hinge]`, takes the two FINISHED bodies and builds the whole thing.
 It reads both bounding boxes, puts the hinge line at the base's top, and stands
 the axis **outside** the chosen side by a knuckle radius plus the running gap.
 It sizes every knuckle as a boss at **twice its bore** round a bore of **pin +
-2 × clearance** (0.35 by default, `ASSEMBLY_FIT`'s free fit). It alternates the
+2 × clearance** (0.35 was the default, `ASSEMBLY_FIT`'s free fit; since
+2026-11-26 `clearance_mm` has no default for a new call and only a replay of
+a recipe saved before gets 0.35, `Slot.replay_default`). It alternates the
 knuckles with the base taking both ends, joins each one to its own part with a
 leaf sunk half a wall into that part's face, cuts one bore through all of them,
 and adds the pin as its own body. Then it prints the axis point and direction
