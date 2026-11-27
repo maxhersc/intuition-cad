@@ -56,6 +56,7 @@ to any MCP client: it reuses `tools()`, `_Run` and `begin_turn`/`conclude` here.
 from __future__ import annotations
 
 import json
+import os
 
 import acceptance
 import agent_tree
@@ -66,6 +67,7 @@ import design_checks
 import fusion_actions
 import guarded_script
 import llm
+import program_recipe
 import parts_library
 import providers
 import rewind_edit
@@ -156,6 +158,57 @@ HOW YOU WORK
   optional; at most 12 points). Use one only when the numbers say more than a
   sentence would.
 """
+
+
+#: How the one agent builds (2026-11-27, research/REPORT.md): `program`, one
+#: FreeCAD `Part` program that IS the design (the default), or `actions`, the
+#: typed catalog and `script` as before. `AI_CAD_AUTHORING` picks it.
+AUTHORING_ENV = "AI_CAD_AUTHORING"
+AUTHORING = ("program", "actions")
+
+
+def authoring() -> str:
+    value = os.environ.get("AI_CAD_AUTHORING", "").strip().lower()
+    return value if value in AUTHORING else "program"
+
+
+_BUILD_ACTIONS = """- Build with the action tools. Each one is a single guarded operation: it either
+  happens or it is refused and the part is unchanged, and a refusal says why.
+  Copy body names exactly. Every length is mm. Give `why` (one short line) so the
+  recipe reads as a plan.
+"""
+
+_BUILD_PROGRAM = """- Build with `program`: ONE FreeCAD `Part` program that makes the WHOLE design
+  every time (every body, every part, every joint). Each call replaces the design
+  with what the program builds, so to change anything, change the program and run
+  it again. A program that raises (an assert, a fillet that does not fit) leaves
+  the design as it was, and the error says why. Put the numbers a person might
+  change in one top-level dict, `P = {"wall": 2.0, ...}`, and use `P[...]`
+  everywhere: those are the design's parameters. Give `why` in one line.
+- Build what a real one has, not the minimum that passes: the mounting and
+  fastening features (bosses, screw seats, horns, bearing seats), sensible
+  proportions, ribs where a web is thin, rounded outside edges. The finishing
+  helpers make each one call.
+"""
+
+_NO_ACTION = """- When NO action fits (a feature the catalog does not have), `script` runs
+  kernel Python as one step. Declare the change it makes in `expect`, at least
+  which way the volume moves: the kernel checks it, and a script that misses is
+  rolled back with the numbers. Prefer an action when one fits; their guards
+  are tuned to their operation.
+"""
+
+
+def system_text(mode: str | None = None) -> str:
+    """The system prompt for the authoring mode in force."""
+    mode = mode or authoring()
+    if mode == "actions":
+        return SYSTEM
+    return (SYSTEM.replace(_BUILD_ACTIONS, _BUILD_PROGRAM).replace(_NO_ACTION, "")
+            .replace("- To change a part that already exists, use `rewind` (numbers on the recipe, then\n"
+                     "  a replay) rather than building a second copy.\n",
+                     "- To change a part, run the changed program again; `rewind` changes a\n"
+                     "  number in `P` with no model call.\n"))
 
 
 def enabled() -> bool:
@@ -397,9 +450,47 @@ def core_tools() -> list[dict]:
     ]
 
 
-def tools() -> list[dict]:
-    """The whole tool list. Deterministic, so the cached prefix is stable."""
-    return core_tools() + action_tools()
+PROGRAM_HELP = (
+    "Build the WHOLE design as one FreeCAD Part program; it replaces the design "
+    "every call (a program that raises changes nothing). Millimetres, Z up. Names: "
+    "`App`, `Part`, `V(x, y, z)`, `math`; `add_body(name, shape)` puts a solid in "
+    "the design, `body(name)` reads one back. Parts and joints, nothing defaulted: "
+    "`make_part(name, [bodies], grounded=)`, `joint(name, moving=, fixed=, kind=, "
+    "origin=, axis=, range=(lo, hi))` (positive turns `moving` right-handed about "
+    "`axis`; exactly one grounded part); `frame(name, origin, x=, z=)`, "
+    "`direction('+X')`. Read-only measurements by body name: `bbox volume overlap "
+    "clearance diametral(shaft, bore) farthest(name) angle_from(point, toward) wall "
+    "sweep(joint, lo, hi)`, for `assert`s. Finishing, each returns a new shape: "
+    "`round_edges(shape, r, which)` and `chamfer_edges(shape, d, which)` (which: "
+    "outside, vertical, top, bottom, all), `boss(at, d, h, hole_d=None, axis='+Z')`, "
+    "`rib(start_xy, end_xy, h, t, base_z)`, `hole(shape, at, d, depth=None, "
+    "axis='-Z')`, `counterbore(shape, at, d, cb_d, cb_depth, depth=None, "
+    "axis='-Z')`. State the numbers a person might change in a top-level "
+    "`P = {\"name\": number, ...}`: they become the design's parameters. No "
+    "imports beyond math; no files.")
+
+
+def program_tool() -> dict:
+    return {"name": program_recipe.ACTION,
+            "description": PROGRAM_HELP,
+            "input_schema": {"type": "object", "properties": {
+                "code": {"type": "string",
+                         "description": "The whole program, millimetres."},
+                "why": {"type": "string",
+                        "description": "One short line: what this version changes."}},
+                "required": ["code"]}}
+
+
+def tools(mode: str | None = None) -> list[dict]:
+    """The whole tool list. Deterministic, so the cached prefix is stable.
+
+    `program` (the default authoring mode): the core tools without `script`,
+    plus `program`. `actions`: the core tools plus one tool per catalog action,
+    as before 2026-11-27."""
+    mode = mode or authoring()
+    if mode == "actions":
+        return core_tools() + action_tools()
+    return [t for t in core_tools() if t["name"] != "script"] + [program_tool()]
 
 
 # ─── the run ────────────────────────────────────────────────────────────────
@@ -721,6 +812,63 @@ class _Run:
             ctx.rewind_points[number] = (before_len, before_params, seq)
         return f"{text}\n{llm.state_digest(ctx.state)}" + self.acceptance_line(), False
 
+    def program(self, args):
+        """The whole design as one FreeCAD Part program (`program_recipe.py`)."""
+        pl, ctx = self.pl, self.ctx
+        code = str(args.get("code") or "")
+        why = " ".join(str(args.get("why") or "").split())
+        if not code.strip():
+            return "`program` needs the whole program as `code`.", True
+        try:
+            stated = program_recipe.params(code)
+        except program_recipe.ProgramError as exc:
+            return f"REFUSED: {exc}", True
+        pl.emit("tool", agent="geometryAgent", tool="run_program", step=self.calls)
+        pl.emit("script", agent="geometryAgent", code=code)
+        before_len = llm.timeline_len(ctx.state)
+        before_params = pl._param_names(ctx.state)
+        response = pl.run_script_in_fusion(program_recipe.script(code))
+        ok = response.get("status") == "success"
+        ctx.state = response.get("state") or ctx.state
+        ctx.state_text = llm.format_state_for_prompt(ctx.state)
+        error = response.get("error")
+        pl.emit("script_result", ok=ok, stdout=response.get("stdout", ""), error=error)
+        pl.emit("state", state=ctx.state, state_text=ctx.state_text)
+        if response.get("render_updated"):
+            pl.emit("render")
+        self.run.log(AGENT, {"tool": "program", "why": why, "params": stated},
+                     {**response, "script": code})
+        if not ok:
+            self.failures += 1
+            return (f"FAILED, and the design is as it was: "
+                    f"{_clip(str(error or '').replace('<fusion_script>', '<harness>'))}"), True
+        self.actions += 1
+        st = ctx.state or {}
+        parts = [c.get("name") for c in st.get("components") or []]
+        joints = [j.get("name") for j in st.get("joints") or []]
+        line = f"[{program_recipe.ACTION}] {why or 'the whole design'}"
+        if parts:
+            line += (f" (an assembly of separate parts: {', '.join(map(str, parts))}"
+                     + (f"; joints: {', '.join(map(str, joints))})" if joints else ")"))
+        steps = ctx.plan["steps"]
+        steps.append(line)
+        number = len(steps)
+        seq = ctx.build_seq
+        ctx.build_seq += 1
+        # The program replaces the design, so it is the whole recipe: the
+        # entries before it built nothing that is still there.
+        ctx.recipe[:] = [{"seq": seq, "action": program_recipe.ACTION,
+                          "args": {"code": code},
+                          "timeline_before": before_len,
+                          "params_before": before_params, "plan_step": number}]
+        ctx.plan["parameters"] = [{"name": k, "value_mm": v, "description": "P"}
+                                  for k, v in stated.items()]
+        if before_len is not None:
+            ctx.rewind_points = {number: (before_len, before_params, seq)}
+        out = _clip(response.get("stdout") or "ok", 600)
+        return (f"OK. {out}\n{llm.state_digest(ctx.state)}"
+                + self.acceptance_line()), False
+
     def delegate(self, args):
         """Condition B2: bounded jobs to cheap workers on copies (`delegate.py`)."""
         return delegate.handle(self, args)
@@ -736,7 +884,8 @@ class _Run:
         handler = {"state": self.state, "part": self.part, "check": self.check, "accept": self.accept,
                    "measure": self.measure, "simulate": self.simulate,
                    "look": self.look,
-                   "script": self.script, "delegate": self.delegate,
+                   "script": self.script, "program": self.program,
+                   "delegate": self.delegate,
                    "rewind": self.rewind, "ask_user": self.ask_user,
                    "done": self.done}.get(call.name)
         try:
@@ -923,7 +1072,7 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
     tree = state.tree is not None
     tool_list = (tools() + ([delegate.tool()] if b2 else [])
                  + (agent_tree.tools(agent_tree.ROOT) if tree else []))
-    system = (SYSTEM + (delegate.LEAD_NOTE if b2 else "")
+    system = (system_text() + (delegate.LEAD_NOTE if b2 else "")
               + (agent_tree.ROOT_NOTE if tree else ""))
     said = ""
     while state.calls < MAX_AGENT_CALLS and not state.finished:

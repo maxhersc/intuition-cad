@@ -994,7 +994,7 @@ try:
         sess_id="tw-b")
     check("without the switch the root gets no tree tools and the plain prompt",
           not set(agent_tree.TOOL_NAMES) & set(client.of(None)[0]["tools"])
-          and client.of(None)[0]["system"][0]["text"] == one_agent.SYSTEM)
+          and client.of(None)[0]["system"][0]["text"] == one_agent.system_text())
     row = ledger.read(llm.LOG_DIR)[-1]
     check("  ...and the row is condition B with no tree", row.config["condition"] == "B" and row.tree == {})
 finally:

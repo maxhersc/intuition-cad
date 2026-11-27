@@ -132,7 +132,7 @@ try:
           len(first["tools"]) == len(one_agent.tools()) and all(t["type"] == "function" for t in first["tools"])
           and "cache_control" not in json.dumps(first["tools"]))
     check("no max_tokens is sent", "max_tokens" not in first and "max_completion_tokens" not in first)
-    check("the system prompt is the first message", first["messages"][0] == {"role": "system", "content": one_agent.SYSTEM})
+    check("the system prompt is the first message", first["messages"][0] == {"role": "system", "content": one_agent.system_text()})
     second = REQUESTS[1]["messages"]
     assistant = second[2]
     check("the assistant turn comes back with its calls", assistant["role"] == "assistant"

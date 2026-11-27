@@ -25,6 +25,11 @@ from pathlib import Path
 
 from _harness import ROOT, check, report, section
 
+import os as _os  # noqa: E402
+# These drive the TYPED tools over MCP; the `program` default (2026-11-27)
+# is tested in test_program_recipe.py and test_kernel_program.py.
+_os.environ["AI_CAD_AUTHORING"] = "actions"
+
 import kernel_client
 import ledger
 

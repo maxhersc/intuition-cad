@@ -25,7 +25,7 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
 from . import (PROTOCOL, assembly, geom, guard, helpers, measure, mesh,  # noqa: E402
-               model, ops, parts, pick, plus, render, sandbox, state)
+               model, ops, parts, pick, plus, program, render, sandbox, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
 
@@ -60,6 +60,9 @@ def script_globals():
         "geom_program": geom.run,
         "geom_file_breps": geom.file_breps,
         "plus": plus,
+        # The product's `program` tool: the whole design as one FreeCAD Part
+        # program, run fenced and replacing the design (`program.py`).
+        "program_run": program.run,
     }
 
 

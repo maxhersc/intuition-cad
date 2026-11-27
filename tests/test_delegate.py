@@ -502,7 +502,7 @@ try:
     result, sess = run(router, FakePool(), sess_id="d-b")
     check("without the flag the lead is offered no `delegate` and gets the plain prompt",
           "delegate" not in router.requests[0]["tools"]
-          and router.requests[0]["system"][0]["text"] == one_agent.SYSTEM)
+          and router.requests[0]["system"][0]["text"] == one_agent.system_text())
     check("  ...and the row is condition B with no delegation",
           ledger.read(llm.LOG_DIR)[-1].config["condition"] == "B"
           and ledger.read(llm.LOG_DIR)[-1].delegated == 0)

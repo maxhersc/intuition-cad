@@ -33,6 +33,9 @@ import providers
 CLOUD = llm.CLOUD
 os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
 os.environ["AI_CAD_AGENT"] = "one"
+# This module tests the TYPED authoring mode (the catalog as tools); the
+# default since 2026-11-27, `program`, is tested in test_program_recipe.py.
+os.environ["AI_CAD_AUTHORING"] = "actions"
 os.environ.pop("AI_CAD_DELEGATE", None)     # B, not B2
 
 

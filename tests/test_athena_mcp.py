@@ -8,10 +8,15 @@ checks the list, the instructions, the protocol and the stdout rule. The
 guards themselves, against real geometry, are `test_kernel_athena_mcp`.
 """
 import io
+import os
 import json
 import re
 
 from _harness import ROOT, check, report, section
+
+# The TYPED authoring mode; the `program` default is tested in
+# test_program_recipe.py (2026-11-27).
+os.environ["AI_CAD_AUTHORING"] = "actions"
 
 import athena_mcp
 import athena_research

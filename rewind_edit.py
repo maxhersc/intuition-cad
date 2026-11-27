@@ -46,6 +46,7 @@ import design_checks
 import face_origin
 import fusion_actions
 import plan_diff
+import program_recipe
 
 #: More than this is not a change to a part: it is a new design, and `replan`
 #: is the honest way to ask for one. The same figure as `plan_diff`'s, for the
@@ -181,7 +182,10 @@ def with_value(args: dict, name: str, value_mm: float) -> dict:
 
 
 def _sets(entry: dict, name: str) -> bool:
-    """Does this `[user_parameters]` entry set parameter *name*?"""
+    """Does this `[user_parameters]` entry set parameter *name*? A program
+    entry sets every number its `P` states (`program_recipe.py`)."""
+    if program_recipe.states(entry, name):
+        return True
     if entry.get("action") != "user_parameters":
         return False
     raw = (entry.get("args") or {}).get("names")
@@ -324,6 +328,11 @@ def validate(changes, recipe: list[dict] | None,
         if isinstance(n, str):
             return f"change {k} changes an entry that does not exist: {n}"
         action = fusion_actions.get(str(recipe[n - 1].get("action") or ""))
+        if program_recipe.is_program(recipe[n - 1]):
+            return (f"change {k}: entry {n} is a [program], which has no slots. "
+                    f"Change a number its P states with "
+                    f"{{\"change\": \"number\", \"parameter\": name, \"to\": value}}, "
+                    f"or run a changed program")
         if recipe[n - 1].get("action") == "script":
             return (f"change {k}: entry {n} is a [script], which has no slots to "
                     f"change by number. Remove it and write the new one with "
@@ -407,6 +416,26 @@ def apply(recipe: list[dict] | None, plan: dict | None, changes) -> Rewound | st
     # NUMBERS
     for i, items in sorted(numbered_at.items()):
         entry = old[i]
+        if program_recipe.is_program(entry):
+            # A whole-design program: its stated numbers are rewritten in `P`
+            # and the program runs again on replay.
+            args = dict(entry.get("args") or {})
+            try:
+                args["code"] = program_recipe.with_params(
+                    str(args.get("code") or ""),
+                    {c["parameter"]: c["to"] for c in items if "parameter" in c})
+            except program_recipe.ProgramError as exc:
+                return f"entry {i + 1} [program]: {exc}"
+            if any("parameter" not in c for c in items):
+                return (f"entry {i + 1} is a [program], which has no slots; change "
+                        f"a number in its P by name, or run a changed program")
+            for c in items:
+                lines.append(f"{c['parameter']} -> {c['to']:g} mm (entry {i + 1}, [program] P)")
+                plan_edits.append({"op": "parameter", "name": c["parameter"],
+                                   "value_mm": c["to"]})
+            entry["args"] = args
+            changed_old.add(i)
+            continue
         action = fusion_actions.get(entry["action"])
         args = dict(entry.get("args") or {})
         for c in items:

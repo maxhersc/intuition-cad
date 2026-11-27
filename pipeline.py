@@ -132,6 +132,7 @@ from llm import (
 )
 import agents
 import guarded_script
+import program_recipe
 
 # ─── Styles (reuse llm's theme) ───────────────────────────────────────────────
 STYLE_DIM     = llm.STYLE_DIM
@@ -8518,6 +8519,8 @@ def _reads_parameter(entry: dict, name: str) -> bool:
     value when the step renders — and never `[user_parameters]`, whose `names`
     slot lists every parameter and reads none of them.
     """
+    if program_recipe.states(entry, name):
+        return True          # a program reads every number its `P` states
     action = fusion_actions.get(str(entry.get("action") or ""))
     if action is None or action.id == "user_parameters":
         return False
@@ -8596,12 +8599,29 @@ def _replay_entries(entries: list, plan: dict | None, state: dict, *,
     for index, entry in enumerate(entries):
         number = first_number + index
         guarded = entry.get("action") == guarded_script.ACTION
+        program = program_recipe.is_program(entry)
         action = fusion_actions.get(str(entry.get("action") or ""))
-        if action is None and not guarded:
+        if action is None and not guarded and not program:
             return (f"recipe step {number} names an action this catalog no "
                     f"longer has: {entry.get('action')!r}", replayed, state)
         args = dict(entry.get("args") or {})
-        if guarded:
+        expect = None
+        if program:
+            # A whole-design program (program_recipe.py): run again, with every
+            # number in *values* that its `P` states written into the code, so
+            # the parametric fast path and a hand edit change the design.
+            code = str(args.get("code") or "")
+            try:
+                mine = {n: v for n, v in (values or {}).items()
+                        if n in program_recipe.params(code)}
+                if mine:
+                    code = program_recipe.with_params(code, mine)
+            except program_recipe.ProgramError as exc:
+                return (f"program (recipe step {number}): {exc}", replayed, state)
+            args["code"] = code
+            entry = {**entry, "args": args}
+            label, script = program_recipe.ACTION, program_recipe.script(code)
+        elif guarded:
             # A script step (MAX-45): the code and what it declared, run again
             # with the same postconditions, so a change earlier in the recipe
             # that breaks them fails the replay instead of building another part.

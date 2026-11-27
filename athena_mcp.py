@@ -167,11 +167,22 @@ _BUILD_TYPED = """\
 """
 
 
+_BUILD_PROGRAM = """\
+- Build with `program`: one FreeCAD Part program that makes the WHOLE design
+  (bodies, parts, joints) and replaces it every call; a program that raises
+  changes nothing. Numbers a person might change go in `P = {...}`. Build what a
+  real one has (mounting features, proportions, ribs, rounded edges), not the
+  minimum that passes. To change the design, run the changed program.
+"""
+
+
 def instructions() -> str:
     arm = research_arms.current()
     if arm:
         return research_arms.instructions(arm).replace(_ASK, _ASK_HERE)
-    return research_arms.COMPACT + _BUILD_TYPED
+    if one_agent.authoring() == "actions":
+        return research_arms.COMPACT + _BUILD_TYPED
+    return research_arms.COMPACT + _BUILD_PROGRAM
 
 
 SESSION = {"type": "string",
@@ -195,13 +206,15 @@ def mcp_tools(dev: bool = False) -> list[dict]:
     `dev` the research tools (`athena_research.py`). Every tool takes an
     optional `session`."""
     tools = [BEGIN]
-    for tool in one_agent.tools():
+    arm = research_arms.current()
+    # A research arm filters the product list as it stood when the research
+    # ran (the typed catalog and `script`); the product builds with `program`.
+    for tool in one_agent.tools("actions" if arm else None):
         if tool["name"] in LEFT_OUT:
             continue
         tools.append({"name": tool["name"], "description": tool["description"],
                       "inputSchema": tool["input_schema"]})
     tools.append(RENDER)
-    arm = research_arms.current()
     if arm:
         # A research arm (CAD_RESEARCH.md): the harness tools plus the arm's
         # own way to build. Never with the research tools.

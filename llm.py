@@ -1444,7 +1444,7 @@ KERNEL_SCRIPT_GLOBALS = frozenset({
     "one_solid",
     # The research arms' entry points (CAD_RESEARCH.md): the harness calls
     # them; no catalog action or prompt names them.
-    "geom_program", "geom_file_breps", "plus",
+    "geom_program", "geom_file_breps", "plus", "program_run",
 })
 
 
