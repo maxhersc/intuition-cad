@@ -4,6 +4,75 @@
 whole. Results are in `research/REPORT.md`, the method in `CAD_RESEARCH.md`,
 related work in `research/related_work.md`.*
 
+## NOW: the exp3 plan (written 2026-11-27 evening, before a /compact; keep whole)
+
+**State at writing.** HEAD `abbb224` on `claude/output-quality-research-b92973` (nothing pushed).
+The owner used a banked reset of the weekly limit. Two jobs were running when this was written:
+- **exp3 batch** (started ~evening 2026-11-27): `python3 -m benchmark.experiment run --root
+  /Users/Shared/athena-bench/exp3 --briefs jewellery-box arm-payload gearbox shelf-bracket-load
+  --arms program program-review b123d-python --reps 5 --parallel 3 --prompt compact`, log
+  `/Users/Shared/athena-bench/exp3b.log` (ends with `FINISHED`). It skips the 9 runs already done
+  and reruns the 21 cut ones (moved to `exp3_excluded/ratelimited`), then gearbox and
+  shelf-bracket-load: 51 runs. If a limit hits, the log says `LIMIT` and `HELD`, with the reset
+  time; rerun the same command with `--retry-cut` after it.
+- **full suite** on `abbb224`: `caffeinate -is python3 tests/run_tests.py`, log
+  `<scratchpad>/suite_final.log` (scratchpad = /private/tmp/claude-502/-Users-Max-Documents-GitHub-ai-cad--claude-worktrees-output-quality-research-b92973/22455ea9-9496-4371-998d-15f0fbc8a70c/scratchpad).
+  If either job is gone after the compact (it may be), check its log's end; rerun what did not finish.
+
+**Steps, in order**
+1. **Suite.** Read `suite_final.log`: every module PASS. Fix any failure (likely a pin on a
+   changed prompt or a module that drives the typed MCP tools and needs
+   `os.environ["AI_CAD_AUTHORING"] = "actions"`). Commit.
+2. **exp3 batch.** When `FINISHED`: `python3 -c "from pathlib import Path; from benchmark import
+   experiment as e; print(e.move_cut(Path('/Users/Shared/athena-bench/exp3')))"` (cut runs aside),
+   then `python3 -m benchmark.experiment score --root /Users/Shared/athena-bench/exp3` and `table`.
+   Look at every new brief's failures per item (`score.json`), as was done for `outside`: an item
+   that fails in EVERY run and setup is probably a scorer or brief reading, not the agents. Check it
+   against the part (render it) before calling it the agents' fault; fix the scorer the same way
+   (accept either honest reading, say which), test it with break-on-purpose, rescore.
+3. **Rerun what was cut**, with `--retry-cut`, within the limit (about 40 Sonnet runs per 5 h).
+4. **Opus cell.** Small: `--arms program-review --model opus --reps 2` on jewellery-box and
+   arm-payload into `/Users/Shared/athena-bench/exp3opus` (4 runs). Opus uses the limit fast.
+5. **Looks judge.** `python3 -m benchmark.looks judge --root /Users/Shared/athena-bench/exp3`
+   (about $0.22 a part through claude -p; every score UNCALIBRATED). Then check the owner's
+   ratings: `ArtifactData list` on https://claude.ai/artifact/XqCvdhimUX8ghdpRnrqjjB collection
+   `ratings` (5 of 30 rated at writing: p01 4, p02 2, p03 2, p04 2, p05 4, notes about real motor
+   mounts, rounded corners, a finger cutout). With 20 or more rated: write them to
+   `research/looks/owner_ratings.json` as `{part: {score, recognisable?, ...}}` and run
+   `python3 -m benchmark.looks calibrate research/looks/owner_ratings.json
+   research/looks/rating_key.json`; it writes `research/looks/calibration.json` (trusted when
+   Spearman >= 0.6 and mean difference <= 1). Do not call judge scores findings until trusted.
+6. **Analyze.** `python3 research/analyze.py /Users/Shared/athena-bench/exp3 --json
+   research/exp3_analysis.json` (items, full sheets, done-on-failed-sheet, looks). Render a contact
+   sheet of one run per brief x setup (the script pattern in `research/renders/exp3_first.png`'s
+   commit: render via a kernel with AI_CAD_KERNEL_UNFENCED=1, iso + front) and save it to
+   `research/renders/exp3.png`.
+7. **REPORT.** Add an exp3 section to `research/REPORT.md`: the question (program vs review vs
+   build123d; person-voice briefs; looks), exact conditions (Sonnet 5.5, compact prompt for
+   build123d, product prompt + review note for program arms, n per cell), results with
+   uncertainty, the two scorer fixes made from agent behaviour (`outside` two readings; any more),
+   cost (review = 2-3x tokens in the first 9), what is untested (looks uncalibrated, Opus n=2,
+   library parts not exercised by arm-payload because its brief asks for block servos), and next
+   steps. Update `CAD_RESEARCH.md` only if the method changed. Update this plan's Progress.
+8. **Tell the owner** in plain words: what exp3 shows, with the picture, and what still waits
+   (calibration needs their ratings). Ask before: making the design review a default, pushing,
+   opening PRs (FIX_PLAN 5: ask how to split the branch first).
+
+**Facts worth keeping**
+- Product default now: `AI_CAD_AUTHORING=program` (one FreeCAD Part program = the design;
+  `program_recipe.py`, `kernel/athena_kernel/program.py`, `finish.py`, `library_part`).
+  `AI_CAD_DESIGN_REVIEW=1` adds `intent`/`critique` and gates `done`. Typed-tool test modules pin
+  `AI_CAD_AUTHORING=actions`.
+- Research arms (`ATHENA_ARM`) still get the typed tool list; product arms in
+  `benchmark/experiment.PRODUCT_ARMS`.
+- Briefs: `jewellery-box`, `arm-payload` (BENCHMARK 3.3), `shelf-bracket-load` (3.4; NOT
+  `shelf-bracket`, which is baseline brief 5), `gearbox` (3.5). `size/outside` reads body or
+  whole part.
+- Runner: `_LIMITED` includes "weekly limit"; `--retry-cut`; HOLD after the first cut run.
+- Never commit the untracked `one_agent 2.py` / `* 2.png` (old sync duplicates); always
+  `git add` explicit paths.
+- Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+
 ## Progress (2026-11-27)
 
 Done, each with tests and a break-on-purpose run:
