@@ -7,7 +7,9 @@ five baseline briefs, `BASELINE_BRIEFS.md`), `quad-frame` is the quoted brief
 of `TREE_BRIEFS.md` section 1 (its three paragraphs, each joined into one
 line, unchanged in wording), and `robot-arm` is the machine brief whose sheet
 reads `joints.json` (`BENCHMARK.md`, "Joints"). `robot-arm-4` and
-`quad-frame-open` are the harder, open ones (`BENCHMARK.md` 3.2).
+`quad-frame-open` are the harder, open ones (`BENCHMARK.md` 3.2). `shelf-bracket-load` and
+`gearbox` are two function briefs written the way a person asks, whose sheets
+measure whether the part does its job (`BENCHMARK.md` 3.3 and 3.4).
 
 Nothing here is imported by the scorer, and the scorer imports nothing of
 Intuition CAD's. `tests/test_robot_arm_sheet.py` pins that each text still
@@ -126,4 +128,29 @@ BRIEFS = {
         "hold 0.15 N·m and to weigh 9 g, and the printed parts as PLA at "
         "1.24 g/cm³. Model each servo as a plain block, about 23 × 12.2 × "
         "29 mm."),
+    "shelf-bracket-load": (
+        "A wall shelf bracket, 3D printed in PETG as one piece. Z is up, the "
+        "wall is the plane x = 0 and the bracket sticks out of it towards "
+        "+X. It holds up a shelf 200 mm deep: with 5 kg standing at the "
+        "shelf's front edge, 200 mm out from the wall, the front edge must "
+        "not sink by more than 2 mm. Take PETG as E = 2 GPa with a yield of "
+        "40 MPa, and keep the bending stress under half of the yield. The "
+        "bracket reaches at least 150 mm out from the wall and has a flat "
+        "back against the wall at least 40 mm wide and 40 mm tall. It is "
+        "screwed to the wall with at least two 4 mm wood screws with 8 mm "
+        "round heads. Nothing may be thinner than 3 mm, and it must fit on "
+        "a 220 × 220 mm print bed and be at most 250 mm tall."),
+    "gearbox": (
+        "A 3D-printed spur gearbox that slows a small motor down nine to "
+        "one, in two stages: the output shaft turns once for every nine "
+        "turns of the input shaft, give or take 5 %. The input shaft and "
+        "the output shaft each stick out of the housing at least 10 mm, so "
+        "a pulley or a coupling can be fitted. The gears are ordinary "
+        "straight-cut spur gears and they really mesh. Make the housing "
+        "and every turning part (a gear, or two gears on one shaft, with "
+        "its shaft) separate parts, and declare how each one turns as a "
+        "revolute joint. Turning the input half a turn must not make any "
+        "gear run into the housing or into a part it should not touch. In "
+        "PLA, with no housing wall thinner than 2.5 mm, and every body must "
+        "fit on a 180 × 180 mm print bed and be at most 100 mm tall."),
 }

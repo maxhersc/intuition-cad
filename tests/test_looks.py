@@ -29,7 +29,8 @@ check("score and marks", v["score"] == 3.0 and v["recognisable"] and not v["feat
 check("a mark that is not literally true is false", v["finish"] is False)
 for label, text in (("no JSON", "it looks fine"), ("a score of 7", '{"score": 7}'),
                     ("a text score", '{"score": "4"}'), ("a boolean score", '{"score": true}'),
-                    ("the usage limit", "You've hit your session limit")):
+                    ("the usage limit", "You've hit your session limit"),
+                    ("the weekly limit", "You've hit your weekly limit · resets Dec 1")):
     check(f"{label} is an error, not a score", "error" in looks.parse_verdict(text))
 
 section("calibration against the owner")
@@ -48,4 +49,4 @@ check("a judge that ranks the other way is not", not looks.compare(owner, far)["
 check("parts the owner did not rate are not compared",
       looks.compare({"p0": {"score": 3}}, {"p0": {"score": 3}, "p9": {"score": 1}})["n"] == 1)
 
-raise SystemExit(report(min_checks=19))
+raise SystemExit(report(min_checks=20))

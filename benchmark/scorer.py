@@ -114,7 +114,8 @@ SPEC: dict[str, tuple[dict, dict]] = {
                                 {"body": "body",
                                  "diameter_mm": "range"}),
     "wall/min": ({"min_mm": "num"},
-                 {"body": "body", "axes": "axes", "grid_mm": "num"}),
+                 {"body": "body", "axes": "axes", "grid_mm": "num",
+                  "part": ("grounded",)}),
     "wall/faces": ({"faces": "faces", "range_mm": "range"},
                    {"body": "body", "grid_mm": "num", "depth_mm": "num"}),
     "interference/overlap": ({"a": "body", "b": "body"},
@@ -207,6 +208,25 @@ SPEC: dict[str, tuple[dict, dict]] = {
                           "volume_mm3": "num"},
                          {"volume_tol": "num", "foot_band_mm": "num",
                           "min_margin_mm": "num"}),
+    # A cantilever read off the part's own sections (BENCHMARK.md 3.4): the
+    # load, the material the BRIEF states, and the one limit this item checks.
+    "size/cantilever": ({"axis": "axis", "up": "axis", "wall_at_mm": "num",
+                         "load_at_mm": "pos", "load_n": "pos", "e_gpa": "pos",
+                         "yield_mpa": "pos", "check": ("deflection", "stress")},
+                        {"max_mm": "pos", "max_fraction_of_yield": "fraction"}),
+    "size/wall_contact": ({"face": "face", "at_mm": "num", "tol_mm": "num",
+                           "min_area_mm2": "num"}, {}),
+    "size/depth": ({"axis": "axis", "from_mm": "num", "min_mm": "num"},
+                   {"max_mm": "num"}),
+    # A gearbox, read off the teeth of the solids (BENCHMARK.md 3.5). `tol_mm`
+    # is how far a centre distance may be from the sum of the pitch radii.
+    "count/gears": ({}, {"equals": "int", "min": "int", "max": "int"}),
+    "position/gear_joints": ({}, {"tol_mm": "num"}),
+    "position/gear_mesh": ({}, {"tol_mm": "num"}),
+    "size/gear_ratio": ({"ratio": "pos"}, {"tol_rel": "fraction", "tol_mm": "num"}),
+    "size/shaft_ends": ({"min_mm": "num"}, {"tol_mm": "num"}),
+    "motion/gear_turn": ({"turn_deg": "pos", "step_deg": "pos"},
+                         {"max_mm3": "num", "tol_mm": "num"}),
 }
 
 #: Fields every item may carry whatever its kind.
@@ -252,6 +272,11 @@ def _check_value(kind: str | tuple, value, sheet: dict) -> str:
                 else "must be a fraction above 0 and at most 1")
     if kind == "bool":
         return "" if isinstance(value, bool) else "must be true or false"
+    if kind == "pos":
+        return "" if _is_num(value) and value > 0 else "must be a number above 0"
+    if kind == "fraction":
+        return ("" if _is_num(value) and 0 < value <= 1
+                else "must be a fraction above 0, at most 1")
     if kind == "nums3":
         return "" if _nums(value, 3) else "must be three numbers"
     if kind == "nums2":

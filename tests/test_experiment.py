@@ -89,6 +89,12 @@ check("a cut run is left out", ("b", "r3") not in reps, reps)
 check("a run with no score.json is left out, not a zero", ("b", "r2") not in reps, reps)
 check("a run that says 'joint limit' is a run", ("a", "r3") in reps, reps)
 check("cut_off reads the limit's words", experiment.cut_off(cut) and not experiment.cut_off(joint))
+weekly = make("hinged-box", "c", "r1",
+              result_text="You've hit your weekly limit · resets Dec 1 at 4am (America/Toronto)")
+check("a run cut by the WEEKLY limit is cut too (21 exp3 runs started after one)",
+      experiment.cut_off(weekly) and experiment.reset_time(weekly).startswith("resets Dec 1"))
+import shutil as _sh  # noqa: E402
+_sh.rmtree(weekly.parent)
 check("reset_time quotes when it resets", experiment.reset_time(cut).startswith("resets 3am"),
       experiment.reset_time(cut))
 

@@ -400,7 +400,10 @@ def score(args) -> int:
 
 # ── table ───────────────────────────────────────────────────────────────────
 
-_LIMITED = ("session limit", "usage limit", "rate limit")
+#: The limit messages a cut run ends with. "weekly limit" was missing on
+#: 2026-11-27 and 21 exp3 runs started after the first was cut.
+_LIMITED = ("session limit", "weekly limit", "usage limit", "rate limit",
+            "hit your 5-hour limit")
 
 
 def cut_off(folder: Path) -> bool:

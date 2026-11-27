@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "brief": "shelf-bracket-load",
+  "title": "A wall shelf bracket in PETG that carries 5 kg (benchmark/briefs.py)",
+  "note": "Not baseline brief 5 (sheets/shelf-bracket.json, an L bracket with a gusset): this one is scored on whether it holds a stated load. The frame is the brief's (Z up, the wall is the plane x = 0, the bracket sticks out along +X) and the sheet is as built. deflection and stress are one measurement (size/cantilever, BENCHMARK.md 3.4) read twice: the part is cut across the beam at 80 stations between its back and the load, each cut gives the section's area, centroid and second moment about the horizontal neutral axis, and the tip deflection is the unit-load integral sum F (L - s)^2 h / (E I(s)) under the 49.05 N load (5 kg x 9.81 m/s2) at 200 mm from the wall, with the bending stress M c / I at the worst station. The result carries the root section's own I and the closed form F L^3 / (3 E I) on it, for a person to compare; the integral decides because a bracket whose section shrinks away from the wall (a gusset) is stiffer at the root than along its length. It is beam theory, not a finite-element solution: no shear, no stress concentration at the screw holes, no layer anisotropy, and a bracket made of an arm and a separate strut is read as one beam. 'Through' for a screw hole is the kernel-free test of find_holes (open on the line just beyond both ends of the hole's own faces), and a screw's head clearance is its rim at least 4 mm (half the 8 mm head) from the edge of the face it sits on. Not scored: how far a screw pulls out of the wall, whether the shelf can be put on, how it looks (the brief gives no number for them).",
+  "sources": {
+    "material": "E = 2 GPa and yield 40 MPa are the BRIEF's own assumption for PETG: the repo holds no sourced strength values (parts/ has none, and structural.py's callers always supply their own), so the sheet cannot look them up and does not claim they are a datasheet's. They are in benchmark/briefs.py word for word.",
+    "load": "5 kg is the brief's; 49.05 N is 5 x 9.81 m/s2 (standard gravity, 9.80665, rounded up by 0.05 %, in the direction of a stiffer demand). 200 mm is the shelf's depth, the brief's.",
+    "limits": "2 mm of tip sinking, half the yield as the stress limit, 150 mm of reach, a 40 x 40 mm flat back (1600 mm2), 3 mm walls, the 220 x 220 mm bed and 250 mm height are the brief's. The 4.2 to 7.0 mm hole range is a 4 mm screw's clearance hole (0.2 mm over its thread) up to a hole 1 mm smaller than its 8 mm head; the 4 mm rim distance is the head's radius; the 0.5 mm wall-plane tolerance and the 80 stations are the sheet's own."
+  },
+  "kind": "new",
+  "max_items": 16,
+  "items": [
+    {"id": "one-piece", "says": "one printed piece",
+     "kind": "count", "of": "bodies", "equals": 1},
+    {"id": "reach", "says": "the bracket reaches at least 150 mm out from the wall",
+     "kind": "size", "of": "depth", "axis": "X", "from_mm": 0, "min_mm": 150},
+    {"id": "flat-back", "says": "a flat back on the wall, at least 40 x 40 mm (1600 mm2), within 0.5 mm of x = 0",
+     "kind": "size", "of": "wall_contact", "face": "-X", "at_mm": 0, "tol_mm": 0.5, "min_area_mm2": 1600},
+    {"id": "screws", "says": "at least two holes for 4 mm screws (4.2 to 7 mm), along the wall's normal, going all the way through",
+     "kind": "count", "of": "holes", "min": 2, "diameter_mm": [4.2, 7.0], "axis": "X", "through": true},
+    {"id": "screw-heads", "says": "every screw hole's rim at least 4 mm from the edge of its face, so an 8 mm head sits on it",
+     "kind": "clearance", "of": "edge_distance", "min_mm": 4},
+    {"id": "deflection", "says": "5 kg (49.05 N) at the shelf's front edge, 200 mm out, sinks the tip no more than 2 mm (E = 2 GPa)",
+     "kind": "size", "of": "cantilever", "axis": "X", "up": "Z", "wall_at_mm": 0, "load_at_mm": 200,
+     "load_n": 49.05, "e_gpa": 2, "yield_mpa": 40, "check": "deflection", "max_mm": 2},
+    {"id": "stress", "says": "under that load the bending stress stays under half of PETG's 40 MPa yield",
+     "kind": "size", "of": "cantilever", "axis": "X", "up": "Z", "wall_at_mm": 0, "load_at_mm": 200,
+     "load_n": 49.05, "e_gpa": 2, "yield_mpa": 40, "check": "stress", "max_fraction_of_yield": 0.5},
+    {"id": "wall", "says": "nothing thinner than 3 mm",
+     "kind": "wall", "of": "min", "min_mm": 3},
+    {"id": "print-bed", "says": "it fits a 220 x 220 mm bed and 250 mm tall, in some axis-aligned orientation",
+     "kind": "size", "of": "envelope", "bed_mm": [220, 220], "max_height_mm": 250}
+  ]
+}

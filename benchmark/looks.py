@@ -161,7 +161,7 @@ def judge_images(images: dict, brief: str | None, model: str = JUDGE_MODEL) -> d
 def parse_verdict(text: str) -> dict:
     """The judge's JSON verdict from its answer, or `{"error": ...}`: a score
     that is missing, not a number, or outside 1-5 is never guessed."""
-    if "session limit" in text.lower():
+    if any(k in text.lower() for k in ("session limit", "weekly limit", "5-hour limit")):
         return {"error": "usage limit: " + text[:200]}
     m = re.search(r"\{.*\}", text, re.S)
     try:

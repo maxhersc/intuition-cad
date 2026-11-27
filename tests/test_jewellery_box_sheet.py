@@ -132,7 +132,7 @@ import kernel_client  # noqa: E402
 FREECAD = kernel_client.find_kernel()
 if FREECAD is None:
     print("SKIP  no FreeCAD to measure with — " + kernel_client.install_hint())
-    raise SystemExit(report(min_checks=21))
+    raise SystemExit(report(min_checks=23))
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-jbox-test-"))
 FIX = TMP / "fixtures"
@@ -280,6 +280,17 @@ check("a clearance range of 0.35 to 0.5 fails the 0.3 mm pin", tight["result"] =
 sized = one_item("outside", mm=[80, 60, 40])
 check("a 40 mm tall request fails the 45 mm box and says which size",
       sized["result"] == "fail" and "45.0 where 40" in sized["why"], sized["why"])
+# "About 80 x 60 outside" reads two ways (exp3, 2026-11-27: every agent sized
+# the whole part, hinge included). The good box's body is 60 deep and, with its
+# knuckles, 67.5: either reading passes, and the result says which.
+whole = one_item("outside", mm=[80, 67.5, 45])
+check("a size the WHOLE part meets (knuckles included) passes, saying so",
+      whole["result"] == "pass"
+      and whole["measured"]["passed_as"] == "the whole part, hinge included", whole["measured"])
+neither = one_item("outside", mm=[80, 64, 45])
+check("a size neither reading meets fails, giving both",
+      neither["result"] == "fail" and "the box body" in neither["why"]
+      and "the whole part" in neither["why"], neither["why"])
 
 section("A missing input is could_not_measure, never a fail")
 JOINT_ITEMS = ["hinge-joint", "hinge-at-back", "pin-fit", "opens", "closes"]

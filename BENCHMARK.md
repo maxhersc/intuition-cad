@@ -176,6 +176,16 @@ around the part's axis), and **booleans** (intersection volume).
 | size | `envelope` | `bed_mm`, `max_height_mm`, optional `body` | every solid's exact bounding box fits the bed in some axis-aligned orientation: one axis within the height, the other two within the bed in either order |
 | count | `openings` option `clear_of: "all"` | | the rays also meet every other body, so an arm lying over a slot blocks it (the face and the cells stay the body's). Added for `quad-frame-open`; without it only the slotted body's own material is read |
 | size | `footprint` | `max_mm` (two sizes) | the grounded part's extent in plan (x and y) at most `max_mm` in either order: the union of every body of every part `joints.json` marks grounded (else the first part of the chain), found among the STEP's solids as for the other machine kinds. Added for `benchmark/sheets/robot-arm-4.json`: a "base" has no single lowest body (it holds its servo), so no `bodies` selector can name it. An axis-aligned rectangle, not the least one: a base that fits only turned is read as too big. `could_not_measure` with no `joints.json` or `state.json`, or when no part is grounded and the joints start from none or two parts |
+| size | `cantilever` | `axis`, `up`, `wall_at_mm`, `load_at_mm`, `load_n`, `e_gpa`, `yield_mpa`, `check` (`deflection` or `stress`), `max_mm` or `max_fraction_of_yield` | the part as a cantilever from the wall: cut square to the beam at 80 stations, each cut's area, centroid and second moment read as a beam; tip deflection by the unit-load sum `F (L - s)^2 h / (E I)` and bending stress `F (L - s) c / I` (3.3). Added for `benchmark/sheets/shelf-bracket-load.json` |
+| size | `wall_contact` | `face`, `at_mm`, `tol_mm`, `min_area_mm2` | the total area of the flat faces looking the given way (`-X`: a back) whose plane is within `tol_mm` of `at_mm` |
+| size | `depth` | `axis`, `from_mm`, `min_mm`, optional `max_mm` | how far the part's far side is from the plane `from_mm` along the axis |
+| count | `gears` | `equals`/`min`/`max` | the toothed layers found in the solids (3.4): a compound gear on one shaft is two. Added for `benchmark/sheets/gearbox.json` |
+| position | `gear_joints` | optional `tol_mm` (0.5) | every gear's part (by `joints.json` and `state.json`) is not grounded and has a revolute joint whose axis letter is the gear's own axis and passes within `tol_mm` of the gear's centre |
+| position | `gear_mesh` | optional `tol_mm` (0.6) | every gear meshes with another: parallel axes, at least 1 mm of axis in common, modules within 5 %, and the centre distance is the sum of the two pitch radii within `tol_mm`. A gear that meshes with nothing is named with its nearest candidate and the error |
+| size | `gear_ratio` | `ratio`, optional `tol_rel` (0.05), `tol_mm` | the meshes form one path from one shaft to another (a shaft is every gear of one part: a body without `joints.json`); the speed ratio is the product of driver over driven tooth counts along it, reported as the faster end over the slower; a loose gear, two trains, a branch or a loop fail with the reason |
+| size | `shaft_ends` | `min_mm`, optional `tol_mm` | each end shaft of the train comes out of the grounded part's bounding box along its axis by at least `min_mm`; `could_not_measure` without a single train or without `joints.json` |
+| motion | `gear_turn` | `turn_deg`, `step_deg`, optional `max_mm3` (1), `tol_mm` | the train turned as a train: the input (the faster end) through `turn_deg` in steps of `step_deg`, every other shaft by its tooth ratio the opposite way about its own joint, and every pair of parts whose swept boxes meet intersected at each step, the first step being the exported pose. A gear with no joint is held still. `could_not_measure` without a single train or without `joints.json` |
+| wall | `min` option `part: "grounded"` | | the rays read only the bodies of the parts `joints.json` marks grounded (a housing), not the gears turning in it. Added for `gearbox`: the teeth of a gear are thin by design |
 
 **Openings** are found by casting rays along the face's inward normal over a
 1 mm grid of the face (0.25 mm inside an `admits_mm` rectangle). A cell is
@@ -322,7 +332,7 @@ printed in PETG. The lid swings open at the back and closes flat."
 
 | item | kind | what it measures |
 |---|---|---|
-| `outside` | `size/outside` | the three outermost large flat-face distances (a knuckle's end does not count), sorted, against 80, 60, 45, each within 3 mm: the way up and which side is long do not matter |
+| `outside` | `size/outside` | read two ways, because "about 80 x 60 x 45 outside" reads two ways: the box body (the three outermost large flat-face distances, a knuckle's end not counted) and the whole part (its bounding box, knuckles included); either one, sorted, within 3 mm of 80, 60, 45 passes, and `passed_as` says which. exp3's agents all sized the whole part to 60 and the body-only reading failed every run (2026-11-27). The way up and which side is long do not matter |
 | `wall` | `wall/min` | no wall under 1.2 mm (three perimeters of a 0.4 mm nozzle; the brief gives none) |
 | `hinge-joint` | `count/joints` | one revolute joint, in a chain from a grounded base |
 | `hinge-at-back` | `position/joint_at_edge` | the joint's axis is horizontal, level with the box's height, and in plan within 30 % of the box's length across it of a side. **Its height is not read**: the lid split, the rim and the top edge are all hinges at the back |
@@ -414,6 +424,155 @@ four items that measure from a vertical base axis `could_not_measure`, with the
 reason). `tests/test_kernel_arm_payload_run.py` scores the same arm out of
 kernel blocks, and the same arm with a heavy last link. No model-built arm has
 been scored.
+### 3.4 Two function briefs, and the shelf bracket (`shelf-bracket-load`)
+
+The two briefs below are written the way a person asks (plain words, only the
+numbers a person knows or cares about, no coordinates and no internal
+dimension the designer should choose), and their sheets score FUNCTION: does
+the part do its job. Where scoring needs a number that is not common
+knowledge (a material's stiffness) the brief states it as its own assumption,
+because no sourced material value exists in the repo (`parts/` has none and
+`structural.py`'s callers always supply theirs). Their texts are in
+`benchmark/briefs.py` word for word.
+
+**`shelf-bracket-load`** (`benchmark/sheets/shelf-bracket-load.json`, 9 items,
+`tests/test_shelf_bracket_load_sheet.py`; not `shelf-bracket.json`, which is
+baseline brief 5's gusseted L bracket and is unchanged). A wall shelf bracket
+in PETG, in one piece: 5 kg at the shelf's front edge, 200 mm from the wall,
+may sink the tip no more than 2 mm and may bend it to no more than half of
+PETG's yield, with the brief's own material (E = 2 GPa, yield 40 MPa); it
+reaches 150 mm, has a 40 x 40 mm flat back on the wall and at least two 4 mm
+screw holes (heads 8 mm); nothing under 3 mm; a 220 x 220 x 250 mm bed. The
+items: `one-piece` (`count/bodies`), `reach` (`size/depth`), `flat-back`
+(`size/wall_contact`), `screws` (`count/holes`, 4.2 to 7 mm, along X,
+`through`), `screw-heads` (`clearance/edge_distance`, 4 mm, the head's radius),
+`deflection` and `stress` (`size/cantilever`, twice), `wall` (`wall/min`),
+`print-bed` (`size/envelope`).
+
+`size/cantilever` is the beam arithmetic, written in `benchmark/measure.py`
+itself (nothing from `structural.py`). Z is up and the wall is the plane
+`wall_at_mm` (0), the bracket sticks out along the beam axis (X):
+
+1. The load is F = `load_n` = 49.05 N (5 kg x 9.81 m/s2), downward, at
+   L = `load_at_mm` = 200 mm from the wall, carried by a rigid shelf.
+2. The solid is sliced by a plane square to the beam axis at 80 stations,
+   equally spaced from the part's back (or the wall, if the part is further
+   out) to its front or to L, whichever is nearer. The outline of every cut is
+   discretised to 0.02 mm; an outline inside an odd number of others is a
+   hole; the area A, the centroid, and the second moment I about the
+   horizontal neutral axis through the centroid come from the polygons'
+   shoelace sums (parallel-axis in the sums, so several pieces in one cut are
+   ONE beam), and c is the distance from the neutral axis to the furthest
+   fibre, above or below.
+3. **Tip deflection** (the unit-load method, exact for any I(s) up to the
+   stations' own sampling): `y = sum F (L - s)^2 h / (E I(s))` over the
+   stations (s is the distance from the wall, h the station's length). For a
+   uniform bar this is `F L^3 / (3 E I)`; the test measures bars of known I to
+   0.5 % (`calib_bar`, `calib_tube`, a hollow one). **Bending stress** is
+   `sigma = F (L - s) c / I` at each station and the worst is reported with
+   where it is.
+4. The item passes when `y` is at most `max_mm`, or the worst stress at most
+   `max_fraction_of_yield` x `yield_mpa`. The result carries the formula, the
+   five assumptions below, the root section's own I and c, and the closed
+   form `F L^3 / (3 E I_root)` and `F L c / I_root` on that root section.
+   **The integral decides, not the root's closed form**: the section at the
+   wall is the wall plate, hundreds of times stiffer than the arm (0.013 mm
+   on the hand-made bracket, against 0.95 mm integrated), and a bracket whose
+   section shrinks away from the wall is more flexible than its root says.
+
+Approximate, and written into every result: Euler-Bernoulli (plane sections,
+linear elastic, no shear: a deep, short web is read stiffer than it is);
+bending stress only, with no stress concentration at the screw holes or at
+inside corners and no layer anisotropy (a print is weaker across layers than
+E and yield say); every cut is one beam, so a bracket made of an arm and a
+separate strut (a truss, whose strut works in tension and compression, not
+bending) is read as a beam, which is stiffer than the truss may be; a part
+that ends before 200 mm leaves the shelf rigid beyond its end; the tip is the
+point under the load. Not scored (the brief gives no number): how far a screw
+pulls out of the wall, whether a screwdriver can reach, and anything about
+appearance.
+
+`tests/_shelf_bracket_load_fixture.py` builds a 180 mm bracket (a plate, an
+arm, a gusset, four 5 mm holes; tip 0.95 mm, 6.1 MPa) that passes all nine
+items, and ten variants, each failing exactly the item built to break it but
+for the one inherent cascade (an arm with no gusset fails `deflection` and
+`stress` together). Two bars worked by hand check the arithmetic. No
+model-built bracket has been scored.
+
+### 3.5 The gearbox (`gearbox`)
+
+**`gearbox`** (`benchmark/sheets/gearbox.json`, 9 items,
+`tests/test_gearbox_sheet.py`, `tests/test_kernel_gearbox_run.py`). A 3D-printed
+two-stage spur gearbox that slows a motor 9:1 (within 5 %), shafts out of the
+housing by at least 10 mm, real meshing gears, the housing and each turning
+part separate with a revolute joint apiece, nothing running into anything
+when the input turns half a turn, housing walls of 2.5 mm, a 180 x 180 x 100
+mm bed. The items: `gears` (`count/gears`, at least 4), `revolute-joints`
+(`count/joints`, at least 3), `gear-joints`, `meshing`, `ratio`, `shafts-out`,
+`no-collision` (`motion/gear_turn`), `wall` (`wall/min` on the grounded parts),
+`print-bed`.
+
+**The gears are found, not declared** (`benchmark/measure.py`, `gear_layers`):
+no catalog, no part name and no Intuition CAD stamp is read. Each solid is
+tessellated (0.02 mm) and cut square to each axis by the mesh's own
+cross-sections; a section is a gear's when its outline, read as a radius at
+2880 equal angles about its centroid, has at least 8 upward crossings of the
+middle radius, evenly spaced (longest gap at most 1.3 x the shortest), the
+tips and roots all reaching one tip circle and one root circle (a cut across a
+row of teeth is a comb, and fails this), and at least 0.4 mm of relief. The
+solid is cut every 1 mm along that axis (after nine probes find any teeth), and
+a run of sections with one tooth count and one centre is a toothed layer: its
+tooth count N, centre, the stretch of axis it covers (to the 1 mm step), the
+tip radius, the root radius, and the **pitch radius, read as N/(N+2) of the tip
+radius** (a full-depth tooth stands one module above the pitch circle). The
+median radius, where a tooth is as wide as its space, is reported beside it
+and not used: backlash thins the tooth and pulls it about 0.2 mm inside the
+true pitch circle, which would read a printed gear as meshing 0.5 mm too far
+apart. Two gears mesh when their axes are parallel, they share at least 1 mm
+of axis, their modules (2 x pitch / N) agree within 5 %, and the centre
+distance is the sum of the pitch radii within 0.6 mm.
+
+**The ratio and the train.** A shaft is every gear of one part (one solid, if
+there is no `joints.json`): two gears on one shaft turn together. The meshes
+join shafts; the gears must form ONE path from a shaft to another (a loose
+gear, two separate trains, a shaft meshing with three others or a closed loop
+is a fail with the reason). Along the path the speed ratio is the product of
+driver over driven tooth counts, so an idler changes only the direction; the
+end that turns faster is the input and the ratio is reported as at least 1.
+`joints.json` carries no gear links (a joint is a record: part, axis, origin,
+limits), so the ratio is measured from the teeth, as the brief asks, and not
+read from a declared link.
+
+**The turn.** The input is turned through `turn_deg` (180) in steps of
+`step_deg` (7.5, a quarter of a 12-tooth pinion's pitch), every other shaft by
+its tooth ratio and the opposite way (-1/3, then +1/9 on the hand-made box),
+each about its own joint's origin and axis, and every pair of parts whose
+swept boxes meet is intersected at each step (the housing against each
+gear, the neighbouring gears against each other; about 20 s for the hand-made
+box). The first step is the exported pose, so a part overlapping at rest
+fails it. The limit is 1 mm3 for every pair, meshing pairs included: teeth
+that cannot pass each other (square ones, in the tests) overlap far more.
+
+Approximate, and in the sheet's note: a gear is a section with 8 or more
+teeth, so a gear thinner than a ninth of its body's length along its axis may
+not be found; the tooth profile is not checked to be involute, only that the
+teeth pass each other at the sampled phases; the pitch radius assumes a
+full-depth tooth (addendum one module), so a profile-shifted gear reads off by
+its shift; only the input's positive direction is turned and only at 7.5
+degree steps, so a thin obstacle or a tooth-on-tooth contact between two
+samples is missed; the faster end is the input, so a step-up box of the right
+ratio also passes; torque, backlash and helical or bevel gears are not
+scored. A gear with no joint is held still and jams its partner (a fail),
+and a train that is broken leaves `shafts-out` and `no-collision`
+`could_not_measure`. The hand-made box (`tests/_gearbox_fixture.py`, 5
+bodies: a housing of two bodies, a 12-tooth input, a compound 36/12 middle
+gear and a 36-tooth output, cut from the textbook involute) passes all nine,
+and 11 variants each fail the item built to break them and what follows from
+it (a gear that does not mesh is no train, so `ratio` fails and the two items
+that need an input cannot be measured; a part with no joint jams its
+partner). A box built by the real kernel's `spur_gear`, `stack_gear` and
+`joint` is scored in `tests/test_kernel_gearbox_run.py`. No model-built
+gearbox has been scored.
 
 ## 4. The worked example: the Pi 5 case
 
