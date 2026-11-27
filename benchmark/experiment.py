@@ -34,7 +34,7 @@ if str(ROOT) not in sys.path:
 SHEETS = ROOT / "benchmark" / "sheets"
 ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
         "geom-layout", "geom-feedback", "b123d-python", "build123d-mcp",
-        "freecad-sim", "freecad-plus")
+        "freecad-sim", "freecad-plus", "freecad-gate")
 
 #: The third-party competitor, run as it ships (CAD_RESEARCH.md): its own MCP
 #: server, its own tools and prompt, nothing of Intuition CAD's.

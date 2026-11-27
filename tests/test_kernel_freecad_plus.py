@@ -159,4 +159,35 @@ try:
 finally:
     c.close()
 
-raise SystemExit(report(min_checks=17))
+section("freecad-gate: done waits on every brief term")
+c = Client("freecad-gate", "gate")
+try:
+    got = set(c.tools())
+    check("freecad-gate adds waive", got == set(research_arms.HARNESS) | {"script", "simulate", "waive"},
+          sorted(got))
+    check("its prompt fits", len(c.instructions) < 2000, len(c.instructions))
+    two = ("add_body('base', Part.makeBox(40, 40, 10, App.Vector(-20, -20, 0)))\n"
+           "b = Part.makeBox(160, 10, 10, App.Vector(0, -5, 20))\n"
+           "add_body('link', b.makeFillet(1, b.Edges[:4]))\n"
+           "make_part('Base', ['base'], grounded=True)\nmake_part('Arm', ['link'])\n")
+    bad, text = c.call("script", code=two)
+    check("it builds", not bad, text[-300:])
+    c.call("accept", items=[{"id": "two", "says": "two bodies", "kind": "bodies", "count": 2}])
+    bad, text = c.call("done", summary="x")
+    check("done is refused while +X and 150 mm are unchecked",
+          bad and "+X" in text and "150 mm" in text and "waive" in text, text[-400:])
+    c.call("script", code="require('reach', \"math.hypot(*farthest('Arm')[:2]) >= 150\", 'reach 150 mm')")
+    bad, text = c.call("done", summary="x")
+    check("  ...a requirement naming 150 removes it from the list",
+          bad and "150 mm" not in text and "+X" in text, text[-300:])
+    bad, text = c.call("waive", term="+X", reason="test")
+    check("waive records a term", not bad, text)
+    bad, text = c.call("done", summary="x")
+    check("  ...and with every term checked or waived, the gate lets done through",
+          "no acceptance item or requirement" not in text, text[-300:])
+finally:
+    c.close()
+arm = json.loads((c.run_dir / "arm.json").read_text()) if (c.run_dir / "arm.json").exists() else {}
+check("arm.json records the waived term and why", arm.get("waived") == {"+x": "test"}, arm)
+
+raise SystemExit(report(min_checks=25))

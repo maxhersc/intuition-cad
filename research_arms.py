@@ -53,6 +53,7 @@ ARMS = {
     "b123d-python": ("program",),
     "freecad-sim": ("script", "simulate"),
     "freecad-plus": ("script", "simulate"),
+    "freecad-gate": ("script", "simulate", "waive"),
 }
 
 #: exp2's shared harness prompt (#6 of REPORT.md's plan): the product prompt
@@ -74,6 +75,18 @@ COMPACT = """You design parts and assemblies in a CAD kernel through tools. Mill
 _SIMULATE = ("- `simulate` tests a machine when you choose: joint sweeps with the first\n"
              "  collision, reach, mass, balance, joint torque, beam and buckling. It\n"
              "  answers in numbers with their assumptions and changes nothing.\n")
+
+_GATE = "- `done` also waits until each brief term is checked or `waive`d.\n"
+
+WAIVE = {
+    "name": "waive",
+    "description": ("Say that a number or direction from the brief needs no acceptance "
+                    "item or requirement, and why (e.g. it only describes a stand-in). "
+                    "`done` is refused while a brief term is neither checked nor waived."),
+    "inputSchema": {"type": "object", "properties": {
+        "term": {"type": "string", "description": "The term exactly as listed."},
+        "reason": {"type": "string"}}, "required": ["term", "reason"]},
+}
 
 _PLUS = """- Build with `script`: FreeCAD's own `Part` API (`Part`, `App`, `math`; no
   imports), one transaction per call. `add_body(name, shape)`, `set_body`,
@@ -235,9 +248,10 @@ def instructions(arm: str) -> str:
     """The product's prompt with only the build paragraphs replaced, or, with
     `ATHENA_PROMPT=compact` (exp2) or for an exp2-only arm, COMPACT plus the
     arm's build paragraph."""
-    if arm in ("freecad-sim", "freecad-plus") or os.environ.get("ATHENA_PROMPT") == "compact":
+    if arm in ("freecad-sim", "freecad-plus", "freecad-gate") or os.environ.get("ATHENA_PROMPT") == "compact":
         build = {"freecad-python": _FREECAD, "freecad-sim": _FREECAD + _SIMULATE,
                  "freecad-plus": _PLUS + _SIMULATE, "b123d-python": _B123D,
+                 "freecad-gate": _PLUS + _SIMULATE + _GATE,
                  "geom-python": _PROGRAM}.get(arm)
         if build is None:
             raise RuntimeError(f"no compact prompt for {arm}")
@@ -311,8 +325,10 @@ def tools(arm: str, product_tools: list[dict]) -> list[dict]:
     keep = [t for t in product_tools if t["name"] in HARNESS]
     if "script" in builds and arm == "kernel-python":
         keep += [t for t in product_tools if t["name"] == "script"]
-    if arm in ("freecad-python", "freecad-sim", "freecad-plus"):
+    if arm in ("freecad-python", "freecad-sim", "freecad-plus", "freecad-gate"):
         keep.append(FREECAD_SCRIPT)
+    if "waive" in builds:
+        keep.append(WAIVE)
     if "simulate" in builds:
         keep += [t for t in product_tools if t["name"] == "simulate"]
     if "layout" in builds:
@@ -333,6 +349,7 @@ class ArmState:
 
     def __init__(self):
         self.layout: dict | None = None
+        self.waived: dict = {}
         self.layouts = 0
         self.programs = 0
         self.refused = 0
@@ -427,10 +444,21 @@ def handle(arm: str, ast_: ArmState, run, name: str, args: dict):
                 f"{len(args['envelopes'])} envelopes. Programs are now held to it."), False
     if name == "program":
         return _program(arm, ast_, run, args)
-    if name == "script" and arm in ("freecad-python", "freecad-sim", "freecad-plus"):
-        return _freecad_script(run, args, plus=(arm == "freecad-plus"))
-    if name == "done" and arm == "freecad-plus":
-        return _plus_done(run, args)
+    if name == "script" and arm in ("freecad-python", "freecad-sim", "freecad-plus",
+                                    "freecad-gate"):
+        return _freecad_script(run, args, plus=(arm in ("freecad-plus", "freecad-gate")))
+    if name == "done" and arm in ("freecad-plus", "freecad-gate"):
+        refused = _plus_done(run, args)
+        if refused is None and arm == "freecad-gate":
+            refused = _gate_done(ast_, run)
+        return refused
+    if name == "waive" and arm == "freecad-gate":
+        term = " ".join(str(args.get("term") or "").split())
+        reason = " ".join(str(args.get("reason") or "").split())
+        if not term or not reason:
+            return "`waive` needs the `term` and a `reason`.", True
+        ast_.waived[term.lower()] = reason
+        return f"Waived {term!r}: {reason}", False
     return None
 
 
@@ -580,6 +608,27 @@ def _brief_nudge(rows) -> str:
             + ". Decide for each whether it needs one.")
 
 
+def uncovered_terms(ast_, run) -> list:
+    """The brief's terms no acceptance item or requirement names, less the waived."""
+    brief = os.environ.get("ATHENA_BRIEF", "")
+    if not brief:
+        return []
+    import brief_terms
+    rows, _ = plus_requirements()
+    texts = [f"{r.get('says', '')} {r.get('expr', '')}"
+             for r in _with_expr(rows) + _accept_rows(run)]
+    return [t for t in brief_terms.uncovered(brief, texts) if t.lower() not in ast_.waived]
+
+
+def _gate_done(ast_, run):
+    left = uncovered_terms(ast_, run)
+    if not left:
+        return None
+    return ("`done` REFUSED: these numbers and directions in the brief have no acceptance "
+            "item or requirement: " + ", ".join(left)
+            + ". Check each with `accept` or `require`, or `waive(term, reason)` it."), True
+
+
 def _plus_done(run, args):
     rows, error = plus_requirements()
     if rows is None:
@@ -645,7 +694,7 @@ def _with_expr(rows):
 
 def summary(arm: str, ast_: ArmState) -> dict:
     return {"arm": arm, "programs": ast_.programs, "refused": ast_.refused,
-            "layouts": ast_.layouts}
+            "layouts": ast_.layouts, "waived": ast_.waived}
 
 
 def describe() -> str:
