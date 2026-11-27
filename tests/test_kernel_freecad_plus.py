@@ -40,7 +40,7 @@ BRIEF = ("A two-link arm. With every joint at its starting position the arm poin
 
 class Client:
     def __init__(self, arm, name):
-        env = {**os.environ, "ATHENA_ARM": arm, "ATHENA_SCRIPT_SANDBOX": "1",
+        env = {**os.environ, "ATHENA_ARM": arm,
                "ATHENA_BRIEF": BRIEF}
         self.run_dir = TMP / name
         self.proc = subprocess.Popen(

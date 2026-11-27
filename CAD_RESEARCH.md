@@ -60,6 +60,9 @@ The same for every run:
 - **Sandbox.** `ATHENA_SCRIPT_SANDBOX=1`, so agent code has no `open`, no
   imports beyond `math` (and `build123d` in its arm), no `eval`. The briefs'
   acceptance sheets are in this checkout, and a real run was seen reading files.
+  (exp1 and exp2 ran with that switch. Since 2026-11-27 the kernel's script
+  fence, `kernel/athena_kernel/sandbox.py`, fences every agent script and the
+  switch is gone.)
 - **Equal records for the checks.** Programs log the operations they used
   (fillet, cut...) and a plan line naming their parts and joints, as typed
   actions do. Without this, `design_checks` blocked correct program-built

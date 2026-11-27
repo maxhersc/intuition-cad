@@ -116,7 +116,7 @@ def mcp_config(run_dir: Path, *, model_id: str, python: str | None = None,
                extra_env: dict | None = None) -> dict:
     """The `--mcp-config` content: this server, in its own workspace, writing
     its output to *run_dir*, and WITHOUT `--dev`. *extra_env* is for a
-    research runner (`ATHENA_ARM`, `ATHENA_SCRIPT_SANDBOX`, CAD_RESEARCH.md)."""
+    research runner (`ATHENA_ARM`, CAD_RESEARCH.md)."""
     env = {"AI_CAD_CONDITION": "B-mcp", "ATHENA_CLIENT_MODEL": model_id}
     env.update(extra_env or {})
     return {"mcpServers": {SERVER_NAME: {

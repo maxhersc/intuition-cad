@@ -237,8 +237,7 @@ def _one(brief, arm, folder, model, max_turns, max_seconds, prompt="full"):
     try:
         result = benchmark_launch.launch(
             briefs()[brief], model, folder, max_turns=max_turns, max_seconds=max_seconds,
-            extra_env={"ATHENA_ARM": arm, "ATHENA_SCRIPT_SANDBOX": "1",
-                       "ATHENA_PROMPT": prompt, "ATHENA_BRIEF": briefs()[brief]},
+            extra_env={"ATHENA_ARM": arm, "ATHENA_PROMPT": prompt, "ATHENA_BRIEF": briefs()[brief]},
             system=system_prompt(arm, prompt))
     except Exception as exc:   # noqa: BLE001 — one run's refusal never stops the rest
         say(f"FAIL  {brief}/{arm}/{folder.name}: {type(exc).__name__}: {exc}")

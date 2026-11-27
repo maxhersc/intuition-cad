@@ -371,6 +371,9 @@ if kernel_client.find_kernel() is None:
     shutil.rmtree(WORK, ignore_errors=True)
     raise SystemExit(report(min_checks=68))
 
+# the round trip reads the exported files back through the kernel (`Part.read`,
+# `Mesh`), which is exactly what the script fence refuses an agent (server.UNFENCED)
+os.environ["AI_CAD_KERNEL_UNFENCED"] = "1"
 import _kernel_harness as H  # noqa: E402 — starts a kernel of its own
 
 kernel_client.shared = lambda: H.K

@@ -40,7 +40,7 @@ TMP = Path(tempfile.mkdtemp(prefix="athena-arms-test-"))
 
 class Client:
     def __init__(self, arm, name):
-        env = {**os.environ, "ATHENA_ARM": arm, "ATHENA_SCRIPT_SANDBOX": "1",
+        env = {**os.environ, "ATHENA_ARM": arm,
                "AI_CAD_CONDITION": "B-mcp"}
         self.run_dir = TMP / name
         self.proc = subprocess.Popen(

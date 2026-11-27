@@ -139,12 +139,12 @@ body("plate", plate); body("ring", ring.move(x=60)); body("cup", cup.move(y=60))
 """)
 check(r["status"] == "success", f"extrude, revolve and shell measure right ({(r.get('error') or '')[-160:]})")
 
-# 10. The sandbox for ordinary scripts is opt-in by environment, so the
-# kernel started here (without it) still allows open(); the benchmark
-# sets ATHENA_SCRIPT_SANDBOX=1. Assert the switch is read where it is set.
-src = (Path(__file__).resolve().parent.parent / "kernel" / "athena_kernel" / "server.py").read_text()
-check('os.environ.get("ATHENA_SCRIPT_SANDBOX") == "1"' in src,
-      "the kernel reads ATHENA_SCRIPT_SANDBOX for agent scripts")
+# 10. Every agent script is fenced (kernel/athena_kernel/sandbox.py), which
+# replaced the research arms' own ATHENA_SCRIPT_SANDBOX switch: a plain
+# script that reaches for the disk is refused on the kernel started here.
+r = run("open('/etc/hosts').read()")
+check(r["status"] != "success" and "open" in (r.get("error") or ""),
+      f"an ordinary script is fenced: no open() ({(r.get('error') or '')[-120:]})")
 
 print(f"\nRESULT: {'ALL PASSED' if not FAILED else f'{len(FAILED)} FAILED'} ({CHECKS} checks)")
 raise SystemExit(1 if FAILED or CHECKS < 22 else 0)

@@ -10,7 +10,10 @@ is left out on purpose:
 
   * scripts run with `bare: true`, so they see FreeCAD's `App` and `Part`,
     `math`, and the four calls that put a shape in the design. Not `ops`,
-    `assembly` or `helpers`, which are the action catalog's kernel half;
+    `assembly` or `helpers`, which are the action catalog's kernel half. A
+    bare script is fenced like any other (`kernel/athena_kernel/sandbox.py`):
+    it can import `math`, `cmath`, `itertools`, `functools`, `collections`,
+    `json`, FreeCAD and Part, and nothing that touches files or runs programs;
   * `state` passes on a fixed subset of the kernel's state: each body's name,
     volume, bounding box, whether it is a valid solid, and its face and edge
     counts. Not the analysis the kernel computes for Intuition CAD's checks

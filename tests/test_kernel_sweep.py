@@ -30,6 +30,7 @@ from _harness import check, report, section
 
 import fusion_actions
 
+os.environ["AI_CAD_KERNEL_UNFENCED"] = "1"   # this module probes the kernel's internals through scripts (server.UNFENCED)
 from _kernel_harness import SLOW, fresh, ok, refused, run  # noqa: E402
 
 

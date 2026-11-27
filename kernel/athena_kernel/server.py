@@ -25,9 +25,16 @@ import FreeCAD as App  # noqa: E402
 import Part  # noqa: E402
 
 from . import (PROTOCOL, assembly, geom, guard, helpers, measure, mesh,  # noqa: E402
-               model, ops, parts, pick, plus, render, state)
+               model, ops, parts, pick, plus, render, sandbox, state)
 
 SCRIPT_NAME = "<fusion_script>"      # the name the harness's parsers look for
+
+#: A kernel started with this in its environment runs scripts WITHOUT the fence
+#: (sandbox.py). Only the tests that probe the kernel's own internals through a
+#: script set it (they stub a private function, import a kernel module, kill
+#: the process); the app never does, and a script cannot, because the kernel is
+#: already running.
+UNFENCED = os.environ.get("AI_CAD_KERNEL_UNFENCED") == "1"
 
 #: What a script can use without importing anything. `kernel_client` pins the
 #: harness's copy of this list against the kernel's own answer.
@@ -191,8 +198,17 @@ def handle_execute_script(request):
     before.pop("params", None)
     snapshot = _guard_snapshot() if expect is not None else None
     document.openTransaction("script")
+    sandbox.begin()
     try:
         code = compile(script, SCRIPT_NAME, "exec")
+        # Only what a script may use: math, FreeCAD and the kernel's own names
+        # (sandbox.py). Refused before anything runs, inside the transaction,
+        # so the design is exactly as it was. This also replaced the research
+        # arms' own switch (ATHENA_SCRIPT_SANDBOX, 2026-11-26): every agent
+        # script is fenced, the arms' included.
+        problems = [] if UNFENCED else sandbox.check(script)
+        if problems:
+            raise sandbox.SandboxError(sandbox.refusal(problems))
         namespace = bare_globals() if request.get("bare") else script_globals()
         if request.get("bare") and request.get("with_assembly"):
             # The research arm `freecad-python`: FreeCAD's API, plus the three
@@ -205,13 +221,13 @@ def handle_execute_script(request):
             # explicit parts and joints, measurements and requirements
             # (`plus.py`).
             namespace.update(plus.API)
-        if os.environ.get("ATHENA_SCRIPT_SANDBOX") == "1":
-            # Benchmark runs: an agent's script may not read the disk (the
-            # sheets and the scorer are in this checkout). Not a security
-            # boundary; it stops the casual `open()` seen in real runs.
-            namespace["__builtins__"] = geom.safe_builtins()
+        if not UNFENCED:
+            namespace = sandbox.sandboxed(namespace)
         with contextlib.redirect_stdout(out):
             exec(code, namespace)
+        if sandbox.REFUSED:
+            # the script caught a refusal and carried on: it still fails
+            raise sandbox.SandboxError(sandbox.REFUSED[0] + " " + sandbox.ALLOWED_SAY)
         # A script that changed the design without going through an
         # operation still has to show up in the log, or the harness reads it
         # as one that built nothing. Parameters alone are not a build step:
