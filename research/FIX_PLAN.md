@@ -20,8 +20,33 @@ Done, each with tests and a break-on-purpose run:
 | B4, B5, B6 code | a08882f | limit hold + reset words, `--retry-cut`, `build123d-mcp-checks` arm (not run), table widths; analyze: full sheets, overclaims, sensitivity; `tests/test_experiment.py` |
 | Housekeeping | e067612 | CLAUDE.md Layout line |
 
-Not done: B7 (competitor joint records, low priority); P7, P8, B1 and R1–R5
-wait for the owner (§6 step 3).
+Not done: B7 (competitor joint records, low priority).
+
+### Owner decisions (2026-11-27) and what followed
+
+- **P7 fence:** merged (0fd2ade); `ATHENA_SCRIPT_SANDBOX` is gone, every agent script is fenced.
+- **P8 path:** owner asked to discuss; outcome: build program-as-recipe on **FreeCAD Part** now
+  (BUILD123D.md is the build123d variant, not built); build123d stays a research arm.
+- **B1 briefs:** owner found the briefs too specific. New briefs are written the way a person
+  asks and scored on function: `jewellery-box`, `arm-payload` (merged, subagent),
+  `gearbox`, `shelf-bracket` (subagent worktree `worktree-agent-a1afed3ecac8df242`, resumed
+  after a usage-limit stop; merge and run its tests when it reports).
+- **Looks:** parts looked like diagrams. Built: finishing helpers (`finish.py`), library parts in
+  programs (`library_part`; SG90 / horn numbers / NEMA 17 sourced by a subagent, merged), the
+  design review gate (`AI_CAD_DESIGN_REVIEW=1`, intent + look + critique), and the looks judge
+  (`benchmark/looks.py`). Rating page for the owner: https://claude.ai/artifact/XqCvdhimUX8ghdpRnrqjjB
+  (db collection `ratings`, docs p01..p30, keyed by `research/looks/rating_key.json`; 5 rated at
+  13:30). When most are rated: dump them to `research/looks/owner_ratings.json` as
+  {part: {score, marks...}} and run `python3 -m benchmark.looks calibrate
+  research/looks/owner_ratings.json research/looks/rating_key.json` (about $0.22 a part).
+- **Program-as-recipe:** 0960c98 (+6eaca85 library parts). Default `AI_CAD_AUTHORING=program`.
+- **exp3:** product arms `program`, `program-review` (3409d54). Pilot `/Users/Shared/athena-bench/exp3pilot`
+  (2 runs, both done; review 7/8, plain 5/8). Batch `/Users/Shared/athena-bench/exp3`:
+  jewellery-box, arm-payload x program, program-review, b123d-python x 5 (log `exp3.log`).
+  Still to run: gearbox and shelf-bracket once merged; an Opus `program-review` cell
+  (`--model opus`, small); the looks judge over every exp3 run; rescore, analyze, REPORT §.
+- Untracked `one_agent 2.py` and three `* 2.png` in the worktree are old sync duplicates, not ours:
+  never commit them (use explicit `git add` paths).
 
 ## 0. Where things are (read first)
 
