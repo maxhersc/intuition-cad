@@ -24,6 +24,9 @@ from pathlib import Path
 
 from _harness import ROOT, check, report, section
 
+# the typed tools are opt-in on newer branches; this module drives them
+os.environ.setdefault("AI_CAD_AUTHORING", "actions")
+
 import kernel_client
 
 if kernel_client.find_kernel() is None:

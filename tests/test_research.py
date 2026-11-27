@@ -3020,7 +3020,12 @@ _terms = (b"%PDF-1.4\n1 0 obj\n<< /Length 9999 >>\nstream\nBT ("
           + b"You agree to the following terms and conditions " * 40
           + b") Tj ET\nBT (PRODUCT LENGTH 147.64 mm) Tj ET\nendstream\nendobj")
 _with_response(_FakeResponse(_terms))
-_tsrc = research.fetch("https://example.com/drawing.pdf")
+# no real DNS: the suite once failed here offline ("could not resolve example.com")
+research.socket.getaddrinfo = _fake_dns({"example.com": "93.184.216.34"})
+try:
+    _tsrc = research.fetch("https://example.com/drawing.pdf")
+finally:
+    research.socket.getaddrinfo = _real_getaddrinfo
 check("a long line of a PDF that states no measurement is dropped, a measured one kept",
       "PRODUCT LENGTH 147.64 mm" in _tsrc.text and "terms and conditions" not in _tsrc.text,
       _tsrc.text[:200] or _tsrc.error)
