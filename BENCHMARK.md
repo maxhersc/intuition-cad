@@ -185,6 +185,19 @@ the grid's side or bottom border is the air beside a rounded corner, not an
 opening, and is dropped. A notch that runs up to the top edge (a case whose
 lid is separate) is kept. Each opening has a size, an area and a centre.
 
+**A face is read by its shape, not its type name (2026-11-26).** An agent that
+mirrors with `transformGeometry` gets a part whose every face and edge is a
+B-spline, planes and circles included, and a test of the surface's type finds
+no flat face, no hole and no countersink on it. So `benchmark/measure.py` reads
+an exact `Plane`, `Cylinder`, `Circle` or `Cone` directly and SAMPLES anything
+else: `is_flat` (25 normals parallel, the points on one plane within 1e-4 of the
+face's size), `cylinder_of` (35 samples on one circle about one axis within
+0.2 % of the radius; a full circle's span reads about 350 deg, against the
+270 deg a hole needs), `circle_of` (13 points on one circle in one plane) and
+`cone_about` (normals at one angle to the hole's axis, radius linear along it).
+`test_benchmark_scorer` scores every fixture part again as its B-spline twin
+and requires the same result for each kind.
+
 ### 3.1 Joints: a machine's `joints.json`
 
 A brief for a machine (`benchmark/sheets/robot-arm.json`, text in

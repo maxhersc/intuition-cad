@@ -22,11 +22,17 @@ import sys
 import tempfile
 from pathlib import Path
 
+import importlib.util  # noqa: E402
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "research"))
 
 from benchmark import experiment  # noqa: E402
-import analyze  # noqa: E402
+
+# research/ is a folder of scripts, not a package: load analyze.py by path.
+_spec = importlib.util.spec_from_file_location(
+    "research_analyze", Path(__file__).resolve().parent.parent / "research" / "analyze.py")
+analyze = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(analyze)
 
 PASSED, FAILED = [], []
 
