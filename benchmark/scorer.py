@@ -178,6 +178,16 @@ SPEC: dict[str, tuple[dict, dict]] = {
     "size/envelope": ({"bed_mm": "nums2", "max_height_mm": "num"},
                       {"body": "body"}),
     "size/footprint": ({"max_mm": "nums2"}, {}),
+    # A cantilever read off the part's own sections (BENCHMARK.md 3.3): the
+    # load, the material the BRIEF states, and the one limit this item checks.
+    "size/cantilever": ({"axis": "axis", "up": "axis", "wall_at_mm": "num",
+                         "load_at_mm": "pos", "load_n": "pos", "e_gpa": "pos",
+                         "yield_mpa": "pos", "check": ("deflection", "stress")},
+                        {"max_mm": "pos", "max_fraction_of_yield": "fraction"}),
+    "size/wall_contact": ({"face": "face", "at_mm": "num", "tol_mm": "num",
+                           "min_area_mm2": "num"}, {}),
+    "size/depth": ({"axis": "axis", "from_mm": "num", "min_mm": "num"},
+                   {"max_mm": "num"}),
 }
 
 #: Fields every item may carry whatever its kind.
@@ -220,6 +230,11 @@ def _check_value(kind: str | tuple, value, sheet: dict) -> str:
                 and value >= 0 else "must be a whole number")
     if kind == "bool":
         return "" if isinstance(value, bool) else "must be true or false"
+    if kind == "pos":
+        return "" if _is_num(value) and value > 0 else "must be a number above 0"
+    if kind == "fraction":
+        return ("" if _is_num(value) and 0 < value <= 1
+                else "must be a fraction above 0, at most 1")
     if kind == "nums3":
         return "" if _nums(value, 3) else "must be three numbers"
     if kind == "nums2":

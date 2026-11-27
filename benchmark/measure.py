@@ -2821,6 +2821,250 @@ def m_size_footprint(item, ctx):
                         "lowest_mm": round(box.lo[2], 2)}, why)
 
 
+# ── a cantilever, read off the sections (shelf-bracket-load) ───────────────
+
+#: Stations a cantilever is cut at between the bracket's back and the load.
+CANTILEVER_STATIONS = 80
+#: Wire discretisation of a section's outline (mm): a round hole of 5 mm
+#: diameter is read to 0.2 % of its area.
+SECTION_DEFLECTION_MM = 0.02
+
+
+def polygon_moments(pts):
+    """(area, first moment about v = 0, second moment about v = 0) of the
+    closed polygon *pts* of (u, v), the area positive whichever way it is
+    wound. Pure arithmetic: the shoelace sums."""
+    a = sv = ivv = 0.0
+    n = len(pts)
+    for k in range(n):
+        u0, v0 = pts[k]
+        u1, v1 = pts[(k + 1) % n]
+        cross = u0 * v1 - u1 * v0
+        a += cross
+        sv += cross * (v0 + v1)
+        ivv += cross * (v0 * v0 + v0 * v1 + v1 * v1)
+    a, sv, ivv = a / 2.0, sv / 6.0, ivv / 12.0
+    if a < 0:
+        a, sv, ivv = -a, -sv, -ivv
+    return a, sv, ivv
+
+
+def point_in_polygon(p, pts):
+    """Even-odd test of the point *p* against the polygon *pts*."""
+    x, y = p
+    inside = False
+    n = len(pts)
+    for k in range(n):
+        x0, y0 = pts[k]
+        x1, y1 = pts[(k + 1) % n]
+        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
+            inside = not inside
+    return inside
+
+
+def section_properties(polygons):
+    """The cross-section made of *polygons* (closed outlines of (u, v)): an
+    outline inside an odd number of others is a hole. Returns area, the
+    centroid's v, the second moment about the horizontal axis through that
+    centroid, and the lowest and highest v of the material.
+
+    Several disjoint pieces are ONE section (the parallel-axis theorem is in
+    the sums), which is what a beam of two joined pieces is.
+    """
+    area = sv = ivv = 0.0
+    vmin, vmax = math.inf, -math.inf
+    for i, pts in enumerate(polygons):
+        depth = sum(1 for j, other in enumerate(polygons)
+                    if j != i and point_in_polygon(pts[0], other))
+        sign = 1.0 if depth % 2 == 0 else -1.0
+        a, s, iv = polygon_moments(pts)
+        area, sv, ivv = area + sign * a, sv + sign * s, ivv + sign * iv
+        if sign > 0:
+            vmin = min(vmin, min(p[1] for p in pts))
+            vmax = max(vmax, max(p[1] for p in pts))
+    if area <= 1e-9:
+        return None
+    vc = sv / area
+    return {"area": area, "centroid_v": vc, "i": ivv - area * vc * vc,
+            "vmin": vmin, "vmax": vmax}
+
+
+def cantilever_numbers(stations, force_n, load_at, e_mpa):
+    """The tip deflection and the largest bending stress of a cantilever
+    whose section at each station is known.
+
+    *stations* are (s, h, i, c): the distance from the wall, the station's
+    length, the section's second moment (mm4) and its farthest fibre from the
+    neutral axis (mm). The load F acts at *load_at* mm from the wall, so the
+    moment at s is F (load_at - s) and the unit-load method gives the
+    deflection under the load, y = sum F (L - s)^2 h / (E I), exact for any
+    I(s) up to the stations' own sampling. A uniform section is F L^3 /
+    (3 E I). Stress is M c / I at each station.
+    """
+    y = 0.0
+    worst = (0.0, None)
+    for s, h, i, c in stations:
+        arm = load_at - s
+        y += force_n * arm * arm * h / (e_mpa * i)
+        stress = force_n * arm * c / i
+        if stress > worst[0]:
+            worst = (stress, s)
+    return y, worst
+
+
+def _outline(wire):
+    pts = wire.discretize(Deflection=SECTION_DEFLECTION_MM)
+    return [(p.x, p.y, p.z) for p in pts]
+
+
+def cantilever_report(item, ctx):
+    """The beam arithmetic of a `size/cantilever` item, cached per sheet."""
+    key = ("cantilever", item["axis"], item["up"], item["wall_at_mm"],
+           item["load_at_mm"], item["load_n"], item["e_gpa"])
+    cache = ctx.__dict__.setdefault("cache", {})
+    if key in cache:
+        return cache[key]
+    a, up = AXIS_INDEX[item["axis"]], AXIS_INDEX[item["up"]]
+    if a == up:
+        raise CouldNotMeasure("the beam axis and the up axis are the same")
+    u = ({0, 1, 2} - {a, up}).pop()
+    solids = ctx.model.solids
+    box = Box.of(solids)
+    wall, load_at = item["wall_at_mm"], item["load_at_mm"]
+    s0 = max(box.lo[a] - wall, 0.0)
+    s1 = min(box.hi[a] - wall, load_at)
+    if s1 - s0 < 1.0:
+        raise CouldNotMeasure(f"the part spans {s1 - s0:.2f} mm of the beam "
+                              f"between the wall and the load")
+    n = CANTILEVER_STATIONS
+    h = (s1 - s0) / n
+    stations, rows, empty = [], [], []
+    for k in range(n):
+        s = s0 + (k + 0.5) * h
+        polygons = []
+        for solid in solids:
+            for w in solid.slice(axis_vec(a), wall + s):
+                if not w.isClosed():
+                    raise CouldNotMeasure(f"the section at {s:.1f} mm from the "
+                                          f"wall is not a closed outline")
+                polygons.append([(p[u], p[up]) for p in _outline(w)])
+        sec = section_properties(polygons) if polygons else None
+        if sec is None or sec["i"] <= 1e-9:
+            empty.append(round(wall + s, 2))
+            continue
+        c = max(sec["vmax"] - sec["centroid_v"], sec["centroid_v"] - sec["vmin"])
+        stations.append((s, h, sec["i"], c))
+        rows.append((s, sec))
+    out = {"empty": empty}
+    if not empty:
+        e_mpa = item["e_gpa"] * 1000.0
+        tip, (stress, at) = cantilever_numbers(stations, item["load_n"], load_at, e_mpa)
+        s_first, sec0 = rows[0]
+        i0 = sec0["i"]
+        c0 = max(sec0["vmax"] - sec0["centroid_v"], sec0["centroid_v"] - sec0["vmin"])
+        out.update({
+            "tip_mm": tip, "stress_mpa": stress,
+            "stress_at_mm_from_wall": at,
+            "root": {"at_mm_from_wall": round(s_first, 2), "i_mm4": i0,
+                     "c_mm": c0,
+                     "uniform_tip_mm": item["load_n"] * load_at ** 3 / (3 * e_mpa * i0),
+                     "stress_mpa": item["load_n"] * load_at * c0 / i0},
+            "tip_to_end": s1 < load_at - 1e-6,
+            "from_mm": s0, "to_mm": s1})
+    cache[key] = out
+    return out
+
+
+def m_size_cantilever(item, ctx):
+    """The part as a cantilever from the wall, loaded where the shelf's front
+    edge is: tip deflection or bending stress, from the part's own sections.
+    The arithmetic and its limits are in `BENCHMARK.md` 3.3."""
+    r = cantilever_report(item, ctx)
+    assumptions = [
+        "Euler-Bernoulli beam: plane sections, linear elastic, no shear",
+        "the section at each station is cut from the solid itself; pieces in "
+        "one cut act as one beam; holes are left out",
+        f"load {item['load_n']:g} N downward at {item['load_at_mm']:g} mm from "
+        f"the wall, carried by a rigid shelf",
+        f"E = {item['e_gpa']:g} GPa, yield {item['yield_mpa']:g} MPa, both the "
+        f"brief's own",
+        "stress is bending only, at the fibre furthest from the neutral axis, "
+        "with no stress concentration at holes or corners and no layer "
+        "anisotropy"]
+    if r["empty"]:
+        return _result(False, {"assumptions": assumptions},
+                       "no material in the section at x = "
+                       + ", ".join(f"{x:g}" for x in r["empty"][:5])
+                       + " mm: the part is broken between the wall and the load")
+    measured = {"tip_mm": round(r["tip_mm"], 3),
+                "max_stress_mpa": round(r["stress_mpa"], 3),
+                "stress_at_mm_from_wall": round(r["stress_at_mm_from_wall"], 1),
+                "root_section": {k: (round(v, 3) if isinstance(v, float) else v)
+                                 for k, v in r["root"].items()},
+                "stations": CANTILEVER_STATIONS,
+                "formula": "tip = sum F (L - s)^2 h / (E I(s)); stress = "
+                           "max F (L - s) c(s) / I(s)",
+                "assumptions": assumptions}
+    if item["check"] == "deflection":
+        ok = r["tip_mm"] <= item["max_mm"] + 1e-9
+        why = "" if ok else (f"the tip sinks {r['tip_mm']:.2f} mm under "
+                             f"{item['load_n']:g} N, over {item['max_mm']:g}")
+    else:
+        allowed = item["max_fraction_of_yield"] * item["yield_mpa"]
+        ok = r["stress_mpa"] <= allowed + 1e-9
+        why = "" if ok else (f"{r['stress_mpa']:.1f} MPa at {r['stress_at_mm_from_wall']:.0f} "
+                             f"mm from the wall, over {allowed:g} "
+                             f"({item['max_fraction_of_yield']:g} of {item['yield_mpa']:g})")
+    if r["tip_to_end"]:
+        measured["note"] = ("the part ends before the load: the shelf is read "
+                            "as rigid from there")
+    return _result(ok, measured, why)
+
+
+def m_size_wall_contact(item, ctx):
+    """Flat faces on the wall: the area of the planar faces facing the given
+    way that lie on the plane `at_mm`."""
+    face = item["face"]
+    a = AXIS_INDEX[face[1]]
+    sign = 1.0 if face[0] == "+" else -1.0
+    area, n = 0.0, 0
+    nearest = math.inf
+    for s in ctx.model.solids:
+        for f in s.Faces:
+            if not is_flat(f):
+                continue
+            nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
+            if coord(nrm, a) * sign < 0.999:
+                continue
+            off = abs(coord(f.CenterOfMass, a) - item["at_mm"])
+            nearest = min(nearest, off)
+            if off <= item["tol_mm"]:
+                area += f.Area
+                n += 1
+    ok = area >= item["min_area_mm2"] - 1e-9
+    why = "" if ok else (
+        f"{area:.0f} mm2 of flat face on the wall plane, under "
+        f"{item['min_area_mm2']:g}" if n else
+        "no flat face on the wall plane" + (
+            f" (the nearest is {nearest:.1f} mm off it)"
+            if math.isfinite(nearest) else ""))
+    return _result(ok, {"area_mm2": round(area, 1), "faces": n}, why)
+
+
+def m_size_depth(item, ctx):
+    """How far the part reaches from a plane, along an axis, on its far side."""
+    a = AXIS_INDEX[item["axis"]]
+    box = Box.of(ctx.model.solids)
+    depth = box.hi[a] - item["from_mm"]
+    bad = []
+    if depth < item["min_mm"] - 1e-9:
+        bad.append(f"reaches {depth:.1f} mm from {item['axis'].lower()} = "
+                   f"{item['from_mm']:g}, under {item['min_mm']:g}")
+    if "max_mm" in item and depth > item["max_mm"] + 1e-9:
+        bad.append(f"reaches {depth:.1f} mm, over {item['max_mm']:g}")
+    return _result(not bad, {"depth_mm": round(depth, 2)}, "; ".join(bad))
+
+
 MEASURES = {
     "size/extent": m_size_extent,
     "size/profile": m_size_profile,
@@ -2861,6 +3105,9 @@ MEASURES = {
     "motion/sweep": m_motion_sweep,
     "size/envelope": m_size_envelope,
     "size/footprint": m_size_footprint,
+    "size/cantilever": m_size_cantilever,
+    "size/wall_contact": m_size_wall_contact,
+    "size/depth": m_size_depth,
 }
 
 #: The kinds that read a placed reference, so its orientation is chosen by them.

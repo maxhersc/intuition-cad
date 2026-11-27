@@ -176,6 +176,9 @@ around the part's axis), and **booleans** (intersection volume).
 | size | `envelope` | `bed_mm`, `max_height_mm`, optional `body` | every solid's exact bounding box fits the bed in some axis-aligned orientation: one axis within the height, the other two within the bed in either order |
 | count | `openings` option `clear_of: "all"` | | the rays also meet every other body, so an arm lying over a slot blocks it (the face and the cells stay the body's). Added for `quad-frame-open`; without it only the slotted body's own material is read |
 | size | `footprint` | `max_mm` (two sizes) | the grounded part's extent in plan (x and y) at most `max_mm` in either order: the union of every body of every part `joints.json` marks grounded (else the first part of the chain), found among the STEP's solids as for the other machine kinds. Added for `benchmark/sheets/robot-arm-4.json`: a "base" has no single lowest body (it holds its servo), so no `bodies` selector can name it. An axis-aligned rectangle, not the least one: a base that fits only turned is read as too big. `could_not_measure` with no `joints.json` or `state.json`, or when no part is grounded and the joints start from none or two parts |
+| size | `cantilever` | `axis`, `up`, `wall_at_mm`, `load_at_mm`, `load_n`, `e_gpa`, `yield_mpa`, `check` (`deflection` or `stress`), `max_mm` or `max_fraction_of_yield` | the part as a cantilever from the wall: cut square to the beam at 80 stations, each cut's area, centroid and second moment read as a beam; tip deflection by the unit-load sum `F (L - s)^2 h / (E I)` and bending stress `F (L - s) c / I` (3.3). Added for `benchmark/sheets/shelf-bracket-load.json` |
+| size | `wall_contact` | `face`, `at_mm`, `tol_mm`, `min_area_mm2` | the total area of the flat faces looking the given way (`-X`: a back) whose plane is within `tol_mm` of `at_mm` |
+| size | `depth` | `axis`, `from_mm`, `min_mm`, optional `max_mm` | how far the part's far side is from the plane `from_mm` along the axis |
 
 **Openings** are found by casting rays along the face's inward normal over a
 1 mm grid of the face (0.25 mm inside an `admits_mm` rectangle). A cell is
@@ -301,6 +304,81 @@ neither). One new option (`clear_of`, above) and no new kind, and three approxim
   plane (to 0.001 mm) now goes to the LARGER body, so a plate and an arm level
   with it read as the plate (`Model.select`, the same for `zmax`); no existing
   sheet has such a tie.
+
+### 3.3 Two function briefs: `shelf-bracket-load` and `gearbox`
+
+The two briefs below are written the way a person asks (plain words, only the
+numbers a person knows or cares about, no coordinates and no internal
+dimension the designer should choose), and their sheets score FUNCTION: does
+the part do its job. Where scoring needs a number that is not common
+knowledge (a material's stiffness) the brief states it as its own assumption,
+because no sourced material value exists in the repo (`parts/` has none and
+`structural.py`'s callers always supply theirs). Their texts are in
+`benchmark/briefs.py` word for word.
+
+**`shelf-bracket-load`** (`benchmark/sheets/shelf-bracket-load.json`, 9 items,
+`tests/test_shelf_bracket_load_sheet.py`; not `shelf-bracket.json`, which is
+baseline brief 5's gusseted L bracket and is unchanged). A wall shelf bracket
+in PETG, in one piece: 5 kg at the shelf's front edge, 200 mm from the wall,
+may sink the tip no more than 2 mm and may bend it to no more than half of
+PETG's yield, with the brief's own material (E = 2 GPa, yield 40 MPa); it
+reaches 150 mm, has a 40 x 40 mm flat back on the wall and at least two 4 mm
+screw holes (heads 8 mm); nothing under 3 mm; a 220 x 220 x 250 mm bed. The
+items: `one-piece` (`count/bodies`), `reach` (`size/depth`), `flat-back`
+(`size/wall_contact`), `screws` (`count/holes`, 4.2 to 7 mm, along X,
+`through`), `screw-heads` (`clearance/edge_distance`, 4 mm, the head's radius),
+`deflection` and `stress` (`size/cantilever`, twice), `wall` (`wall/min`),
+`print-bed` (`size/envelope`).
+
+`size/cantilever` is the beam arithmetic, written in `benchmark/measure.py`
+itself (nothing from `structural.py`). Z is up and the wall is the plane
+`wall_at_mm` (0), the bracket sticks out along the beam axis (X):
+
+1. The load is F = `load_n` = 49.05 N (5 kg x 9.81 m/s2), downward, at
+   L = `load_at_mm` = 200 mm from the wall, carried by a rigid shelf.
+2. The solid is sliced by a plane square to the beam axis at 80 stations,
+   equally spaced from the part's back (or the wall, if the part is further
+   out) to its front or to L, whichever is nearer. The outline of every cut is
+   discretised to 0.02 mm; an outline inside an odd number of others is a
+   hole; the area A, the centroid, and the second moment I about the
+   horizontal neutral axis through the centroid come from the polygons'
+   shoelace sums (parallel-axis in the sums, so several pieces in one cut are
+   ONE beam), and c is the distance from the neutral axis to the furthest
+   fibre, above or below.
+3. **Tip deflection** (the unit-load method, exact for any I(s) up to the
+   stations' own sampling): `y = sum F (L - s)^2 h / (E I(s))` over the
+   stations (s is the distance from the wall, h the station's length). For a
+   uniform bar this is `F L^3 / (3 E I)`; the test measures bars of known I to
+   0.5 % (`calib_bar`, `calib_tube`, a hollow one). **Bending stress** is
+   `sigma = F (L - s) c / I` at each station and the worst is reported with
+   where it is.
+4. The item passes when `y` is at most `max_mm`, or the worst stress at most
+   `max_fraction_of_yield` x `yield_mpa`. The result carries the formula, the
+   five assumptions below, the root section's own I and c, and the closed
+   form `F L^3 / (3 E I_root)` and `F L c / I_root` on that root section.
+   **The integral decides, not the root's closed form**: the section at the
+   wall is the wall plate, hundreds of times stiffer than the arm (0.013 mm
+   on the hand-made bracket, against 0.95 mm integrated), and a bracket whose
+   section shrinks away from the wall is more flexible than its root says.
+
+Approximate, and written into every result: Euler-Bernoulli (plane sections,
+linear elastic, no shear: a deep, short web is read stiffer than it is);
+bending stress only, with no stress concentration at the screw holes or at
+inside corners and no layer anisotropy (a print is weaker across layers than
+E and yield say); every cut is one beam, so a bracket made of an arm and a
+separate strut (a truss, whose strut works in tension and compression, not
+bending) is read as a beam, which is stiffer than the truss may be; a part
+that ends before 200 mm leaves the shelf rigid beyond its end; the tip is the
+point under the load. Not scored (the brief gives no number): how far a screw
+pulls out of the wall, whether a screwdriver can reach, and anything about
+appearance.
+
+`tests/_shelf_bracket_load_fixture.py` builds a 180 mm bracket (a plate, an
+arm, a gusset, four 5 mm holes; tip 0.95 mm, 6.1 MPa) that passes all nine
+items, and ten variants, each failing exactly the item built to break it but
+for the one inherent cascade (an arm with no gusset fails `deflection` and
+`stress` together). Two bars worked by hand check the arithmetic. No
+model-built bracket has been scored.
 
 ## 4. The worked example: the Pi 5 case
 

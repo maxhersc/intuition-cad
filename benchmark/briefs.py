@@ -7,7 +7,9 @@ five baseline briefs, `BASELINE_BRIEFS.md`), `quad-frame` is the quoted brief
 of `TREE_BRIEFS.md` section 1 (its three paragraphs, each joined into one
 line, unchanged in wording), and `robot-arm` is the machine brief whose sheet
 reads `joints.json` (`BENCHMARK.md`, "Joints"). `robot-arm-4` and
-`quad-frame-open` are the harder, open ones (`BENCHMARK.md` 3.2).
+`quad-frame-open` are the harder, open ones (`BENCHMARK.md` 3.2). `shelf-bracket-load` and
+`gearbox` are two function briefs written the way a person asks, whose sheets
+measure whether the part does its job (`BENCHMARK.md` 3.3).
 
 Nothing here is imported by the scorer, and the scorer imports nothing of
 Intuition CAD's. `tests/test_robot_arm_sheet.py` pins that each text still
@@ -111,4 +113,16 @@ BRIEFS = {
         "motor squares, must be at least 15 mm apart from each other. The "
         "whole frame must take no more than 110 cm³ of material. Export it "
         "as one STEP file with every body separate."),
+    "shelf-bracket-load": (
+        "A wall shelf bracket, 3D printed in PETG as one piece. Z is up, the "
+        "wall is the plane x = 0 and the bracket sticks out of it towards "
+        "+X. It holds up a shelf 200 mm deep: with 5 kg standing at the "
+        "shelf's front edge, 200 mm out from the wall, the front edge must "
+        "not sink by more than 2 mm. Take PETG as E = 2 GPa with a yield of "
+        "40 MPa, and keep the bending stress under half of the yield. The "
+        "bracket reaches at least 150 mm out from the wall and has a flat "
+        "back against the wall at least 40 mm wide and 40 mm tall. It is "
+        "screwed to the wall with at least two 4 mm wood screws with 8 mm "
+        "round heads. Nothing may be thinner than 3 mm, and it must fit on "
+        "a 220 × 220 mm print bed and be at most 250 mm tall."),
 }
