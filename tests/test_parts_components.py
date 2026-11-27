@@ -28,7 +28,8 @@ check("the library loads with no problem", LIB.problems == [], LIB.problems)
 check("exactly these ids are present", NEW <= set(LIB.entries))
 check("all are active, with numbers",
       all(LIB.entries[i]["status"] == "active" and LIB.entries[i]["params"] for i in NEW))
-check("none carries a body", not any(LIB.entries[i].get("body") for i in NEW))
+check("none carries a body but the SG90, whose solid was added 2026-11-27 (test_parts_servo_motor)",
+      not any(LIB.entries[i].get("body") for i in NEW - {"towerpro-sg90"}))
 check("every value cites a source defined inline",
       all(set(p["source"]) <= set(LIB.entries[i]["sources"])
           for i in NEW for p in LIB.entries[i]["params"].values()))

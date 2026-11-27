@@ -1,0 +1,104 @@
+{
+  "id": "sg90-horn-set",
+  "name": "9 g micro servo horns (single arm, double arm, cross, circle), SparkFun ROB-09065",
+  "aliases": [
+    "SG90 horn",
+    "SG90 servo horn",
+    "SG90 single arm horn",
+    "SG90 cross horn",
+    "micro servo horn",
+    "9g servo horn"
+  ],
+  "category": "motion",
+  "status": "active",
+  "revision": "SparkFun ROB-09065 drawing, the four horns of the 9 g micro servo, read 2026-11-27",
+  "variants": [],
+  "frame": "Numbers only: no body and no interfaces. Hub diameter, hole pitch and hole diameter are not dimensioned in any drawing read.",
+  "sources": {
+    "sparkfun-rob-09065": {
+      "kind": "distributor-table",
+      "publisher": "SparkFun Electronics",
+      "title": "Small Servo - ROB-09065 dimensioned drawing (Creo, 16 July 2013), the 9 g micro servo with its horns",
+      "url": "https://cdn.sparkfun.com/datasheets/Robotics/Small%20Servo%20-%20ROB-09065.pdf",
+      "retrieved": "2026-11-27",
+      "pages": "sheet 1: side view, end view, horn views",
+      "redistribution": "facts",
+      "licence": "A distributor's drawing; its terms were not read. The numbers are recorded as facts with this citation (the step 4 convention of this library); none of the drawing is reproduced."
+    }
+  },
+  "params": {
+    "single_arm_length": {
+      "value": 17.78,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "0.7000 in; hub centre to the arm's tip is NOT given, this is the overall length."
+    },
+    "single_arm_height": {
+      "value": 4.318,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "0.1700 in, the hub's height with the arm."
+    },
+    "double_arm_length": {
+      "value": 28.804,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "1.1340 in, tip to tip."
+    },
+    "cross_span": {
+      "value": 19.355,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "0.7620 in, arm tip to arm tip of the four-point horn."
+    },
+    "cross_height": {
+      "value": 4.293,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "0.1690 in, shared by the cross and the double-arm horns."
+    },
+    "circle_radius": {
+      "value": 9.792,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "R 0.3855 in on the circle horn."
+    },
+    "circle_height": {
+      "value": 3.937,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "0.1550 in, the circle horn's hub height."
+    }
+  },
+  "interfaces": [],
+  "keepouts": [],
+  "notes": "Only what SparkFun's dimensioned drawing prints is entered: overall arm lengths and heights of its four horns. NOT ENTERED because no drawing read gives them: the hub diameter, the arm width, the hole pitch and hole diameters, the hub's spline bore and the screw hole. TowerPro's and Rapid's sheets draw the cross horn but give no horn dimension, and no manufacturer horn drawing was found. No body: a horn's hub cannot be built from lengths and heights alone, and no interface is entered because the spline bore is not dimensioned. Which horn ships with a given servo differs by maker (SparkFun's has four; Rapid's picture shows the cross horn); a TowerPro horn set was not drawn anywhere read."
+}

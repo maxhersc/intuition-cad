@@ -9,8 +9,8 @@
     "9g micro servo SG90"
   ],
   "status": "active",
-  "revision": "TowerPro SG90 (analog, 9 g), the maker's product page and Rapid Electronics 37-1330 sheet (Version 1 October 2013)",
-  "frame": "Not placed: no body and no interfaces.",
+  "revision": "TowerPro SG90 (analog, 9 g): the maker's product page and drawing letters A-F, with SparkFun ROB-09065 and Luxorparts 87897 drawings for what TowerPro does not state; Rapid 37-1330 sheet (Version 1 October 2013)",
+  "frame": "Z is the output shaft's axis, pointing out of the servo; X=0, Y=0 is that axis; Z=0 is the UNDERSIDE of the mounting tabs, so the tabs rest on a plate's face and the case hangs below it to z = -17. X runs along the case: the shaft is 5.8 mm from one end (+X) and 16.9 mm from the other.",
   "sources": {
     "tp": {
       "kind": "manufacturer-catalogue",
@@ -31,6 +31,36 @@
       "pages": "p. 1",
       "redistribution": "facts",
       "licence": "A distributor's published listing, recorded as facts with this citation; none of the page is reproduced."
+    },
+    "tp-dimension-drawing": {
+      "kind": "manufacturer-drawing",
+      "publisher": "Tower Pro Pte Ltd",
+      "title": "TowerPro SG90 dimension drawing (letters A to F), image linked from the SG90 product page's Description tab; values from the page's table",
+      "url": "https://torqpro.com/wp-content/uploads/2014/07/小馬達尺寸標示圖B.jpg",
+      "retrieved": "2026-11-27",
+      "pages": "drawing and 'product configure' table A-F on https://towerpro.com.tw/product/sg90-7/",
+      "redistribution": "facts",
+      "licence": "A manufacturer's published dimensions, recorded as facts with this citation; the terms were not found and none of the drawing is reproduced."
+    },
+    "sparkfun-rob-09065": {
+      "kind": "distributor-table",
+      "publisher": "SparkFun Electronics",
+      "title": "Small Servo - ROB-09065 dimensioned drawing (Creo, 16 July 2013), the 9 g micro servo with its horns",
+      "url": "https://cdn.sparkfun.com/datasheets/Robotics/Small%20Servo%20-%20ROB-09065.pdf",
+      "retrieved": "2026-11-27",
+      "pages": "sheet 1: side view, end view, horn views",
+      "redistribution": "facts",
+      "licence": "A distributor's drawing; its terms were not read. The numbers are recorded as facts with this citation (the step 4 convention of this library); none of the drawing is reproduced."
+    },
+    "luxorparts-sg90": {
+      "kind": "distributor-table",
+      "publisher": "Luxorparts",
+      "title": "SG90 Micro Servo datasheet, item 87897 (update 30 Nov 2017), top view with the shaft and tab holes drawn",
+      "url": "https://www.kjell.com/globalassets/mediaassets/701916_87897_datasheet_en.pdf",
+      "retrieved": "2026-11-27",
+      "pages": "p. 1, top view (22.8, 32.0, 12.4)",
+      "redistribution": "facts",
+      "licence": "A distributor's datasheet; its terms say only that the specification is subject to change. Recorded as facts with this citation; none of the sheet is reproduced."
     }
   },
   "params": {
@@ -64,10 +94,471 @@
         "rp-towerpro-sg90"
       ],
       "status": "verified"
+    },
+    "body_length": {
+      "value": 22.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "note": "TowerPro letter B. The drawing's own listed length is 23 (listed_length). Other drawings of 9 g servos read 22.2 (Rapid), 22.8 (Luxorparts), 23.114 (SparkFun): the makers differ by about 1 mm."
+    },
+    "tab_span": {
+      "value": 32.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "note": "TowerPro letter E, tip to tip of the mounting tabs. Rapid's drawing reads 32.2, Luxorparts 32.0, SparkFun 31.75."
+    },
+    "bottom_to_tab": {
+      "value": 17,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "note": "TowerPro letter F, the case bottom to the UNDERSIDE of the tabs (read off the drawing: its arrow ends at the tab's lower face). Rapid's drawing reads 16, Luxorparts 15.6, SparkFun 15.037."
+    },
+    "boss_top_from_bottom": {
+      "value": 27,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "note": "TowerPro letter C, the case bottom to the top of the gearbox boss (read off the drawing)."
+    },
+    "shaft_top_from_bottom": {
+      "value": 30.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "note": "TowerPro letter A, the case bottom to the top of the output spline."
+    },
+    "sf_total_height": {
+      "value": 29.007,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "SparkFun's drawing: the case bottom to the top of the spline (1.1420 in)."
+    },
+    "sf_boss_above_body": {
+      "value": 3.988,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "SparkFun: the gearbox boss top above the case top (0.1570 in)."
+    },
+    "sf_spline_above_boss": {
+      "value": 2.972,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "SparkFun: the spline above the boss top (0.1170 in)."
+    },
+    "sf_tab_underside": {
+      "value": 15.037,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "SparkFun: the case bottom to the tab underside (0.5920 in)."
+    },
+    "body_top_above_tab": {
+      "value": 7.01,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "formula": "sf_total_height - sf_boss_above_body - sf_spline_above_boss - sf_tab_underside",
+      "note": "The case top above the tab underside, ARITHMETIC over four SparkFun dimensions: 29.007 - 3.988 - 2.972 - 15.037. TowerPro does not state the case top, so this one value comes from a different drawing than the heights above."
+    },
+    "tab_thickness": {
+      "value": 1.524,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "SparkFun (0.0600 in). Neither TowerPro's table nor Rapid's drawing gives it."
+    },
+    "spline_dia": {
+      "value": 4.668,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "SparkFun, the width of the spline (0.1838 in), the OUTER diameter of the teeth. Tooth count: 21 (M5Stack listing) against 23 (a gear-train diagram on an auselectronicsdirect sheet): not entered."
+    },
+    "mount_hole_dia": {
+      "value": 2.032,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "note": "SparkFun's drawing marks 0.0800 in [2.032] '(mount)' on the tab and its 3-D view's 'mount' leader points to the tab hole: read as the hole diameter. Luxorparts' top view scales the holes at about 2.8, TowerPro's at about 1.9: unconfirmed."
+    },
+    "shaft_from_end": {
+      "value": 5.8,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065",
+        "luxorparts-sg90"
+      ],
+      "status": "single-source",
+      "note": "NOT A PRINTED DIMENSION. Scaled off two drawings (SparkFun's side view calibrated on 23.114, Luxorparts' top view calibrated on 32.0), which agree at 5.8 mm from the case end to the spline axis, to about 0.2 mm. The shaft is NOT centred: it is near one end."
+    },
+    "hole_inset": {
+      "value": 1.5,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "luxorparts-sg90",
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "note": "NOT A PRINTED DIMENSION. The tab-hole centre from the tab's end, scaled off Luxorparts' top view (1.55) and TowerPro's end view (about 1.4). Hole spacing follows from it and tab_span."
+    },
+    "body_x_min": {
+      "value": -16.9,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "shaft_from_end - body_length",
+      "note": "The case's far end in x, the shaft axis being x = 0."
+    },
+    "tab_x_min": {
+      "value": -21.7,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "shaft_from_end - body_length / 2 - tab_span / 2",
+      "note": "Tabs are centred on the case."
+    },
+    "tab_x_max": {
+      "value": 10.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "shaft_from_end - body_length / 2 + tab_span / 2",
+      "note": "Tabs are centred on the case."
+    },
+    "hole_x_min": {
+      "value": -20.2,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "shaft_from_end - body_length / 2 - tab_span / 2 + hole_inset",
+      "note": "Centre of the tab hole at the far end."
+    },
+    "hole_x_max": {
+      "value": 9.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "shaft_from_end - body_length / 2 + tab_span / 2 - hole_inset",
+      "note": "Centre of the tab hole at the shaft end."
+    },
+    "hole_spacing": {
+      "value": 29.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "tab_span - 2 * hole_inset",
+      "note": "Tab hole centre to centre: 29.3 from tab_span and the scaled inset. Luxorparts' top view scales about 28.9."
+    },
+    "boss_dia": {
+      "value": 11.6,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "formula": "2 * shaft_from_end",
+      "note": "ASSUMPTION STATED, NOT A DIMENSION: the gearbox boss drawn flush with the case end, so its diameter is twice shaft_from_end (11.6). Drawings show it between about 11 (SparkFun) and the full 12.4 width (Luxorparts)."
+    },
+    "boss_top_above_tab": {
+      "value": 10,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "boss_top_from_bottom - bottom_to_tab",
+      "note": "Boss top above the tab underside."
+    },
+    "shaft_top_above_tab": {
+      "value": 13.3,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "shaft_top_from_bottom - bottom_to_tab",
+      "note": "Spline top above the tab underside."
+    },
+    "body_bottom": {
+      "value": -17,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp-dimension-drawing"
+      ],
+      "status": "single-source",
+      "formula": "0 - bottom_to_tab",
+      "note": "The case bottom, below the tab underside (z = 0)."
+    },
+    "half_width": {
+      "value": 6.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp",
+        "rp-towerpro-sg90"
+      ],
+      "status": "verified",
+      "formula": "listed_width / 2",
+      "note": "Half of listed_width."
+    },
+    "neg_half_width": {
+      "value": -6.1,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "tp",
+        "rp-towerpro-sg90"
+      ],
+      "status": "verified",
+      "formula": "0 - listed_width / 2"
+    },
+    "hole_z_high": {
+      "value": 2.524,
+      "unit": "mm",
+      "tol": null,
+      "source": [
+        "sparkfun-rob-09065"
+      ],
+      "status": "single-source",
+      "formula": "tab_thickness + 1",
+      "note": "Cutter end above the tab."
     }
   },
-  "notes": "Only the one 'Dimension' line is entered. The TowerPro page also has a table with columns A to F (30.3, 22.7, 27, 12.2, 32.3, 17 mm) but the letters refer to a drawing that was not seen, so none is entered: the mounting tab span, tab hole diameter and spacing and the spline position and height are NOT entered. The product page is for 'SG90 Digital'; Rapid's sheet is the analogue SG90; both give the same line. Many resellers print other sizes (22 x 11.5 x 27, 22.2 x 11.8 x 31): they are not sources.",
+  "notes": "ENTERED 2026-11-27 from drawings read by eye (rendered); no value is from memory. TowerPro's table A-F (30.3, 22.7, 27, 12.2, 32.3, 17) was matched to its drawing: A shaft top, B case length, C boss top, D width, E tab tip to tip, F case bottom to tab underside, all from the case bottom. TowerPro states nothing else, so the tab thickness, spline diameter, hole diameter and the case top come from SparkFun's drawing (a different make of 9 g servo, 23.114 long), and the shaft's place (5.8 from one end) and the hole centres (1.5 from the tab ends) are SCALED off drawings, not printed: treat them as +-0.3 mm. Every value is single-source; the makers disagree by up to 1 mm (Rapid 22.2/11.8/32.2/31/16, Luxorparts 22.8/12.4/32.0/26.7/15.6, SparkFun 31.75 tab span) and listings elsewhere differ again, so the solid is ONE servo's envelope, never the SG90 of every maker. NOT MODELLED: the second gear housing beside the boss, the sloped case top, the tab slots, the cable and its exit, the spline's teeth. NOT FOUND in any source read: the tab holes' spacing as a printed number, the shaft's position as a printed number, the boss diameter (assumed flush with the case end), the spline's tooth count (21 and 23 both seen). The product page is for 'SG90 Digital'; Rapid's sheet is the analogue SG90. Horns: see sg90-horn-set.",
   "variants": [],
-  "interfaces": [],
-  "keepouts": []
+  "interfaces": [
+    {
+      "name": "shaft",
+      "kind": "shaft",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          "boss_top_above_tab"
+        ],
+        "axis": [
+          0,
+          0,
+          1
+        ]
+      },
+      "dia": "spline_dia",
+      "params": [
+        "spline_dia",
+        "shaft_from_end"
+      ],
+      "status": "single-source",
+      "source": [
+        "sparkfun-rob-09065",
+        "luxorparts-sg90"
+      ],
+      "note": "the output spline's axis, origin on the gearbox boss's top face; the axis position is scaled, not printed"
+    },
+    {
+      "name": "seat",
+      "kind": "seat",
+      "frame": {
+        "origin": [
+          0,
+          0,
+          0
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "params": [
+        "tab_thickness",
+        "bottom_to_tab"
+      ],
+      "status": "single-source",
+      "source": [
+        "tp-dimension-drawing",
+        "sparkfun-rob-09065"
+      ],
+      "note": "the underside of the mounting tabs; the axis points out of the servo, toward the plate it rests on"
+    },
+    {
+      "name": "mount_hole_1",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_x_min",
+          0,
+          "tab_thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "mount_hole_dia",
+      "params": [
+        "hole_x_min",
+        "mount_hole_dia",
+        "tab_thickness"
+      ],
+      "status": "single-source",
+      "source": [
+        "sparkfun-rob-09065",
+        "luxorparts-sg90"
+      ],
+      "note": "the tab hole at the far end, origin on the tab's top face; the hole centre is scaled, not printed"
+    },
+    {
+      "name": "mount_hole_2",
+      "kind": "hole",
+      "frame": {
+        "origin": [
+          "hole_x_max",
+          0,
+          "tab_thickness"
+        ],
+        "axis": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "dia": "mount_hole_dia",
+      "params": [
+        "hole_x_max",
+        "mount_hole_dia",
+        "tab_thickness"
+      ],
+      "status": "single-source",
+      "source": [
+        "sparkfun-rob-09065",
+        "luxorparts-sg90"
+      ],
+      "note": "the tab hole at the shaft end, origin on the tab's top face; the hole centre is scaled, not printed"
+    }
+  ],
+  "keepouts": [],
+  "body": [
+    {
+      "op": "add",
+      "shape": "box",
+      "x0": "body_x_min",
+      "x1": "shaft_from_end",
+      "y0": "neg_half_width",
+      "y1": "half_width",
+      "z0": "body_bottom",
+      "z1": "body_top_above_tab"
+    },
+    {
+      "op": "add",
+      "shape": "box",
+      "x0": "tab_x_min",
+      "x1": "tab_x_max",
+      "y0": "neg_half_width",
+      "y1": "half_width",
+      "z0": 0,
+      "z1": "tab_thickness"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "boss_dia",
+      "z0": "body_top_above_tab",
+      "z1": "boss_top_above_tab"
+    },
+    {
+      "op": "add",
+      "shape": "cylinder",
+      "dia": "spline_dia",
+      "z0": "boss_top_above_tab",
+      "z1": "shaft_top_above_tab"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "mount_hole_dia",
+      "cx": "hole_x_min",
+      "cy": 0,
+      "z0": -1,
+      "z1": "hole_z_high"
+    },
+    {
+      "op": "cut",
+      "shape": "cylinder",
+      "dia": "mount_hole_dia",
+      "cx": "hole_x_max",
+      "cy": 0,
+      "z0": -1,
+      "z1": "hole_z_high"
+    }
+  ]
 }
