@@ -2821,6 +2821,442 @@ def m_size_footprint(item, ctx):
                         "lowest_mm": round(box.lo[2], 2)}, why)
 
 
+# ── a hinged box and a payload arm: kinds written for the two briefs that are
+#    asked the way a person asks (`jewellery-box`, `arm-payload`; BENCHMARK.md
+#    3.3). Every one that reads a joint goes through `Machine`. ───────────────
+
+#: Standard gravity (m/s2), for the statics.
+GRAVITY = 9.81
+#: A joint's axis is "the hinge's" when a cylinder lies on its line this closely.
+HINGE_LINE_MM = 0.5
+
+
+def convex_hull(points):
+    """The convex hull of 2-D points as a counter-clockwise list (Andrew)."""
+    pts = sorted(set((round(x, 6), round(y, 6)) for x, y in points))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def hull_margin(point, hull):
+    """Signed distance (mm) from *point* to the nearest edge line of a
+    counter-clockwise *hull*: positive inside, negative outside (for a point
+    outside, the distance to the worst edge's line, which is at most its
+    distance to the polygon, so the sign is exact and the size a bound)."""
+    if len(hull) < 3:
+        raise CouldNotMeasure("the support outline has fewer than three corners")
+    worst = math.inf
+    for k in range(len(hull)):
+        a, b = hull[k], hull[(k + 1) % len(hull)]
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length < 1e-9:
+            continue
+        d = ((b[0] - a[0]) * (point[1] - a[1])
+             - (b[1] - a[1]) * (point[0] - a[0])) / length
+        worst = min(worst, d)
+    return worst
+
+
+def line_crosses_box(origin, direction, lo, hi, pad=0.0):
+    """Whether the infinite line through *origin* along *direction* meets the
+    box lo..hi grown by *pad* on every side (the slab method)."""
+    t0, t1 = -math.inf, math.inf
+    for i in range(3):
+        a, b = lo[i] - pad, hi[i] + pad
+        if abs(direction[i]) < 1e-12:
+            if not a - 1e-9 <= origin[i] <= b + 1e-9:
+                return False
+            continue
+        u, v = (a - origin[i]) / direction[i], (b - origin[i]) / direction[i]
+        t0, t1 = max(t0, min(u, v)), min(t1, max(u, v))
+    return t0 <= t1 + 1e-9
+
+
+def static_terms(origin, direction, masses, payload=None):
+    """The gravity torque about a horizontal axis, term by term.
+
+    *masses* are (name, grams, (x, y, z) in mm); *payload* the same or None.
+    Each term's lever is the horizontal offset square to the axis, signed, and
+    its torque is grams x 1e-3 x g x lever x 1e-3 in N.m (about the axis, as
+    `axis . (r x F)` with F straight down). Returns (terms, signed total N.m).
+    """
+    terms, total = [], 0.0
+    for name, grams, com in list(masses) + ([payload] if payload else []):
+        r = [com[i] - origin[i] for i in range(3)]
+        # axis . (r x (0, 0, -f)) = f * (dy*rx - dx*ry)
+        lever = direction[1] * r[0] - direction[0] * r[1]
+        nm = grams * 1e-3 * GRAVITY * lever * 1e-3
+        total += nm
+        terms.append({"body": name, "grams": round(grams, 3),
+                      "lever_mm": round(lever, 2), "torque_nm": round(nm, 5)})
+    return terms, total
+
+
+def m_size_outside(item, ctx):
+    """The outside of the closed box, whichever way up it was built: the three
+    outermost large flat-face distances (as `size/extent` by faces reads them,
+    so a hinge knuckle's end does not count), sorted, against the stated sizes
+    sorted."""
+    got = m_size_extent({"by": "faces", "mm": [0, 0, 0], "tol_mm": 1e9,
+                         "body": "all"}, ctx)["measured"]["mm"]
+    have, want = sorted(got), sorted(item["mm"])
+    tol = item["tol_mm"]
+    bad = [f"{h:.1f} where {w:g} +- {tol:g} was asked"
+           for h, w in zip(have, want) if abs(h - w) > tol + 1e-9]
+    return _result(not bad, {"mm": [round(e, 2) for e in got],
+                             "sorted_mm": [round(e, 2) for e in have]},
+                   "; ".join(bad))
+
+
+def m_position_joint_orientation(item, ctx):
+    j = _machine(ctx).joint(item["joint"])
+    _, letter = axis_of(j)
+    want = item["axis"]
+    ok = (letter == "z") if want == "Z" else (letter in ("x", "y"))
+    return _result(ok, {"joint": _label(j), "axis": letter},
+                   "" if ok else f"turns about {letter or 'a slanted axis'}, "
+                   f"not {'the vertical' if want == 'Z' else 'a horizontal axis'}")
+
+
+def m_position_joint_at_edge(item, ctx):
+    """The joint's axis is horizontal, level with the box's height, and in
+    plan within a fraction of the box's length of one of its sides: it is AT
+    an edge. Where the pin sits in height is not read (the lid split, the rim
+    and the top edge are all hinges at the back)."""
+    m = _machine(ctx)
+    j = m.joint(item["joint"])
+    _, letter = axis_of(j)
+    box = Box.of(ctx.model.solids)
+    o = j.get("origin")
+    if not (isinstance(o, list) and len(o) == 3):
+        raise CouldNotMeasure(f"joint {_label(j)!r} has no origin")
+    bad = []
+    measured = {"joint": _label(j), "axis": letter, "origin_mm": o}
+    if letter not in ("x", "y"):
+        bad.append(f"the axis is {letter or 'slanted'}, not horizontal")
+    else:
+        across = 1 if letter == "x" else 0
+        near = min(o[across] - box.lo[across], box.hi[across] - o[across])
+        frac = near / max(box.size(across), 1e-9)
+        measured.update(edge_mm=round(near, 2), fraction=round(frac, 3),
+                        across_mm=round(box.size(across), 2))
+        if frac > item["within_fraction"] + 1e-9:
+            bad.append(f"the axis is {near:.1f} mm from the nearest side, "
+                       f"{100 * frac:.0f} % of the box across it (over "
+                       f"{100 * item['within_fraction']:.0f} %)")
+        if not box.lo[2] - 1e-6 <= o[2] <= box.hi[2] + 1e-6:
+            bad.append(f"the axis is at height {o[2]:.1f}, outside the box")
+    return _result(not bad, measured, "; ".join(bad))
+
+
+def _coaxial_cylinders(solids, origin, direction, tol):
+    """Every cylindrical face lying on the line through *origin* along
+    *direction*: its solid's index, radius, whether it is a boss (convex) or a
+    bore, and its extent along the line."""
+    out = []
+    d = vec(*direction)
+    o = vec(*origin)
+    for k, solid in enumerate(solids):
+        for f in solid.Faces:
+            cyl = cylinder_of(f)
+            if cyl is None:
+                continue
+            centre, axis, radius, span, ts = cyl
+            if abs(axis.dot(d)) < math.cos(math.radians(AXIS_PARALLEL_DEG)):
+                continue
+            if distance_to_line(centre, o, d) > tol:
+                continue
+            u0, u1, v0, v1 = f.ParameterRange
+            pm = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
+            foot = centre + axis * (pm - centre).dot(axis)
+            radial = pm - foot
+            if radial.Length < 1e-9:
+                continue
+            radial.normalize()
+            eps = min(0.05, radius * 0.25)
+            boss = solid.isInside(pm - radial * eps, 1e-7, True)
+            base = (centre - o).dot(d)
+            ends = [base + t * axis.dot(d) for t in ts]
+            out.append({"solid": k, "radius": radius, "boss": boss,
+                        "span_deg": span, "a0": min(ends), "a1": max(ends)})
+    return out
+
+
+def m_interference_hinge_fit(item, ctx):
+    """The pin and the bores it turns in, read off the joint's own axis: each
+    bore on that line is paired with the largest boss on it, from ANOTHER
+    solid, that goes into it (radius no bigger, the two overlapping along the
+    axis), and the diametral clearance of each pair must be in the range. A pin
+    printed onto the lid counts as a pin; so does a separate one."""
+    m = _machine(ctx)
+    j = m.joint(item["joint"])
+    direction, _ = axis_of(j)
+    cyls = _coaxial_cylinders(ctx.model.solids, j["origin"], direction,
+                              item.get("axis_tol_mm", HINGE_LINE_MM))
+    bosses = [c for c in cyls if c["boss"]]
+    bores = [c for c in cyls if not c["boss"]]
+    if not bores:
+        return _result(False, {"bosses": len(bosses), "bores": 0},
+                       "no bore lies on the joint's axis")
+    pairs, loose = [], []
+    for b in bores:
+        fits = [c for c in bosses
+                if c["solid"] != b["solid"] and c["radius"] <= b["radius"] + 1e-6
+                and min(c["a1"], b["a1"]) - max(c["a0"], b["a0"]) > 0.5]
+        if not fits:
+            loose.append(round(2 * b["radius"], 3))
+            continue
+        pin = max(fits, key=lambda c: c["radius"])
+        pairs.append(round(2 * (b["radius"] - pin["radius"]), 3))
+    pairs = sorted(set(pairs))
+    bad = []
+    if not pairs:
+        bad.append("no pin lies in a bore on the joint's axis")
+    if loose:
+        bad.append(f"bore(s) of {sorted(set(loose))} mm on the axis hold no pin")
+    out = [c for c in pairs if not in_range(c, item["diametral_mm"])]
+    if out:
+        bad.append(f"diametral clearance {out} mm is outside "
+                   f"{item['diametral_mm']}")
+    return _result(not bad, {"diametral_mm": pairs, "bores": len(bores),
+                             "bosses": len(bosses), "bores_without_pin": loose},
+                   "; ".join(bad))
+
+
+def m_interference_joint_closed(item, ctx):
+    """The two parts a joint joins, as exported (closed): they share at most
+    `max_mm3`, and the lower one's top rim is nowhere more than `max_gap_mm`
+    from the other (the rim rule of `interference/overlap`, run on the pair).
+    The base is the part whose lowest point is lower."""
+    m = _machine(ctx)
+    j = m.joint(item["joint"])
+    one, two = j["part_one"], j["part_two"]
+    sets = {one: m.solids_of(one), two: m.solids_of(two)}
+    low, high = sorted((one, two), key=lambda p: Box.of(sets[p]).lo[2])
+    import types
+    shim = types.SimpleNamespace(model=types.SimpleNamespace(
+        select=lambda name: sets[name]))
+    res = m_interference_overlap({"a": low, "b": high,
+                                  "max_mm3": item.get("max_mm3", 1.0),
+                                  "max_gap_mm": item["max_gap_mm"]}, shim)
+    res["measured"].update(base=low, lid=high)
+    return res
+
+
+def _tip(m, base, last):
+    """(horizontal distance from the base axis, the point) of the farthest
+    point of the last joint's moving side."""
+    _, letter = axis_of(base)
+    if letter != "z":
+        raise CouldNotMeasure("reach is horizontal distance from a vertical "
+                              f"axis; joint {_label(base)!r} turns about {letter}")
+    cx, cy = base["origin"][0], base["origin"][1]
+    best = (-1.0, None)
+    for part in m.below(last["part_one"]):
+        for s in m.solids_of(part):
+            for p in _horizontal_points(s):
+                d = math.hypot(p.x - cx, p.y - cy)
+                if d > best[0]:
+                    best = (d, p)
+    return best
+
+
+def m_size_reach_distance(item, ctx):
+    m = _machine(ctx)
+    reach, p = _tip(m, m.joint(item["from_joint"]), m.joint(item["to_joint"]))
+    bad = []
+    if reach < item["min_mm"] - 1e-9:
+        bad.append(f"reaches {reach:.1f} mm from the base axis, under {item['min_mm']}")
+    if "max_mm" in item and reach > item["max_mm"] + 1e-9:
+        bad.append(f"reaches {reach:.1f} mm from the base axis, over {item['max_mm']}")
+    return _result(not bad, {"reach_mm": round(reach, 2),
+                             "tip_mm": [round(p.x, 2), round(p.y, 2), round(p.z, 2)]},
+                   "; ".join(bad))
+
+
+def m_position_arm_level(item, ctx):
+    """As exported, the arm is straight out: the line from the shoulder's axis
+    to the far tip is within `max_deg` of horizontal."""
+    m = _machine(ctx)
+    shoulder = m.joint(item["shoulder_joint"])
+    _, p = _tip(m, m.joint(item["base_joint"]), m.joint(item["to_joint"]))
+    o = shoulder["origin"]
+    run = math.hypot(p.x - o[0], p.y - o[1])
+    slope = math.degrees(math.atan2(p.z - o[2], max(run, 1e-9)))
+    ok = abs(slope) <= item["max_deg"] + 1e-9
+    return _result(ok, {"slope_deg": round(slope, 2), "run_mm": round(run, 1),
+                        "rise_mm": round(p.z - o[2], 1)},
+                   "" if ok else f"the tip is {slope:+.1f} deg off horizontal "
+                   f"from the shoulder, over {item['max_deg']}")
+
+
+def m_position_servo_on_axis(item, ctx):
+    """Each joint of the chain has a servo block of its own that its axis
+    passes through (the box grown by `axis_tol_mm`): a servo drives a joint
+    where its body is on the joint's line. The shaft is not read: the brief's
+    stand-in is a plain block."""
+    m = _machine(ctx)
+    servos = servo_bodies(ctx.model.solids, item)
+    if not servos:
+        return _result(False, {"servos": 0}, "no servo stand-in to drive a joint")
+    boxes = [Box.of([s]) for s in servos]
+    joints = m.chain()[0] or m.active()
+    tol = item["axis_tol_mm"]
+    reach = []
+    for j in joints:
+        direction, _ = axis_of(j)
+        reach.append({k for k, b in enumerate(boxes)
+                      if line_crosses_box(j["origin"], direction, b.lo, b.hi, tol)})
+
+    def assign(n, taken):
+        if n == len(joints):
+            return True
+        return any(assign(n + 1, taken | {k}) for k in reach[n] - taken)
+
+    ok = assign(0, frozenset())
+    bad = []
+    if not ok:
+        none = [_label(j) for j, r in zip(joints, reach) if not r]
+        bad.append("no servo body on the axis of " + ", ".join(none) if none
+                   else "the joints cannot each have a servo of their own")
+    return _result(ok, {"servos": len(servos), "joints": len(joints),
+                        "servos_on_axis": {_label(j): len(r)
+                                           for j, r in zip(joints, reach)}},
+                   "; ".join(bad))
+
+
+def _part_bodies(m, part):
+    names = next((p.get("bodies") for p in m.doc.get("parts") or []
+                  if p["name"] == part), None)
+    return names or [part]
+
+
+def _body_masses(m, item, ctx):
+    """[(name, grams, centre of mass, how)] for EVERY body of the machine.
+
+    A servo stand-in weighs `servo_g`; any other body weighs its volume times
+    `density_g_cm3`. Every solid of the STEP must be a body of the state and
+    every body a part's, or the weight of something would be left out of the
+    sum: that is could-not-measure, never a lighter arm."""
+    mapping = m.mapping()
+    if len(mapping) != len(ctx.model.solids):
+        raise CouldNotMeasure(
+            f"the STEP has {len(ctx.model.solids)} solids and state.json "
+            f"{len(mapping)} bodies that match them, so some weight would be "
+            f"left out")
+    servo_ids = {id(s) for s in servo_bodies(ctx.model.solids, item)}
+    out, seen = [], set()
+    for part in m.part_names():
+        for name, s in zip(_part_bodies(m, part), m.solids_of(part)):
+            seen.add(name)
+            c = s.CenterOfMass
+            if id(s) in servo_ids:
+                out.append((name, item["servo_g"], (c.x, c.y, c.z), "servo"))
+            else:
+                out.append((name, s.Volume / 1000.0 * item["density_g_cm3"],
+                            (c.x, c.y, c.z), "volume x density"))
+    left = sorted(set(mapping) - seen)
+    if left:
+        raise CouldNotMeasure(f"bodies {left[:4]} are in no part of joints.json, "
+                              f"so their weight cannot be placed")
+    return out
+
+
+def m_motion_static_torque(item, ctx):
+    """The torque each horizontal joint must hold, as exported, from gravity.
+
+    Outboard of a joint: its moving part and every part further down the
+    chain. Each body weighs what `_body_masses` says, at its exact centre of
+    mass; the payload hangs at the far tip. Every term is reported with its
+    lever. Static only (no acceleration, no wires, no friction), the printed
+    parts solid at the stated density."""
+    m = _machine(ctx)
+    chain, problems = m.chain()
+    if problems:
+        raise CouldNotMeasure("the joints are no chain: " + "; ".join(problems))
+    masses = _body_masses(m, item, ctx)
+    by_name = {n: (n, g, c) for n, g, c, _ in masses}
+    how = {n: h for n, _, _, h in masses}
+    _, tip = _tip(m, m.joint(item["base_joint"]), chain[-1])
+    payload = ("payload", item["payload_g"], (tip.x, tip.y, tip.z))
+    wanted = ([m.joint(n) for n in item["joints"]] if "joints" in item else chain)
+    wanted = [j for j in wanted if axis_of(j)[1] in ("x", "y")]
+    if not wanted:
+        raise CouldNotMeasure("no joint turns about a horizontal axis")
+    rating, report, bad = item["rating_nm"], [], []
+    for j in wanted:
+        direction, _ = axis_of(j)
+        outboard = [n for part in m.below(j["part_one"])
+                    for n in _part_bodies(m, part)]
+        terms, total = static_terms(j["origin"], direction,
+                                    [by_name[n] for n in outboard], payload)
+        for t in terms:
+            t["how"] = how.get(t["body"], "payload")
+        held = abs(total)
+        report.append({"joint": _label(j), "origin_mm": j["origin"],
+                       "torque_nm": round(held, 5), "rating_nm": rating,
+                       "margin_nm": round(rating - held, 5), "terms": terms})
+        if held > rating + 1e-9:
+            bad.append(f"{_label(j)} must hold {held:.4f} N.m, over the "
+                       f"{rating} N.m the servo is given")
+    return _result(not bad, {"payload_g": item["payload_g"], "joints": report},
+                   "; ".join(bad))
+
+
+def m_position_balance(item, ctx):
+    """The centre of mass of the whole machine and its payload, as exported,
+    over the base's footprint: the convex hull, in plan, of the grounded
+    part's points within `foot_band_mm` of its lowest. The margin is signed
+    (mm to the nearest edge line). As exported only: the arm turned another
+    way is not tried."""
+    m = _machine(ctx)
+    chain, problems = m.chain()
+    if problems:
+        raise CouldNotMeasure("the joints are no chain: " + "; ".join(problems))
+    masses = _body_masses(m, item, ctx)
+    _, tip = _tip(m, m.joint(item["base_joint"]), chain[-1])
+    allm = [(g, c) for _, g, c, _ in masses] + [(item["payload_g"],
+                                                 (tip.x, tip.y, tip.z))]
+    total = sum(g for g, _ in allm)
+    com = [sum(g * c[i] for g, c in allm) / total for i in range(3)]
+    grounded = [p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")]
+    if not grounded:
+        grounded = [chain[0]["part_two"]]
+    solids = [s for n in grounded for s in m.solids_of(n)]
+    low = Box.of(solids).lo[2]
+    band = item.get("foot_band_mm", 1.0)
+    pts = [(p.x, p.y) for s in solids for p in _horizontal_points(s)
+           if p.z <= low + band]
+    hull = convex_hull(pts)
+    margin = hull_margin((com[0], com[1]), hull)
+    need = item.get("min_margin_mm", 0.0)
+    ok = margin >= need - 1e-9
+    if ok:
+        why = ""
+    elif margin < 0:
+        why = f"the centre of mass is {-margin:.1f} mm outside the base's footprint"
+    else:
+        why = f"the centre of mass is {margin:.1f} mm inside the edge, under {need}"
+    return _result(ok, {"total_g": round(total, 1),
+                        "com_mm": [round(c, 1) for c in com],
+                        "foot_corners": len(hull), "margin_mm": round(margin, 1),
+                        "grounded": grounded}, why)
+
+
 MEASURES = {
     "size/extent": m_size_extent,
     "size/profile": m_size_profile,
@@ -2861,6 +3297,16 @@ MEASURES = {
     "motion/sweep": m_motion_sweep,
     "size/envelope": m_size_envelope,
     "size/footprint": m_size_footprint,
+    "size/outside": m_size_outside,
+    "position/joint_orientation": m_position_joint_orientation,
+    "position/joint_at_edge": m_position_joint_at_edge,
+    "interference/hinge_fit": m_interference_hinge_fit,
+    "interference/joint_closed": m_interference_joint_closed,
+    "size/reach_distance": m_size_reach_distance,
+    "position/arm_level": m_position_arm_level,
+    "position/servo_on_axis": m_position_servo_on_axis,
+    "motion/static_torque": m_motion_static_torque,
+    "position/balance": m_position_balance,
 }
 
 #: The kinds that read a placed reference, so its orientation is chosen by them.
