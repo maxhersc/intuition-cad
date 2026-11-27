@@ -47,7 +47,7 @@ def square(side, cx=0.0, cy=0.0):
 def frame(motor_side=150.0, motor_pitch=16.0, t_bottom=3.0, t_top=3.0,
           stack_in_top=True, stack_in_standoffs=True, slots="two",
           arm_holes=True, arm_sink=0.0, monolith=False, blocker=False, arms_first=False,
-          standoff_extra=0.0):
+          standoff_extra=0.0, nurbs_arms=False):
     """The bodies of one frame. Each keyword is a way to break it."""
     standoff_h = 30.0
     z_top = t_bottom + standoff_h
@@ -75,6 +75,11 @@ def frame(motor_side=150.0, motor_pitch=16.0, t_bottom=3.0, t_top=3.0,
             bottom = bottom.cut(box(-7, y - 2, -1, 7, y + 2, t_bottom + 1))
     elif slots == "one":
         bottom = bottom.cut(box(-9, 21.5, -1, 9, 25.5, t_bottom + 1))
+    elif slots == "along_y":
+        # the same two 18 x 4 mm slots, run along Y (exp2: an agent's slots
+        # along Y read as no opening, the sizes compared in the face's order)
+        for x in (-20, 20):
+            bottom = bottom.cut(box(x - 2, -9, -1, x + 2, 9, t_bottom + 1))
 
     top = box(-50, -32, z_top, 50, 32, z_top + t_top)
     holes = (stack if stack_in_top else []) + extra
@@ -98,6 +103,10 @@ def frame(motor_side=150.0, motor_pitch=16.0, t_bottom=3.0, t_top=3.0,
         mount = square(motor_pitch, r_motor, 0.0)
         arm = drill(arm, (local_bolts if arm_holes else []) + mount, z0, z0 + 5)
         arm.rotate(V(0, 0, 0), V(0, 0, 1), 45 + 90 * k)
+        if nurbs_arms:
+            # an identity transformGeometry turns every face into a B-spline, as
+            # an agent's mirrored arms were (exp2): the holes are the same holes
+            arm = arm.transformGeometry(App.Matrix())
         arms.append(arm)
 
     solids = (arms + [bottom, top] if arms_first else [bottom, top] + arms) + standoffs
@@ -146,6 +155,10 @@ VARIANTS = {
     "open_heavy": {"t_bottom": 8.0, "t_top": 8.0},
     # plate, arms and stand-offs fused: two bodies
     "open_monolith": {"monolith": True, "arm_holes": False},
+    # the good frame with its arms' faces turned to B-splines: it must still pass
+    "open_nurbs_arms": {"nurbs_arms": True},
+    # the good frame with its slots along Y: it must still pass
+    "open_slots_y": {"slots": "along_y"},
 }
 
 

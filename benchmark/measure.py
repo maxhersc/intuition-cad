@@ -475,13 +475,11 @@ def find_holes(solids):
     for solid in solids:
         faces = []
         for f in solid.Faces:
-            surf = f.Surface
-            if type(surf).__name__ != "Cylinder":
+            cyl = cylinder_of(f)
+            if cyl is None:
                 continue
+            centre, orig, r, span_deg, (tv0, tv1) = cyl
             u0, u1, v0, v1 = f.ParameterRange
-            orig = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
-            orig.normalize()
-            centre, r = surf.Center, surf.Radius
             pm = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
             foot = centre + orig * (pm - centre).dot(orig)
             radial = pm - foot
@@ -494,9 +492,9 @@ def find_holes(solids):
                 continue
             axis = _canonical(orig)
             q = centre - axis * centre.dot(axis)        # the line, nearest origin
-            ts = [(centre + orig * v - q).dot(axis) for v in (v0, v1)]
+            ts = [(centre + orig * v - q).dot(axis) for v in (tv0, tv1)]
             faces.append({"axis": axis, "q": q, "r": r,
-                          "span": math.degrees(u1 - u0),
+                          "span": span_deg,
                           "t0": min(ts), "t1": max(ts)})
         lines = []
         for f in faces:
@@ -537,6 +535,72 @@ def find_holes(solids):
     return holes
 
 
+def cylinder_of(face):
+    """A face's cylinder as (centre, unit axis, radius, angular span in degrees,
+    (t0, t1) along the axis from the centre), or None.
+
+    An exact `Cylinder` surface is read directly. Any other surface (a
+    B-spline, as `transformGeometry` turns a mirrored cylinder into, exp2
+    2026-11-26) is SAMPLED: normals give the axis, three points give the
+    circle, and every sample must lie on it within 0.2 % of the radius, so a
+    cylinder made any way is measured as the cylinder it is.
+    """
+    surf = face.Surface
+    u0, u1, v0, v1 = face.ParameterRange
+    if type(surf).__name__ == "Cylinder":
+        axis = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
+        axis.normalize()
+        c = surf.Center
+        ts = (v0, v1)
+        return (vec(c.x, c.y, c.z), axis, surf.Radius, math.degrees(u1 - u0), ts)
+    if type(surf).__name__ in ("Plane", "Cone", "Sphere", "Toroid"):
+        return None
+    try:
+        grid = [(u0 + (u1 - u0) * i / 6, v0 + (v1 - v0) * j / 4)
+                for i in range(7) for j in range(5)]
+        pts = [face.valueAt(u, v) for u, v in grid]
+        nrm = [face.normalAt(u, v) for u, v in grid]
+    except Exception:
+        return None
+    axis, best = None, 0.0
+    for a in nrm[::3]:
+        for b in nrm[1::3]:
+            c = a.cross(b)
+            if c.Length > best:
+                best, axis = c.Length, c
+    if axis is None or best < 0.05:
+        return None
+    axis.normalize()
+    if any(abs(n.dot(axis)) > 0.01 for n in nrm):
+        return None
+    # The circle through three spread points, in the plane across the axis.
+    def flat(p):
+        return p - axis * p.dot(axis)
+    # Points a third of the face apart round it (indices: i * 5 + j, i the
+    # step across u): the ends coincide on a full-circle face.
+    a, b, c = flat(pts[0 * 5 + 2]), flat(pts[2 * 5 + 2]), flat(pts[4 * 5 + 2])
+    ab, ac = b - a, c - a
+    n = ab.cross(ac)
+    if n.Length < 1e-9:
+        return None
+    centre = a + (n.cross(ab) * ac.dot(ac) + ac.cross(n) * ab.dot(ab)) * (1.0 / (2 * n.dot(n)))
+    r = (a - centre).Length
+    if r < 1e-6 or any(abs((flat(p) - centre).Length - r) > 0.002 * r + 1e-4 for p in pts):
+        return None
+    ref = a - centre
+    ref.normalize()
+    side = axis.cross(ref)
+    angs = sorted(math.degrees(math.atan2((flat(p) - centre).dot(side),
+                                          (flat(p) - centre).dot(ref))) % 360 for p in pts)
+    gaps = [angs[i + 1] - angs[i] for i in range(len(angs) - 1)] + [angs[0] + 360 - angs[-1]]
+    span = 360 - max(gaps)
+    # Samples miss up to one step of the span at each end: add it back.
+    span = min(360.0, span * 7 / 6)
+    ts = [p.dot(axis) for p in pts]
+    base = centre.dot(axis)
+    return (centre, axis, r, span, (min(ts) - base, max(ts) - base))
+
+
 def parallel_to(v, axis_name):
     return abs(coord(v, AXIS_INDEX[axis_name])) >= math.cos(
         math.radians(PARALLEL_DEG))
@@ -552,27 +616,25 @@ def main_cylinder(solids, convex=True):
     best = None
     for solid in solids:
         for f in solid.Faces:
-            surf = f.Surface
-            if type(surf).__name__ != "Cylinder":
+            cyl = cylinder_of(f)
+            if cyl is None:
                 continue
+            centre, axis, radius, _, _ = cyl
             u0, u1, v0, v1 = f.ParameterRange
             pm = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
-            axis = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
-            axis.normalize()
-            foot = surf.Center + axis * (pm - surf.Center).dot(axis)
+            foot = centre + axis * (pm - centre).dot(axis)
             radial = pm - foot
             if radial.Length < 1e-9:
                 continue
             radial.normalize()
-            eps = min(0.05, surf.Radius * 0.25)
+            eps = min(0.05, radius * 0.25)
             boss = solid.isInside(pm - radial * eps, 1e-7, True)
             if boss != convex:
                 continue
             if best is None or f.Area > best[0]:
                 best = (f.Area, {"axis": _canonical(axis),
-                                 "point": vec(surf.Center.x, surf.Center.y,
-                                              surf.Center.z),
-                                 "radius": surf.Radius})
+                                 "point": vec(centre.x, centre.y, centre.z),
+                                 "radius": radius})
     if best is None:
         raise CouldNotMeasure("the body has no cylindrical "
                               + ("boss" if convex else "bore"))
@@ -1106,8 +1168,13 @@ def m_count_openings(item, ctx):
     for face in _faces_for(item["face"]):
         found = ctx.model.openings(item.get("body", "all"), face, grid, depth,
                                    item.get("clear_of"))
+        # "At least 16 x 3 mm" says nothing of which way the slot runs, so
+        # sizes are compared longer side to longer side. Compared in the face's
+        # own axis order, a 4 x 20 mm slot along Y failed it (exp1 and exp2,
+        # 2026-11-26: every strap slot cut along Y read as no opening).
+        lo, hi = sorted((min_w, min_h))
         ops = [o for o in found["openings"]
-               if o["size"][0] >= min_w and o["size"][1] >= min_h]
+               if max(o["size"]) >= hi and min(o["size"]) >= lo]
         ok, why = _count_ok(item, len(ops))
         tried[face] = {"count": len(ops),
                        "sizes_mm": [[round(x, 1) for x in o["size"]] for o in ops]}
@@ -2518,11 +2585,11 @@ def _shaft_axes(solid, item):
     lo = (item["shaft_mm"] - item["shaft_tol_mm"]) / 2.0
     hi = (item["shaft_mm"] + item["shaft_tol_mm"]) / 2.0
     for f in solid.Faces:
-        if type(f.Surface).__name__ != "Cylinder":
+        cyl = cylinder_of(f)
+        if cyl is None:
             continue
-        r = f.Surface.Radius
+        c, a, r, _, _ = cyl
         if lo - 1e-9 <= r <= hi + 1e-9:
-            c, a = f.Surface.Center, f.Surface.Axis
             out.append(((c.x, c.y, c.z), (a.x, a.y, a.z)))
     return out
 

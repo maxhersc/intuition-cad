@@ -156,7 +156,13 @@ subprocess.run([str(FREECAD), str(ROOT / "tests" / "_quad_frame_open_fixture.py"
 STEP = {p.stem: str(p) for p in FIX.glob("*.step")}
 
 section("The fixtures were built")
-check("a good frame and 14 variants", len(STEP) == 15 and "open_good" in STEP, sorted(STEP))
+check("a good frame and 16 variants", len(STEP) == 17 and "open_good" in STEP, sorted(STEP))
+
+section("Two frames as good as the good one, made differently, pass too (exp2)")
+for v in ("open_nurbs_arms", "open_slots_y"):
+    r = scorer.score(sheet, STEP[v])
+    check(f"{v}: every item passes", r["pass"],
+          {x["id"]: x["result"] for x in r["items"]})
 
 section("The hand-made frame passes the sheet")
 good = scorer.score(sheet, STEP["open_good"])
