@@ -182,7 +182,12 @@ def judge_run(folder: Path, brief: str | None, kernel: _Kernel,
     """Judge one run folder; writes `looks.json` beside its score."""
     out = folder / "looks.json"
     if out.exists() and not force:
-        return json.loads(out.read_text())
+        kept = json.loads(out.read_text())
+        # A verdict is kept; an error is judged again. On 2026-11-27 the 5-hour
+        # limit cut the judge after 28 parts and the other 32 were saved as
+        # "usage limit" errors, which a rerun then skipped as done.
+        if "could_not_judge" in kept or "score" in (kept.get("judge") or {}):
+            return kept
     step = folder / "part.step"
     if not step.exists():
         result = {"could_not_judge": "no part.step"}

@@ -33,6 +33,40 @@ for label, text in (("no JSON", "it looks fine"), ("a score of 7", '{"score": 7}
                     ("the weekly limit", "You've hit your weekly limit · resets Dec 1")):
     check(f"{label} is an error, not a score", "error" in looks.parse_verdict(text))
 
+section("a rerun keeps verdicts and judges errors again")
+import json as _json, tempfile as _tf  # noqa: E401,E402
+from pathlib import Path as _P  # noqa: E402
+
+
+class _NoKernel:
+    def __init__(self):
+        self.calls = 0
+
+    def view(self, step, where):
+        self.calls += 1
+        return [], {"bodies": []}
+
+
+_real_judge = looks.judge_images
+looks.judge_images = lambda images, brief, model: {"score": 3.0, "why": "fresh"}
+try:
+    with _tf.TemporaryDirectory() as _d:
+        kept, cut = _P(_d, "kept"), _P(_d, "cut")
+        for f in (kept, cut):
+            f.mkdir()
+            (f / "part.step").write_text("")
+        (kept / "looks.json").write_text(_json.dumps({"judge": {"score": 4.0}}))
+        (cut / "looks.json").write_text(_json.dumps({"judge": {"error": "usage limit: You've hit your session limit"}}))
+        k = _NoKernel()
+        check("a saved verdict is returned and not judged again",
+              looks.judge_run(kept, None, k)["judge"]["score"] == 4.0 and k.calls == 0)
+        r = looks.judge_run(cut, None, k)
+        check("  ...but a saved limit error is judged again, and the new verdict saved",
+              k.calls == 1 and r["judge"]["score"] == 3.0
+              and _json.loads((cut / "looks.json").read_text())["judge"]["score"] == 3.0, r)
+finally:
+    looks.judge_images = _real_judge
+
 section("calibration against the owner")
 check("Spearman of a perfect order is 1", abs(looks.spearman([1, 2, 3, 4], [2, 3, 4, 5]) - 1) < 1e-9)
 check("  ...and of a reversed one -1", abs(looks.spearman([1, 2, 3, 4], [4, 3, 2, 1]) + 1) < 1e-9)
@@ -49,4 +83,4 @@ check("a judge that ranks the other way is not", not looks.compare(owner, far)["
 check("parts the owner did not rate are not compared",
       looks.compare({"p0": {"score": 3}}, {"p0": {"score": 3}, "p9": {"score": 1}})["n"] == 1)
 
-raise SystemExit(report(min_checks=20))
+raise SystemExit(report(min_checks=22))
