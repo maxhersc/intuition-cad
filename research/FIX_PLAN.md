@@ -10,6 +10,7 @@ Done, each with tests and a break-on-purpose run:
 
 | Item | Commit | What |
 |---|---|---|
+| P1 | 27a6a6c | full suite on HEAD: 162/162 modules, 14,319 assertions. The first run found two tests the fit change broke (kernel signature contract, gate prompt); fixed: a slot's replay default must equal the kernel's default |
 | P2 | 914df58 | D5 silent when two parts hold bodies or a joint links parts; D1 counts a tangent edge as a fillet (kernel: filleted box 8, box/cylinder/hole/chamfer 0) |
 | P3, P4 | 61a6ee5 | `hinge` / `pin_socket` require `clearance_mm` (`Slot.replay_default` keeps old recipes building); joint slots say which part MOVES, `moving=` / `fixed=` aliases; `tests/test_fit_and_joint_slots.py` |
 | P6 | 5029139 | both `test_backend` failures came from the rename 426a3a9 (fail on base 60a9fec too): test fixed for the revert name, `backend.WORDS` learned "intuition" |
