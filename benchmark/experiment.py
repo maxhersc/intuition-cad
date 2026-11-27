@@ -316,6 +316,7 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
     out = _read(folder, "run_output.json")
     armrec = _read(folder, "arm.json")
     score = _read(folder, "score.json")
+    looks = _read(folder, "looks.json")
     items = _items(score)
     status = [str(i.get("result") or "") for i in items]
     passed = sum(1 for s in status if s == "pass")
@@ -341,6 +342,11 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
         # `pass` for every arm alike, so it is left out here).
         "sheet_passed": scored > 0 and passed == scored,
         "could_not_score": score.get("could_not_score", ""),
+        # How real and finished it looks (benchmark/looks.py), apart from the
+        # checklist; None until judged, and UNCALIBRATED until calibrate trusts it.
+        "looks_score": (looks.get("judge") or {}).get("score"),
+        "looks_calibrated": bool(looks.get("calibrated")),
+        "rounded_edge_share": (looks.get("signals") or {}).get("rounded_edge_share"),
         "item_results": {str(i.get("id")): s for i, s in zip(items, status)},
     }
 

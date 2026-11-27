@@ -96,7 +96,12 @@ def analyse(root: Path, drop=()) -> dict:
             "sheet_passed": sum(r["sheet_passed"] for r in rs),
             # said `done` and the sheet did not pass: the claim the gate exists for
             "done": sum(r["done"] for r in rs),
-            "overclaim": sum(1 for r in rs if r["done"] and not r["sheet_passed"])}
+            "overclaim": sum(1 for r in rs if r["done"] and not r["sheet_passed"]),
+            # The looks judge's mean score (benchmark/looks.py), over judged runs.
+            "looks": (statistics.mean(r["looks_score"] for r in rs if r.get("looks_score"))
+                      if any(r.get("looks_score") for r in rs) else None),
+            "looks_n": sum(1 for r in rs if r.get("looks_score")),
+            "looks_calibrated": all(r.get("looks_calibrated") for r in rs if r.get("looks_score"))}
     # Paired by brief against `typed`, on the briefs both ran.
     for arm in arms:
         if arm == "typed":
@@ -126,8 +131,8 @@ def analyse(root: Path, drop=()) -> dict:
 
 def markdown(a: dict) -> str:
     lines = ["| arm | " + " | ".join(a["briefs"]) + " | pooled (95% CI) "
-             "| full sheet | done, sheet failed |",
-             "|---|" + "---|" * len(a["briefs"]) + "---|---|---|"]
+             "| full sheet | done, sheet failed | looks (1-5) |",
+             "|---|" + "---|" * len(a["briefs"]) + "---|---|---|---|"]
     for arm in a["arm_list"]:
         row = [arm]
         for b in a["briefs"]:
@@ -138,6 +143,9 @@ def markdown(a: dict) -> str:
         row.append(f"{p['mean']:.2f} ({p['lo']:.2f}–{p['hi']:.2f})" if p else "—")
         row.append(f"{d['sheet_passed']}/{d['runs']}")
         row.append(f"{d['overclaim']}/{d['done']}")
+        row.append("—" if d.get("looks") is None else
+                   f"{d['looks']:.1f} (n={d['looks_n']}"
+                   + ("" if d.get("looks_calibrated") else ", uncalibrated") + ")")
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines)
 
