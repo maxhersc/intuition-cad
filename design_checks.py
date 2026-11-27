@@ -8459,7 +8459,7 @@ def check_geometry(plan: dict | None, state: dict | None,
     fam_name, fam = hit if hit else (None, None)
 
     findings += _finishing_findings(state, plan)
-    findings += _body_count_findings(bodies, plan, requirements)
+    findings += _body_count_findings(bodies, plan, requirements, state)
     findings += _consumed_gear_findings(state)
     findings += _hollow_findings(bodies, fam_name, fam)
     findings += _cavity_volume_findings(bodies, plan, fam, intent, state)
@@ -8910,9 +8910,30 @@ def _finishing_ran(state: dict) -> bool | None:
         for e in timeline if isinstance(e, dict) and _applied(e))
 
 
+def _blended_geometry(state: dict) -> bool:
+    """Does any body carry an edge its two faces meet TANGENTIALLY across?
+
+    THE DESIGN, NOT ITS LOG. The timeline names a fillet only when an action
+    or a logged call made it; a fillet a whole-design program or a script made
+    with the kernel directly is not in it, and D1 blocked those parts as sharp
+    on every edge (the research arms, 2026-11-26, had to log their features to
+    get past it). A fillet leaves a tangent edge on the body whoever made it,
+    and a plain primitive, a hole or a pocket leaves none, so the body's own
+    `tangent_edges` is the second signal. A chamfer leaves no tangent edge and
+    is still read from the timeline only.
+    """
+    for body in state.get("bodies") or []:
+        if not isinstance(body, dict):
+            continue
+        count = body.get("tangent_edges")
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            return True
+    return False
+
+
 def _finishing_findings(state: dict, plan=None) -> list[Finding]:
     ran = _finishing_ran(state)
-    if ran is not False:
+    if ran is not False or _blended_geometry(state):
         return []
     timeline = state.get("timeline")
     return [Finding(
@@ -8959,8 +8980,29 @@ def _consumed_gear_findings(state: dict | None) -> list[Finding]:
         blocking=True)]
 
 
-def _body_count_findings(bodies, plan, requirements) -> list[Finding]:
+def _filed_apart(state: dict | None) -> bool:
+    """Does the DESIGN itself say it is several pieces?
+
+    Two parts that each hold a body, or a joint between parts, is an assembly
+    by construction, whatever the brief or the plan's words say. D5 read only
+    the words, so a frame filed as eleven parts with no "multi-part" in its
+    text was blocked as an unjoined lump (every build123d quad-frame-open run
+    in the 2026-11-26 research, and one robot arm whose agent got past it by
+    reopening the run with a brief that said "multi-part").
+    """
+    state = state or {}
+    parts = [c for c in state.get("components") or []
+             if isinstance(c, dict) and (c.get("body_count") or 0) > 0]
+    joints = [j for j in state.get("joints") or []
+              if isinstance(j, dict) and not j.get("is_suppressed")]
+    return len(parts) >= 2 or bool(joints)
+
+
+def _body_count_findings(bodies, plan, requirements,
+                         state: dict | None = None) -> list[Finding]:
     if len(bodies) <= 1:
+        return []
+    if _filed_apart(state):
         return []
     context = " ".join([_steps_text(plan), json.dumps((plan or {}).get("design_intent") or {}),
                         json.dumps(requirements or {}, default=str)])

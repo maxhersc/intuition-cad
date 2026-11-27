@@ -1659,6 +1659,22 @@ check("a chamfer alone satisfies it", not check_geometry(plan(), state(
 check("no timeline key at all → silent, not a failure",
       check_geometry(plan(), state(timeline=None)) == [])
 
+# A FILLET MADE BY A SCRIPT OR A PROGRAM IS NOT IN THE TIMELINE (2026-11-26):
+# the research arms built whole designs in one script and D1 blocked them as
+# sharp on every edge. The fillet's tangent edge is on the body whoever made it.
+def _with_tangent(n):
+    st = state(timeline=GOOD_TIMELINE[:-1])
+    st["bodies"] = [dict(b, tangent_edges=n) for b in st["bodies"]]
+    return st
+check("no fillet in the timeline, but a tangent edge on the body: no D1",
+      "D1" not in blocking(check_geometry(plan(), _with_tangent(12))))
+check("  ...and zero tangent edges is still blocked",
+      "D1" in blocking(check_geometry(plan(), _with_tangent(0))))
+check("  ...as is a tangent count the kernel could not read (None)",
+      "D1" in blocking(check_geometry(plan(), _with_tangent(None))))
+check("  ...and a bool is not a count",
+      "D1" in blocking(check_geometry(plan(), _with_tangent(True))))
+
 section("D5 built — bodies that should have been joined")
 two = {"bodies": [{"name": "MugBody", "volume_cm3": 90, "bbox_fill": 0.31,
                    "base_footprint_mm2": 2827.4},
@@ -1674,6 +1690,35 @@ check("a plan that describes a lid is not blocked for having two",
       "D5" not in blocking(check_geometry(lid, two)))
 check("nor is one whose spec calls it an assembly",
       "D5" not in blocking(check_geometry(plan(), two, {"part": "hinge assembly"})))
+
+# THE DESIGN SAYS IT IS AN ASSEMBLY even when no word does (2026-11-26): every
+# build123d quad-frame-open run filed its plates and arms as separate parts and
+# was blocked as an unjoined lump, because D5 read only the plan's and brief's
+# words. Two parts holding a body each, or a joint, are several pieces by
+# construction.
+_filed = dict(two, components=[
+    {"name": "MugBody", "body_count": 1, "is_grounded": True},
+    {"name": "Handle", "body_count": 1, "is_grounded": False}], joints=[])
+check("two bodies filed in two parts, no plan text: no D5",
+      "D5" not in blocking(check_geometry(plan(), _filed)),
+      str([f.text[:90] for f in check_geometry(plan(), _filed) if f.code == "D5"]))
+_jointed = dict(two, components=[], joints=[
+    {"name": "Pivot", "motion": "revolute", "occurrence_one": "Handle",
+     "occurrence_two": "MugBody", "is_suppressed": False}])
+check("two bodies with a joint between them: no D5",
+      "D5" not in blocking(check_geometry(plan(), _jointed)))
+_one_part = dict(two, components=[
+    {"name": "Mug", "body_count": 2, "is_grounded": True}], joints=[])
+check("two loose bodies in ONE part are still blocked",
+      "D5" in blocking(check_geometry(plan(), _one_part)))
+_empty_parts = dict(two, components=[
+    {"name": "A", "body_count": 0}, {"name": "B", "body_count": 0}], joints=[])
+check("two EMPTY parts do not make it an assembly",
+      "D5" in blocking(check_geometry(plan(), _empty_parts)))
+_off = dict(two, components=[], joints=[
+    {"name": "Pivot", "motion": "revolute", "is_suppressed": True}])
+check("a suppressed joint does not either",
+      "D5" in blocking(check_geometry(plan(), _off)))
 
 # THE WORD "LID" EXEMPTED THE PLAN WHATEVER ITS STEPS DID. 20260910_130331
 # wrote "combine 'Base', 'Lid', and 'Hinge' into one body 'Box'", the union
@@ -5637,4 +5682,4 @@ finally:
     _plr.get_agent_decision = _saved_decide
 
 
-raise SystemExit(report(min_checks=1144))
+raise SystemExit(report(min_checks=1153))
