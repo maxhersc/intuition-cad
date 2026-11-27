@@ -111,4 +111,19 @@ BRIEFS = {
         "motor squares, must be at least 15 mm apart from each other. The "
         "whole frame must take no more than 110 cm³ of material. Export it "
         "as one STEP file with every body separate."),
+    # The two briefs below are asked the way a person asks (BENCHMARK.md 3.3):
+    # plain words, no coordinates, no dimension the designer should choose.
+    "jewellery-box": (
+        "A small hinged box for earrings, about 80 × 60 × 45 mm, 3D printed "
+        "in PETG. The lid swings open at the back and closes flat."),
+    "arm-payload": (
+        "A desktop robot arm with a turning base and two more joints, "
+        "driven by SG90 micro servos, that reaches about 180 mm and holds a "
+        "50 g weight at the tip with the arm straight out. Show it "
+        "stretched out like that. It just sits on the table and must not "
+        "tip over. Every joint should be able to turn a quarter turn "
+        "without the parts hitting each other. Take each servo as able to "
+        "hold 0.15 N·m and to weigh 9 g, and the printed parts as PLA at "
+        "1.24 g/cm³. Model each servo as a plain block, about 23 × 12.2 × "
+        "29 mm."),
 }

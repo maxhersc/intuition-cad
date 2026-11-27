@@ -178,6 +178,35 @@ SPEC: dict[str, tuple[dict, dict]] = {
     "size/envelope": ({"bed_mm": "nums2", "max_height_mm": "num"},
                       {"body": "body"}),
     "size/footprint": ({"max_mm": "nums2"}, {}),
+    # Written for the briefs a person would ask (BENCHMARK.md 3.3): a hinged
+    # box and an arm that holds a weight.
+    "size/outside": ({"mm": "nums3", "tol_mm": "num"}, {}),
+    "position/joint_orientation": ({"joint": "jindex",
+                                    "axis": ("Z", "horizontal")}, {}),
+    "position/joint_at_edge": ({"joint": "jindex", "within_fraction": "fraction"},
+                               {}),
+    "interference/hinge_fit": ({"joint": "jindex", "diametral_mm": "range"},
+                               {"axis_tol_mm": "num"}),
+    "interference/joint_closed": ({"joint": "jindex", "max_gap_mm": "num"},
+                                  {"max_mm3": "num"}),
+    "size/reach_distance": ({"from_joint": "jindex", "to_joint": "jindex",
+                             "min_mm": "num"}, {"max_mm": "num"}),
+    "position/arm_level": ({"base_joint": "jindex", "shoulder_joint": "jindex",
+                            "to_joint": "jindex", "max_deg": "num"}, {}),
+    "position/servo_on_axis": ({"box_mm": "nums3", "tol_mm": "num",
+                                "volume_mm3": "num", "axis_tol_mm": "num"},
+                               {"volume_tol": "num"}),
+    "motion/static_torque": ({"base_joint": "jindex", "payload_g": "num",
+                              "density_g_cm3": "num", "servo_g": "num",
+                              "rating_nm": "num", "box_mm": "nums3",
+                              "tol_mm": "num", "volume_mm3": "num"},
+                             {"volume_tol": "num", "joints": "jindexes"}),
+    "position/balance": ({"base_joint": "jindex", "payload_g": "num",
+                          "density_g_cm3": "num", "servo_g": "num",
+                          "box_mm": "nums3", "tol_mm": "num",
+                          "volume_mm3": "num"},
+                         {"volume_tol": "num", "foot_band_mm": "num",
+                          "min_margin_mm": "num"}),
 }
 
 #: Fields every item may carry whatever its kind.
@@ -218,6 +247,9 @@ def _check_value(kind: str | tuple, value, sheet: dict) -> str:
     if kind == "int":
         return ("" if isinstance(value, int) and not isinstance(value, bool)
                 and value >= 0 else "must be a whole number")
+    if kind == "fraction":
+        return ("" if _is_num(value) and 0 < value <= 1
+                else "must be a fraction above 0 and at most 1")
     if kind == "bool":
         return "" if isinstance(value, bool) else "must be true or false"
     if kind == "nums3":
