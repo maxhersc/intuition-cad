@@ -282,6 +282,58 @@ geom-feedback, freecad-python and geom-python (0.89–0.94) and above
 geom-layout (0.83) and kernel-python (0.71). Every arm still says `done` on
 some failed sheets.
 
+### exp3: the product's program path, a design review, and person-voice briefs (2026-11-27)
+
+**Question.** Does the new product default perform as well as the best research arm? The default is one FreeCAD `Part` program that IS the design (`AI_CAD_AUTHORING=program`). It was also tested with the design-review gate (`AI_CAD_DESIGN_REVIEW=1`): the agent states an intent, looks at the part, critiques it, and only then may say `done`. The bar is build123d (`b123d-python`, the best arm of exp1–2). Two further questions:
+
+- Do briefs asked the way a person asks still separate the setups?
+- How real do the parts look?
+
+**Conditions.**
+- Model: Sonnet 5.5 through `claude -p` on the owner's login, 3 runs at a time.
+- Runs: 5 per brief and setup, 60 in all.
+- Prompts: the product prompt for `program` and `program-review`; the compact prompt for `b123d-python`.
+- Briefs: four person-voice briefs scored on function (BENCHMARK.md §3.3–3.5):
+  - `jewellery-box`: "about 80 × 60 × 45 mm … the lid swings open at the back and closes flat";
+  - `arm-payload`: 180 mm reach, 50 g at the tip, must not tip, 9 g / 0.15 N·m servos;
+  - `gearbox`: two-stage 9:1, shafts out ≥ 10 mm, real meshes, half a turn with no collision;
+  - `shelf-bracket-load`: 5 kg at 200 mm, ≤ 2 mm deflection, under half the yield stress.
+- Batch: `/Users/Shared/athena-bench/exp3`. Table: `research/exp3_table.txt`. Analysis: `research/exp3_analysis.json`. One run per cell: `research/renders/exp3.png`.
+
+**Runs left out and rerun.**
+- 21 runs were cut by the weekly usage limit.
+- 28 died after one turn during a DNS outage ("API Error: Can't reach the API server (ENOTFOUND)"). The runner had counted these as runs that built nothing. It now sets them aside as `apierror`.
+
+All 49 were rerun. The final 60 are all valid.
+
+**Recovered, not rerun.** Two `gearbox/program-review` runs lost `joints.json` when the end-of-run export timed out at 60 s. Five of their items therefore read "could not measure", which scored them 4/9. Each run's last accepted program was rebuilt in a fresh kernel (`research/replay_joints.py`). The rebuilt bodies matched the run's `state.json` by name and volume, and both runs score 9/9. The export now waits 180 s.
+
+**Results** (items passed per run, by brief; pooled mean with a 95% bootstrap CI):
+
+| setup | arm-payload | gearbox | jewellery-box | shelf-bracket-load | pooled (95% CI) | full sheet | done, sheet failed | looks (1–5, uncalibrated) |
+|---|---|---|---|---|---|---|---|---|
+| program | 1.00 / 1.00 / 1.00 / 1.00 / 0.83 | 1.00 ×5 | 0.88 / 1.00 / 0.88 / 0.88 / 0.88 | 1.00 ×5 | **0.97 (0.95–0.98)** | 15/20 | 5/20 | 1.9 |
+| program-review | 1.00 / 0.92 / 1.00 / 1.00 / 0.92 | 1.00 ×5 | 0.75 / 0.88 / 0.88 / 0.88 / 0.62 | 1.00 ×5 | 0.94 (0.92–0.96) | 13/20 | 7/20 | 1.8 |
+| b123d-python | 1.00 / 0.92 / 0.92 / 1.00 / 0.92 | 1.00 ×5 | 0.75 / 0.88 / 0.75 / 0.75 / 0.38 | 0.89 / 1.00 ×4 | 0.91 (0.86–0.94) | 11/20 | 9/20 | 1.8 |
+
+Cost per run (means): program $0.28, 0.23 M tokens, 9 turns; program-review $0.35, 0.38 M tokens, 13 turns; b123d-python $0.26, 0.20 M tokens, 9 turns.
+
+- **The product default holds up.** `program` is level with or ahead of build123d on every brief. Its pooled CI (0.95–0.98) does not overlap build123d's (0.86–0.94); nearly all of the gap is the jewellery box. This is the first time the FreeCAD path is ahead rather than level. With n = 5 and one brief carrying the difference, treat it as "at least as good".
+- **The design review did not pay.** It costs about 1.65× the tokens and 1.3× the dollars, for no gain in checklist items or looks (0.94 vs 0.97; 1.8 vs 1.9). The agents filled in the intent and the critique, then built much the same part.
+- **Three of the four briefs saturate.** Gearbox and shelf bracket score 1.00 in nearly every run, and the arm 0.92–1.00. Only the jewellery box separates the setups. Its failures are the fit of the moving parts:
+  - `closes`: a 0.54–0.57 mm gap at the rim, against at most 0.5 mm;
+  - `pin-fit`: diametral clearance 0.6–1.0 mm, against 0.2–0.5 mm.
+
+  Neither number is in the brief. The agents chose looser fits than the sheet's tolerance, and a person would have to say whether 0.55 mm is "closes flat".
+- **`done` on a failed sheet** fell from 9/20 (build123d) to 5/20 (program). Every case is a jewellery-box or arm run whose own acceptance list had no item for what the sheet failed.
+- **Looks are poor everywhere: 1.8 of 5, uncalibrated.** The judge (Sonnet, the owner's rubric, two renders) marked parts recognisable 13–14 times in 20 per setup. It marked "real features" (mounting bosses, split lines, access) 0–3 times and "finished" 0–2 times. Its words: the gearboxes read "like a generic project box", sealed and with no hint of the gears. The shelf brackets are one triangular gusset in every setup. Neither the finishing helpers nor the review's look-and-critique step changed this. The owner has rated 6 of 30 parts so far: too few to calibrate the judge (needs about 20). No looks figure here is a finding until it is calibrated.
+
+**Untested in exp3:**
+- Opus: the cell did not run, because `claude` 2.1.241 is too old for Opus 5.5.
+- Library parts in a program: arm-payload asks for block servos, so `library_part` was never needed.
+- Asking the person.
+- Any brief where the checklist does not saturate, apart from the jewellery box's fits.
+
 ## 5. Which approach performed best
 
 - **Best:** a whole-design program in a library the model already knows.

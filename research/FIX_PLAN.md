@@ -23,6 +23,8 @@ The owner used a banked reset of the weekly limit. Two jobs were running when th
 
 **Update 2026-11-27 late.** All 60 exp3 runs valid (28 outage reruns done, log exp3c.log); scored; table in research/exp3_table.txt. Headline: program >= build123d on every brief (jewellery-box 0.90 vs 0.70; shelf 1.00 vs 0.98); program-review no better than program and 1.5-2.5x the tokens (gearbox 0.78 vs 1.00). joints timeout raised to 180 s (a043116). Looks judge hit the 5-hour session limit (resets 6:30pm Toronto) partway: rerun `python3 -m benchmark.looks judge --root /Users/Shared/athena-bench/exp3` (it skips parts already judged unless --force; check that judged-but-cut parts are not kept as verdicts). Still to do: steps 5 (rest), 6, 7, 8; Opus cell waits on `claude update` (owner asked).
 
+**Update 2026-11-28.** Steps 1, 2, 3, 5 (judge), 6, 7 done: 60 valid runs, judge re-run on the 32 limit-cut parts (looks.judge_run now re-judges a saved error), two gearbox runs recovered by research/replay_joints.py, REPORT section "exp3". Program 0.97 (0.95-0.98), review 0.94, build123d 0.91; review costs 1.65x tokens for nothing; looks 1.8/5 everywhere (uncalibrated). Left: step 4 (Opus; needs `claude update`, owner's call), calibration (owner 6/30 rated), step 8 told.
+
 **Steps, in order**
 1. **Suite.** Read `suite_final.log`: every module PASS. Fix any failure (likely a pin on a
    changed prompt or a module that drives the typed MCP tools and needs
