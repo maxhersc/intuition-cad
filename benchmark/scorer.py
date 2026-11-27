@@ -114,7 +114,8 @@ SPEC: dict[str, tuple[dict, dict]] = {
                                 {"body": "body",
                                  "diameter_mm": "range"}),
     "wall/min": ({"min_mm": "num"},
-                 {"body": "body", "axes": "axes", "grid_mm": "num"}),
+                 {"body": "body", "axes": "axes", "grid_mm": "num",
+                  "part": ("grounded",)}),
     "wall/faces": ({"faces": "faces", "range_mm": "range"},
                    {"body": "body", "grid_mm": "num", "depth_mm": "num"}),
     "interference/overlap": ({"a": "body", "b": "body"},
@@ -188,6 +189,15 @@ SPEC: dict[str, tuple[dict, dict]] = {
                            "min_area_mm2": "num"}, {}),
     "size/depth": ({"axis": "axis", "from_mm": "num", "min_mm": "num"},
                    {"max_mm": "num"}),
+    # A gearbox, read off the teeth of the solids (BENCHMARK.md 3.4). `tol_mm`
+    # is how far a centre distance may be from the sum of the pitch radii.
+    "count/gears": ({}, {"equals": "int", "min": "int", "max": "int"}),
+    "position/gear_joints": ({}, {"tol_mm": "num"}),
+    "position/gear_mesh": ({}, {"tol_mm": "num"}),
+    "size/gear_ratio": ({"ratio": "pos"}, {"tol_rel": "fraction", "tol_mm": "num"}),
+    "size/shaft_ends": ({"min_mm": "num"}, {"tol_mm": "num"}),
+    "motion/gear_turn": ({"turn_deg": "pos", "step_deg": "pos"},
+                         {"max_mm3": "num", "tol_mm": "num"}),
 }
 
 #: Fields every item may carry whatever its kind.

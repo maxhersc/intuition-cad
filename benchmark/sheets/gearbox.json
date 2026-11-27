@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "brief": "gearbox",
+  "title": "A 3D-printed two-stage spur gearbox, 9:1 (benchmark/briefs.py)",
+  "note": "Scored on whether the box works as a gearbox, from the solids and joints.json (BENCHMARK.md 3.4). Nothing is in a named frame (joints are in world coordinates) and the sheet is scored as built. The gears are FOUND, not declared: every solid is cut square to each axis, and a section with 8 or more evenly spaced teeth that all reach one tip circle and one root circle is a gear (a toothed layer: a compound gear on one shaft is two gears); its tooth count, its pitch radius (N/(N+2) of the tip radius, because a full-depth tooth stands one module above the pitch circle; the median radius, where a tooth is as wide as its space, is reported beside it but backlash pulls it 0.2 mm or more inside the true pitch circle), its centre and the stretch of axis it covers are read off. Two gears mesh when their axes are parallel, they share at least 1 mm of axis, their modules agree to 5 % and the centre distance is the sum of the pitch radii within 0.6 mm. The train is the meshes between shafts (every gear of one part turns together, by joints.json); the ratio is the product of driven over driver tooth counts along the single path from one end shaft to the other, the faster end over the slower. no-collision turns the faster end (the input) through 180 degrees in 7.5 degree steps, every other shaft by its tooth ratio the opposite way about its own joint, and intersects every pair of parts whose swept boxes meet at each step; the first step is the exported pose, so a part overlapping at rest fails it. A gear with no joint is held still, so its meshing partner jams against it: that is a fail, not an unmeasured item. Not scored: whether the tooth profile is involute (teeth that cannot pass each other collide in no-collision, and that is what is measured), torque, backlash, the turn in the reverse direction, a gear thinner than a ninth of its body's length along its axis (it may not be found), helical and bevel gears (a spur gearbox is what the brief asks for), and which end is the input (the faster end is read as the input, so a step-up box with the right ratio also passes).",
+  "sources": {
+    "numbers": "9:1 and the 5 % tolerance, 10 mm of shaft out of the housing, a 2.5 mm housing wall, half a turn of the input, the 180 x 180 mm bed and 100 mm height are the brief's own. Nine to one in two stages is a pair of 3:1 stages, for instance 12 and 36 teeth twice; any integer tooth counts within 5 % pass.",
+    "tolerances": "The 0.6 mm centre-distance tolerance (printed gears are run 0.1 to 0.3 mm loose and a pitch radius is read to about 0.1 mm), the 0.5 mm joint-axis tolerance, the 7.5 degree step (a quarter of the input pinion's pitch for 12 teeth), the 1 mm3 collision threshold, the 5 % module agreement and the 1 mm of shared axis are the sheet's own. Nothing here is a standard's number: they were set by measuring the hand-made box and the variants that break it (tests/test_gearbox_sheet.py)."
+  },
+  "kind": "new",
+  "max_items": 16,
+  "items": [
+    {"id": "gears", "says": "at least four gears (two pinion-and-gear stages)",
+     "kind": "count", "of": "gears", "min": 4},
+    {"id": "revolute-joints", "says": "at least three revolute joints declared: input, middle and output shafts",
+     "kind": "count", "of": "joints", "min": 3, "motion": "revolute"},
+    {"id": "gear-joints", "says": "every gear's part has a revolute joint about the gear's own axis (within 0.5 mm), and is not the housing",
+     "kind": "position", "of": "gear_joints", "tol_mm": 0.5},
+    {"id": "meshing", "says": "every gear meshes with another: parallel axes, centre distance the sum of the pitch radii within 0.6 mm",
+     "kind": "position", "of": "gear_mesh", "tol_mm": 0.6},
+    {"id": "ratio", "says": "the gears form one train, and the input shaft turns 9 times for each turn of the output, within 5 %",
+     "kind": "size", "of": "gear_ratio", "ratio": 9, "tol_rel": 0.05, "tol_mm": 0.6},
+    {"id": "shafts-out", "says": "the input and the output shaft each come out of the housing at least 10 mm",
+     "kind": "size", "of": "shaft_ends", "min_mm": 10, "tol_mm": 0.6},
+    {"id": "no-collision", "says": "the input turned half a turn, every other shaft by its ratio: no two parts overlap by more than 1 mm3, from the exported pose on",
+     "kind": "motion", "of": "gear_turn", "turn_deg": 180, "step_deg": 7.5, "max_mm3": 1, "tol_mm": 0.6},
+    {"id": "wall", "says": "no housing wall thinner than 2.5 mm",
+     "kind": "wall", "of": "min", "min_mm": 2.5, "part": "grounded"},
+    {"id": "print-bed", "says": "every body fits 180 x 180 mm and 100 mm tall, in some axis-aligned orientation",
+     "kind": "size", "of": "envelope", "bed_mm": [180, 180], "max_height_mm": 100}
+  ]
+}

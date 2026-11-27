@@ -179,6 +179,13 @@ around the part's axis), and **booleans** (intersection volume).
 | size | `cantilever` | `axis`, `up`, `wall_at_mm`, `load_at_mm`, `load_n`, `e_gpa`, `yield_mpa`, `check` (`deflection` or `stress`), `max_mm` or `max_fraction_of_yield` | the part as a cantilever from the wall: cut square to the beam at 80 stations, each cut's area, centroid and second moment read as a beam; tip deflection by the unit-load sum `F (L - s)^2 h / (E I)` and bending stress `F (L - s) c / I` (3.3). Added for `benchmark/sheets/shelf-bracket-load.json` |
 | size | `wall_contact` | `face`, `at_mm`, `tol_mm`, `min_area_mm2` | the total area of the flat faces looking the given way (`-X`: a back) whose plane is within `tol_mm` of `at_mm` |
 | size | `depth` | `axis`, `from_mm`, `min_mm`, optional `max_mm` | how far the part's far side is from the plane `from_mm` along the axis |
+| count | `gears` | `equals`/`min`/`max` | the toothed layers found in the solids (3.4): a compound gear on one shaft is two. Added for `benchmark/sheets/gearbox.json` |
+| position | `gear_joints` | optional `tol_mm` (0.5) | every gear's part (by `joints.json` and `state.json`) is not grounded and has a revolute joint whose axis letter is the gear's own axis and passes within `tol_mm` of the gear's centre |
+| position | `gear_mesh` | optional `tol_mm` (0.6) | every gear meshes with another: parallel axes, at least 1 mm of axis in common, modules within 5 %, and the centre distance is the sum of the two pitch radii within `tol_mm`. A gear that meshes with nothing is named with its nearest candidate and the error |
+| size | `gear_ratio` | `ratio`, optional `tol_rel` (0.05), `tol_mm` | the meshes form one path from one shaft to another (a shaft is every gear of one part: a body without `joints.json`); the speed ratio is the product of driver over driven tooth counts along it, reported as the faster end over the slower; a loose gear, two trains, a branch or a loop fail with the reason |
+| size | `shaft_ends` | `min_mm`, optional `tol_mm` | each end shaft of the train comes out of the grounded part's bounding box along its axis by at least `min_mm`; `could_not_measure` without a single train or without `joints.json` |
+| motion | `gear_turn` | `turn_deg`, `step_deg`, optional `max_mm3` (1), `tol_mm` | the train turned as a train: the input (the faster end) through `turn_deg` in steps of `step_deg`, every other shaft by its tooth ratio the opposite way about its own joint, and every pair of parts whose swept boxes meet intersected at each step, the first step being the exported pose. A gear with no joint is held still. `could_not_measure` without a single train or without `joints.json` |
+| wall | `min` option `part: "grounded"` | | the rays read only the bodies of the parts `joints.json` marks grounded (a housing), not the gears turning in it. Added for `gearbox`: the teeth of a gear are thin by design |
 
 **Openings** are found by casting rays along the face's inward normal over a
 1 mm grid of the face (0.25 mm inside an `admits_mm` rectangle). A cell is
@@ -305,7 +312,7 @@ neither). One new option (`clear_of`, above) and no new kind, and three approxim
   with it read as the plate (`Model.select`, the same for `zmax`); no existing
   sheet has such a tie.
 
-### 3.3 Two function briefs: `shelf-bracket-load` and `gearbox`
+### 3.3 Two function briefs, and the shelf bracket (`shelf-bracket-load`)
 
 The two briefs below are written the way a person asks (plain words, only the
 numbers a person knows or cares about, no coordinates and no internal
@@ -379,6 +386,81 @@ items, and ten variants, each failing exactly the item built to break it but
 for the one inherent cascade (an arm with no gusset fails `deflection` and
 `stress` together). Two bars worked by hand check the arithmetic. No
 model-built bracket has been scored.
+
+### 3.4 The gearbox (`gearbox`)
+
+**`gearbox`** (`benchmark/sheets/gearbox.json`, 9 items,
+`tests/test_gearbox_sheet.py`, `tests/test_kernel_gearbox_run.py`). A 3D-printed
+two-stage spur gearbox that slows a motor 9:1 (within 5 %), shafts out of the
+housing by at least 10 mm, real meshing gears, the housing and each turning
+part separate with a revolute joint apiece, nothing running into anything
+when the input turns half a turn, housing walls of 2.5 mm, a 180 x 180 x 100
+mm bed. The items: `gears` (`count/gears`, at least 4), `revolute-joints`
+(`count/joints`, at least 3), `gear-joints`, `meshing`, `ratio`, `shafts-out`,
+`no-collision` (`motion/gear_turn`), `wall` (`wall/min` on the grounded parts),
+`print-bed`.
+
+**The gears are found, not declared** (`benchmark/measure.py`, `gear_layers`):
+no catalog, no part name and no Intuition CAD stamp is read. Each solid is
+tessellated (0.02 mm) and cut square to each axis by the mesh's own
+cross-sections; a section is a gear's when its outline, read as a radius at
+2880 equal angles about its centroid, has at least 8 upward crossings of the
+middle radius, evenly spaced (longest gap at most 1.3 x the shortest), the
+tips and roots all reaching one tip circle and one root circle (a cut across a
+row of teeth is a comb, and fails this), and at least 0.4 mm of relief. The
+solid is cut every 1 mm along that axis (after nine probes find any teeth), and
+a run of sections with one tooth count and one centre is a toothed layer: its
+tooth count N, centre, the stretch of axis it covers (to the 1 mm step), the
+tip radius, the root radius, and the **pitch radius, read as N/(N+2) of the tip
+radius** (a full-depth tooth stands one module above the pitch circle). The
+median radius, where a tooth is as wide as its space, is reported beside it
+and not used: backlash thins the tooth and pulls it about 0.2 mm inside the
+true pitch circle, which would read a printed gear as meshing 0.5 mm too far
+apart. Two gears mesh when their axes are parallel, they share at least 1 mm
+of axis, their modules (2 x pitch / N) agree within 5 %, and the centre
+distance is the sum of the pitch radii within 0.6 mm.
+
+**The ratio and the train.** A shaft is every gear of one part (one solid, if
+there is no `joints.json`): two gears on one shaft turn together. The meshes
+join shafts; the gears must form ONE path from a shaft to another (a loose
+gear, two separate trains, a shaft meshing with three others or a closed loop
+is a fail with the reason). Along the path the speed ratio is the product of
+driver over driven tooth counts, so an idler changes only the direction; the
+end that turns faster is the input and the ratio is reported as at least 1.
+`joints.json` carries no gear links (a joint is a record: part, axis, origin,
+limits), so the ratio is measured from the teeth, as the brief asks, and not
+read from a declared link.
+
+**The turn.** The input is turned through `turn_deg` (180) in steps of
+`step_deg` (7.5, a quarter of a 12-tooth pinion's pitch), every other shaft by
+its tooth ratio and the opposite way (-1/3, then +1/9 on the hand-made box),
+each about its own joint's origin and axis, and every pair of parts whose
+swept boxes meet is intersected at each step (the housing against each
+gear, the neighbouring gears against each other; about 20 s for the hand-made
+box). The first step is the exported pose, so a part overlapping at rest
+fails it. The limit is 1 mm3 for every pair, meshing pairs included: teeth
+that cannot pass each other (square ones, in the tests) overlap far more.
+
+Approximate, and in the sheet's note: a gear is a section with 8 or more
+teeth, so a gear thinner than a ninth of its body's length along its axis may
+not be found; the tooth profile is not checked to be involute, only that the
+teeth pass each other at the sampled phases; the pitch radius assumes a
+full-depth tooth (addendum one module), so a profile-shifted gear reads off by
+its shift; only the input's positive direction is turned and only at 7.5
+degree steps, so a thin obstacle or a tooth-on-tooth contact between two
+samples is missed; the faster end is the input, so a step-up box of the right
+ratio also passes; torque, backlash and helical or bevel gears are not
+scored. A gear with no joint is held still and jams its partner (a fail),
+and a train that is broken leaves `shafts-out` and `no-collision`
+`could_not_measure`. The hand-made box (`tests/_gearbox_fixture.py`, 5
+bodies: a housing of two bodies, a 12-tooth input, a compound 36/12 middle
+gear and a 36-tooth output, cut from the textbook involute) passes all nine,
+and 11 variants each fail the item built to break them and what follows from
+it (a gear that does not mesh is no train, so `ratio` fails and the two items
+that need an input cannot be measured; a part with no joint jams its
+partner). A box built by the real kernel's `spur_gear`, `stack_gear` and
+`joint` is scored in `tests/test_kernel_gearbox_run.py`. No model-built
+gearbox has been scored.
 
 ## 4. The worked example: the Pi 5 case
 

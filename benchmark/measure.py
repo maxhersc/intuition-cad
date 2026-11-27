@@ -1542,6 +1542,21 @@ def _directions(axes):
     return out
 
 
+def _wall_solids(item, ctx):
+    """The solids a wall item reads: a body of the sheet, or, with
+    `part: grounded`, every body of every part `joints.json` marks grounded
+    (a housing, whose walls are the thing, not the gears turning in it)."""
+    if item.get("part") == "grounded":
+        m = _machine(ctx)
+        m._need_doc()
+        names = [p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")]
+        if not names:
+            raise CouldNotMeasure("no part is marked grounded, so there is no "
+                                  "housing to measure")
+        return [s for n in names for s in m.solids_of(n)]
+    return ctx.model.select(item.get("body", "all"))
+
+
 def m_wall_min(item, ctx):
     """The thinnest wall crossing, scanned on the mesh, confirmed exactly.
 
@@ -1552,7 +1567,7 @@ def m_wall_min(item, ctx):
     """
     grid = item.get("grid_mm", 2.0)
     segs = []
-    for solid in ctx.model.select(item.get("body", "all")):
+    for solid in _wall_solids(item, ctx):
         box = Box.of([solid])
         for d in _directions(item.get("axes", ["X", "Y", "Z"])):
             starts, length = ray_grid(box, d, grid)
@@ -3065,6 +3080,627 @@ def m_size_depth(item, ctx):
     return _result(not bad, {"depth_mm": round(depth, 2)}, "; ".join(bad))
 
 
+# ── a gearbox, read off the teeth (gearbox) ─────────────────────────────────
+
+#: A section is a gear's when it has at least this many evenly spaced teeth.
+GEAR_MIN_TEETH = 8
+#: ...whose tips stand at least this far above their roots (mm).
+GEAR_MIN_RELIEF_MM = 0.4
+#: ...and the gaps between successive teeth differ by at most this ratio.
+GEAR_EVEN = 1.3
+#: Angular samples of a section's outline (the radius at each, by angle).
+GEAR_THETA_SAMPLES = 2880
+#: Sections cut along a body to find where its teeth are (mm), and how many
+#: are cut to decide whether it has any.
+GEAR_STEP_MM = 1.0
+GEAR_PROBES = 9
+#: Mesh tessellation of a body for its sections (mm).
+GEAR_MESH_DEFLECTION = 0.02
+#: Two gears share a stretch of their shaft's axis at least this long to mesh.
+GEAR_MIN_OVERLAP_MM = 1.0
+#: Meshing gears have module within this fraction of each other.
+GEAR_MODULE_REL = 0.05
+#: Pairs of gears at most this far apart on one axis line are one shaft.
+GEAR_SAME_AXIS_MM = 0.3
+
+
+def polygon_centroid(pts):
+    """Area centroid and area of the closed polygon *pts*."""
+    a = cx = cy = 0.0
+    n = len(pts)
+    for k in range(n):
+        x0, y0 = pts[k]
+        x1, y1 = pts[(k + 1) % n]
+        c = x0 * y1 - x1 * y0
+        a += c
+        cx += (x0 + x1) * c
+        cy += (y0 + y1) * c
+    if abs(a) < 1e-12:
+        return None, 0.0
+    return (cx / (3 * a), cy / (3 * a)), a / 2.0
+
+
+def _turn(d):
+    while d > math.pi:
+        d -= 2 * math.pi
+    while d < -math.pi:
+        d += 2 * math.pi
+    return d
+
+
+def polar_radii(pts, centre, samples=GEAR_THETA_SAMPLES):
+    """The outline's radius about *centre* at *samples* equal angles, by
+    linear interpolation between its vertices; None when the outline does not
+    go once round the centre."""
+    ang, rad = [], []
+    prev = 0.0
+    for x, y in pts:
+        a = math.atan2(y - centre[1], x - centre[0])
+        ang.append(a if not ang else ang[-1] + _turn(a - prev))
+        prev = a
+        rad.append(math.hypot(x - centre[0], y - centre[1]))
+    a0 = math.atan2(pts[0][1] - centre[1], pts[0][0] - centre[0])
+    end = ang[-1] + _turn(a0 - prev)
+    if abs(abs(end - ang[0]) - 2 * math.pi) > 0.3:
+        return None
+    if end < ang[0]:                       # wound clockwise: run it the other way
+        ang = [-a for a in ang]
+        end = -end
+    ang.append(end)
+    rad.append(rad[0])
+    out, j = [], 0
+    for k in range(samples):
+        t = ang[0] + 2 * math.pi * k / samples
+        while j < len(ang) - 2 and ang[j + 1] < t:
+            j += 1
+        span = ang[j + 1] - ang[j]
+        f = 0.0 if abs(span) < 1e-12 else (t - ang[j]) / span
+        out.append(rad[j] + (rad[j + 1] - rad[j]) * min(max(f, 0.0), 1.0))
+    return out
+
+
+def count_teeth(radii):
+    """(teeth, median radius, tip radius, root radius) of the radii of an
+    outline round its centre, or None when it is not a toothed wheel: the
+    teeth are the upward crossings of the middle radius, at least
+    `GEAR_MIN_TEETH` of them, evenly spaced, standing `GEAR_MIN_RELIEF_MM`
+    above their roots, every one reaching the same tip and root circles. The
+    median radius is the radius at which a tooth is as wide as its space."""
+    lo, hi = min(radii), max(radii)
+    if hi - lo < GEAR_MIN_RELIEF_MM:
+        return None
+    mid = (lo + hi) / 2.0
+    n = len(radii)
+    ups = [k for k in range(n) if radii[k - 1] < mid <= radii[k]]
+    if len(ups) < GEAR_MIN_TEETH:
+        return None
+    gaps = [(ups[(k + 1) % len(ups)] - ups[k]) % n or n for k in range(len(ups))]
+    if max(gaps) > GEAR_EVEN * min(gaps):
+        return None
+    # every tooth reaches the tip circle and every gap the root circle: a
+    # comb (a cut across a row of teeth) does not
+    for k in range(len(ups)):
+        a, b = ups[k], ups[(k + 1) % len(ups)]
+        run = radii[a:b] if b > a else radii[a:] + radii[:b]
+        if max(run) < lo + 0.8 * (hi - lo) or min(run) > lo + 0.2 * (hi - lo):
+            return None
+    ordered = sorted(radii)
+    pitch = (ordered[n // 2 - 1] + ordered[n // 2]) / 2.0
+    return len(ups), pitch, hi, lo
+
+
+def _loops(mesh, a, position):
+    """The closed outlines of the mesh cut by the plane square to axis *a* at
+    *position*, as lists of (u, v) in the other two axes' order."""
+    o = [i for i in range(3) if i != a]
+    base = vec(*[position if i == a else 0.0 for i in range(3)])
+    out = []
+    for loop in mesh.crossSections([(base, axis_vec(a))], 1e-4)[0]:
+        pts = [(coord(p, o[0]), coord(p, o[1])) for p in loop]
+        if len(pts) > 1 and (pts[0][0] - pts[-1][0]) ** 2 + (pts[0][1] - pts[-1][1]) ** 2 < 1e-8:
+            pts = pts[:-1]
+        if len(pts) >= 3:
+            out.append(pts)
+    return out
+
+
+def _tooth_section(mesh, a, position):
+    """The teeth of the section at *position* along axis *a*, or None."""
+    loops = _loops(mesh, a, position)
+    if not loops:
+        return None
+    best = max(loops, key=lambda p: abs(polygon_centroid(p)[1]))
+    centre, area = polygon_centroid(best)
+    if centre is None:
+        return None
+    radii = polar_radii(best, centre)
+    if radii is None:
+        return None
+    teeth = count_teeth(radii)
+    if teeth is None:
+        return None
+    n, median, tip, root = teeth
+    # The PITCH radius is read from the tip circle of a full-depth tooth,
+    # whose addendum is one module: tip = pitch + m = pitch (N + 2) / N. The
+    # median radius (where a tooth is as wide as its space) is reported beside
+    # it but not used: backlash thins the tooth and pulls it 0.2 mm or more
+    # inside the true pitch circle.
+    return {"teeth": n, "pitch_r": n * tip / (n + 2.0), "median_r": median,
+            "tip_r": tip, "root_r": root,
+            "centre": centre}
+
+
+def gear_layers(solid, index):
+    """Every toothed layer of one solid: for each axis the solid is cut square
+    to, the stretches along it whose sections are toothed wheels with the
+    same tooth count and centre. [] for a solid with no teeth."""
+    m = Mesh.Mesh(solid.tessellate(GEAR_MESH_DEFLECTION))
+    box = solid.optimalBoundingBox()
+    out = []
+    for a in range(3):
+        lo = (box.XMin, box.YMin, box.ZMin)[a]
+        hi = (box.XMax, box.YMax, box.ZMax)[a]
+        if hi - lo < GEAR_STEP_MM:
+            continue
+        probes = [lo + (k + 0.5) * (hi - lo) / GEAR_PROBES for k in range(GEAR_PROBES)]
+        if not any(_tooth_section(m, a, p) for p in probes):
+            continue
+        n = max(int(math.ceil((hi - lo) / GEAR_STEP_MM)), 1)
+        step = (hi - lo) / n
+        run = []
+        runs = []
+        for k in range(n):
+            p = lo + (k + 0.5) * step
+            sec = _tooth_section(m, a, p)
+            if sec and run and sec["teeth"] == run[-1][1]["teeth"] and math.hypot(
+                    sec["centre"][0] - run[-1][1]["centre"][0],
+                    sec["centre"][1] - run[-1][1]["centre"][1]) < GEAR_SAME_AXIS_MM:
+                run.append((p, sec))
+                continue
+            if run:
+                runs.append(run)
+                run = []
+            if sec:
+                run.append((p, sec))
+        if run:
+            runs.append(run)
+        for r in runs:
+            secs = [s for _, s in r]
+            pitch = sorted(s["pitch_r"] for s in secs)[len(secs) // 2]
+            out.append({"solid": index, "axis": a,
+                        "centre_uv": secs[len(secs) // 2]["centre"],
+                        "teeth": secs[0]["teeth"], "pitch_r": pitch,
+                        "median_r": sorted(s["median_r"] for s in secs)[len(secs) // 2],
+                        "tip_r": max(s["tip_r"] for s in secs),
+                        "root_r": min(s["root_r"] for s in secs),
+                        "lo": r[0][0] - step / 2, "hi": r[-1][0] + step / 2,
+                        "module": 2 * pitch / secs[0]["teeth"]})
+    return out
+
+
+def gears_of(ctx):
+    """Every gear (toothed layer) of every solid, cached for the sheet."""
+    cache = ctx.__dict__.setdefault("cache", {})
+    if "gears" not in cache:
+        gears = []
+        for i, s in enumerate(ctx.model.solids):
+            gears += gear_layers(s, i)
+        cache["gears"] = gears
+    return cache["gears"]
+
+
+def gear_point(g):
+    """A gear's centre in 3 dimensions: on its axis, half way along its layer."""
+    o = [i for i in range(3) if i != g["axis"]]
+    p = [0.0] * 3
+    p[g["axis"]] = (g["lo"] + g["hi"]) / 2.0
+    p[o[0]], p[o[1]] = g["centre_uv"]
+    return p
+
+
+def gear_label(g):
+    return (f"{g['teeth']}-tooth gear on {AXIS_NAME[g['axis']].lower()} at "
+            + "/".join(f"{x:.1f}" for x in gear_point(g)))
+
+
+def gear_meshes(gears, tol_mm):
+    """[(i, j, centre distance, pitch radii sum)] of gears (indices into
+    *gears*) that mesh: parallel axes, a stretch of axis in common, module
+    within 5 %, and centres apart by the sum of the pitch radii within
+    *tol_mm*. Pairs on one shaft (centres together) never mesh."""
+    out = []
+    for i in range(len(gears)):
+        for j in range(i + 1, len(gears)):
+            g, h = gears[i], gears[j]
+            if g["axis"] != h["axis"]:
+                continue
+            if min(g["hi"], h["hi"]) - max(g["lo"], h["lo"]) < GEAR_MIN_OVERLAP_MM:
+                continue
+            d = math.hypot(g["centre_uv"][0] - h["centre_uv"][0],
+                           g["centre_uv"][1] - h["centre_uv"][1])
+            if d < GEAR_SAME_AXIS_MM:
+                continue
+            want = g["pitch_r"] + h["pitch_r"]
+            if abs(g["module"] - h["module"]) > GEAR_MODULE_REL * max(g["module"], h["module"]):
+                continue
+            if abs(d - want) <= tol_mm + 1e-9:
+                out.append((i, j, d, want))
+    return out
+
+
+def best_partner(gears, i):
+    """For a gear that meshes with nothing: the nearest candidate and how far
+    its centre distance is from the pitch radii's sum, or None."""
+    best = None
+    g = gears[i]
+    for j, h in enumerate(gears):
+        if j == i or h["axis"] != g["axis"]:
+            continue
+        if min(g["hi"], h["hi"]) - max(g["lo"], h["lo"]) < GEAR_MIN_OVERLAP_MM:
+            continue
+        d = math.hypot(g["centre_uv"][0] - h["centre_uv"][0],
+                       g["centre_uv"][1] - h["centre_uv"][1])
+        if d < GEAR_SAME_AXIS_MM:
+            continue
+        e = d - (g["pitch_r"] + h["pitch_r"])
+        if best is None or abs(e) < abs(best[1]):
+            best = (j, e)
+    return best
+
+
+def gear_groups(ctx, gears):
+    """{gear index: the part it turns with}. With joints.json it is the part
+    that holds the gear's solid; without, the solid itself."""
+    m = ctx.machine if ctx.machine is not None else (
+        _machine(ctx) if isinstance(ctx.joints, dict) and ctx.state else None)
+    if m is None or not isinstance(m.doc, dict) or not (m.state or {}).get("bodies"):
+        return {i: f"body {g['solid']}" for i, g in enumerate(gears)}, None
+    try:
+        owner = {}
+        for p in m.part_names():
+            for s in m.solids_of(p):
+                owner[id(s)] = p
+    except CouldNotMeasure:
+        return {i: f"body {g['solid']}" for i, g in enumerate(gears)}, None
+    return ({i: owner.get(id(ctx.model.solids[g["solid"]]), f"body {g['solid']}")
+             for i, g in enumerate(gears)}, m)
+
+
+def gear_train(ctx, tol_mm):
+    """The gears as a train: shafts (a shaft is every gear that turns
+    together), the meshes between them, and, when they form ONE path from a
+    shaft to another, the ends and the speed ratio between them.
+
+    Returns a dict: gears, groups, meshes, problems (why it is no single
+    train, [] if it is one), and for a path: ends, order, ratio (>= 1, the
+    faster end over the slower), input (the faster end's part) and output.
+    """
+    gears = gears_of(ctx)
+    groups, machine = gear_groups(ctx, gears)
+    meshes = gear_meshes(gears, tol_mm)
+    out = {"gears": gears, "groups": groups, "meshes": meshes, "machine": machine,
+           "problems": [], "ratio": None}
+    if not gears:
+        out["problems"].append("the part has no gears")
+        return out
+    names = sorted(set(groups.values()))
+    edges = []                     # (group a, gear in a, group b, gear in b)
+    for i, j, _, _ in meshes:
+        if groups[i] == groups[j]:
+            out["problems"].append(f"two gears of {groups[i]} mesh with each other")
+            continue
+        edges.append((groups[i], i, groups[j], j))
+    meshed = {g for e in edges for g in (e[1], e[3])}
+    for i in range(len(gears)):
+        if i not in meshed and groups[i] not in {groups[k] for k in meshed}:
+            out["problems"].append(f"{gear_label(gears[i])} ({groups[i]}) meshes with nothing")
+    adj = {n: [] for n in names}
+    for a, i, b, j in edges:
+        adj[a].append((b, i, j))
+        adj[b].append((a, j, i))
+    nodes = [n for n in names if adj[n]]
+    if not nodes:
+        out["problems"].append("no two gears mesh")
+        return out
+    # components
+    seen, comps = set(), []
+    for n in nodes:
+        if n in seen:
+            continue
+        comp, todo = [], [n]
+        while todo:
+            at = todo.pop()
+            if at in seen:
+                continue
+            seen.add(at)
+            comp.append(at)
+            todo += [b for b, _, _ in adj[at]]
+        comps.append(comp)
+    if len(comps) > 1:
+        out["problems"].append("the gears form " + str(len(comps)) +
+                               " separate trains: " + "; ".join(", ".join(c) for c in comps))
+    branches = [n for n in nodes if len(adj[n]) > 2]
+    if branches:
+        out["problems"].append("a shaft drives two others: " + ", ".join(branches))
+    nedges = len(edges)
+    if len(comps) == 1 and not branches and nedges != len(nodes) - 1:
+        out["problems"].append("the gears form a closed loop")
+    if out["problems"]:
+        return out
+    ends = [n for n in nodes if len(adj[n]) == 1]
+    order = [ends[0]]
+    ratio = 1.0
+    prev = None
+    at = ends[0]
+    steps = []
+    while True:
+        nxt = [(b, i, j) for b, i, j in adj[at] if b != prev]
+        if not nxt:
+            break
+        b, i, j = nxt[0]
+        factor = gears[i]["teeth"] / float(gears[j]["teeth"])
+        ratio *= factor
+        steps.append({"from": at, "to": b, "driver_teeth": gears[i]["teeth"],
+                      "driven_teeth": gears[j]["teeth"], "speed_factor": factor,
+                      "gears": [i, j]})
+        prev, at = at, b
+        order.append(b)
+    # `ratio` is the second end's speed over the first's
+    fast, slow = (order[0], order[-1]) if ratio <= 1 else (order[-1], order[0])
+    out.update({"ends": [order[0], order[-1]], "order": order, "steps": steps,
+                "ratio": max(ratio, 1.0 / ratio), "input": fast, "output": slow})
+    return out
+
+
+def _gear_tol(item):
+    return item.get("tol_mm", 0.6)
+
+
+def m_count_gears(item, ctx):
+    gears = gears_of(ctx)
+    ok, why = _count_ok(item, len(gears))
+    return _result(ok, {"count": len(gears), "gears": [
+        {"label": gear_label(g), "pitch_radius_mm": round(g["pitch_r"], 3),
+         "median_radius_mm": round(g["median_r"], 3),
+         "module_mm": round(g["module"], 3),
+         "tip_root_mm": [round(g["tip_r"], 2), round(g["root_r"], 2)],
+         "span_mm": [round(g["lo"], 1), round(g["hi"], 1)]} for g in gears],
+        "how": "each solid is cut square to each axis; a section is a gear's "
+               "when it has 8 or more evenly spaced teeth"}, why)
+
+
+def m_position_gear_joints(item, ctx):
+    gears = gears_of(ctx)
+    if not gears:
+        return _result(False, {}, "the part has no gears")
+    m = _machine(ctx)
+    groups, _ = gear_groups(ctx, gears)
+    if all(str(v).startswith("body ") for v in groups.values()):
+        raise CouldNotMeasure("joints.json and state.json are needed to know "
+                              "which part each gear belongs to")
+    grounded = {p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")}
+    active = m.active()
+    tol = item.get("tol_mm", 0.5)
+    bad, found = [], {}
+    for i, g in enumerate(gears):
+        part = groups[i]
+        label = f"{gear_label(g)} ({part})"
+        if part in grounded:
+            bad.append(f"{label} is part of the fixed housing, so it cannot turn")
+            continue
+        js = [j for j in active if j.get("part_one") == part and j.get("motion") == "revolute"]
+        if not js:
+            bad.append(f"{label} has no revolute joint")
+            continue
+        centre = gear_point(g)
+        best = None
+        for j in js:
+            vector, letter = axis_of(j)
+            origin = j.get("origin")
+            if not (isinstance(origin, list) and len(origin) == 3):
+                continue
+            off = line_distance(centre, origin, vector)
+            if letter == "xyz"[g["axis"]] and (best is None or off < best[1]):
+                best = (j, off)
+        if best is None:
+            bad.append(f"{label}: no revolute joint turns about its axis "
+                       f"({AXIS_NAME[g['axis']].lower()})")
+        elif best[1] > tol + 1e-9:
+            bad.append(f"{label}: its joint {_label(best[0])!r} is {best[1]:.2f} mm "
+                       f"off the gear's axis, over {tol:g}")
+        else:
+            found[gear_label(g)] = {"part": part, "joint": _label(best[0]),
+                                    "off_mm": round(best[1], 3)}
+    return _result(not bad, {"gears": len(gears), "joints": found}, "; ".join(bad))
+
+
+def m_position_gear_mesh(item, ctx):
+    gears = gears_of(ctx)
+    if not gears:
+        return _result(False, {}, "the part has no gears")
+    tol = _gear_tol(item)
+    meshes = gear_meshes(gears, tol)
+    has = {k for i, j, _, _ in meshes for k in (i, j)}
+    bad = []
+    for i, g in enumerate(gears):
+        if i in has:
+            continue
+        near = best_partner(gears, i)
+        bad.append(f"{gear_label(g)} meshes with nothing"
+                   + (f": the nearest gear, {gear_label(gears[near[0]])}, is "
+                      f"{near[1]:+.2f} mm from its pitch radii's sum (over {tol:g})"
+                      if near else ""))
+    return _result(not bad, {"meshes": [
+        {"a": gear_label(gears[i]), "b": gear_label(gears[j]),
+         "centre_distance_mm": round(d, 3), "pitch_radii_sum_mm": round(w, 3),
+         "error_mm": round(d - w, 3)} for i, j, d, w in meshes],
+        "tol_mm": tol,
+        "how": "a pitch radius is N/(N+2) of the tip radius (a full-depth tooth's "
+               "addendum is one module); two gears "
+               "mesh when their axes are parallel, they share a stretch of "
+               "axis, their modules agree to 5 % and the centre distance is "
+               "the sum of the pitch radii within tol_mm"}, "; ".join(bad))
+
+
+def m_size_gear_ratio(item, ctx):
+    t = gear_train(ctx, _gear_tol(item))
+    if t["problems"]:
+        return _result(False, {"gears": len(t["gears"]), "meshes": len(t["meshes"])},
+                       "no single train of gears from one shaft to another: "
+                       + "; ".join(t["problems"][:4]))
+    want, tol = item["ratio"], item.get("tol_rel", 0.05)
+    got = t["ratio"]
+    ok = abs(got - want) <= tol * want + 1e-9
+    return _result(ok, {"ratio": round(got, 4), "input": t["input"],
+                        "output": t["output"], "stages": [
+                            f"{s['from']} ({s['driver_teeth']} teeth) -> {s['to']} "
+                            f"({s['driven_teeth']} teeth)" for s in t["steps"]],
+                        "how": "the product of driven over driver tooth counts "
+                               "along the train, the faster end over the slower"},
+                   "" if ok else f"{got:.3f}:1, not {want:g}:1 within {tol * 100:g} %")
+
+
+def m_size_shaft_ends(item, ctx):
+    t = gear_train(ctx, item.get("tol_mm", 0.6))
+    if t["problems"]:
+        raise CouldNotMeasure("the two ends of the train cannot be found: "
+                              + "; ".join(t["problems"][:3]))
+    m = t["machine"]
+    if m is None:
+        raise CouldNotMeasure("joints.json and state.json are needed to know the housing")
+    grounded = [p["name"] for p in m.doc.get("parts") or [] if p.get("is_grounded")]
+    if not grounded:
+        raise CouldNotMeasure("no part is marked grounded, so there is no housing")
+    hbox = Box.of([s for p in grounded for s in m.solids_of(p)])
+    bad, ends = [], {}
+    for end in t["ends"]:
+        gear_axes = {g["axis"] for i, g in enumerate(t["gears"]) if t["groups"][i] == end}
+        a = gear_axes.pop() if len(gear_axes) == 1 else None
+        if a is None:
+            raise CouldNotMeasure(f"{end} has gears about different axes")
+        ebox = Box.of(m.solids_of(end))
+        out = max(ebox.hi[a] - hbox.hi[a], hbox.lo[a] - ebox.lo[a])
+        ends[end] = round(out, 2)
+        if out < item["min_mm"] - 1e-9:
+            bad.append(f"{end} comes out of the housing by {out:.1f} mm, under "
+                       f"{item['min_mm']:g}")
+    return _result(not bad, {"out_mm": ends, "housing": grounded}, "; ".join(bad))
+
+
+def _swept_box(box, axis_letter, point):
+    """A box round the turning of *box* about the line through *point* along
+    the axis: the farthest corner's distance becomes the radius."""
+    a = AXIS_INDEX[axis_letter.upper()]
+    o = [i for i in range(3) if i != a]
+    r = max(math.hypot(x - point[o[0]], y - point[o[1]])
+            for x in (box.lo[o[0]], box.hi[o[0]])
+            for y in (box.lo[o[1]], box.hi[o[1]]))
+    lo, hi = list(box.lo), list(box.hi)
+    for i in o:
+        lo[i], hi[i] = point[i] - r, point[i] + r
+    return Box(lo, hi)
+
+
+def _boxes_meet(a, b):
+    return all(a.lo[i] <= b.hi[i] and b.lo[i] <= a.hi[i] for i in range(3))
+
+
+def m_motion_gear_turn(item, ctx):
+    """The train turned as a train: the input shaft through `turn_deg`, every
+    other shaft by its ratio, and no two parts may overlap by more than
+    `max_mm3` at any step (the first is the exported pose)."""
+    t = gear_train(ctx, item.get("tol_mm", 0.6))
+    if t["problems"]:
+        raise CouldNotMeasure("there is no single train to turn: "
+                              + "; ".join(t["problems"][:3]))
+    m = t["machine"]
+    if m is None:
+        raise CouldNotMeasure("joints.json and state.json are needed to turn the parts")
+    limit = item.get("max_mm3", 1.0)
+    # each shaft's speed relative to the input's, and the way it turns
+    seq = t["steps"]
+    if t["order"][0] != t["input"]:
+        seq = [{"from": x["to"], "to": x["from"], "gears": [x["gears"][1], x["gears"][0]]}
+               for x in reversed(t["steps"])]
+    speed = {t["input"]: 1.0}
+    for x in seq:
+        gi, gj = x["gears"]
+        speed[x["to"]] = -speed[x["from"]] * t["gears"][gi]["teeth"] / float(t["gears"][gj]["teeth"])
+    active = m.active()
+    joint_of, held = {}, []
+    for part in speed:
+        js = [j for j in active if j.get("part_one") == part and j.get("motion") == "revolute"]
+        if js:
+            joint_of[part] = js[0]
+        else:
+            held.append(part)
+    parts = m.part_names()
+    rest = {p: m.solids_of(p) for p in parts}
+    boxes = {p: Box.of(rest[p]) for p in parts if rest[p]}
+    sweep = {}
+    for p in boxes:
+        if p in joint_of:
+            j = joint_of[p]
+            _, letter = axis_of(j)
+            if letter is None:
+                raise CouldNotMeasure(f"joint {_label(j)!r} has no axis letter")
+            sweep[p] = _swept_box(boxes[p], letter, j["origin"])
+        else:
+            sweep[p] = boxes[p]
+    pairs = []
+    for a in range(len(parts)):
+        for b in range(a + 1, len(parts)):
+            p, q = parts[a], parts[b]
+            if p not in sweep or q not in sweep:
+                continue
+            both_still = p not in joint_of and q not in joint_of
+            if _boxes_meet(sweep[p], sweep[q]):
+                pairs.append((p, q, both_still))
+    turn, step = item["turn_deg"], item["step_deg"]
+    steps = sweep_angles(turn, step)
+    first = None
+    worst = 0.0
+    for deg in [0.0] + steps:
+        posed = {}
+        for p in parts:
+            if p in joint_of and deg:
+                j = joint_of[p]
+                about = axis_vec(AXIS_INDEX[axis_of(j)[1].upper()])
+                base = vec(*j["origin"])
+                copies = []
+                for s in rest[p]:
+                    c = s.copy()
+                    c.rotate(base, about, speed[p] * deg)
+                    copies.append(c)
+                posed[p] = copies
+            else:
+                posed[p] = rest[p]
+        for p, q, both_still in pairs:
+            if both_still and deg:
+                continue
+            vol = shared_volume(posed[p], posed[q])
+            worst = max(worst, vol)
+            if vol > limit and first is None:
+                first = {"input_deg": deg, "parts": [p, q], "overlap_mm3": round(vol, 3)}
+        if first:
+            break
+    why = ""
+    if first:
+        why = (f"with the input turned {first['input_deg']:g} deg, {first['parts'][0]} and "
+               f"{first['parts'][1]} overlap by {first['overlap_mm3']} mm3"
+               + (" (the exported pose)" if first["input_deg"] == 0 else ""))
+    return _result(first is None, {
+        "input": t["input"], "speeds": {p: round(v, 4) for p, v in speed.items()},
+        "held_still": held,
+        "turned_input_deg": first["input_deg"] if first else steps[-1], "step_deg": step,
+        "pairs_tested": len(pairs), "worst_overlap_mm3": round(worst, 3),
+        "first_collision": first,
+        "how": "the input is turned, each other shaft by its tooth ratio the "
+               "opposite way about its joint, and every pair of parts whose "
+               "swept boxes meet is intersected at each step; only the input's "
+               "positive direction is turned"}, why)
+
+
 MEASURES = {
     "size/extent": m_size_extent,
     "size/profile": m_size_profile,
@@ -3108,6 +3744,12 @@ MEASURES = {
     "size/cantilever": m_size_cantilever,
     "size/wall_contact": m_size_wall_contact,
     "size/depth": m_size_depth,
+    "count/gears": m_count_gears,
+    "position/gear_joints": m_position_gear_joints,
+    "position/gear_mesh": m_position_gear_mesh,
+    "size/gear_ratio": m_size_gear_ratio,
+    "size/shaft_ends": m_size_shaft_ends,
+    "motion/gear_turn": m_motion_gear_turn,
 }
 
 #: The kinds that read a placed reference, so its orientation is chosen by them.
