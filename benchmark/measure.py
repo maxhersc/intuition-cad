@@ -535,6 +535,110 @@ def find_holes(solids):
     return holes
 
 
+def is_flat(face):
+    """Is *face* a plane, whatever its surface type says?
+
+    `transformGeometry` (agents mirror with it) turns EVERY face into a
+    BSplineSurface, planes included, and a test of the type name then finds no
+    flat face at all on a mirrored plate. An exact `Plane` is read directly;
+    any other surface is sampled: every normal parallel to the first, and every
+    point on the plane through the first within 1e-4 of the face's size.
+    """
+    name = type(face.Surface).__name__
+    if name == "Plane":
+        return True
+    if name in ("Cylinder", "Cone", "Sphere", "Toroid"):
+        return False
+    try:
+        u0, u1, v0, v1 = face.ParameterRange
+        grid = [(u0 + (u1 - u0) * i / 4, v0 + (v1 - v0) * j / 4)
+                for i in range(5) for j in range(5)]
+        pts = [face.valueAt(u, v) for u, v in grid]
+        nrm = [face.normalAt(u, v) for u, v in grid]
+    except Exception:
+        return False
+    n0, p0 = nrm[0], pts[0]
+    size = max(face.BoundBox.DiagonalLength, 1e-6)
+    return (all(n.dot(n0) > 0.99999 for n in nrm)
+            and all(abs((p - p0).dot(n0)) <= 1e-4 * size + 1e-6 for p in pts))
+
+
+def circle_of(edge):
+    """An edge's circle as (centre, radius), or None.
+
+    An exact `Circle` is read directly; a B-spline edge (what a mirrored
+    circle becomes) is sampled: three points give the circle, and every sample
+    must lie on it, and in its plane, within 0.2 % of the radius.
+    """
+    curve = edge.Curve
+    if type(curve).__name__ == "Circle":
+        return curve.Center, curve.Radius
+    if type(curve).__name__ in ("Line", "Ellipse"):
+        return None
+    try:
+        a, b = edge.FirstParameter, edge.LastParameter
+        pts = [edge.valueAt(a + (b - a) * k / 12) for k in range(13)]
+    except Exception:
+        return None
+    p, q, r = pts[0], pts[4], pts[8]
+    pq, pr = q - p, r - p
+    n = pq.cross(pr)
+    if n.Length < 1e-9:
+        return None
+    centre = p + (n.cross(pq) * pr.dot(pr) + pr.cross(n) * pq.dot(pq)) * (1.0 / (2 * n.dot(n)))
+    radius = (p - centre).Length
+    unit = vec(n.x, n.y, n.z)
+    unit.normalize()
+    tol = 0.002 * radius + 1e-4
+    if radius < 1e-6 or any(abs((x - centre).Length - radius) > tol
+                            or abs((x - centre).dot(unit)) > tol for x in pts):
+        return None
+    return centre, radius
+
+
+def cone_about(face, centre, axis):
+    """The half angle in degrees of *face* as a cone about the line through
+    *centre* along *axis*, or None when it is not one.
+
+    An exact `Cone` is read directly (its axis must be parallel and its apex on
+    the line). Any other surface (a B-spline, as a mirrored countersink is) is
+    sampled: every normal at the same angle to the axis, and the distance from
+    the line growing linearly along it, within 0.2 %.
+    """
+    surf = face.Surface
+    if type(surf).__name__ == "Cone":
+        ax = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
+        ax.normalize()
+        if (abs(ax.dot(axis)) < math.cos(math.radians(PARALLEL_DEG))
+                or distance_to_line(surf.Apex, centre, axis) > 0.05):
+            return None
+        return math.degrees(abs(surf.SemiAngle))
+    if type(surf).__name__ in ("Plane", "Cylinder", "Sphere", "Toroid"):
+        return None
+    try:
+        u0, u1, v0, v1 = face.ParameterRange
+        grid = [(u0 + (u1 - u0) * i / 6, v0 + (v1 - v0) * j / 4)
+                for i in range(7) for j in range(5)]
+        pts = [face.valueAt(u, v) for u, v in grid]
+        nrm = [face.normalAt(u, v) for u, v in grid]
+    except Exception:
+        return None
+    sines = [abs(n.dot(axis)) for n in nrm]
+    if not (0.05 < sines[0] < 0.995) or max(sines) - min(sines) > 0.002:
+        return None
+    ts = [(p - centre).dot(axis) for p in pts]
+    rs = [distance_to_line(p, centre, axis) for p in pts]
+    k = max(range(len(ts)), key=lambda i: ts[i])
+    m = min(range(len(ts)), key=lambda i: ts[i])
+    if ts[k] - ts[m] < 1e-6:
+        return None
+    slope = (rs[k] - rs[m]) / (ts[k] - ts[m])
+    if any(abs(rs[m] + slope * (t - ts[m]) - r) > 0.002 * max(rs) + 1e-4
+           for t, r in zip(ts, rs)):
+        return None
+    return math.degrees(math.atan(abs(slope)))
+
+
 def cylinder_of(face):
     """A face's cylinder as (centre, unit axis, radius, angular span in degrees,
     (t0, t1) along the axis from the centre), or None.
@@ -831,7 +935,7 @@ def side_gap(placed, against, face):
     pb = placed.box()
     plane = pb.hi[n] if sign > 0 else pb.lo[n]
     flats = [f for f in placed.shape.Faces
-             if type(f.Surface).__name__ == "Plane"
+             if is_flat(f)
              and abs(coord(f.CenterOfMass, n) - plane) < 1e-6]
     if not flats:
         raise CouldNotMeasure(f"the reference has no flat {face} side")
@@ -908,7 +1012,7 @@ def rest_height(placed, solids):
     # to its top: whatever of the part lies inside that is what it rests on.
     prism_lo = Box.of(solids).lo[2] - 1.0
     bottoms = [f for f in placed.shape.Faces
-               if type(f.Surface).__name__ == "Plane"
+               if is_flat(f)
                and abs(f.CenterOfMass.z - b.lo[2]) < 1e-6]
     if not bottoms:
         raise CouldNotMeasure("the reference has no flat underside")
@@ -1076,7 +1180,7 @@ def m_size_extent(item, ctx):
             pos, neg = [], []
             for s in solids:
                 for f in s.Faces:
-                    if type(f.Surface).__name__ != "Plane":
+                    if not is_flat(f):
                         continue
                     nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
                     c = coord(nrm, i)
@@ -1403,26 +1507,25 @@ def m_clearance_edge_distance(item, ctx):
     for h in holes:
         solid, axis = h["solid"], h["axis"]
         for f in solid.Faces:
-            if type(f.Surface).__name__ != "Plane":
+            if not is_flat(f):
                 continue
             nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
             if abs(nrm.dot(axis)) < 0.999:
                 continue
-            rims = [e for e in f.Edges if type(e.Curve).__name__ == "Circle"
-                    and distance_to_line(e.Curve.Center, h["centre"], axis) < 0.05]
+            circles = [(e, circle_of(e)) for e in f.Edges]
+            rims = [c for e, c in circles if c is not None
+                    and distance_to_line(c[0], h["centre"], axis) < 0.05]
             if not rims:
                 continue
-            rim = max(rims, key=lambda e: e.Curve.Radius)
-            centre = Part.Vertex(rim.Curve.Center)
-            for e in f.Edges:
-                if e.isClosed() and type(e.Curve).__name__ == "Circle":
+            rim_c, rim_r = max(rims, key=lambda c: c[1])
+            centre = Part.Vertex(rim_c)
+            for e, c in circles:
+                if e.isClosed() and c is not None:
                     continue
-                d = e.distToShape(centre)[0] - rim.Curve.Radius
+                d = e.distToShape(centre)[0] - rim_r
                 if d < worst:
                     worst = d
-                    where = [round(x, 2) for x in (rim.Curve.Center.x,
-                                                   rim.Curve.Center.y,
-                                                   rim.Curve.Center.z)]
+                    where = [round(x, 2) for x in (rim_c.x, rim_c.y, rim_c.z)]
     if not math.isfinite(worst):
         raise CouldNotMeasure("no flat face round any hole")
     return _result(worst >= item["min_mm"] - 1e-9,
@@ -1535,7 +1638,7 @@ def m_interference_overlap(item, ctx):
         levels: dict = {}
         for s in a:
             for f in s.Faces:
-                if type(f.Surface).__name__ != "Plane":
+                if not is_flat(f):
                     continue
                 nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
                 if nrm.z <= 0.99:
@@ -1807,21 +1910,15 @@ def m_present_countersink(item, ctx):
         other = hi_end if want is lo_end else lo_end
         found = None
         for f in h["solid"].Faces:
-            surf = f.Surface
-            if type(surf).__name__ != "Cone":
-                continue
-            ax = vec(surf.Axis.x, surf.Axis.y, surf.Axis.z)
-            ax.normalize()
-            if (abs(ax.dot(h["axis"])) < math.cos(math.radians(PARALLEL_DEG))
-                    or distance_to_line(surf.Apex, h["centre"], h["axis"]) > 0.05):
+            half = cone_about(f, h["centre"], h["axis"])
+            if half is None:
                 continue
             cm = f.CenterOfMass
             if (cm - want).Length > (cm - other).Length:
                 continue
-            circles = [e.Curve.Radius for e in f.Edges
-                       if type(e.Curve).__name__ == "Circle"]
+            circles = [c[1] for c in map(circle_of, f.Edges) if c is not None]
             if circles:
-                found = (2 * max(circles), 2 * math.degrees(abs(surf.SemiAngle)))
+                found = (2 * max(circles), 2 * half)
         where = [round(x, 1) for x in (h["centre"].x, h["centre"].y, h["centre"].z)]
         if found is None:
             recs.append({"hole_at_mm": where, "countersink": None})
@@ -1946,7 +2043,7 @@ def m_size_angle(item, ctx):
         best = None
         for s in solids:
             for f in s.Faces:
-                if type(f.Surface).__name__ != "Plane":
+                if not is_flat(f):
                     continue
                 nrm = f.normalAt(*f.Surface.parameter(f.CenterOfMass))
                 if abs(coord(nrm, i)) >= math.cos(math.radians(10)):
