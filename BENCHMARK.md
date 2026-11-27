@@ -302,6 +302,119 @@ neither). One new option (`clear_of`, above) and no new kind, and three approxim
   with it read as the plate (`Model.select`, the same for `zmax`); no existing
   sheet has such a tie.
 
+### 3.3 Two briefs asked the way a person asks
+
+The briefs above state coordinates, an axis and the stand-in's shaft offset, and
+two of their items failed in almost every run because the text read two ways:
+`hinged-box`'s `hinge-axis` ("a pin hinge along the back edge": agents put the
+pin at the lid split, about 15 mm from the edge the sheet wanted) and
+`robot-arm`'s `reach` direction ("points straight out along +X" scored at 10
+degrees). These two are written in plain words, with only the numbers a person
+knows or cares about, and the sheet scores what the thing DOES, never one
+reading of a vague phrase. A number the scoring needs that a person would not
+state is the SHEET's own, written in its `sources`. Texts in
+`benchmark/briefs.py`; both sheets read `joints.json` and `state.json` (3.1)
+and are `as_built`.
+
+**`jewellery-box`** (`benchmark/sheets/jewellery-box.json`, 8 measured items and
+one for a person): "A small hinged box for earrings, about 80 x 60 x 45 mm, 3D
+printed in PETG. The lid swings open at the back and closes flat."
+
+| item | kind | what it measures |
+|---|---|---|
+| `outside` | `size/outside` | the three outermost large flat-face distances (a knuckle's end does not count), sorted, against 80, 60, 45, each within 3 mm: the way up and which side is long do not matter |
+| `wall` | `wall/min` | no wall under 1.2 mm (three perimeters of a 0.4 mm nozzle; the brief gives none) |
+| `hinge-joint` | `count/joints` | one revolute joint, in a chain from a grounded base |
+| `hinge-at-back` | `position/joint_at_edge` | the joint's axis is horizontal, level with the box's height, and in plan within 30 % of the box's length across it of a side. **Its height is not read**: the lid split, the rim and the top edge are all hinges at the back |
+| `pin-fit` | `interference/hinge_fit` | on the joint's own axis, each bore is paired with the largest boss from ANOTHER solid that goes into it; the diametral clearance of every pair is in 0.2 to 0.5 mm (the owner's range from `hinged-box`) and no bore on the axis holds no pin. A pin printed onto the lid counts as a pin, so does a separate one |
+| `opens` | `motion/sweep` | the lid turns 90 degrees about the declared joint in the sign that stays clear, in 5 degree steps, without hitting the base |
+| `closes` | `interference/joint_closed` | as exported (closed) the joint's two parts share at most 1 mm3 and the lower one's top rim is nowhere over 0.5 mm from the other (the rim rule of `interference/overlap`, run on the pair) |
+| `no-overlap` | `interference/pairwise` | no two bodies share more than 1 mm3 |
+
+Approximate: "at the back" is read as "at an edge" (a hinge at the front or a
+side passes); the axis is a declared record, so a joint declared where no pin is
+fails `pin-fit` and a pin with no joint fails `hinge-joint`, but a declared joint
+on a real pin that the lid cannot actually turn on is caught only by `opens`;
+the box is read as exported (closed, Z up). With no `joints.json` (a Fusion
+baseline run leaves none) five items are `could_not_measure` and the sheet is not
+a pass. `tests/_jewellery_box_fixture.py` is one hand-made box (a tray, a lid,
+a pin, five knuckles) that passes all eight, a variant with a pin printed onto
+the lid that also passes, and ten variants that each fail the item that names
+what was broken (one inherent cascade: a lid sunk into the base fails `closes`
+and `no-overlap`, one overlap measured twice); `tests/test_jewellery_box_sheet.py`.
+`tests/test_kernel_jewellery_box_run.py` scores a box built with the harness's
+own `hinge` action. No model-built box has been scored.
+
+**`arm-payload`** (`benchmark/sheets/arm-payload.json`, 12 items): "A desktop
+robot arm with a turning base and two more joints, driven by SG90 micro servos,
+that reaches about 180 mm and holds a 50 g weight at the tip with the arm
+straight out. Show it stretched out like that. It just sits on the table and must
+not tip over. Every joint should be able to turn a quarter turn without the parts
+hitting each other. Take each servo as able to hold 0.15 N.m and to weigh 9 g,
+and the printed parts as PLA at 1.24 g/cm3. Model each servo as a plain block,
+about 23 x 12.2 x 29 mm."
+
+| item | kind | what it measures |
+|---|---|---|
+| `joint-chain` | `count/joints` | three revolute joints in a chain from a grounded part |
+| `base-turns` | `position/joint_orientation` | joint 1 turns about a vertical axis (the brief gives no point to pass through) |
+| `arm-axes` | `position/joint_axes_alike` | the shoulder and elbow turn about one horizontal axis |
+| `reach` | `size/reach_distance` | the farthest point of the last link is 170 to 200 mm from the base axis ("about 180"); no direction |
+| `straight-out` | `position/arm_level` | the line from the shoulder's axis to that tip is within 10 degrees of horizontal in the exported pose |
+| `servos` | `count/servos` | at least three bodies are the stand-in: sorted box 23 x 12.2 x 31 mm within 2.5 mm and volume 8176 mm3 within 6 %, which takes a plain 29 mm block and one with a 4 mm shaft |
+| `servo-drives-joint` | `position/servo_on_axis` | each joint's axis passes through a servo body of its own (the box grown by 1 mm); the shaft is not read |
+| `no-collision` | `motion/sweep` | each joint 90 degrees in the clear sign, shoulder and elbow also together, 5 degree steps, 1 mm3 of NEW overlap |
+| `holds-payload` | `motion/static_torque` | see below |
+| `no-tipping` | `position/balance` | see below |
+| `no-overlap` | `interference/pairwise` | no two bodies share more than 1 mm3 |
+| `wall` | `wall/min` | no wall under 1.2 mm |
+
+**The statics are written in the scorer, with every term in `measured`.**
+`motion/static_torque` weighs every body of the machine: a body that matches the
+servo stand-in weighs the brief's 9 g, any other `volume x density` (1.24
+g/cm3), both at the solid's exact centre of mass (FreeCAD's `CenterOfMass`); the
+payload (50 g) hangs at the farthest point of the last link from the base axis.
+For each joint that turns about a horizontal axis, outboard of it is its moving
+part and every part below it in the chain, and the torque it must hold is
+`axis . sum(r x F)` with each F straight down, `g = 9.81`, so each term is
+`grams x 1e-3 x 9.81 x lever x 1e-3` N.m with the lever the horizontal offset
+square to the axis. It must not exceed 0.15 N.m. Each joint's report lists
+`body`, `grams`, `lever_mm`, `torque_nm` and `how` it was weighed, the total, the
+rating and the margin. A weight to the other side of the axis subtracts, as it
+does on a real arm. The vertical base joint holds no gravity torque and is not
+read. `position/balance` projects the centre of mass of everything plus the
+payload onto the plan and takes its signed distance to the nearest edge of the
+convex hull of the grounded part's points within 1 mm of its lowest (the
+footprint); it must be inside.
+
+Assumptions and approximations, stated because they decide a verdict: static
+only (no acceleration, no wires, no friction, no stall derating beyond the
+brief's 0.15); the printed parts are solid (a print at 20 % infill is lighter, so
+this errs heavy); a servo's weight is at its block's centre of mass, which a real
+servo's is close to; "with the arm straight out" is read as "as exported", so
+the exported pose is the pose scored, and `straight-out` fails an arm exported
+folded; the tip is the farthest POINT of the last link (so a thick link's top or
+bottom corner can be it, which `straight-out` allows for with its 10 degrees);
+the balance is as exported only (the arm turned another way is not tried) and
+the hull is of points within 1 mm of the lowest, so a base on feet is read by its
+feet; a body of the STEP that is in no part, or a state that leaves one out, is
+`could_not_measure` for the weights and never a lighter arm. The balance is
+the item most likely to fail an honest design: 50 g at 180 mm tips an arm that
+has no heavy or wide base. The brief says so on purpose ("it just sits on the
+table").
+
+`tests/_arm_payload_fixture.py` is one hand-made arm (four parts, seven bodies,
+a 200 x 90 x 8 mm base plate, 270.6 g with the payload) that passes all twelve
+items and whose shoulder torque (0.0936 N.m) and centre of mass (69.3 mm out)
+`tests/test_arm_payload_sheet.py` recomputes by hand from the fixture's own
+dimensions; 13 variants each fail the item that names what was broken, with
+three inherent cascades named in the test (a missing servo is also a joint with
+no servo; a base joint about a horizontal axis also collides turning and leaves
+four items that measure from a vertical base axis `could_not_measure`, with the
+reason). `tests/test_kernel_arm_payload_run.py` scores the same arm out of
+kernel blocks, and the same arm with a heavy last link. No model-built arm has
+been scored.
+
 ## 4. The worked example: the Pi 5 case
 
 From the saved session `process-89322-1791950686`: a 92 × 62 × 28 mm case,

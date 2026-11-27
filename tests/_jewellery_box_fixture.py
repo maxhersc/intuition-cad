@@ -58,7 +58,8 @@ def one(shape):
 
 
 def build(hx=40.0, wall=2.0, bore_r=1.65, pin_r=1.5, hinge="x", stop=False,
-          base_h=30.0, lid_sink=0.0, integral_pin=False, declared="revolute"):
+          base_h=30.0, lid_sink=0.0, integral_pin=False, declared="revolute",
+          no_pin=False):
     """(bodies [(name, shape, part)], joints) for one box."""
     hy, lid_z0, lid_z1 = 30.0, 30.0, 45.0
     # -- base ---------------------------------------------------------------
@@ -107,7 +108,7 @@ def build(hx=40.0, wall=2.0, bore_r=1.65, pin_r=1.5, hinge="x", stop=False,
         pin = cyl_z(pin_r, 2.5, lid_z1 - 2.5)
         origin, axis = [0.0, AX_Y, AX_Z], "z"
     bodies = [("BaseBody", one(base), "Base"), ("LidBody", one(lid), "Lid")]
-    if pin is not None:
+    if pin is not None and not no_pin:
         bodies.insert(1, ("PinBody", one(pin), "Base"))
     joints = [{"name": "hinge", "motion": declared, "part_one": "Lid",
                "part_two": "Base", "origin": origin, "axis": axis, "value": 0.0,
@@ -132,6 +133,8 @@ VARIANTS = {
     "box_pin_loose": {"bore_r": 2.0},
     # a 3.2 mm pin in the 3.3 mm bore: 0.1 mm clearance
     "box_pin_tight": {"pin_r": 1.6},
+    # the knuckles are bored and there is no pin
+    "box_no_pin": {"no_pin": True},
     # a buttress behind the hinge that the opening lid meets
     "box_stop": {"stop": True},
     # a base 2 mm short: a 2 mm gap under the lid

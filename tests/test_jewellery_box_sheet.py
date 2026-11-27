@@ -14,7 +14,7 @@ agents put the pin at the lid split). Five new kinds read the declared joint
 * the validator refuses a malformed new item;
 * with FreeCAD (SKIPS otherwise): a hand-made box (`_jewellery_box_fixture.py`)
   passes all eight items; a box with a pin printed onto the lid (the brief's
-  "or equivalent") passes too; each of nine variants fails the item that names
+  "or equivalent") passes too; each of ten variants fails the item that names
   what was broken and no other (one cascade is inherent: a lid sunk into the
   base is an overlap, which `closes` and `no-overlap` both measure); a sheet
   tightened on one number fails the good box on that item only; an input
@@ -143,8 +143,8 @@ subprocess.run([str(FREECAD), str(ROOT / "tests" / "_jewellery_box_fixture.py")]
 RUNS = {p.name: p for p in FIX.iterdir() if (p / "part.step").is_file()}
 
 section("The fixtures were built")
-check("a good box, a box with an integral pin, and nine variants, each a run folder",
-      len(RUNS) == 11 and {"box_good", "box_integral_pin"} <= set(RUNS)
+check("a good box, a box with an integral pin, and ten variants, each a run folder",
+      len(RUNS) == 12 and {"box_good", "box_integral_pin"} <= set(RUNS)
       and all((p / "joints.json").is_file() and (p / "state.json").is_file()
               for p in RUNS.values()), sorted(RUNS))
 
@@ -199,6 +199,7 @@ BROKEN = {
     "box_swivel": ["hinge-at-back"],
     "box_pin_loose": ["pin-fit"],
     "box_pin_tight": ["pin-fit"],
+    "box_no_pin": ["pin-fit"],
     "box_stop": ["opens"],
     "box_gap": ["closes"],
     "box_sunk": ["closes", "no-overlap"],
@@ -231,6 +232,10 @@ check("a slider declared on a hinge leaves no revolute joint, though the lid sti
 check("a loose pin is 1.0 mm on the diameter and a tight one 0.1, each said in the reason",
       item_of("box_pin_loose", "pin-fit")["measured"]["diametral_mm"] == [1.0]
       and item_of("box_pin_tight", "pin-fit")["measured"]["diametral_mm"] == [0.1])
+check("a box with bored knuckles and no pin fails the fit saying the bores hold no pin, and "
+      "its lid still turns (nothing stops it: the sheet reads the pin where it is)",
+      "hold no pin" in item_of("box_no_pin", "pin-fit")["why"]
+      and item_of("box_no_pin", "opens")["result"] == "pass")
 hit = item_of("box_stop", "opens")["measured"]["first_collision"]
 check("a buttress behind the hinge is hit by the lid turning open (and the other way is "
       "blocked by the base), and the report names the angle and the parts",
@@ -301,4 +306,4 @@ check("a sheet that turns the part into a frame cannot read world-coordinate joi
 
 import shutil  # noqa: E402
 shutil.rmtree(TMP, ignore_errors=True)
-raise SystemExit(report(min_checks=63))
+raise SystemExit(report(min_checks=66))
