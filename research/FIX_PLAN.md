@@ -19,6 +19,8 @@ The owner used a banked reset of the weekly limit. Two jobs were running when th
   `<scratchpad>/suite_final.log` (scratchpad = /private/tmp/claude-502/-Users-Max-Documents-GitHub-ai-cad--claude-worktrees-output-quality-research-b92973/22455ea9-9496-4371-998d-15f0fbc8a70c/scratchpad).
   If either job is gone after the compact (it may be), check its log's end; rerun what did not finish.
 
+**Update 2026-11-27 night.** Suite: 172/176, the four fixed in cb80694 (arm run tests pinned to actions, dispatch fake, fake DNS in one research check). exp3b FINISHED with no limit, but a DNS outage killed 28 runs after 1 turn ("API Error: Can't reach the API server (ENOTFOUND)"); the runner now cuts those as `apierror` (cut_reason, own commit) and they were moved to `exp3_excluded/apierror`; rerun log `/Users/Shared/athena-bench/exp3c.log`. Opus cell failed: `claude` 2.1.241 is too old for Opus (needs 2.1.280+, `claude update`, owner's call); its 4 runs are in `exp3opus_excluded/apierror`. Scored so far (32 valid runs): no item fails in every run; one gearbox run has no joints.json because `run_output.joints` timed out at 60 s (raise it AFTER the rerun ends, not mid-batch). Owner ratings: 6 of 30 (p30 4: "should look sleek and optimized for weight and strength"). Proposed to the owner: generative design as FEA `stress` -> `optimize` over P -> topology as guidance (card task_bd04b2c0).
+
 **Steps, in order**
 1. **Suite.** Read `suite_final.log`: every module PASS. Fix any failure (likely a pin on a
    changed prompt or a module that drives the typed MCP tools and needs
