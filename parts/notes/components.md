@@ -35,7 +35,7 @@ None has a body or interfaces: LEDs end in a dome, switches and the rest are not
 ## Not entered, and why
 
 - MG90S, MG996R: no maker datasheet reachable here (TowerPro pages list only a weight/size line; none read).
-- SG90 mounting tab span, hole size and spacing, spline position: no maker drawing was readable.
+- SG90 mounting tab span, hole size and spacing, spline position: no maker drawing was readable on 2026-11-07; the motion entry has them from 2026-11-27 (parts/notes/motion.md).
 - 16 mm potentiometer: the Alpha document found was the 9 mm RV09 catalogue; the RV16AF sheet (Mouser) could not be fetched. KCD1 rocker: only reseller listings. N20 and 130 motors: Mabuchi's page carries no dimensions in text; N20 has no maker. Generic SSD1306 modules: no maker drawing.
 - Switch operating force (N) has no unit in the schema; not entered.
 

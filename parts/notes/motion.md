@@ -13,12 +13,17 @@ drawings that are images were rendered and read by eye. No dimension is from mem
 | `gt2-pulley-20t-5mm` | ONE VENDOR'S pulley (Adafruit 1251): 20 teeth, bore 5, flange 16, tooth section 12.2, length 16; bore interface; no body | single-source |
 | `lm8uu` | LM8UU: bore 8, outer 15, length 24; bore and two seat interfaces; body = the tube (no grooves) | single-source (one distributor page fetched) |
 
+| `towerpro-sg90` (2026-11-27) | the SG90 as a PLACEABLE SOLID: case 22.7 x 12.2, tabs 32.3 tip to tip x 1.524, boss, spline 4.668; interfaces `shaft`, `seat` (tab underside), `mount_hole_1/2` | every new value `single-source`: TowerPro's table A-F matched to its drawing (A 30.3 shaft top, B 22.7, C 27 boss top, D 12.2, E 32.3, F 17 tab underside), tab thickness, spline, hole dia and the case top from SparkFun ROB-09065, shaft position (5.8 from the case end) and hole centres (1.5 from the tab ends) SCALED off the SparkFun and Luxorparts drawings, not printed |
+| `sg90-horn-set` (2026-11-27) | SparkFun's four horns: overall lengths and heights only; no body | single-source |
+| `nema17-42-frame` body (2026-11-27) | a solid of Bondtech 13003's motor: 42.3 square x 25, pilot 22 x 2, shaft 5 x 20, four M3 x 4.5 holes; new `mounting_face` seat | body and shaft length single-source (that motor's); the face values as before |
+
 Proposed (name only, NO numbers): `lm10uu`, `gt2-pulley-16t-5mm`, `t8-lead-screw`,
 `t8-brass-nut-flange`, `kfl08-pillow-block`, `kp08-pillow-block`.
 
 NEMA entries are per FRAME, not per motor: two sources of two kinds agree on the
-mounting face, while body length, shaft length and D-flat vary by maker. They have no
-`body` (a square motor is not a cylinder or hex prism).
+mounting face, while body length, shaft length and D-flat vary by maker. The NEMA 17 has
+a `body` since 2026-11-27 (the body vocabulary gained `box` and an off-centre cylinder, `cx`/`cy`):
+Bondtech 13003's motor, because length is the motor's. NEMA 23 still has none.
 
 ## Sources (all recorded as `facts`; retrieved 2026-11-07)
 
@@ -55,3 +60,33 @@ LM10UU, T8 lead screw, T8 brass nut flange (22 mm flange / 16 mm hole pitch in s
 ## Not verified
 
 No hole is mated (the library cannot mate a `hole` yet; the interfaces are data). The LM8UU placement is exercised on the real kernel (`tests/test_kernel_parts_motion.py`); nothing else in the family has a body.
+
+## SG90, horn and NEMA 17 solids (2026-11-27)
+
+Sources read that day (all `facts`; terms of the SparkFun and Luxorparts sheets not found or silent): TowerPro's
+A-F drawing (https://torqpro.com/wp-content/uploads/2014/07/小馬達尺寸標示圖B.jpg, linked from
+https://towerpro.com.tw/product/sg90-7/), SparkFun's dimensioned drawing
+https://cdn.sparkfun.com/datasheets/Robotics/Small%20Servo%20-%20ROB-09065.pdf, Luxorparts 87897
+https://www.kjell.com/globalassets/mediaassets/701916_87897_datasheet_en.pdf, Rapid 37-1330 (drawing: 22.2, 32.2, 11.8, 31, 16),
+Bondtech 13003 (body 25 +-0.8, shaft 20 +-1, pilot 2.0, a 16 x 6.5 connector).
+
+**The SG90 solid is one servo's envelope.** The makers differ by about 1 mm (body length 22.2 / 22.7 / 22.8 / 23.1, tab span
+32.0 / 32.2 / 32.3 / 31.75, tab underside 15.0 / 15.6 / 16 / 17, spline top 29.0 / 30.3 / 31), so nothing here is `verified`.
+Frame: z along the spline, x=y=0 on its axis, z=0 the tab underside (the case hangs below to -17, so the tabs rest on a plate face and the case goes
+through a cut-out). Two kinds of number, kept apart in the notes: PRINTED (TowerPro A-F; SparkFun tab 1.524, spline 4.668, hole 2.032, boss and
+spline heights) and SCALED (shaft 5.8 mm from one end, to 0.2 mm, two drawings agree; hole centres 1.5 from the tab ends). One assumption:
+the boss is drawn flush with the case end, so its diameter is 11.6 (2 x 5.8). The hole diameter is a reading of SparkFun's '(mount)' mark; the
+other drawings scale it at 1.9 and 2.8. Cross-check that holds: the solid's span, 32.3 x 30.3, is TowerPro's E and A, though built from two makes.
+
+**Not modelled / not found:** the second gear housing beside the boss, the sloped case top, the tab slots, the cable, the spline teeth; a printed
+shaft position, hole spacing and boss diameter; the tooth count (21 on M5Stack, 23 on a gear-train diagram).
+
+**The horn:** SparkFun's drawing gives overall lengths and heights of its single-arm (17.78 x 4.318), double-arm (28.804), cross (19.355 span, 4.293)
+and circle (R 9.792, 3.937) horns. Hub diameter, arm width, hole pitch and diameter and the spline bore are in NO drawing read (TowerPro's and Rapid's draw
+the cross horn with no numbers), so they are not entered and the horn has no body and no interfaces.
+
+**NEMA 17 solid:** the chamfered corners are drawn by Bondtech but not dimensioned, so the body is a plain square. Body length and shaft length are that
+one motor's (shaft 22 and 24 mm also seen); the D-flat, rear shaft and connector are not modelled.
+
+Tests: `tests/test_parts_servo_motor.py` (data), `tests/test_kernel_parts_servo_motor.py` (placed on a plate: SG90 by `seat` + `shaft`, NEMA 17 by
+`mounting_face` + `pilot`). `place_part` mates `seat` and `shaft`/`bore` only; the tab and NEMA `hole` interfaces are data.

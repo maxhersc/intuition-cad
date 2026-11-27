@@ -63,8 +63,9 @@ check("NEMA 23: a 5 mm hole stays wholly on the flange (half spacing + 2.5 < hal
       v("nema23-57-frame", "hole_half") + v("nema23-57-frame", "mount_hole_dia") / 2
       < v("nema23-57-frame", "body_square") / 2)
 check("NEMA 23 enters no shaft (the sources give 6.35 or 8)", "shaft_dia" not in LIB.entries["nema23-57-frame"]["params"])
-check("NEMA 17 enters no shaft length (20, 22 and 24 mm were seen)",
-      "shaft_length" not in LIB.entries["nema17-42-frame"]["params"])
+check("NEMA 17's shaft length is Bondtech 13003's own 20 and single-source (22 and 24 mm were seen)",
+      v("nema17-42-frame", "shaft_length") == 20
+      and LIB.entries["nema17-42-frame"]["params"]["shaft_length"]["status"] == "single-source")
 
 section("NEMA frames: values pinned as read by hand")
 n17 = LIB.entries["nema17-42-frame"]["params"]

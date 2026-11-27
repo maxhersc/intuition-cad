@@ -54,9 +54,13 @@ _CACHE: dict[str, "Part.Shape"] = {}
 
 def _tool(step):
     z0, z1 = float(step["z0"]), float(step["z1"])
+    if step["shape"] == "box":
+        x0, x1, y0, y1 = (float(step[k]) for k in ("x0", "x1", "y0", "y1"))
+        return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, V(x0, y0, z0))
     if step["shape"] == "cylinder":
         return Part.makeCylinder(float(step["dia"]) / 2.0, z1 - z0,
-                                 V(0, 0, z0), V(0, 0, 1))
+                                 V(float(step.get("cx", 0)), float(step.get("cy", 0)), z0),
+                                 V(0, 0, 1))
     flats = float(step["across_flats"])
     corner = flats / math.sqrt(3.0)             # circumradius of a hexagon
     pts = [V(corner * math.cos(math.radians(60 * k)),
@@ -66,20 +70,25 @@ def _tool(step):
 
 
 def _expected_box(steps):
-    """The box the ADDED steps span, by arithmetic: x and y are the widest of
-    them (a hexagon's corners lie on x, its flats on y), z their extremes."""
-    xs = ys = 0.0
-    z0, z1 = math.inf, -math.inf
+    """The box the ADDED steps span, by arithmetic: the extremes of each step's
+    own extent in x, y and z (a hexagon's corners lie on x, its flats on y)."""
+    lo = [math.inf] * 3
+    hi = [-math.inf] * 3
     for s in steps:
         if s["op"] != "add":
             continue
-        if s["shape"] == "cylinder":
-            xs, ys = max(xs, float(s["dia"])), max(ys, float(s["dia"]))
+        if s["shape"] == "box":
+            ext = ((s["x0"], s["x1"]), (s["y0"], s["y1"]))
+        elif s["shape"] == "cylinder":
+            r, cx, cy = float(s["dia"]) / 2.0, float(s.get("cx", 0)), float(s.get("cy", 0))
+            ext = ((cx - r, cx + r), (cy - r, cy + r))
         else:
             flats = float(s["across_flats"])
-            xs, ys = max(xs, 2.0 * flats / math.sqrt(3.0)), max(ys, flats)
-        z0, z1 = min(z0, float(s["z0"])), max(z1, float(s["z1"]))
-    return xs, ys, z1 - z0, z0
+            ext = ((-flats / math.sqrt(3.0), flats / math.sqrt(3.0)), (-flats / 2.0, flats / 2.0))
+        ext += ((s["z0"], s["z1"]),)
+        for i, (a, b) in enumerate(ext):
+            lo[i], hi[i] = min(lo[i], float(a)), max(hi[i], float(b))
+    return hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], lo[2]
 
 
 def _from_brep(spec):

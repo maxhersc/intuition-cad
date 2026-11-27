@@ -318,7 +318,10 @@ def _check_listed(entry_id: str, what: str, items, sources: dict, kinds=None,
 #: A solid is built from these steps, each `add`ed to or `cut` from what is
 #: there. Along the part's Z axis from `z0` to `z1`. The name `length` is the
 #: one number an entry does not hold: a screw's length is chosen per use.
-BODY_SHAPES = {"cylinder": ("dia",), "hex_prism": ("across_flats",)}
+BODY_SHAPES = {"cylinder": ("dia",), "hex_prism": ("across_flats",),
+               "box": ("x0", "x1", "y0", "y1")}
+#: Keys a shape MAY carry besides its sizes: a cylinder's centre (default 0, 0).
+BODY_OPTIONAL = {"cylinder": ("cx", "cy")}
 BODY_OPS = ("add", "cut")
 BODY_USE = "length"
 
@@ -340,17 +343,22 @@ def _check_body(entry_id: str, body, params: dict) -> list[str]:
         if i == 0 and step["op"] != "add":
             out.append(f"{label}: the first step adds")
         want = set(BODY_SHAPES[step["shape"]]) | {"op", "shape", "z0", "z1"}
-        if set(step) != want:
-            out.append(f"{label}: a {step['shape']} has exactly {', '.join(sorted(want))}")
+        extra = set(BODY_OPTIONAL.get(step["shape"], ()))
+        if not want <= set(step) <= want | extra:
+            out.append(f"{label}: a {step['shape']} has exactly {', '.join(sorted(want))}"
+                       + (f" and may have {', '.join(sorted(extra))}" if extra else ""))
             continue
         try:
-            nums = {k: _quantity(step[k], values) for k in want - {"op", "shape"}}
+            nums = {k: _quantity(step[k], values) for k in set(step) - {"op", "shape"}}
         except (ValueError, SyntaxError) as exc:
             out.append(f"{label}: {exc}")
             continue
         if nums["z1"] <= nums["z0"]:
             out.append(f"{label}: z1 must be above z0")
-        if any(nums[k] <= 0 for k in BODY_SHAPES[step["shape"]]):
+        if step["shape"] == "box":
+            if nums["x1"] <= nums["x0"] or nums["y1"] <= nums["y0"]:
+                out.append(f"{label}: x1 must be above x0 and y1 above y0")
+        elif any(nums[k] <= 0 for k in BODY_SHAPES[step["shape"]]):
             out.append(f"{label}: a size of 0 or less")
     return out
 
