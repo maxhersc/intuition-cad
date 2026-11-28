@@ -328,8 +328,17 @@ Cost per run (means): program $0.28, 0.23 M tokens, 9 turns; program-review $0.3
 - **`done` on a failed sheet** fell from 9/20 (build123d) to 5/20 (program). Every case is a jewellery-box or arm run whose own acceptance list had no item for what the sheet failed.
 - **Looks are poor everywhere: 1.8 of 5, uncalibrated.** The judge (Sonnet, the owner's rubric, two renders) marked parts recognisable 13–14 times in 20 per setup. It marked "real features" (mounting bosses, split lines, access) 0–3 times and "finished" 0–2 times. Its words: the gearboxes read "like a generic project box", sealed and with no hint of the gears. The shelf brackets are one triangular gusset in every setup. Neither the finishing helpers nor the review's look-and-critique step changed this. The owner has rated 6 of 30 parts so far: too few to calibrate the judge (needs about 20). No looks figure here is a finding until it is calibrated.
 
+**Opus 5.5, a small cell.** This was run after `claude update`: `program-review`, 2 runs each on `arm-payload` and `jewellery-box`, in `/Users/Shared/athena-bench/exp3opus`.
+
+- **Checklist:** Opus passed 3 of 4 full sheets. Both arm runs scored 12/12. The jewellery box scored 8/8 in one run and 6/8 in the other, failing on two counts:
+  - a box body of 56 mm where about 60 was asked;
+  - the same 0.54 mm rim gap the Sonnet runs left.
+- **Cost:** $0.64 a run on average ($0.50–0.83), about 1.8× Sonnet's review runs.
+- **Looks:** the judge gave every part 2 of 5, against Sonnet's 1.8 mean.
+
+n = 2 per brief says only that Opus is not worse here. It does not say Opus is better, and it does not fix the looks.
+
 **Untested in exp3:**
-- Opus: the cell did not run, because `claude` 2.1.241 is too old for Opus 5.5.
 - Library parts in a program: arm-payload asks for block servos, so `library_part` was never needed.
 - Asking the person.
 - Any brief where the checklist does not saturate, apart from the jewellery box's fits.
