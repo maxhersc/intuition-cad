@@ -1,0 +1,322 @@
+# Intuition CAD as Claude Code's engineering environment
+
+Status: **questions answered 2026-11-29** (the owner's answers in §11: parts as
+`.py` files, electrical v1 as proposed, `done` only reports, plain MCP with no
+plugin). Nothing here is built.
+It follows the pipeline removal (`PIPELINE_REMOVAL.md`), which is being carried
+out now and touches the same files (`athena_mcp.py`, `one_agent.py`), so
+nothing in this note starts until that lands.
+
+## 0. What the owner asked for (2026-11-29)
+
+> I want to make this as powerful and capable as possible. The goal is for
+> Claude Code to be able to use the MCP as a complete engineering environment,
+> taking full advantage of its native capabilities, tools, and workflows.
+> [...] subagents, agent teams where supported, parallel execution, task
+> management, planning, and tool orchestration. [...] designing an entire
+> robotics project [...] across mechanical, electrical, and other engineering
+> disciplines [...] one coherent, integrated design. [...] sufficiently
+> powerful and composable tools that Claude Code can decide how to use them,
+> rather than forcing it into a predefined workflow. [...] design, modify,
+> inspect, validate, and manage entire complex engineering projects.
+
+So the unit of work is a **project of many parts across disciplines**, not a
+part. The intelligence and the orchestration are Claude Code's: its planning,
+its task list, its subagents and teams, its own file and shell tools. The
+server's job is to be the engineering ground truth they all work against:
+geometry, measurement, simulation, the parts library, and checks across the
+whole project. It must not own a workflow.
+
+## 1. What Claude Code gives a server, and what that forces
+
+Read from the Claude Code docs on 2026-11-29 (mcp, sub-agents, agent-teams,
+plugins-reference, skills). Where the docs do not say, it says so.
+
+| Claude Code | What it means here |
+|---|---|
+| Subagents get MCP tools; a subagent definition can name servers (`mcpServers`) and tools (`tools: mcp__intuition__*`). A named server **shares the parent's connection**. Nesting to 3 levels. | Several subagents call ONE server process at once. |
+| Agent teams (experimental, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`): each teammate is a full, separate Claude Code session that loads the project's MCP servers itself. Shared task list and mailbox; "two teammates editing the same file leads to overwrites". | Several server processes, each with its own kernel, on ONE project folder. |
+| Claude Code's own tools: Read, Edit, Write, Grep, Bash, git, its task list, plan mode. | Its best tools work on **files**. Anything we keep only inside the server, it cannot read, diff, grep, branch or review. |
+| Images in results are shown to the model; text results are cut at 25,000 tokens (`MAX_MCP_OUTPUT_TOKENS`) and over 50,000 characters saved to a file. | Big answers (a full state, a sweep's table, a BOM) belong in a file in the project, with a short answer naming it. |
+| Tool search is on by default; tool descriptions are the documentation (server `instructions` are cut at about 2,000 characters, measured earlier). | Fewer, composable tools with self-contained descriptions. |
+| Plugins bundle an MCP server (`${CLAUDE_PLUGIN_ROOT}`), skills, subagent definitions, slash commands, hooks and `bin/` in one install. Skills load only when used. | Knowledge (how to write a design program, how to size a servo, how to budget power) can ship as skills that cost nothing until wanted. A workflow does not have to be imposed for the knowledge to be there. |
+| Roots: the server is told the launch folder; `CLAUDE_PROJECT_DIR` is set. | The project folder is known without guessing (today we use the cwd). |
+| Not stated in the docs: whether Claude Code sends two `tools/call` on one connection at once, and whether `readOnlyHint` affects that. | Must be measured (§7, step 1) before relying on it either way. |
+
+Two consequences decide the rest:
+
+1. **The project on disk is the shared truth.** Agent teams mean separate
+   server processes with separate kernels, so the only thing they share is the
+   folder. Every design, assembly, interface, electrical record and result
+   lives there as a file Claude Code can read, edit, diff and commit; a
+   kernel only ever holds a build of those files.
+2. **The server is concurrent.** Today `mcp_stdio.StdioServer.serve` answers
+   one call at a time, and the kernel runs one request at a time. Three
+   subagents sharing the connection queue behind each other, and one 20 s
+   sweep stalls all of them.
+
+## 2. What the server is today, against the goal
+
+The one agent's toolset over MCP, 23 tools in program mode: `program`,
+`program_edit`, `recipe`, `undo`, `state`, `measure`, `simulate`, `render`,
+`accept`, `check`, `done`, `rewind`, `begin`, `part`, `catalog`, `search`,
+`fetch`, `facts`, `photo`, `note`, `doc`, `git`, `component`. It is good at one
+part. Against a project:
+
+| Gap | Today |
+|---|---|
+| **One part at a time.** A design is addressed by a `session` name the client invents; it lives in the kernel and in the run log, not in the project. | `session` slots, `mcp-<random>` ids, four designs open in the kernel. |
+| **Designs are not files.** The program is inside a `.athena` JSON or only in the kernel; Claude Code edits it through `program_edit`'s exact replacements, never with its own Edit, Grep or git diff. | `program_recipe`, `design_store`. |
+| **No assembly of parts.** A part can place a published component (`place_part component:<id>`, a frozen BREP), but there is no live assembly that references other designs, rebuilds when one changes, and is checked as a whole. | `components.py`, `place_part`. |
+| **Coordination exists only inside the agent tree.** Envelopes, interfaces with one owner, held change requests and rechecks are `contract.py`, held in memory by `agent_tree.py`. | Not reachable over MCP. |
+| **Mechanical only.** The parts library holds boards, connectors, power parts and servos, but there is no electrical model: no nets, no power budget, no harness, no check that every electrical part has somewhere to sit. | `parts/`, `design_knowledge`. |
+| **No bill of materials** across parts, fasteners, library parts and electrical parts, with mass and source. | `mass` per design only. |
+| **Sequential, one kernel.** | §1. |
+| **A run ceremony.** `begin`, `done`, a ledger row per run: right for a benchmark, a workflow imposed on a project. | `_metered_run`. |
+
+## 3. Principles
+
+1. **Primitives, not a workflow.** Every tool does one thing and says what it
+   did in numbers. No tool sequences other tools, decides an order or
+   delegates. Planning, splitting work across subagents and integration
+   order are Claude Code's.
+2. **Files are the truth; the kernel is a cache.** A design is a Python file
+   in the project. Building reads the file; nothing a tool does is lost when a
+   server process ends; two servers building the same file get the same part.
+3. **Every discipline meets in one project model**: the designs, the
+   assemblies, the interfaces between them and the electrical record all
+   reference each other by name, so one call can check the whole.
+4. **Informs, never refuses** (the owner's standing rule): ambiguity is
+   answered with what was measured, not a refusal. A check that could not run
+   says NOT MEASURED, never passes.
+5. **No model in the server.** Over MCP it runs on the person's Claude login
+   with no API key (unchanged).
+6. **Big answers go to files**, with a short summary and the path.
+7. **Plain MCP only** (owner, 2026-11-29): no Claude Code plugin, no skills,
+   no subagent definitions, no hooks. The server stands alone and works the
+   same in any MCP client; what it knows is in its tool descriptions and in
+   the answers of its own tools.
+
+## 4. The project model, on disk
+
+A project is a folder (usually a git repository). Proposed layout, every file
+plain text that Claude Code can read and edit directly:
+
+```
+robot-arm/
+  ATHENA.md                     the person's rules (unchanged)
+  project.toml                  name, units, the requirements (acceptance items at project level)
+  parts/                        one design program per part
+    base.py   shoulder.py   upper_arm.py   gripper.py
+  assemblies/
+    arm.py                      places parts and other assemblies, declares joints
+  interfaces.json               the contract: envelopes, interfaces with one owner, change requests
+  electrical.json               components, pins, nets, power rails, harness
+  components/                   published parts (exists today)
+  build/                        written by the server, gitignored: STEP, STL, renders, reports
+```
+
+- **A part** is today's program (`P = {...}` and FreeCAD `Part` code with
+  `ops.<id>()`), in its own file. `program_recipe` already reads and rewrites
+  `P` with `ast`, so a parameter change stays model-free.
+- **An assembly** is a program too, with two more names: `use("parts/shoulder.py",
+  at=..., name=...)` brings in another design's bodies as a part, and the
+  existing `joint(...)` / `link(...)` join them. An assembly can use an
+  assembly. Building it builds (or reuses, by file hash) each part it uses.
+- **Interfaces** are `contract.py`'s record moved to a file: an interface (a
+  bolt pattern, a shaft and its bore, a servo's horn, a connector's cut-out)
+  has one owner and its users, and a spec of numbers. A part program can say
+  `provides("shoulder.servo_mount")` or `uses(...)` next to the geometry that
+  meets it, so the check knows which faces to measure.
+- **Electrical** (v1, deliberately small): components from the parts library
+  (boards, servos, batteries, regulators, connectors) with their pins and
+  ratings and sources, nets between pins, power rails with their sources and
+  loads, and a harness of wires whose ends name a connector on a part. It is
+  a record to check, not a schematic editor and not a PCB tool.
+
+## 5. The tools
+
+About 25, grouped. Every one takes `project` implicitly (the root) and
+`design` (a path) where it acts on one; `session` goes away.
+
+**Project**
+- `project`: the whole project in one answer: parts, assemblies, interfaces
+  (owners, users, open requests), electrical summary, what is stale (a file
+  changed since its last build), the last check's failures. The first thing
+  any subagent reads.
+- `init {name}`: the layout above in an empty folder.
+
+**Build and inspect** (one design or assembly, by path)
+- `build {design}`: builds the file, returns what it made (bodies, sizes,
+  volume, what changed since the last build of that file) and the
+  `physical_findings`; the part is kept by the file's hash, so a second build
+  of an unchanged file is free. `program` and `program_edit` stay, writing the
+  file, for a client that prefers them.
+- `state`, `measure`, `simulate`, `render {view, section, explode, highlight}`
+  as today, on a named design. `render` writes the PNG into `build/` and
+  returns it as an image.
+- `export {design, format}`: STEP, STL, 3MF into `build/`.
+
+**Integrate and validate** (the whole, or any assembly)
+- `integrate {assembly}`: every pair's interference and clearance, every
+  declared interface measured against the faces that meet it (do the four
+  holes of `shoulder.servo_mount` line up with the servo's, does the shaft fit
+  the bore with the stated fit), each part inside its envelope, every
+  electrical component seated on a body, every harness wire's length along
+  the assembly.
+- `check {scope}`: the project's requirements (`project.toml`) plus each
+  design's acceptance items, re-measured; one table, written to `build/` with
+  a summary. Today's `accept` and `check` become this, keyed to files.
+  Nothing refuses on its result (owner, 2026-11-29: "only report and let
+  Claude Code decide"): `done`, if it stays at all, records the result.
+- `simulate` already sweeps joints, finds collisions and computes statics,
+  mass and balance; on an assembly it covers the whole machine.
+- `simulate("stress", ...)`: a real linear-static FEA of one body, for the
+  shapes the beam formulas cannot answer (a gusseted bracket, a boss beside a
+  hole, a pocketed web). Fixed faces and face loads by selector, E, Poisson
+  and yield each with a tagged source; it answers the peak von Mises stress
+  and where, the displacement, the safety factor, the reaction against the
+  load, and its warnings (a peak at a fixed edge is the mesh, not a yield; a
+  printed part is not isotropic). `gmsh` and `ccx` from the kernel's FreeCAD,
+  run as separate processes on a copy of the shape, so it reads and never
+  writes. A point load, a failed solve or a `guess` source reads NOT MEASURED
+  with the reason. Designed and validated in `GENERATIVE.md` §5 (stage a);
+  its optimizer loop (stage b) is not built, because Claude Code runs that
+  loop itself by editing `P` and calling `stress`.
+
+**Coordinate** (the contract, for subagents and teammates)
+- `interfaces {action: list | declare | request | accept | reject}`: the
+  contract's own rules (one owner; anyone may request; only the owner or the
+  root accepts; an accepted change marks every user for recheck). File-locked,
+  so teammates in separate processes cannot lose each other's edits.
+- `envelope {part, box}`: the space a part may occupy, checked by `integrate`.
+
+**Electrical**
+- `electrical {action: show | add | connect | set}`: edits `electrical.json`
+  (or Claude Code edits it directly; the tool validates either way).
+- `power`: each rail's load against its source (current, power), with every
+  number's source, and a battery's run time at stated duty cycles.
+- `harness`: each wire's route length from the assembly, gauge against
+  current, connector mates.
+
+**Parts and the bill of materials**
+- `part`, `catalog`, `search`, `fetch`, `facts`, `photo`, `component` as
+  today.
+- `bom {assembly}`: every part with count, material, mass, source; library
+  parts, fasteners and electrical components with their source; what has no
+  mass or no source is named. Written to `build/bom.csv` too.
+
+**Gone from the MCP surface**: `begin` and `done` as a ceremony (a run is
+recorded per change, which the benchmark still reads); `rewind`, `undo` and
+`recipe` become unnecessary when the program is a file under git, but stay
+until a live run shows nobody needs them; `git`, `doc` and `note`, which
+Claude Code does better with its own tools (they stay in the app).
+
+## 6. Concurrency and long work
+
+- **One kernel per design being built**, from a pool (`kernel_pool.py`
+  exists, cap 3 today; raised and made per-server). Calls on different designs
+  run at once; calls on one design are ordered.
+- **The server answers calls concurrently** (a thread per call, replies
+  written under a lock), so a subagent's sweep does not stall another's
+  `state`. Each call's cost is the kernel it waits on, not the queue.
+- **Long calls report progress and can be cancelled** (`notifications/progress`,
+  `notifications/cancelled`). A sweep or a take-apart that runs past a stated
+  time gives its partial answer, as `time_limit_s` already does.
+- **Separate processes (teams) are safe by construction**: files are the
+  truth, builds are keyed by file hash, `interfaces.json` and
+  `electrical.json` are written under a file lock with a read-check-write.
+
+## 7. No plugin: plain MCP only
+
+The owner's decision (2026-11-29), after a plugin with skills, subagent
+definitions and a rebuild hook was proposed and discussed. So:
+
+- the server is registered as today (`athena_mcp.py install`, or any client's
+  own MCP config) and nothing else is installed into Claude Code;
+- every tool's description stands alone, as it already must under the
+  ~2,000-character cap on instructions;
+- the edit loop is Claude Code editing a part's file, then calling `build`;
+  no hook rebuilds behind its back;
+- Claude Code's own subagents use the tools as they are; no agent roles are
+  defined for it.
+
+## 8. How the robotics example would go (an illustration, not a workflow)
+
+"Design a 4-axis desktop robot arm that lifts 200 g, runs off USB-C PD."
+
+Claude Code plans; it calls `init`, writes `project.toml`'s requirements
+(reach, payload, footprint, supply), and declares the interfaces it can see
+(base to shoulder, each servo's mount and horn, the controller's mount, the
+USB-C cut-out) with owners. It sizes the servos with `simulate`'s statics on a
+rough arm. It starts three subagents: one for the base and controller
+enclosure, one for the arm links, one for the electrical record. Each builds
+its parts with `build`, reads `project`, and asks for interface changes with
+`interfaces request`. The main session runs `integrate` and `check` on
+`assemblies/arm.py` as parts land, sends the failures back to whichever
+subagent owns them, and finishes with `bom`, `power`, `export` and a commit.
+Another session could run it entirely differently; nothing in the server
+prefers this order.
+
+## 9. The order of work, after the pipeline removal lands
+
+Each a commit with its tests, per the repo's convention; each verified on the
+real kernel.
+
+1. **Measure Claude Code first.** A server that logs call overlap, driven by a
+   real Claude Code session with three subagents: does it send concurrent
+   calls on one connection? This decides how much of §6 is needed now.
+2. **Concurrent server, kernel per design** (§6).
+3. **Designs as files**: `build {design}` from a `.py` path, keyed by hash;
+   `program` / `program_edit` write the file; `session` replaced by `design`.
+4. **Assemblies**: `use(...)` in a program, nested; `simulate` and `measure`
+   on the assembly.
+5. **Interfaces and envelopes** as a file, with `integrate` measuring them.
+6. **Project-level check and `bom`.**
+6a. **`stress`** (`GENERATIVE.md` §5): validated against the cantilever, tube
+   and tension cases on a mesh-refinement series, each break listed there
+   made to fail.
+7. **Electrical v1**: the record, `power`, `harness`, the seated-on-a-body
+   check.
+8. **The surface trimmed and described**: `begin`, `git`, `doc`, `note` off
+   the MCP list; every description rewritten to stand alone for a project,
+   not a part; `install` and `doctor` updated.
+9. **A live run**: Claude Code with subagents on `robot-arm-4`
+   (`BENCHMARK.md` §3.2) as a project, scored on its sheet, plus one
+   electrical item checked by hand.
+
+## 10. Not known, and the risks
+
+- Whether Claude Code calls one server concurrently, and whether subagents of
+  one session share its connection by default (the docs say a named server
+  does). Step 1 measures it.
+- Electrical v1 checks a record; it does not know whether a circuit works.
+  Numbers come from datasheets with sources or are the caller's, as the
+  mechanical ratings are today; nothing will be looked up from memory.
+- Interfaces are only as good as the faces a program marks; an interface no
+  program marks is measured from the declared numbers only, and says so.
+- More tools cost context for every session that loads them; tool search
+  defers them, but every description has to stand alone.
+- The app (Swift) has no view of a multi-part project; this note is the MCP
+  only. The app keeps working on single designs.
+- **GPL, found 2026-11-27 and still open** (`GENERATIVE.md` §2.1 and decision
+  2): `gmsh` and `ccx` are GPL, `CAD_BACKEND.md` and `SIMULATION_MACHINES.md`
+  say they must not ship, and `gui/make-release.sh` copies the whole FreeCAD
+  app into the bundle without stripping them; `RELEASE.md` does not mention
+  it. A release built today very probably carries both (not confirmed by a
+  build). `stress` uses them only as separate programs, so either answer stays
+  open: ship them with GPL notices and their source after a legal reading, or
+  strip them and `stress` reads NOT MEASURED in a release. That decision is the
+  owner's, at the release audit `CAD_BACKEND.md` already requires.
+
+## 11. Questions for the owner
+
+Answered 2026-11-29:
+
+1. **Design files in the project**: yes, each part is a `.py` file under
+   `parts/`, in the person's repository.
+2. **Electrical scope for v1**: yes, components, nets, power rails, a harness
+   and the checks in §5; no schematic drawing, no PCB, no circuit simulation.
+3. **`done` over MCP**: report only. The client decides when it is done; a
+   failing or unmeasured item is reported in the answer, never a refusal.
+4. **The plugin**: no. Plain MCP only (§7).
