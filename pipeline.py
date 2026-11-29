@@ -10938,52 +10938,9 @@ LEAD_GIT_OUTWARD = ("push", "pull_request")
 
 
 def _lead_git(decision: dict) -> str:
-    """The lead's `git` tool, over the same functions as the Project page."""
-    import git_repo
-    import github_api
-    action = str(decision.get("action") or "").strip()
-    if action not in LEAD_GIT_ACTIONS:
-        return f"REFUSED: git action is one of {', '.join(LEAD_GIT_ACTIONS)}."
-    folder = _project_folder
-    if not folder:
-        return "REFUSED: this design is in no project folder, so it has no history."
-    try:
-        if not git_repo.is_repo(folder):
-            return ("REFUSED: this project's changes are not tracked yet. The user "
-                    "can start tracking them with Commit in the title bar.")
-        if action == "status":
-            st = git_repo.status(folder)
-            changed = ", ".join(f"{c['name']} ({c['summary'] or c['status']})"
-                                for c in st["changes"]) or "nothing uncommitted"
-            return (f"On branch {st['branch']}; {st['unnamed']} automatic save(s) not yet "
-                    f"named; {changed}; {st['ahead']} to push, {st['behind']} to pull"
-                    + ("" if st.get("github") else "; not on GitHub") + ".")
-        if action == "history":
-            lines = [f"{c['short']} {c['subject']}" for c in git_repo.log(folder, limit=12)]
-            return "Latest commits:\n" + "\n".join(lines) if lines else "No commits yet."
-        if action == "commit":
-            message = str(decision.get("message") or "").strip() or git_repo.draft_message(folder)
-            return git_repo.commit_named(folder, message)
-        if action == "branch":
-            return git_repo.create_branch(folder, str(decision.get("name")
-                                                      or decision.get("message") or ""))
-        what = ("push this branch to GitHub" if action == "push"
-                else "open a pull request on GitHub for this branch")
-        answer = ask_user(f"Should I {what}? (yes / no)")
-        if not answer.strip().lower().startswith(("y", "ok", "sure", "go")):
-            return f"Not done: the user did not confirm ({answer or 'no answer'})."
-        if action == "push":
-            return git_repo.push(folder, github_api.token())
-        gh = git_repo.github_repo(git_repo.remote_url(folder))
-        if gh is None:
-            return "REFUSED: this project is not on GitHub yet; the Project page publishes it."
-        branch = git_repo.branch(folder)
-        git_repo.push(folder, github_api.token())
-        pr = github_api.create_pull(gh[0], gh[1], title=str(decision.get("message") or branch),
-                                    head=branch, base="main")
-        return f"Opened pull request #{pr['number']}: {pr['url']}"
-    except (git_repo.GitError, github_api.GitHubError) as exc:
-        return f"REFUSED: {exc}"
+    """The lead's `git` tool: `agent_tools.git_action`, the one agent's too."""
+    import agent_tools
+    return agent_tools.git_action(decision, _project_folder, ask_user)
 
 
 def lead_turn(user_input: str, history: list[dict],

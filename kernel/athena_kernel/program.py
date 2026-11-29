@@ -59,6 +59,11 @@ def namespace():
              "body": model.shape_of, "remove_body": model.remove_body}
     names.update({k: plus.API[k] for k in _PLUS if k in plus.API})
     names.update(finish.API)
+    # The catalog's operations (gears, gear trains, hinges, threads, shells,
+    # patterns, text, materials: everything the pipeline's builder had), each
+    # acting on bodies by name, as `ops.<id>(...)` (2026-11-29).
+    from . import ops
+    names["ops"] = ops
     return names
 
 

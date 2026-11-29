@@ -1,9 +1,11 @@
 # Removing the ten-agent pipeline
 
-Status: **proposal, 2026-11-29.** The owner: "I don't want the ten agent
-pipeline anymore" (and on 2026-11-20: "I don't want the ten agent pipeline for
-anything"). Nothing is deleted until this note is approved; then the commits in
-section 4, in order, each with its tests.
+Status: **approved 2026-11-29**, with the owner's addition: "I want all the
+tools and everything those agents were given to be ported to the single agent.
+But remember how this has to work as a Claude code mcp." Commit 0 is made
+(`1088f7f`); the port (commit 4 and the board in commit 5) is built, ahead of
+the move, so nothing is lost when the deletion comes (section 7). The rest
+follows in section 4's order.
 
 ## 1. What the pipeline is, measured
 
@@ -141,6 +143,34 @@ access to them:
 
 ## 6. Questions for the owner
 
-1. Port `git`, `component`, `doc`, `start_chat` and `undo` to the one agent
-   (my recommendation), or drop them with the lead?
-2. Commit the branch's current work first (commit 0)?
+Answered 2026-11-29: port everything, and commit first.
+
+## 7. The port, built (2026-11-29)
+
+`agent_tools.py`. Every tool is model-free, because over MCP the server runs on
+the person's Claude login with no API key; each tool's rules are in its own
+description, because Claude Code cuts a server's instructions at about 2,000
+characters. Where each agent's tools went:
+
+| agent | its tools | now |
+|---|---|---|
+| lead | chat, inspect, part, rewind, amend, review | the one agent's text, `state`, `part`, `rewind`, `program_edit`, `look` / `render` |
+| lead | note, research, use_photo, recipe, undo, git, component, doc, start_chat | `note`, `search` / `fetch` / `facts`, `photo`, `recipe`, `undo`, `git`, `component`, `doc`, `start_chat` (the app's only) |
+| lead | start_design, revise_spec, replan, rebuild, materials | the one agent designs and builds itself; a material is `ops.set_material` in a program |
+| researchAgent | fetch, search, findings | `fetch`, `search`, `facts` (the same quote check, `research.verify`) |
+| geometryAgent | run_action(s), get_state, rewind | the whole catalog in a program, `ops.<id>(...)` (`catalog` for slots); `state`; `rewind` |
+| requirements, planner, design review, analysis, critique, materials | spec, plan, verdicts, proposals | the acceptance list, `check`, the measurements, `simulate`, `look` |
+| every agent | pause | `ask_user` in the app; over MCP the client asks |
+
+And what the prompts and the lead's context carried: the published board and
+connector tables answer `part` when the library has none; the one agent's
+context has the decisions noted with the person, the board, the project's
+components and notes, and where the reference photo came from. Over MCP, the
+folder the server is started in is the project, and a picture a tool leaves is
+returned as an MCP image.
+
+Not ported: the pipeline's `lessons.py` (mined from the builder's failed
+Fusion scripts, nothing in a program to apply them to) and its
+`design_checks` rulebook (section 8 of SIM_TESTING.md). Not verified: any of
+it in a live run; `search` and `fetch` against the real web from the server
+(the suite stubs the network).

@@ -60,6 +60,7 @@ import json
 import os
 
 import acceptance
+import agent_tools
 import agent_tree
 import anthropic_client as AC
 import tool_backend as TB
@@ -562,7 +563,11 @@ PROGRAM_HELP = (
     "Design around it: pockets, bores and mounts sized from it. Screws and nuts "
     "too: `library_part(\"iso-4762-m2\", length_mm=8).at(...)` given straight to "
     "`add_body` is a library fastener, which `held` takes as held by its thread "
-    "(a copy, fuse or cut of it is not). No imports beyond math; no files.")
+    "(a copy, fuse or cut of it is not). The kernel's ready-made operations "
+    "(involute gears that mesh, gear trains, hinges, threads, shells, patterns, "
+    "text; `catalog` lists them and their slots) are `ops.<id>(slot=value, ...)` "
+    "on bodies by name, and `ops.set_material(material, [bodies])` gives bodies "
+    "a material. No imports beyond math; no files.")
 
 
 def program_tool() -> dict:
@@ -630,9 +635,10 @@ def tools(mode: str | None = None) -> list[dict]:
     as before 2026-11-27."""
     mode = mode or authoring()
     review = [INTENT_TOOL, CRITIQUE_TOOL] if design_review() else []
+    ported = list(agent_tools.SPECS)
     if mode == "actions":
-        return core_tools() + review + action_tools()
-    return ([t for t in core_tools() if t["name"] != "script"] + review
+        return core_tools() + review + ported + action_tools()
+    return ([t for t in core_tools() if t["name"] != "script"] + review + ported
             + [program_tool(), program_edit_tool()])
 
 
@@ -685,6 +691,14 @@ class _Run:
             ctx.plan = {"parameters": [], "steps": [], "design_intent": {}}
         ctx.plan.setdefault("parameters", [])
         ctx.plan.setdefault("steps", [])
+        #: The ported tools' state (`agent_tools.py`): pages fetched this run
+        #: for the quote check, facts checked, chats started; `client_asks` is
+        #: set by the MCP server, whose client asks the person itself.
+        self.sources: list = []
+        self.facts: list = []
+        self.chats_started = 0
+        self.client_asks = False
+        self.history: list = []
         #: Condition T: the tree this turn is the root of (`agent_tree.py`).
         self.tree = None
         agent_tree.attach(self)
@@ -803,8 +817,13 @@ class _Run:
         return picture
 
     def part(self, args):
-        return parts_library.part(args.get("query"), self.pl._project_folder,
-                                  research=False), False
+        text = parts_library.part(args.get("query"), self.pl._project_folder,
+                                  research=False)
+        if text.startswith("No part in the library"):
+            known = agent_tools.board_or_connector(str(args.get("query") or ""))
+            if known:
+                return known, False
+        return text, False
 
     def findings(self):
         return design_checks.physical_findings(self.ctx.state)
@@ -1052,8 +1071,9 @@ class _Run:
             ctx.rewind_points[number] = (before_len, before_params, seq)
         return f"{text}\n{llm.state_digest(ctx.state)}" + self.acceptance_line(), False
 
-    def program(self, args):
-        """The whole design as one FreeCAD Part program (`program_recipe.py`)."""
+    def program(self, args, keep_history=True):
+        """The whole design as one FreeCAD Part program (`program_recipe.py`).
+        *keep_history*: the program it replaces is kept for `undo`."""
         pl, ctx = self.pl, self.ctx
         code = str(args.get("code") or "")
         why = " ".join(str(args.get("why") or "").split())
@@ -1105,6 +1125,10 @@ class _Run:
         ctx.build_seq += 1
         # The program replaces the design, so it is the whole recipe: the
         # entries before it built nothing that is still there.
+        replaced = next((e["args"].get("code") for e in ctx.recipe
+                         if e.get("action") == program_recipe.ACTION), None)
+        if keep_history and replaced:
+            agent_tools.remember_program(self.sess, replaced)
         ctx.recipe[:] = [{"seq": seq, "action": program_recipe.ACTION,
                           "args": {"code": code},
                           "timeline_before": before_len,
@@ -1160,6 +1184,8 @@ class _Run:
         try:
             if handler is not None:
                 return handler(call.input)
+            if call.name in agent_tools.HANDLERS:
+                return agent_tools.HANDLERS[call.name](self, call.input)
             if fusion_actions.get(call.name) is not None:
                 return self.action(call.name, call.input)
         except (llm.PipelineCancelled, llm.PipelineError):
@@ -1220,6 +1246,25 @@ def _context_text(pl, user_input, history, sess) -> str:
     faces = pl._lead_faces_block(sess)
     if faces:
         parts.append(faces)
+    # What the lead was given and the one agent was not (2026-11-29): the
+    # decisions noted with the person, their board, the project's components
+    # and notes, and where the reference photo came from.
+    notes = sess.note_texts() if hasattr(sess, "note_texts") else []
+    if notes:
+        parts.append("DECISIONS MADE WITH THE PERSON (`note` adds one):\n"
+                     + "\n".join(f"- {n}" for n in notes[-20:]))
+    board_text = pl._board_block(getattr(sess, "board", None)).strip()
+    if board_text:
+        parts.append(board_text)
+    workspace = agent_tools.workspace_tools.workspace_block(
+        pl._project_folder, getattr(pl, "_chat_kind", None)).strip()
+    if workspace:
+        parts.append(workspace)
+    if getattr(sess, "reference_image", None):
+        parts.append("A REFERENCE PHOTO is attached to this design"
+                     + (" (found by research with `photo`, not chosen by the person)."
+                        if getattr(sess, "photo_is_researched", False) else
+                        " (the person's)."))
     if history:
         parts.append("CONVERSATION SO FAR:\n" + "\n".join(
             f"User: {t.get('user', '')}\nAssistant: {t.get('assistant', '')}"
@@ -1242,6 +1287,7 @@ def turn(pl, user_input: str, history: list, sess, reference_image=None):
     with pl._metered_run(ctx.brief, reference_image, session=sess, ctx=ctx,
                          clean_document=new_design) as run:
         state = _Run(pl, ctx, run, sess)
+        state.history = list(history or [])
         try:
             start_stage(pl, ctx)
             reply = _loop(pl, state, user_input, history, sess, reference_image)
@@ -1383,8 +1429,8 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
             results.append(AC.tool_result(call.id, _clip(
                 text, delegate.RESULT_CHARS if call.name == "delegate"
                 else agent_tree.RESULT_CHARS if call.name in agent_tree.TOOL_NAMES
-                else RESULT_CHARS), bad,
-                image_path=state.take_picture() if call.name == "look" else None))
+                else agent_tools.RESULT_CHARS.get(call.name, RESULT_CHARS)), bad,
+                image_path=state.take_picture() if call.name in ("look", "photo") else None))
         messages.append({"role": "user", "content": results})
     if not state.finished:
         state.summary = (f"Stopped after {state.calls} model call(s) without "

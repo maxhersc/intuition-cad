@@ -116,7 +116,7 @@ import run_output  # noqa: E402
 #: The tools the model has in `one_agent` that a client cannot offer, or that
 #: this server offers in MCP's own shape (`look` is `render` here: an MCP
 #: image, not an Anthropic image block).
-LEFT_OUT = ("ask_user", "look")
+LEFT_OUT = ("ask_user", "look") + one_agent.agent_tools.APP_ONLY
 
 BEGIN = {
     "name": "begin",
@@ -172,7 +172,8 @@ _BUILD_PROGRAM = """\
   (bodies, parts, joints) and replaces it every call; a program that raises
   changes nothing. Numbers a person might change go in `P = {...}`. Build what a
   real one has (mounting features, proportions, ribs, rounded edges), not the
-  minimum that passes. To change the design, run the changed program.
+  minimum that passes. To change the design, `program_edit`. Gears, hinges,
+  threads: `catalog`, called as `ops.<id>(...)` in the program.
 """
 
 
@@ -281,6 +282,14 @@ class AthenaServer(StdioServer):
         self.slots: dict[str, _Slot] = {}
         self.cur = self._slot(MAIN)
         self.INSTRUCTIONS = instructions()
+        # The project is the folder the client started the server in (Claude
+        # Code starts it in the person's project): its ATHENA.md rules, its git,
+        # its notes and components. A front end that named one keeps it, and
+        # Intuition CAD's own checkout is never a person's project.
+        here = Path.cwd().resolve()
+        if (getattr(pl, "_project_folder", None) is None and hasattr(pl, "use_project")
+                and here != Path(__file__).resolve().parent):
+            pl.use_project(str(here))
 
     # The one session most callers have, as the attributes the server used to
     # have; the tests and `_open` read them.
@@ -320,6 +329,7 @@ class AthenaServer(StdioServer):
             raise
         slot.stack, slot.ctx, slot.run = stack, ctx, run
         slot.state = one_agent._Run(pl, ctx, run, sess)
+        slot.state.client_asks = True       # the client asks the person itself
         one_agent.start_stage(pl, ctx)
 
     def _close(self, slot: _Slot | None = None) -> None:
@@ -394,12 +404,20 @@ class AthenaServer(StdioServer):
                 SimpleNamespace(name=name, input=arguments))
             if arm:
                 research_arms.after_product_tool(arm, state, name, bad)
-        text = one_agent._clip(text)
+        text = one_agent._clip(text, one_agent.agent_tools.RESULT_CHARS.get(
+            name, one_agent.RESULT_CHARS))
         if state.finished:
             summary = state.summary
             self._close(slot)
             text = f"{text}\n{summary}"
-        return [text_block(text)], bad
+        blocks = [text_block(text)]
+        picture = state.take_picture() if hasattr(state, "take_picture") else None
+        if picture is not None and Path(picture).exists():
+            # A tool that shows the model something (`photo`): MCP's own image.
+            kind = "image/jpeg" if str(picture).lower().endswith((".jpg", ".jpeg")) else "image/png"
+            blocks.append({"type": "image", "mimeType": kind, "data": base64.b64encode(
+                Path(picture).read_bytes()).decode("ascii")})
+        return blocks, bad
 
     def _begin(self, arguments: dict):
         brief = str(arguments.get("brief") or "").strip()
