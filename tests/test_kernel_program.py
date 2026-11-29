@@ -22,7 +22,6 @@ if kernel_client.find_kernel() is None:
 os.environ["AI_CAD_BACKEND"] = "kernel"
 os.environ.pop("AI_CAD_KERNEL_UNFENCED", None)
 
-import design_checks  # noqa: E402
 import llm  # noqa: E402
 import pipeline  # noqa: E402
 import program_recipe as pr  # noqa: E402
@@ -98,10 +97,6 @@ try:
     check("the rounded corners read as tangent edges, the fillet in the timeline",
           body(st, "Base")["tangent_edges"] > 0
           and any("Fillet" in e["entity_type"] for e in st["timeline"]))
-    check("the design checks raise no D1 (finish) and no D5 (separate bodies) on it",
-          not [f for f in design_checks.check_geometry({"steps": ["[program] the box"]}, st)
-               if f.code in ("D1", "D5") and f.blocking],
-          [f.text[:80] for f in design_checks.check_geometry({"steps": []}, st)])
 
     section("a second program replaces the first")
     r = run('P = {"d": 10}\nadd_body("Rod", Part.makeCylinder(P["d"] / 2, 40))\n')
@@ -362,4 +357,6 @@ joint("jw", moving="W1", fixed="Frame", kind="revolute", origin=(36, 0, 0), axis
 finally:
     KERNEL.stop()
 
-raise SystemExit(report(min_checks=68))
+# 1 check of the removed rulebook (design_checks.check_geometry) was deleted
+# with it (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=67))

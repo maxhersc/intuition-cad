@@ -31,8 +31,7 @@ os.environ["AI_CAD_BACKEND"] = "kernel"
 import llm  # noqa: E402
 import pipeline  # noqa: E402
 import rewind_edit  # noqa: E402
-from _harness import install_script_builder  # noqa: E402
-install_script_builder()
+from _harness import build_by_replay  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="athena-kernel-rewind-"))
 llm.RENDER_PATH = TMP / "latest_render.png"
@@ -79,31 +78,18 @@ def body(state, name):
 
 
 def plate():
-    """The plate, built from scratch by the real builder: (ctx, plan, recipe)."""
-    at = {"i": 0}
-
-    def model(prompt, image_path=None, text_model=None):
-        i = min(at["i"], len(BUILD) - 1)
-        at["i"] += 1
-        return json.dumps({"thought": "scripted", **BUILD[i]})
-
-    real = pipeline.call_vision_model
-    pipeline.call_vision_model = model
-    try:
-        llm.ensure_fusion_ready()
-        # A request names its design, and `session_for` below is
-        # "kernel-rewind": the plate is built in that design.
-        llm.use_design("kernel-rewind")
-        llm.send_request_to_fusion("new_document")
-        ctx = pipeline.PipelineContext(brief="a lid plate")
-        ctx.requirements = {"part": "lid plate"}
-        ctx.plan = json.loads(json.dumps(PLATE))
-        ctx.refresh_state()
-        outcome = pipeline.run_builder("geometryAgent", ctx, "geometry", None,
-                                       lambda *a: None, max_steps=12)
-        ctx.refresh_state()
-    finally:
-        pipeline.call_vision_model = real
+    """The plate, built from scratch by replaying its recipe: (ctx, plan, recipe)."""
+    llm.ensure_fusion_ready()
+    # A request names its design, and `session_for` below is
+    # "kernel-rewind": the plate is built in that design.
+    llm.use_design("kernel-rewind")
+    llm.send_request_to_fusion("new_document")
+    ctx = pipeline.PipelineContext(brief="a lid plate")
+    ctx.requirements = {"part": "lid plate"}
+    ctx.plan = json.loads(json.dumps(PLATE))
+    ctx.refresh_state()
+    outcome = build_by_replay(ctx, BUILD[0]["actions"])
+    ctx.refresh_state()
     assert outcome.ended == "done", outcome.final_error
     LAST["outcome"] = outcome
     return ctx, json.loads(json.dumps(ctx.plan)), [dict(e) for e in ctx.recipe]

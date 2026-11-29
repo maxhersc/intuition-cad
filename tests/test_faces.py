@@ -13,7 +13,6 @@ from pathlib import Path
 
 from _harness import check, report, section
 
-import agents
 import faces
 import gui_bridge
 import one_agent  # noqa: E402
@@ -103,13 +102,13 @@ check("a face the kernel could not classify is still said",
 check("a negative zero is never printed", "-0" not in faces.describe(
     {"kind": "plane", "normal": [0, 0, 1], "centroid_mm": [-0.0, -0.01, 3.0]}))
 
-section("the lead is shown them, and only when there are some")
+section("the agent is shown them, and only when there are some")
 HEADING = pipeline._hr("FACES THE USER SELECTED")
 numbered = lambda text: [l for l in text.splitlines() if re.match(r"\d+\. body ", l)]
 sess = design_session.DesignSession(id="faces", brief="a bracket")
-check("no selection, no block: the prompt is exactly what it was",
+check("no selection, no block: the context is exactly what it was",
       pipeline._lead_faces_block(sess) == ""
-      and HEADING not in pipeline._lead_prompt("hi", [], sess, None, [], 1))
+      and HEADING not in one_agent._context_text(pipeline, "hi", [], sess))
 sess.selected_faces = faces.normalize([HOLE_RIGHT, HOLE_LEFT])
 block = pipeline._lead_faces_block(sess)
 check("a selection has its heading, its framing and one line per face",
@@ -118,14 +117,9 @@ check("a selection has its heading, its framing and one line per face",
       block)
 check("the two holes' lines differ, so the lead can tell which was clicked",
       block.splitlines()[-1] != block.splitlines()[-2])
-prompt = pipeline._lead_prompt("make this one bigger", [], sess, None, [], 1)
-check("it is in the lead's prompt, after the design and before the user's message",
-      prompt.index("THE DESIGN IN THIS CONVERSATION") < prompt.index(HEADING)
-      < prompt.index("USER MESSAGE"))
-check("the lead's instructions carry no paragraph about it: a comparison over 36 "
-      "real lead calls found the paragraph never made it choose rewind and sent it "
-      "to start_design more often (2/12 without, 5/12 and 6/12 with)",
-      "FACES THE USER SELECTED" not in agents.INSTRUCTIONS["leadAgent"])
+prompt = one_agent._context_text(pipeline, "make this one bigger", [], sess)
+check("it is in the one agent's context, with the user's message",
+      HEADING in prompt and "make this one bigger" in prompt, prompt[:300])
 sess.selected_faces = faces.normalize(many)
 big = pipeline._lead_faces_block(sess)
 check("only LEAD_FACES_SHOWN are listed, and the rest are counted",
@@ -140,29 +134,6 @@ check("the worst case is inside LEAD_FACES_BLOCK_CHARS, and no line is longer th
       and len(numbered(wb)) == pipeline.LEAD_FACES_SHOWN
       and max(len(l) for l in numbered(wb)) <= pipeline.LEAD_FACE_LINE_CHARS,
       (len(wb), pipeline.LEAD_FACES_BLOCK_CHARS))
-check("the design block's own budget is untouched by it",
-      pipeline.LEAD_DESIGN_BLOCK_CHARS == 3400)
-
-section("the faces travel with the user's words, to the stage that makes the change")
-plain_words = "make this hole 10 mm"
-nothing = design_session.DesignSession(id="w", brief="b")
-check("no selection: the words are exactly what the user typed",
-      pipeline._words_with_faces(plain_words, nothing) == plain_words)
-nothing.selected_faces = faces.normalize([HOLE_RIGHT])
-carried = pipeline._words_with_faces(plain_words, nothing)
-check("with one, the words come first and unchanged, then the face in words and numbers",
-      carried.startswith(plain_words + "\n\n") and "hole Ø8 mm along Z" in carried
-      and "centred at x 25" in carried, carried)
-check("  ...and it says the numbers were measured, not typed by the user",
-      "not figures they typed" in carried)
-nothing.selected_faces = faces.normalize(many)
-check("  ...bounded like the lead's own block",
-      len(numbered(pipeline._words_with_faces(plain_words, nothing))) == pipeline.LEAD_FACES_SHOWN)
-
-change = pipeline._change_block("spec", {"features": []}, "Change the hole diameter to 10 mm",
-                                carried)
-check("and the stage prints them beside the instruction, under the user's own words",
-      "Their own words: make this hole 10 mm" in change and "centred at x 25" in change)
 
 section("handle_input: this turn's faces, and only this turn's")
 real_turn = one_agent.turn
@@ -186,7 +157,7 @@ finally:
     one_agent.turn = real_turn
 
 
-section("the lead is told which action made each picked face")
+section("the agent is told which action made each picked face")
 import face_origin  # noqa: E402
 
 BRACKET_PLAN = {"parameters": [], "steps": ["1. [extrude_rectangle] 'L_Bracket' 80 x 40 x 3",
@@ -253,18 +224,6 @@ check("the worst case, with an origin on every line, is still inside the block's
       and max(len(l) for l in numbered(wb)) <= pipeline.LEAD_FACE_LINE_CHARS,
       (len(wb), max(len(l) for l in numbered(wb))))
 
-look = pipeline._lead_recipe(one)
-check("`recipe` shows the same lines, beside the numbered actions they name",
-      "THE FACES THE USER PICKED, AND THE ACTION THAT MADE EACH" in look
-      and look.index("THE ACTIONS THAT BUILT THE PART") < look.index("THE FACES THE USER PICKED")
-      and "action 2 [hole] made this face" in look)
-check("  ...and with nothing picked it has no such section",
-      "THE FACES THE USER PICKED" not in pipeline._lead_recipe(built([])))
-check("`recipe` teaches the split, which is how a pick of one of several becomes a change",
-      '"change": "split"' in look and "takes ONE centre out of a `hole`" in look)
-words = pipeline._words_with_faces("make this hole 10 mm", one)
-check("the stages that make the change are told the origin as well",
-      "action 2 [hole] made this face" in words)
 
 section("a pick reaches a rewind that changes only that hole")
 # The split the lead used to write; the one agent writes the same change to `rewind`.
@@ -300,4 +259,6 @@ check("only a list is taken off the wire",
       if hasattr(gui_bridge.Bridge, "start") else
       'isinstance(cmd.get("selection"), list)' in Path(gui_bridge.__file__).read_text())
 
-raise SystemExit(report(min_checks=58))
+# 11 checks of the lead's prompt, the stages' words and the lead's `recipe`
+# were deleted with them (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=47))

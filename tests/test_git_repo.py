@@ -191,24 +191,33 @@ a = design_file.contents({"id": "a", "recipe": []}, name="X")
 check("a design file has no time in it", "saved" not in a)
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The lead's git tool")
+section("The agent's git tool, as the app runs it")
+# The lead's `git` tool went with the lead; the one agent's is
+# `agent_tools.git_action`, asked through the app's `ask_user` (PIPELINE_REMOVAL.md).
 
+import agent_tools  # noqa: E402
 import pipeline  # noqa: E402
+import runtime  # noqa: E402
+
+
+def _git(decision):
+    return agent_tools.git_action(decision, runtime._project_folder, runtime.ask_user)
+
 
 pipeline.use_project(str(proj))
-check("an unknown action is refused", pipeline._lead_git({"action": "rebase"}).startswith("REFUSED"))
-check("status is said in words", "On branch main" in pipeline._lead_git({"action": "status"}))
-check("history lists commits", "Latest commits" in pipeline._lead_git({"action": "history"}))
-check("a branch is made", "lid-v2" in pipeline._lead_git({"action": "branch", "name": "lid-v2"}))
+check("an unknown action is refused", _git({"action": "rebase"}).startswith("REFUSED"))
+check("status is said in words", "On branch main" in _git({"action": "status"}))
+check("history lists commits", "Latest commits" in _git({"action": "history"}))
+check("a branch is made", "lid-v2" in _git({"action": "branch", "name": "lid-v2"}))
 asked = []
 pipeline.set_ask_handler(lambda q: asked.append(q) or "no")
-out = pipeline._lead_git({"action": "push"})
+out = _git({"action": "push"})
 check("a push asks the user first, and a no does nothing",
       asked and "GitHub" in asked[0] and out.startswith("Not done"), out)
 pipeline.set_ask_handler(None)
 pipeline.use_project(None)
 check("with no project there is no history",
-      pipeline._lead_git({"action": "status"}).startswith("REFUSED"))
+      _git({"action": "status"}).startswith("REFUSED"))
 
 section("the pull request a design shows in the sidebar")
 prs = [{"number": 9, "state": "closed", "title": "Dropped", "url": "u9"},

@@ -19,7 +19,6 @@ os.environ["AI_CAD_AGENT"] = "one"
 os.environ.pop("AI_CAD_AUTHORING", None)
 os.environ.pop("AI_CAD_DELEGATE", None)
 
-import design_checks  # noqa: E402
 import llm  # noqa: E402
 import one_agent  # noqa: E402
 import pipeline  # noqa: E402
@@ -62,7 +61,6 @@ pipeline.emit = lambda kind, **kw: None
 pipeline.review_image = lambda *a, **k: None
 pipeline.sync_session = lambda sess: None
 llm.send_request_to_fusion = fake_request
-design_checks.check_geometry = lambda *a, **k: []
 
 
 def run(*replies, sess_id="dr"):

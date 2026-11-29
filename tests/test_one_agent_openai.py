@@ -21,7 +21,6 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from _harness import check, report, section
 
-import design_checks
 import ledger
 import llm
 import one_agent
@@ -60,7 +59,6 @@ pipeline.emit = lambda kind, **kw: None
 pipeline.ask_user = lambda q: "make it 20 mm"
 pipeline.review_image = lambda *a, **k: None
 pipeline.sync_session = lambda sess: None
-design_checks.check_geometry = lambda *a, **k: []      # the loop is the subject, not the checks
 
 QUEUE: list[dict] = []
 REQUESTS: list[dict] = []

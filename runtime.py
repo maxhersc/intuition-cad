@@ -1153,9 +1153,9 @@ def _metered_run(brief: str, reference_image: Path | None = None, *,
     with `_spend` None nothing stops the run, the gateway retry is unbounded,
     and `_clock_reason` reads "no budget" and holds back no review reserve.
 
-    So the prologue and the epilogue live here, once, and `run_pipeline` is this
-    plus its stage list. The order below is `run_pipeline`'s own and is
-    load-bearing: the add-in is checked before any document is touched, the
+    So the prologue and the epilogue live here, once, around every turn (the
+    one agent's, the MCP server's, a rewind's). The order below is load-bearing
+    (it was the removed `run_pipeline`'s own): the add-in is checked before any document is touched, the
     clean document is opened before the first `state` event (the GUI records
     its revert baseline from it), the outcome is written on EVERY exit, and the
     meter is disarmed in a `finally` that runs before a completed run's
@@ -1290,6 +1290,10 @@ LEAD_FACE_WORDS_CHARS = 260
 
 
 LEAD_FACE_ORIGIN_CHARS = 300
+#: A face's whole line, and the whole block: the bound `_lead_faces_block`
+#: holds (`tests/test_faces.py` drives the worst case against both).
+LEAD_FACE_LINE_CHARS = LEAD_FACE_WORDS_CHARS + LEAD_FACE_ORIGIN_CHARS + 4
+LEAD_FACES_BLOCK_CHARS = 5200
 
 
 #: The user's board as the lead (and every stage that reads the brief) is shown

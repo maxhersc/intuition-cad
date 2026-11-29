@@ -2,7 +2,7 @@
 
 `test_one_agent` proves the loop with a faked CAD. This is where `done`'s gate
 meets real geometry: `AI_CAD_BACKEND=kernel`, the real `one_agent.turn`, the real
-catalog actions, the real `check_geometry`, and the real `measure` requests
+catalog actions and programs, and the real `measure` requests
 (`clearance`, `wall_thickness`) behind the acceptance items. Only the MODEL is a
 scripted stand-in at the SDK boundary. **No live Anthropic run has been made**:
 this proves the harness holds the line against numbers the kernel measured, not

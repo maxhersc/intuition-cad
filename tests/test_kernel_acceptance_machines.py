@@ -30,7 +30,6 @@ os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
 os.environ["AI_CAD_AGENT"] = "one"
 
 import acceptance as A  # noqa: E402
-import design_checks  # noqa: E402
 import llm  # noqa: E402
 import one_agent  # noqa: E402
 import pipeline  # noqa: E402
@@ -170,7 +169,6 @@ ops.joint(joint_name='ServoMount', component_one='ServoPart', component_two='Lin
     # The geometry checks (a fillet, one body) are not what this module is about:
     # quiet, as `test_one_agent` does, so the only item that can refuse done is
     # the machine one.
-    design_checks.check_geometry = lambda *a, **k: []
     # Nor is whether the bar is held on (`held`, tested in test_kernel_held and
     # the loop of test_kernel_one_agent): the fixture's bar only touches its pivot.
     os.environ["AI_CAD_HELD"] = "0"

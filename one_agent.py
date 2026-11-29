@@ -404,7 +404,6 @@ SIMULATE_HELP = (
 
 
 def core_tools() -> list[dict]:
-    from agents import leadAgent
     return [
         {"name": "state",
          "description": "Read the part as measured right now: bodies with sizes "
@@ -505,7 +504,7 @@ def core_tools() -> list[dict]:
          "description": "Change the part built so far by changing its recipe "
                         "(the numbered actions), then replay it with no model "
                         "call. All or nothing: a change that does not build "
-                        "leaves the part as it was.\n" + leadAgent.REWIND_PROTOCOL,
+                        "leaves the part as it was.\n" + rewind_edit.REWIND_PROTOCOL,
          "input_schema": {"type": "object", "properties": {
              "changes": {"type": "array", "items": {"type": "object"},
                          "description": "At most 6 changes; see the protocol."}},
@@ -1229,6 +1228,44 @@ def _measure(query: str, **args):
     return llm.measure(query, **args)
 
 
+#: What a picture the person drew or marked is for, in place of what a photo
+#: is. Carried over from the pipeline's stage prompts (`_photo_origin`,
+#: `_photo_use`) when they were removed (PIPELINE_REMOVAL.md): the app sends a
+#: sketch, a marked-up render and a board picture, and each is a wrong
+#: instruction read as a photograph.
+IMAGE_USE = {
+    "sketch": ("The attached image is a SKETCH the person drew: a rough drawing of "
+               "the part they want. Take its outline, EVERY feature drawn on it "
+               "(count the holes, slots and openings, and say where each is) and "
+               "what each view shows: a feature that is drawn is a feature the "
+               "part has. Read it as INTENT, not measurements: a hand drawing is "
+               "not to scale, and a number written on it is a label to check "
+               "against their words, which win on every dimension and on the "
+               "material."),
+    "annotation": ("The attached image is a render of the part AS IT NOW STANDS, "
+                   "with marks the person drew over it. It is NOT a part to build "
+                   "and NOT the form to match: do not rebuild what it shows. The "
+                   "marks say WHERE the change goes (what they circle, point at or "
+                   "label); the person's words say what the change is."),
+    "board": ("The attached image is the person's BOARD: notes, lines joining "
+              "things, and any photos, sketches and pictures of parts they put on "
+              "it. It is NOT a part to build and NOT the form to match. THE "
+              "USER'S BOARD above (when there is one) is the exact statement of "
+              "its notes and lines; the picture shows how they are arranged. A "
+              "size typed in a note is theirs, and their words win on every "
+              "dimension and on the material."),
+}
+
+
+def image_note(sess) -> str:
+    """What the attached image is, in one paragraph for the agent's context."""
+    if getattr(sess, "photo_is_researched", False):
+        return ("A REFERENCE PHOTO is attached to this design (found by research "
+                "with `photo`, not chosen by the person).")
+    return IMAGE_USE.get(getattr(sess, "image_kind", "photo"),
+                         "A REFERENCE PHOTO is attached to this design (the person's).")
+
+
 def _context_text(pl, user_input, history, sess) -> str:
     """The volatile part of the first message: the part now, and the words."""
     parts = []
@@ -1263,10 +1300,7 @@ def _context_text(pl, user_input, history, sess) -> str:
     if workspace:
         parts.append(workspace)
     if getattr(sess, "reference_image", None):
-        parts.append("A REFERENCE PHOTO is attached to this design"
-                     + (" (found by research with `photo`, not chosen by the person)."
-                        if getattr(sess, "photo_is_researched", False) else
-                        " (the person's)."))
+        parts.append(image_note(sess))
     if history:
         parts.append("CONVERSATION SO FAR:\n" + "\n".join(
             f"User: {t.get('user', '')}\nAssistant: {t.get('assistant', '')}"

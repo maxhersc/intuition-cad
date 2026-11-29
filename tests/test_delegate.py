@@ -26,7 +26,6 @@ from _harness import check, report, section
 from _scripted_model import RoutedClient, reply
 
 import budget
-import design_checks
 import delegate
 import kernel_pool
 import ledger
@@ -80,7 +79,6 @@ llm.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
 import backend  # noqa: E402
 backend.is_kernel = lambda: True        # the fake pool stands in for the kernel
 
-design_checks.check_geometry = lambda *a, **k: []
 
 
 # ─── a fake pool: each member holds its own copy ────────────────────────────

@@ -1,82 +1,22 @@
 """
-Intuition CAD agent package.
+Intuition CAD agent package: what is left of the ten-agent pipeline's prompts.
 
-One module per teachable agent in the /design pipeline. Each module exposes:
-    NAME          — the agent's id (exact name from the pipeline diagram)
-    INSTRUCTIONS  — the system message sent to that agent (blank until you
-                    fill it in, mirroring `instructions.py`)
+The pipeline was removed (PIPELINE_REMOVAL.md, 2026-11-29); the one agent's
+prompt and tools are in `one_agent.py`. Two files stay:
 
-Teach an agent by editing the INSTRUCTIONS string in its own file.
-
-Mechanical nodes in the diagram (fusionBridge, fusion360Model,
-screenshotCapture, partPlan, parameters, improvementProposals, iterate,
-finishDesign) are not agents and have no instructions —
-they appear in PIPELINE below for reference only.
-
-────────────────────────────────────────────────────────────────────────────
-PIPELINE — exact flow as drawn
-────────────────────────────────────────────────────────────────────────────
-
-    userPrompt
-        → parametric fast path       (one parameter changed; no agent)
-        → leadAgent                  (the user's point of contact; starts ONE
-                                      run per turn, at the stage it chooses)
-          [rewind: the lead writes changes to the built part's actions after
-           a `recipe` look; the harness replays them with no model]
-        → researchAgent                (only when the brief names something
-                                        real to look up — see research.py)
-        → requirementsAgent            (may pause to query the user)
-        → designPlannerAgent → designIntent + partPlan + parameters
-        → designReviewAgent  [design ok? y/n]
-              ├─ N ─► back to designPlannerAgent (revise, before any build)
-              └─ Y ─► geometryAgent
-        → geometryAgent
-        → fusionBridge → fusion360Model → screenshotCapture
-        → analysisAgent  [pass? y/n]
-              │
-              ├─ N ─► GEOMETRY REVIEW LOOP
-              │         critiqueAgent → improvementProposals → iterate
-              │         → fusionBridge → screenshotCapture
-              │         → analysisAgent [pass? y/n]
-              │               ├─ N ─► back to critiqueAgent
-              │               └─ Y ─► materialsPlanningAgent
-              │
-              └─ Y ─► materialsPlanningAgent
-        → one fixed script gives the bodies that material (no agent; the
-          library's nearest name is used if the exact one is missing)
-        → finishDesign
-        → back to the user
-
-Any agent can pause the process to query the user; the question is shown to
-them verbatim. Between runs, the user talks to the leadAgent.
+    researchAgent     the prompt of the research pass `/part` runs
+                      (`research_pass.py`, `library_add.py`)
+    design_knowledge  the published board and connector tables and the
+                      known-object list, read by `research.py` and
+                      `agent_tools.board_or_connector`
 """
 
-from . import (
-    leadAgent,
-    researchAgent,
-    requirementsAgent,
-    designPlannerAgent,
-    designReviewAgent,
-    geometryAgent,
-    analysisAgent,
-    critiqueAgent,
-    materialsPlanningAgent,
-)
+from . import researchAgent
 
-# name → module, in pipeline order
-AGENTS = {
-    leadAgent.NAME: leadAgent,
-    researchAgent.NAME: researchAgent,
-    requirementsAgent.NAME: requirementsAgent,
-    designPlannerAgent.NAME: designPlannerAgent,
-    designReviewAgent.NAME: designReviewAgent,
-    geometryAgent.NAME: geometryAgent,
-    analysisAgent.NAME: analysisAgent,
-    critiqueAgent.NAME: critiqueAgent,
-    materialsPlanningAgent.NAME: materialsPlanningAgent,
-}
+# name -> module
+AGENTS = {researchAgent.NAME: researchAgent}
 
-# name → INSTRUCTIONS string, for quick lookup when dispatching
+# name -> INSTRUCTIONS string
 INSTRUCTIONS = {name: mod.INSTRUCTIONS for name, mod in AGENTS.items()}
 
 __all__ = ["AGENTS", "INSTRUCTIONS", *AGENTS.keys()]

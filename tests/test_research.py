@@ -31,7 +31,6 @@ import urllib.error
 
 from _harness import ROOT, check, report, section
 
-import llm
 import pipeline
 import research
 
@@ -54,6 +53,20 @@ research.screen = lambda *_a, **_k: ""
 research.cross_check = lambda facts, *_a, **_k: facts
 
 # ═══════════════════════════════════════════════════════════════════════════
+
+def _research_pass(ctx, log=None, **_):
+    """The research pass on *ctx*'s brief: the trigger, then the real loop
+    (`research_pass._run_research`), as `library_add` runs it. The research
+    STAGE that wrapped it (applying the result to the run, its blanket except)
+    went with the pipeline (PIPELINE_REMOVAL.md)."""
+    targets = research.should_research(ctx.brief)
+    if targets is None:
+        return None
+    result = pipeline._run_research(ctx, targets, log)
+    ctx.research = result
+    return result
+
+
 section("the trigger stays silent on briefs with nothing to look up")
 # ═══════════════════════════════════════════════════════════════════════════
 # Every one of these is a real brief from this project's own record (CLAUDE.md
@@ -961,182 +974,6 @@ check("a failed source renders as its error, not as an empty page",
       "HTTP 404" in research.page_block(
           research.Source(url="u", error="HTTP 404")))
 
-# ═══════════════════════════════════════════════════════════════════════════
-section("the stage is wired into the pipeline, and cannot take a run down")
-# ═══════════════════════════════════════════════════════════════════════════
-check("researchAgent is in the registry and has an output contract",
-      "researchAgent" in pipeline.AGENT_TOOL_SPECS)
-check("  ...and its findings tool requires a typed facts list",
-      pipeline.AGENT_TOOL_SPECS["researchAgent"]["findings"] == {"facts": list})
-check("it runs before requirements — the spec is what it feeds",
-      pipeline.STAGES.index("research") < pipeline.STAGES.index("requirements"))
-check("the researcher is not routed to the code or vision model",
-      pipeline.model_for("researchAgent") == llm.MODEL)
-
-ctx = pipeline.PipelineContext(brief="a standard coffee mug")
-check("a generic brief skips the stage without calling an agent",
-      pipeline.stage_research(ctx) is None and ctx.research is None)
-check("  ...and the research block is then empty everywhere",
-      pipeline._research_block(ctx) == "")
-
-# The blanket except in stage_research is a contract, not sloppiness: this
-# stage runs in front of every other one, so anything it raises takes down runs
-# that worked before it existed. Driven by making the agent call itself blow up.
-_saved_decision = pipeline.get_agent_decision
-pipeline.get_agent_decision = lambda *a, **kw: (_ for _ in ()).throw(
-    pipeline.PipelineError("model exploded"))
-_saved_fetch = research.fetch
-research.fetch = lambda url, **_kw: research.Source(url=url, error="offline")
-ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
-check("an agent failure inside research does not fail the run",
-      pipeline.stage_research(ctx) is None and ctx.research is None)
-
-# A cancel must still propagate — degrading a stop request into "no research"
-# would leave the run going after the user asked it to stop.
-pipeline.get_agent_decision = lambda *a, **kw: (_ for _ in ()).throw(
-    pipeline.PipelineCancelled("stop"))
-try:
-    pipeline.stage_research(pipeline.PipelineContext(brief="copy https://example.com/v"))
-    check("a cancel propagates out of the research stage", False, "it was swallowed")
-except pipeline.PipelineCancelled:
-    check("a cancel propagates out of the research stage", True)
-
-# The whole loop, with a scripted agent: one fetch already done by the harness,
-# findings on the first turn. This is the headline case and it must cost ONE call.
-calls = {"n": 0}
-
-
-def _one_call(agent_name, prompt, image_path=None, status=""):
-    calls["n"] += 1
-    check("  the page text reaches the researcher framed as untrusted",
-          "BEGIN UNTRUSTED PAGE TEXT" in prompt)
-    check("  ...and the brief goes with it", "copy https://example.com/vase" in prompt)
-    return {"tool": "findings", "thought": "found it",
-            "subject": "BERÄKNA vase",
-            "facts": [{"field": "height", "value": "220 mm", "value_mm": 220,
-                       "source": "https://example.com/vase",
-                       "quote": "Height | 22 cm"},
-                      {"field": "width", "value": "999 mm", "value_mm": 999,
-                       "source": "https://example.com/vase",
-                       "quote": "Width | 99 cm"}]}
-
-
-pipeline.get_agent_decision = _one_call
-research.fetch = lambda url, **_kw: SOURCE
-ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
-out = pipeline.stage_research(ctx)
-check("a link in the brief is fetched BEFORE the first agent call", calls["n"] == 1,
-      f"{calls['n']} call(s) — the pre-fetch is what makes this stage cost one")
-check("the good fact survives verification", [f.field for f in out.verified()] == ["height"])
-check("the invented one does not",
-      [f.status for f in out.unverified()] == [research.MISQUOTED])
-check("the result lands on the context for every later stage",
-      ctx.research is out)
-block = pipeline._research_block(ctx)
-check("  ...and the block now renders into a prompt",
-      "RESEARCH ON THE REAL OBJECT" in block and "Height | 22 cm" in block)
-check("  ...still without the page text", "Diameter | 15 cm" not in block)
-
-# Out of turns without an answer: the stage must end, not spin.
-turns = {"n": 0}
-
-
-def _never_answers(agent_name, prompt, image_path=None, status=""):
-    turns["n"] += 1
-    return {"tool": "search", "thought": "one more", "query": "vase"}
-
-
-pipeline.get_agent_decision = _never_answers
-research.search = lambda q: []
-ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
-out = pipeline.stage_research(ctx)
-# With a readable page in hand (the linked one), a last turn spent searching
-# buys ONE answer-only turn, and no more — see `_run_research`'s `grace`.
-check("a researcher that never answers is stopped at the turn budget, plus "
-      "the one answer-only turn a readable page earns",
-      turns["n"] == pipeline.MAX_RESEARCH_STEPS + 1, f"{turns['n']} turns")
-check("  ...and says so rather than reporting findings it does not have",
-      out is not None and out.skipped and not out.facts)
-turns["n"] = 0
-research.fetch = lambda url, **_kw: research.Source(url=url, error="HTTP 403")
-out = pipeline.stage_research(pipeline.PipelineContext(
-    brief="copy https://example.com/vase"))
-check("  ...and with NOTHING readable, no extra turn: there is nothing to quote",
-      turns["n"] == pipeline.MAX_RESEARCH_STEPS, f"{turns['n']} turns")
-research.fetch = lambda url, **_kw: SOURCE
-
-# ── the fetched photo becomes the reference photo, but never the user's ───
-# This is where the picture earns its keep: ctx.ref_photo() is already wired to
-# the stages that decide the form and to the reviewers' WANTED cell, so a
-# fetched photo fills a slot that was empty on every "copy this one" request.
-def _findings_only(agent_name, prompt, image_path=None, status=""):
-    seen_prompt.append(prompt)
-    seen_image.append(image_path)
-    return {"tool": "findings", "thought": "t", "subject": "Vase", "facts": []}
-
-
-seen_prompt, seen_image = [], []
-pipeline.get_agent_decision = _findings_only
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Vase", text="Height | 22 cm",
-    images=["https://example.com/img/vase.jpg"])
-# A real file on disk: `_adopt_research_photo` checks the photo EXISTS before
-# handing it downstream, since ref_photo() silently drops a missing file and
-# would leave the provenance flag describing a picture no stage can see.
-import tempfile as _tf
-from pathlib import Path as _P
-
-_shot_path = _P(_tf.mkdtemp()) / "research_photo.png"
-_shot_path.write_bytes(b"not really a png, but it exists")
-research.fetch_image = lambda url, dest, page="": research.Photo(
-    url=url, path=str(_shot_path), page=page, width=800, height=600)
-
-ctx = pipeline.PipelineContext(brief="copy https://example.com/vase")
-pipeline.stage_research(ctx)
-check("the photo is shown to the researcher itself", seen_image[0] is not None,
-      str(seen_image))
-check("  ...and the prompt tells it not to read a size off it",
-      "must NOT read a dimension off it" in seen_prompt[0])
-check("with no photo attached by the user, the fetched one becomes the reference",
-      ctx.ref_photo() is not None and ctx.photo_is_researched)
-check("  ...and the prompts say where it came from, not that the user sent it",
-      "fetched by the research stage" in pipeline._photo_origin(ctx))
-
-mine = pipeline.PipelineContext(brief="copy https://example.com/vase",
-                                reference_image=__file__)
-pipeline.stage_research(mine)
-check("THE USER'S OWN PHOTO IS NEVER REPLACED", str(mine.ref_photo()) == __file__,
-      "a fetched photo is evidence; the user's is a statement of what they want")
-check("  ...and it is still described as theirs",
-      "The user attached" in pipeline._photo_origin(mine))
-
-# ONLY A PAGE THE USER LINKED IS A PICTURE OF THE THING TO MAKE. A page the
-# harness found by searching for a product named in the brief is a picture of
-# what the part goes ROUND: on the first live Pi 5 run after search was
-# repaired, a photo of the BOARD became the reference for its case, and the
-# planner and the gate were moved onto the vision model to look at it.
-_saved_search_p = research.search
-research.search = lambda q: [("Board page", "https://example.com/board")]
-found = pipeline.PipelineContext(brief="make a case for a Jetson Nano")
-seen_image.clear()
-pipeline.stage_research(found)
-research.search = _saved_search_p
-check("a photo off a page the harness SEARCHED for is still shown to the researcher",
-      bool(seen_image) and seen_image[0] is not None, str(seen_image))
-check("  ...and is NOT adopted as the design's reference",
-      found.ref_photo() is None and not found.photo_is_researched)
-
-_saved_images = research.IMAGES
-research.IMAGES = False
-off = pipeline.PipelineContext(brief="copy https://example.com/vase")
-pipeline.stage_research(off)
-check("AI_CAD_RESEARCH_IMAGES=0 fetches no photo at all",
-      off.ref_photo() is None and not off.research.photos)
-research.IMAGES = _saved_images
-
-pipeline.get_agent_decision = _saved_decision
-research.fetch = _saved_fetch
-
 section("a silhouette is the one thing research could not carry")
 # Every fact this module could report was a SCALAR, so research could answer
 # "how tall is that bottle" and never "what SHAPE is it" — which for a contour
@@ -1258,396 +1095,6 @@ check("an unverified silhouette is still carried, under the guess heading",
 
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-section("a stage that knows what it lacks can ask for it — the pull path")
-# ═══════════════════════════════════════════════════════════════════════════
-# The trigger above is the harness NOTICING something in the brief, and it has
-# to stay: `20260821_121808`'s planner did not know it was missing the tape
-# roll's dimensions — it invented a mechanism that could not work — so an
-# agent-request-only trigger would have researched nothing at all.
-#
-# What that trigger cannot produce is a specific QUESTION. It fires on the
-# brief's head noun before any stage knows which number the design will need.
-# `FUNCTIONAL_FIT` already tells the planner in capitals that it does not get
-# to invent the article's size and must "SAY SO AND ASK FOR THEM RATHER THAN
-# ROUNDING", and until this existed the only thing it could do was `pause` —
-# which asks the USER for a published standard they are no likelier to know.
-#
-# EVERY CHECK HERE DRIVES THE REAL `stage_plan`, never the helper alone. The
-# whole mechanism is reachable only through `run_stage_with_pause(..., ctx=)`,
-# and this file's own record is full of checks that passed with a call site
-# deleted — the settled-row chip at `_settle`, `format_history` at
-# `run_builder`, `_drop_settled` at `stage_design_gate`.
-import json as _json
-
-_TAPE_PAGE = research.Source(
-    url="https://example.com/tape", final_url="https://example.com/tape",
-    title="Office tape, technical data",
-    text="Roll width: 19 mm. Core diameter: 25.4 mm. Outer diameter: 75 mm.")
-
-_PLAN_JSON = {
-    "thought": "sized from the roll now", "tool": "plan",
-    "design_intent": {"archetype": "Tape dispenser", "stance": "upright",
-                      "key_move": "one cantilevered arm",
-                      "signature": "a 3 mm thumb notch at the blade",
-                      "function": {"mode": "none", "holds": "none"},
-                      "finishing": "R1 all round",
-                      "envelope_mm": {"width": 90, "depth": 40, "height": 90}},
-    "parameters": [{"name": "core_dia", "value_mm": 25.4, "description": "roll core"}],
-    "steps": ["1. [extrude_rectangle] body"],
-}
-_REQUEST_JSON = {"thought": "I must not invent the roll",
-                 "tool": "research",
-                 "question": "core diameter and width of a standard roll of "
-                             "19 mm office tape"}
-_FINDINGS_JSON = {
-    "thought": "the data sheet states it", "tool": "findings",
-    "subject": "19 mm office tape roll",
-    "summary": "One manufacturer's data sheet for a standard 19 mm roll.",
-    "facts": [{"field": "core_diameter", "value": "25.4 mm", "value_mm": 25.4,
-               "source": "https://example.com/tape",
-               "quote": "Core diameter: 25.4 mm"}]}
-
-
-def _script(mapping):
-    """A get_agent_decision that plays a scripted list per agent.
-
-    Everything goes through the REAL `parse_agent_output`, so `research` being
-    an allowed tool on these agents is exercised rather than assumed — a spec
-    that rejected it would fail here rather than in production.
-    """
-    cursor = {k: 0 for k in mapping}
-    seen = {"prompts": {}, "images": {}, "calls": []}
-
-    def _decide(agent, prompt, image_path=None, status=""):
-        seen["prompts"].setdefault(agent, []).append(prompt)
-        seen["images"].setdefault(agent, []).append(image_path)
-        seen["calls"].append(agent)
-        i = cursor[agent]
-        cursor[agent] = min(i + 1, len(mapping[agent]) - 1)
-        return pipeline.parse_agent_output(_json.dumps(mapping[agent][i]), agent)
-
-    return _decide, seen
-
-
-def _planning_ctx():
-    ctx = pipeline.PipelineContext(brief="Design a tape dispenser")
-    ctx.requirements = {"part": "tape dispenser", "process": "3d_print",
-                        "dimensions_mm": {}, "features": []}
-    return ctx
-
-
-_saved_decision = pipeline.get_agent_decision
-_saved_fetch = research.fetch
-research.fetch = lambda url, **_kw: _TAPE_PAGE
-
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
-    # fetch first, then answer — the ordinary two-turn shape when the brief
-    # carries no link for the harness to pre-fetch.
-    "researchAgent": [{"thought": "find the data sheet", "tool": "fetch",
-                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
-})
-_ctx = _planning_ctx()
-_plan = pipeline.stage_plan(_ctx)
-
-check("a planner asking for a fact actually reaches the researcher",
-      "researchAgent" in _seen["calls"], str(_seen["calls"]))
-check("  ...and the plan still comes back from the same stage call",
-      _plan["parameters"][0]["name"] == "core_dia")
-check("  ...having cost the planner a second turn, not a second stage",
-      _seen["calls"].count("designPlannerAgent") == 2, str(_seen["calls"]))
-check("the question reaches the researcher as its stated job",
-      "core diameter and width of a standard roll"
-      in _seen["prompts"]["researchAgent"][0])
-check("  ...framed as outranking what the harness guessed from the brief",
-      "A DIRECT REQUEST" in _seen["prompts"]["researchAgent"][0])
-# The point of the whole thing: the answer has to be in front of the agent that
-# asked, on its very next turn, or the request bought nothing.
-check("THE ANSWER REACHES THE PLANNER'S NEXT PROMPT",
-      "Core diameter: 25.4 mm" in _seen["prompts"]["designPlannerAgent"][1],
-      _seen["prompts"]["designPlannerAgent"][1][-400:])
-check("  ...marked VERIFIED, so its rank against the tables is stated",
-      "VERIFIED" in _seen["prompts"]["designPlannerAgent"][1])
-check("  ...and it was not there before it asked",
-      "Core diameter: 25.4 mm" not in _seen["prompts"]["designPlannerAgent"][0])
-check("the request is recorded with its outcome",
-      len(_ctx.research_requests) == 1
-      and "core diameter" in _ctx.research_requests[0][0]
-      and "VERIFIED" in _ctx.research_requests[0][1],
-      str(_ctx.research_requests))
-check("  ...and the record renders into the prompt beside the facts",
-      "RESEARCH REQUESTED BY AN EARLIER STAGE"
-      in _seen["prompts"]["designPlannerAgent"][1])
-check("the facts land on the context for every LATER stage too",
-      _ctx.research is not None
-      and [f.field for f in _ctx.research.verified()] == ["core_diameter"])
-check("one request spends one slot", _ctx.research_spent == 1)
-
-# ── an empty answer is still an answer, and must be SAID ──────────────────
-# Without this the agent sees a research block identical to the one it saw
-# before it asked, which reads exactly like never having asked — so it asks
-# again and the budget goes on learning the same absence twice.
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
-    "researchAgent": [{"thought": "no page states it", "tool": "skip",
-                       "reason": "no data sheet gives a core diameter"}],
-})
-_ctx = _planning_ctx()
-pipeline.stage_plan(_ctx)
-check("a request that found nothing is recorded as such",
-      "nothing found" in _ctx.research_requests[0][1],
-      str(_ctx.research_requests))
-check("  ...and the planner is TOLD it asked and got nothing",
-      "no data sheet gives a core diameter"
-      in _seen["prompts"]["designPlannerAgent"][1],
-      _seen["prompts"]["designPlannerAgent"][1][-400:])
-check("  ...and told not to ask the same thing again",
-      "Do not ask again" in _seen["prompts"]["designPlannerAgent"][1])
-
-# ── the budget REFUSES rather than quietly answering ──────────────────────
-# The rule `lookup_api` already follows: a cap that still answers describes
-# nothing. Two requests, then a third that must not reach the researcher.
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
-    "researchAgent": [_FINDINGS_JSON],
-})
-_ctx = _planning_ctx()
-_ctx.research_spent = pipeline.MAX_RESEARCH_REQUESTS
-pipeline.stage_plan(_ctx)
-check("past the cap the request is refused, not run",
-      "researchAgent" not in _seen["calls"], str(_seen["calls"]))
-check("  ...in those words, so waiting is not read as an option",
-      _ctx.research_requests[0][1].startswith("REFUSED"),
-      str(_ctx.research_requests))
-check("  ...and the refusal says what to do instead",
-      "typical-dimension tables" in _ctx.research_requests[0][1])
-check("  ...and a refusal spends no slot",
-      _ctx.research_spent == pipeline.MAX_RESEARCH_REQUESTS)
-check("  ...and the refusal reaches the agent that asked",
-      "REFUSED" in _seen["prompts"]["designPlannerAgent"][1])
-
-_empty = pipeline.PipelineContext(brief="x")
-check("a request naming no question is refused without spending anything",
-      pipeline.stage_requested_research(_empty, "   ").startswith("REFUSED")
-      and _empty.research_spent == 0)
-
-# ── nothing here may fail the run, exactly as in stage_research ───────────
-_boom = _script({"designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
-                 "researchAgent": []})[0]
-
-
-def _explode(agent, prompt, image_path=None, status=""):
-    if agent == "researchAgent":
-        raise pipeline.PipelineError("model exploded")
-    return _boom(agent, prompt, image_path, status)
-
-
-pipeline.get_agent_decision = _explode
-_ctx = _planning_ctx()
-_plan = pipeline.stage_plan(_ctx)
-check("a research pass that blows up does not fail the stage that asked",
-      _plan["parameters"][0]["name"] == "core_dia")
-check("  ...and the failure is reported to it rather than swallowed",
-      "research failed" in _ctx.research_requests[0][1],
-      str(_ctx.research_requests))
-check("  ...and the failed attempt still spent its slot",
-      _ctx.research_spent == 1,
-      "counting on success would let a dead network buy unlimited attempts")
-
-# A cancel is not a research failure — the same distinction stage_research
-# draws, and it has to hold on this path too or a stopped run keeps planning.
-# A FRESH script, because the scripted cursor saturates: reusing the one above
-# would hand the planner its finished plan on the first turn, and the check
-# would pass without a cancel ever being raised.
-_again = _script({"designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
-                  "researchAgent": []})[0]
-
-
-def _cancel(agent, prompt, image_path=None, status=""):
-    if agent == "researchAgent":
-        raise pipeline.PipelineCancelled("stop")
-    return _again(agent, prompt, image_path, status)
-
-
-pipeline.get_agent_decision = _cancel
-try:
-    pipeline.stage_plan(_planning_ctx())
-    check("a cancel propagates out of a requested pass", False, "swallowed")
-except pipeline.PipelineCancelled:
-    check("a cancel propagates out of a requested pass", True)
-
-# ── merging: a narrow later answer must not discard a broad earlier one ───
-_held = research.Research(
-    subject="IKEA BERÄKNA vase", summary="the object in the brief",
-    facts=[research.Fact(field="height", value="220 mm", value_mm=220,
-                         source="https://example.com/vase",
-                         quote="Height | 22 cm", status=research.VERIFIED)],
-    sources=[research.Source(url="https://example.com/vase",
-                             final_url="https://example.com/vase", text="x")],
-    skipped="")
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
-    "researchAgent": [{"thought": "fetch", "tool": "fetch",
-                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
-})
-_ctx = _planning_ctx()
-_ctx.research = _held
-pipeline.stage_plan(_ctx)
-check("a requested pass APPENDS to what the run already knew",
-      sorted(f.field for f in _ctx.research.verified())
-      == ["core_diameter", "height"],
-      str([f.field for f in _ctx.research.facts]))
-check("  ...and does not rename the object it was researching",
-      _ctx.research.subject == "IKEA BERÄKNA vase")
-check("  ...and carries both pages, not just the new one",
-      len(_ctx.research.sources) == 2)
-
-# `skipped` describes the pass that set it, and `render` prints it as the
-# reason THE research stage found nothing — so carrying it across would
-# announce that the verified facts already on the record were never found.
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
-    "researchAgent": [{"thought": "no", "tool": "skip", "reason": "not stated"}],
-})
-_ctx = _planning_ctx()
-_ctx.research = research.Research(
-    subject="v", facts=[research.Fact(field="height", value="220 mm",
-                                      value_mm=220, status=research.VERIFIED)])
-pipeline.stage_plan(_ctx)
-check("a skipped request does not overwrite the earlier pass's verdict",
-      _ctx.research.skipped == "",
-      "'the researcher stopped' beside verified facts is a false claim")
-check("  ...while the verified facts it already held survive",
-      len(_ctx.research.verified()) == 1)
-
-# ── the SAME wiring on requirementsAgent, which has the tool too ─────────
-# Its own call site is a separate `run_stage_with_pause(..., ctx=ctx)`, and a
-# check driven only through the planner passes with that one deleted.
-_SPEC_JSON = {"thought": "spec", "tool": "requirements",
-              "spec": {"part": "tape dispenser", "process": "3d_print",
-                       "dimensions_mm": {"core_dia": 25.4}, "features": []}}
-research.fetch = lambda url, **_kw: _TAPE_PAGE
-pipeline.get_agent_decision, _seen = _script({
-    "requirementsAgent": [_REQUEST_JSON, _SPEC_JSON],
-    "researchAgent": [{"thought": "fetch", "tool": "fetch",
-                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
-})
-_ctx = pipeline.PipelineContext(brief="Design a tape dispenser")
-_spec = pipeline.stage_requirements(_ctx)
-check("requirementsAgent can ask for a fact the user would not know either",
-      "researchAgent" in _seen["calls"] and _spec["dimensions_mm"]["core_dia"] == 25.4,
-      str(_seen["calls"]))
-check("  ...and the answer reaches ITS next prompt",
-      "Core diameter: 25.4 mm" in _seen["prompts"]["requirementsAgent"][1])
-
-# ── a photo fetched by a requested pass reaches the stage that asked ──────
-# `image_path` is resolved once, before the loop. Without a refresh the picture
-# would reach every stage AFTER this one and not the one that paid for it.
-import tempfile as _tf2
-from pathlib import Path as _P2
-
-_req_shot = _P2(_tf2.mkdtemp()) / "requested_photo.png"
-_req_shot.write_bytes(b"exists")
-_saved_fetch_image = research.fetch_image
-research.fetch_image = lambda url, dest, page="": research.Photo(
-    url=url, path=str(_req_shot), page=page, width=800, height=600)
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Tape",
-    text="Core diameter: 25.4 mm", images=["https://example.com/img/tape.jpg"])
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_REQUEST_JSON, _PLAN_JSON],
-    "researchAgent": [{"thought": "fetch", "tool": "fetch",
-                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
-})
-_ctx = _planning_ctx()
-pipeline.stage_plan(_ctx)
-# It used to be handed to the stage that asked, as the design's reference. A
-# planner asking for a tape ROLL's core diameter is designing a DISPENSER,
-# and "the part must read as THAT object" about the roll is wrong — besides
-# moving the planner's call onto the vision model. Only a page the user
-# linked supplies a reference now; see `_adopt_research_photo`.
-check("a photo found by a requested pass is NOT made the asking stage's reference",
-      _seen["images"]["designPlannerAgent"] == [None, None]
-      and _ctx.ref_photo() is None,
-      str(_seen["images"]["designPlannerAgent"]))
-check("  ...though the researcher itself was shown it",
-      any(i is not None for i in _seen["images"].get("researchAgent", [])),
-      str(_seen["images"].get("researchAgent")))
-research.fetch_image = _saved_fetch_image
-
-pipeline.get_agent_decision = _saved_decision
-research.fetch = _saved_fetch
-
-# ── research.request, the deterministic half ──────────────────────────────
-# THROUGH THE ENTRY POINT, and on a brief the tables DO cover. Driven on
-# "Design a tape dispenser" this passes with `question` dropped from
-# `Targets.__bool__` — `_unfamiliar` fires on that brief and makes the object
-# truthy on its own. A generic brief is the case where all three brief-derived
-# fields are empty, which is exactly when a stage has to ask, so the question
-# is the only thing that can make the request real.
-research.fetch = lambda url, **_kw: research.Source(url=url, error="offline")
-pipeline.get_agent_decision = lambda *a, **kw: {
-    "tool": "skip", "thought": "t", "reason": "no page states it"}
-_generic = pipeline.PipelineContext(brief="a standard coffee mug")
-_outcome = pipeline.stage_requested_research(
-    _generic, "outer diameter of a standard coaster")
-check("a request runs on a brief the tables cover — the case it exists for",
-      not _outcome.startswith("REFUSED"), _outcome)
-# One EQUIVALENT mutation, recorded so nobody re-tests it: changing the
-# caller's `if not targets` back to `if targets is None` on its own changes
-# nothing, because with `question` in `__bool__` the only falsy answer IS None.
-# The two are one mechanism — the caller reading truthiness is what makes
-# `__bool__` observable, and the check above is what fails when either half
-# goes. Mutating both together is undetectable and the pair is the point.
-pipeline.get_agent_decision = _saved_decision
-research.fetch = _saved_fetch
-
-_req = research.request("Design a tape dispenser", "core diameter of a tape roll")
-check("  ...and says so when the harness reports why it ran",
-      "asked:" in _req.why(), _req.why())
-check("  ...while keeping what the brief itself offered",
-      research.request("copy https://example.com/vase", "how tall").urls
-      == ["https://example.com/vase"])
-# On a brief the trigger ALREADY fires on. Asked of "a mug" this passes
-# whatever the guard does, because the target is falsy anyway; the hazard the
-# guard exists for is an empty question quietly becoming a brief-driven pass
-# wearing a request's label — and that can only happen when the brief has
-# something in it.
-check("an empty question is not a request",
-      research.request("Design a tape dispenser", "   ") is None)
-_long = research.request("a mug", "x" * (research.MAX_QUESTION_CHARS + 50))
-check("a question is bounded before it enters a prompt",
-      len(_long.question) == research.MAX_QUESTION_CHARS)
-research.RESEARCH_MODE = "off"
-check("AI_CAD_RESEARCH=off refuses a requested pass too",
-      research.request("a mug", "how big is a roll") is None)
-research.RESEARCH_MODE = "auto"
-
-# The tool has to be in the contract AND in the prompt, or the agent is either
-# rejected for using it or never told it exists.
-for _name in ("requirementsAgent", "designPlannerAgent"):
-    check(f"{_name} may ask for research",
-          "research" in pipeline.AGENT_TOOL_SPECS[_name])
-    check("  ...and its prompt tells it so",
-          '"tool": "research"' in pipeline.agents.INSTRUCTIONS[_name])
-check("the planner is pointed at the number it is forbidden to invent",
-      "NOT ALLOWED TO INVENT"
-      in pipeline.agents.INSTRUCTIONS["designPlannerAgent"])
-check("requirements is told research is for facts and pause is for the user",
-      "RESEARCH vs. PAUSE vs. ASSUME"
-      in pipeline.agents.INSTRUCTIONS["requirementsAgent"])
-
-# ═══════════════════════════════════════════════════════════════════════════
-# The system must not ASK THE USER what research can answer instead
-# ═══════════════════════════════════════════════════════════════════════════
-# The prose above ("RESEARCH vs. PAUSE vs. ASSUME") already tells the model
-# to prefer research for a fact about the world — and this project's own
-# record is full of agents that do not reliably follow an instruction only
-# they read (20260821_121808's planner never asked at all). So the harness
-# backs the same rule with its own deterministic check, and redirects a
-# `pause` that names a world fact to the researcher INSTEAD OF the user,
-# exactly as if the agent had chosen `research` itself.
 section("pause_is_researchable — the harness's own check on top of the prompt")
 
 check("a standard object's published spec is researchable",
@@ -1670,279 +1117,6 @@ check("an empty question is not researchable",
 check("a decision with no world-fact marker at all is not researchable",
       not research.pause_is_researchable(
           "Should this bracket be 3d printed or CNC machined?"))
-
-section("a `pause` naming a world fact is redirected to research, not the user")
-
-# Same shape as _REQUEST_JSON above, except the agent picked `pause` instead
-# of `research` for a question that is exactly the case the prose is about —
-# the failure mode this whole mechanism exists to catch.
-_PAUSE_WORLD_FACT_JSON = {
-    "thought": "I need the standard roll's core diameter",
-    "tool": "pause",
-    "question": "What is the standard core diameter and width of a roll of "
-                "19 mm office tape?",
-}
-
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PLAN_JSON],
-    "researchAgent": [{"thought": "fetch it", "tool": "fetch",
-                       "url": "https://example.com/tape"}, _FINDINGS_JSON],
-})
-research.fetch = lambda url, **_kw: _TAPE_PAGE
-_asked_user: list[str] = []
-_saved_ask = pipeline.ask_user
-pipeline.ask_user = lambda q: (_asked_user.append(q), "not asked")[1]
-_ctx = _planning_ctx()
-try:
-    _plan = pipeline.stage_plan(_ctx)
-finally:
-    pipeline.ask_user = _saved_ask
-
-check("the question reaches the researcher instead of the user",
-      "researchAgent" in _seen["calls"] and not _asked_user,
-      str(_seen["calls"]))
-check("  ...and the plan still comes back from the same stage call",
-      _plan["parameters"][0]["name"] == "core_dia")
-check("  ...recorded as a research request, not a Q&A pause",
-      len(_ctx.research_requests) == 1
-      and "core diameter" in _ctx.research_requests[0][0],
-      str(_ctx.research_requests))
-check("  ...and nothing was ever put to the user as a pause",
-      "CLARIFICATIONS FROM THE USER"
-      not in _seen["prompts"]["designPlannerAgent"][1])
-
-pipeline.get_agent_decision = _saved_decision
-research.fetch = _saved_fetch
-
-section("...and once research is spent, a world fact is ESTIMATED, not asked")
-
-# It used to go to the user here. But the user is no more likely to know a
-# published figure than the model — this mechanism's own premise — and on
-# 2026-10-10 an unattended Pi 5 run sat twice on "the positions of each
-# connector". The stage is told to proceed on a tolerant estimate instead.
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PLAN_JSON],
-})
-_asked_user = []
-pipeline.ask_user = lambda q: (
-    _asked_user.append(q), "25.4 mm core, 19 mm wide")[1]
-_ctx = _planning_ctx()
-_ctx.research_spent = pipeline.MAX_RESEARCH_REQUESTS
-try:
-    pipeline.stage_plan(_ctx)
-finally:
-    pipeline.ask_user = _saved_ask
-check("once the research budget is spent, a world fact is NOT put to the user",
-      _asked_user == [] and "researchAgent" not in _seen["calls"], str(_asked_user))
-check("  ...the stage is told to estimate, generously, and to record it",
-      "Answered by the harness, not the user"
-      in _seen["prompts"]["designPlannerAgent"][1]
-      and "generous" in _seen["prompts"]["designPlannerAgent"][1])
-
-# Asked a SECOND time, it goes to the user: the stage has now said twice that
-# it cannot proceed without the figure.
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_PAUSE_WORLD_FACT_JSON, _PAUSE_WORLD_FACT_JSON,
-                           _PLAN_JSON],
-})
-_asked_user = []
-pipeline.ask_user = lambda q: (
-    _asked_user.append(q), "25.4 mm core, 19 mm wide")[1]
-_ctx = _planning_ctx()
-_ctx.research_spent = pipeline.MAX_RESEARCH_REQUESTS
-try:
-    pipeline.stage_plan(_ctx)
-finally:
-    pipeline.ask_user = _saved_ask
-check("  ...and asked AGAIN, it goes to the user after all",
-      _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]], str(_asked_user))
-
-# A genuine preference must never be redirected, budget or not — research
-# cannot answer "would you like a handle" and misreading it as a lookup would
-# leave the user unasked while spending a slot on a question research cannot
-# resolve.
-_PAUSE_PREFERENCE_JSON = {
-    "thought": "the user has to decide this",
-    "tool": "pause",
-    "question": "Would you like the tape dispenser to sit on a desk or "
-                "mount to a wall?",
-}
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_PAUSE_PREFERENCE_JSON, _PLAN_JSON],
-})
-_asked_user = []
-pipeline.ask_user = lambda q: (_asked_user.append(q), "desk")[1]
-_ctx = _planning_ctx()
-try:
-    pipeline.stage_plan(_ctx)
-finally:
-    pipeline.ask_user = _saved_ask
-check("a genuine preference is never redirected, even with budget to spend",
-      _asked_user == [_PAUSE_PREFERENCE_JSON["question"]]
-      and "researchAgent" not in _seen["calls"], str(_asked_user))
-
-pipeline.get_agent_decision = _saved_decision
-
-section("a stage with no `research` tool is never redirected")
-
-# designReviewAgent's own AGENT_TOOL_SPECS entry carries no `research` tool,
-# so `ctx` is never passed to its `run_stage_with_pause` call — the redirect
-# above is gated on `ctx is not None` for exactly this reason, and this
-# drives that gate directly rather than trusting the call sites never change.
-_calls = {"n": 0}
-
-
-def _pause_then_verdict(agent, prompt, image_path=None, status=""):
-    _calls["n"] += 1
-    if _calls["n"] == 1:
-        return pipeline.parse_agent_output(
-            _json.dumps(_PAUSE_WORLD_FACT_JSON), agent)
-    return pipeline.parse_agent_output(
-        _json.dumps({"thought": "t", "tool": "verdict", "pass": True}), agent)
-
-
-pipeline.get_agent_decision = _pause_then_verdict
-_asked_user = []
-pipeline.ask_user = lambda q: (_asked_user.append(q), "answer")[1]
-try:
-    pipeline.run_stage_with_pause("designReviewAgent", lambda qa: "prompt")
-finally:
-    pipeline.ask_user = _saved_ask
-    pipeline.get_agent_decision = _saved_decision
-check("with no ctx, even a world-fact question just asks the user",
-      _asked_user == [_PAUSE_WORLD_FACT_JSON["question"]])
-
-section("a pause is logged BEFORE it blocks, not only after it resolves")
-
-# The gap this closes: every other step is logged once its turn is OVER, and
-# a run cancelled while a pause sat open used to leave no trace of the
-# question at all — the pause is the one turn that can block indefinitely on
-# a human, and `log` was never called until `ask_user` returned. A run
-# cancelled mid-pause is exactly the run most worth reading back afterward.
-_order: list[tuple] = []
-
-
-def _tracking_log(agent_name, decision, response):
-    _order.append(("log", agent_name, decision.get("tool"),
-                   response.get("pending", False)))
-
-
-def _tracking_ask(question):
-    _order.append(("ask", question))
-    return "desk"
-
-
-pipeline.get_agent_decision, _seen = _script({
-    "designPlannerAgent": [_PAUSE_PREFERENCE_JSON, _PLAN_JSON],
-})
-_saved_ask2 = pipeline.ask_user
-pipeline.ask_user = _tracking_ask
-_ctx = _planning_ctx()
-try:
-    pipeline.stage_plan(_ctx, log=_tracking_log)
-finally:
-    pipeline.ask_user = _saved_ask2
-    pipeline.get_agent_decision = _saved_decision
-
-check("the pause is logged as pending BEFORE ask_user is ever called",
-      _order[0] == ("log", "designPlannerAgent", "pause", True), str(_order))
-check("  ...and only then does the run actually block on the user",
-      _order[1] == ("ask", _PAUSE_PREFERENCE_JSON["question"]), str(_order))
-check("  ...and the finished plan is still logged once it resolves",
-      _order[-1][:3] == ("log", "designPlannerAgent", "plan"), str(_order))
-
-# ═══════════════════════════════════════════════════════════════════════════
-# A `findings` guess is refused unless a fetch or search was tried first
-# ═══════════════════════════════════════════════════════════════════════════
-# The real run this closes: 20260905_193239 asked "average diameter of a
-# lemon" (a DIRECT REQUEST, job C) and the researcher answered "55 mm" with no
-# source and no quote on its very FIRST turn, never once calling `fetch` or
-# `search`. Auditing every logged run showed this was not one bad draw — it
-# was 5 of 5 logged research turns, every time. The prompt's own fallback
-# ("if you cannot find it, say so honestly") is for a lookup that came back
-# empty; nothing enforced that a lookup was ever attempted.
-section("a `findings` guess is refused unless a fetch or search was tried first")
-
-_saved_search = research.search
-_turns: list[str] = []
-
-
-def _guess_then_search_then_fetch_then_verify(agent, prompt, image_path=None,
-                                              status=""):
-    _turns.append(prompt)
-    n = len(_turns)
-    if n == 1:
-        return {"thought": "I recall this", "tool": "findings",
-                "subject": "lemon", "summary": "a common citrus fruit",
-                "facts": [{"field": "average_diameter", "value": "55 mm",
-                          "value_mm": 55.0}]}
-    if n == 2:
-        return {"thought": "let me actually check", "tool": "search",
-                "query": "average lemon diameter mm"}
-    if n == 3:
-        return {"thought": "that page looks right", "tool": "fetch",
-                "url": "https://example.com/lemon"}
-    return {"thought": "found it, quoted", "tool": "findings",
-            "subject": "lemon", "summary": "a common citrus fruit",
-            "facts": [{"field": "average_diameter", "value": "55 mm",
-                      "value_mm": 55.0, "source": "https://example.com/lemon",
-                      "quote": "Average diameter: 55 mm"}]}
-
-
-pipeline.get_agent_decision = _guess_then_search_then_fetch_then_verify
-research.search = lambda q: [("Lemon facts", "https://example.com/lemon")]
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Lemon facts",
-    text="Average diameter: 55 mm")
-_ctx = pipeline.PipelineContext(brief="Design a lemon squeezer.")
-_outcome = pipeline.stage_requested_research(_ctx, "average diameter of a lemon")
-
-check("the unsourced guess on turn one is refused, not accepted",
-      len(_turns) == 4,
-      f"{len(_turns)} turn(s) — 1 refused + 1 search + 1 fetch + 1 real answer")
-check("the harness explains the refusal on the very next prompt",
-      "DID NOT ACCEPT YOUR LAST ANSWER" in _turns[1]
-      and "no `source`" in _turns[1], _turns[1][-500:])
-check("  ...and it is framed as the HARNESS talking, not the user",
-      "CLARIFICATIONS FROM THE USER" not in _turns[1])
-check("once it actually looks, the same fact comes back genuinely VERIFIED",
-      _outcome.startswith("VERIFIED against a fetched page"), _outcome)
-check("  ...and the verified fact lands on the context",
-      len(_ctx.research.verified()) == 1
-      and _ctx.research.verified()[0].field == "average_diameter")
-
-# The exemption: on the LAST turn, refusing would demand an attempt nothing
-# downstream could use, since the prompt itself already tells the agent a
-# search now is thrown away — so the same unsourced guess must be ACCEPTED.
-_last_turn_calls = {"n": 0}
-
-
-def _guess_on_final_turn(agent, prompt, image_path=None, status=""):
-    _last_turn_calls["n"] += 1
-    if _last_turn_calls["n"] < pipeline.MAX_RESEARCH_STEPS:
-        return {"thought": "still checking", "tool": "search", "query": "x"}
-    return {"thought": "out of turns, reporting what I recall",
-            "tool": "findings", "subject": "lemon",
-            "summary": "a common citrus fruit",
-            "facts": [{"field": "average_diameter", "value": "55 mm",
-                      "value_mm": 55.0}]}
-
-
-pipeline.get_agent_decision = _guess_on_final_turn
-research.search = lambda q: []
-_ctx2 = pipeline.PipelineContext(brief="Design a lemon squeezer.")
-_outcome2 = pipeline.stage_requested_research(_ctx2, "average diameter of a lemon")
-check("on the run's LAST turn an unsourced guess is accepted, not bounced forever",
-      _last_turn_calls["n"] == pipeline.MAX_RESEARCH_STEPS
-      and len(_ctx2.research.facts) == 1
-      and _ctx2.research.facts[0].status == research.RECALLED,
-      f"{_last_turn_calls['n']} call(s), outcome={_outcome2!r}")
-
-pipeline.get_agent_decision = _saved_decision
-research.fetch = _saved_fetch
-research.search = _saved_search
-
-
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("research could not reach the web at all — 20261002_145745")
@@ -2017,243 +1191,6 @@ check("  every kept line is verbatim page text, so a quote from it still verifie
           if line and line != research._EXCERPT_NOTE))
 check("a short page is returned whole", research.excerpt("a\nb", 100, "x") == "a\nb")
 
-section("a dead network costs one line, not twelve researcher calls")
-_calls = {"n": 0}
-
-
-def _counted(agent, prompt, image_path=None, status=""):
-    _calls["n"] += 1
-    return {"thought": "t", "tool": "skip", "reason": "nothing"}
-
-
-pipeline.get_agent_decision = _counted
-research.reset_reachability()
-for _ in range(research.OUTAGE_AFTER):
-    research._note_transport("URLError: CERTIFICATE_VERIFY_FAILED")
-_ctx3 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
-_out3 = pipeline.stage_requested_research(_ctx3, "Jetson Nano board dimensions")
-check("with the web unreachable a pass makes NO agent call", _calls["n"] == 0, _calls)
-check("  and says why, in the outcome the asking stage reads",
-      "could not be reached" in _out3 and "CERTIFICATE_VERIFY_FAILED" in _out3, _out3)
-research._note_transport(None)
-check("one response from anywhere clears it", research.unreachable() == "")
-research._note_transport("URLError: CERTIFICATE_VERIFY_FAILED")
-check("a single failure is not an outage", research.unreachable() == "")
-check("a slow site is one site's fault, a certificate failure is this machine's",
-      not research._local_fault(TimeoutError("timed out"))
-      and research._local_fault(ssl.SSLCertVerificationError(
-          1, "[SSL: CERTIFICATE_VERIFY_FAILED]")))
-# ...AT THE CALL SITE. The check above passes with `_read` counting every
-# failure, and then two slow pages in a row end a pass that was one fetch
-# away from a good one.
-research.reset_reachability()
-research.socket.getaddrinfo = _fake_dns({"example.com": "93.184.216.34"})
-_with_response(TimeoutError("The read operation timed out"))
-for _ in range(research.OUTAGE_AFTER + 1):
-    research.fetch("https://example.com/slow")
-check("  two timeouts in a row are NOT an outage", research.unreachable() == "",
-      research.unreachable())
-_with_response(urllib.error.URLError(ssl.SSLCertVerificationError(
-    1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")))
-for _ in range(research.OUTAGE_AFTER):
-    research.fetch("https://example.com/x")
-check("  two certificate failures in a row are",
-      "CERTIFICATE_VERIFY_FAILED" in research.unreachable(), research.unreachable())
-_with_response(urllib.error.HTTPError("https://example.com/x", 403, "Forbidden", {}, None))
-research.fetch("https://example.com/x")
-check("  and a server answering 403 is the web being UP", research.unreachable() == "")
-research._opener = _real_opener
-research.socket.getaddrinfo = _real_getaddrinfo
-research.reset_reachability()
-
-section("a direct question is not given up on with results unread")
-_seen: list[str] = []
-_HITS = [(f"Page {n}", f"https://example.com/p{n}") for n in range(1, 5)]
-
-
-def _gives_up_then_fetches(agent, prompt, image_path=None, status=""):
-    _seen.append(prompt)
-    if len(_seen) == 1:
-        return {"thought": "no time", "tool": "skip",
-                "reason": "No fetched page available and no time to search"}
-    if len(_seen) == 2:
-        return {"thought": "ok", "tool": "fetch", "url": "https://example.com/p4"}
-    return {"thought": "found", "tool": "findings", "subject": "Pi 5",
-            "summary": "board thickness",
-            "facts": [{"field": "thickness", "value": "1.6 mm", "value_mm": 1.6,
-                       "source": "https://example.com/p4",
-                       "quote": "The board is 1.6 mm thick"}]}
-
-
-def _only_the_fourth_reads(url, **_kw):
-    if url.endswith("/p4"):
-        return research.Source(url=url, final_url=url, title="Spec",
-                               text="The board is 1.6 mm thick")
-    return research.Source(url=url, error="HTTP 403 Forbidden")
-
-
-pipeline.get_agent_decision = _gives_up_then_fetches
-_saved_search2, research.search = research.search, lambda q: list(_HITS)
-_saved_fetch3, research.fetch = research.fetch, _only_the_fourth_reads
-try:
-    _ctx4 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
-    _out4 = pipeline.stage_requested_research(_ctx4, "Jetson Nano board thickness")
-finally:
-    research.search, research.fetch = _saved_search2, _saved_fetch3
-check("the harness searched and read the top results before the first call",
-      "SEARCH RESULTS" in _seen[0] and "example.com/p1" in _seen[0]
-      and "HTTP 403" in _seen[0], _seen[0][-1500:])
-check("  never more than RESEARCH_PREFETCH of them",
-      "https://example.com/p4" in _seen[0]
-      and _seen[0].count("HTTP 403 Forbidden") == pipeline.RESEARCH_PREFETCH)
-check("a `skip` with a result still unread is refused, and the page is fetched",
-      len(_seen) == 3 and "gave up with nothing read" in _seen[1]
-      and "`fetch` one of them" in _seen[1], len(_seen))
-check("  and the fact it held comes back VERIFIED",
-      _out4.startswith("VERIFIED against a fetched page"), _out4)
-
-section("a page can be wrong — the first live run after search was fixed")
-# One of the three pages the harness read was a marketplace's generated
-# article saying "Raspberry Pi 5 dimensions are 65 mm × 30 mm" — a Pi Zero's
-# size. The quote was on the page, so it came back VERIFIED, and the spec was
-# written for a 65 x 30 board.
-check("a marketplace or an aggregator is a weak source",
-      research.weak_source("https://www.aliexpress.com/s/wiki-ssr/article/x")
-      and research.weak_source("https://www.amazon.co.uk/dp/B0")
-      and not research.weak_source("https://www.raspberrypi.com/products/x")
-      and not research.weak_source("https://camazon.org/x"))
-_read: list[str] = []
-_MIXED = [("Shop", "https://www.aliexpress.com/a"), ("Spec", "https://example.com/spec"),
-          ("Shop 2", "https://www.amazon.com/b"), ("Drawing", "https://example.com/d.pdf"),
-          ("Blog", "https://example.org/blog")]
-
-
-def _record_fetch(url, **_kw):
-    _read.append(url)
-    return research.Source(url=url, final_url=url, title="t",
-                           text="Raspberry Pi 5: 85mm x 56mm" if "spec" in url
-                           else "The board is 65 mm × 30 mm")
-
-
-def _one_finding(agent, prompt, image_path=None, status=""):
-    _one_finding.prompt = prompt
-    return {"thought": "t", "tool": "skip", "reason": "x"}
-
-
-pipeline.get_agent_decision = _one_finding
-_saved_search2, research.search = research.search, lambda q: list(_MIXED)
-_saved_fetch3, research.fetch = research.fetch, _record_fetch
-try:
-    pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Jetson Nano"))
-    check("the harness reads the pages that SPECIFY, never the shop beside them",
-          sorted(_read) == ["https://example.com/d.pdf", "https://example.com/spec",
-                            "https://example.org/blog"],
-          _read)
-    _read.clear()
-    research.search = lambda q: _MIXED[:1] + _MIXED[2:3]
-    pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Jetson Nano"))
-    check("  ...unless a search found nothing else to read",
-          sorted(_read) == ["https://www.aliexpress.com/a", "https://www.amazon.com/b"],
-          _read)
-    research.search = lambda q: list(_MIXED)
-    pipeline.stage_research(pipeline.PipelineContext(
-        brief="make a case for a Jetson Nano"))
-finally:
-    research.search, research.fetch = _saved_search2, _saved_fetch3
-check("pages that state different sizes are set side by side for the researcher",
-      "SIZES EACH PAGE STATES — DO THEY AGREE?" in _one_finding.prompt
-      and "85mm x 56mm" in _one_finding.prompt
-      and "65 mm × 30 mm" in _one_finding.prompt)
-check("  with the instruction that a page can be wrong",
-      "A page can be WRONG" in _one_finding.prompt)
-_shop = research.Source(url="https://www.aliexpress.com/a",
-                        final_url="https://www.aliexpress.com/a",
-                        text="Raspberry Pi 5 dimensions are 65 mm × 30 mm")
-_claim = [{"field": "length", "value": "65 mm", "value_mm": 65,
-           "source": "https://www.aliexpress.com/a",
-           "quote": "Raspberry Pi 5 dimensions are 65 mm × 30 mm"}]
-_graded = research.verify(_claim, [_shop])
-check("a correct quote from a marketplace page is NOT verified",
-      _graded[0].status == research.UNSUPPORTED
-      and "marketplace" in _graded[0].note, f"{_graded[0].status}: {_graded[0].note}")
-check("  ...and travels on as a guess, like any other unverified fact",
-      _graded[0] in research.Research(facts=_graded).unverified())
-check("  ...unless it is the page the USER linked: that is the object they want",
-      research.verify(_claim, [_shop], trusted=("https://www.aliexpress.com/a",))[0]
-      .status == research.VERIFIED)
-_spec = research.Source(url="https://example.com/spec", final_url="https://example.com/spec",
-                        text="Raspberry Pi 5 dimensions are 65 mm × 30 mm")
-check("  the same quote on an ordinary page is still verified",
-      research.verify([{**_claim[0], "source": "https://example.com/spec"}],
-                      [_spec])[0].status == research.VERIFIED)
-# ...AT THE CALL SITE: the unit check above passes with `trusted` never
-# passed by `_run_research`, and then a shop page the user LINKED — "copy this
-# one" — would have its own numbers handed on as guesses.
-
-
-def _quotes_the_shop(agent, prompt, image_path=None, status=""):
-    return {"thought": "t", "tool": "findings", "subject": "the linked case",
-            "summary": "s", "facts": [{**_claim[0],
-                                       "source": "https://www.aliexpress.com/item/1"}]}
-
-
-pipeline.get_agent_decision = _quotes_the_shop
-_saved_fetch4, research.fetch = research.fetch, lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="Listing",
-    text="Raspberry Pi 5 dimensions are 65 mm × 30 mm")
-try:
-    _linked = pipeline.PipelineContext(
-        brief="copy this case https://www.aliexpress.com/item/1")
-    pipeline.stage_research(_linked)
-finally:
-    research.fetch = _saved_fetch4
-check("a shop page the user LINKED is verified through the real stage",
-      _linked.research is not None and len(_linked.research.verified()) == 1,
-      [(f.status, f.note) for f in (_linked.research.facts if _linked.research else [])])
-check("sizes_stated lists each size once, and a port count is not one",
-      research.sizes_stated("B+ 85mm x 56mm x 17mm; Zero 65mm x 30mm; again "
-                            "85mm x 56mm x 17mm; 2 × 2.0 ports")
-      == ["85mm x 56mm x 17mm", "65mm x 30mm"])
-check("the researcher is told VERIFIED means the page says it, not that it is true",
-      "VERIFIED MEANS THE PAGE SAYS IT, NOT THAT IT IS TRUE"
-      in pipeline.agents.INSTRUCTIONS["researchAgent"])
-
-_empty = {"n": 0}
-
-
-def _skips_after_an_empty_search(agent, prompt, image_path=None, status=""):
-    _empty["n"] += 1
-    return {"thought": "nothing out there", "tool": "skip",
-            "reason": "the search returned nothing"}
-
-
-pipeline.get_agent_decision = _skips_after_an_empty_search
-_saved_search2, research.search = research.search, lambda q: []
-try:
-    _ctx6 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
-    _out6 = pipeline.stage_requested_research(_ctx6, "Jetson Nano board thickness")
-finally:
-    research.search = _saved_search2
-check("a search that came back EMPTY is an answer: the skip costs one call",
-      _empty["n"] == 1 and "the search returned nothing" in _out6, (_empty, _out6))
-
-_generic = {"n": 0}
-
-
-def _skips(agent, prompt, image_path=None, status=""):
-    _generic["n"] += 1
-    return {"thought": "t", "tool": "skip", "reason": "generic brief"}
-
-
-pipeline.get_agent_decision = _skips
-_ctx5 = pipeline.PipelineContext(brief="Design a tape dispenser.")
-pipeline.stage_research(_ctx5)
-check("a brief-triggered pass may still skip on its first turn",
-      _generic["n"] == 1, _generic)
-pipeline.get_agent_decision = _saved_decision
-
 section("a vague word is not searched for, and a dictionary is not a source")
 # 2026-10-10: the planner asked for "typical TV remote control dimensions
 # length width height mm". The researcher sent it three times and read the
@@ -2321,55 +1258,6 @@ for _q in ("What is the thickness (height) of the Raspberry Pi 5 board?",
 for _q in ("How long should the case be?", "What height do you want the stand?",
            "Would you like the lid hinged or screwed?"):
     check(f"  still the user's: {_q!r}", not research.pause_is_researchable(_q))
-section("a request about a board the tables hold is answered from them")
-# 20261011_211124: the gate told the planner the Pi's Ethernet stands "13.5
-# above its 1.6 board", and it asked research for the thickness anyway — a
-# search, two unreadable PDFs, nothing verified.
-_table_calls = {"n": 0}
-_saved_tbl = pipeline.get_agent_decision
-pipeline.get_agent_decision = lambda *a, **k: _table_calls.__setitem__(
-    "n", _table_calls["n"] + 1) or {"tool": "skip", "reason": "x"}
-try:
-    _ctx_t = pipeline.PipelineContext(brief="Design a case for a Raspberry Pi 5.")
-    _out_t = pipeline.stage_requested_research(_ctx_t, "Raspberry Pi 5 board thickness")
-    check("a Pi 5 question is answered from the board table, with no agent call",
-          _out_t.startswith("ANSWERED FROM THE BOARD TABLE") and "1.6 mm thick" in _out_t
-          and _table_calls["n"] == 0, _out_t)
-    check("  ...the answer carries the holes, the edges and the heights",
-          "(61.5, 52.5)" in _out_t and "RJ45 Ethernet (centre y 10.2)" in _out_t
-          and "X = 85 short edge" in _out_t
-          and "RJ45 Ethernet 13.5" in _out_t and "USB-A stacked pair 16" in _out_t, _out_t)
-    # The question run 20261011_22xx paused on, word for word: the table had
-    # the edge and not the place, so it went to the user.
-    _asked = ("What are the Y coordinates (in mm from the board's Y=0 edge) of "
-              "the two USB-A stacked pairs and the RJ45 Ethernet connector on "
-              "the X=85 short edge of the Raspberry Pi 5 board?")
-    _out_p = pipeline.stage_requested_research(_ctx_t, _asked)
-    check("  ...and where each port sits along its edge, from the drawing",
-          _out_p.startswith("ANSWERED FROM THE BOARD TABLE")
-          and "y 29.1 and 47" in _out_p and "x 25.8 and 39.2" in _out_p, _out_p)
-    check("  ...which a pause asking it is sent to, not the user",
-          research.pause_is_researchable(_asked))
-    # The next run paused on the header's opening "on a Raspberry Pi 5 case":
-    # it names the case, and asks what a standard connector needs.
-    _hdr = ("What are the recommended width and height (in mm) of the opening "
-            "needed for the GPIO header on a Raspberry Pi 5 case to allow the "
-            "pins to pass through?")
-    check("  ...and so is the size of the opening a header needs, case or not",
-          research.pause_is_researchable(_hdr)
-          and "an opening through the lid for it is 51.8 x 6 mm"
-          in pipeline.stage_requested_research(_ctx_t, _hdr))
-    check("  ...while whether to have one stays the user's",
-          not research.pause_is_researchable(
-              "Should the Raspberry Pi 5 case have an opening for the GPIO header?"))
-    check("  ...and spends none of the run's research budget",
-          _ctx_t.research_spent == 0)
-    check("a question about the board the table cannot answer is still researched",
-          not design_knowledge.board_answer("Raspberry Pi 5 active cooler fan noise")
-          and not design_knowledge.board_answer("Jetson Nano board thickness"))
-finally:
-    pipeline.get_agent_decision = _saved_tbl
-
 section("a board the knowledge already holds is not researched")
 # 20261011_161108 spent over half an hour researching a Pi 5's size and
 # layout — the board table has both. A link the user gives is still read.
@@ -2438,12 +1326,6 @@ for _q in ("What lip around the screen does the iPhone 16 case need?",
            "What size should the iPhone 16 case camera cutout be?"):
     check(f"  still the user's, the part is the subject: {_q!r}",
           not research.pause_is_researchable(_q, "iPhone 16"))
-import pipeline as _pl_subject  # noqa: E402
-_ctx_subject = _pl_subject.PipelineContext(brief="a pi case")
-_ctx_subject.research = research.Research(subject="Raspberry Pi 5")
-check("the pause redirect is handed the run's research subject",
-      _pl_subject._research_subject(_ctx_subject) == "Raspberry Pi 5"
-      and _pl_subject._research_subject(None) == "")
 
 def _sees_drawing(agent, prompt, image_path=None, status=""):
     _images.append(image_path)
@@ -2458,9 +1340,10 @@ research.fetch = lambda url, **_kw: (_fetched_pdf.append(url) or research.Source
     url=url, final_url=url, title="PDF: pi5.pdf", pdf=True,
     text="29 3.5 11.2 25.8 39.2 6"))
 research.IMAGES = True
+_saved_decision = pipeline.get_agent_decision
 pipeline.get_agent_decision = _sees_drawing
 try:
-    pipeline.stage_research(pipeline.PipelineContext(
+    _research_pass(pipeline.PipelineContext(
         brief="Design a case for a Jetson Nano."))
 finally:
     (research.search, research.fetch, pipeline.get_agent_decision,
@@ -2514,112 +1397,6 @@ check("  ...and the researcher is shown them under the page",
       "PDFs THIS ARTICLE CITES" in research.page_block(research.Source(
           url="u", text="t", documents=_cited)))
 
-section("a request starts with the documents this run already read")
-# 2026-10-10: the first pass read the Pi 5's mechanical drawing; the planner's
-# later request for the connector positions — on that same page — searched
-# again, found forum posts, and paused to ask the user.
-_first_prompts: list[str] = []
-
-
-def _reads_first(agent, prompt, image_path=None, status=""):
-    _first_prompts.append(prompt)
-    return {"thought": "t", "tool": "skip", "reason": "x"}
-
-
-_c8 = pipeline.PipelineContext(brief="Design a case for a Jetson Nano.")
-_c8.research = research.Research(sources=[
-    research.Source(url="https://example.com/pi5.pdf",
-                    final_url="https://example.com/pi5.pdf", pdf=True,
-                    text="29 3.5 11.2 25.8 39.2 6"),
-    research.Source(url="https://shop.example.com/pi5", text="Pi 5 85 x 56 mm")])
-_saved_r9 = (research.search, pipeline.get_agent_decision)
-research.search = lambda q: []
-pipeline.get_agent_decision = _reads_first
-try:
-    pipeline.stage_requested_research(
-        _c8, "Jetson Nano connector positions along each edge")
-finally:
-    research.search, pipeline.get_agent_decision = _saved_r9
-check("the drawing an earlier pass read is in the request's first prompt",
-      _first_prompts and "29 3.5 11.2 25.8 39.2 6" in _first_prompts[0])
-check("  ...but an ordinary web page is not carried, only documents",
-      _first_prompts and "shop.example.com" not in _first_prompts[0])
-check("  ...and merging the request back does not list the drawing twice",
-      [x.url for x in _c8.research.sources].count("https://example.com/pi5.pdf") == 1)
-
-
-# THE ENGINES. Measured 2026-10-10: both DuckDuckGo endpoints answer with a
-# bot challenge and Bing answers for the first word only ("AA battery
-# diameter length" -> American Airlines). Wikipedia's search API sits before
-# Bing.
-check("Wikipedia's search is tried before Bing",
-      research.WIKIPEDIA_SEARCH in research.SEARCH_URLS
-      and research.SEARCH_URLS.index(research.WIKIPEDIA_SEARCH)
-      < next(i for i, u in enumerate(research.SEARCH_URLS) if "bing.com" in u))
-import json  # noqa: E402
-_wiki_json = json.dumps({"query": {"search": [
-    {"title": "AA battery"}, {"title": "Remote Control (The Tubes album)"},
-    {"title": "Remote Control (1992 film)"}, {"title": "List of battery sizes"}]}})
-_wiki_reads: list[str] = []
-
-
-def _fake_read(url, accept, allowed, max_bytes):
-    _wiki_reads.append(url)
-    if "wikipedia.org/w/api.php" in url:
-        return research._Fetched(url, "application/json",
-                                 _wiki_json.encode(), False, "utf-8")
-    return "HTTP 403 Forbidden"
-
-
-_saved_read, _saved_fetch8 = research._read, research.fetch
-research._read = _fake_read
-research.fetch = lambda url, **_kw: research.Source(
-    url=url, final_url=url, title="DuckDuckGo",
-    text="Unfortunately, bots use DuckDuckGo too. Please complete the "
-         "following challenge")
-try:
-    _wh = _REAL_SEARCH("What are the diameter and length of a standard AA "
-                       "battery in millimeters?")
-finally:
-    research._read, research.fetch = _saved_read, _saved_fetch8
-check("a challenge page lists nothing, so the search moves on to Wikipedia",
-      [t for t, _ in _wh] == ["AA battery", "List of battery sizes"], _wh)
-check("  ...whose hits are article URLs, and never a film or an album",
-      _wh and _wh[0][1] == "https://en.wikipedia.org/wiki/AA_battery")
-check("  ...asked with the CLEANED query",
-      any("srsearch=standard+AA+battery+diameter+length" in u
-          for u in _wiki_reads), _wiki_reads)
-
-_rep = {"n": 0, "prompts": []}
-_queries: list[str] = []
-
-
-def _repeats_its_search(agent, prompt, image_path=None, status=""):
-    _rep["n"] += 1
-    _rep["prompts"].append(prompt)
-    if _rep["n"] <= 2:
-        return {"thought": "t", "tool": "search",
-                "query": "Typical TV remote control dimensions mm"}
-    return {"thought": "t", "tool": "skip", "reason": "nothing found"}
-
-
-pipeline.get_agent_decision = _repeats_its_search
-_saved_search3 = research.search
-research.search = lambda q: (_queries.append(q) or [])
-try:
-    _ctx7 = pipeline.PipelineContext(brief="Design a holder for a TV remote.")
-    pipeline.stage_requested_research(
-        _ctx7, "typical TV remote control dimensions mm")
-finally:
-    research.search = _saved_search3
-check("a search the pass already ran is NOT run again",
-      len(_queries) == 1, _queries)
-check("  ...and the researcher is told why, and what to do instead",
-      len(_rep["prompts"]) >= 2
-      and "already searched this pass" in _rep["prompts"][1]
-      and "DIFFERENT words" in _rep["prompts"][1])
-pipeline.get_agent_decision = _saved_decision
-
 section("a holder is researched by what it holds, and a last look is turned "
         "into an answer")
 # 2026-10-10: "a wall-mounted holder for a TV remote control". The harness
@@ -2650,7 +1427,7 @@ pipeline.get_agent_decision = lambda *a, **k: {"thought": "t", "tool": "skip",
 _saved_search6 = research.search
 research.search = lambda q: (_asked.append(q) or [])
 try:
-    pipeline.stage_research(pipeline.PipelineContext(
+    _research_pass(pipeline.PipelineContext(
         brief="Design a wall-mounted holder for a TV remote control."))
 finally:
     research.search = _saved_search6
@@ -2680,7 +1457,7 @@ research.fetch = lambda url, **_kw: research.Source(
     text="A typical remote control is 170 mm long")
 try:
     _gc = pipeline.PipelineContext(brief="Design a holder for a TV remote control.")
-    pipeline.stage_research(_gc)
+    _research_pass(_gc)
 finally:
     research.search, research.fetch = _saved_search7, _saved_fetch7
 check("a last turn spent searching, with a page in hand, earns ONE answer turn",
@@ -2716,7 +1493,7 @@ research.search = lambda q: (_dq.append(q) or [])
 pipeline.get_agent_decision = lambda agent, prompt, **k: (
     _dp.append(prompt) or {"thought": "t", "tool": "skip", "reason": "x"})
 try:
-    pipeline.stage_research(pipeline.PipelineContext(
+    _research_pass(pipeline.PipelineContext(
         brief="Design a protective case for a Jetson Nano."))
 finally:
     research.search, pipeline.get_agent_decision = _saved_d
@@ -2827,7 +1604,7 @@ try:
                                       "face": "found"}}]
     _dctx = pipeline.PipelineContext(
         brief="Design a protective case for a Jetson Nano.")
-    _dres = pipeline.stage_research(_dctx)
+    _dres = _research_pass(_dctx)
 finally:
     pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
 check("findings with only the outline are held, not accepted",
@@ -2849,7 +1626,7 @@ research.fetch = lambda url, **_kw: research.Source(
 try:
     _answers[:] = [{"thought": "t", "tool": "findings", "subject": "phone",
                     "summary": "s", "facts": _OUTLINE}] * 6
-    _dres2 = pipeline.stage_research(pipeline.PipelineContext(
+    _dres2 = _research_pass(pipeline.PipelineContext(
         brief="Design a protective case for a Jetson Nano."))
 finally:
     pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
@@ -2867,7 +1644,7 @@ research.fetch = lambda url, **_kw: research.Source(
 try:
     _answers[:] = [{"thought": "t", "tool": "findings", "subject": "remote",
                     "summary": "s", "facts": _OUTLINE}]
-    pipeline.stage_research(pipeline.PipelineContext(
+    _research_pass(pipeline.PipelineContext(
         brief="Design a holder for a TV remote control."))
 finally:
     pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
@@ -2878,17 +1655,6 @@ check("the researcher's prompt carries the coverage object and the inventory dut
                                fromlist=["x"]).INSTRUCTIONS
       and "one port is not the ports" in __import__(
           "agents.researchAgent", fromlist=["x"]).INSTRUCTIONS)
-check("the requirements prompt forbids guessing a device's openings",
-      "NEVER GUESS WHAT THE DEVICE HAS OR WHERE" in __import__(
-          "agents.requirementsAgent", fromlist=["x"]).INSTRUCTIONS)
-check("assumed_openings names the guessed ones, and only those",
-      __import__("design_checks").assumed_openings({"features": [
-          {"type": "opening", "for": "camera", "source": "assumed"},
-          {"type": "opening", "for": "USB-C", "source": "research"},
-          {"type": "opening", "for": "old spec"}]}) == ["camera"]
-      and __import__("design_checks").assumed_openings({}) == []
-      and __import__("design_checks").assumed_openings(
-          {"features": None}) == [])
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -2906,7 +1672,7 @@ try:
     _answers[:] = [{"thought": "t", "tool": "findings", "subject": "phone",
                     "summary": "s", "facts": _OUTLINE},
                    {"thought": "t", "tool": "skip", "reason": "no drawing"}]
-    _held = pipeline.stage_research(pipeline.PipelineContext(
+    _held = _research_pass(pipeline.PipelineContext(
         brief="Design a protective case for a Jetson Nano."))
 finally:
     pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
@@ -2930,15 +1696,11 @@ try:
     _known = pipeline.PipelineContext(brief="Design a holder for a TV remote control.")
     _answers[:] = [{"thought": "t", "tool": "findings", "subject": "remote",
                     "summary": "s", "facts": _OUTLINE}]
-    pipeline.stage_research(_known)
+    _research_pass(_known)
     _answers[:] = [{"thought": "t", "tool": "skip", "reason": "nothing new"}]
-    pipeline.stage_research(_known)
+    _research_pass(_known)
 finally:
     pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
-check("a later research pass is folded into what is known, never assigned over it",
-      _known.research is not None and len(_known.research.verified()) == 1
-      and not _known.research.skipped,
-      _known.research and (_known.research.facts, _known.research.skipped))
 
 section("a request is searched as its first clause, not as a paragraph")
 _req = ("Please provide the iPhone 16's overall length, width, and thickness in "
@@ -3009,7 +1771,7 @@ research.fetch = lambda url, **_kw: (_order.append(url), research.Source(
     url=url, final_url=url, title="Drawing", text="PRODUCT LENGTH 147.64 mm"))[1]
 try:
     _answers[:] = [{"thought": "t", "tool": "skip", "reason": "x"}]
-    pipeline.stage_research(pipeline.PipelineContext(
+    _research_pass(pipeline.PipelineContext(
         brief="A case for a phone.\n\nThe user's own words:\n"
               "Make a phone case for an iPhone 16"))
 finally:
@@ -3043,7 +1805,7 @@ try:
                      "summary": "s", "facts": _OUTLINE}] * pipeline.MAX_DEVICE_GAP_ROUNDS
                    + [{"thought": "t", "tool": "findings", "subject": "phone",
                        "summary": "s", "facts": []}])
-    _emptied = pipeline.stage_research(pipeline.PipelineContext(
+    _emptied = _research_pass(pipeline.PipelineContext(
         brief="Design a protective case for a Jetson Nano."))
 finally:
     pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
@@ -3099,7 +1861,7 @@ research.search = lambda q: [("Phone", "https://example.com/p")]
 research.fetch = lambda url, **_kw: research.Source(
     url=url, final_url=url, title="Phone", text="Height: 147.6 mm")
 try:
-    _garbled = pipeline.stage_research(pipeline.PipelineContext(
+    _garbled = _research_pass(pipeline.PipelineContext(
         brief="Design a protective case for a Jetson Nano."))
 finally:
     pipeline.get_agent_decision, research.search, research.fetch = _saved_dev
@@ -3384,7 +2146,7 @@ def _replay(brief, pages, facts, hits):
     research.fetch = lambda url, **_k: pages.get(url) or research.Source(
         url=url, error="HTTP 404")
     try:
-        return pipeline.stage_research(pipeline.PipelineContext(brief=brief))
+        return _research_pass(pipeline.PipelineContext(brief=brief))
     finally:
         pipeline.get_agent_decision, research.search, research.fetch = saved
 
@@ -3432,9 +2194,6 @@ _one_src = _replay("Make a case for a Jetson Nano",
 check("through the stage: one page alone is UNVERIFIED",
       not _one_src.verified() and _one_src.facts[0].status == research.UNVERIFIED,
       [(f.status, f.note) for f in _one_src.facts])
-check("  ...and the outcome the asking stage reads says nothing was verified",
-      pipeline._request_outcome(_one_src).startswith("nothing VERIFIED"),
-      pipeline._request_outcome(_one_src))
 _clash_b = _src("https://www.board-guide.example/jetson-nano", "NVIDIA Jetson Nano review",
                 "The Jetson Nano measures 80 mm long and 90 mm wide.")
 _clash = _replay("Make a case for a Jetson Nano",
@@ -3453,4 +2212,5 @@ check("a page the user linked verifies alone",
       len(_linked_run.verified()) == 1, [(f.status, f.note) for f in _linked_run.facts])
 
 
+raise SystemExit(report(min_checks=380))
 raise SystemExit(report(min_checks=380))

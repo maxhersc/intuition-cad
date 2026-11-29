@@ -227,31 +227,11 @@ _check_glyphs()
 #: here. That check has already caught one: "Re-building geometry" is
 #: hyphenated in pipeline.py and shipped as "Re-building ge…" without it.
 _STAGE_NAMES = {
-    "Research": "Research",
-    # A later stage asking for one fact by name, rather than the brief-driven
-    # pass above. Named apart because the two mean different things on screen:
-    # the first is the run starting by looking the object up, the second is a
-    # stage that has stopped, mid-plan, because it will not invent a number.
-    "Research (requested)": "Look up",
-    "Requirements": "Requirements",
-    "Planning": "Design",
-    "Re-planning": "Redesign",
-    "Design review": "Design check",
-    "Building geometry": "Build",
-    "Re-building geometry": "Rebuild",
-    "Building materials": "Finish",
-    "Re-building materials": "Refinish",
-    "Reviewing geometry": "Inspect",
-    "Reviewing materials": "Inspect finish",
-    "Critiquing geometry": "Critique",
-    "Critiquing materials": "Critique finish",
-    "Material planning": "Material",
-    # The parametric fast path. Not an agent stage at all — one parameter
-    # assignment and a Fusion recompute, with no model call anywhere in it.
+    # The one agent's turn: it designs and builds in one stage.
+    "Working on the part": "Build",
+    # The parametric fast path. Not an agent stage at all: one parameter
+    # changed and the recipe replayed, with no model call anywhere in it.
     "Editing parameter": "Edit",
-    # An amendment to a built design (CHANGES.md): the planner's edits, then a
-    # build that keeps every step the edits did not touch.
-    "Amending the plan": "Amend",
     # A change to a built part as changes to its recipe, replayed with no
     # model (REWIND.md).
     "Changing the part": "Rewind",
@@ -575,6 +555,9 @@ class Renderer:
     def handle(self, ev: dict) -> None:
         getattr(self, f"_on_{ev.get('kind', '')}", self._on_unknown)(ev)
 
+    def _on_start_chat(self, ev: dict) -> None:
+        pass        # a new chat is the Mac app's (workspace_tools.start_chat)
+
     def _on_context(self, ev: dict) -> None:
         pass        # a gauge for the Mac app; the terminal has no place for it
 
@@ -619,38 +602,10 @@ class Renderer:
 
     # stage results -------------------------------------------------------
 
-    def _on_requirements(self, ev: dict) -> None:
-        spec = ev.get("spec") or {}
-        dims = spec.get("dimensions_mm") or {}
-        bits = [_flat(spec.get("part", ""))]
-        if isinstance(dims, dict) and dims:
-            bits.append(" × ".join(str(v) for v in list(dims.values())[:3]) + " mm")
-        if spec.get("process"):
-            bits.append(_flat(spec["process"]))
-        self._settle("✓", NORM, " · ".join(b for b in bits if b))
-
     def _on_plan(self, ev: dict) -> None:
         self._settle("✓", NORM,
                      f"{_plural(len(ev.get('steps') or []), 'step')} · "
                      f"{_plural(len(ev.get('parameters') or []), 'parameter')}")
-
-    def _on_design_verdict(self, ev: dict) -> None:
-        issues = ev.get("issues") or []
-        if ev.get("passed"):
-            self._settle("✓", NORM, "approved")
-        else:
-            self._settle("✗", BRIGHT, f"{_plural(len(issues), 'issue')} — redesigning")
-        for issue in issues[:3]:
-            self._note(issue, "·")
-
-    def _on_verdict(self, ev: dict) -> None:
-        issues = ev.get("issues") or []
-        if ev.get("passed"):
-            self._settle("✓", NORM, "passed")
-        else:
-            self._settle("✗", BRIGHT, f"{_plural(len(issues), 'issue')} — revising")
-        for issue in issues[:3]:
-            self._note(issue, "·")
 
     def _on_source(self, ev: dict) -> None:
         """One page the researcher read — or could not.
@@ -674,59 +629,7 @@ class Renderer:
         else:
             self._note(f"no photo — {_flat(str(ev.get('error', '')))}", "·")
 
-    def _on_research(self, ev: dict) -> None:
-        verified = int(ev.get("verified") or 0)
-        unverified = int(ev.get("unverified") or 0)
-        if ev.get("skipped") and not (verified or unverified):
-            self._settle("·", DIM, "nothing to look up")
-            self._v(str(ev["skipped"]))
-            return
-        # Kept short so the subject beside it survives the result column: at
-        # "3 facts verified, 1 unverified" the counts pushed the object's own
-        # name off the row, and the name is what tells the user it found the
-        # right thing at all.
-        detail = (f"{verified}/{verified + unverified} verified" if unverified
-                  else _plural(verified, "fact") + " verified")
-        subject = _flat(str(ev.get("subject") or ""))
-        self._settle("✓" if verified else "!", NORM if verified else BRIGHT,
-                     f"{subject} · {detail}" if subject else detail)
-
-    def _on_materials_plan(self, ev: dict) -> None:
-        self._settle("✓", NORM, _flat(ev.get("material", "")))
-        self._v(str(ev.get("rationale", "")))
-
-    def _on_proposals(self, ev: dict) -> None:
-        items = ev.get("items") or []
-        self._settle("✓", NORM, _plural(len(items), "fix") + " proposed")
-        for item in items[:5]:
-            self._v(f"→ {item}")
-
     # the build -----------------------------------------------------------
-
-    def _on_build_done(self, ev: dict) -> None:
-        self._settle("✓", NORM, str(ev.get("summary") or "built"))
-
-    def _on_build_capped(self, ev: dict) -> None:
-        self._settle("!", BRIGHT, f"ran out of steps at {ev.get('steps', '?')}")
-
-    def _on_build_stalled(self, ev: dict) -> None:
-        # Distinct from capped on purpose (CLAUDE.md): a capped build was still
-        # working when the budget ran out, a stalled one had stopped getting
-        # anywhere. Deciding whether to retry needs to know which.
-        self._settle("✗", BRIGHT, "stopped — going in circles")
-        if ev.get("reason"):
-            self._note(str(ev["reason"]), "·")
-
-    def _on_build_out_of_time(self, ev: dict) -> None:
-        # The third way a build ends early, and it needed its own row rather
-        # than riding on build_stalled: that one says "going in circles", which
-        # is precisely what this build was NOT doing. It was working, and it
-        # was stopped so the run would have clock left to review the part.
-        # Reading it as a stall tells the user their design is impossible when
-        # what actually happened is that it ran late.
-        self._settle("!", BRIGHT, "stopped — saving time to review")
-        if ev.get("reason"):
-            self._note(str(ev["reason"]), "·")
 
     def _on_tool(self, ev: dict) -> None:
         step = ev.get("step")
@@ -797,12 +700,6 @@ class Renderer:
     def _on_edit_history(self, ev: dict) -> None:
         # The edit list after a decision. The terminal has nothing to redraw.
         pass
-
-    def _on_escalation(self, ev: dict) -> None:
-        self._settle("!", BRIGHT, "needs your call")
-        self._stop_live()
-        if ev.get("reason"):
-            self._note(str(ev["reason"]), "!")
 
     def _on_thought(self, ev: dict) -> None:
         self._v(str(ev.get("text", "")))
@@ -1111,11 +1008,11 @@ def message_box(renderer: Renderer | None = None) -> str | None:
 # Ported from the deleted gui_server.py with the SSE broadcast swapped for the
 # renderer. CLAUDE.md documents this as THE way to verify UI changes without an
 # NVIDIA key or Fusion, and two things in the sequence reach surfaces nothing
-# else can: it pauses for a real answer through `pipeline.ask_user`, and its
-# first build stalls after five consecutive failures —
-# `pipeline.STALL_CONSECUTIVE_FAILURES`, not a number picked for the demo.
-# Retune that threshold and this has to move with it, or the demo teaches a
-# wrong one.
+# else can: it pauses for a real answer through `pipeline.ask_user`, one model
+# call carries three actions, and three failed scripts move the timeline back
+# and forth before the catalog's `hole` cuts both holes. It is a one-agent
+# turn's event stream (PIPELINE_REMOVAL.md); the ten agents' stages it used to
+# script were removed.
 
 def run_demo(text: str, sink, pipeline, session=None) -> None:
     """The scripted run. *session*, when given, is the design the demo belongs
@@ -1161,24 +1058,13 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
     step(0.2, {"kind": "pipeline_start", "brief": text})
     step(0.3, {"kind": "state", "state": state1, "state_text": ""})
 
-    # Research runs first, and only on a brief that names something real. The
-    # demo always shows it: it is the one stage a user can watch fetch things,
-    # and a page that fails to load is as ordinary as one that works, so both
-    # rows have to be reachable by the documented way of checking the UI.
-    step(0.5, {"kind": "stage", "label": "Research", "agent": "researchAgent"})
-    step(0.4, {"kind": "thought", "text": "The brief links a product page — reading it before specifying anything."})
-    step(0.5, {"kind": "source", "url": "https://example.com/parts/bracket-40",
-               "title": "40 mm angle bracket", "ok": True, "chars": 4820})
-    step(0.4, {"kind": "photo", "url": "https://example.com/img/bracket-40.jpg",
-               "ok": True, "width": 1024, "height": 768})
-    step(0.4, {"kind": "source", "url": "https://example.com/datasheet.pdf",
-               "ok": False, "error": "not a text page (application/pdf)"})
-    step(0.5, {"kind": "research", "subject": "40 mm steel angle bracket",
-               "verified": 3, "unverified": 1, "skipped": "",
-               "sources": ["https://example.com/parts/bracket-40"]})
-
-    step(0.6, {"kind": "stage", "label": "Requirements", "agent": "requirementsAgent"})
-    step(0.5, {"kind": "thought", "text": "The brief is under-specified — I'll ask for the mounting spec."})
+    # ONE AGENT, ONE STAGE (PIPELINE_REMOVAL.md): the turn is the one agent's
+    # tool loop, under the one stage label it raises, as `one_agent.turn` does.
+    step(0.4, {"kind": "stage", "label": "Working on the part", "agent": "geometryAgent"})
+    step(0.2, {"kind": "context", "agent": "oneAgent", "used": 6200,
+               "window": 128000, "estimated": False})
+    step(0.4, {"kind": "thought", "text": "A 40 x 20 x 5 L-bracket. The bolt pattern is not "
+                                          "in the brief, so I'll ask before I cut holes."})
 
     # Exercise the pause flow for real. It drives setPauseUI(), the composer
     # and the a11y announcement, and was the one significant UI surface
@@ -1191,106 +1077,54 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
     llm.raise_if_cancelled()
     step(0.3, {"kind": "thought", "text": f"Noted: {answer}"})
 
-    step(0.4, {"kind": "requirements", "spec": {
-        "part": "L-bracket", "process": "3d_print",
-        "dimensions_mm": {"length": 40, "width": 20, "thickness": 5},
-        "features": [{"type": "hole", "diameter_mm": 4,
-                      "positions_mm": [[15, 0], [-15, 0]]}],
-        "assumptions": ["thickness assumed 5 mm"]}})
-
-    intent = {
-        "archetype": "L-bracket: a stiff right-angle plate that bolts a shelf to a wall.",
-        "stance": "Stands on XY, 40 long x 20 wide x 5 thick (L/t = 8).",
-        "key_move": "One constant 5 mm plate thickness carried through both legs.",
-        "finishing": "R2 on the four vertical corners, 0.5x45 chamfer on the hole entries.",
-    }
-    plan_steps = ["1. Create parameters length, width, thick.",
-                  "2. Sketch 40x20 rectangle on XY; extrude 5 mm -> Bracket.",
-                  "3. Cut two Ø4 holes at (15,0) and (-15,0).",
-                  "4. Fillet the four vertical edges at 2 mm."]
-
-    step(0.6, {"kind": "stage", "label": "Planning", "agent": "designPlannerAgent"})
-    step(0.5, {"kind": "plan", "design_intent": intent,
-               "parameters": [{"name": "length", "value_mm": 40},
-                              {"name": "width", "value_mm": 20},
-                              {"name": "thick", "value_mm": 5}],
-               "steps": plan_steps[:3]})
-
-    step(0.6, {"kind": "stage", "label": "Design review", "agent": "designReviewAgent"})
-    step(0.6, {"kind": "design_verdict", "passed": False, "revision": 0,
-               "issues": ["D1: no finishing step. Add a final pass — R2 on the "
-                          "four vertical corners, 0.5x45 on the hole entries."]})
-
-    step(0.5, {"kind": "stage", "label": "Re-planning", "agent": "designPlannerAgent"})
-    step(0.5, {"kind": "plan", "design_intent": intent,
-               "parameters": [{"name": "length", "value_mm": 40},
-                              {"name": "width", "value_mm": 20},
-                              {"name": "thick", "value_mm": 5}],
-               "steps": plan_steps})
-
-    step(0.5, {"kind": "stage", "label": "Design review", "agent": "designReviewAgent"})
-    step(0.5, {"kind": "design_verdict", "passed": True, "revision": 1, "issues": []})
-
-    step(0.6, {"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"})
-    step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_script", "step": 1})
-    step(0.3, {"kind": "thought", "text": "Draw the base rectangle and extrude it."})
+    step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_action", "step": 1})
     step(0.3, {"kind": "script", "agent": "geometryAgent",
-               "code": "plate = Part.makeBox(40, 20, 5)\n"
-                       "add_body('Bracket', plate)\n"
-                       "print('Extruded:', body_names())"})
+               "code": "ops.extrude_rectangle(body_name='Bracket', length_mm=40.0, "
+                       "width_mm=20.0, height_mm=5.0)"})
     step(0.8, {"kind": "script_result", "ok": True, "stdout": "Extruded: ['Bracket']", "error": None})
     step(0.2, {"kind": "state", "state": state2, "state_text": ""})
     step(0.2, {"kind": "render"})
+    step(0.2, {"kind": "context", "agent": "oneAgent", "used": 9800,
+               "window": 128000, "estimated": False})
 
-    # ONE tool call, THREE scripts — the shape `run_actions` puts on screen and
-    # the one the transcript had never been asked to draw. Every other turn in
-    # this demo is one tool event followed by one script and one result, so a
-    # renderer that quietly assumed that pairing would look perfectly healthy
-    # here and break the moment a real marked plan batched its steps. The step
-    # number stays 2 across all three on purpose: it is the MODEL CALL that is
-    # numbered, which is the whole point of the tool.
-    step(0.4, {"kind": "tool", "agent": "geometryAgent",
-               "tool": "run_actions", "step": 2})
+    # ONE MODEL CALL, THREE ACTIONS — the shape a model answering with several
+    # tool calls puts on screen. Every other turn in this demo is one tool
+    # event followed by one script and one result, so a renderer that quietly
+    # assumed that pairing would look perfectly healthy here and break the
+    # moment a real turn batched its calls. The step number stays 2 across all
+    # three on purpose: it is the MODEL CALL that is numbered (`one_agent`'s
+    # `self.calls`), which is the whole point.
     step(0.3, {"kind": "thought",
-               "text": "The plan marks the next three steps, so run them together."})
+               "text": "Parameters, a chamfer and a fillet: three calls in one answer."})
     for _code, _out, _built in (
-        ("run_action user_parameters "
-         "{'names': 'length, width, thick', 'values_mm': '40, 20, 5'}",
+        ("ops.user_parameters(names='length, width, thick', values_mm='40, 20, 5')",
          "length = 40 mm (reads back 40)", ("Base", "Extrude1", "Params")),
-        ("run_action chamfer_edges "
-         "{'body_name': 'Bracket', 'distance_mm': 1, 'where': 'bottom'}",
+        ("ops.chamfer_edges(body_name='Bracket', distance_mm=1.0, where='bottom')",
          "chamfered 4 edges at 1 mm; faces 14 -> 18",
          ("Base", "Extrude1", "Params", "Chamfer1")),
-        ("run_action fillet_edges "
-         "{'body_name': 'Bracket', 'radius_mm': 2, 'where': 'top'}",
+        ("ops.fillet_edges(body_name='Bracket', radius_mm=2.0, where='top')",
          "filleted 4 edges at 2.0 mm; faces 18 -> 22",
          ("Base", "Extrude1", "Params", "Chamfer1", "Fillet1"))):
+        step(0.15, {"kind": "tool", "agent": "geometryAgent", "tool": "run_action", "step": 2})
         step(0.15, {"kind": "script", "agent": "geometryAgent", "code": _code})
         step(0.35, {"kind": "script_result", "ok": True, "stdout": _out,
                     "error": None})
         step(0.15, {"kind": "state", "state": timeline(*_built),
                     "state_text": ""})
 
-    # The builder then guesses at the hole cut and gets nowhere, until the
-    # harness stops it. This is the other UI surface --demo could not reach,
-    # and it is why the inspector below finds only one hole — before it, the
-    # demo asserted a missing feature with nothing on screen to explain it.
-    # Five in a row is not a round number chosen for the demo: it is
-    # pipeline.STALL_CONSECUTIVE_FAILURES, measured off the run logs.
+    # The agent then writes the hole cut as a script and gets it wrong, three
+    # times, before it uses the catalog's `hole`. A failed script does not
+    # always leave the timeline where it found it: attempt 1 logs a step before
+    # the cut fails, and the rollback on attempt 2 takes that stray step back
+    # out again. That fall is the only thing that produces a red row, so the
+    # demo has to contain one — otherwise the removal half of the UI can be
+    # broken without --demo showing it.
     hole_errors = [
         "KernelError: the hole removed no material: the circle at (15, 0) lies "
         "outside 'Bracket'",
         "AttributeError: 'Face' object has no attribute 'normal'",
         "TypeError: makeCylinder() argument 3 must be Base.Vector, not tuple",
-        "KernelError: the cut left 'Bracket' in 2 pieces",
-        "KernelError: the hole removed no material",
     ]
-    # A failed script does not always leave the timeline where it found it:
-    # attempt 1 logs a step before the cut fails, and the rollback on attempt
-    # 2 takes that stray step back out again. That fall
-    # is the only thing that produces a red row, so the demo has to contain one
-    # — otherwise the removal half of the UI can be broken without --demo
-    # showing it.
     _built = ("Base", "Extrude1", "Params", "Chamfer1", "Fillet1")
     rolled = {3: _built + ("HoleSketch",), 4: _built}
     for i, err in enumerate(hole_errors, start=3):
@@ -1298,7 +1132,7 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
                     "tool": "run_script", "step": i})
         step(0.15, {"kind": "script", "agent": "geometryAgent",
                     "code": "tool = Part.makeCylinder(2, 200, V(15, 0, -50))"
-                            f"   # attempt {i - 1}\n"
+                            f"   # attempt {i - 2}\n"
                             "shape = body('Bracket').cut(tool)\n"
                             "set_body('Bracket', shape)"})
         step(0.3, {"kind": "script_result", "ok": False, "stdout": "",
@@ -1306,42 +1140,15 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
         if i in rolled:
             step(0.15, {"kind": "state", "state": timeline(*rolled[i]),
                         "state_text": ""})
-    step(0.4, {"kind": "build_stalled", "agent": "geometryAgent",
-               "phase": "geometry", "steps": len(hole_errors) + 1,
-               "reason": "5 scripts in a row failed with nothing built "
-                         "between them"})
 
-    step(0.6, {"kind": "stage", "label": "Reviewing geometry", "agent": "analysisAgent"})
-    step(0.6, {"kind": "verdict", "phase": "geometry", "passed": False,
-               "issues": ["Only 1 mounting hole present; spec requires 2 at (15,0) and (-15,0)."]})
-
-    step(0.5, {"kind": "stage", "label": "Critiquing geometry", "agent": "critiqueAgent"})
-    step(0.5, {"kind": "proposals", "phase": "geometry",
-               "items": ["Add the missing Ø4 mm hole at (-15,0) as a cut-extrude through the base."]})
-
-    step(0.6, {"kind": "stage", "label": "Re-building geometry", "agent": "geometryAgent"})
-    step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_script", "step": 1})
+    step(0.4, {"kind": "tool", "agent": "geometryAgent", "tool": "run_action", "step": 6})
     step(0.3, {"kind": "script", "agent": "geometryAgent",
-               "code": "ops.hole(body_name='Bracket', center_x_mm=-15.0, "
-                       "center_y_mm=0.0, dia_mm=4.0, more_centers_mm=None)"})
-    step(0.7, {"kind": "script_result", "ok": True, "stdout": "Second hole cut.", "error": None})
-    step(0.2, {"kind": "state", "state": timeline(
-        "Base", "Extrude1", "HoleSketch2", "Cut1"), "state_text": ""})
+               "code": "ops.hole(body_name='Bracket', center_x_mm=15.0, "
+                       "center_y_mm=0.0, dia_mm=4.0, more_centers_mm='-15,0')"})
+    step(0.7, {"kind": "script_result", "ok": True, "stdout": "Cut 2 holes.", "error": None})
+    step(0.2, {"kind": "state", "state": timeline(*_built, "Hole1"), "state_text": ""})
     step(0.3, {"kind": "render"})
-    step(0.3, {"kind": "build_done", "agent": "geometryAgent", "phase": "geometry",
-               "summary": "Added the second mounting hole."})
-    step(0.5, {"kind": "stage", "label": "Reviewing geometry", "agent": "analysisAgent"})
-    step(0.6, {"kind": "verdict", "phase": "geometry", "passed": True, "issues": []})
-
-    step(0.6, {"kind": "stage", "label": "Material planning", "agent": "materialsPlanningAgent"})
-    step(0.5, {"kind": "materials_plan", "material": "PLA", "process": "3d_print",
-               "rationale": "Light non-structural bracket; PLA prints cleanly at 5 mm walls."})
-
-    step(0.6, {"kind": "stage", "label": "Building materials", "agent": "materialsPlanningAgent"})
-    step(0.3, {"kind": "script", "agent": "materialsPlanningAgent",
-               "code": "ops.set_material(material='PLA')"})
-    step(0.6, {"kind": "script_result", "ok": True, "stdout": "Bracket: PLA (pla, 1.24 g/cm3) — 4.9 g", "error": None})
-    step(0.3, {"kind": "render"})
+    step(0.3, {"kind": "note", "text": "Acceptance: 3/3 pass (size x, size z, holes)."})
 
     # A change to the finished part, shown as the diff it is (`edit_record`):
     # a hole made wider and a fillet added, with the part measured before and
@@ -1375,8 +1182,8 @@ def run_demo(text: str, sink, pipeline, session=None) -> None:
                "edits": edit_record.history(getattr(session, "edits", None)
                                             or [record])})
 
-    step(0.5, {"kind": "pipeline_done",
-               "summary": "Built L-bracket in PLA Plastic. 1 body in the design."})
+    step(0.5, {"kind": "pipeline_done", "ended": "completed",
+               "summary": "Built the L-bracket: 40 x 20 x 5 with two Ø4 holes. 1 body in the design."})
 
 
 # ═══════════════════════════════════════════════════════════════════════════

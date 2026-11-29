@@ -5,8 +5,12 @@ tools and everything those agents were given to be ported to the single agent.
 But remember how this has to work as a Claude code mcp." Commit 0 is made
 (`1088f7f`); the port (commit 4 and the board in commit 5) is built, ahead of
 the move, so nothing is lost when the deletion comes (section 7). The rest
-follows in section 4's order. Commit 1 (the move into `runtime.py` and
-`recipe_runs.py`) is made.
+follows in section 4's order. **Commits 1-8 are made** (2026-11-29): the move
+into `runtime.py` and `recipe_runs.py`, the callers pointed at them, the turn
+run by the one agent only, the rules and the shadow freed of the rulebook,
+the deletion, the one-agent `--demo`, and the docs. Left: the live check
+(commit 9, the owner's), and two pieces kept rather than deleted, for the
+reasons in section 8.
 
 ## 1. What the pipeline is, measured
 
@@ -175,3 +179,26 @@ Fusion scripts, nothing in a program to apply them to) and its
 `design_checks` rulebook (section 8 of SIM_TESTING.md). Not verified: any of
 it in a live run; `search` and `fetch` against the real web from the server
 (the suite stubs the network).
+
+## 8. What the deletion kept, and why (2026-11-29)
+
+- **`revise.py` stays.** Section 3 asked whether the parametric fast path can
+  fire for a one-agent design. It can: a program's `P` numbers are design
+  parameters, and `try_parametric_edit` uses `sess.requirements` only to name
+  the part. `tests/test_kernel_one_agent.py` builds a slab with the one agent
+  (`P = {"height": 10}`, no requirements written) and "set height to 15 mm"
+  is applied with no model call, the slab 15 mm and the program's `P` saying
+  so. It moved to `recipe_runs.py`, and its rulebook check was replaced by the
+  design's acceptance list (an item that held and now fails is reported).
+- **`plan_diff.py` and the plan half of `rewind_edit.py` stay.** The one agent
+  keeps a plan of one step per recipe action, and a rewind renumbers it; the
+  step renumbering `plan_diff` shared with `plan_repair.py` moved into it when
+  `plan_repair` was deleted. Removing the plan from a one-agent design is a
+  separate change.
+- **The research pass stays** (`research_pass.py`: the researchAgent loop,
+  `get_agent_decision` and the JSON output contract, `AGENT_TOOL_SPECS`
+  reduced to the research agent), because `/part` (`library_add.py`) runs it.
+  It calls a model, so it is the app's and the terminal's, never MCP's.
+- **`agents/design_knowledge.py` stays whole**: its board and connector tables
+  are read; most of its prose was the planner's and reviewers' and is read by
+  nothing now. Trimming it is a separate change.

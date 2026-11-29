@@ -62,8 +62,7 @@ def _drop_stale_bytecode() -> None:
 
 
 def main(argv: list[str]) -> int:
-    modules = sorted(list(HERE.glob("test_*.py"))
-                     + list(HERE.glob("design_coverage.py")))
+    modules = sorted(HERE.glob("test_*.py"))
     if argv:
         modules = [m for m in modules if any(a in m.stem for a in argv)]
         if not modules:

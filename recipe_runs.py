@@ -9,17 +9,20 @@ re-exports every name.
 """
 
 import contextlib
+import os
+import re
 import json
 from dataclasses import dataclass
 from pathlib import Path
 
 
+import acceptance
 import design_checks
 import edit_record
 import edit_stream
 import fusion_actions
 import llm
-import plan_repair
+import revise
 import rewind_edit
 import shadow
 import session as design_session
@@ -27,17 +30,20 @@ import session as design_session
 # `_replay_entries`, `_rewind_failure`, `REWIND_ROLLED_BACK`, `emit` and
 # `get_fusion_state` off it by name.
 from llm import (
+    PipelineError,
+    ensure_fusion_ready,
+    format_state_for_prompt,
     get_fusion_state,
     raise_if_cancelled,
     revert_design_to,
     run_script_guarded,
     run_script_in_fusion,
 )
-import agents
 import guarded_script
 import program_recipe
 
 from runtime import (
+    _quick_state,
     PipelineContext,
     STAGES,
     _clip,
@@ -187,12 +193,21 @@ def _resolve_slot_names(action, args: dict, ctx: PipelineContext) -> dict:
     return out
 
 
+#: The material names `ops.set_material` knows (moved from the materials
+#: planner's prompt when the agents were removed, PIPELINE_REMOVAL.md).
+KERNEL_MATERIALS = (
+    "PLA", "PETG", "ABS", "ASA", "nylon", "TPU", "resin", "polycarbonate",
+    "polypropylene", "acrylic", "aluminium", "steel", "stainless steel",
+    "brass", "copper", "bronze", "titanium", "oak", "walnut", "plywood",
+    "glass", "ceramic", "stoneware", "porcelain", "silicone", "rubber")
+
+
 def _canonical_material(name: str) -> str:
     """The plan's material spelt as the kernel's list spells it, when it is one
     of the names the planner was offered. Anything else is passed through
     untouched: `ops.set_material` matches loosely and names the closest."""
     wanted = " ".join(str(name).split()).casefold()
-    for known in agents.AGENTS["materialsPlanningAgent"].KERNEL_MATERIALS:
+    for known in KERNEL_MATERIALS:
         if known.casefold() == wanted:
             return known
     return str(name).strip()
@@ -359,32 +374,6 @@ def replay_recipe(sess: "design_session.DesignSession", label: str = "Athena"):
     if not error:
         state = get_fusion_state().get("state") or state
     return error, entries, state
-
-
-def _finding_key(text: str) -> str:
-    """A finding as compared before and after an amendment: step numbers set
-    aside, since an insert renumbers every step after it."""
-    return " ".join(plan_repair._STEP_REFS.sub(
-        lambda m: m.group(1) + m.group(2) + "#", str(text)).split())
-
-
-def _new_findings(ctx: PipelineContext, base: dict, plan: dict) -> tuple[list, list[str]]:
-    """`check_plan` on *plan*, and the blocking texts *base* did not already have.
-
-    THE PART THE USER ACCEPTED IS NOT RE-LITIGATED. A finding *base* carried
-    was standing when the part was built and accepted, and an amendment that
-    does not touch it is not the place to raise it again; the full gate in
-    20261012_231545 spent four replans on objections to steps the change never
-    touched.
-    """
-    def check(p):
-        return design_checks.check_plan(p, ctx.requirements, brief=ctx.brief,
-                                        evidenced=ctx.has_reference_evidence())
-
-    standing = {_finding_key(t) for t in design_checks.blocking_texts(check(base))}
-    findings = check(plan)
-    return findings, [t for t in design_checks.blocking_texts(findings)
-                      if _finding_key(t) not in standing]
 
 
 def _apply_material(material: str) -> bool:
@@ -563,11 +552,9 @@ def _run_rewind(sess, instruction: str, rewound: "rewind_edit.Rewound",
         ctx.refresh_state()
         before_state = ctx.state
         raise_if_cancelled()
-        standing = set(design_checks.blocking_texts(design_checks.check_geometry(
-            None, ctx.state, ctx.requirements)))
-        plan_notes = _new_findings(ctx, base_plan, rewound.plan)[1]
         # BUILT AND CHECKED ON A COPY FIRST (shadow.py, MAX-52): a change that
-        # would not build, or would fail a blocking check, never reaches the part.
+        # would not build, or would fail an acceptance item that held, never
+        # reaches the part.
         import sys as _sys
         blocked = shadow.preview(_sys.modules[__name__], sess, ctx, base_recipe, rewound)
         if blocked:
@@ -583,22 +570,11 @@ def _run_rewind(sess, instruction: str, rewound: "rewind_edit.Rewound",
         sess.previous = {"plan": base_plan, "recipe": base_recipe}
         _record_edit(sess, "rewind", user_words or instruction, base_plan,
                      base_recipe, ctx.recipe, before_state, ctx.state)
-        # WHAT THE CHANGE BROUGHT, NOT WHAT WAS ALREADY THERE. The part was
-        # accepted with its standing findings; a measured objection that is new
-        # is the change's own. Reported, and the part left as asked, as the
-        # fast path does — they asked for it and can see it.
-        brought = [t for t in design_checks.blocking_texts(
-            design_checks.check_geometry(None, ctx.state, ctx.requirements))
-            if t not in standing]
-        points = [_clip(t, 140) for t in brought + plan_notes][:3]
         run.summary = ("Changed the part: " + "; ".join(rewound.lines[:4])
                        + (f" (+{len(rewound.lines) - 4} more)"
                           if len(rewound.lines) > 4 else "")
                        + ". Rebuilt from the changed step with no further model "
-                         "call; say \"undo\" to put it back."
-                       + ("" if not points else
-                          f" {len(brought) + len(plan_notes)} check(s) now "
-                          f"raise a point: " + "; ".join(points)))
+                         "call; say \"undo\" to put it back.")
     return run.summary
 
 
@@ -805,3 +781,451 @@ def _heal_recipe_labels(sess: "design_session.DesignSession") -> None:
                           f"were given the step of the action beside them "
                           f"(the same action, in the same batch)")
         _save_between_runs(sess)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# The parametric fast path, and the entry to a recipe change
+# ═══════════════════════════════════════════════════════════════════════════
+
+#: Off with AI_CAD_FAST_EDIT=0, the same escape hatch AI_CAD_FRESH_DOCUMENT
+#: gives the clean-document rule. Someone who wants every request to go through
+#: the full pipeline should be able to say so without editing code.
+FAST_EDIT = os.environ.get("AI_CAD_FAST_EDIT", "1").strip().lower() not in {
+    "0", "off", "false", "no"}
+
+
+def _part_names(state: dict | None,
+                requirements: dict | None = None) -> tuple[str, ...]:
+    """What the user is likely to call the whole object.
+
+    Only ever used to recognise a reference to the part as a whole, so that
+    "make the mug 20 mm taller" is not read as naming a feature the parameter
+    table failed to define. Both sources are things the harness already holds:
+    the spec's `part`, and the names the builder gave the bodies.
+    """
+    names: list[str] = []
+    part = (requirements or {}).get("part")
+    if isinstance(part, str) and part.strip():
+        names.append(part)
+    for body in ((state or {}).get("bodies") or []):
+        if isinstance(body, dict) and isinstance(body.get("name"), str):
+            names.append(body["name"])
+    return tuple(names)
+
+
+def try_parametric_edit(request: str,
+                        requirements: dict | None = None,
+                        session: "design_session.DesignSession | None" = None,
+                        ) -> str | None:
+    """Apply *request* as one parameter change, or return None to fall back.
+
+    THIS IS THE ONLY PATH IN THE SYSTEM THAT CHANGES A PART WITHOUT REBUILDING
+    IT, and it exists because the artifact is parametric. See `revise.py` for
+    the reasoning; the short version is that a Fusion design is a program with
+    named inputs, so "make it 20 mm taller" is one assignment and a recompute
+    rather than a re-plan, a re-gate and a 40-step rebuild. Measured against
+    the logged record that is an hour reduced to a second.
+
+    Three properties, each of which was a decision:
+
+    IT RUNS BEFORE THE LEAD. The lead's turn is an agent call at 60–1000 s, and
+    spending one to be told that "make it 20 mm taller" is a design request
+    would cost more than the edit. Nothing here calls a model at all.
+
+    IT IS STILL CHECKED, against the design's own acceptance list: an item
+    that held before the edit and fails after it is reported, and the change
+    is left in place for the user to see, not silently reverted: they asked
+    for it, they can see it. (Until the ten-agent pipeline was removed this
+    ran its rulebook, `design_checks.check_geometry`.)
+
+    IT KEEPS THE SESSION IN STEP. When *session* is given, the value just set
+    is written into its plan (the document wins over the stored plan) and the
+    snapshot is retaken, so a later rebuild carries the edit — gated, because
+    the plan has changed — rather than quietly reverting it. The session is
+    saved into the edit's own run directory.
+
+    IT REPORTS A PARAMETER THAT DRIVES NOTHING. A design can carry a `height`
+    no feature consumes — CLAUDE.md records a build that added five parameters
+    and then hardcoded every millimetre anyway — and the assignment then
+    succeeds having changed no geometry. That is the silent-no-op shape
+    `_no_progress_scripts` exists for, and saying so is the difference between
+    a fast edit and a fast lie.
+    """
+    if not FAST_EDIT:
+        return None
+
+    # THE TRIGGER IS DETERMINISTIC AND TOUCHES NOTHING, the discipline
+    # `research.should_research` already follows. It runs on EVERY message
+    # including "hello", so it must not need Fusion, a model, or a file — and
+    # for a while it did: calling `ensure_fusion_ready()` before this check
+    # made every chat message raise PipelineError on a machine with no add-in
+    # running, which is a working configuration for chat and for the whole
+    # test suite. `test_image_attach` caught it.
+    if not revise.looks_like_edit(request):
+        return None
+
+    _direct_kernel_at(session)
+    try:
+        ensure_fusion_ready()
+        state = get_fusion_state().get("state", {})
+    except PipelineError:
+        # An enhancement, never a dependency — the bargain research.py and
+        # filepicker.py already make here. The full pipeline calls
+        # `ensure_fusion_ready` itself and reports the same problem with the
+        # instructions attached, at the point where it is actually fatal.
+        return None
+
+    if not (state.get("bodies") or []):
+        return None          # nothing built to edit; this is a fresh request
+
+    edit = revise.plan_edit(request, state.get("parameters") or [],
+                            part_names=_part_names(state, requirements))
+    if isinstance(edit, revise.Refusal):
+        # Worth one line: the request WAS shaped like an edit (that is what
+        # got us past the trigger), and saying which part could not be
+        # resolved is the only way the vocabulary gets widened against the
+        # record rather than against a guess.
+        emit("note", text=f"Not a one-parameter change: {edit.reason}.")
+        return None
+
+    if session is not None and session.recipe:
+        replayed = _replay_edit(request, edit, session, requirements, state)
+        if replayed is not None:
+            return replayed
+
+    # Said BEFORE a run is announced. Intuition CAD's own CAD models directly: a
+    # parameter is a recorded number and no solid is recomputed from it, so
+    # setting one changes nothing (CAD_BACKEND.md, decision 5). A recipe that
+    # reads the parameter is replayed above; anything else is rebuilt.
+    emit("note", text=f"{edit.why}. Intuition CAD's own CAD cannot change one "
+                      f"parameter and recompute the part yet, so the part "
+                      f"is being rebuilt with {edit.name} = {edit.new}.")
+    return None
+
+
+_MM_VALUE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*mm\s*$")
+
+
+def _reads_parameter(entry: dict, name: str) -> bool:
+    """Does this recipe step take a SIZE from parameter *name*?
+
+    Only number slots count — a name in one is resolved to the parameter's
+    value when the step renders — and never `[user_parameters]`, whose `names`
+    slot lists every parameter and reads none of them.
+    """
+    if program_recipe.states(entry, name):
+        return True          # a program reads every number its `P` states
+    action = fusion_actions.get(str(entry.get("action") or ""))
+    if action is None or action.id == "user_parameters":
+        return False
+    want = design_checks._dim_name(name)
+    args = entry.get("args") or {}
+    for slot in action.slots:
+        value = args.get(slot.name)
+        if slot.kind in ("mm", "coord", "deg", "num") and isinstance(value, str):
+            if any(design_checks._dim_name(word) == want
+                   for word in re.findall(r"[A-Za-z_]\w*", value)):
+                return True
+    return False
+
+
+def _replay_edit(request: str, edit: "revise.Edit",
+                 session: "design_session.DesignSession",
+                 requirements: dict | None, state: dict) -> str | None:
+    """Apply *edit* by replaying the build from the first step that reads it.
+
+    THE FAST PATH THAT MOVES THE PART. Setting a parameter recomputes nothing
+    a catalog action built, because every action renders its sizes as numbers
+    — see "The fast path replays the build" in docs/notes/runtime-and-ui.md.
+    So the build is replayed instead: back to just before the first recipe
+    step whose sizes name the parameter, the parameter set, and every step
+    from there run again with its slots re-read. No model is called, every
+    action's own outcome guard runs again, and it works on both CADs.
+
+    None means "not done here" — the document is not the recipe's design, the
+    value is not in millimetres, or no step reads the parameter — and the
+    caller carries on as before. A replay that FAILS is undone by replaying
+    the old value, which is the build that already worked; only if that fails
+    too is the design left at the rewind point, and the user told so.
+    """
+    found = _MM_VALUE.match(edit.new or "")
+    if not found:
+        return None
+    new_mm = float(found.group(1))
+    old_mm = next((float(p["value_mm"]) for p in state.get("parameters") or []
+                   if isinstance(p, dict) and p.get("name") == edit.name
+                   and isinstance(p.get("value_mm"), (int, float))), None)
+    if old_mm is None:
+        return None
+    verdict = design_session.compare(session.snapshot, state)
+    if verdict.kind not in (design_session.MATCH, design_session.EDITED):
+        # The recipe describes a design this document no longer is — a feature
+        # added by hand, or another tab. Replaying it would rebuild the
+        # recipe's part over the user's changes.
+        emit("note", detail=True,
+             text=f"not replaying the build: the document is "
+                  f"{verdict.kind} from it ({verdict.detail})")
+        return None
+    recipe = list(session.recipe)
+    start = next((i for i, entry in enumerate(recipe)
+                  if _reads_parameter(entry, edit.name)), None)
+    if start is None:
+        return None
+    plan_before = json.loads(json.dumps(session.plan))
+
+    emit("pipeline_start", brief=request)
+    _stage_banner("Editing parameter", "harness")
+    emit("note", text=f"{edit.why}. Setting {edit.name} = {edit.new} (was "
+                      f"{edit.old}) and rebuilding from step {start + 1} of "
+                      f"{len(recipe)} — no model call.")
+    run_dir = llm.create_run_log_dir(request)
+    entry = recipe[start]
+    design_name = str(state.get("design_name") or "")
+    response = revert_design_to(entry["timeline_before"],
+                                list(entry.get("params_before") or []),
+                                design_name)
+    if response.get("status") != "success":
+        emit("note", text="Could not rewind the design to replay it ("
+             + _clip(str(response.get("error") or ""), 140)
+             + ") — running the full pipeline instead.")
+        _write_edit_log(run_dir, request, edit, "failed",
+                        str(response.get("error", "")))
+        emit("pipeline_done", summary="")
+        return None
+
+    material = _canonical_material(
+        (session.materials_plan or {}).get("material") or "")
+    error, entries, after_state = _replay_from(
+        recipe, start, session.plan, edit.name, new_mm, render_last=not material)
+    notes: list[str] = []
+    restored = False
+    if error:
+        notes.append(f"The change did not build: {error}.")
+        back = revert_design_to(entry["timeline_before"],
+                                list(entry.get("params_before") or []),
+                                design_name)
+        undo_error, entries, after_state = (
+            ("could not rewind again", [], after_state)
+            if back.get("status") != "success" else
+            _replay_from(recipe, start, session.plan, edit.name, old_mm,
+                         render_last=not material))
+        restored = not undo_error
+        notes.append(
+            f"{edit.name} is back at {edit.old} and the part is as it was."
+            if restored else
+            f"Putting it back failed as well ({undo_error}); the design is "
+            f"left before step {start + 1}. Ask for a rebuild.")
+    if material and (not error or restored):
+        response = run_script_in_fusion(_material_script(material))
+        after_state = response.get("state") or after_state
+        if not (response.get("status") == "success"
+                ):
+            notes.append(f"{material} could not be applied to the rebuilt "
+                         f"bodies; they have the default material.")
+
+    after_state = get_fusion_state().get("state", {}) or after_state
+    state_text = format_state_for_prompt(after_state)
+    emit("state", state=after_state, state_text=state_text)
+    emit("render")
+    blocking = _acceptance_broken(session, state, after_state)
+    notes.extend(blocking)
+    # A plan's parameters are numbers, so one DERIVED from this by hand does
+    # not follow it. Say which ones the plan describes in terms of it.
+    want = design_checks._dim_name(edit.name)
+    derived = [str(p.get("name")) for p in ((session.plan or {}).get("parameters") or [])
+               if isinstance(p, dict) and p.get("name") != edit.name
+               and any(design_checks._dim_name(w) == want for w in
+                       re.findall(r"[A-Za-z_]\w*", str(p.get("description") or "")))]
+    if derived and not error:
+        notes.append(f"These parameters are described in terms of {edit.name} "
+                     f"and were NOT changed with it: {', '.join(derived)}. Say "
+                     f"if they should follow.")
+    for note in notes:
+        emit("note", text=note)
+
+    if not error or restored:
+        kept = recipe[:start]
+        if not error:
+            # The recipe has to describe the part as it now is, or a design
+            # opened from its file (`design_store.open_file`) replays the OLD
+            # number: the step that sets the parameter is before the ones that
+            # were rebuilt, so it was kept as it was. Found by a live reopen
+            # of a design whose thickness had been changed 4 -> 6 mm, which
+            # came back 4 mm thick with a plan that said 6.
+            kept = [dict(e, args=_with_value(dict(e.get("args") or {}),
+                                             edit.name, new_mm))
+                    if e.get("action") == "user_parameters" else e
+                    for e in kept]
+        session.recipe = kept + entries
+        # The fast edit moved the part since the last change: undoing that
+        # change now would drop this edit too, so there is nothing to undo.
+        session.previous = None
+    if error:
+        summary = (f"Could not set {edit.name} to {edit.new}: {error}. "
+                   + ("The part is unchanged." if restored else
+                      "The part needs a rebuild."))
+    else:
+        summary = (f"Set {edit.name} to {edit.new} (was {edit.old}) and rebuilt "
+                   f"the {len(entries)} step(s) that depend on it — no model "
+                   f"call.")
+        if derived:
+            summary += (f" Not changed with it: {', '.join(derived)}, which "
+                        f"the plan describes in terms of it.")
+        if blocking:
+            summary += (f" {len(blocking)} acceptance item(s) that held now fail; "
+                        f"say what to change, or \"undo\".")
+    _write_edit_log(run_dir, request, edit, "failed" if error else "replayed",
+                    "\n".join(notes))
+    if not error:
+        _record_edit(session, "fast", request, plan_before, recipe,
+                     session.recipe, state, after_state)
+    moved = design_session.compare(design_session.snapshot(state),
+                                   after_state).parameters
+    session.plan, _lines = design_session.fold_parameters(session.plan, moved)
+    session.add_note(f"fast edit (replayed from step {start + 1}): {edit.name} "
+                     f"{edit.old} -> {edit.new} (\"{request.strip()[:80]}\")"
+                     + (" — FAILED" if error else ""))
+    session.snapshot = design_session.snapshot(after_state)
+    design_session.save(session, run_dir)
+    emit("pipeline_done", summary=summary)
+    return summary
+
+
+def _acceptance_broken(session, before: dict | None, after: dict | None) -> list[str]:
+    """The design's acceptance items that held in *before* and fail in *after*,
+    in words. The same rule `shadow.py` refuses a rewind by; here it is said."""
+    items = [dict(i) for i in (getattr(session, "acceptance", None) or [])
+             if isinstance(i, dict)]
+    if not items:
+        return []
+    held = {r.id for r in acceptance.evaluate(items, before or {}, measure=llm.measure)
+            if r.status == acceptance.PASS}
+    return [f"acceptance item `{r.id}`: {r.says} - measured {r.measured}"
+            for r in acceptance.evaluate(items, after or {}, measure=llm.measure)
+            if r.status == acceptance.FAIL and r.id in held]
+
+
+def _write_edit_log(run_dir: Path, request: str, edit: revise.Edit,
+                    ended: str, detail: str) -> None:
+    """A one-file record of a fast edit, for the same reason runs get one.
+
+    Best-effort, and swallowing its own errors: `_write_outcome` re-raises
+    because the run was already ending badly, but here the edit has SUCCEEDED
+    and failing to write its epitaph must not turn that into an error the user
+    sees.
+    """
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "summary.txt").write_text(
+            f"PARAMETRIC EDIT ({ended})\n\n"
+            f"request : {request}\n"
+            f"reading : {edit.why}\n"
+            f"change  : {edit.name}  {edit.old} -> {edit.new}\n"
+            f"\n{detail}\n",
+            encoding="utf-8")
+    except Exception:       # noqa: BLE001 — a log is never worth a failed edit
+        pass
+
+
+#: The recipe changes a session can start: a rewind (numbers, additions and
+#: removals on the recipe, `rewind_edit`) and an undo. The ten-agent
+#: pipeline's other entries (requirements, plan, geometry, review, materials,
+#: amend, research) went with it (PIPELINE_REMOVAL.md).
+ENTRIES = ("rewind", "undo")
+
+class EntryRefused(PipelineError):
+    """A stage entry the harness will not start. NOTHING RAN: no run
+    directory, no ledger row, no Fusion request. The message says what is
+    missing, so the caller can choose an earlier stage."""
+
+
+def amend_refusal(sess: "design_session.DesignSession") -> str:
+    """Why a change cannot be built onto this session's part, or "".
+
+    An amendment builds IN the open document, onto the part the last build
+    left, so every condition here is about whether that part is what the
+    session's plan and recipe say it is. Refused, the lead picks `replan`,
+    which builds the changed design from scratch in a new document.
+    """
+    if not sess.plan:
+        return "there is no plan to change yet — start a design"
+    if not sess.recipe:
+        return ("nothing in the document was built by an action this harness "
+                "recorded, so there is no build to change — replan instead")
+    if any(not isinstance(e.get("plan_step"), int) for e in sess.recipe):
+        return ("the last build has actions that are not tied to a plan step, "
+                "so the harness cannot tell which to keep — replan instead")
+    if sess.ended != "completed":
+        return (f"the last run ended {sess.ended or 'without finishing'} part "
+                f"way, so the part is not what its plan says — rebuild it, or "
+                f"replan")
+    if sess.sync not in (design_session.MATCH, design_session.EDITED):
+        return (f"the open document is not this design's last build "
+                f"({sess.sync_detail or sess.sync or 'not checked'}); a change "
+                f"is built onto that document, so bring it forward, or replan")
+    return ""
+
+
+def undo_refusal(sess: "design_session.DesignSession") -> str:
+    """Why the last change cannot be undone, or ""."""
+    previous = sess.previous or {}
+    if not previous.get("plan") or not previous.get("recipe"):
+        return "there is no change to undo"
+    if sess.sync not in (design_session.MATCH, design_session.EDITED):
+        return (f"the open document is not this design's last build "
+                f"({sess.sync_detail or sess.sync or 'not checked'})")
+    return ""
+
+
+def entry_refusal(sess: "design_session.DesignSession", start: str,
+                  instruction: str = "", *, changes: list | None = None, **_ignored) -> str:
+    """Why *start* cannot run for *sess* now, or "" when it can.
+
+    Pure: reads the session and nothing else, so a refusal costs nothing.
+    """
+    if start not in ENTRIES:
+        return (f"there is no entry called {start!r}; the entries are {', '.join(ENTRIES)} "
+                f"(the ten-agent pipeline's stages were removed)")
+    if start == "rewind":
+        if not (instruction or "").strip():
+            return "a change needs an instruction saying what to change"
+        problem = amend_refusal(sess)
+        if problem:
+            return problem
+        # THE CHANGES ARE CHECKED HERE, against the session's own recipe and
+        # plan, so a change that cannot apply is refused before anything runs
+        # and goes back as a result that can be corrected (REWIND.md).
+        checked = rewind_edit.apply(sess.recipe, sess.plan, changes)
+        return checked if isinstance(checked, str) else ""
+    return undo_refusal(sess)
+
+
+def run_from(sess: "design_session.DesignSession", start: str,
+             instruction: str = "", *, user_words: str = "",
+             reference_image: Path | None = None,
+             changes: list | None = None, **_ignored) -> str:
+    """Run a recipe change for *sess*: `rewind` (with *changes*) or `undo`.
+
+    No model is called: a rewind is the changed recipe replayed onto the part
+    (`build_rewind`, previewed on a copy first by `shadow`), an undo is the
+    recipe one step back. Raises `EntryRefused`, having run nothing, when the
+    change cannot start. Every entry of the removed pipeline is refused the
+    same way, saying it was removed.
+    """
+    problem = entry_refusal(sess, start, instruction, changes=changes)
+    if problem:
+        raise EntryRefused(f"cannot start at {start}: {problem}.")
+    if start == "undo":
+        return _run_undo(sess)
+    rewound = rewind_edit.apply(sess.recipe, sess.plan, changes)
+    # What the catalog would refuse to render is found against the document
+    # as it stands, before a run is opened: the reason goes back as a result
+    # and the change can be written again.
+    state = _quick_state() or {}
+    for index in rewound.changed:
+        unbuildable = _dry_render(rewound.recipe[index], rewound.plan, state)
+        if unbuildable:
+            raise EntryRefused(f"cannot start at rewind: entry {index + 1} "
+                               f"would not build ({unbuildable}).")
+    return _run_rewind(sess, instruction.strip(), rewound, user_words,
+                       reference_image)

@@ -82,12 +82,6 @@ pipeline.ask_user = lambda q: "make it 20 mm"
 pipeline.review_image = lambda *a, **k: None
 pipeline.sync_session = lambda sess: None
 
-#: The fixture box has no fillet, which the real checks call BLOCKING (D1) and
-#: which `done` now refuses. Most scenarios are about the loop, not about
-#: finishing, so the checks are quiet here; the scenario that is about them
-#: drives the real ones.
-REAL_CHECK = design_checks.check_geometry
-design_checks.check_geometry = lambda *a, **k: []
 
 
 def run(*replies, user="make a box", sess_id="oa", history=None):
@@ -231,18 +225,12 @@ try:
     # every benchmark run its only findings were a Fusion add-in message and
     # "no fillet anywhere" refusing `done`. A rule that would block is not
     # even asked.
-    real_findings = design_checks.check_geometry
-    asked = []
-    design_checks.check_geometry = lambda *a, **k: asked.append(1) or [
-        design_checks.Finding("D1", "no fillet anywhere", blocking=True)]
-    try:
-        result, client, sess = run(
-            reply(ACC, BOX), reply(("done", {"summary": "finished"})),
-            sess_id="oa-open")
-    finally:
-        design_checks.check_geometry = real_findings
-    check("a pipeline design rule neither runs nor refuses `done`",
-          not asked and not sess.ended.startswith("not done")
+    # The rulebook itself went with the pipeline (PIPELINE_REMOVAL.md).
+    result, client, sess = run(
+        reply(ACC, BOX), reply(("done", {"summary": "finished"})),
+        sess_id="oa-open")
+    check("no pipeline design rule exists to run or refuse `done`",
+          not hasattr(design_checks, "check_geometry") and not sess.ended.startswith("not done")
           and "no fillet" not in json.dumps(client.requests, default=str), sess.ended)
     lumpy = {"bodies": [{"name": "Base", "disjoint_lumps": 2}]}
     found = design_checks.physical_findings(lumpy)
@@ -521,15 +509,11 @@ try:
     check("with no kernel to measure it the item is NOT MEASURED, and done is not blocked",
           "NOT MEASURED gap" in result.text and sess.ended == "completed", result.text)
 
-    # The REAL pipeline rulebook in place: a plain box has no fillet (its D1),
-    # and that is the model's call, not the harness's (2026-11-28).
-    design_checks.check_geometry = REAL_CHECK
-    try:
-        result, client, sess = run(
-            reply(ACC, BOX), reply(("done", {"summary": "a box"})),
-            sess_id="oa-real")
-    finally:
-        design_checks.check_geometry = lambda *a, **k: []
+    # A plain box has no fillet (the removed rulebook's D1), and that is the
+    # model's call, not the harness's (2026-11-28).
+    result, client, sess = run(
+        reply(ACC, BOX), reply(("done", {"summary": "a box"})),
+        sess_id="oa-real")
     check("a sharp-edged box is finished when the model says so: no fillet rule refuses done",
           sess.ended == "completed" and not any(
               "REFUSED" in b.get("content", "") for b in tool_results(client)),

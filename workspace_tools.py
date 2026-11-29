@@ -1,6 +1,7 @@
-"""The lead's project tools (PROJECT_WORKSPACE.md, 3 to 5): components, notes
-and starting another chat. The handlers live here and `pipeline.lead_turn`
-dispatches to them, so pipeline.py only gains the dispatch.
+"""The project tools (PROJECT_WORKSPACE.md, 3 to 5): components, notes and
+starting another chat. The handlers live here; the one agent's `component`,
+`doc` and `start_chat` tools (`agent_tools.py`) call them. The lead that
+dispatched to them first was removed with the pipeline (PIPELINE_REMOVAL.md).
 
     component  list | show | publish   project components (`components.py`)
     doc        list | read | write | append

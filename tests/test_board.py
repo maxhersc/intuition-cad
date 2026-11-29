@@ -14,9 +14,7 @@ is still a photo.
 import copy
 import inspect
 import json
-from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 
 from _harness import check, report, section
 
@@ -405,16 +403,12 @@ section("no board, nothing changes")
 sess = design_session.DesignSession(id="nb", brief="a case")
 ctx0 = pipeline.PipelineContext(brief="a case")
 check("a session has no board by default", sess.board is None and ctx0.board is None)
-check("no board: no lead block, no brief block", pipeline._board_block(None) == ""
+check("no board: no board block", pipeline._board_block(None) == ""
       and pipeline._board_block({}) == "")
-lead = pipeline._lead_prompt("hi", [], sess, None, [], 1)
-check("the lead's prompt says nothing of a board", "BOARD" not in lead.upper().replace("DASHBOARD", ""))
-brief0 = pipeline._brief_block(ctx0)
-check("a stage's brief block says nothing of a board", "BOARD" not in brief0.upper())
+check("the one agent's context says nothing of a board",
+      "THE USER'S BOARD" not in one_agent._context_text(pipeline, "hi", [], sess))
 check("the default image is still a photo, in the words it always had",
       pipeline.PipelineContext(brief="b").image_kind == "photo"
-      and pipeline._photo_origin(pipeline.PipelineContext(brief="b"))
-      == "The user attached the photo shown to you as an image."
       and pipeline._using_reference_note(ctx0) == "Using the attached reference photo.")
 check("the kinds are the three it had and the board, in that order, and photo is first",
       pipeline.IMAGE_KINDS == ("photo", "sketch", "annotation", "board"))
@@ -425,75 +419,26 @@ def kctx(kind, researched=False):
     c.image_kind, c.photo_is_researched = kind, researched
     return c
 b = kctx("board")
-PHOTO = "The part must read as THAT object"
-check("the origin says it is the user's whiteboard", "whiteboard" in pipeline._photo_origin(b)
-      and "photo" not in pipeline._photo_origin(b).replace("photos", ""), pipeline._photo_origin(b))
-use = pipeline._photo_use(b, PHOTO)
-check("the use replaces the photo sentence: not a part to build, the outline is the statement, "
-      "the picture is the layout, the brief wins a dimension",
-      PHOTO not in use and "NOT a part to build" in use and "exact statement" in use
-      and "how they are arranged" in use and "the brief wins" in use, use)
-check("a fetched photo is still evidence about an object, whatever kind is set",
-      pipeline._photo_use(kctx("board", True), PHOTO) == PHOTO
-      and "fetched by the research stage" in pipeline._photo_origin(kctx("board", True)))
-check("the section and the transcript note name the board, not a photo",
-      "REFERENCE BOARD" in pipeline._reference_heading(b)
-      and "REFERENCE PHOTO" in pipeline._reference_heading(kctx("board", True))
-      and pipeline._using_reference_note(b) == "Using the attached board.")
-check("the reviewers' WANTED cell never shows a board: it is not the part asked for",
+check("the transcript note names the board, not a photo",
+      pipeline._using_reference_note(b) == "Using the attached board.")
+check("a board is never the WANTED picture: it is not the part asked for",
       b.wanted_photo() is None and b.ref_photo() == HERE
       and kctx("board", True).wanted_photo() == HERE
       and kctx("photo").wanted_photo() == HERE and kctx("sketch").wanted_photo() == HERE)
-s = design_session.DesignSession(id="l", brief="b", reference_image=str(HERE), image_kind="board")
-check("the lead's design block describes the whiteboard, not a photo",
-      "whiteboard" in pipeline._lead_design_block(s, None)
-      and "reference photo" not in pipeline._lead_design_block(s, None))
-check("the design block's budget is untouched",
-      pipeline.LEAD_DESIGN_BLOCK_CHARS == 3400)
 
-section("the lead and the stages read it")
+section("the one agent reads it")
+# The lead and the stages read the board until they were removed
+# (PIPELINE_REMOVAL.md); the one agent's context carries it now.
 s = design_session.DesignSession(id="lb", brief="b", board=board.normalize(BOARD))
-prompt = pipeline._lead_prompt("make it", [], s, None, [], 1)
-check("it is in the lead's prompt, after the design and before the user's message",
-      "THE USER'S BOARD" in prompt and prompt.index("THE DESIGN IN THIS CONVERSATION")
-      < prompt.index("THE USER'S BOARD") < prompt.index("USER MESSAGE"))
-check("  ...with the digest under its own heading", board.digest(BOARD) in prompt)
-check("the lead's own instructions carry no paragraph about it (the faces work found the "
-      "instructions' paragraph did not steer the lead; the data block does)",
-      "THE USER'S BOARD" not in pipeline._instructions("leadAgent"))
+text = one_agent._context_text(pipeline, "make it", [], s)
+check("it is in the one agent's context, under its own heading",
+      "THE USER'S BOARD" in text, text[:300])
+check("  ...with the digest, bounded as the lead's was",
+      board.digest(BOARD, limit=pipeline.LEAD_BOARD_BLOCK_CHARS) in text)
 c = pipeline._context_from_session(s)
 check("a run's context starts from the session's board", c.board == s.board)
-block = pipeline._brief_block(c)
-check("the stages that read the brief read the board with it, between the notes and the brief",
-      "THE USER'S BOARD" in block and block.index("THE USER'S BOARD")
-      < block.index("WHAT THE USER ACTUALLY ASKED FOR"), block[:300])
-check("  ...with the digest under that heading", board.digest(BOARD, limit=pipeline.LEAD_BOARD_BLOCK_CHARS) in block)
-c.notes = ["a 3 mm wall"]
-block = pipeline._brief_block(c)
-check("  ...after the decisions made in conversation",
-      "THE USER'S BOARD" in block and block.index("DECISIONS THE USER MADE")
-      < block.index("THE USER'S BOARD"))
 check("the brief itself is untouched: the board is not written into it",
       c.brief == "b" and "Lid" not in c.brief)
-seen = {}
-real_metered, real_stages = pipeline._metered_run, pipeline._run_stages
-
-
-@contextmanager
-def fake_metered(brief, reference_image=None, *, session=None, ctx=None, **_):
-    seen["ctx"] = ctx
-    yield SimpleNamespace(ctx=ctx, log=lambda *a, **k: None, summary="built")
-
-
-try:
-    pipeline._metered_run = fake_metered
-    pipeline._run_stages = lambda ctx, log, run: None
-    fresh = design_session.DesignSession(id="fresh", brief="old", board=board.normalize(BOARD))
-    pipeline.run_pipeline("new part", HERE, session=fresh)
-finally:
-    pipeline._metered_run, pipeline._run_stages = real_metered, real_stages
-check("start_design keeps the board through start_new_design, and the new run has it",
-      seen["ctx"].board == board.normalize(BOARD) and fresh.board == board.normalize(BOARD))
 
 section("handle_input: this turn's board, and only this turn's")
 real_lead = one_agent.turn
@@ -536,7 +481,7 @@ import design_file  # noqa: E402
 filed = design_file.contents(kept.to_dict(), name="case")
 check("the board is not written into the design file: that is the part's recipe and brief",
       "board" not in filed and "Lid snaps on" not in json.dumps(filed), sorted(filed))
-for name in ("design_checks", "revise", "ledger", "budget", "convergence"):
+for name in ("design_checks", "revise", "ledger", "budget", "acceptance"):
     mod_src = Path(__file__).resolve().parents[1].joinpath(f"{name}.py").read_text()
     check(f"{name} has no board in it: a board can never silence a check",
           "import board" not in mod_src and "board_mod" not in mod_src, name)

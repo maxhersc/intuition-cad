@@ -196,11 +196,12 @@ pause = before_pause[-1] if before_pause else {}
 check("the question arrives", pause.get("kind") == "pause")
 check("stamped with the session asking it", pause.get("session") == "s1")
 stages = [e for e in before_pause if e.get("kind") == "stage"]
-check("stages arrived before it", len(stages) >= 2, [e.get("label") for e in stages])
+check("the turn's stage arrived before it (a one-agent turn has one)",
+      len(stages) >= 1, [e.get("label") for e in stages])
 check("each stage carries its display name",
       all(e.get("display") for e in stages))
-check("using the TUI's names ('Research' stays, not a raw agent label)",
-      any(e.get("display") == "Research" for e in stages))
+check("using the TUI's names ('Working on the part' is shown as 'Build')",
+      any(e.get("display") == "Build" for e in stages))
 waiting = [e for e in before_pause
            if e.get("kind") == "run_state" and e.get("state") == "waiting"]
 check("the app is told the run is waiting on it", len(waiting) == 1)
@@ -219,9 +220,9 @@ check("and nothing failed", "failed" not in kinds)
 check("the thought after the answer quotes it",
       any(e.get("kind") == "thought" and "M4 at 30 mm" in e.get("text", "")
           for e in rest))
-check("'Planning' reaches the app as 'Design'",
-      any(e.get("kind") == "stage" and e.get("label") == "Planning"
-          and e.get("display") == "Design" for e in rest + before_pause))
+check("the stage label reaches the app with its display name, not as a raw label",
+      any(e.get("kind") == "stage" and e.get("label") == "Working on the part"
+          and e.get("display") == "Build" for e in rest + before_pause))
 states = [e for e in rest if e.get("kind") == "state"]
 check("state events carry the feature delta",
       states and all("added" in e and "removed" in e for e in states))

@@ -19,14 +19,11 @@ import os
 
 from _harness import check, report, section
 
-import agents
 import backend
 import fusion_actions
 import kernel_client
 import llm
 import pipeline
-from _harness import install_script_builder  # noqa: E402
-install_script_builder()  # a test-only builder that writes run_script
 
 SAVED = os.environ.pop("AI_CAD_BACKEND", None)
 
@@ -428,59 +425,10 @@ finally:
     kernel_client.shared = real
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("The pipeline's own call sites")
+section("The run's own call sites on the kernel")
 
-geometry = agents.AGENTS["geometryAgent"]
-materials = agents.AGENTS["scriptBuilderAgent"]
 with on_kernel():
-    check("on the kernel the geometry builder gets the kernel sheet",
-          pipeline._instructions("geometryAgent") is geometry.KERNEL_INSTRUCTIONS)
-    check("and so does the materials builder",
-          pipeline._instructions("scriptBuilderAgent") is materials.KERNEL_INSTRUCTIONS)
-    planning = agents.AGENTS["materialsPlanningAgent"]
-    check("the materials planner picks from the kernel's materials",
-          pipeline._instructions("materialsPlanningAgent")
-          is planning.KERNEL_INSTRUCTIONS
-          and "stainless steel" in planning.KERNEL_INSTRUCTIONS
-          and "Fusion" not in planning.KERNEL_INSTRUCTIONS,
-          planning.KERNEL_INSTRUCTIONS[-700:])
-    check("an agent with no kernel sheet keeps its own",
-          pipeline._instructions("designPlannerAgent")
-          is agents.AGENTS["designPlannerAgent"].INSTRUCTIONS)
-    ctx = pipeline.PipelineContext(brief="a mug")
-    ctx.plan = {"steps": ["1. [extrude_rectangle] body", "2. [shell_body] it"],
-                "parameters": [], "design_intent": {}}
-    prompt = pipeline._builder_instructions("geometryAgent", ctx)
-    check("the catalog is spliced into the kernel sheet",
-          fusion_actions.CATALOG_MARK not in prompt
-          and "[extrude_rectangle]" in prompt and "wall_mm" in prompt)
-    check("the kernel sheet teaches no Fusion API",
-          "adsk" not in prompt and "val_mm" not in prompt
-          and "xYConstructionPlane" not in prompt)
-    # The builder builds with catalog actions only, so its kernel sheet is
-    # the action protocol plus the catalog, not a script cheatsheet.
-    check("it is the action protocol and the catalog, not a script sheet",
-          len(prompt) < 22000 and "run_script" not in prompt, len(prompt))
-    check("every name it tells a script it can use is one the kernel injects",
-          all(name in llm.KERNEL_SCRIPT_GLOBALS for name in (
-              "body", "set_body", "add_body", "remove_body", "rename_body",
-              "body_names", "bbox", "genus", "V", "ops", "face_xy", "face_xz",
-              "round_loop", "cap_face", "flat_faces", "pick_edges",
-              "one_solid", "Part", "math", "App")))
-    for agent, module in (("geometryAgent", geometry),
-                          ("scriptBuilderAgent", materials)):
-        allowed = set(pipeline.AGENT_TOOL_SPECS[agent])
-        named = {word for word in allowed
-                 if f'"tool": "{word}"' in module.KERNEL_INSTRUCTIONS}
-        check(f"{agent}: every tool the kernel sheet shows is one it may call",
-              all(f'"tool": "{tool}"' not in module.KERNEL_INSTRUCTIONS
-                  or tool in allowed
-                  for tool in ("run_script", "run_action", "run_actions",
-                               "get_state", "lookup_api", "done", "pause",
-                               "unknown_action", "plan", "verdict")), named)
-        builds_with = "run_action" if agent == "geometryAgent" else "run_script"
-        check(f"{agent}: and it shows {builds_with}, done and pause",
-              {builds_with, "done", "pause"} <= named, named)
+    # The builders' kernel sheets went with the ten agents (PIPELINE_REMOVAL.md).
     check("the kernel sheet's example script passes the kernel preflight",
           llm.check_script("add_body('Peg', Part.makeCylinder(4, 20))") is None)
 
@@ -732,4 +680,6 @@ os.environ.pop("AI_CAD_BACKEND", None)
 if SAVED is not None:
     os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=129))
+# 12 checks of the removed agents' kernel sheets were deleted with them
+# (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=117))

@@ -188,7 +188,7 @@ body = "\n".join(plain(shell.lines))
 check("  the question reached the transcript", "bolt pattern" in body, body[-400:])
 check("  the answer was echoed as a turn", "M4 on 30mm centres" in body)
 check("  the run completed through to the summary",
-      "Built L-bracket" in body, body[-300:])
+      "Built the L-bracket" in body, body[-300:])
 
 section("the transcript is not double-spaced")
 # rich terminates every print with a newline; splitting on it as-is yielded a
@@ -438,11 +438,11 @@ check("  and the ink differs per hue, since one ink is illegible on the other",
 
 r4 = tui.Renderer(live=False)
 r4.reset()
-r4.handle({"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"})
+r4.handle({"kind": "stage", "label": "Working on the part", "agent": "geometryAgent"})
 r4.handle({"kind": "state", "state": {"timeline": []}})
 r4.handle({"kind": "state", "state": {"timeline": [0] * 4}})
 settled = render_ansi_capture(
-    lambda: r4.handle({"kind": "build_done", "summary": "9 steps"}), 100)
+    lambda: r4.handle({"kind": "stage", "label": "Changing the part", "agent": "harness"}), 100)
 check("the renderer settles a geometry stage as the FILLED chip, end to end",
       42 in bg_codes(settled) and len(settled.strip().splitlines()) == 1,
       f"{sorted(bg_codes(settled))} — {settled!r}")
@@ -456,15 +456,15 @@ check("  and the live row is left alone, since its counters are still moving",
 # tinted line.
 r5 = tui.Renderer(live=False)
 r5.reset()
-r5.handle({"kind": "stage", "label": "Building geometry", "agent": "geometryAgent"})
+r5.handle({"kind": "stage", "label": "Working on the part", "agent": "geometryAgent"})
 r5.handle({"kind": "state", "state": {"timeline": []}})
 r5.handle({"kind": "state", "state": {"timeline": [0] * 4}})
 narrow = render_ansi_capture(
-    lambda: r5.handle({"kind": "build_done", "summary": "9 steps"}), 30)
+    lambda: r5.handle({"kind": "stage", "label": "Changing the part", "agent": "harness"}), 30)
 check("a terminal too narrow for the chip settles it as a tinted line, unfilled",
       not tui.fits_chip(30) and not bg_codes(narrow)
       and len(narrow.strip().splitlines()) == 1, repr(narrow))
-check("  and it still says what the stage did", "9 steps" in narrow, repr(narrow))
+check("  and it still says which stage it was", "Build" in narrow, repr(narrow))
 
 section("no agent name is truncated in the live row")
 AGENTS = ("requirementsAgent", "designPlannerAgent", "designReviewAgent",

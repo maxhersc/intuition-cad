@@ -13,10 +13,8 @@ directory layout the pipeline writes, and a test that mimed that layout would
 pass while the reader and the writer disagreed. The shapes below are the six
 that `run_builder` and `run_pipeline` actually log.
 
-The last section drives the real `run_builder` prompt, because every check
-above it passes with the block disconnected from the pipeline — the miss
-CLAUDE.md records for `format_history`, the settled-row chip and the script
-panel.
+The section that drove the real `run_builder` prompt went with the builder
+(PIPELINE_REMOVAL.md).
 """
 
 import json
@@ -27,8 +25,6 @@ from pathlib import Path
 from _harness import check, report, section
 
 import lessons
-import llm
-import pipeline
 
 PARAM = "RuntimeError: 3 : param name is not valid"
 PARAM_OTHER = "RuntimeError: 7 : param name is not valid"
@@ -322,59 +318,9 @@ check("...and speaks with it left on, so the switch is what silenced it",
       "param name is not valid" in block_with("1", two_runs))
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-section("it actually reaches the builder's prompt")
-# ═══════════════════════════════════════════════════════════════════════════
-# Every check above passes with `_lessons_block` deleted from `run_builder`.
-
-PROMPTS: list[str] = []
-
-
-def fake_vision(prompt, image_path=None, text_model=None):
-    PROMPTS.append(prompt)
-    return '{"thought": "t", "tool": "done", "summary": "done"}'
-
-
-STATE = {"design_name": "T", "bodies": [], "sketches": [],
-         "parameters": [{"name": "wall", "expression": "3.5 mm"}], "timeline": []}
-
-_saved_vision = pipeline.call_vision_model
-_saved_log_dir = llm.LOG_DIR
-pipeline.call_vision_model = fake_vision
-llm.LOG_DIR = two_runs
-
-ctx = pipeline.PipelineContext(brief="a mug")
-ctx.requirements = {"part": "mug"}
-ctx.plan = {"parameters": [], "steps": ["1. base"], "design_intent": {}}
-ctx.state = STATE
-ctx.state_text = "Parameters: wall=3.5 mm"
-
-PROMPTS.clear()
-pipeline.run_builder("geometryAgent", ctx, "geometry", None, lambda *a: None)
-check("the builder was actually driven", len(PROMPTS) == 1, f"{len(PROMPTS)}")
-check("the lessons block reaches the real builder prompt",
-      PROMPTS and "SEEN IN PREVIOUS RUNS" in PROMPTS[0])
-check("...carrying the failure from the logs",
-      PROMPTS and "param name is not valid" in PROMPTS[0])
-# Placement is load-bearing: durable knowledge belongs with the standing
-# instructions, and this run's live material stays nearest the question at the
-# end. See TIMELINE_SHOWN's own "lost in the middle" reasoning.
-check("...above this run's own material, not buried among it",
-      PROMPTS and PROMPTS[0].index("SEEN IN PREVIOUS RUNS")
-      < PROMPTS[0].index("ORIGINAL REQUIREMENTS"))
-
-# With no logs, the section must not appear at all. A titled section containing
-# nothing reads to an agent as "this system has never failed at anything".
-llm.LOG_DIR = ROOT_TMP / "empty-log-dir"
-PROMPTS.clear()
-pipeline.run_builder("geometryAgent", ctx, "geometry", None, lambda *a: None)
-check("with no logs the section is absent entirely",
-      PROMPTS and "SEEN IN PREVIOUS RUNS" not in PROMPTS[0])
-check("...and the rest of the prompt is unchanged",
-      PROMPTS and "ORIGINAL REQUIREMENTS" in PROMPTS[0])
-
-pipeline.call_vision_model = _saved_vision
-llm.LOG_DIR = _saved_log_dir
+# The section driving the builder's prompt went with the builder
+# (PIPELINE_REMOVAL.md); `athena_research.py` still reads the lessons.
 shutil.rmtree(ROOT_TMP, ignore_errors=True)
 
-raise SystemExit(report(min_checks=46))
+# 6 checks of the lessons in the builder's prompt were deleted with the builder.
+raise SystemExit(report(min_checks=40))

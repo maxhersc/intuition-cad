@@ -49,29 +49,31 @@ if not os.environ.get("AI_CAD_USER_PARTS"):
     atexit.register(shutil.rmtree, _user_parts, ignore_errors=True)
 
 
-def install_script_builder() -> str:
-    """Register the test-only script-writing builder and return its name.
+def build_by_replay(ctx, actions):
+    """Build *actions* (each `{"action", "plan_step", "args"}`) into the CAD the
+    way a design's recipe is replayed (`recipe_runs._replay_entries`), and
+    leave the replayed entries as *ctx*'s recipe. Returns a `BuildOutcome`.
 
-    See `_script_builder`. Idempotent. Called by the modules that drive
-    `run_builder` down its `run_script` path; the registry is untouched for
-    every other test, so `test_contracts` still sees only the shipped agents.
+    The tests that needed a part to edit built it with the ten agents' builder
+    loop and a scripted model; the builder went with them (PIPELINE_REMOVAL.md),
+    and a replay is how every later change rebuilds a part anyway.
     """
-    import agents
-    import pipeline
-    import _script_builder as module
+    import recipe_runs
+    import runtime
 
-    agents.AGENTS[module.NAME] = module
-    agents.INSTRUCTIONS[module.NAME] = module.INSTRUCTIONS
-    pipeline.AGENT_TOOL_SPECS[module.NAME] = {
-        "run_script": {"script": str},
-        "get_state":  {},
-        "lookup_api": {"query": str},
-        "done":       {},
-        "pause":      {"question": str},
-    }
-    pipeline.AGENT_OPTIONAL_FIELDS[module.NAME] = {"done": {"summary": str}}
-    pipeline.BUILDER_AGENTS.add(module.NAME)
-    return module.NAME
+    ctx.refresh_state()
+    entries = [{"action": a["action"], "plan_step": a["plan_step"],
+                "args": dict(a["args"])} for a in actions]
+    error, replayed, state = recipe_runs._replay_entries(
+        entries, ctx.plan, ctx.state or {}, render_last=False)
+    if error:
+        raise AssertionError(f"the test part did not build: {error}")
+    for seq, entry in enumerate(replayed):
+        entry["seq"] = seq           # as the builder numbered what it ran
+    ctx.build_seq = len(replayed)
+    ctx.recipe = replayed
+    ctx.state = state
+    return runtime.BuildOutcome(phase="geometry", ended="done", summary="built by replay")
 
 
 _failures: list[str] = []

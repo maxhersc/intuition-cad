@@ -4,7 +4,7 @@ Three halves, each driven through the real code rather than asserted:
 
 * `session.py` on its own — round-trips, the loader's refusals, and every
   verdict `compare` can reach, including the ones that must NOT fire.
-* The real `run_pipeline` with a session: `context.json` is written on every
+* The real one-agent turn with a session: `context.json` is written on every
   exit, a fresh registry loads it back, and notes made before a run reach it.
 * The real fast path and `sync_session`: a parameter changed outside a run is
   folded into the plan (the document wins), and a hand-made change is sticky.
@@ -288,8 +288,17 @@ check("a plan in another shape is left alone",
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-section("the real run_pipeline saves its session on every exit")
+section("the real one-agent turn saves its session on every exit")
+# This drove the ten-agent `run_pipeline` until it was removed
+# (PIPELINE_REMOVAL.md); the one agent's turn opens the same `_metered_run`.
+import os  # noqa: E402
+import types  # noqa: E402
+import one_agent  # noqa: E402
+import providers  # noqa: E402
+from _scripted_model import FakeClient, reply  # noqa: E402
 
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-ant-test")
+os.environ["AI_CAD_HELD"] = "0"          # the fake CAD has nothing to slide
 STATE = {
     "design_name": "T",
     "bodies": [{"name": "MugBody", "volume_cm3": 90.0, "is_solid": True,
@@ -302,43 +311,7 @@ STATE = {
         [("P", "Sketch"), ("R", "RevolveFeature"), ("S", "ShellFeature"),
          ("F", "FilletFeature"), ("C", "ChamferFeature")])],
 }
-PLAN = {"thought": "p", "tool": "plan",
-        "design_intent": {"archetype": "Mug", "stance": "upright",
-                          "key_move": "one revolve", "finishing": "R2 rim",
-                          "signature": "A rim rolled to R2.",
-                          "function": {"mode": "none", "holds": "none"},
-                          "envelope_mm": {"width": 85, "depth": 85, "height": 95}},
-        "parameters": [{"name": "body_height", "value_mm": 95, "description": "H"}],
-        "steps": ["1. revolve", "2. shell", "3. fillet R2 / chamfer base"]}
-DECISIONS = {
-    "requirementsAgent": [{"thought": "s", "tool": "requirements",
-                           "spec": {"part": "mug", "process": "3d_print",
-                                    "dimensions_mm": {"height": 95}, "features": []}}],
-    "designPlannerAgent": [PLAN],
-    "designReviewAgent": [{"thought": "ok", "tool": "verdict", "pass": True, "issues": []}],
-    "geometryAgent": [{"thought": "b", "tool": "run_action", "action": "user_parameters", "args": {"names": "w", "values_mm": "10"}},
-                      {"thought": "d", "tool": "done", "summary": "built"}],
-    "analysisAgent": [{"thought": "ok", "tool": "verdict", "pass": True, "issues": []}],
-    "critiqueAgent": [{"thought": "x", "tool": "proposals", "proposals": ["x"]}],
-    "materialsPlanningAgent": [{"thought": "m", "tool": "materials_plan",
-                                "material": "PLA", "process": "3d_print"}],
-}
-CURSOR = {k: 0 for k in DECISIONS}
-PROMPTS: dict[str, list[str]] = {}
-FAIL_AT = {"agent": None}
-
-
-def fake_decision(agent, prompt, image_path=None, status=None):
-    PROMPTS.setdefault(agent, []).append(prompt)
-    if agent == FAIL_AT["agent"]:
-        raise pipeline.PipelineError("scripted failure")
-    i = CURSOR[agent]
-    CURSOR[agent] = min(i + 1, len(DECISIONS[agent]) - 1)
-    return pipeline.parse_agent_output(json.dumps(DECISIONS[agent][i]), agent)
-
-
 LIVE = {"state": STATE}
-pipeline.get_agent_decision = fake_decision
 pipeline.ensure_fusion_ready = lambda: None
 pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
 pipeline.run_script_in_fusion = lambda script: {
@@ -347,69 +320,75 @@ pipeline.run_script_in_fusion = lambda script: {
 pipeline.emit = lambda kind, **kw: None
 pipeline.ask_user = lambda q: "accept"
 pipeline.review_image = lambda *a, **k: None
+BOX = ("extrude_rectangle", {"body_name": "MugBody", "length_mm": 84, "width_mm": 84,
+                             "height_mm": 95, "why": "the body"})
+
+
+def turn(sess, *replies, client=None):
+    llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "low"}))
+    llm._client = client or FakeClient(*replies)
+    return one_agent.turn(pipeline, "a mug", [], sess)
+
 
 sess = pipeline.get_session("gui-1")
 sess.add_note("it is for a child, keep it light")
-summary = pipeline.run_pipeline("a mug", session=sess)
-check("the run completed", summary.startswith("Built mug"), summary)
+ACC = ("accept", {"items": [{"id": "tall", "says": "95 mm tall", "kind": "size",
+                             "axis": "z", "mm": 95, "tol_mm": 0.5}]})
+client = FakeClient(reply(ACC, BOX), reply(("done", {"summary": "a mug"})))
+result = turn(sess, client=client)
+check("the turn built and ended", result.kind == "run" and sess.ended == "completed",
+      (result, sess.ended))
 run_dir = logs / sess.last_run
 check("the session names the run it came from", sess.last_run and run_dir.is_dir())
 ctx_file = run_dir / "context.json"
 check("context.json is beside summary.txt",
       ctx_file.exists() and (run_dir / "summary.txt").exists())
 saved = json.loads(ctx_file.read_text())
-check("  it holds the spec and the plan", saved["requirements"]["part"] == "mug"
-      and saved["plan"]["steps"] == PLAN["steps"])
-check("  the gated key is the plan's substance",
-      saved["gated"] == pipeline._plan_substance(pipeline.PipelineContext(
-          brief="", plan=sess.plan).plan))
+check("  it holds the recipe and the plan the agent's actions made",
+      saved["recipe"][0]["action"] == "extrude_rectangle"
+      and len(saved["plan"]["steps"]) == 1)
 check("  and the snapshot of the document the run ended in",
       saved["snapshot"]["bodies"] == ["MugBody"])
 check("  ended says how", saved["ended"] == "completed")
-check("the note made before the run reached the planner",
-      "keep it light" in PROMPTS["designPlannerAgent"][-1])
-check("  under its own heading",
-      "DECISIONS THE USER MADE IN CONVERSATION" in PROMPTS["designPlannerAgent"][-1])
+first_text = json.dumps(client.requests[0]["messages"])
+check("the note made before the run reached the agent",
+      "keep it light" in first_text)
+check("  under its own heading", "DECISIONS MADE WITH THE PERSON" in first_text)
 
 pipeline._sessions.clear()
 restored = pipeline.get_session("gui-1")
 check("a restarted process loads the design back", restored.plan == sess.plan
-      and restored.requirements == sess.requirements)
+      and restored.recipe == sess.recipe)
 check("  under the same run", restored.last_run == sess.last_run)
 check("another session id does not see it", not pipeline.get_session("gui-2").has_design())
 check("no session id gets a per-process session",
       pipeline.get_session(None).id == pipeline._PROCESS_SESSION)
 
 section("a failed run saves its session too")
-for k in CURSOR:
-    CURSOR[k] = 0
-FAIL_AT["agent"] = "designPlannerAgent"
+
+
+def _fail(**kw):
+    raise pipeline.PipelineError("scripted failure")
+
+
 failing = pipeline.get_session("gui-3")
 try:
-    pipeline.run_pipeline("a vase", session=failing)
+    turn(failing, client=types.SimpleNamespace(messages=types.SimpleNamespace(stream=_fail)))
     check("the scripted failure raised", False)
 except pipeline.PipelineError:
     pass
-FAIL_AT["agent"] = None
 check("the session was saved on the failure exit",
       (logs / failing.last_run / "context.json").exists())
-check("  with how it ended", failing.ended.startswith("failed"))
-check("  and the spec the run got as far as", failing.requirements["part"] == "mug")
-
-section("run_pipeline without a session is exactly what it was")
-for k in CURSOR:
-    CURSOR[k] = 0
-before = set(p.name for p in logs.iterdir())
-pipeline.run_pipeline("a mug again")
-new_dirs = [logs / n for n in set(p.name for p in logs.iterdir()) - before]
-check("it wrote a run directory", len(new_dirs) == 1, new_dirs)
-check("  and no context.json in it", not (new_dirs[0] / "context.json").exists())
+check("  with how it ended", failing.ended.startswith("failed"), failing.ended)
+check("  and the brief the run got as far as", failing.brief == "a mug", failing.brief)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("sync_session: the document wins over the stored plan")
 
 sess = pipeline.get_session("gui-1")
+# A design whose plan states the parameter, as a program's `P` does.
+sess.plan["parameters"] = [{"name": "body_height", "value_mm": 95, "description": "H"}]
 LIVE["state"] = {**STATE, "bodies": [{**STATE["bodies"][0], "volume_cm3": 110.0}],
                  "parameters": [{"name": "body_height", "value_mm": 115.0,
                                  "expression": "115 mm"}]}
@@ -447,8 +426,8 @@ check("a session with no design reads nothing at all",
 
 # ═══════════════════════════════════════════════════════════════════════════
 # The fast path that set one Fusion parameter and recomputed was removed with
-# Fusion; on the kernel an edit replays the recipe (`test_rewind`,
-# `test_kernel_pipeline`), which this module's recipe section below covers.
+# Fusion; on the kernel an edit replays the recipe (`test_rewind`), which this
+# module's recipe section below covers.
 check("the one-global memory it replaces is gone",
       not hasattr(pipeline, "_last_requirements"))
 

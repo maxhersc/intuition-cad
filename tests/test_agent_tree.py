@@ -40,7 +40,6 @@ import backend
 import budget
 import contract as contract_mod
 import delegate
-import design_checks
 import ledger
 import llm
 import one_agent
@@ -57,7 +56,6 @@ for key in ("AI_CAD_AGENT", "AI_CAD_CONDITION", "AI_CAD_DELEGATE", "AI_CAD_TREE_
     os.environ.pop(key, None)
 
 backend.is_kernel = lambda: True
-design_checks.check_geometry = lambda *a, **k: []
 llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "medium"}))
 MODELS = {"root": "m-root", "lead": "m-lead", "worker": "m-work"}
 saved_turns = (delegate.MAX_TURNS, delegate.SECONDS)

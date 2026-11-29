@@ -44,7 +44,7 @@ def no_model(*args, **kwargs):
     raise AssertionError("a model was reached")
 
 
-pipeline.call_vision_model = pipeline.get_agent_decision = pipeline.lead_turn = no_model
+pipeline.call_vision_model = pipeline.get_agent_decision = no_model
 
 LIB = parts_library.library()
 TOP = 'faces(normal="+z", at="max z")'
