@@ -304,13 +304,15 @@ check("afterwards, and after an exception, the shared kernel again",
 
 # ═════════════════════════════════════════════════════════════════════════════
 section("the hook sits before the real build")
-source = (ROOT / "pipeline.py").read_text()
+# `_run_rewind` moved to recipe_runs.py (PIPELINE_REMOVAL.md, commit 1).
+source = (ROOT / "recipe_runs.py").read_text()
+harness = "\n".join((ROOT / f).read_text() for f in ("pipeline.py", "runtime.py", "recipe_runs.py"))
 body_text = source[source.index("def _run_rewind("):source.index("def _run_undo(")]
 check("`_run_rewind` previews on a copy BEFORE `build_rewind`, and refuses on the answer",
       0 < body_text.index("shadow.preview(") < body_text.index("build_rewind(ctx")
       and re.search(r"if blocked:\s+ctx\.stage = STAGES\[7\]\s+run\.summary = f\"\{REWIND_FAILED\} \{blocked\}\"",
                     body_text) is not None)
 check("the amend, fast-path and agent-written paths are not previewed: only `_run_rewind` calls it",
-      source.count("shadow.preview(") == 1)
+      harness.count("shadow.preview(") == 1)
 
 raise SystemExit(report(min_checks=40))

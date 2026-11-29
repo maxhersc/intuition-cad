@@ -5,7 +5,8 @@ tools and everything those agents were given to be ported to the single agent.
 But remember how this has to work as a Claude code mcp." Commit 0 is made
 (`1088f7f`); the port (commit 4 and the board in commit 5) is built, ahead of
 the move, so nothing is lost when the deletion comes (section 7). The rest
-follows in section 4's order.
+follows in section 4's order. Commit 1 (the move into `runtime.py` and
+`recipe_runs.py`) is made.
 
 ## 1. What the pipeline is, measured
 

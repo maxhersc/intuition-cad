@@ -30,7 +30,10 @@ import llm
 import pipeline
 import providers
 
-PIPELINE_SRC_REF = (ROOT / "pipeline.py").read_text()
+#: The harness's source: `pipeline.py` and the run machinery moved out of it
+#: (`runtime.py`, `recipe_runs.py`; PIPELINE_REMOVAL.md, commit 1).
+HARNESS_FILES = ("pipeline.py", "runtime.py", "recipe_runs.py")
+PIPELINE_SRC_REF = "\n".join((ROOT / f).read_text() for f in HARNESS_FILES)
 geo = agents.geometryAgent.INSTRUCTIONS
 
 # The add-in contracts (injected globals, render file names, the body fields
@@ -468,7 +471,7 @@ section("every event the pipeline emits is handled by the renderer")
 # `tui.py` is the only renderer, so the same contract is now checked against
 # its `_on_<kind>` handlers.
 TUI_SRC = (ROOT / "tui.py").read_text()
-PIPELINE_SRC = (ROOT / "pipeline.py").read_text()
+PIPELINE_SRC = PIPELINE_SRC_REF
 
 emitted = set(re.findall(r'emit\(\s*"([a-z_]+)"', PIPELINE_SRC))
 handled = set(re.findall(r'def _on_([a-z_]+)\(', TUI_SRC)) - {"unknown"}

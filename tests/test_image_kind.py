@@ -27,7 +27,11 @@ import gui_bridge
 import pipeline
 import session as design_session
 
-SRC = inspect.getsource(pipeline)
+import recipe_runs  # noqa: E402
+import runtime  # noqa: E402
+
+# The harness's source, with what moved out of pipeline.py (PIPELINE_REMOVAL.md).
+SRC = "\n".join(inspect.getsource(m) for m in (pipeline, runtime, recipe_runs))
 HERE = Path(__file__)
 
 
