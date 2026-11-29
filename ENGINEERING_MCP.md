@@ -41,7 +41,7 @@ plugins-reference, skills). Where the docs do not say, it says so.
 | Tool search is on by default; tool descriptions are the documentation (server `instructions` are cut at about 2,000 characters, measured earlier). | Fewer, composable tools with self-contained descriptions. |
 | Plugins bundle an MCP server (`${CLAUDE_PLUGIN_ROOT}`), skills, subagent definitions, slash commands, hooks and `bin/` in one install. Skills load only when used. | Knowledge (how to write a design program, how to size a servo, how to budget power) can ship as skills that cost nothing until wanted. A workflow does not have to be imposed for the knowledge to be there. |
 | Roots: the server is told the launch folder; `CLAUDE_PROJECT_DIR` is set. | The project folder is known without guessing (today we use the cwd). |
-| Not stated in the docs: whether Claude Code sends two `tools/call` on one connection at once, and whether `readOnlyHint` affects that. | Must be measured (§7, step 1) before relying on it either way. |
+| **Measured 2026-11-29** (Claude Code 2.1.332, `research/mcp_probe/`, a logging server and a real `claude -p` session): three parallel calls to one tool in one message reach the server **one at a time**, each only after the previous result; with `annotations: {readOnlyHint: true}` on the tool they arrive **together** (1.74 s, 2.00 s, 2.11 s). Three **subagents** each calling the tool arrive within 1.3 s of each other on the **same connection** while the first is still running, with no annotation. | (a) Subagents DO call one server at once, so the server must answer concurrently (§6). (b) Every tool that only reads must carry `readOnlyHint: true`, or Claude Code serialises the main session's own parallel calls. (c) A tool that writes is serialised by Claude Code within one agent, so concurrent writes arise only across subagents or teammates. |
 
 Two consequences decide the rest:
 
@@ -263,9 +263,8 @@ prefers this order.
 Each a commit with its tests, per the repo's convention; each verified on the
 real kernel.
 
-1. **Measure Claude Code first.** A server that logs call overlap, driven by a
-   real Claude Code session with three subagents: does it send concurrent
-   calls on one connection? This decides how much of §6 is needed now.
+1. **Measure Claude Code first. DONE 2026-11-29** (§1): yes for subagents,
+   and for the main session only on `readOnlyHint` tools. So §6 is needed.
 2. **Concurrent server, kernel per design** (§6).
 3. **Designs as files**: `build {design}` from a `.py` path, keyed by hash;
    `program` / `program_edit` write the file; `session` replaced by `design`.
@@ -287,9 +286,11 @@ real kernel.
 
 ## 10. Not known, and the risks
 
-- Whether Claude Code calls one server concurrently, and whether subagents of
-  one session share its connection by default (the docs say a named server
-  does). Step 1 measures it.
+- Measured (step 1, §1): subagents share one connection and call at once;
+  the main session's parallel calls overlap only for read-only tools. Not
+  measured: agent teams (separate processes, so separate servers), a server
+  under many concurrent subagents (more than three), and whether Claude Code
+  cancels a call on a subagent's stop.
 - Electrical v1 checks a record; it does not know whether a circuit works.
   Numbers come from datasheets with sources or are the caller's, as the
   mechanical ratings are today; nothing will be looked up from memory.
