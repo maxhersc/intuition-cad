@@ -150,7 +150,6 @@ from runtime import (  # noqa: F401 — re-exported
     _raise_if_abandoned,
     _Muted,
     quiet,
-    _rules_reported,
     use_project,
     use_chat_kind,
     _component_export,

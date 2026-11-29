@@ -564,16 +564,10 @@ class quiet:
 _project_folder: str | None = None
 
 
-#: Rules lines already reported as ignored this turn, so the several prompts
-#: a turn builds report each once.
-_rules_reported: set[str] = set()
-
-
 def use_project(folder: str | None) -> None:
     """Point the rules and remembered answers at *folder* (None for none)."""
     global _project_folder
     _project_folder = folder or None
-    _rules_reported.clear()
 
 
 #: What the chat on turn is for: "component" for a chat that designs a part
@@ -598,19 +592,11 @@ def _rules_block() -> str:
     """The user's project preferences as a prompt block; "" when there are none.
 
     Read from the file on every call, so an edit is live on the next step.
-    A line the harness will not apply (it contradicts a table, or asks to
-    switch a check off) is left out of the block and reported once to the
-    user, as a note, with the reason. See `project_rules`.
+    Every line reaches the model as the person wrote it (`project_rules`).
     """
     if not _project_folder:
         return ""
-    text, ignored = project_rules.block(_project_folder)
-    for line, why in ignored:
-        if line not in _rules_reported:
-            _rules_reported.add(line)
-            emit("note", text=f"Ignored a line of {project_rules.RULES_FILE}: "
-                              f"\u201c{line}\u201d \u2014 {why}.")
-    return text
+    return project_rules.block(_project_folder)
 
 
 def clean_options(options) -> list[str]:

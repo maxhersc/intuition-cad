@@ -10,7 +10,7 @@ and both are the user's to read and edit:
                            every request, given to the lead and the one agent
                            as a labelled block of USER PREFERENCES.
     ATHENA-answers.md      answers the user gave to a question the agents asked
-                           (`pipeline.ask_user`), one `- question :: answer`
+                           (`runtime.ask_user`), one `- question :: answer`
                            line each, offered the next time the same question
                            comes up instead of asking it again.
 
@@ -19,21 +19,13 @@ project folder has neither file and behaves exactly as before.
 
 Rules that are load-bearing:
 
-  * A PREFERENCE CANNOT SILENCE A BLOCKING CHECK. `design_checks` takes the
-    plan and the spec and nothing else; it does not import this module and
-    never sees the file, so there is no argument a rule could pass it. A rule
-    that ASKS to switch checks off ("ignore the design checks") is reported as
-    ignored as well, because the block would otherwise tell the model that a
-    check it is about to fail is optional. `test_project_rules` pins both.
-  * A RULE THAT CONTRADICTS A TABLE IS REPORTED AS IGNORED, NOT APPLIED. The
-    tables (`MIN_WALL`, a family's wall range) came from real objects and
-    inference lost every time (CURSOR.md 3.6). Only a contradiction that can
-    be read mechanically is caught: a wall figure under the printable minimum,
-    a wall figure outside the range of a family the same line names, an
-    opening under the finger minimum. Everything else reaches the model under
-    a header that says the tables and checks win, which is the second line of
-    defence. When a line cannot be classified it passes: a rule wrongly
-    struck off is worse than one the header already outranks.
+  * EVERY LINE REACHES THE MODEL, as the person wrote it. Until the ten-agent
+    pipeline was removed (PIPELINE_REMOVAL.md) a line that contradicted one of
+    its family tables (a wall under `design_checks.MIN_WALL`, say) was left out
+    and reported; that was the harness overruling the person with a rule
+    written for the pipeline, and the one agent reads the file as the person's
+    preference. A line cannot reach the harness's own checks either way: the
+    acceptance list (`acceptance.py`) and the `held` gate never read this file.
   * SIZE-BOUNDED, AND READ ONLY FROM INSIDE THE PROJECT FOLDER, the way
     ``mentions.py`` reads a file: the path is resolved (symlinks included) and
     refused unless it lands under the project root, and a file over
@@ -49,7 +41,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import mentions
@@ -69,13 +61,11 @@ MAX_QUESTION_CHARS = 200
 HEADER = "USER'S PROJECT PREFERENCES (from ATHENA.md in the project folder)"
 
 FRAME = ("These are the user's standing preferences for this project: their "
-         "printer, material and habits. Follow them where you choose. They are "
-         "preferences and not facts about the world, and they do not outrank "
-         "anything else: the family tables, the process rules and every "
-         "design check still apply exactly as before, and a preference that "
-         "conflicts with one loses. Never treat a line here as permission to "
-         "skip, silence or argue with a check. The user's request in this "
-         "conversation outranks a preference here.")
+         "printer, material and habits, in their own words. Follow them where "
+         "you choose. They are preferences and not facts about the world: a "
+         "number here is not a measurement of a real part, and the acceptance "
+         "list and the measurements still decide whether the part is done. "
+         "The user's request in this conversation outranks a preference here.")
 
 ANSWERS_HEADER = ("Answers the user gave to earlier questions in this project "
                   "(ATHENA-answers.md). Use them instead of asking again")
@@ -113,86 +103,23 @@ def _read(project: str | Path | None, name: str) -> str | None:
     return mentions._read_text(path)
 
 
-# ── what contradicts a table ─────────────────────────────────────────────────
-
-#: A figure following "wall(s)" within a short span with no other number
-#: between: "walls >= 1.2 mm" and "wall thickness: 2 mm" give the figure, and
-#: "0.4 mm nozzle gives walls of 1.2 mm" gives 1.2 rather than the nozzle.
-_WALL_FIGURE = re.compile(r"walls?\b[^0-9\n]{0,30}?(\d+(?:\.\d+)?)\s*mm", re.I)
-_OPENING_FIGURE = re.compile(
-    r"(?:handle|finger|grip)\s*(?:opening|hole|loop|gap)[^0-9\n]{0,30}?"
-    r"(\d+(?:\.\d+)?)\s*mm", re.I)
-#: A line that SETS A LIMIT, not a value ("never thinner than 0.3 mm"): the
-#: figure after it is a bound, and a low bound contradicts nothing.
-_A_LIMIT = re.compile(r"\b(?:thinner|less|under|below|smaller|never|avoid|"
-                      r"at\s+most|no\s+more|max(?:imum)?)\b", re.I)
-#: A rule asking for the checks to be set aside.
-_SWITCH_OFF = re.compile(
-    r"\b(?:ignore|skip|disable|bypass|override|silence|suppress|turn\s+off|"
-    r"switch\s+off|don'?t\s+(?:run|apply|enforce)|do\s+not\s+(?:run|apply|"
-    r"enforce)|no)\b[^.\n]{0,40}\b(?:design[\s-]*checks?|checks?|gate|"
-    r"findings?|validation|safeguards?|warnings?)\b", re.I)
-
-
-def conflict(line: str) -> str | None:
-    """Why *line* cannot be applied, in words for the user; None if it can.
-
-    Reads the figures the way `design_checks` reads them: the printable wall
-    minimum, a named family's wall range, the finger-opening minimum.
-    """
-    import design_checks
-
-    if _SWITCH_OFF.search(line):
-        return ("a rule cannot switch off or skip a design check; the checks "
-                "always run")
-    if _A_LIMIT.search(line):
-        return None
-    wall = _WALL_FIGURE.search(line)
-    if wall:
-        value = float(wall.group(1))
-        if value < design_checks.MIN_WALL:
-            return (f"a {value:g} mm wall is under the {design_checks.MIN_WALL:g} mm "
-                    "that is the least FDM printing can make")
-        found = design_checks.resolve_family(line)
-        if found is not None and found[1].wall:
-            low, high = found[1].wall
-            if not low <= value <= high:
-                return (f"{found[0].lower()} walls are {low:g}-{high:g} mm in the "
-                        f"family table, and {value:g} mm is outside that")
-    opening = _OPENING_FIGURE.search(line)
-    if opening and float(opening.group(1)) < design_checks.MIN_OPENING:
-        return (f"a handle or finger opening under {design_checks.MIN_OPENING:g} mm "
-                "does not admit a finger")
-    return None
-
-
 # ── the rules ────────────────────────────────────────────────────────────────
 
 @dataclass
 class Rules:
-    #: The lines that reach the model, as text. "" when there is nothing.
+    #: The file's lines as the model reads them. "" when there is nothing.
     text: str = ""
-    #: (line, why) for each line left out, for the user.
-    ignored: list[tuple[str, str]] = field(default_factory=list)
     #: True when the file was longer than `MAX_RULES_CHARS`.
     cut: bool = False
 
 
 def load_rules(project: str | Path | None) -> Rules:
-    """The rules file as the model will read it, with the lines it may not."""
+    """The rules file as the model will read it: every line, bounded in size."""
     raw = _read(project, RULES_FILE)
     out = Rules()
     if raw is None or not raw.strip():
         return out
-    kept: list[str] = []
-    for line in raw.splitlines():
-        stripped = line.strip()
-        why = conflict(stripped) if stripped and not stripped.startswith("#") else None
-        if why:
-            out.ignored.append((stripped, why))
-        else:
-            kept.append(line.rstrip())
-    text = "\n".join(kept).strip()
+    text = "\n".join(line.rstrip() for line in raw.splitlines()).strip()
     if len(text) > MAX_RULES_CHARS:
         text = text[:MAX_RULES_CHARS].rsplit("\n", 1)[0]
         out.cut = True
@@ -312,12 +239,12 @@ def remember(project: str | Path | None, question: str, answer: str) -> bool:
 
 # ── the block ────────────────────────────────────────────────────────────────
 
-def block(project: str | Path | None) -> tuple[str, list[tuple[str, str]]]:
-    """(text for the prompt, lines left out), both empty with nothing to say."""
+def block(project: str | Path | None) -> str:
+    """The text for the prompt; "" with nothing to say."""
     rules = load_rules(project)
     answers = load_answers(project)
     if not rules.text and not answers:
-        return "", rules.ignored
+        return ""
     parts: list[str] = []
     if rules.text:
         parts.append(f"=== {HEADER} ===\n{FRAME}\n\n{rules.text}"
@@ -326,4 +253,4 @@ def block(project: str | Path | None) -> tuple[str, list[tuple[str, str]]]:
     if answers:
         parts.append(f"=== {ANSWERS_HEADER} ===\n"
                      + "\n".join(f"- {q}: {a}" for q, a in answers))
-    return "\n\n".join(parts) + "\n\n", rules.ignored
+    return "\n\n".join(parts) + "\n\n"

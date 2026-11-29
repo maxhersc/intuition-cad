@@ -270,10 +270,43 @@ try:
           and "GIVEN UP held:block" in result.text and "glued in" in result.text,
           f"{sess.ended}: {result.text}")
 
+    # ═══════════════════════════════════════════════════════════════════════
+    section("the parametric fast path fires for a one-agent design (PIPELINE_REMOVAL.md, 3)")
+    # ═══════════════════════════════════════════════════════════════════════
+    # `try_parametric_edit` is handed `sess.requirements`, which only the
+    # pipeline wrote; the question was whether it can fire at all for a design
+    # the one agent built. A program's `P` numbers are design parameters, and
+    # the requirements are only used to name the part.
+    os.environ["AI_CAD_AUTHORING"] = "program"
+    SLAB = 'P = {"height": 10}\nadd_body("Slab", Part.makeBox(40, 20, P["height"]))\n'
+    ONE = {"id": "one", "says": "one slab", "kind": "bodies", "min": 1, "max": 1}
+    try:
+        result, client, sess = run(
+            reply(accept(ONE), ("program", {"code": SLAB, "why": "a slab"})),
+            reply(("done", {"summary": "a slab"})), sess_id="k-fast")
+    finally:
+        os.environ.pop("AI_CAD_AUTHORING", None)
+
+    def slab_height():
+        st = llm.get_fusion_state().get("state") or {}
+        box = next(b for b in st["bodies"] if b["name"] == "Slab")["bounding_box_mm"]
+        return box["max"][2] - box["min"][2]
+
+    check("the one agent built it, with no requirements written",
+          sess.ended == "completed" and not sess.requirements
+          and abs(slab_height() - 10) < 1e-6, (sess.ended, sess.requirements))
+    edited = pipeline.try_parametric_edit("set height to 15 mm", sess.requirements,
+                                          session=sess)
+    check("THE FAST PATH FIRES: one parameter changed with no model call",
+          edited is not None and "no model call" in edited, edited)
+    check("  ...the slab is 15 mm, and the recipe's program says so",
+          abs(slab_height() - 15) < 1e-6 and '"height": 15' in sess.recipe[0]["args"]["code"],
+          (slab_height(), sess.recipe[0]["args"]["code"][:80]))
+
 finally:
     try:
         KERNEL.stop()
     except Exception:       # noqa: BLE001
         pass
 
-raise SystemExit(report(min_checks=22))
+raise SystemExit(report(min_checks=25))

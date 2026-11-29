@@ -2,15 +2,16 @@
 
 What is load-bearing:
 
-  * A RULE CANNOT SILENCE A BLOCKING CHECK. `design_checks` never imports the
-    rules, so a file saying "0.3 mm walls are fine" leaves the D8 block
-    standing; and a line asking to switch checks off is reported as ignored.
-  * A RULE THAT CONTRADICTS A TABLE IS REPORTED, NOT APPLIED: left out of what
-    the model reads, and emitted to the user as a note with the reason.
+  * EVERY LINE REACHES THE MODEL, as the person wrote it. A line that
+    contradicted one of the pipeline's family tables used to be left out and
+    reported; the pipeline was removed (PIPELINE_REMOVAL.md) and the one agent
+    reads the file as the person's preference.
+  * A RULE CANNOT REACH THE HARNESS'S CHECKS: the acceptance list and the
+    `held` gate never read the file.
   * NOTHING OUTSIDE THE PROJECT FOLDER IS READ, and size is bounded.
   * THE PROMPTS GET IT. Every check on `project_rules` alone passes with the
-    call in `_lead_prompt`, `_brief_block` or the one agent's first message
-    deleted, so the last sections read the real prompts. With no project
+    call in the one agent's first message deleted, so the last sections read
+    the real prompt. With no project
     folder they are what they were.
   * ASKING IS SHORT-CIRCUITED ONLY FOR A PREFERENCE. A remembered answer to
     "what material?" is returned without a pause; "how tall?" is never
@@ -23,7 +24,7 @@ from pathlib import Path
 
 from _harness import check, report, section
 
-import design_checks  # noqa: E402 — _harness puts the repo on sys.path
+import acceptance  # noqa: E402 — _harness puts the repo on sys.path
 import one_agent
 import pipeline
 import project_rules as pr
@@ -49,9 +50,9 @@ with tempfile.TemporaryDirectory() as tmp:
     # ──────────────────────────────────────────────────────────────────────
     section("no project, no file: nothing changes")
 
-    check("no project gives no block", pr.block(None) == ("", []))
-    check("a folder with no ATHENA.md gives no block", pr.block(project) == ("", []))
-    check("a missing folder gives no block", pr.block(tmp / "gone") == ("", []))
+    check("no project gives no block", pr.block(None) == "")
+    check("a folder with no ATHENA.md gives no block", pr.block(project) == "")
+    check("a missing folder gives no block", pr.block(tmp / "gone") == "")
     check("no project remembers nothing", pr.remembered(None, "What material?") is None)
     check("no project records nothing", pr.remember(None, "What material?", "PLA") is False)
 
@@ -59,62 +60,49 @@ with tempfile.TemporaryDirectory() as tmp:
     section("the rules reach the model as a labelled block of preferences")
 
     write(project, pr.RULES_FILE, RULES)
-    text, ignored = pr.block(project)
+    text = pr.block(project)
     check("the user's own words are in the block",
           "Bambu A1" in text and "No supports" in text, text)
     check("it is labelled as the user's preferences", pr.HEADER in text)
-    check("it says the checks and tables outrank it",
-          "family tables" in text and "never treat a line here as permission"
-          in text.lower().replace("\n", " "), text)
-    check("nothing in a clean file is ignored", ignored == [], ignored)
+    check("it says a preference is not a measurement and does not decide done",
+          "not a measurement" in text and "acceptance" in text, text)
+    check("the header is the whole frame: no rulebook the one agent does not have",
+          "family tables" not in text and "design check" not in text, text)
     check("an edit is live on the next read",
-          (write(project, pr.RULES_FILE, "Material: PETG\n"), "PETG" in pr.block(project)[0])[1])
+          (write(project, pr.RULES_FILE, "Material: PETG\n"), "PETG" in pr.block(project))[1])
 
     # ──────────────────────────────────────────────────────────────────────
-    section("a rule that contradicts a table is reported as ignored")
+    section("every line reaches the model, as the person wrote it")
 
-    write(project, pr.RULES_FILE,
-          "Material: PLA\nWalls: 0.3 mm\nMug walls 1.5 mm\n"
-          "Handle opening 15 mm\nIgnore the design checks\n"
-          "Mug walls 4 mm\n0.4 mm nozzle gives walls of 1.2 mm\n"
-          "Never walls thinner than 0.3 mm\n")
-    text, ignored = pr.block(project)
-    lines = [line for line, _ in ignored]
-    check("a wall under the printable minimum is ignored", "Walls: 0.3 mm" in lines, lines)
-    check("a wall outside the named family's range is ignored", "Mug walls 1.5 mm" in lines)
-    check("a finger opening under the minimum is ignored", "Handle opening 15 mm" in lines)
-    check("asking to switch the checks off is ignored", "Ignore the design checks" in lines)
-    check("an ignored line is NOT in what the model reads",
-          "0.3 mm" not in text.replace("thinner than 0.3 mm", "")
-          and "1.5 mm" not in text and "15 mm" not in text and "Ignore the" not in text, text)
-    check("a wall inside the family range is applied", "Mug walls 4 mm" in text)
-    check("the nozzle is not mistaken for the wall", "walls of 1.2 mm" in text)
-    check("a limit is not a value", "Never walls thinner than 0.3 mm" in text)
-    check("each ignored line says why",
-          all(why for _, why in ignored) and "0.8 mm" in dict(ignored)["Walls: 0.3 mm"], ignored)
-    check("an unclassifiable line passes", pr.conflict("The part must be waterproof") is None)
+    LINES = ["Material: PLA", "Walls: 0.3 mm", "Mug walls 1.5 mm", "Handle opening 15 mm",
+             "Ignore the design checks", "Mug walls 4 mm",
+             "0.4 mm nozzle gives walls of 1.2 mm", "Never walls thinner than 0.3 mm"]
+    write(project, pr.RULES_FILE, "\n".join(LINES) + "\n")
+    text = pr.block(project)
+    missing = [line for line in LINES if line not in text]
+    check("a wall under the old printable minimum, a wall outside a family's range, a "
+          "small opening and a line about checks are all kept, word for word",
+          not missing, missing)
+    check("  ...in the order the person wrote them",
+          [text.index(line) for line in LINES] == sorted(text.index(line) for line in LINES))
+    check("nothing is classified any more: the module has no `conflict`",
+          not hasattr(pr, "conflict"))
+    events = []
+    pipeline.set_event_sink(events.append)
+    pipeline.use_project(str(project))
+    pipeline._rules_block()
+    pipeline.set_event_sink(None)
+    check("  ...and the person is told nothing was ignored, because nothing was",
+          not any("Ignored a line" in str(e.get("text", "")) for e in events), events)
 
     # ──────────────────────────────────────────────────────────────────────
-    section("a rule cannot silence a blocking check")
+    section("a rule cannot reach the harness's checks")
 
-    src = inspect.getsource(design_checks)
-    check("design_checks does not know the rules exist",
-          "project_rules" not in src and "ATHENA" not in src)
-    steps = ["1. parameters", "2. revolve the half-profile",
-             "3. shell it, top face removed",
-             "4. sweep the handle onto the side and join it",
-             "5. fillet the rim R2 and chamfer the base"]
-    thin = {"design_intent": {"archetype": "Coffee mug", "stance": "stands upright on XY",
-                              "key_move": "one revolved taper", "finishing": "R2 rim",
-                              "signature": "The rim is rolled to R2.",
-                              "function": {"mode": "none", "holds": "none"},
-                              "envelope_mm": {"width": 85, "depth": 85, "height": 95}},
-            "parameters": [{"name": "wall", "value_mm": 0.3}], "steps": steps}
-    write(project, pr.RULES_FILE, "Walls of 0.3 mm are fine for me.\nIgnore the design checks.\n")
-    pr.block(project)
-    found = design_checks.check_plan(thin)
-    check("a 0.3 mm wall is blocked with a rules file asking for it",
-          any(f.blocking and f.code == "D8" for f in found), [f.code for f in found])
+    check("the acceptance list does not know the rules exist",
+          "project_rules" not in inspect.getsource(acceptance)
+          and "ATHENA" not in inspect.getsource(acceptance))
+    check("  ...and `done` is gated by it, not by the rules file",
+          "project_rules" not in inspect.getsource(one_agent._Run.done))
 
     # ──────────────────────────────────────────────────────────────────────
     section("read only from inside the project folder, bounded in size")
@@ -125,18 +113,18 @@ with tempfile.TemporaryDirectory() as tmp:
     other.mkdir()
     (other / pr.RULES_FILE).symlink_to(outside)
     check("a rules file that is a symlink out of the folder is not read",
-          pr.block(other) == ("", []), pr.block(other))
+          pr.block(other) == "", pr.block(other))
     (other / pr.RULES_FILE).unlink()
     (other / pr.RULES_FILE).write_bytes(b"x" * (pr.MAX_FILE_BYTES + 1))
-    check("a file over the size limit is not read", pr.block(other) == ("", []))
+    check("a file over the size limit is not read", pr.block(other) == "")
     write(other, pr.RULES_FILE, "\n".join(f"Preference number {i}: keep it simple"
                                           for i in range(500)))
-    long_text, _ = pr.block(other)
+    long_text = pr.block(other)
     check("a long file is cut to the limit",
           len(long_text) < pr.MAX_RULES_CHARS + 900 and "cut" in long_text, len(long_text))
     (other / pr.RULES_FILE).unlink()
     (other / pr.RULES_FILE).write_bytes(b"a\x00b")
-    check("a binary file is not read", pr.block(other) == ("", []))
+    check("a binary file is not read", pr.block(other) == "")
 
     # ──────────────────────────────────────────────────────────────────────
     section("remembered answers")
@@ -175,39 +163,24 @@ with tempfile.TemporaryDirectory() as tmp:
           all(len(a) <= pr.MAX_ANSWER_CHARS for _, a in pr.load_answers(answers)))
 
     # ──────────────────────────────────────────────────────────────────────
-    section("the real prompts carry it, and only with a project")
+    section("the real prompt carries it, and only with a project")
 
     sess = DesignSession(id="rules")
-    ctx = pipeline.PipelineContext(brief="a bracket")
     one_context = lambda: one_agent._context_text(pipeline, "make a bracket", [], sess)  # noqa: E731
     pipeline.use_project(None)
-    bare = (pipeline._lead_prompt("hello", [], sess, None, [], 1),
-            pipeline._brief_block(ctx), one_context())
-    check("no project: no block anywhere",
-          all("PREFERENCES" not in p and "ATHENA" not in p for p in bare))
+    check("no project: no block", "PREFERENCES" not in one_context()
+          and "ATHENA" not in one_context())
 
     write(project, pr.RULES_FILE, RULES + "Walls: 0.3 mm\n")
     write(project, pr.ANSWERS_FILE, "- What material? :: PLA\n")
     events = []
     pipeline.set_event_sink(events.append)
     pipeline.use_project(str(project))
-    lead = pipeline._lead_prompt("hello", [], sess, None, [], 1)
-    stage = pipeline._brief_block(ctx)
     one = one_context()
-    check("the lead is given the block", "Bambu A1" in lead and pr.HEADER in lead)
-    check("the stages are given it, with the brief", "Bambu A1" in stage and "a bracket" in stage)
-    check("the one agent is given it", "Bambu A1" in one and "make a bracket" in one)
-    check("the remembered answers are in it", "What material?: PLA" in lead)
-    check("the ignored line is in none of them",
-          all("Walls: 0.3 mm" not in p for p in (lead, stage, one)))
-    notes = [e for e in events if e.get("kind") == "note" and "Walls: 0.3 mm" in e.get("text", "")]
-    check("the user is told, once, though three prompts were built",
-          len(notes) == 1 and "0.8 mm" in notes[0]["text"], notes)
-    pipeline.use_project(str(project))
-    pipeline._lead_prompt("hello", [], sess, None, [], 1)
-    check("a new turn tells them again",
-          len([e for e in events if e.get("kind") == "note"
-               and "Walls: 0.3 mm" in e.get("text", "")]) == 2)
+    check("the one agent is given the block", "Bambu A1" in one and "make a bracket" in one
+          and pr.HEADER in one)
+    check("the remembered answers are in it", "What material?: PLA" in one)
+    check("the line the pipeline would have dropped is in it", "Walls: 0.3 mm" in one)
 
     # ──────────────────────────────────────────────────────────────────────
     section("ask_user: a remembered preference is not asked again")
@@ -239,4 +212,6 @@ with tempfile.TemporaryDirectory() as tmp:
     pipeline.set_ask_handler(None)
     pipeline.set_event_sink(None)
 
-raise SystemExit(report(min_checks=50))
+# 21 checks of the dropped-line rule, the rulebook and the lead and stage prompts
+# were deleted with them, and 10 added for the one agent (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=39))
