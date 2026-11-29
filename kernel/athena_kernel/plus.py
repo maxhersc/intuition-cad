@@ -116,16 +116,19 @@ def make_part(name, bodies, grounded=False):
 
 
 def _axis_letter(axis):
-    if isinstance(axis, str) and axis.strip().lower().lstrip("+") in _AX:
-        return axis.strip().lower().lstrip("+")
+    """The joint record's axis: 'x', 'y', 'z', or '-x', '-y', '-z' for an
+    axis pointing the other way (a positive angle turns right-handed about
+    the axis as given)."""
+    if isinstance(axis, str):
+        word = axis.strip().lower()
+        if word.lstrip("+") in _AX:
+            return word.lstrip("+")
+        if word.startswith("-") and word[1:] in _AX:
+            return word
     v = direction(axis)
     for k, a in _AX.items():
         if abs(abs(v.dot(a)) - 1) < 1e-6:
-            if v.dot(a) < 0:
-                raise PlusError(
-                    f"axis {axis!r} points along -{k}: give +{k} and reverse the range "
-                    "instead (a positive angle turns right-handed about the axis)")
-            return k
+            return k if v.dot(a) > 0 else "-" + k
     raise PlusError(f"axis {axis!r} is not along X, Y or Z; joints turn about a world axis")
 
 
@@ -154,6 +157,25 @@ def joint(name, moving, fixed, kind, origin, axis, range=None):
             assembly.joint_limit(name, min_angle_deg=lo, max_angle_deg=hi)
         elif kind == "slider":
             assembly.joint_limit(name, min_travel_mm=lo, max_travel_mm=hi)
+    return name
+
+
+def link(name, driver, driven, ratio):
+    """Tie two joints together: when `driver` turns (or slides) by 1, `driven`
+    turns by `ratio`. Gears that mesh turn together, so a train is linked
+    pair by pair; an outside pair turns the other way, so its ratio is
+    NEGATIVE: a 12-tooth pinion driving a 36-tooth gear is -12/36. Without a
+    link a gear can only be turned alone, and a meshed gear turned alone hits
+    its neighbour: `sweep` and `check` turn linked joints together."""
+    try:
+        r = float(ratio)
+    except (TypeError, ValueError):
+        raise PlusError(f"link {name!r}: ratio is a number, not {ratio!r}")
+    if not math.isfinite(r) or r == 0:
+        raise PlusError(f"link {name!r}: ratio is a nonzero number")
+    from . import gears
+    gears.motion_link(name, driver, driven, value_one=1.0, value_two=abs(r),
+                      reversed="yes" if r < 0 else "no")
     return name
 
 
@@ -366,7 +388,7 @@ def report():
 
 API = {
     "frame": frame, "get_frame": get_frame, "direction": direction,
-    "make_part": make_part, "joint": joint, "require": require,
+    "make_part": make_part, "joint": joint, "link": link, "require": require,
     "drop_requirement": drop_requirement, **{k: v for k, v in MEASURES.items()
                                               if k not in ("abs", "min", "max", "all", "any",
                                                            "len", "round", "sum", "float")},

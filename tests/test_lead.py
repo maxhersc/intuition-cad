@@ -350,15 +350,6 @@ check("a read that times out is 'unknown', and the turn goes on",
       r.kind == "chat" and sess.sync != S.DIVERGED and slow)
 check("  the lead is told Fusion could not be read",
       "in Fusion now" not in PROMPTS["leadAgent"][0])
-reads = []
-pipeline.get_fusion_state = lambda *a, **k: reads.append(k) or {"state": LIVE["state"]}
-real_gone = llm.addin_gone
-llm.addin_gone = lambda: True
-try:
-    turn(sess, "hi", None, T("chat", message="hi"))
-finally:
-    llm.addin_gone = real_gone
-check("an add-in whose Fusion process is gone is not waited on at all", not reads)
 pipeline.get_fusion_state = lambda *a, **k: {"state": LIVE["state"]}
 
 
@@ -692,4 +683,4 @@ check("the prompt tells the lead to start, and no longer to ask when unsure",
 
 pipeline.emit = lambda kind, **kw: None
 
-raise SystemExit(report(min_checks=125))
+raise SystemExit(report(min_checks=124))

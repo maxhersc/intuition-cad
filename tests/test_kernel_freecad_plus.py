@@ -134,8 +134,8 @@ try:
           text[-300:])
     bad, text = c.call("script", code="joint('neg', moving='Arm', fixed='Base', kind='revolute', "
                                       "origin=(0, 0, 0), axis='-Y')")
-    check("a negative axis is refused with the fix", bad and "reverse the range" in text,
-          text[-300:])
+    check("a negative axis is taken as given (it was refused, 4 of 39 exp5 program calls)",
+          not bad, text[-300:])
     bad, text = c.call("script", code="open('/etc/hosts')")
     check("the sandbox holds: no open()", bad and "open" in text, text[-200:])
     bad, text = c.call("script", code="require('short', \"farthest('Arm')[0] <= 100\", 'tip within 100 mm')")

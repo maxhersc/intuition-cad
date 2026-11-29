@@ -258,7 +258,7 @@ dispatched = types.SimpleNamespace(pl=pipeline, part=lambda a: one_agent._Run.pa
 dispatched.state = dispatched.check = dispatched.accept = dispatched.script = None
 dispatched.rewind = dispatched.ask_user = dispatched.done = dispatched.delegate = None
 dispatched.measure = dispatched.look = dispatched.simulate = None
-dispatched.program = dispatched.intent_ = dispatched.critique = None
+dispatched.program = dispatched.program_edit = dispatched.intent_ = dispatched.critique = None
 out, is_error = one_agent._Run.dispatch(dispatched, call)
 check("`dispatch` routes a `part` call to the handler",
       not is_error and "ISO 7089 M5 plain washer" in out, out[:120])

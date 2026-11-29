@@ -103,9 +103,40 @@ check("resolved into numbers the kernel builds from (steps and interfaces)",
       set(specs) == {"towerpro-sg90", "bearing-608"}
       and specs["towerpro-sg90"]["steps"] and any(i["name"] == "shaft" for i in specs["towerpro-sg90"]["interfaces"]))
 check("the kernel script carries them", "parts=" in pr.script_for(LIB) and pr.script_for("x = 1\n") == pr.script("x = 1\n"))
-check("an id that is not a literal is refused", "literal string" in refusal(pr.library_calls, "n = 'a'\nlibrary_part(n)\n"))
-check("a length that is not a literal is refused",
-      "literal number" in refusal(pr.library_calls, "library_part('x', length_mm=L)\n"))
+check("a computed id or length is left to `run`, not refused (5 of 39 exp5 program calls were)",
+      pr.library_calls("n = 'a'\nlibrary_part(n)\nlibrary_part('x', length_mm=L)\n") == [])
+
+section("parts the program computes are resolved when the kernel reaches them")
+COMPUTED = 'P = {"screw": 12}\ns = library_part("iso-4762-m3", length_mm=P["screw"])\n'
+calls = []
+
+
+def kernel_like(script):
+    """Fails the way `program._library` does until the script carries the part."""
+    calls.append(script)
+    if "iso-4762-m3@12" in script:
+        return {"status": "success", "error": None}
+    return {"status": "failure", "error": 'ProgramError: library part needed: ["iso-4762-m3", 12.0]'}
+
+
+got = pr.run(COMPUTED, kernel_like)
+check("the program runs: the kernel named the part, the harness resolved it, the program ran again",
+      got["status"] == "success" and len(calls) == 2 and "iso-4762-m3@12" in calls[1], calls)
+check("needed() reads the part from the kernel's error",
+      pr.needed({"status": "failure", "error": 'x library part needed: ["a", null] y'}) == ("a", None))
+check("  ...and nothing from a success or another error",
+      pr.needed({"status": "success"}) is None and pr.needed({"status": "failure", "error": "boom"}) is None)
+check("a computed id the library does not have is refused, pointing at `part`",
+      "`part`" in refusal(pr.run, "library_part(n)\n",
+                          lambda s: {"status": "failure", "error": 'library part needed: ["no-such", null]'}))
+asked = []
+endless = pr.run("x\n", lambda s: (asked.append(s), {"status": "failure", "error":
+                 f'library part needed: ["iso-4762-m3", {len(asked) + 1}]'})[1])
+check("a program that keeps asking for new parts stops after MAX_PASSES runs",
+      len(asked) == pr.MAX_PASSES and endless["status"] == "failure", len(asked))
+literal = []
+pr.run('library_part("iso-4762-m3", length_mm=8)\n', lambda s: (literal.append(s), {"status": "success"})[1])
+check("a program with literal parts runs once, as before", len(literal) == 1 and "iso-4762-m3@8" in literal[0])
 check("a part the library does not have is refused, pointing at `part`",
       "`part`" in refusal(pr.resolve_parts, "library_part('no-such-part')\n"))
 check("a part with no solid says so", "no solid" in refusal(pr.resolve_parts, "library_part('sg90-horn-set')\n"),
@@ -149,4 +180,4 @@ check("a research arm still gets the typed list it was measured with",
       "extrude_rectangle" in arm and "program" not in arm, arm[:12])
 os.environ.pop("ATHENA_ARM", None)
 
-raise SystemExit(report(min_checks=39))
+raise SystemExit(report(min_checks=44))

@@ -109,6 +109,16 @@
         "torqbolt-iso4762-metric-large"
       ],
       "status": "verified"
+    },
+    "density": {
+      "value": 7.85,
+      "unit": "g/cm3",
+      "tol": null,
+      "source": [
+        "fastenit-iso4762"
+      ],
+      "status": "single-source",
+      "note": "the density the source's mass table is computed at (its caption, read 2026-11-28: 'Approximate mass, in kg x1000 pcs, (ρ=7,85 kg/dm3)'); the material itself is not stated by the source (a buyer chooses steel or stainless), so this is the mass basis of its table, not a measured part"
     }
   },
   "interfaces": [

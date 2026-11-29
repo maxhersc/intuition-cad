@@ -159,6 +159,8 @@ SPEC: dict[str, tuple[dict, dict]] = {
                        {"except": "boxes"}),
     # A machine: read from `joints.json` (and `state.json`, to find each body
     # among the STEP's solids). Joints are numbered from 1 in chain order.
+    "interference/held": ({}, {"move_mm": "num"}),
+    "interference/apart": ({}, {}),
     "count/joints": ({}, {"equals": "int", "min": "int", "max": "int",
                           "motion": MOTIONS, "chained": "bool"}),
     "position/joint_axis": ({"joint": "jindex", "axis": "axis",
@@ -452,8 +454,9 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
         problems.append(f"schema must be {SCHEMA}")
     if not isinstance(sheet.get("brief"), str) or not sheet["brief"].strip():
         problems.append("brief must name the brief")
-    if sheet.get("kind", "new") not in ("new", "edit"):
-        problems.append("kind must be 'new' or 'edit'")
+    if sheet.get("kind", "new") not in ("new", "edit", "standing"):
+        problems.append("kind must be 'new', 'edit' or 'standing' (a check scored "
+                        "beside any brief's own sheet, `held.json`)")
     if sheet.get("kind") == "edit" and not isinstance(
             sheet.get("base_sheet"), str):
         problems.append("an edit sheet names its base_sheet")
@@ -485,7 +488,10 @@ def validate(sheet, *, strict: bool = True) -> list[str]:
         problems.append(f"max_items must be a whole number from {MAX_ITEMS} "
                         f"to {CEILING_ITEMS}")
         limit = MAX_ITEMS
-    if strict and not MIN_ITEMS <= len(items) <= limit:
+    if sheet.get("kind") == "standing":
+        if not 1 <= len(items) <= MIN_ITEMS:
+            problems.append(f"a standing sheet has 1-{MIN_ITEMS} items")
+    elif strict and not MIN_ITEMS <= len(items) <= limit:
         problems.append(f"a sheet has {MIN_ITEMS}-{limit} items, "
                         f"this one has {len(items)}")
     seen = set()

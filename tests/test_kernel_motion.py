@@ -18,7 +18,11 @@ What the tests exist to keep true:
   SAID, NOT RAISED. A pin through the bar overlaps it at 0 degrees: reported as
   already overlapping and not flagged as it turns away.
 * A CUT-SHORT SWEEP NEVER SAYS CLEAR. `ok` is None and the summary says so.
-* A COARSE SWEEP MISSES A THIN OBSTACLE AND SAYS ITS STEP (90 degrees).
+* A COARSE SWEEP MISSES A THIN OBSTACLE AND SAYS ITS STEP (90 degrees) when
+  the caller loosens `travel_mm`; BY DEFAULT IT CANNOT BE COARSE: no surface
+  moves more than 1 mm between two samples, so the same request finds the
+  post, and a step that is a whole tooth pitch (a 12-blade rotor at 30 deg,
+  how a jammed exp5 gear train passed) is refined until the blade is seen.
 * THEY READ AND NEVER WRITE.
 
 Every check was broken on purpose; the list is in the commit.
@@ -63,7 +67,7 @@ section("A bar into a post: the first contact, by trigonometry")
 
 fresh()
 ok(GATE)
-got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=30)
+got, err = ask("sweep", travel_mm=1000, joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=30)
 c = first(got)
 check("the sweep finds the post and says it is not ok", got and got["ok"] is False and c, got or err)
 check("the pair is the bar's part and the frame's",
@@ -84,7 +88,7 @@ check("the step size is listed, so a thin obstacle's risk is visible",
 check("the bar is the moving part, the frame is not",
       got["sequences"][0]["moving_parts"] == ["BarPart"], got["sequences"][0])
 
-got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": -90}], steps=30)
+got, err = ask("sweep", travel_mm=1000, joints=[{"joint": "Swing", "from": 0, "to": -90}], steps=30)
 check("turning the other way the bar never meets the post: ok, with the step in the summary",
       got and got["ok"] is True and got["complete"] and "no collision" in got["summary"]
       and "step -3" in got["summary"], got or err)
@@ -95,7 +99,7 @@ check("the default range is the joint's limits: -90 to 90 finds the post at posi
       got and got["sequences"][0]["range"] == {"Swing": [-90.0, 90.0]}
       and first(got) and first(got)["pose"]["Swing"] > 0, got or err)
 
-got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=1)
+got, err = ask("sweep", travel_mm=1000, joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=1)
 check("a COARSE sweep (two poses, 90 degrees apart) misses the post, and says its step is 90",
       got and got["ok"] is True and got["sequences"][0]["step"] == {"Swing": 90.0}, got or err)
 
@@ -134,19 +138,19 @@ ok(GATE)
 # ═════════════════════════════════════════════════════════════════════════════
 section("A gap that closes")
 
-got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 12}], steps=12, min_gap_mm=5)
+got, err = ask("sweep", travel_mm=1000, joints=[{"joint": "Swing", "from": 0, "to": 12}], steps=12, min_gap_mm=5)
 c = first(got)
 # R sin(15.9454 - 9) - 5 = 3.805 mm at 9 degrees; at 8 degrees it is 5.07, still clear.
 check("with min_gap 5 mm the first hit is at 9 degrees, a GAP hit of 3.805 mm",
       c and c["kind"] == "gap" and c["step"] == 9 and near(c["gap_mm"], 3.805, 0.01), got or err)
 check("the summary says gap, not overlap", got and "within 5 mm" in got["summary"], got and got["summary"])
-got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 8}], steps=8, min_gap_mm=5)
+got, err = ask("sweep", travel_mm=1000, joints=[{"joint": "Swing", "from": 0, "to": 8}], steps=8, min_gap_mm=5)
 check("to 8 degrees the gap is still over 5 mm: ok", got and got["ok"] is True, got or err)
 # The gap at the start is 15 mm. With min_gap 20 the pair STARTS inside the
 # limit: only a gap that closes below where it began counts.
-got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": -30}], steps=10, min_gap_mm=20)
+got, err = ask("sweep", travel_mm=1000, joints=[{"joint": "Swing", "from": 0, "to": -30}], steps=10, min_gap_mm=20)
 check("a pair that starts closer than min_gap and moves AWAY is not a hit", got and got["ok"] is True, got or err)
-got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 12}], steps=12, min_gap_mm=20)
+got, err = ask("sweep", travel_mm=1000, joints=[{"joint": "Swing", "from": 0, "to": 12}], steps=12, min_gap_mm=20)
 check("one that starts inside it and CLOSES further is, at the first step",
       first(got) and first(got)["kind"] == "gap" and first(got)["step"] == 1, got or err)
 
@@ -235,6 +239,7 @@ ok(ARM)
 got, err = ask("sweep", joints=[{"joint": "Shoulder", "from": 0, "to": -60},
                                 {"joint": "Elbow", "from": 0, "to": 90}],
                steps=30, mode="together", reach={"body": "Link2", "from_point": [0, 0, 25]},
+               travel_mm=1000,
                ignore=[["Link1Part", "Link2Part", "the elbow is a hinge with no gap here"]])
 best = max(((math.dist(c, (0, 0, 25)), k, c) for k in range(31)
             for c in link2_corners(-60 * k / 30, 90 * k / 30)))
@@ -268,6 +273,60 @@ _, err = ask("sweep", joints=[{"joint": "Elbow", "from": 0, "to": 10}], reach={"
 check("a reach on a body that does not exist is refused", "`reach` needs `body`" in err, err)
 
 # ═════════════════════════════════════════════════════════════════════════════
+section("By default a sweep cannot be coarse: no surface moves more than 1 mm")
+
+fresh()
+ok(GATE)
+got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=1)
+s0 = got["sequences"][0] if got else {}
+check("the coarse request (one step of 90 degrees) is refined and FINDS the post",
+      got and got["ok"] is False and first(got) and first(got)["b"] == "FramePart", got or err)
+check("its onset is the trigonometric one (12.0071 degrees)",
+      first(got) and near(first(got)["onset"]["Swing"], GATE_ONSET_DEG, 0.06), first(got))
+check("no surface moved more than 1 mm between two samples, and the sequence says so",
+      s0 and 0 < s0["travel_mm"] <= 1.0, s0)
+check("the bound is the bar's far corner: 90 degrees at R = 100.12 mm needs about 158 steps",
+      s0 and 150 <= s0["poses"] - 1 <= 170, s0.get("poses"))
+check("the assumptions say what the mesh pre-filter can miss",
+      got and any("tessellated" in a for a in got["assumptions"]), got)
+got, err = ask("sweep", joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=1, travel_mm=0)
+check("a travel of 0 is refused", "travel_mm" in err, err)
+
+ROTOR = """
+hub = Part.makeCylinder(10, 10, V(0, 0, 0))
+for k in range(12):
+    blade = Part.makeBox(20, 4, 10, V(10, -2, 0))
+    blade.rotate(V(0, 0, 0), V(0, 0, 1), 30 * k)
+    hub = hub.fuse(blade)
+add_body('Rotor', hub.removeSplitter())
+post = Part.makeBox(3, 3, 10, V(20.5, -1.5, 0))
+post.rotate(V(0, 0, 0), V(0, 0, 1), 15)
+add_body('Post', post)
+add_body('Base', Part.makeBox(80, 80, 5, V(-40, -40, -10)))
+ops.make_component(component_name='Frame', body_names='Base,Post', grounded='yes')
+ops.make_component(component_name='Spinner', body_names='Rotor')
+ops.joint(joint_name='Spin', component_one='Spinner', component_two='Frame',
+          motion='revolute', origin_x_mm=0, origin_y_mm=0, origin_z_mm=0, axis='z')
+ops.joint_limit(joint_name='Spin', min_angle_deg=-360, max_angle_deg=360)
+"""
+fresh()
+ok(ROTOR)
+got, err = ask("sweep", joints=[{"joint": "Spin", "from": 0, "to": 360}], steps=12, travel_mm=1000)
+check("ALIASED: 12 steps of 30 degrees, one blade pitch, see nothing",
+      got and got["ok"] is True, got or err)
+got, err = ask("sweep", joints=["Spin"])
+check("by default the same sweep finds the blade meeting the post",
+      got and got["ok"] is False and first(got) and {first(got)["a"], first(got)["b"]} == {"Spinner", "Frame"},
+      got or err)
+start = got["sequences"][0]["range"]["Spin"][0] if got else 0
+check("and where: a blade edge first reaches the post 4 to 8 degrees from the start (rest)",
+      first(got) and 4.0 <= abs(first(got)["onset"]["Spin"] - start) <= 8.0, first(got))
+check("a lone revolute joint is swept over one turn, not two, and says so",
+      got and got["one_turn"] == ["Spin"] and "one full turn" in got["summary"]
+      and abs(got["sequences"][0]["range"]["Spin"][1] - got["sequences"][0]["range"]["Spin"][0]) == 360,
+      got)
+
+# ═════════════════════════════════════════════════════════════════════════════
 section("They read and never write")
 
 fresh()
@@ -285,4 +344,4 @@ check("the joint is still at 20 degrees where the design left it", "('Swing', 20
 
 if SLOW:
     print("slow scripts:", SLOW)
-raise SystemExit(report(min_checks=48))
+raise SystemExit(report(min_checks=58))

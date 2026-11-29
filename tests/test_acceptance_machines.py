@@ -56,8 +56,9 @@ def result(it, kernel, state=None):
 # ═════════════════════════════════════════════════════════════════════════════
 section("Declaring: the same fields as the query, and nothing else")
 
-check("the six kinds are listed with their fields for the agent",
-      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 6)
+check("the six kinds, and `held`, are listed with their fields for the agent",
+      all(k in A.KINDS and k in A.DEEP for k in A.MACHINE) and len(A.MACHINE) == 7
+      and "held" in A.MACHINE)
 m = item(id="swing", says="the arm swings 0-90 with no collision", kind="motion",
          joints=[{"joint": "Swing", "from": 0, "to": 90}], steps=30,
          ignore=[["A", "B", "a shaft in its bearing"]])
@@ -345,4 +346,101 @@ check("giving up the failing item lets done through and ends the run not done",
       and "not done" in A.ended_word(A.settle(res, [{"id": "swing", "why": "the bar must touch the post here"}]),
                                       finished=True, built=True))
 
-raise SystemExit(report(min_checks=66))
+# ═════════════════════════════════════════════════════════════════════════════
+section("held: the harness's own item, one FAIL per loose piece")
+# Every exp3 arm passed its sheet with servos that lift out (2026-11-28).
+
+LOOSE = {"ok": False, "summary": "NOT HELD", "loose": [
+    {"id": "Servo_base", "what": "body", "text": "Servo_base in part Base can slide out +z"},
+    {"id": "elbow", "what": "joint", "text": "joint elbow can come apart: Forearm slides off +y"}]}
+calls = []
+
+
+def held_measure(answer):
+    def m(query, **args):
+        calls.append((query, args))
+        if query != "held":
+            raise AssertionError(query)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    return m
+
+
+r = A.evaluate([], {"bodies": []}, measure=held_measure(LOOSE), held=True)
+check("with no item of kind held the harness adds one, asked with no arguments",
+      calls[-1] == ("held", {}) and [x.id for x in r] == ["held:servo_base", "held:elbow"], r)
+check("  ...each loose piece is its own FAIL with the kernel's sentence",
+      all(x.status == A.FAIL and x.kind == "held" for x in r)
+      and r[0].measured == "Servo_base in part Base can slide out +z"
+      and r[1].says == "joint elbow holds together", [x.as_dict() for x in r])
+why = A.refusal(r, [])
+check("  ...done is refused naming both, and says how to hold a piece",
+      "FAIL held:servo_base" in why and "FAIL held:elbow" in why
+      and "library screw" in why and "bonded" in why, why)
+gave = [{"id": "held:elbow", "why": "the elbow is a press fit the kernel cannot see"}]
+check("giving up one piece by its id leaves the other refusing",
+      "held:servo_base" in A.refusal(r, gave) and "held:elbow" not in A.refusal(r, gave))
+gave = [{"id": "held", "why": "everything here is glued, which is not modelled"}]
+check("giving up `held` covers every piece, and each is reported given up",
+      A.refusal(r, gave) == ""
+      and [x.status for x in A.settle(r, gave)] == [A.GIVEN_UP, A.GIVEN_UP])
+check("  ...and the run ends not done for two items",
+      A.ended_word(A.settle(r, gave), finished=True, built=True)
+      == "not done (2 acceptance items not met)")
+ok = A.evaluate([], {"bodies": []}, measure=held_measure({"ok": True, "summary": "held: 2 bodies"}),
+                held=True)
+check("a design that holds is one PASS with the summary",
+      [(x.id, x.status, x.measured) for x in ok] == [("held", A.PASS, "held: 2 bodies")])
+check("without `held=True` (the cheap pass, or the gate off) nothing is asked",
+      A.evaluate([], {"bodies": []}, measure=held_measure(LOOSE)) == [])
+cheap = A.evaluate([], {"bodies": []}, measure=None, held=True)
+check("with no measurement (after each operation) it reads NOT CHECKED",
+      [(x.id, x.status) for x in cheap] == [("held", A.UNCHECKED)])
+broke = A.evaluate([], {"bodies": []}, measure=held_measure(RuntimeError("kernel died")),
+                   held=True)
+check("a held check that could not run is NOT MEASURED, never a fail",
+      [(x.id, x.status) for x in broke] == [("held", A.UNMEASURED)]
+      and "kernel died" in broke[0].measured)
+own = item(id="held", says="held, the lid glued", kind="held",
+           bonded=[["Lid", "Box", "glued along the rim"]])
+calls.clear()
+A.evaluate([own], {"bodies": []}, measure=held_measure({"ok": True, "summary": "x"}), held=True)
+check("an item of kind held the agent declared replaces the harness's, with its bonds",
+      calls == [("held", {"bonded": [["Lid", "Box", "glued along the rim"]]})], calls)
+_, problems = A.normalise_item({"id": "held", "says": "x", "kind": "size", "axis": "x", "mm": 3})
+check("`held` is the harness's id for the held kind only",
+      any("harness's own item" in p for p in problems), problems)
+_, problems = A.normalise_item({"id": "a:b", "says": "x", "kind": "stated"})
+check("an id may not hold `:`, which marks one piece of held", any("`:`" in p for p in problems))
+_, problems = A.normalise_item({"id": "h", "says": "x", "kind": "held", "bonded": "glue"})
+check("bonded is a list", any("`bonded` must be a list" in p for p in problems), problems)
+
+section("held: sealed in, so it cannot be put together (exp4, 2026-11-28)")
+SEALED = {"ok": False, "summary": "held ... BUT SEALED IN", "apart": {"ok": False},
+          "loose": [{"id": "apart", "what": "apart",
+                     "text": "with the fasteners out, Housing, Servo cannot be taken apart"}]}
+r = A.evaluate([], {"bodies": []}, measure=held_measure(SEALED), held=True)
+check("a design sealed in fails as its own piece, held:apart, with the kernel's sentence",
+      [(x.id, x.status) for x in r] == [("held:apart", A.FAIL)]
+      and "put together" in r[0].says and "Housing, Servo" in r[0].measured,
+      [x.as_dict() for x in r])
+why = A.refusal(r, [])
+check("  ...done is refused, and says how to give it a way in and how to state a snap",
+      "FAIL held:apart" in why and "lid or a split housing" in why and "`snap`" in why, why)
+cut = A.evaluate([], {"bodies": []}, measure=held_measure(
+    {"ok": True, "summary": "held", "apart": {"ok": None, "text": "did not finish in 120 s"}}),
+    held=True)
+check("a take-apart cut short by its time limit is NOT MEASURED, never passed with the rest",
+      [(x.id, x.status) for x in cut] == [("held", A.PASS), ("held:apart", A.UNMEASURED)]
+      and "120 s" in cut[1].measured, [x.as_dict() for x in cut])
+own = item(id="held", says="held, the lid clips on", kind="held",
+           snap=[["Lid", "Box", "two hooks flex over the rim"]])
+calls.clear()
+A.evaluate([own], {"bodies": []}, measure=held_measure({"ok": True, "summary": "x"}), held=True)
+check("a declared held item passes its snaps to the kernel",
+      calls == [("held", {"snap": [["Lid", "Box", "two hooks flex over the rim"]]})], calls)
+_, problems = A.normalise_item({"id": "h", "says": "x", "kind": "held", "snap": "clip"})
+check("snap is a list", any("`snap` must be a list" in p for p in problems), problems)
+
+raise SystemExit(report(min_checks=85))

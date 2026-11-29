@@ -149,9 +149,11 @@ LIBRARY_CALL = "library_part"
 
 
 def library_calls(code: str) -> list[tuple[str, float | None]]:
-    """Every `library_part("id", length_mm=...)` the program makes, as
-    (id, length). The id and the length must be literals: the harness resolves
-    each into numbers before the program runs (the kernel holds no library)."""
+    """Every `library_part("id", length_mm=...)` the program makes with
+    LITERAL arguments, as (id, length): the harness resolves each into
+    numbers before the program runs (the kernel holds no library). A call
+    whose id or length the program computes (`length_mm=P["screw"]`) is
+    left to `run`, which resolves what the kernel says it reached."""
     try:
         tree = ast.parse(code)
     except SyntaxError as exc:
@@ -163,15 +165,14 @@ def library_calls(code: str) -> list[tuple[str, float | None]]:
             continue
         if not node.args or not (isinstance(node.args[0], ast.Constant)
                                  and isinstance(node.args[0].value, str)):
-            raise ProgramError(f"{LIBRARY_CALL}() takes the part's id as a literal "
-                               f"string, e.g. {LIBRARY_CALL}(\"towerpro-sg90\") (line {node.lineno})")
-        length = None
+            continue                     # a computed id: resolved by `run`
+        length, computed = None, False
         for kw in node.keywords:
             if kw.arg == "length_mm":
                 length = _number(kw.value)
-                if length is None:
-                    raise ProgramError(f"{LIBRARY_CALL}(length_mm=) must be a literal "
-                                       f"number (line {node.lineno})")
+                computed = length is None
+        if computed:
+            continue                     # a computed length: resolved by `run`
         key = (node.args[0].value, length)
         if key not in found:
             found.append(key)
@@ -210,5 +211,60 @@ def script(code: str, parts: dict | None = None) -> str:
 
 
 def script_for(code: str) -> str:
-    """`script`, resolving the program's library parts first."""
+    """`script`, resolving the program's literal library parts first."""
     return script(code, resolve_parts(code))
+
+
+#: What the kernel's error starts with when a program reached a library part
+#: it was not given (`program._library`), followed by [id, length] as JSON.
+NEEDS = "library part needed: "
+#: Most runs `run` makes to resolve parts the program computes.
+MAX_PASSES = 8
+
+
+def needed(response: dict):
+    """(id, length) the kernel asked for in a failed run, else None."""
+    import json
+    import re
+    if response.get("status") == "success":
+        return None
+    m = re.search(re.escape(NEEDS) + r"(\[[^\]]*\])", str(response.get("error") or ""))
+    if not m:
+        return None
+    try:
+        part_id, length = json.loads(m.group(1))
+    except ValueError:
+        return None
+    return str(part_id), (None if length is None else float(length))
+
+
+def run(code: str, runner, lib=None) -> dict:
+    """Run *code* as the whole design through *runner* (a script -> response
+    function), resolving library parts as the program reaches them.
+
+    The literal ones are resolved first. A part whose id or length the
+    program computes is named by the kernel when the program reaches it (the
+    run fails and changes nothing, `program._library`); it is resolved here
+    and the program runs again. A program is deterministic, so each pass
+    gets further. 5 of 39 exp5 program calls were refused for a computed
+    `length_mm` before this (2026-11-28)."""
+    import parts_library
+    lib = lib or parts_library.library()
+    parts = resolve_parts(code, lib)
+    response = {}
+    for _ in range(MAX_PASSES):
+        response = runner(script(code, parts))
+        want = needed(response)
+        if want is None or key(*want) in parts:
+            return response
+        part_id, length = want
+        entry = lib.entries.get(part_id)
+        if entry is None:
+            raise ProgramError(f"the parts library has no {part_id!r}; look the part "
+                               f"up with `part` and use the id it gives")
+        try:
+            parts[key(part_id, length)] = parts_library.solid_spec(
+                part_id, entry["revision"], length, lib=lib)
+        except parts_library.PartError as exc:
+            raise ProgramError(str(exc))
+    return response

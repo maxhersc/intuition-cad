@@ -80,11 +80,11 @@ try:
     llm.use_provider(providers.openai_compatible_provider("box", "Box", BASE, "model-x"))
     SIZE = {"id": "size", "says": "60 x 40 x 8 mm", "kind": "size", "axis": "longest", "mm": 60, "tol_mm": 0.5}
     QUEUE[:] = [
-        completion([("accept", {"items": [SIZE]}),
-                    ("extrude_rectangle", {"body_name": "Plate", "length_mm": 60, "width_mm": 40,
-                                           "height_mm": 8, "why": "the plate"})]),
-        completion([("done", {"summary": "A 60 x 40 x 8 plate."})]),     # refused: the real check wants a fillet
-        completion([("fillet_edges", {"body_name": "Plate", "radius_mm": 1.0})]),
+        completion([("extrude_rectangle", {"body_name": "Plate", "length_mm": 60, "width_mm": 40,
+                                           "height_mm": 8, "why": "the plate"}),
+                    ("state", {})]),
+        completion([("done", {"summary": "A 60 x 40 x 8 plate."})]),     # refused: no acceptance list
+        completion([("accept", {"items": [SIZE]})]),
         completion([("done", {"summary": "A 60 x 40 x 8 plate."})]),
     ]
     sess = pipeline.get_session("kok1")
@@ -93,10 +93,10 @@ try:
           f"{result.kind}: {result.text}")
     check("the action built a real body in the kernel", any(b["name"] == "Plate" for b in KERNEL.request("get_state")["state"]["bodies"]))
     refused = [m["content"] for m in REQUESTS[-1]["messages"] if m["role"] == "tool" and m["content"].startswith("`done` REFUSED")]
-    check("the first `done` was REFUSED by the real gate and the model read why (no fillet)",
-          refused and "D1" in refused[0], refused)
-    check("a fillet then made it pass: the recipe has both actions",
-          [e["action"] for e in sess.recipe] == ["extrude_rectangle", "fillet_edges"], [e["action"] for e in sess.recipe])
+    check("the first `done` was REFUSED by the real gate and the model read why (no acceptance list)",
+          refused and "no acceptance list" in refused[0], refused)
+    check("declaring the list then let it through: the recipe is the one build",
+          [e["action"] for e in sess.recipe] == ["extrude_rectangle"], [e["action"] for e in sess.recipe])
     check("the session ended completed", sess.ended == "completed", sess.ended)
     check("four calls went to the provider, all with the chosen model",
           len(REQUESTS) == 4 and all(r["model"] == "model-x" for r in REQUESTS), len(REQUESTS))

@@ -469,10 +469,11 @@ def _layout_problems(layout):
     """What the filed design does that its declared layout does not allow."""
     bad = []
     for j in model.meta()["joints"]:
-        k = "xyz".index(j["axis"])
+        letter = j["axis"].lstrip("+-")
+        k = "xyz".index(letter)
         on = False
         for a in layout.get("axes") or []:
-            if str(a.get("axis", "")).lower() != j["axis"]:
+            if str(a.get("axis", "")).lower().lstrip("+-") != letter:
                 continue
             d = [float(j["origin"][i]) - float(a["origin"][i]) for i in range(3)]
             d[k] = 0.0

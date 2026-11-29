@@ -8438,6 +8438,33 @@ def _cavity_findings(plan, fam_name, fam, envelope, intent: dict) -> list[Findin
 # check_geometry — after the build, on what Fusion reports
 # ═══════════════════════════════════════════════════════════════════════════
 
+def physical_findings(state: dict | None) -> list[Finding]:
+    """What the one agent's `check` reports from the state: facts about the
+    solids, never a rule about what a part should be. Never blocking.
+
+    The rest of this file is the ten-agent pipeline's rulebook, written for
+    models that missed what they had not been told to look for (a fillet pass,
+    a family's proportions, a plan's markers). The one agent runs on Sonnet or
+    Opus with no plan dict and no families: in every benchmark run through
+    2026-11-28 the only findings it ever saw were a Fusion add-in message
+    (147 runs) and "no fillet anywhere" blocking `done` (116 runs), which made
+    gearboxes round edges to get past it. A body in several pieces is a fact
+    worth saying; whether it matters is the model's call.
+    """
+    findings = []
+    for body in (state or {}).get("bodies") or []:
+        if not isinstance(body, dict):
+            continue
+        lumps = body.get("disjoint_lumps")
+        if isinstance(lumps, int) and not isinstance(lumps, bool) and lumps > 1:
+            findings.append(Finding(
+                "pieces",
+                f"'{body.get('name', '?')}' is one body in {lumps} disconnected "
+                f"pieces: they share no material.",
+                blocking=False))
+    return findings
+
+
 def check_geometry(plan: dict | None, state: dict | None,
                    requirements: dict | None = None) -> list[Finding]:
     """Measure the built part. Silent until there is something to measure.
@@ -8562,7 +8589,7 @@ def _assembly_findings(plan: dict | None, state: dict) -> list[Finding]:
                 "D9",
                 f"none of the {len(components)} parts is grounded, so the "
                 f"whole assembly floats: nothing fixes where any of it sits, "
-                f"and adding a joint moves whichever half Fusion picks. "
+                f"and nothing fixes which half a joint moves. "
                 f"Ground the base — the part the others move relative to.",
                 blocking=False))
 
@@ -8654,12 +8681,10 @@ def _fillet_findings(plan, intent: dict, state: dict) -> list[Finding]:
                 for e in timeline):
             return [Finding(
                 "D0",
-                "The timeline has a fillet but the bridge reported no "
+                "The timeline has a fillet but the CAD reported no "
                 "`fillet_radii_mm`, so nothing could compare the built edge "
-                "treatment with the one the plan declared (D7). That is an "
-                "out-of-date add-in, not a clean result — "
-                "`python install_action_runner_addin.py`, then stop and re-run "
-                "the add-in in Fusion. Until then judge the radii by eye.",
+                "treatment with the one the plan declared (D7). Judge the "
+                "radii by eye.",
                 blocking=False)]
         return []
     if not isinstance(built, list) or not built:
@@ -8848,14 +8873,11 @@ def _unmeasurable_findings(bodies, fam, intent) -> list[Finding]:
     if absent:
         findings.append(Finding(
             "D0",
-            "The Fusion bridge did not report "
+            "The CAD's state did not report "
             + ", ".join(f"`{field}`" for field, _ in absent)
             + " for any body, so these checks could not run at all:\n"
             + "\n".join(f"  - {what}" for _, what in absent)
-            + "\nThat is an out-of-date add-in, not a clean result — "
-              "`python install_action_runner_addin.py`, then stop and re-run "
-              "the add-in in Fusion. Until then judge these by eye; their "
-              "silence above means nothing.",
+            + "\nJudge these by eye; their silence above means nothing.",
             blocking=False))
     if unreadable:
         findings.append(Finding(

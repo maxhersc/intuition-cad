@@ -1822,16 +1822,17 @@ check("a measurement that came back None is NOT called a stale add-in",
 _gone = state()
 del _gone["bodies"][0]["top_opening_mm2"]
 _gone = [f.text for f in check_geometry(plan(), _gone) if f.code == "D0"]
-check("a measurement the state does not carry at all still is",
-      len(_gone) == 1 and "install_action_runner_addin" in _gone[0]
+check("a measurement the state does not carry at all still is, and names no add-in",
+      len(_gone) == 1 and "did not report" in _gone[0]
+      and "add-in" not in _gone[0]
       and "`top_opening_mm2`" in _gone[0], _gone)
 _both = state({"top_opening_mm2": None})
 del _both["bodies"][0]["disjoint_lumps"]
 _both = [f.text for f in check_geometry(plan(), _both) if f.code == "D0"]
 check("each kind of silence is reported under its own heading",
       len(_both) == 2
-      and sum("install_action_runner_addin" in t for t in _both) == 1
-      and any("`disjoint_lumps`" in t and "install_action" in t for t in _both)
+      and sum("did not report" in t for t in _both) == 1
+      and any("`disjoint_lumps`" in t and "did not report" in t for t in _both)
       and any("`top_opening_mm2`" in t and "could not be measured" in t
               for t in _both), _both)
 check("  ...and D0 stays quiet for a non-vessel, which never needed it",
@@ -2165,8 +2166,8 @@ check("no radii reported and no fillet in the timeline → silent",
 old_bridge = check_geometry(FINISHED, state(fillet_radii_mm=None))
 check("a fillet in the timeline with no radius for it is reported as unmeasured",
       "D0" in {f.code for f in old_bridge})
-check("  ...pointing at the reinstall, not at the design",
-      any("install_action_runner_addin" in f.text for f in old_bridge))
+check("  ...saying the radii are to be judged by eye, with no add-in to reinstall",
+      any("by eye" in f.text and "add-in" not in f.text for f in old_bridge))
 check("  ...and never blocking", "D0" not in blocking(old_bridge))
 
 section("D0 — a check that could not run must not read as a clean pass")
@@ -2184,8 +2185,8 @@ blind = check_geometry(plan(), _old_state)
 check("the missing measurements are reported", "D0" in {f.code for f in blind})
 check("  ...naming both checks that went unrun",
       "D4" in blind[0].text and "D6" in blind[0].text)
-check("  ...and the reinstall that restores them",
-      "install_action_runner_addin.py" in blind[0].text)
+check("  ...and no add-in to reinstall: the kernel is the only CAD",
+      "add-in" not in blind[0].text and "install" not in blind[0].text)
 check("  ...but never blocking — a missing measurement is not a defect",
       not blocking(blind))
 check("a bridge reporting both fields says nothing about them",

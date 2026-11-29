@@ -7,7 +7,7 @@ already exist and chooses its own order:
 
     state       the part as measured, now
     <action>    each catalog action, a typed tool (slots from `fusion_actions`)
-    check       `design_checks.check_geometry` on the part as it stands
+    check       the part's measured facts and the acceptance list
     rewind      a change as numbers on the recipe, replayed with no model
     ask_user    a question to the person
     done        end the run
@@ -55,6 +55,7 @@ to any MCP client: it reuses `tools()`, `_Run` and `begin_turn`/`conclude` here.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 
@@ -126,14 +127,30 @@ HOW YOU WORK
 - A screw, nut, washer or hole size is read with `part`, which gives sourced
   numbers; never write such a dimension from memory. If `part` finds nothing,
   ask the person for the figure or say that yours is an assumption.
-- Before you build, call `accept` with the ACCEPTANCE LIST: 3 to 8 items that
+- It must HOLD TOGETHER as a real one would. `check` and `done` slide every
+  body inside its part, and every joint's moving side, 1.5 mm along each axis,
+  and `done` is refused while one can come out (`held`). A bought part (a
+  servo, a motor, a board) sits in a seat that closes round it or is screwed
+  down through its own mounting holes; a joint has a shaft, pin or horn through
+  both sides, kept on by a head, collar, nut or screw. Build the bought part
+  from the library (`part` finds it; the SG90 has its tabs, holes and output
+  shaft) rather than a plain block unless the person asked for a block, and
+  add each screw and nut from the library as a body of the part it holds:
+  only a library fastener counts as held by its thread. Glue or a press fit the
+  kernel cannot see is stated in an item of kind `held` with `bonded`.
+  It must also COME APART, or it cannot be put together: with the screws out,
+  `held` takes the pieces out one at a time, each slid clear along an axis, and
+  a piece none of whose ways out is open is SEALED IN and refuses `done`. A
+  servo goes in a housing with a lid or a split half screwed shut, or in a slot
+  it slides into and is capped, never in a cavity closed round it; a clip that
+  flexes is stated in `snap`.
+- Before you build, call `accept` with the ACCEPTANCE LIST: the items that
   turn the request into numbers the harness can measure (a size, a volume, a body
   count, a gap, a wall). Use the person's numbers; where they gave none, choose
   one and say so. A judgement no number settles ("looks like a vase") may be an
   item of kind `stated`; it is reported as not measured, never as passed.
 - After a feature that matters, call `check`: it measures the part against the
-  acceptance list and lists the findings with numbers. A BLOCKING finding is a
-  defect to fix, not to explain. Every build step also reports how many items pass.
+  acceptance list item by item, with the numbers. Every build step also reports how many items pass.
 - When NO action fits (a feature the catalog does not have), `script` runs
   kernel Python as one step. Declare the change it makes in `expect`, at least
   which way the volume moves: the kernel checks it, and a script that misses is
@@ -145,7 +162,7 @@ HOW YOU WORK
   size they did not give is yours to choose; say what you chose. When the answer
   is one of a few, pass them as `options`.
 - Call `done` when the part is finished, with a plain summary. `done` is REFUSED
-  while a measured item fails or a blocking finding is open: fix the part. Do not
+  while a measured item fails: fix the part. Do not
   re-declare an item to make it pass; a rewritten item is reported as revised.
   If an item truly cannot be met, name it in `give_up` with the reason: the run
   then ends as NOT DONE, and the report says which item and why.
@@ -177,6 +194,19 @@ def design_review() -> bool:
     building (`intent`), and `done` waits for a `critique` made after looking at
     the latest build (2026-11-27). Off by default until exp3 measures it."""
     return os.environ.get("AI_CAD_DESIGN_REVIEW", "").strip() == "1"
+
+
+def held_gate() -> bool:
+    """Whether `check` and `done` ask the kernel's `held`: every body held in
+    its part and every joint holding its two sides together. Every exp3 arm
+    passed its sheet with servos in open cradles and links that only touched
+    (2026-11-28). `AI_CAD_HELD=1` or `0` decides; unset, it is on for the
+    product and off in a research arm (`ATHENA_ARM`), which stays what it was
+    measured as."""
+    value = os.environ.get("AI_CAD_HELD", "").strip()
+    if value in ("0", "1"):
+        return value == "1"
+    return not os.environ.get("ATHENA_ARM", "").strip()
 
 
 INTENT_TOOL = {
@@ -466,8 +496,7 @@ def core_tools() -> list[dict]:
              "required": ["code", "expect"]}},
         {"name": "check",
          "description": "Measure the part as it stands and list the findings "
-                        "with numbers, then the acceptance list item by item. "
-                        "BLOCKING findings are defects.",
+                        "with numbers, then the acceptance list item by item.",
          "input_schema": _object()},
         {"name": "rewind",
          "description": "Change the part built so far by changing its recipe "
@@ -489,7 +518,7 @@ def core_tools() -> list[dict]:
              "required": ["question"]}},
         {"name": "done",
          "description": "End the run. Refused while a measured acceptance item "
-                        "fails or a blocking finding is open. State plainly "
+                        "fails. State plainly "
                         "what was built and anything that is not as asked; the "
                         "harness adds each item's measured result.",
          "input_schema": {"type": "object", "properties": {
@@ -507,12 +536,16 @@ def core_tools() -> list[dict]:
 
 PROGRAM_HELP = (
     "Build the WHOLE design as one FreeCAD Part program; it replaces the design "
-    "every call (a program that raises changes nothing). Millimetres, Z up. Names: "
+    "every call (a program that raises changes nothing); to change a few lines of "
+    "it, `program_edit`. Millimetres, Z up. Names: "
     "`App`, `Part`, `V(x, y, z)`, `math`; `add_body(name, shape)` puts a solid in "
     "the design, `body(name)` reads one back. Parts and joints, nothing defaulted: "
     "`make_part(name, [bodies], grounded=)`, `joint(name, moving=, fixed=, kind=, "
     "origin=, axis=, range=(lo, hi))` (positive turns `moving` right-handed about "
-    "`axis`; exactly one grounded part); `frame(name, origin, x=, z=)`, "
+    "`axis`; exactly one grounded part); `link(name, driver, driven, ratio)` ties "
+    "joints that turn together (meshed gears: link each pair, ratio negative for "
+    "an outside pair, -12/36 for a 12-tooth pinion on a 36-tooth gear; unlinked, "
+    "a meshed gear turned alone hits its neighbour); `frame(name, origin, x=, z=)`, "
     "`direction('+X')`. Read-only measurements by body name: `bbox volume overlap "
     "clearance diametral(shaft, bore) farthest(name) angle_from(point, toward) wall "
     "sweep(joint, lo, hi)`, for `assert`s. Finishing, each returns a new shape: "
@@ -526,8 +559,10 @@ PROGRAM_HELP = (
     "id with `part`): `.shape` in its own frame, `.interfaces` (shaft, seat...: "
     "origin, axis), `.at(origin, x='+X', z='+Z')` the solid placed there, "
     "`.point(name, ...)` / `.axis(name, ...)` an interface after the same move. "
-    "Design around it: pockets, bores and mounts sized from it. No imports beyond "
-    "math; no files.")
+    "Design around it: pockets, bores and mounts sized from it. Screws and nuts "
+    "too: `library_part(\"iso-4762-m2\", length_mm=8).at(...)` given straight to "
+    "`add_body` is a library fastener, which `held` takes as held by its thread "
+    "(a copy, fuse or cut of it is not). No imports beyond math; no files.")
 
 
 def program_tool() -> dict:
@@ -541,6 +576,52 @@ def program_tool() -> dict:
                 "required": ["code"]}}
 
 
+PROGRAM_EDIT = "program_edit"
+
+
+def program_edit_tool() -> dict:
+    return {"name": PROGRAM_EDIT,
+            "description": (
+                "Change part of the program `program` last built, instead of sending it "
+                "all again: each edit replaces `old` (copied exactly from the program, "
+                "and found exactly once) with `new`, in order, and the whole edited "
+                "program then runs as `program` does (a program that raises changes "
+                "nothing). Use `program` for a rewrite."),
+            "input_schema": {"type": "object", "properties": {
+                "edits": {"type": "array", "minItems": 1, "items": {
+                    "type": "object", "properties": {
+                        "old": {"type": "string",
+                                "description": "Text in the program, exactly, occurring once."},
+                        "new": {"type": "string", "description": "What replaces it."}},
+                    "required": ["old", "new"]}},
+                "why": {"type": "string",
+                        "description": "One short line: what this version changes."}},
+                "required": ["edits"]}}
+
+
+def apply_edits(code: str, edits) -> tuple[str | None, str]:
+    """(the edited program, '') or (None, why not). Each edit's `old` must
+    occur exactly once in the program as the earlier edits left it."""
+    if not isinstance(edits, list) or not edits:
+        return None, "`edits` is a list of {old, new}"
+    for n, e in enumerate(edits, 1):
+        if not isinstance(e, dict) or not isinstance(e.get("old"), str) \
+                or not isinstance(e.get("new"), str):
+            return None, f"edit {n} needs `old` and `new`, both text"
+        old = e["old"]
+        if not old:
+            return None, f"edit {n}: `old` is empty"
+        count = code.count(old)
+        if count != 1:
+            head = " ".join(old.split())[:60]
+            return None, (f"edit {n}: `old` ({head!r}) occurs {count} times in the "
+                          f"program; it must occur exactly once"
+                          + (" (copy it exactly, spaces and line breaks included)"
+                             if count == 0 else " (include more of the lines round it)"))
+        code = code.replace(old, e["new"], 1)
+    return code, ""
+
+
 def tools(mode: str | None = None) -> list[dict]:
     """The whole tool list. Deterministic, so the cached prefix is stable.
 
@@ -551,7 +632,8 @@ def tools(mode: str | None = None) -> list[dict]:
     review = [INTENT_TOOL, CRITIQUE_TOOL] if design_review() else []
     if mode == "actions":
         return core_tools() + review + action_tools()
-    return [t for t in core_tools() if t["name"] != "script"] + review + [program_tool()]
+    return ([t for t in core_tools() if t["name"] != "script"] + review
+            + [program_tool(), program_edit_tool()])
 
 
 # ─── the run ────────────────────────────────────────────────────────────────
@@ -592,6 +674,10 @@ class _Run:
         self.builds = self.looked_at = self.critiqued_at = 0
         self.critique_record: dict | None = None
         self.settled: list = []
+        #: Each acceptance item's deep result, kept by the design it was
+        #: measured on and the item (`results`); the last call's counts.
+        self._kept: dict = {}
+        self.reused_items = self.measured_items = 0
         #: The acceptance list, the same list object the context and the
         #: session hold, so what is declared is what is saved.
         self.items = ctx.acceptance
@@ -721,17 +807,43 @@ class _Run:
                                   research=False), False
 
     def findings(self):
-        return design_checks.check_geometry(self.ctx.plan, self.ctx.state,
-                                            self.ctx.requirements)
+        return design_checks.physical_findings(self.ctx.state)
 
     def results(self, deep: bool, found=None):
         """The acceptance list against the part as it stands. *deep* also asks
         the kernel the geometric questions (a gap, an overlap, a wall), which
         take a moment; the cheap pass is arithmetic over the state."""
-        found = self.findings() if found is None else found
-        return acceptance.evaluate(
-            self.items, self.ctx.state, measure=_measure if deep else None,
-            blocking=[f"{f.code}: {f.text}" for f in found if f.blocking])
+        if not deep:
+            return acceptance.evaluate(self.items, self.ctx.state, measure=None,
+                                       held=False)
+        # Each item's measurement is kept against the design it was made on:
+        # the same design and the same item give the same answer. A `done`
+        # straight after a `check` (every exp5 run), a second `check` with
+        # nothing built between, and a `check` after an `accept` that changed
+        # one item (exp6) measured everything again: 41% of exp5's kernel
+        # time in check and done measured a design that had not changed.
+        out: list = []
+        design = hashlib.sha256(json.dumps(self.ctx.state, sort_keys=True,
+                                           default=str).encode()).hexdigest()
+        units = list(self.items)
+        if held_gate() and not any(i["kind"] == "held" for i in units):
+            units.insert(0, None)            # the harness's own `held` item
+        reused = 0
+        for unit in units:
+            key = (design, json.dumps(unit, sort_keys=True, default=str))
+            if key in self._kept:
+                reused += 1
+                got = self._kept[key]
+            else:
+                got = acceptance.evaluate([] if unit is None else [unit],
+                                          self.ctx.state, measure=_measure,
+                                          held=unit is None)
+                if len(self._kept) > 512:
+                    self._kept.clear()
+                self._kept[key] = got
+            out += got
+        self.reused_items, self.measured_items = reused, len(units) - reused
+        return out
 
     def acceptance_line(self) -> str:
         """One line after an operation, once there is a list to report on."""
@@ -742,32 +854,31 @@ class _Run:
     def check(self, _args):
         self.ctx.refresh_state()
         found = self.findings()
-        lines = [f"{'BLOCKING' if f.blocking else 'note'} {f.code}: {f.text}"
-                 for f in found]
-        out = (llm.state_digest(self.ctx.state) + "\n"
-               + ("\n".join(lines) if lines else
-                  "No findings: nothing the checks can measure objects."))
+        lines = [f"note {f.code}: {f.text}" for f in found]
+        out = llm.state_digest(self.ctx.state) + ("\n" + "\n".join(lines) if lines else "")
         if self.items:
-            out += "\n" + acceptance.report(
-                self.items, self.results(deep=True, found=found))
+            out += "\n" + acceptance.report(self.items, self.results(deep=True))
+            if self.reused_items and not self.measured_items:
+                out += ("\n(Nothing has changed since the last check, so these "
+                        "are its measurements.)")
+            elif self.reused_items:
+                out += (f"\n({self.reused_items} item(s) were measured before on "
+                        f"this same design and are reused; {self.measured_items} "
+                        f"measured now.)")
         else:
             out += ("\nThere is no acceptance list yet: declare it with "
                     "`accept` before `done`.")
         return out, False
 
     def accept(self, args):
-        merged, problems, notes = acceptance.merge(self.items, args.get("items"))
-        if merged is None:
-            return ("REFUSED, and the list is as it was:\n- "
-                    + "\n- ".join(problems)), True
+        merged, _, notes = acceptance.merge(self.items, args.get("items"))
         self.items[:] = merged
         self.ctx.refresh_state()
         out = (f"The acceptance list holds {len(self.items)} item(s)."
                + ("".join(f"\n{n}" for n in notes)))
-        if all(i["kind"] == "stated" for i in self.items):
-            out += ("\nEvery item is a judgement, so nothing but `check`'s own "
-                    "findings can refuse `done`: add the numbers the request "
-                    "gave.")
+        if self.items and all(i["kind"] == "stated" for i in self.items):
+            out += ("\nNo item has a number the harness can measure, so "
+                    "nothing will be checked at `done`.")
         return out + "\n" + acceptance.digest(self.results(deep=False)), False
 
     def ask_user(self, args):
@@ -953,14 +1064,17 @@ class _Run:
                     "then build it."), True
         try:
             stated = program_recipe.params(code)
-            kernel_script = program_recipe.script_for(code)
+            program_recipe.library_calls(code)          # it parses
         except program_recipe.ProgramError as exc:
             return f"REFUSED: {exc}", True
         pl.emit("tool", agent="geometryAgent", tool="run_program", step=self.calls)
         pl.emit("script", agent="geometryAgent", code=code)
         before_len = llm.timeline_len(ctx.state)
         before_params = pl._param_names(ctx.state)
-        response = pl.run_script_in_fusion(kernel_script)
+        try:
+            response = program_recipe.run(code, pl.run_script_in_fusion)
+        except program_recipe.ProgramError as exc:
+            return f"REFUSED: {exc}", True
         ok = response.get("status") == "success"
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = llm.format_state_for_prompt(ctx.state)
@@ -1003,6 +1117,25 @@ class _Run:
         return (f"OK. {out}\n{llm.state_digest(ctx.state)}"
                 + self.acceptance_line()), False
 
+    def program_edit(self, args):
+        """Part of the program changed: exact replacements on the program the
+        recipe holds, then the whole program runs as `program` does. The agent
+        sent the whole program for every change before (3.3k characters a
+        call in exp5, 2026-11-28)."""
+        last = next((e for e in reversed(self.ctx.recipe or [])
+                     if e.get("action") == program_recipe.ACTION), None)
+        if last is None:
+            return ("There is no program yet to edit: build the design with "
+                    "`program` first."), True
+        code, why_not = apply_edits(str(last["args"].get("code") or ""), args.get("edits"))
+        if code is None:
+            return (f"REFUSED, and nothing ran: {why_not}. The program is the one "
+                    f"`program` last built; `program` with the whole code also "
+                    f"works."), True
+        text, bad = self.program({"code": code, "why": args.get("why")})
+        n = len(args.get("edits") or [])
+        return (f"Edited {n} place(s). " + text), bad
+
     def delegate(self, args):
         """Condition B2: bounded jobs to cheap workers on copies (`delegate.py`)."""
         return delegate.handle(self, args)
@@ -1019,6 +1152,7 @@ class _Run:
                    "measure": self.measure, "simulate": self.simulate,
                    "look": self.look,
                    "script": self.script, "program": self.program,
+                   PROGRAM_EDIT: self.program_edit,
                    "intent": self.intent_, "critique": self.critique,
                    "delegate": self.delegate,
                    "rewind": self.rewind, "ask_user": self.ask_user,

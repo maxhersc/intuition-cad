@@ -12,8 +12,8 @@ ONE SOURCE OF TRUTH. The tool specs are `one_agent.tools()` and the handlers
 are `one_agent._Run`'s, so the harness holds the line exactly as it does for
 the one agent: every action is a guarded operation that happens or is refused,
 `script` is rolled back when its declared postconditions are not met, and
-`done` is REFUSED while a measured acceptance item fails or a blocking finding
-is open. The only differences:
+`done` is REFUSED while a measured acceptance item fails. The only
+differences:
 
   * `ask_user` is left out: the client is the person's, so it asks them.
   * `begin` is added. A run (one turn) opens at the first tool call, or at
@@ -176,13 +176,27 @@ _BUILD_PROGRAM = """\
 """
 
 
+_HELD = """\
+- It must hold together: `check` and `done` slide every body inside its part and
+  every joint's moving side 1.5 mm along each axis, and `done` is refused while
+  one can come out. Seat a bought part in a pocket that closes round it or screw
+  it down through its own holes; give a joint a shaft, pin or horn through both
+  sides with a head, collar, nut or screw keeping it on. Screws and nuts come
+  from the library (`part`; `library_part(id, length_mm=...).at(...)` straight
+  into `add_body`): only a library fastener counts as held by its thread.
+  It must also come apart with the screws out, one piece at a time along an
+  axis: a servo sealed in a closed cavity fails; give it a screwed lid or half.
+"""
+
+
 def instructions() -> str:
     arm = research_arms.current()
     if arm:
         return research_arms.instructions(arm).replace(_ASK, _ASK_HERE)
+    held = _HELD if one_agent.held_gate() else ""
     if one_agent.authoring() == "actions":
-        return research_arms.COMPACT + _BUILD_TYPED
-    return research_arms.COMPACT + _BUILD_PROGRAM
+        return research_arms.COMPACT + _BUILD_TYPED + held
+    return research_arms.COMPACT + _BUILD_PROGRAM + held
 
 
 SESSION = {"type": "string",

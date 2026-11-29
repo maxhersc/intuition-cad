@@ -399,9 +399,8 @@ class _Worker:
 
     def check(self) -> tuple[str, bool]:
         state = self.read_state()
-        found = design_checks.check_geometry(self.plan, state, self.requirements)
-        lines = [f"{'BLOCKING' if f.blocking else 'note'} {f.code}: {f.text}"
-                 for f in found]
+        found = design_checks.physical_findings(state)
+        lines = [f"note {f.code}: {f.text}" for f in found]
         return (llm.state_digest(state) + "\n"
                 + ("\n".join(lines) or "No findings."), False)
 
@@ -458,9 +457,8 @@ class _Worker:
             state = self.read_state()
             res.measured = llm.state_digest(state)
             res.findings = res.findings or [
-                f"{'BLOCKING' if f.blocking else 'note'} {f.code}: {f.text}"
-                for f in design_checks.check_geometry(self.plan, state,
-                                                      self.requirements)][:5]
+                f"note {f.code}: {f.text}"
+                for f in design_checks.physical_findings(state)][:5]
         if self.task.kind in BUILD_KINDS:
             res.fragment = self.fragment
             if not self.fragment:

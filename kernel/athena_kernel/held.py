@@ -1,0 +1,589 @@
+"""Whether the design holds together: a body in its part, a joint's two sides.
+
+`held` slides each piece a short way along each axis and asks whether anything
+is in the way. A servo in a cradle open at the top lifts straight out; a link
+laid against a servo's face comes off sideways. Both read as held to every
+other check, because a joint is a record and a part is a list of bodies, so
+nothing else ever asked. This is the local-freedom test of assembly planning,
+done with the kernel's booleans, and it READS AND NEVER WRITES, like the rest
+of `mechanics`.
+
+What it tests:
+
+    a body in its part       every body (or group of bodies `bonded` together)
+                             against the other bodies of the same part; a body
+                             in no part is an object of its own, not tested
+    a joint                  everything the joint carries (the mover and all
+                             outboard of it) against everything else; a slider
+                             or cylindrical joint is meant to slide along its
+                             axis, so that direction is not asked
+
+A piece is HELD when moving it `move_mm` along each of +-X, +-Y, +-Z (and a
+joint's own axis when it is slanted) makes it overlap something it did not
+overlap before. Anything less is a direction it can leave by.
+
+A library FASTENER (a body built from a `fastener` entry by `library_part` or
+`place_part`) is taken as held by its thread, since no thread is modelled and
+a tapped hole reads as an overlap. It moves with the side it is screwed into,
+stays with the side it is screwed into, and a bolt with its nut through both
+sides stays put and holds both. A screw drawn by hand is a body like any other
+and can back out.
+
+What it does not test, and every answer says so: a twist (a piece turning
+free about some axis), an escape along a diagonal, a sub-group of bodies
+leaving together, and anything friction, glue or a press fit holds. The last
+the caller may state in `bonded` ([[body, body, why]]): those move as one and
+are echoed back as stated, not measured.
+
+And whether it can be TAKEN APART, which is whether it can be put together
+(exp4, 2026-11-28: nine of ten designs passed the slide test by sealing each
+servo inside solid plastic). With every fastener out, a body (or a bonded
+group) that slides clear of everything left along one of +-X, +-Y, +-Z is
+taken out, and again, until one is left; bodies left that none of can leave
+are SEALED IN, and fail. Taking one out never traps another, so if any such
+order exists this finds one. Every body counts here, in a part or not, since
+a servo sealed in a box is sealed whatever the parts say. A clip or snap
+that flexes to let a piece in is the caller's to state in `snap` ([[body,
+body, why]]): those two do not block each other here (they still do in the
+slide test), echoed back as stated.
+"""
+import time
+import functools
+import math
+
+import FreeCAD as App
+
+from . import contact, measure, mechanics, model
+from .model import KernelError
+
+#: How far a piece is slid, mm. A fit's clearance is well under this; a piece
+#: with more play than this rattles, and is not held.
+MOVE_MM = 1.5
+#: Overlap gained beyond what the two had at rest that counts as a hit, mm3.
+HIT_MM3 = 0.5
+#: A fastener this close to a body (mm) passes through it or bears on it.
+NEAR_MM = 0.6
+#: The longest step of a take-apart slide, mm; a piece thinner than twice it
+#: along the way it goes is stepped at half its own thickness, so it cannot
+#: step over a wall.
+APART_STEP_MM = 2.0
+APART_MIN_STEP_MM = 0.25
+#: How long the take-apart may run before it says it did not finish, s.
+APART_SECONDS = 120.0
+#: The library category whose bodies are held by their thread.
+FASTENER = "fastener"
+STAMP = "library"
+
+_AXES = {"+x": (1, 0, 0), "-x": (-1, 0, 0), "+y": (0, 1, 0),
+         "-y": (0, -1, 0), "+z": (0, 0, 1), "-z": (0, 0, -1)}
+
+ASSUMPTIONS = [
+    "each piece is slid along +-X, +-Y and +-Z (and a slanted joint's own "
+    "axis); a twist, a diagonal escape and several bodies leaving together "
+    "are not tested",
+    "a library fastener is held by its thread (no thread is modelled, so a "
+    "tapped hole reads as an overlap); a screw drawn by hand can back out",
+    "friction, glue and a press fit hold nothing here unless stated in "
+    "`bonded`, which is reported as stated, not measured",
+    "taken apart with the fasteners out, one body (or bonded group) at a time, "
+    "each slid clear along +-X, +-Y or +-Z in steps of at most 2 mm; a twist, "
+    "a diagonal, a flexing clip (unless stated in `snap`) and two bodies "
+    "leaving together are not tried",
+]
+
+HOW = ("hold it with a library screw through it into the other side "
+       "(`library_part`, or `place_part`), a shaft or pin through both with a "
+       "head, collar or nut on each end, or a pocket or lip that closes round "
+       "it in that direction")
+
+
+def _refuse(fn):
+    @functools.wraps(fn)
+    def run(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ValueError as exc:
+            raise KernelError(str(exc)) from None
+    return run
+
+
+def category(obj):
+    record = model.stamp_of(obj, STAMP)
+    return record.get("category") if isinstance(record, dict) else None
+
+
+class _Sets:
+    """Union-find over body names."""
+
+    def __init__(self, names):
+        self.up = {n: n for n in names}
+
+    def find(self, n):
+        while self.up[n] != n:
+            self.up[n] = self.up[self.up[n]]
+            n = self.up[n]
+        return n
+
+    def join(self, a, b):
+        self.up[self.find(a)] = self.find(b)
+
+    def groups(self, names):
+        out = {}
+        for n in names:
+            out.setdefault(self.find(n), []).append(n)
+        return [sorted(g) for g in out.values()]
+
+
+def _bonded(raw, names):
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("`bonded` is a list of [body, body, why]")
+    out = []
+    for entry in raw:
+        if (not isinstance(entry, (list, tuple)) or len(entry) != 3
+                or not all(isinstance(x, str) for x in entry)):
+            raise ValueError("every `bonded` entry is [body, body, why]")
+        a, b, why = entry[0], entry[1], " ".join(entry[2].split())
+        for n in (a, b):
+            if n not in names:
+                raise ValueError(f"`bonded` names {n!r}, which is not a body. "
+                                 f"The bodies are {sorted(names)}")
+        if len(why) < 12:
+            raise ValueError(f"bonding {a!r} and {b!r} needs a reason, in a "
+                             f"sentence (glued with epoxy; a 0.1 mm press fit)")
+        out.append({"a": a, "b": b, "why": why})
+    return out
+
+
+class _Scene:
+    """The posed shapes, the rest overlaps (cached) and the fasteners."""
+
+    def __init__(self, pose, move_mm):
+        scene = mechanics.Scene()
+        self.scene = scene
+        self.shapes = scene.at(pose or {}).shapes()
+        self.move = move_mm
+        self.fasteners = {o.Label for o in scene.bodies if category(o) == FASTENER}
+        self._rest = {}
+        # Meshes for the quick "they share nothing", and the exact answers
+        # kept across queries and edits (`contact.py`).
+        self.meshes = contact.Meshes()
+
+    def overlap(self, a, b, shape_a=None):
+        sa = shape_a if shape_a is not None else self.shapes[a]
+        sb = self.shapes[b]
+        slack = 1e-6 if shape_a is None else 0.0
+        if not measure._boxes_meet(sa.BoundBox, sb.BoundBox, slack):
+            return 0.0
+        try:
+            return contact.cached("volume", a, sa, b, sb, self.meshes,
+                                  lambda: self._exact(a, sa, b, sb))
+        except KernelError:
+            return HIT_MM3      # an intersection the kernel cannot make: a hit
+
+    def _exact(self, a, sa, b, sb):
+        if contact.apart(sa, self.meshes.of(a, sa), sb, self.meshes.of(b, sb)):
+            return 0.0
+        return measure._shared_volume(sa, sb)[1]
+
+    def rest(self, a, b):
+        key = (a, b) if a <= b else (b, a)
+        if key not in self._rest:
+            self._rest[key] = self.overlap(a, b)
+        return self._rest[key]
+
+    def near(self, a, b):
+        sa, sb = self.shapes[a], self.shapes[b]
+        if not measure._boxes_meet(sa.BoundBox, sb.BoundBox, NEAR_MM):
+            return False
+        try:
+            return contact.cached("distance", a, sa, b, sb, self.meshes,
+                                  lambda: sa.distToShape(sb)[0]) <= NEAR_MM
+        except Exception:
+            return False
+
+    def free(self, movers, obstacles, directions):
+        """The directions in *directions* the movers can go with nothing
+        gained in their way."""
+        out = []
+        pairs = [(m, o) for m in movers for o in obstacles]
+        for label, d in directions:
+            v = App.Vector(*d) * self.move
+            gained = 0.0
+            moved = {}
+            for m, o in pairs:
+                if m not in moved:
+                    s = self.shapes[m].translated(v)   # geometry shared, not copied
+                    moved[m] = s
+                now = self.overlap(m, o, moved[m])
+                if now - self.rest(m, o) > HIT_MM3:
+                    gained = now
+                    break
+            if not gained:
+                out.append(label)
+        return out
+
+
+class _Fasteners:
+    """Fasteners that touch each other (a bolt and its nut) as one cluster,
+    each with the bodies it is screwed into and the bodies it passes or
+    bears on."""
+
+    def __init__(self, sc, others):
+        sets = _Sets(sorted(sc.fasteners))
+        names = sorted(sc.fasteners)
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                if sc.rest(a, b) > HIT_MM3 or sc.near(a, b):
+                    sets.join(a, b)
+        self.clusters = []
+        for group in sets.groups(names):
+            anchored = {o for f in group for o in others if sc.rest(f, o) > HIT_MM3}
+            near = {o for f in group for o in others
+                    if o not in anchored and sc.near(f, o)}
+            self.clusters.append({"fasteners": group, "in": anchored, "near": near})
+
+    def split(self, movers, fixed):
+        """(fasteners that move with *movers*, fasteners that stay, the
+        clusters screwed into both sides)."""
+        go, stay, both = [], [], []
+        for c in self.clusters:
+            in_m, in_f = c["in"] & movers, c["in"] & fixed
+            if in_m and in_f:
+                both.append(c)
+                stay += c["fasteners"]
+            elif in_m:
+                go += c["fasteners"]
+            elif in_f:
+                stay += c["fasteners"]
+            elif c["near"] & movers and not c["near"] & fixed:
+                go += c["fasteners"]
+            else:
+                stay += c["fasteners"]
+        return go, stay, both
+
+
+def _snaps(raw, names):
+    """`snap` as [{a, b, why}]: a clip that flexes to let one piece past the
+    other, so the two do not block each other when it is taken apart."""
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("`snap` is a list of [body, body, why]")
+    out = []
+    for entry in raw:
+        if (not isinstance(entry, (list, tuple)) or len(entry) != 3
+                or not all(isinstance(x, str) for x in entry)):
+            raise ValueError("every `snap` entry is [body, body, why]")
+        a, b, why = entry[0], entry[1], " ".join(entry[2].split())
+        for n in (a, b):
+            if n not in names:
+                raise ValueError(f"`snap` names {n!r}, which is not a body. "
+                                 f"The bodies are {sorted(names)}")
+        if len(why) < 12:
+            raise ValueError(f"a snap between {a!r} and {b!r} needs a reason, in a "
+                             f"sentence (the lid's two 1 mm hooks flex over the rim)")
+        out.append({"a": a, "b": b, "why": why})
+    return out
+
+
+def _span(box, d):
+    """(low, high) of a box along an axis direction."""
+    i = next(k for k in range(3) if d[k])
+    lo, hi = ((box.XMin, box.XMax), (box.YMin, box.YMax), (box.ZMin, box.ZMax))[i]
+    return (lo, hi) if d[i] > 0 else (-hi, -lo)
+
+
+class _Apart:
+    """Take the design apart: fasteners out, then any unit that slides clear
+    of what is left, until none can."""
+
+    def __init__(self, sc, units, snaps, deadline):
+        self.sc, self.units, self.deadline = sc, units, deadline
+        self.pass_through = {frozenset((x["a"], x["b"])) for x in snaps}
+        self.cut_short = False
+
+    def _clear(self, unit, rest):
+        """The direction *unit* slides clear of *rest* by, or None."""
+        sc = self.sc
+        boxes = {n: sc.shapes[n].BoundBox for n in unit}
+        tried = []
+        for label, d in _AXES.items():
+            u_lo = min(_span(boxes[n], d)[0] for n in unit)
+            o_hi = max((_span(sc.shapes[o].BoundBox, d)[1] for o in rest), default=u_lo)
+            tried.append((o_hi - u_lo, label, d))
+        for travel, label, d in sorted(tried):
+            if travel <= 0:
+                return label
+            thin = min(_span(boxes[n], d)[1] - _span(boxes[n], d)[0] for n in unit)
+            step = max(APART_MIN_STEP_MM, min(APART_STEP_MM, thin / 2))
+            n_steps = int(math.ceil(travel / step))
+            blocked = False
+            for k in range(1, n_steps + 1):
+                if time.monotonic() > self.deadline:
+                    self.cut_short = True
+                    return None
+                v = App.Vector(*d) * min(k * step, travel + 0.01)
+                for m in unit:
+                    s = sc.shapes[m].translated(v)
+                    for o in rest:
+                        if frozenset((m, o)) in self.pass_through:
+                            continue
+                        if sc.overlap(m, o, s) - sc.rest(m, o) > HIT_MM3:
+                            blocked = True
+                            break
+                    if blocked:
+                        break
+                if blocked:
+                    break
+            if not blocked:
+                return label
+        return None
+
+    def run(self):
+        left = [list(u) for u in self.units]
+        order = []
+        vol = {n: abs(self.sc.shapes[n].Volume) for u in left for n in u}
+        while len(left) > 1 and not self.cut_short:
+            taken = None
+            for unit in sorted(left, key=lambda u: sum(vol[n] for n in u)):
+                rest = [n for other in left if other is not unit for n in other]
+                way = self._clear(unit, rest)
+                if way is not None:
+                    taken = (unit, way)
+                    break
+                if self.cut_short:
+                    break
+            if taken is None:
+                break
+            order.append({"bodies": taken[0], "out": taken[1]})
+            left.remove(taken[0])
+        if self.cut_short:
+            return {"ok": None, "order": order, "sealed": [],
+                    "text": f"the take-apart did not finish in {APART_SECONDS:g} s, "
+                            f"so whether it can be put together is NOT MEASURED"}
+        if len(left) == 1:
+            order.append({"bodies": left[0], "out": "last"})
+            left = []
+        sealed = sorted(n for u in left for n in u)
+        text = ""
+        if sealed:
+            first = ", ".join(f"{'+'.join(o['bodies'])} {o['out']}" for o in order)
+            text = (f"with the fasteners out, {', '.join(sealed)} cannot be taken "
+                    f"apart: none of them slides clear of the others along X, Y or Z, "
+                    f"so it cannot be put together either"
+                    + (f" (taken out first: {first})" if first else "")
+                    + ". Give each a way in: a lid or a split housing held by "
+                      "library screws, or a slot it slides into along one axis and "
+                      "is screwed or capped in; state a clip that flexes in `snap`")
+        return {"ok": not sealed, "order": order, "sealed": sealed, "text": text}
+
+
+def _directions(extra_axis=None, skip_axis=None):
+    dirs = list(_AXES.items())
+    if skip_axis is not None:
+        dirs = [(k, d) for k, d in dirs
+                if abs(abs(sum(a * b for a, b in zip(d, skip_axis))) - 1) > 1e-3]
+    if extra_axis is not None:
+        aligned = any(abs(sum(a * b for a, b in zip(d, extra_axis)) - 1) < 1e-3
+                      for _, d in _AXES.items())
+        if not aligned:
+            ax = tuple(extra_axis)
+            dirs += [("+axis", ax), ("-axis", tuple(-a for a in ax))]
+    return dirs
+
+
+def _unit_axis(record):
+    a = record.get("axis")
+    if isinstance(a, str):
+        a = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1), "-x": (-1, 0, 0),
+             "-y": (0, -1, 0), "-z": (0, 0, -1)}.get(a.lower().lstrip("+"))
+    if not a:
+        return None
+    n = math.sqrt(sum(c * c for c in a))
+    return tuple(c / n for c in a) if n > 1e-12 else None
+
+
+def _vol(shape):
+    try:
+        return f"{shape.Volume:.1f}"
+    except Exception:
+        return "unknown"
+
+
+def _phrase(free):
+    return ", ".join(free)
+
+
+@_refuse
+def _held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
+    """Which bodies can slide out of their part, which joints can slide
+    apart, and whether it can be taken apart at all. Changes nothing."""
+    try:
+        move = float(move_mm)
+    except (TypeError, ValueError):
+        raise ValueError("move_mm is a number of millimetres") from None
+    if not 0.05 <= move <= 20:
+        raise ValueError("move_mm is between 0.05 and 20 mm")
+    sc = _Scene(pose, move)
+    names = list(sc.shapes)
+    bonds = _bonded(bonded, set(names))
+    snaps = _snaps(snap, set(names))
+    deadline = time.monotonic() + APART_SECONDS
+    # A solid turned inside out (negative volume) or not closed answers every
+    # boolean with nonsense: it is a failure of its own, named, and left out
+    # of the slides (exp4 gearbox r4, 2026-11-28: three such gears passed done).
+    broken = []
+    for n in names:
+        shape = sc.shapes[n]
+        try:
+            fine = contact.valid(n, shape, sc.meshes)
+        except Exception:
+            fine = False
+        if not fine:
+            broken.append({"id": n, "what": "invalid", "text":
+                           f"{n} is not a valid solid (volume {_vol(shape)} mm3): its "
+                           f"faces point the wrong way or do not close, so nothing "
+                           f"about it can be measured. Rebuild it as a closed solid "
+                           f"(`Part.Solid(Part.Shell(faces))`, then `.fix()`, or "
+                           f"`.reversed()` if its volume is negative)"})
+    if broken:
+        bad = {b["id"] for b in broken}
+        names = [n for n in names if n not in bad]
+        sc.fasteners -= bad
+    # A body in no part is an object of its own (a box and its separate lid),
+    # not a claim that it is fixed to anything: it is neither tested nor an
+    # obstacle, and is named so a forgotten servo is seen.
+    unfiled = sorted(n for n in names
+                     if n not in sc.fasteners and sc.scene.part.get(n) is None)
+    others = [n for n in names if n not in sc.fasteners and n not in unfiled]
+    base = {"move_mm": move, "assumptions": ASSUMPTIONS, "bonded": bonds,
+            "snap": snaps, "fasteners": sorted(sc.fasteners), "not_in_a_part": unfiled}
+    # Taken apart: every valid body but the fasteners, in a part or not.
+    loose_bodies = [n for n in names if n not in sc.fasteners]
+    bond_sets = _Sets(loose_bodies)
+    for b in bonds:
+        if b["a"] in bond_sets.up and b["b"] in bond_sets.up:
+            bond_sets.join(b["a"], b["b"])
+    apart = _Apart(sc, bond_sets.groups(loose_bodies), snaps, deadline).run() \
+        if len(loose_bodies) > 1 else {"ok": True, "order": [], "sealed": [], "text": ""}
+    base["apart"] = apart
+    apart_loose = [{"id": "apart", "what": "apart", "text": apart["text"]}] \
+        if apart["ok"] is False else []
+    if len(others) < 2 and not broken and not apart_loose:
+        return {**base, "ok": True, "pieces": [], "joints": [], "loose": [],
+                "summary": "fewer than two bodies filed in parts: nothing claims "
+                           "to be held together"
+                           + (f" ({', '.join(unfiled)} in no part, each an object "
+                              f"of its own)" if len(unfiled) > 1 else "")
+                           + (f". {apart['text']}" if apart["ok"] is None else "")}
+    sets = _Sets(others)
+    for b in bonds:
+        if b["a"] in sets.up and b["b"] in sets.up:
+            sets.join(b["a"], b["b"])
+    fast = _Fasteners(sc, others)
+    members = mechanics._members(sc.scene)
+
+    pieces, loose = [], list(broken)
+    if len(others) < 2:
+        others = []
+    groups = {}
+    for part, bodies in members.items():
+        if sc.scene.part.get(bodies[0]) is None:
+            continue
+        groups[part] = [b for b in bodies if b in others]
+    for part, bodies in groups.items():
+        units = sets.groups(bodies)
+        if len(units) < 2:
+            continue
+        for unit in units:
+            m, f = set(unit), set(bodies) - set(unit)
+            go, stay, both = fast.split(m, f)
+            free = [] if both else sc.free(sorted(m) + go, sorted(f) + stay,
+                                           _directions())
+            ident = "+".join(unit)
+            where = f"in part {part}"
+            row = {"id": ident, "bodies": unit, "part": part, "free": free,
+                   "screwed": [c["fasteners"] for c in both]}
+            pieces.append(row)
+            if free:
+                loose.append({"id": ident, "what": "body",
+                              "text": f"{ident} {where} can slide out "
+                                      f"{_phrase(free)}"})
+
+    joints = []
+    outboard = mechanics._outboard(sc.scene)
+    for record in sc.scene.meta.get("joints") or []:
+        if record.get("is_suppressed"):
+            continue
+        name = record["name"]
+        parts_m = outboard.get(name, set())
+        m = {b for b in others if sc.scene.part.get(b) in parts_m}
+        f = set(others) - m
+        if not m or not f:
+            continue
+        axis = _unit_axis(record)
+        slides = record.get("motion") in ("slider", "cylindrical")
+        dirs = _directions(extra_axis=None if slides else axis,
+                           skip_axis=axis if slides else None)
+        go, stay, both = fast.split(m, f)
+        bonded_across = [b for b in bonds if (b["a"] in m) != (b["b"] in m)]
+        free = [] if (both or bonded_across) else sc.free(
+            sorted(m) + go, sorted(f) + stay, dirs)
+        joints.append({"joint": name, "moves": sorted(parts_m), "free": free,
+                       "slides_along_axis": slides,
+                       "screwed": [c["fasteners"] for c in both],
+                       "bonded": bonded_across})
+        if free:
+            loose.append({"id": name, "what": "joint",
+                          "text": f"joint {name} can come apart: "
+                                  f"{', '.join(sorted(parts_m))} slides off "
+                                  f"{_phrase(free)}"})
+
+    n_body = sum(1 for p in pieces if p["free"]) + len(broken)
+    n_joint = sum(1 for j in joints if j["free"])
+    slid = list(loose)
+    loose += apart_loose
+    if slid:
+        n_all = len(pieces) + len(broken)
+        summary = (f"NOT HELD: {n_body} of {n_all} bod{'y' if n_all == 1 else 'ies'}"
+                   f" can slide out of {'its' if n_all == 1 else 'their'} part or are "
+                   f"broken, and {n_joint} of {len(joints)} joint(s) can come apart, moved "
+                   f"{move:g} mm. " + "; ".join(x["text"] for x in slid[:8])
+                   + f". To fix: {HOW}")
+    else:
+        summary = (f"held: {len(pieces)} bod{'y' if len(pieces) == 1 else 'ies'} in "
+                   f"multi-body parts and {len(joints)} joint(s), none can slide "
+                   f"{move:g} mm in any tested direction")
+    if apart_loose:
+        summary += (". " if slid else ". BUT SEALED IN: ") + apart["text"]
+    elif apart["ok"] is None:
+        summary += ". " + apart["text"]
+    elif len(apart["order"]) > 1:
+        summary += (". It comes apart with the fasteners out: "
+                    + ", ".join(f"{'+'.join(o['bodies'])} {o['out']}"
+                                for o in apart["order"]))
+    if unfiled and joints:
+        summary += (f". In no part, so not tested: {', '.join(unfiled)} (file a "
+                    f"body with `make_part` to say what it is fixed to)")
+    if bonds:
+        summary += (". STATED, not measured: " + "; ".join(
+            f"{b['a']} to {b['b']} ({b['why']})" for b in bonds))
+    if snaps:
+        summary += (". STATED snap, not measured: " + "; ".join(
+            f"{b['a']} past {b['b']} ({b['why']})" for b in snaps))
+    return {**base, "ok": not loose, "pieces": pieces, "joints": joints,
+            "loose": loose, "summary": summary}
+
+
+def held(pose=None, move_mm=MOVE_MM, bonded=None, snap=None):
+    """Which bodies can slide out of their part, which joints can slide
+    apart, and whether it can be taken apart at all. Changes nothing. The
+    answer's `kept` says how many exact answers were reused from earlier
+    queries (`contact.cached`) and how many were computed."""
+    before = dict(contact.STATS)
+    out = _held(pose, move_mm, bonded, snap)
+    out["kept"] = {"reused": contact.STATS["hits"] - before["hits"],
+                   "measured": contact.STATS["misses"] - before["misses"]}
+    return out

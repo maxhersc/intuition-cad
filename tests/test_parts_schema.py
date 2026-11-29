@@ -100,10 +100,21 @@ check("every file's name is its entry's id", all(
     json.loads(f.read_text())["id"] == f.stem for f in files))
 statuses = [p["status"] for e in LIB.entries.values() for p in (e.get("params") or {}).values()]
 check("every value has a status from the note's list", set(statuses) <= set(pl.STATUSES), set(statuses))
-statuses = [p["status"] for e in FIRST_LIB.entries.values() for p in e["params"].values()]
-check("most first-slice values are verified and some are single-source (an honest mix)",
+statuses = [p["status"] for e in FIRST_LIB.entries.values() for n, p in e["params"].items()
+            if p["unit"] != "g/cm3"]
+check("most first-slice dimensions are verified and some are single-source (an honest mix)",
       statuses.count("verified") > 150 and 0 < statuses.count("single-source") < 10,
       (statuses.count("verified"), statuses.count("single-source")))
+dens = [(e["id"], e["params"]["density"]) for e in LIB.entries.values() if "density" in e["params"]]
+check("25 screws and washers state the density their source's mass table uses: 7.85 g/cm3, "
+      "single-source (fasten.it only), quoting the caption",
+      len(dens) == 25 and all(d["value"] == 7.85 and d["unit"] == "g/cm3"
+                              and d["status"] == "single-source"
+                              and all(x.startswith("fastenit-") for x in d["source"])
+                              and "kg/dm3" in d["note"] for _, d in dens),
+      [i for i, _ in dens][:5])
+check("  ...and no nut does: fasten.it's ISO 4032 page states none, so a nut has no mass",
+      not any(i.startswith("iso-4032") for i, _ in dens))
 
 # ═══════════════════════════════════════════════════════════════════════════
 section("the numbers are consistent with themselves")

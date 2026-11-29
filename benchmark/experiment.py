@@ -35,14 +35,18 @@ SHEETS = ROOT / "benchmark" / "sheets"
 ARMS = ("typed", "kernel-python", "geom-python", "freecad-python",
         "geom-layout", "geom-feedback", "b123d-python", "build123d-mcp",
         "freecad-sim", "freecad-plus", "freecad-gate", "build123d-mcp-checks",
-        "program", "program-review")
+        "program", "program-review", "program-held")
 
 #: The PRODUCT as it builds since 2026-11-27, not a research arm: the MCP
 #: server with no ATHENA_ARM, building with `program` (program_recipe.py),
 #: and with the design review switched on or off (exp3).
-PRODUCT_ARMS = {"program": {"AI_CAD_AUTHORING": "program"},
+#: `program` and `program-review` are exp3's, which had no `held` gate; it is
+#: on by default since 2026-11-28, so they turn it off to stay what exp3
+#: measured, and `program-held` is the product as it now ships.
+PRODUCT_ARMS = {"program": {"AI_CAD_AUTHORING": "program", "AI_CAD_HELD": "0"},
                 "program-review": {"AI_CAD_AUTHORING": "program",
-                                   "AI_CAD_DESIGN_REVIEW": "1"}}
+                                   "AI_CAD_DESIGN_REVIEW": "1", "AI_CAD_HELD": "0"},
+                "program-held": {"AI_CAD_AUTHORING": "program", "AI_CAD_HELD": "1"}}
 
 #: The third-party competitor, run as it ships (CAD_RESEARCH.md): its own MCP
 #: server, its own tools and prompt, nothing of Intuition CAD's.
@@ -331,6 +335,38 @@ def score_one(brief: str, folder: Path, force: bool = False) -> dict | None:
     return result
 
 
+#: The standing sheet scored beside every machine run's own: does it hold
+#: together (every exp3 arm passed its sheet and fell apart, 2026-11-28).
+HELD_SHEET = SHEETS / "held.json"
+
+
+def score_held(folder: Path, force: bool = False) -> dict | None:
+    """`held.json` in the run folder: the held sheet's result, for a run that
+    wrote a joints.json (a machine). None for any other."""
+    out = folder / "held.json"
+    if out.exists() and not force:
+        return json.loads(out.read_text())
+    if not ((folder / "part.step").exists() and (folder / "joints.json").exists()):
+        return None
+    cmd = [sys.executable, "-m", "benchmark.scorer", str(HELD_SHEET), "--run", str(folder),
+           "--json"]
+    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, timeout=3600)
+    try:
+        result = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        result = {"could_not_score": f"the scorer said: {(proc.stdout + proc.stderr)[-800:]}"}
+    out.write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def _held_verdict(held: dict, ident: str = "held"):
+    """True, False, or None when it was not scored or could not be measured.
+    *ident* is the held sheet's item: `held` (it stays together) or `apart`
+    (it comes apart with the fasteners out, so it can be put together)."""
+    item = next((i for i in held.get("items") or [] if i.get("id") == ident), {})
+    return {"pass": True, "fail": False}.get(item.get("result"))
+
+
 def _read(folder: Path, name: str) -> dict:
     p = folder / name
     try:
@@ -354,6 +390,7 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
     armrec = _read(folder, "arm.json")
     score = _read(folder, "score.json")
     looks = _read(folder, "looks.json")
+    held = _read(folder, "held.json")
     items = _items(score)
     status = [str(i.get("result") or "") for i in items]
     passed = sum(1 for s in status if s == "pass")
@@ -379,6 +416,10 @@ def summarise(brief: str, arm: str, folder: Path) -> dict:
         # `pass` for every arm alike, so it is left out here).
         "sheet_passed": scored > 0 and passed == scored,
         "could_not_score": score.get("could_not_score", ""),
+        # Whether it holds together (the standing held sheet), apart from the
+        # brief's own sheet: None for a run that is not a machine or was not scored.
+        "held": _held_verdict(held),
+        "apart": _held_verdict(held, "apart"),
         # How real and finished it looks (benchmark/looks.py), apart from the
         # checklist; None until judged, and UNCALIBRATED until calibrate trusts it.
         "looks_score": (looks.get("judge") or {}).get("score"),
@@ -394,6 +435,7 @@ def score(args) -> int:
         r = score_one(brief, folder, force=args.force)
         if r is None:
             continue
+        score_held(folder, force=args.force)
         s = summarise(brief, arm, folder)
         (folder / "result.json").write_text(json.dumps(s, indent=2) + "\n")
         say(f"{brief}/{arm}/{folder.name}: {s['items_passed']}/{s['items_scored']} items, "
@@ -454,7 +496,8 @@ def table(args) -> int:
     bw = max([13] + [len(r["brief"]) + 1 for r in data])
     aw = max([16] + [len(r["arm"]) + 1 for r in data])
     head = (f"{'brief':<{bw}}{'arm':<{aw}}{'n':>2} {'items passed':>15} {'sheet':>6} "
-            f"{'done':>5} {'done&fail':>9} {'built':>6} {'min':>6} {'Mtok':>6}")
+            f"{'done':>5} {'done&fail':>9} {'built':>6} {'held':>6} {'apart':>6} {'min':>6} "
+            f"{'Mtok':>6}")
     print(head)
     print("-" * len(head))
     for (brief, arm), rs in sorted(groups.items()):
@@ -465,11 +508,15 @@ def table(args) -> int:
         done = sum(r["done"] for r in rs)
         overclaim = sum(1 for r in rs if r["done"] and not r["sheet_passed"])
         built = sum(r["built"] for r in rs)
+        judged = [r["held"] for r in rs if r.get("held") is not None]
+        held = f"{sum(judged)}/{len(judged)}" if judged else "-"
+        taken = [r["apart"] for r in rs if r.get("apart") is not None]
+        apart = f"{sum(taken)}/{len(taken)}" if taken else "-"
         mins = statistics.mean([(r["elapsed_s"] or 0) / 60 for r in rs])
         toks = statistics.mean([(r["tokens_total"] or 0) / 1e6 for r in rs])
         print(f"{brief:<{bw}}{arm:<{aw}}{len(rs):>2} {mean:>9.2f}{spread:>6} {sheet:>4}/{len(rs)} "
               f"{done:>3}/{len(rs)} {overclaim:>7}/{len(rs)} {built:>4}/{len(rs)} "
-              f"{mins:>6.1f} {toks:>6.2f}")
+              f"{held:>6} {apart:>6} {mins:>6.1f} {toks:>6.2f}")
     return 0
 
 

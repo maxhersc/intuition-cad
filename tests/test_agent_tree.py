@@ -49,6 +49,9 @@ import providers
 
 CLOUD = llm.CLOUD
 os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
+# `held` is the kernel's measurement (test_kernel_held); the scripted tree
+# here runs on a fake CAD with none, so the gate is off.
+os.environ["AI_CAD_HELD"] = "0"
 for key in ("AI_CAD_AGENT", "AI_CAD_CONDITION", "AI_CAD_DELEGATE", "AI_CAD_TREE_DEPTH",
             "AI_CAD_TREE_AGENTS", "AI_CAD_TREE_TOKENS", "AI_CAD_TREE_LEAD_MODEL"):
     os.environ.pop(key, None)

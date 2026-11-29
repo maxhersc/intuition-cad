@@ -178,8 +178,8 @@ try:
           abs(body(st, "Plate")["volume_cm3"] * 1000
               - (100 * 60 * 4 - _overlap_mm3(st))) < 1.0 if st.get("bodies") else False)
     bad = llm.run_script_in_fusion(pr.script('library_part("towerpro-sg90")\n'))
-    check("a part the harness did not resolve is refused in the kernel, in words",
-          bad["status"] != "success" and "not resolved" in (bad.get("error") or ""),
+    check("a part the harness did not resolve stops the run in the kernel, naming it for the harness",
+          bad["status"] != "success" and pr.needed(bad) == ("towerpro-sg90", None),
           (bad.get("error") or "")[-200:])
 
     section("the finishing helpers, against known answers")
@@ -218,7 +218,148 @@ try:
         bad = run(code)
         check(f"{label} is refused in words", bad["status"] != "success"
               and words in (bad.get("error") or ""), (bad.get("error") or "")[-200:])
+
+    section("link: meshed gears turn together, and unlinked they cannot")
+    # Involute spur gears, module 1.5: a 12-tooth pinion at the origin and a
+    # 36-tooth gear at m(12 + 36)/2 = 36 mm, the gear turned half a pitch
+    # (5 deg) so a gap faces the pinion's tooth. The profile is the one an
+    # exp5 agent wrote, which jammed under the old 30-degree sweep.
+    GEARS = '''
+m = 1.5
+al = math.radians(20)
+def inv(a): return math.tan(a) - a
+def gear(z, thick):
+    r = m*z/2; rb = r*math.cos(al); ra = r+m; rf = r-1.25*m; r0 = max(rb, rf)
+    def ht(rr):
+        return math.pi/(2*z) + inv(al) - inv(math.acos(min(1, rb/rr)))
+    pts = []
+    for k in range(z):
+        c = 2*math.pi*k/z
+        rs = [r0 + (ra-r0)*i/8 for i in range(9)]
+        pts.append((rf, c - ht(r0)))
+        for rr in rs: pts.append((rr, c - ht(rr)))
+        for rr in reversed(rs): pts.append((rr, c + ht(rr)))
+        pts += [(rf, c + ht(r0)), (rf, c + math.pi/z)]
+    vs = [V(p[0]*math.cos(p[1]), p[0]*math.sin(p[1]), 0) for p in pts]
+    return Part.Face(Part.makePolygon(vs + [vs[0]])).extrude(V(0, 0, thick))
+g = gear(36, 5); g.rotate(V(0, 0, 0), V(0, 0, 1), 5); g.translate(V(36, 0, 0))
+add_body("Pinion", gear(12, 5)); add_body("Wheel", g)
+add_body("Plate", Part.makeBox(90, 50, 3, V(-20, -25, -5)))
+make_part("Frame", ["Plate"], grounded=True)
+make_part("P1", ["Pinion"]); make_part("W1", ["Wheel"])
+joint("jp", moving="P1", fixed="Frame", kind="revolute", origin=(0, 0, 0), axis="+Z", range=(-360, 360))
+joint("jw", moving="W1", fixed="Frame", kind="revolute", origin=(36, 0, 0), axis="+Z", range=(-360, 360))
+'''
+    got = run(GEARS)
+    check("the two gears build", got["status"] == "success", (got.get("error") or "")[-300:])
+    alone = llm.measure("sweep", joints=["jp"])
+    check("UNLINKED, the pinion turned alone hits the wheel within a few degrees",
+          alone["ok"] is False and alone["sequences"][0]["collisions"]
+          and abs(alone["sequences"][0]["collisions"][0]["onset"]["jp"]
+                  - alone["sequences"][0]["range"]["jp"][0]) < 5, alone["summary"])
+    check("and the answer says to link them, naming both joints",
+          "link the joints" in alone["summary"] and "'jp'" in alone["summary"]
+          and "'jw'" in alone["summary"], alone["summary"])
+    got = run(GEARS + 'link("mesh", "jp", "jw", -12/36)\n')
+    check("link(name, driver, driven, ratio) is recorded", got["status"] == "success"
+          and "motion link mesh" in got.get("stdout", ""), (got.get("error") or got.get("stdout"))[-300:])
+    state = llm.get_fusion_state()["state"]
+    rec = [k for k in state.get("motion_links", []) if k.get("name") == "mesh"]
+    check("the state lists the link", len(rec) == 1, state.get("motion_links"))
+    pose = llm.measure("sweep", joints=[{"joint": "jp", "from": 0, "to": 30}], steps=1,
+                       collisions=False, reach={"body": "Wheel"})
+    check("a negative ratio turns the wheel the other way, by a third",
+          pose["reach"]["pose"] and abs(pose["reach"]["pose"].get("jw", 0) * 3
+                                       + pose["reach"]["pose"]["jp"]) < 1e-6, pose["reach"])
+    both = llm.measure("sweep")
+    check("LINKED, the default sweep turns them together and they mesh: no collision",
+          both["ok"] is True, both["summary"])
+    check("one sweep for the train, not one per gear", len(both["sequences"]) == 1
+          and both["sequences"][0]["joints"] == ["jp"], [s["joints"] for s in both["sequences"]])
+    check("a linked train is not cut to one turn (its period is longer)",
+          both["one_turn"] == [] and both["sequences"][0]["range"]["jp"] == [-360.0, 360.0],
+          both["sequences"][0]["range"])
+    got = run(GEARS + 'link("mesh", "jp", "jw", 12/36)\n')
+    wrong = llm.measure("sweep") if got["status"] == "success" else {"ok": None, "summary": got.get("error")}
+    check("linked the WRONG way round (positive), the teeth collide", wrong["ok"] is False, wrong["summary"])
+    # exp6 gearbox r1: the motion item named every joint of the train, and
+    # the driven joint's limits were narrower than its ratio times the driver's.
+    narrow = GEARS.replace('range=(-360, 360))\njoint("jw"', 'range=(-720, 720))\njoint("jw"')
+    got = run(narrow + 'link("mesh", "jp", "jw", -12/36)\n')
+    named = llm.measure("sweep", joints=["jp", "jw"])
+    check("naming both joints of a linked pair sweeps the train ONCE, and says so",
+          len(named["sequences"]) == 1 and named["same_train"] == [["jw", "jp"]]
+          and "once per linked train" in named["summary"], named["summary"])
+    check("  ...and the pinion's range (its limits -720..720) is cut to keep the wheel inside "
+          "ITS limits (-360..360 at a third): -720..720 fits, so nothing is cut here",
+          named["cut_to_train"] == [] and named["ok"] is True, (named["cut_to_train"], named["summary"]))
+    wide = GEARS.replace('range=(-360, 360))\njoint("jw"', 'range=(-1440, 1440))\njoint("jw"')
+    got = run(wide + 'link("mesh", "jp", "jw", -12/36)\n')
+    cut = llm.measure("sweep", joints=["jp", "jw"])
+    check("with the pinion's limits at -1440..1440 the wheel would need +-480: the sweep is cut "
+          "to -1080..1080 and says why, instead of refusing the item",
+          cut["ok"] is True and cut["cut_to_train"]
+          and cut["cut_to_train"][0]["range"] == [-1080.0, 1080.0]
+          and "leaves its own limits" in cut["summary"], (cut.get("cut_to_train"), cut["summary"][:300]))
+    for bad, words in (("0", "nonzero"), ("'x'", "is a number")):
+        got = run(GEARS + f'link("mesh", "jp", "jw", {bad})\n')
+        check(f"a ratio of {bad} is refused in words", got["status"] != "success"
+              and words in (got.get("error") or ""), (got.get("error") or "")[-200:])
+
+    section("a library screw has a mass, from its source's density")
+    code = ('add_body("Plate", Part.makeBox(20, 20, 4))\n'
+            'add_body("Screw", library_part("iso-4762-m3", length_mm=10).at([10, 10, 4]))\n'
+            'add_body("Nut", library_part("iso-4032-m3").at([10, 10, -6]))\n'
+            'add_body("Washer", library_part("iso-7089-m3").at([10, 10, 12]))\n')
+    got = llm.run_script_in_fusion(pr.script_for(code))
+    check("a screw, a nut and a washer from the library build", got["status"] == "success",
+          (got.get("error") or "")[-300:])
+    mass = llm.measure("mass")
+    rows = {b["name"]: b for b in mass.get("bodies", mass.get("items", []))} if isinstance(mass, dict) else {}
+    vol = {b["name"]: b["volume_cm3"] for b in llm.get_fusion_state()["state"]["bodies"]}
+    screw = rows.get("Screw", {})
+    check("the screw's mass is its volume at 7.85 g/cm3",
+          screw.get("mass_g") is not None and abs(screw["mass_g"] - vol["Screw"] * 7.85) < 0.01,
+          (screw, vol.get("Screw")))
+    check("and says where the density came from (fasten.it, the entry)",
+          "fasten.it" in str(screw.get("source")) and "iso-4762-m3" in str(screw.get("source")), screw)
+    check("the washer has one too", rows.get("Washer", {}).get("mass_g") is not None, rows.get("Washer"))
+    check("the nut, whose source states no density, is still MISSING, never 0",
+          rows.get("Nut", {}).get("mass_g") is None and "Nut" in str(mass.get("missing")), (rows.get("Nut"), mass.get("missing")))
+    check("the plate, with no material, is missing too: nothing is defaulted",
+          "Plate" in str(mass.get("missing")), mass.get("missing"))
+
+    section("a joint about a negative axis turns right-handed about it")
+    for ax, want in (("-Z", "-y"), ("+Z", "+y")):
+        got = run('add_body("Post", Part.makeBox(4, 4, 4, V(-2, -2, -4)))\n'
+                  'add_body("Bar", Part.makeBox(50, 4, 4, V(0, -2, 0)))\n'
+                  'make_part("Base", ["Post"], grounded=True)\nmake_part("Arm", ["Bar"])\n'
+                  f'joint("turn", moving="Arm", fixed="Base", kind="revolute", origin=(0, 0, 0), '
+                  f'axis="{ax}", range=(0, 90))\n')
+        check(f"a joint on {ax} builds", got["status"] == "success", (got.get("error") or "")[-300:])
+        rec = llm.get_fusion_state()["state"]["joints"]
+        sweep = llm.measure("sweep", joints=[{"joint": "turn", "from": 89.999, "to": 90}], steps=1,
+                            collisions=False, reach={"body": "Bar", "from_point": [0, 0, 0]})
+        box = sweep["reach"]["box_mm"]
+        far_y = box["min"][1] if want == "-y" else box["max"][1]
+        check(f"  ...at +90 deg about {ax} the bar points along {want} (its far end at y = {'-' if want == '-y' else '+'}50)",
+              abs(abs(far_y) - 50) < 0.5 and (far_y < 0) == (want == "-y"), (box, rec))
+
+    section("a library part whose length the program computes")
+    code = ('P = {"plate": 4, "grip": 6}\n'
+            'add_body("Plate", Part.makeBox(20, 20, P["plate"]))\n'
+            'L = P["plate"] + P["grip"]\n'
+            'for i, x in enumerate((5, 15)):\n'
+            '    add_body(f"S{i}", library_part("iso-4762-m3", length_mm=L).at([x, 10, P["plate"]]))\n')
+    got = program_recipe_run = pr.run(code, llm.run_script_in_fusion)
+    st = llm.get_fusion_state()["state"]
+    s0 = next((b for b in st["bodies"] if b["name"] == "S0"), {})
+    check("it builds: the kernel named iso-4762-m3 at 10 mm and the harness resolved it",
+          got["status"] == "success" and s0.get("library", {}).get("id") == "iso-4762-m3",
+          (got.get("error") or "")[-300:])
+    check("  ...a 10 mm screw: its shank reaches 10 mm below the head seat",
+          s0 and abs(s0["bounding_box_mm"]["min"][2] - (4 - 10)) < 0.01, s0.get("bounding_box_mm"))
 finally:
     KERNEL.stop()
 
-raise SystemExit(report(min_checks=41))
+raise SystemExit(report(min_checks=68))

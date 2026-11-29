@@ -14,6 +14,8 @@ protocol.
     beam, buckle        closed-form deflection, stress and Euler buckling
     statics(pose)       the torque (or force) each joint must hold at a pose,
                         for the weight of everything outboard of it and a payload
+    held()              which bodies can slide out of their part and which
+                        joints can slide apart (`held.py`)
 
 THEY READ AND NEVER WRITE. A pose is COMPUTED (`assembly.pose_state`) and
 applied to private copies of the shapes, never to the document: no joint value,
@@ -38,7 +40,7 @@ import time
 import FreeCAD as App
 import Part
 
-from . import assembly, measure, model, structural
+from . import assembly, contact, measure, model, structural
 from .model import KernelError
 
 #: The distance from the lowest point within which a body's points count as
@@ -269,6 +271,9 @@ def mass_model(pose, masses=None, extra=None):
                 item["com"] = (bb.Center.x, bb.Center.y, bb.Center.z)
         elif density and com is not None:
             item["mass_g"] = volume / 1000.0 * float(density)
+            if material.get("source"):
+                # a library part's density, with the page it was read from
+                item.update(tag="datasheet", source=material["source"])
         else:
             why = ("it is not a solid" if com is None and density
                    else "it has no material")
@@ -657,8 +662,16 @@ def statics(pose=None, payload=None, force=None, joints=None, masses=None,
 
 #: The longest a sweep may run before it returns what it has. Seconds.
 SWEEP_SECONDS = 30.0
-#: Most poses one call may test (every step of every joint counts).
+#: Most poses one call may ASK for (every step of every joint counts).
 MAX_POSES = 200
+#: The farthest any point of a moving body may move between two samples, mm,
+#: unless the caller says otherwise. The steps are made fine enough for it:
+#: a step tied to the range (24 steps of 30 deg) is exactly one tooth pitch of
+#: a 12-tooth pinion, and saw a jammed gear train as free (exp5, 2026-11-28).
+TRAVEL_MM = 1.0
+#: Most steps the travel bound may make one sequence take. Past it the
+#: answer says how far a surface moves between samples instead.
+MAX_GRID_STEPS = 1500
 #: How finely the onset of a collision is bisected: degrees or millimetres.
 ONSET_TOL = 0.05
 #: A shared volume under this is a touch, not a collision. mm3.
@@ -686,9 +699,23 @@ def _sequences(scene, joints, at, steps, mode):
     if not isinstance(joints, list):
         raise ValueError("`joints` is a list: names, or {joint, from, to}")
     ends = {}
+    trains = _train_of(scene)
+    seen_trains = {}
+    scene.same_train = []
     for entry in joints:
         if isinstance(entry, str):
             entry = {"joint": entry}
+        if (isinstance(entry, dict) and "from" not in entry and "to" not in entry
+                and entry.get("joint") in trains):
+            # Driving one joint of a linked train turns the others: naming
+            # them all swept the same train again from each end, past its
+            # neighbours' limits (an exp6 gearbox widened its limits three
+            # times before it found this).
+            train = trains[entry["joint"]]
+            if train in seen_trains and mode == "each":
+                scene.same_train.append([entry["joint"], seen_trains[train]])
+                continue
+            seen_trains.setdefault(train, entry["joint"])
         _only(entry, ("joint", "from", "to"), "a `joints` entry")
         name = entry.get("joint")
         record = scene.joints.get(name)
@@ -708,6 +735,8 @@ def _sequences(scene, joints, at, steps, mode):
                 f"`to` ({_unit(record)}), or bound it with `joint_limit`")
         low = structural.number(low, f"{name}.from")
         high = structural.number(high, f"{name}.to")
+        if entry.get("from") is None and entry.get("to") is None:
+            low, high = _within_train(scene, name, low, high)
         if low == high:
             raise ValueError(f"joint {name!r} is swept from {low:g} to itself")
         ends[name] = (low, high)
@@ -767,16 +796,38 @@ def _ignored(ignore, members):
     return out, echoed
 
 
-def _pair_state(shapes, bodies_a, bodies_b, want_gap, slack):
+def _pair_state(shapes, bodies_a, bodies_b, want_gap, slack, meshes=None,
+                memory=None):
     """(overlap mm3, gap mm or None) between two parts' bodies. The gap is
-    only measured when asked, and is 0 when they overlap."""
+    only measured when asked, and is 0 when they overlap. With *meshes*
+    (`contact.Meshes`) a pair whose surfaces do not cross is read as sharing
+    nothing without the boolean (`contact.apart`). *memory*, a set the
+    caller keeps across neighbouring poses of one sweep, holds the body
+    pairs found apart at the last pose (`contact.apart`'s `was_apart`)."""
     overlap, gap = 0.0, None
     for x in bodies_a:
         for y in bodies_b:
             if not measure._boxes_meet(shapes[x].BoundBox, shapes[y].BoundBox,
                                        slack):
+                if memory is not None:
+                    memory.add((x, y))
                 continue
-            _, volume = measure._shared_volume(shapes[x], shapes[y])
+            if meshes is not None and not want_gap:
+                # The whole answer is kept (the pre-filter's too), so the same
+                # sweep run again is lookups (`contact.cached`).
+                volume = contact.cached(
+                    "volume", x, shapes[x], y, shapes[y], meshes,
+                    lambda: _swept_volume(shapes, x, y, meshes, memory))
+                if memory is not None:
+                    # A pair sharing no volume is not one inside the other,
+                    # which is all `was_apart` needs for the next pose.
+                    (memory.add if volume <= 1e-9 else memory.discard)((x, y))
+            elif meshes is not None:
+                volume = contact.cached(
+                    "volume", x, shapes[x], y, shapes[y], meshes,
+                    lambda: measure._shared_volume(shapes[x], shapes[y])[1])
+            else:
+                _, volume = measure._shared_volume(shapes[x], shapes[y])
             overlap += volume
             if want_gap and volume <= measure.OVERLAP_MM3:
                 d = shapes[x].distToShape(shapes[y])[0]
@@ -796,10 +847,229 @@ def _is_hit(state, base, thr, min_gap):
     return None
 
 
+def _reach_points(cache, shape):
+    """The surface points of *shape* where it now is: tessellated once (at
+    `DEFLECTION_MM`) and moved by its placement after, as `contact.Meshes`
+    moves a mesh."""
+    if "points" not in cache:
+        vertices = shape.tessellate(DEFLECTION_MM)[0]
+        inverse = shape.Placement.inverse()
+        cache["points"] = [inverse.multVec(v) for v in vertices]
+        if len(cache["points"]) > 4:
+            # only the hull's vertices can be farthest from a point
+            cache["points"] = _hull_points(cache["points"])
+    place = shape.Placement
+    return [(q.x, q.y, q.z) for q in (place.multVec(v) for v in cache["points"])]
+
+
+def _hull_points(points):
+    """The points of *points* that lie on their convex hull (the farthest
+    point from any origin, and every extreme of the box, is among them)."""
+    try:
+        from scipy.spatial import ConvexHull      # in FreeCAD's bundle
+        import numpy as np
+        arr = np.array([(p.x, p.y, p.z) for p in points])
+        return [points[i] for i in sorted(set(ConvexHull(arr).vertices))]
+    except Exception:
+        return points
+
+
+def _swept_volume(shapes, x, y, meshes, memory):
+    """The shared volume of bodies *x* and *y* at this pose: none when the
+    pre-filter shows them apart (`contact.apart`), else the boolean's."""
+    was = (memory is not None and (x, y) in memory
+           and x not in memory.thin and y not in memory.thin)
+    if contact.apart(shapes[x], meshes.of(x, shapes[x]),
+                     shapes[y], meshes.of(y, shapes[y]), was):
+        return 0.0
+    return measure._shared_volume(shapes[x], shapes[y])[1]
+
+
+class _Memory(set):
+    """The body pairs found apart at the last pose of a sweep, and the
+    bodies too small for that to carry over: one no bigger than four times
+    the travel between samples could pass wholly into another in one step."""
+
+    def __init__(self, scene, travel):
+        super().__init__()
+        self.thin = set()
+        for obj in scene.bodies:
+            bb = obj.Shape.BoundBox
+            if min(bb.XLength, bb.YLength, bb.ZLength) <= 4 * travel:
+                self.thin.add(obj.Label)
+
+
+def _part_corners(scene):
+    """{part: the 8 corners of the box round its bodies, as filed}. A rigid
+    motion moves no point of a body farther than it moves one of these
+    corners (the distance moved is convex in the point, and the box holds
+    the body), so they bound how far any surface moves."""
+    boxes = {}
+    for obj in scene.bodies:
+        label = scene.part[obj.Label]
+        if label is None:
+            continue
+        bb = obj.Shape.BoundBox
+        lo, hi = boxes.get(label, ([math.inf] * 3, [-math.inf] * 3))
+        for i, (a, b) in enumerate(((bb.XMin, bb.XMax), (bb.YMin, bb.YMax),
+                                    (bb.ZMin, bb.ZMax))):
+            lo[i], hi[i] = min(lo[i], a), max(hi[i], b)
+        boxes[label] = (lo, hi)
+    return {label: [App.Vector(x, y, z) for x in (lo[0], hi[0])
+                    for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+            for label, (lo, hi) in boxes.items()}
+
+
+def _travel(poses, corners):
+    """The farthest any corner (so any surface point) moves between two
+    neighbouring poses, mm."""
+    worst = 0.0
+    for p, q in zip(poses, poses[1:]):
+        for label, pts in corners.items():
+            mp = p.motions[label].multiply(p.bases[label])
+            mq = q.motions[label].multiply(q.bases[label])
+            for c in pts:
+                worst = max(worst, (mq.multVec(c) - mp.multVec(c)).Length)
+    return worst
+
+
+def _grid(scene, seq, travel, corners):
+    """The poses of *seq*: at least its requested steps, and enough that no
+    surface moves more than *travel* mm between two of them, up to
+    `MAX_GRID_STEPS`. Sets `seq["n"]` and `seq["travel_mm"]`."""
+    n = seq["n"]
+    poses = [scene.at(_values_at(seq, k / n)) for k in range(n + 1)]
+    moved = _travel(poses, corners)
+    for _ in range(4):
+        if moved <= travel * (1 + 1e-9) or n >= MAX_GRID_STEPS:
+            break
+        n = min(MAX_GRID_STEPS, int(math.ceil(n * moved / travel * 1.02)))
+        poses = [scene.at(_values_at(seq, k / n)) for k in range(n + 1)]
+        moved = _travel(poses, corners)
+    seq["n"], seq["travel_mm"] = n, moved
+    return poses
+
+
+def _one_turn(scene, seqs):
+    """A revolute joint swept alone past a full turn repeats itself: cap it
+    at one turn. Not when a link turns other joints with it (their period is
+    longer). Returns what was capped, for the answer."""
+    linked = {j for link in scene.meta.get("links", [])
+              if not link.get("is_suppressed")
+              for j in (link["joint_one"], link["joint_two"])}
+    capped = []
+    for seq in seqs:
+        if any(scene.joints[n]["motion"] != "revolute" or n in linked
+               for n in seq["names"]):
+            continue
+        for name, (low, high) in list(seq["ends"].items()):
+            if abs(high - low) > 360.0:
+                seq["ends"][name] = (low, low + math.copysign(360.0, high - low))
+                capped.append(name)
+    return capped
+
+
+def _unlinked_hint(scene, found):
+    """When two colliding parts each turn on a revolute joint of their own
+    and no link ties those joints, they may be gears that mesh: turned one at
+    a time, a meshed gear always hits its neighbour. Say so, once."""
+    turns = {}
+    for j in scene.meta["joints"]:
+        if j["motion"] == "revolute" and not j.get("is_suppressed"):
+            turns.setdefault(j["part_one"], j["name"])
+    linked = {frozenset((k["joint_one"], k["joint_two"]))
+              for k in scene.meta.get("links", []) if not k.get("is_suppressed")}
+    for c in found:
+        ja, jb = turns.get(c["a"]), turns.get(c["b"])
+        if ja and jb and ja != jb and frozenset((ja, jb)) not in linked:
+            return (f"{c['a']} and {c['b']} each turn on a joint of their own "
+                    f"({ja}, {jb}) with no link between them: if they are gears "
+                    f"that mesh, link the joints (`link(name, {ja!r}, {jb!r}, "
+                    f"ratio)`, negative for an outside pair) so they turn "
+                    f"together; turned alone, a meshed gear always hits its "
+                    f"neighbour")
+    return None
+
+
+def _train_of(scene):
+    """{joint: the frozenset of joints its links tie it to}, for linked
+    joints only."""
+    groups = {}
+    for link in scene.meta.get("links", []):
+        if link.get("is_suppressed"):
+            continue
+        a, b = link["joint_one"], link["joint_two"]
+        merged = groups.get(a, {a}) | groups.get(b, {b})
+        for n in merged:
+            groups[n] = merged
+    return {n: frozenset(g) for n, g in groups.items()}
+
+
+def _within_train(scene, name, low, high):
+    """*name*'s range from its own limits, cut to what keeps every joint its
+    links drive inside THEIR limits (a 9:1 train swept over the output's
+    limits asked the input for nine times its own). The cut is recorded on
+    the scene for the answer."""
+    m = scene.meta
+    zero = assembly.linked_values({name: 0.0}, m)
+    one = assembly.linked_values({name: 1.0}, m)
+    lo, hi = low, high
+    for j in scene.joints.values():
+        other = j["name"]
+        ratio = one[other] - zero[other]
+        if other == name or abs(ratio) < 1e-12:
+            continue
+        a = j.get("min")
+        b = j.get("max")
+        cands = []
+        if a is not None:
+            cands.append((a - zero[other]) / ratio)
+        if b is not None:
+            cands.append((b - zero[other]) / ratio)
+        if len(cands) == 2:
+            lo, hi = max(lo, min(cands)), min(hi, max(cands))
+        elif len(cands) == 1:
+            if (ratio > 0) == (a is not None):
+                lo = max(lo, cands[0])
+            else:
+                hi = min(hi, cands[0])
+    if (lo, hi) != (low, high) and lo < hi:
+        scene.cut_to_train = getattr(scene, "cut_to_train", [])
+        scene.cut_to_train.append({"joint": name, "range": [_r(lo), _r(hi)],
+                                   "limits": [_r(low), _r(high)]})
+        return lo, hi
+    return low, high
+
+
+def _one_per_train(scene, joints):
+    """With no joints named, one joint per set of linked joints: driving one
+    turns the rest, so sweeping each of them sweeps the same train again."""
+    if joints not in (None, []):
+        return joints
+    names = [j["name"] for j in scene.meta["joints"]
+             if j["motion"] in ("revolute", "slider", "cylindrical")
+             and not j.get("is_suppressed")
+             and j.get("min") is not None and j.get("max") is not None]
+    groups = {n: {n} for n in names}
+    for link in scene.meta.get("links", []):
+        a, b = link["joint_one"], link["joint_two"]
+        if link.get("is_suppressed") or a not in groups or b not in groups:
+            continue
+        merged = groups[a] | groups[b]
+        for n in merged:
+            groups[n] = merged
+    out, seen = [], set()
+    for n in names:
+        if n not in seen:
+            out.append(n)
+            seen |= groups[n]
+    return out or None
+
+
 @_refuse
 def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
           max_overlap_mm3=HIT_MM3, min_gap_mm=None, reach=None,
-          time_limit_s=SWEEP_SECONDS, collisions=True):
+          time_limit_s=SWEEP_SECONDS, collisions=True, travel_mm=TRAVEL_MM):
     """Drive joints through a range, step by step, and report the first
     collision (which parts, at what value, the overlap volume, and the onset
     bisected to 0.05) and, for a named body, how far it reaches.
@@ -812,8 +1082,12 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
     count a closer approach than this. `reach`: {body, from_point}: the
     farthest distance of that body's surface from the point. With
     `collisions` false nothing is tested for collision (the reach alone: much
-    quicker) and `ok` is null."""
+    quicker) and `ok` is null. `travel_mm`: the farthest any surface may
+    move between two samples (the steps are made fine enough for it; the
+    answer says what was reached)."""
     started = time.monotonic()
+    kept_before = dict(contact.STATS)
+    travel = structural.number(travel_mm, "travel_mm", positive=True)
     limit = min(structural.number(time_limit_s, "time_limit_s", positive=True), 60.0)
     thr = structural.number(max_overlap_mm3, "max_overlap_mm3", nonneg=True)
     min_gap = (structural.number(min_gap_mm, "min_gap_mm", positive=True)
@@ -821,7 +1095,10 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
     scene = Scene()
     if not scene.meta["joints"]:
         raise KernelError("there are no joints to sweep: add them with `joint`")
-    seqs = _sequences(scene, joints, at, steps, mode)
+    seqs = _sequences(scene, _one_per_train(scene, joints), at, steps, mode)
+    capped = _one_turn(scene, seqs)
+    corners = _part_corners(scene)
+    meshes = contact.Meshes()
     members = _members(scene)
     skip, echoed = _ignored(ignore, members)
     reach_spec = None
@@ -834,6 +1111,7 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                   if reach.get("from_point") is not None else
                   tuple(scene.joints[seqs[0]["names"][0]]["origin"]))
         reach_spec = (reach["body"], origin)
+        reach_cache = {}
         reach_best = {"max": -1.0}
         reach_lo, reach_hi = [math.inf] * 3, [-math.inf] * 3
     pairs_all = [(a, b) for i, a in enumerate(sorted(members))
@@ -841,8 +1119,8 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
     out_seqs, preexisting, errors = [], [], []
     complete, poses_tested, pairs_seen = True, 0, set()
     for seq in seqs:
+        poses = _grid(scene, seq, travel, corners)
         n = seq["n"]
-        poses = [scene.at(_values_at(seq, k / n)) for k in range(n + 1)]
         first = poses[0]
         moving = {label for label in first.motions
                   if any(not pz.motions[label].isSame(first.motions[label], 1e-9)
@@ -851,6 +1129,7 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                  if collisions and (a in moving or b in moving)
                  and frozenset((a, b)) not in skip]
         base, hits = {}, {}
+        memory = _Memory(scene, max(travel, seq["travel_mm"]))
         seq_complete = True
         slack = min_gap or 0.0
         for k, pz in enumerate(poses):
@@ -861,12 +1140,12 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
             poses_tested += 1
             if reach_spec:
                 body, origin = reach_spec
-                for v in shapes[body].tessellate(DEFLECTION_MM)[0]:
-                    d = math.dist((v.x, v.y, v.z), origin)
+                for x, y, z in _reach_points(reach_cache, shapes[body]):
+                    d = math.dist((x, y, z), origin)
                     if d > reach_best["max"]:
-                        reach_best = {"max": d, "point": (v.x, v.y, v.z),
+                        reach_best = {"max": d, "point": (x, y, z),
                                       "pose": dict(pz.wanted)}
-                    for i, c in enumerate((v.x, v.y, v.z)):
+                    for i, c in enumerate((x, y, z)):
                         reach_lo[i], reach_hi[i] = (min(reach_lo[i], c),
                                                     max(reach_hi[i], c))
             for pair in pairs:
@@ -874,7 +1153,7 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                     continue
                 try:
                     state = _pair_state(shapes, members[pair[0]], members[pair[1]],
-                                        min_gap is not None, slack)
+                                        min_gap is not None, slack, meshes, memory)
                 except KernelError as exc:
                     errors.append(str(exc))
                     continue
@@ -904,7 +1183,7 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
                     sh = scene.at(_values_at(seq, mid)).shapes()
                     try:
                         st = _pair_state(sh, members[pair[0]], members[pair[1]],
-                                         min_gap is not None, slack)
+                                         min_gap is not None, slack, meshes)
                     except KernelError:
                         break
                     if _is_hit(st, base[pair], thr, min_gap) == "overlap":
@@ -928,6 +1207,7 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
             "joints": seq["names"],
             "range": {j: [_r(l_), _r(h)] for j, (l_, h) in seq["ends"].items()},
             "step": steps_of, "poses": n + 1, "complete": seq_complete,
+            "travel_mm": _r(seq["travel_mm"], 3),
             "moving_parts": sorted(moving), "collisions": found})
         complete = complete and seq_complete
     collisions_found = [(c, s_) for s_ in out_seqs for c in s_["collisions"]]
@@ -937,11 +1217,16 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
     out = {"ok": ok, "complete": complete and not errors,
            "sequences": out_seqs, "preexisting": preexisting,
            "ignored": echoed, "poses_tested": poses_tested,
+           "one_turn": capped,
+           "same_train": getattr(scene, "same_train", []),
+           "cut_to_train": getattr(scene, "cut_to_train", []),
            "pairs_tested": len(pairs_seen), "errors": sorted(set(errors))[:3],
            "assumptions": [
-               "poses are computed from the joint records, in steps; a part "
-               "thinner than one step's movement can pass through another "
-               "between two steps and be missed (the step sizes are listed)",
+               "poses are computed from the joint records, in steps; no "
+               "surface moves more than `travel_mm` between two samples (each "
+               "sequence lists what it reached), so a part thinner than that "
+               "can pass through another between two steps and be missed",
+               contact.NOTE,
                "a collision is a shared volume above "
                f"{thr:g} mm3 BEYOND what the pair shared at the start of that "
                "sweep",
@@ -974,15 +1259,36 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
             f"({', '.join(f'{j} = {v:g}' for j, v in c['pose'].items() if j in s_['joints'])})."
             + (f" {len(collisions_found) - 1} more pair(s) collide."
                if len(collisions_found) > 1 else ""))
+        hint = _unlinked_hint(scene, [c for c, _ in collisions_found])
+        if hint:
+            lines.append(hint)
+            out["unlinked"] = hint
     elif not collisions:
         lines.append("collisions were not tested (reach only)")
     else:
         steps_txt = "; ".join(f"{', '.join(s_['joints'])} step "
                               f"{', '.join(f'{v:g}' for v in s_['step'].values())}"
+                              f", surfaces at most {s_['travel_mm']:g} mm apart"
                               for s_ in out_seqs)
         lines.append(f"no collision over {poses_tested} poses ({steps_txt}), "
                      f"{len(pairs_seen)} part pair(s) tested"
                      + ("" if complete else " in the poses reached"))
+    loose = [s_ for s_ in out_seqs if s_["travel_mm"] > travel * (1 + 1e-6)]
+    if loose:
+        lines.append("COARSE: " + "; ".join(
+            f"{', '.join(s_['joints'])} needed more than {MAX_GRID_STEPS} steps "
+            f"to keep surfaces within {travel:g} mm, so they move up to "
+            f"{s_['travel_mm']:g} mm between samples" for s_ in loose))
+    if getattr(scene, "same_train", []):
+        lines.append("swept once per linked train: " + "; ".join(
+            f"{a} turns with {b}" for a, b in scene.same_train))
+    for cut in getattr(scene, "cut_to_train", []):
+        lines.append(f"{cut['joint']} swept {cut['range'][0]:g} to {cut['range'][1]:g}, "
+                     f"not its limits {cut['limits'][0]:g} to {cut['limits'][1]:g}: "
+                     f"past that a joint its links drive leaves its own limits")
+    if capped:
+        lines.append(f"swept over one full turn only ({', '.join(capped)}): a "
+                     f"revolute joint alone repeats itself after 360 deg")
     if not complete:
         lines.append("CUT SHORT by the time limit: the rest of the range was "
                      "not tested, so this does not say the range is clear")
@@ -998,6 +1304,8 @@ def sweep(joints=None, steps=24, mode="each", at=None, ignore=None,
         lines.append(f"reach: {r['body']} gets {r['max_mm']:.2f} mm from "
                      f"({r['from_mm'][0]:g}, {r['from_mm'][1]:g}, {r['from_mm'][2]:g})")
     out["summary"] = "\n".join(lines)
+    out["kept"] = {"reused": contact.STATS["hits"] - kept_before["hits"],
+                   "measured": contact.STATS["misses"] - kept_before["misses"]}
     return out
 
 
@@ -1160,5 +1468,13 @@ def buckle(section, E_gpa, source, length_mm=None, end="pinned", k=None,
     return out
 
 
+def held(pose=None, move_mm=1.5, bonded=None, snap=None):
+    """Which bodies can slide out of their part, which joints can slide
+    apart, and whether it can be taken apart (`held.py`, which reads this
+    module's Scene)."""
+    from . import held as _held
+    return _held.held(pose=pose, move_mm=move_mm, bonded=bonded, snap=snap)
+
+
 QUERIES = {"mass": mass, "balance": balance, "statics": statics,
-           "sweep": sweep, "beam": beam, "buckle": buckle}
+           "sweep": sweep, "beam": beam, "buckle": buckle, "held": held}

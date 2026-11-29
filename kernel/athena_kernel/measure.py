@@ -39,6 +39,7 @@ A target is:
 A call that cannot be answered is refused with a sentence that says what to
 send, as every operation here is.
 """
+import hashlib
 import inspect
 import math
 import time
@@ -61,6 +62,12 @@ RAY_START_MM = 1e-4
 WALL_SECONDS = 20.0
 #: Most wall rays cast in the first, coarse pass.
 WALL_RAYS = 2400
+#: A body's wall, measured to the end, kept by a hash of its exact BREP (where
+#: it is included) and the region: a program rebuilt with the same housing gets
+#: the housing's wall back at once (2026-11-28, exp7: each gearbox check
+#: re-sampled every body for its full 20 s). A cut-short result is never kept.
+_WALLS: dict = {}
+MAX_WALLS_KEPT = 5000
 
 _AXES = {"+x": (1, 0, 0), "-x": (-1, 0, 0), "+y": (0, 1, 0), "-y": (0, -1, 0),
          "+z": (0, 0, 1), "-z": (0, 0, -1), "top": (0, 0, 1),
@@ -632,8 +639,30 @@ def _face_at(shape, point, tolerance=1e-3):
     return None if best is None else best[1]
 
 
-def _wall_of(name, region, deadline):
+def _wall_key(shape, region):
+    try:
+        text = shape.exportBrepToString()
+    except Exception:
+        return None
+    return (hashlib.sha1(text.encode()).hexdigest(), repr(region))
+
+
+def _wall_kept(name, region, deadline):
+    """`_wall_of`, or the answer kept for the same solid in the same place."""
     shape = model.shape_of(name)
+    key = _wall_key(shape, region)
+    if key is not None and key in _WALLS:
+        return dict(_WALLS[key], body=name, kept=True)
+    got = _wall_of(name, region, deadline, shape)
+    if key is not None and got["complete"]:
+        if len(_WALLS) >= MAX_WALLS_KEPT:
+            _WALLS.clear()
+        _WALLS[key] = got
+    return got
+
+
+def _wall_of(name, region, deadline, shape=None):
+    shape = model.shape_of(name) if shape is None else shape
     faces = shape.Faces
     if not shape.Solids:
         raise model.KernelError(f"{name!r} is not a solid: it has no walls")
@@ -711,22 +740,33 @@ def wall_thickness(body=None, region=None, min_mm=None):
     if min_mm is not None:
         min_mm = _number(min_mm, "min_mm")
     names = _body_names(body, "body")
-    skipped = []
+    skipped, library = [], []
     if body is None:
         # Asked about the whole design, a sheet or a wire in it is not a
         # reason to refuse: it has no wall, so it is passed over and named.
         skipped = [n for n in names if not model.shape_of(n).Solids]
-        names = [n for n in names if n not in skipped]
+        # A library fastener's walls are its standard's, not the design's
+        # (an ISO 4762 socket head is 1.3 mm thick round its hex): it is
+        # passed over and named, and measured only when named.
+        library = [o.Label for o in model.bodies()
+                   if o.Label in names and model.stamp_of(o, "library")]
+        names = [n for n in names if n not in skipped and n not in library]
+        # The fewest faces first, so a time limit leaves the largest bodies
+        # (a gear of a thousand faces) unmeasured rather than the housing.
+        names.sort(key=lambda n: len(model.shape_of(n).Faces))
     if not names:
         raise model.KernelError("the design holds no solid bodies to measure")
     deadline = time.monotonic() + WALL_SECONDS
-    per_body = [_wall_of(name, region, deadline) for name in names]
+    per_body = [_wall_kept(name, region, deadline) for name in names]
     measured = [w for w in per_body if w["min_mm"] is not None]
     if len(per_body) == 1:
         out = dict(per_body[0])
     else:
         out = {"bodies": per_body, "sampled": True,
                "complete": all(w["complete"] for w in per_body)}
+        cut = [w["body"] for w in per_body if not w["complete"]]
+        if cut:
+            out["cut_short"] = cut
         if measured:
             worst = min(measured, key=lambda w: w["min_mm"])
             out.update(min_mm=worst["min_mm"], at_mm=worst["at_mm"],
@@ -735,6 +775,8 @@ def wall_thickness(body=None, region=None, min_mm=None):
             out.update(min_mm=None, at_mm=None, body=None, thinnest=[])
     if skipped:
         out["skipped_not_solid"] = skipped
+    if library:
+        out["skipped_library"] = library
     if out["min_mm"] is None:
         out["summary"] = ("no wall found: no face has material behind it "
                           "inside the region" if region else
@@ -747,6 +789,11 @@ def wall_thickness(body=None, region=None, min_mm=None):
             out["meets"] = out["min_mm"] >= min_mm - 1e-9
             out["summary"] += (" (meets " if out["meets"] else " (short of ") \
                 + f"{min_mm:g} mm)"
+    if out.get("cut_short"):
+        out["summary"] += ("; the time limit cut short "
+                           + ", ".join(out["cut_short"]))
+    if library:
+        out["summary"] += "; library parts not measured: " + ", ".join(library)
     return out
 
 

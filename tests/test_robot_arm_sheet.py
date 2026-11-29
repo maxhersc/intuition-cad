@@ -308,7 +308,7 @@ check("the elbow is clear both ways, a tie going to +, and the combined pose "
           "turns": [["shoulder", -90.0], ["elbow", 90.0]], "collides": False})
 check("seven bodies, none overlapping; the thinnest wall is 2.5 mm; the largest "
       "body is 144 mm",
-      got["rest-interference"]["measured"] == {"bodies": 7, "worst_overlap_mm3": 0.0}
+      got["rest-interference"]["measured"] == {"bodies": 7, "fasteners_left_out": 0, "worst_overlap_mm3": 0.0}
       and abs(got["wall"]["measured"]["min_mm"] - 2.5) < 0.01
       and max(max(e) for e in got["print-bed"]["measured"]["extents_mm"]) == 144.0)
 

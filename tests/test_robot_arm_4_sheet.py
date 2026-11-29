@@ -203,7 +203,7 @@ check("the combined pose is the three horizontal joints, each in its chosen sign
           "collides": False})
 check("nine bodies, none overlapping; the thinnest wall is 2.0 mm and above; the "
       "longest body is 144 mm",
-      got["rest-interference"]["measured"] == {"bodies": 9, "worst_overlap_mm3": 0.0}
+      got["rest-interference"]["measured"] == {"bodies": 9, "fasteners_left_out": 0, "worst_overlap_mm3": 0.0}
       and got["wall"]["measured"]["min_mm"] >= 2.0
       and max(max(e) for e in got["print-bed"]["measured"]["extents_mm"]) == 144.0)
 check("the base is the grounded part, 60 x 50 mm in plan, on the table",

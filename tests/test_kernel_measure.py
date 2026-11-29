@@ -154,6 +154,35 @@ check("with no body named, every solid body is measured (the sheet is named and 
       whole and near(whole["min_mm"], 1.0, 5e-3) and whole["body"] == "Plate"
       and len(whole["bodies"]) == 5 and whole["skipped_not_solid"] == ["Sheet"], whole and (whole["min_mm"], whole.get("body")))
 
+# A body's finished wall is kept by its exact BREP (exp7, 2026-11-28: every
+# gearbox check sampled every body again for its full 20 s).
+again, _ = ask("wall_thickness")
+check("asked again about the same design, every body's wall is KEPT and the answer is the same",
+      again and all(w.get("kept") for w in again["bodies"])
+      and again["min_mm"] == whole["min_mm"] and again["body"] == whole["body"],
+      again and [(w["body"], w.get("kept")) for w in again["bodies"]])
+ok("model.get_body('Cube').Placement = App.Placement(V(0, 0, 1), App.Rotation())")
+moved, _ = ask("wall_thickness")
+check("  ...and a body that MOVED is measured afresh, the others kept",
+      moved and [w["body"] for w in moved["bodies"] if not w.get("kept")] == ["Cube"],
+      moved and [(w["body"], w.get("kept")) for w in moved["bodies"]])
+check("  ...measured in order of fewest faces, so a time limit leaves the largest unmeasured",
+      moved and [w["faces"] for w in moved["bodies"]]
+      == sorted(w["faces"] for w in moved["bodies"]),
+      moved and [w["faces"] for w in moved["bodies"]])
+# A library fastener's walls are its standard's: a socket head is 1.3 mm
+# round its hex, and an unnamed wall item failed on it in every exp5-7 gearbox.
+ok("add_body('Washer', Part.makeBox(10, 10, 0.5, V(0, 400, 0)))\n"
+   "model.stamp(model.get_body('Washer'), 'library', {'id': 'iso-7089-m3', 'category': 'fastener'})")
+lib, _ = ask("wall_thickness")
+check("with no body named, a LIBRARY part is passed over and named, and the thinnest is still the Plate's",
+      lib and lib.get("skipped_library") == ["Washer"] and lib["body"] == "Plate"
+      and "library parts not measured: Washer" in lib["summary"],
+      lib and (lib.get("skipped_library"), lib.get("body"), lib.get("summary")))
+named, _ = ask("wall_thickness", body="Washer")
+check("  ...and measured when it is named: 0.5 mm", named and near(named["min_mm"], 0.5, 5e-3),
+      named and named.get("min_mm"))
+
 # A sheet (a shell with no inside) has no wall to measure.
 _, e = ask("wall_thickness", body="Sheet")
 check("a body that is not a solid has no walls: refused, not read as 0", "is not a solid" in e, e)
@@ -487,4 +516,4 @@ check("  ...and the other design's body is not there to be measured",
 K.stop()
 for took, script in SLOW:
     print(f"SLOW  {took:6.1f}s  {script}")
-raise SystemExit(report(min_checks=83))
+raise SystemExit(report(min_checks=88))

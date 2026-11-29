@@ -63,7 +63,7 @@ KINDS = ("standard", "manufacturer-drawing", "manufacturer-catalogue",
 #: `permitted`: an explicit licence says so. Anything else (`unstated`,
 #: `forbidden`) is a source no value may cite: the entry waits (Q4).
 REDISTRIBUTION = ("facts", "permitted")
-UNITS = ("mm", "deg", "g", "count")
+UNITS = ("mm", "deg", "g", "count", "g/cm3")
 INTERFACE_KINDS = ("hole", "port", "button", "shaft", "bore", "face", "seat")
 #: Strength of a status, for a value derived from others: it is never stronger
 #: than the weakest value it is computed from.
@@ -790,7 +790,7 @@ def solid_spec(part_id: str, revision: str, length_mm: float | None = None,
                lib: Library | None = None) -> dict:
     """The entry *part_id* at *revision* as plain numbers a solid is built from.
 
-    `{"id", "revision", "name", "steps": [{op, shape, <sizes>, z0, z1}],
+    `{"id", "revision", "name", "category", "steps": [{op, shape, <sizes>, z0, z1}],
     "interfaces": [{name, kind, origin, axis, ...}], "length_mm"}`: every
     formula already evaluated, so the CAD kernel, which holds no library, is
     given only numbers. The id AND the revision must exist: a recipe step that
@@ -846,9 +846,21 @@ def solid_spec(part_id: str, revision: str, length_mm: float | None = None,
             if key in item:
                 row[key] = _quantity(item[key], values)
         interfaces.append(row)
-    return {"id": entry["id"], "revision": entry["revision"], "name": entry["name"],
-            "steps": steps, "interfaces": interfaces,
-            "length_mm": float(length_mm) if needs else None}
+    out = {"id": entry["id"], "revision": entry["revision"], "name": entry["name"],
+           "category": entry.get("category"), "steps": steps, "interfaces": interfaces,
+           "length_mm": float(length_mm) if needs else None}
+    density = entry["params"].get("density")
+    if density is not None and density.get("unit") == "g/cm3":
+        # The part's mass then counts: `mass` reads it with this source.
+        cited = ", ".join(_source_words(s, lib) for s in density.get("source") or [])
+        out["density"] = {"g_cm3": float(density["value"]),
+                          "source": f"parts library {entry['id']}: {cited}"}
+    return out
+
+
+def _source_words(sid, lib):
+    src = lib.sources.get(sid) or {}
+    return f"{src.get('publisher', sid)}, {src.get('url', '')}".strip(", ")
 
 
 def main(argv: list[str]) -> int:

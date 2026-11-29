@@ -295,19 +295,65 @@ def open_cavity_at_cap(shape, face, up):
 SMOOTH_SEAM_DEG = 1.0
 
 
-def _smooth(edge, faces):
-    """Whether *faces* meet tangentially along *edge* (an existing round)."""
+def _plane_axis(face, planes):
+    """The axis of *face* if it is planar, else None, read once per face
+    (`face.Surface` builds a new geometry object on every read)."""
+    key = id(face)
+    if key not in planes:
+        surface = face.Surface
+        planes[key] = (surface.Axis if isinstance(surface, Part.Plane) else None,
+                       face, surface)
+    return planes[key][0]
+
+
+def _smooth(edge, faces, planes=None):
+    """Whether *faces* meet tangentially along *edge* (an existing round).
+    *planes*, a dict kept by the caller for one shape, saves reading each
+    face's surface again for every edge it bounds."""
+    planes = {} if planes is None else planes
     try:
-        point = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2.0)
-        normals = []
-        for face in faces:
-            u, v = face.Surface.parameter(point)
-            normals.append(face.normalAt(u, v))
+        axes = [_plane_axis(face, planes) for face in faces]
+        if all(a is not None for a in axes):
+            # A plane's normal is its axis everywhere; the angle is taken
+            # without its sign, so the face's orientation does not matter.
+            normals = axes
+        else:
+            surfaces = [planes[id(face)][2] for face in faces]
+            point = edge.valueAt((edge.FirstParameter + edge.LastParameter) / 2.0)
+            normals = []
+            for face, surface in zip(faces, surfaces):
+                u, v = surface.parameter(point)
+                normals.append(face.normalAt(u, v))
         cos = max(-1.0, min(1.0, normals[0].dot(normals[1])
                             / (normals[0].Length * normals[1].Length)))
         return math.degrees(math.acos(abs(cos))) < SMOOTH_SEAM_DEG
     except Exception:
         return False
+
+
+def edge_faces(shape):
+    """A function giving the faces of *shape* that hold an edge, as
+    `shape.ancestorsOfType(edge, Part.Face)` does, from ONE pass over the
+    faces. Asking `ancestorsOfType` once per edge searches the whole shape
+    each time: 6,293 calls were 7 of a gearbox render's 12.7 s (2026-11-28)."""
+    buckets = {}
+    for face in shape.Faces:
+        for e in face.Edges:
+            bucket = buckets.setdefault(e.hashCode(), [])
+            for held, faces in bucket:
+                if held.isSame(e):
+                    if not any(f.isSame(face) for f in faces):
+                        faces.append(face)
+                    break
+            else:
+                bucket.append((e, [face]))
+
+    def faces_of(edge):
+        for held, faces in buckets.get(edge.hashCode(), ()):
+            if held.isSame(edge):
+                return list(faces)
+        return shape.ancestorsOfType(edge, Part.Face)   # not found: ask
+    return faces_of
 
 
 def _real_edges(shape, include_smooth=False):
@@ -318,12 +364,14 @@ def _real_edges(shape, include_smooth=False):
     fails, and every live run that asked for "the outer vertical edges" of a
     rounded box hit exactly that (FreeCAD 1.1.4, every radius tried)."""
     out = []
+    faces_of = edge_faces(shape)
+    planes = {}
     for edge in shape.Edges:
         if edge.Degenerated:
             continue
-        faces = shape.ancestorsOfType(edge, Part.Face)
+        faces = faces_of(edge)
         if len(faces) == 2 and not faces[0].isSame(faces[1]):
-            if include_smooth or not _smooth(edge, faces):
+            if include_smooth or not _smooth(edge, faces, planes):
                 out.append(edge)
     return out
 

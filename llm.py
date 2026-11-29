@@ -577,20 +577,12 @@ def get_fusion_state(timeout: float | None = None) -> dict:
     """Ask Fusion for the current design state. Returns the full response dict.
 
     *timeout* shortens the wait for a read that is only a convenience — the
-    lead's pre-turn sync — so a stopped add-in costs a chat turn seconds rather
-    than the full `RESPONSE_TIMEOUT_SECONDS`. A request abandoned that way is
+    lead's pre-turn sync — so a kernel that does not answer costs a chat turn
+    seconds rather than the full `RESPONSE_TIMEOUT_SECONDS`. A request abandoned that way is
     harmless: responses are matched by request id, and the next request
     replaces the file.
     """
     return send_request_to_fusion("get_state", timeout=timeout)
-
-
-def addin_gone() -> bool:
-    """True only when the add-in's last receipt names a Fusion process that no
-    longer exists. Anything that cannot be told — no receipt, no pid, a
-    platform where the question cannot be asked — is False, so a caller skips
-    a read only on positive evidence that nothing would answer it."""
-    return False                     # the kernel is restarted on demand
 
 
 def run_script_in_fusion(script: str) -> dict:
@@ -1043,7 +1035,7 @@ def image_data_url(path: Path | str) -> str | None:
 def format_state_for_prompt(state: dict | None) -> str:
     """Convert a Fusion design state dict to concise human-readable text."""
     if not state:
-        return "(no state — Fusion design may be empty or add-in not running)"
+        return "(no state — the design is empty or the CAD did not answer)"
 
     lines = [f"Design: \"{state.get('design_name', 'Untitled')}\""]
 
@@ -1821,43 +1813,6 @@ def preflight_objections(message: str | None) -> list[str]:
              for line in message.splitlines()
              if line.startswith(PREFLIGHT_BULLET)]
     return found or [message.strip()]
-
-
-def missing_injected_helper(error: str) -> str | None:
-    """Always None: this named the helper a stale installed Fusion add-in
-    lacked. The kernel runs this checkout's own code, so there is no stale
-    copy; kept because the build loop still asks."""
-    return None
-
-
-def stale_addin_note(helper: str) -> str:
-    """What to tell the user when the bridge is behind this checkout.
-
-    LEADS WITH THE RELOAD, NOT THE REINSTALL. Both produce this symptom and
-    they are indistinguishable from a NameError, but the reload is far more
-    likely and the reinstall alone does not fix it. The run that prompted this
-    (20260727_125220) had all three installed copies byte-identical to the
-    repo and seventeen hours older than the failure — the files were fine and
-    Fusion was still holding the module it had loaded before them, exactly the
-    gotcha in fusion_addin/CLAUDE.md. Recommending a reinstall first would have
-    sent the user to rewrite files that were already correct.
-    """
-    return (
-        f"The Fusion add-in that is RUNNING does not provide `{helper}()`, "
-        f"which this version of Intuition CAD expects it to inject.\n\n"
-        f"Most likely Fusion still has an OLD COPY LOADED: it keeps the module "
-        f"in memory until the add-in is stopped and re-run, so a correct file "
-        f"on disk changes nothing by itself. Do this first:\n"
-        f"    In Fusion: Utilities > Add-Ins > Scripts and Add-Ins > Add-Ins "
-        f"tab, select 'Athena Action Runner', press Stop, then Run.\n"
-        f"    (Restarting Fusion does the same thing.)\n\n"
-        f"Only if it still fails after that are the installed FILES behind this "
-        f"checkout. Then run, from your main checkout and not a worktree:\n"
-        f"    python install_action_runner_addin.py\n"
-        f"and stop/re-run the add-in again.\n\n"
-        f"A bridge this old also predates the rollback fix, so a failed script "
-        f"leaves its sketch and any geometry it made behind."
-    )
 
 
 def _condense_error(error: str) -> str:

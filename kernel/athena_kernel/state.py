@@ -198,6 +198,8 @@ def body_info(obj):
         "component": part.Label if part is not None else None,
         **({"placed": {k: placed[k] for k in ("id", "revision", "role")}}
            if placed else {}),
+        **({"library": library} if (library := model.stamp_of(obj, "library"))
+           else {}),
     }
 
 

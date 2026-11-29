@@ -171,6 +171,9 @@ ops.joint(joint_name='ServoMount', component_one='ServoPart', component_two='Lin
     # quiet, as `test_one_agent` does, so the only item that can refuse done is
     # the machine one.
     design_checks.check_geometry = lambda *a, **k: []
+    # Nor is whether the bar is held on (`held`, tested in test_kernel_held and
+    # the loop of test_kernel_one_agent): the fixture's bar only touches its pivot.
+    os.environ["AI_CAD_HELD"] = "0"
 
     def run(*replies, sess_id):
         llm.use_provider(providers.anthropic_provider({"AI_CAD_EFFORT": "medium"}))
@@ -211,5 +214,6 @@ finally:
         pass
     llm._client = None
     os.environ.pop("AI_CAD_AGENT", None)
+    os.environ.pop("AI_CAD_HELD", None)
 
 raise SystemExit(report(min_checks=24))

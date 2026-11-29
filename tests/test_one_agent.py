@@ -37,6 +37,10 @@ os.environ["AI_CAD_AGENT"] = "one"
 # default since 2026-11-27, `program`, is tested in test_program_recipe.py.
 os.environ["AI_CAD_AUTHORING"] = "actions"
 os.environ.pop("AI_CAD_DELEGATE", None)     # B, not B2
+# `held` (does the design hold together) is the kernel's measurement, tested on
+# real geometry in test_kernel_held and the loop of test_kernel_one_agent; the
+# fake CAD here has none, so the gate is off and only its switch is checked.
+os.environ["AI_CAD_HELD"] = "0"
 
 
 STATE0 = {"design_name": "T", "bodies": [], "sketches": [], "parameters": [],
@@ -223,26 +227,30 @@ try:
     # ═══════════════════════════════════════════════════════════════════════
     section("the harness's guards still stand under the agent")
     # ═══════════════════════════════════════════════════════════════════════
-    real_findings = design_checks.check_geometry     # the quiet stand-in
-    design_checks.check_geometry = lambda *a, **k: [
-        design_checks.Finding("D5", "the wall is 0.4 mm", blocking=True)]
+    # The pipeline's rulebook is not the one agent's gate (2026-11-28): in
+    # every benchmark run its only findings were a Fusion add-in message and
+    # "no fillet anywhere" refusing `done`. A rule that would block is not
+    # even asked.
+    real_findings = design_checks.check_geometry
+    asked = []
+    design_checks.check_geometry = lambda *a, **k: asked.append(1) or [
+        design_checks.Finding("D1", "no fillet anywhere", blocking=True)]
     try:
         result, client, sess = run(
             reply(ACC, BOX), reply(("done", {"summary": "finished"})),
-            reply(("done", {"summary": "finished", "give_up": [
-                {"id": "check", "why": "the 0.4 mm wall is the design"}]})),
             sess_id="oa-open")
     finally:
         design_checks.check_geometry = real_findings
-    refused = client.requests[2]["messages"][-1]["content"][0]
-    check("done is REFUSED while a blocking finding is open, naming it",
-          refused.get("is_error") is True and "REFUSED" in refused["content"]
-          and "0.4 mm" in refused["content"], str(refused))
-    check("giving the finding up ends the run, and the summary says so",
-          "GIVEN UP check" in result.text and "the 0.4 mm wall is the design" in result.text,
-          result.text)
-    check("  ...as not done, in the session",
-          sess.ended.startswith("not done"), sess.ended)
+    check("a pipeline design rule neither runs nor refuses `done`",
+          not asked and not sess.ended.startswith("not done")
+          and "no fillet" not in json.dumps(client.requests, default=str), sess.ended)
+    lumpy = {"bodies": [{"name": "Base", "disjoint_lumps": 2}]}
+    found = design_checks.physical_findings(lumpy)
+    check("a body in pieces is a fact the agent is told, as a note, never blocking",
+          len(found) == 1 and "2 disconnected pieces" in found[0].text
+          and not found[0].blocking, found)
+    check("  ...and a body in one piece says nothing",
+          design_checks.physical_findings({"bodies": [{"name": "B", "disjoint_lumps": 1}]}) == [])
 
     real_pre = llm.check_script
     llm.check_script = lambda script: "SyntaxError at line 1"
@@ -364,7 +372,7 @@ try:
     last = ledger.read(llm.LOG_DIR)[-1]
     check("the ledger row says not done, and counts the items",
           last.ended == "not done (1 acceptance item not met)"
-          and (last.items, last.items_passed, last.items_given_up) == (2, 1, 1),
+          and (last.items, last.items_passed, last.items_given_up) == (1, 0, 1),
           str((last.ended, last.items, last.items_passed, last.items_given_up)))
     check("the saved list holds the item, so the next turn is held to it",
           [i["id"] for i in sess.acceptance] == ["tall"])
@@ -397,9 +405,12 @@ try:
                                                              "kind": "size"}]})),
                                reply(("done", {"summary": "x"})), sess_id="oa-badlist")
     res = tool_results(client)
-    check("a list entry with no number to check is refused with the reason",
-          res[0].get("is_error") is True and "REFUSED" in res[0]["content"]
-          and not sess.acceptance, str(res[0]))
+    check("a list entry with no number to check is KEPT, not refused, and the reply says what it lacks",
+          not res[0].get("is_error") and "cannot be measured as written" in res[0]["content"]
+          and "`axis`" in res[0]["content"], str(res[0]))
+    check("  ...and it reads NOT MEASURED at done, which it does not block",
+          "NOT MEASURED x" in result.text and sess.ended == "completed",
+          (result.text, sess.ended))
 
     result, client, sess = run(
         reply(("accept", {"items": [{"id": "look", "says": "looks like a box",
@@ -409,8 +420,8 @@ try:
           "NOT MEASURED look" in result.text and "PASS look" not in result.text
           and sess.ended == "completed", result.text)
     res = tool_results(client)
-    check("  ...and the agent is warned that nothing measurable is on the list",
-          "judgement" in res[0]["content"], res[0]["content"])
+    check("  ...and the agent is told that nothing on the list will be measured",
+          "nothing will be checked" in res[0]["content"], res[0]["content"])
 
     # A run that builds and never says done is not "completed".
     saved = one_agent.MAX_AGENT_CALLS
@@ -445,9 +456,46 @@ try:
                         if "REFUSED" in b.get("content", ""))
     check("a measured gap that is too small refuses done with the kernel's number",
           "gap 0.200 mm" in refusal_text and seen[0][0] == "clearance", refusal_text)
-    check("  ...and only done and check asked the kernel (done, check, done), never a build step",
-          len(seen) == 3 and seen[0] == ("clearance", {"a": "Box", "b": "Box"}),
+    check("  ...and the kernel was asked ONCE: the check and the second done found the "
+          "same design and the same list, and reused the first done's measurement",
+          len(seen) == 1 and seen[0] == ("clearance", {"a": "Box", "b": "Box"}),
           str(seen))
+    check("  ...and the check says its numbers are the last measurement's",
+          any("Nothing has changed since the last check" in b.get("content", "")
+              for b in tool_results(client)), [b.get("content", "")[:80] for b in tool_results(client)])
+    seen.clear()
+    one_agent._measure = lambda q, **a: (seen.append((q, a)),
+                                          {"verdict": "clear", "gap_mm": 0.2})[1]
+    try:
+        result, client, sess = run(reply(GAP, BOX), reply(("check", {})), reply(BOX),
+                                   reply(("check", {})),
+                                   reply(("done", {"summary": "x", "give_up": [
+                                       {"id": "gap", "why": "no second body to space"}]})),
+                                   sess_id="oa-gap-rebuilt")
+    finally:
+        one_agent._measure = real_measure
+    check("a build between two checks measures again; the done after the second reuses it",
+          len(seen) == 2, str(seen))
+    GAP2 = ("accept", {"items": [{"id": "gap2", "says": "another 0.1 mm gap",
+                                  "kind": "clearance", "a": "Box", "b": "Box",
+                                  "min_mm": 0.1}]})
+    seen.clear()
+    one_agent._measure = lambda q, **a: (seen.append((q, a)),
+                                          {"verdict": "clear", "gap_mm": 0.2})[1]
+    try:
+        result, client, sess = run(reply(GAP, BOX), reply(("check", {})), reply(GAP2),
+                                   reply(("check", {})),
+                                   reply(("done", {"summary": "x", "give_up": [
+                                       {"id": "gap", "why": "no second body to space"}]})),
+                                   sess_id="oa-gap-accept")
+    finally:
+        one_agent._measure = real_measure
+    check("an accept that ADDS an item between two checks measures only the new item "
+          "(exp6: every check after an accept measured everything again)",
+          len(seen) == 2, str(seen))
+    check("  ...and the second check says how many it reused",
+          any("1 item(s) were measured before on this same design" in b.get("content", "")
+              for b in tool_results(client)), [b.get("content", "")[-120:] for b in tool_results(client)])
     def _cannot(q, **a):
         raise acceptance.Unavailable("the CAD kernel cannot measure that here")
     one_agent._measure = _cannot
@@ -459,19 +507,19 @@ try:
     check("with no kernel to measure it the item is NOT MEASURED, and done is not blocked",
           "NOT MEASURED gap" in result.text and sess.ended == "completed", result.text)
 
-    # The REAL checks, not the quiet stand-in: a plain box has no finish (D1).
+    # The REAL pipeline rulebook in place: a plain box has no fillet (its D1),
+    # and that is the model's call, not the harness's (2026-11-28).
     design_checks.check_geometry = REAL_CHECK
     try:
         result, client, sess = run(
             reply(ACC, BOX), reply(("done", {"summary": "a box"})),
-            reply(("done", {"summary": "a box", "give_up": [
-                {"id": "check", "why": "a sharp-edged box is what was asked"}]})),
             sess_id="oa-real")
     finally:
         design_checks.check_geometry = lambda *a, **k: []
-    check("the real checks make a box with no finish a blocking item, and done refuses it",
-          any("REFUSED" in b.get("content", "") and "fillet" in b["content"].lower()
-              for b in tool_results(client)), str(tool_results(client)))
+    check("a sharp-edged box is finished when the model says so: no fillet rule refuses done",
+          sess.ended == "completed" and not any(
+              "REFUSED" in b.get("content", "") for b in tool_results(client)),
+          str(tool_results(client)))
 
     # ═══════════════════════════════════════════════════════════════════════
     section("measure and look: numbers on demand, and a picture the model sees")
@@ -842,4 +890,18 @@ finally:
     llm._client = None
     os.environ.pop("AI_CAD_AGENT", None)
 
-raise SystemExit(report(min_checks=102))
+section("the held gate's switch")
+os.environ.pop("AI_CAD_HELD", None)
+check("held is on by default", one_agent.held_gate() is True)
+os.environ["AI_CAD_HELD"] = "0"
+check("  ...and AI_CAD_HELD=0 turns it off", one_agent.held_gate() is False)
+os.environ.pop("AI_CAD_HELD", None)
+os.environ["ATHENA_ARM"] = "freecad-plus"
+check("  ...off in a research arm, which stays what it was measured as",
+      one_agent.held_gate() is False)
+os.environ["AI_CAD_HELD"] = "1"
+check("  ...unless AI_CAD_HELD=1 asks for it", one_agent.held_gate() is True)
+os.environ.pop("ATHENA_ARM", None)
+os.environ["AI_CAD_HELD"] = "0"
+
+raise SystemExit(report(min_checks=106))

@@ -333,6 +333,21 @@ def solve(spec, mates, spin_deg=0.0):
 
 # ── place_part ──────────────────────────────────────────────────────────────
 
+def stamp_library(obj, spec):
+    """Mark *obj* as built from the library entry *spec*. When the entry
+    states the density its source computes masses at, the body takes it as
+    its material with that source, so its mass counts (a library screw had
+    none, and every mass, balance and torque item of an exp5 arm with
+    screws read INCOMPLETE). A body that already has a material keeps it."""
+    model.stamp(obj, "library", {"id": spec.get("id"), "category": spec.get("category")})
+    density = spec.get("density") or {}
+    if density.get("g_cm3") and not model.stamp_of(obj, "material"):
+        model.stamp(obj, "material", {"name": f"{spec.get('id')} (library)",
+                                      "key": "library",
+                                      "density_g_cm3": float(density["g_cm3"]),
+                                      "source": density.get("source")})
+
+
 def place_part(part_id, revision, result_name, mates, role="reference",
                length_mm=None, spin_deg=0.0, spec=None):
     """Put a library part in the design, positioned by its mates.
@@ -389,6 +404,7 @@ def place_part(part_id, revision, result_name, mates, role="reference",
         "length_mm": spec.get("length_mm"), "interfaces": spec["interfaces"],
         "mates": [{"interface": i, "body": b, "selector": s}
                   for i, b, s in parsed]})
+    stamp_library(obj, spec)
     model.log("PlaceFeature", base="Place", body=result_name,
               part=spec["id"], role=role)
     return obj

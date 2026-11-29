@@ -63,9 +63,8 @@ ARMS = {
 COMPACT = """You design parts and assemblies in a CAD kernel through tools. Millimetres, Z up.
 - `state` reads the design as measured; take numbers from it or from `measure`,
   not from a picture (`render`).
-- Before building, `accept` an acceptance list: 3 to 8 checkable items with the
-  brief's numbers. `check` measures the design against it and the design rules;
-  a BLOCKING finding is a defect to fix.
+- Before building, `accept` an acceptance list: the brief's checkable
+  requirements, with its numbers. `check` measures the design against it.
 - `part` gives sourced sizes for screws, nuts and other library parts.
 - A size the brief does not give is yours to choose; say what you chose.
 - Call `done` when finished. It is refused while an item fails; name an item you

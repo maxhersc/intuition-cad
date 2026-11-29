@@ -1542,6 +1542,31 @@ def _directions(axes):
     return out
 
 
+def _fasteners(ctx):
+    """The ids of the solids the run's state.json marks as a library
+    fastener; empty without a state. A bought screw is not printed, so its
+    head is no wall of the design, and with no thread modelled its shank must
+    overlap the hole it is screwed into: the wall and pairwise items leave
+    them out (exp5, 2026-11-28: every gearbox's 1.5 mm "wall" was an M3's hex
+    socket, and the arms' overlaps their M2s' threads)."""
+    if getattr(ctx, "_fastener_ids", None) is None:
+        ids = set()
+        bodies = (ctx.state or {}).get("bodies") if isinstance(ctx.state, dict) else None
+        marked = [b for b in bodies or []
+                  if ((b.get("library") or {}).get("category")) == "fastener"]
+        if marked:
+            infos = []
+            for sol in ctx.model.solids:
+                bb = sol.optimalBoundingBox()
+                infos.append((sol.Volume, (bb.XMin, bb.YMin, bb.ZMin),
+                              (bb.XMax, bb.YMax, bb.ZMax)))
+            found, _ = match_bodies(bodies, infos)
+            names = {b["name"] for b in marked}
+            ids = {id(ctx.model.solids[k]) for n, k in found.items() if n in names}
+        ctx._fastener_ids = ids
+    return ctx._fastener_ids
+
+
 def _wall_solids(item, ctx):
     """The solids a wall item reads: a body of the sheet, or, with
     `part: grounded`, every body of every part `joints.json` marks grounded
@@ -1553,8 +1578,11 @@ def _wall_solids(item, ctx):
         if not names:
             raise CouldNotMeasure("no part is marked grounded, so there is no "
                                   "housing to measure")
-        return [s for n in names for s in m.solids_of(n)]
-    return ctx.model.select(item.get("body", "all"))
+        out = [s for n in names for s in m.solids_of(n)]
+    else:
+        out = ctx.model.select(item.get("body", "all"))
+    skip = _fasteners(ctx)
+    return [s for s in out if id(s) not in skip]
 
 
 def m_wall_min(item, ctx):
@@ -2215,9 +2243,12 @@ def m_count_hole_patterns(item, ctx):
 def m_interference_pairwise(item, ctx):
     limit = item.get("max_mm3", TOUCH_MM3)
     solids = ctx.model.solids
+    skip = _fasteners(ctx)
     worst, bad = 0.0, []
     for a in range(len(solids)):
         for b in range(a + 1, len(solids)):
+            if id(solids[a]) in skip or id(solids[b]) in skip:
+                continue
             if not solids[a].BoundBox.intersect(solids[b].BoundBox):
                 continue
             vol = solids[a].common(solids[b]).Volume
@@ -2228,7 +2259,7 @@ def m_interference_pairwise(item, ctx):
                            f"{ca.x:.0f},{ca.y:.0f},{ca.z:.0f}) and body {b} "
                            f"(near {cb.x:.0f},{cb.y:.0f},{cb.z:.0f}) share "
                            f"{vol:.1f} mm³")
-    return _result(not bad, {"bodies": len(solids),
+    return _result(not bad, {"bodies": len(solids), "fasteners_left_out": len(skip),
                              "worst_overlap_mm3": round(worst, 3)},
                    "; ".join(bad[:5]))
 
@@ -2564,6 +2595,236 @@ class Machine:
                 if excess > limit:
                     return {"parts": [p, q], "overlap_mm3": round(excess, 3)}
         return None
+
+
+# -- held: does the machine hold together -----------------------------------
+# The scorer's own reading of "would it fall apart": each body slid along each
+# axis inside its part, and each joint's moving side against the rest, must
+# gain an overlap with something. Written apart from the kernel's `held` (it
+# shares nothing with Intuition CAD's judgement); a fastener is a body the state marks
+# as a library `fastener`, taken as held by its thread.
+
+HELD_MOVE_MM = 1.5
+HELD_HIT_MM3 = 0.5
+HELD_NEAR_MM = 0.6
+HELD_DIRS = (("+x", (1, 0, 0)), ("-x", (-1, 0, 0)), ("+y", (0, 1, 0)),
+             ("-y", (0, -1, 0)), ("+z", (0, 0, 1)), ("-z", (0, 0, -1)))
+
+
+def _held_overlap(a, b):
+    if not a.BoundBox.intersect(b.BoundBox):
+        return 0.0
+    try:
+        return a.common(b).Volume
+    except Exception:
+        return HELD_HIT_MM3
+
+
+def _held_near(a, b):
+    box = a.BoundBox
+    box.enlarge(HELD_NEAR_MM)
+    if not box.intersect(b.BoundBox):
+        return False
+    try:
+        return a.distToShape(b)[0] <= HELD_NEAR_MM
+    except Exception:
+        return False
+
+
+class _Held:
+    def __init__(self, solid_of, fasteners, others, move):
+        self.solid, self.move = solid_of, move
+        self.rest = {}
+        groups = []                       # a bolt and its nut are one
+        for f in sorted(fasteners):
+            mine = [g for g in groups if any(
+                _held_overlap(solid_of[f], solid_of[h]) > HELD_HIT_MM3
+                or _held_near(solid_of[f], solid_of[h]) for h in g)]
+            merged = {f}.union(*mine) if mine else {f}
+            groups = [g for g in groups if g not in mine] + [merged]
+        self.groups = []
+        for g in groups:
+            screwed = {o for o in others for f in g
+                       if self.overlap0(f, o) > HELD_HIT_MM3}
+            touching = {o for o in others for f in g
+                        if o not in screwed and _held_near(solid_of[f], solid_of[o])}
+            self.groups.append((sorted(g), screwed, touching))
+
+    def overlap0(self, a, b):
+        key = tuple(sorted((a, b)))
+        if key not in self.rest:
+            self.rest[key] = _held_overlap(self.solid[a], self.solid[b])
+        return self.rest[key]
+
+    def free(self, movers, fixed, dirs):
+        """(directions left free, True when a fastener is screwed into both)."""
+        go, stay = list(movers), list(fixed)
+        for g, screwed, touching in self.groups:
+            if screwed & movers and screwed & fixed:
+                return [], True
+            if (screwed & movers) or (not screwed and touching & movers
+                                      and not touching & fixed):
+                go += g
+            else:
+                stay += g
+        out = []
+        for label, d in dirs:
+            v = vec(*d) * self.move
+            hit = False
+            for a in go:
+                moved = self.solid[a].copy()
+                moved.translate(v)
+                for b in stay:
+                    if _held_overlap(moved, self.solid[b]) - self.overlap0(a, b) > HELD_HIT_MM3:
+                        hit = True
+                        break
+                if hit:
+                    break
+            if not hit:
+                out.append(label)
+        return out, False
+
+
+def m_held_parts(item, ctx):
+    m = _machine(ctx)
+    m._need_doc()
+    move = float(item.get("move_mm", HELD_MOVE_MM))
+    mapping = m.mapping()
+    marks = {b["name"]: b for b in (m.state or {}).get("bodies") or []}
+    fasteners = {n for n in mapping
+                 if ((marks.get(n) or {}).get("library") or {}).get("category") == "fastener"}
+    part_of = {}
+    for p in m.doc.get("parts") or []:
+        for b in p.get("bodies") or []:
+            if b not in mapping:
+                raise CouldNotMeasure(f"part {p['name']!r} names body {b!r}, which "
+                                      f"the state does not have")
+            part_of[b] = p["name"]
+    # a body in no part is an object of its own: neither tested nor in the way
+    others = {n for n in mapping if n not in fasteners and n in part_of}
+    h = _Held(mapping, fasteners, others, move)
+    loose, report = [], {"bodies": {}, "joints": {}, "fasteners": sorted(fasteners)}
+    groups = {}
+    for b in sorted(others):
+        groups.setdefault(part_of[b], []).append(b)
+    for part, bodies in groups.items():
+        if len(bodies) < 2:
+            continue
+        for b in bodies:
+            free, _ = h.free({b}, set(bodies) - {b}, HELD_DIRS)
+            report["bodies"][b] = free
+            if free:
+                loose.append(f"{b} slides out of {part} "
+                             f"{', '.join(free)}")
+    below = {}
+    live = [j for j in m.doc.get("joints") or [] if not j.get("is_suppressed")]
+    for j in live:
+        below.setdefault(j["part_two"], []).append(j["part_one"])
+    for j in live:
+        carried, todo = {j["part_one"]}, [j["part_one"]]
+        while todo:
+            for c in below.get(todo.pop(), []):
+                if c not in carried:
+                    carried.add(c)
+                    todo.append(c)
+        movers = {b for b in others if part_of.get(b) in carried}
+        fixed = others - movers
+        if not movers or not fixed:
+            continue
+        axis, letter = axis_of(j)
+        if j.get("motion") in ("slider", "cylindrical"):
+            dirs = [(k, d) for k, d in HELD_DIRS
+                    if abs(abs(sum(a * b for a, b in zip(d, axis))) - 1) > 1e-3]
+        else:
+            dirs = list(HELD_DIRS)
+            if letter is None:
+                dirs += [("+axis", tuple(axis)), ("-axis", tuple(-a for a in axis))]
+        free, _ = h.free(movers, fixed, dirs)
+        report["joints"][_label(j)] = free
+        if free:
+            loose.append(f"joint {_label(j)} comes apart {', '.join(free)}")
+    report["move_mm"] = move
+    return _result(not loose, report, "; ".join(loose[:6]))
+
+
+# -- apart: can it be taken apart, so put together ---------------------------
+# The scorer's own reading of "can it be built" (exp4, 2026-11-28: nine of ten
+# designs held by sealing their servos in solid plastic). Every library
+# fastener out; then any solid that slides clear of all that is left along
+# +-X, +-Y or +-Z is taken out, repeatedly. Taking one out never traps another,
+# so a design that leaves solids none of which can go has no such order at all.
+# No snap or glue is credited: the scorer reads only the solids.
+
+APART_STEP_MM = 2.0
+APART_FLOOR_MM = 0.25
+
+
+def _apart_way(name, solid, rest, hit):
+    """An axis *solid* leaves *rest* along, or None."""
+    box = solid.BoundBox
+    lows = (box.XMin, box.YMin, box.ZMin)
+    highs = (box.XMax, box.YMax, box.ZMax)
+    best = []
+    for label, d in HELD_DIRS:
+        i = next(k for k in range(3) if d[k])
+        sign = d[i]
+        own_lo = lows[i] if sign > 0 else -highs[i]
+        far = [(o.BoundBox.XMax, o.BoundBox.YMax, o.BoundBox.ZMax)[i] if sign > 0
+               else -(o.BoundBox.XMin, o.BoundBox.YMin, o.BoundBox.ZMin)[i]
+               for _, o in rest]
+        travel = max(far, default=own_lo) - own_lo
+        best.append((travel, label, d, highs[i] - lows[i]))
+    for travel, label, d, thick in sorted(best):
+        if travel <= 0:
+            return label
+        step = max(APART_FLOOR_MM, min(APART_STEP_MM, thick / 2))
+        k, clear = 1, True
+        while clear and (k - 1) * step <= travel:
+            moved = solid.copy()
+            moved.translate(vec(*d) * min(k * step, travel + 0.01))
+            for other, o in rest:
+                if _held_overlap(moved, o) - hit(name, other) > HELD_HIT_MM3:
+                    clear = False
+                    break
+            k += 1
+        if clear:
+            return label
+    return None
+
+
+def m_apart(item, ctx):
+    m = _machine(ctx)
+    m._need_doc()
+    mapping = m.mapping()
+    marks = {b["name"]: b for b in (m.state or {}).get("bodies") or []}
+    left = {n: s for n, s in mapping.items()
+            if ((marks.get(n) or {}).get("library") or {}).get("category") != "fastener"}
+    rest0 = {}
+
+    def hit(a, b):
+        key = tuple(sorted((a, b)))
+        if key not in rest0:
+            rest0[key] = _held_overlap(mapping[a], mapping[b])
+        return rest0[key]
+
+    order = []
+    while len(left) > 1:
+        gone = None
+        for n in sorted(left, key=lambda k: abs(left[k].Volume)):
+            way = _apart_way(n, left[n], [(o, left[o]) for o in left if o != n], hit)
+            if way:
+                gone = (n, way)
+                break
+        if gone is None:
+            break
+        order.append(f"{gone[0]} {gone[1]}")
+        del left[gone[0]]
+    sealed = sorted(left) if len(left) > 1 else []
+    report = {"taken_out": order, "sealed": sealed,
+              "fasteners_out": sorted(set(mapping) - set(left) - {o.split()[0] for o in order})}
+    return _result(not sealed, report,
+                   f"with the fasteners out, {', '.join(sealed)} cannot be taken apart "
+                   f"along X, Y or Z" if sealed else "")
 
 
 def _machine(ctx):
@@ -4183,6 +4444,8 @@ MEASURES = {
     "clearance/props_apart": m_clearance_props_apart,
     "clearance/props_frame": m_clearance_props_frame,
     "edit/unchanged": m_edit_unchanged,
+    "interference/held": m_held_parts,
+    "interference/apart": m_apart,
     "count/joints": m_count_joints,
     "position/joint_axis": m_position_joint_axis,
     "position/joint_axes_alike": m_position_joint_axes_alike,

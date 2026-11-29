@@ -131,27 +131,28 @@ try:
           and "GIVEN UP gap" in result.text and "1 mm above the base" in result.text,
           f"{sess.ended}: {result.text}")
     row = ledger.read(llm.LOG_DIR)[-1]
+    # 4 items: the three declared and `held` (base and lid are in no part, so
+    # nothing claims to be held together and it passes). No `check` item: the
+    # pipeline's design rules are not the one agent's gate (2026-11-28).
     check("the ledger row says not done with 1 item given up",
           row.ended == sess.ended and row.items_given_up == 1 and row.items == 4,
           str((row.ended, row.items, row.items_given_up)))
 
     # ═══════════════════════════════════════════════════════════════════════
-    section("the real finishing check still blocks done, until it is given up")
+    section("a sharp cube that meets its size is done: no fillet rule gates it")
     # ═══════════════════════════════════════════════════════════════════════
+    # Until 2026-11-28 the pipeline's D1 ("no fillet anywhere") refused this
+    # `done`; in the benchmark it fired in 116 runs. Edges are the model's call.
     result, client, sess = run(
         reply(accept({"id": "size", "says": "30 mm cube", "kind": "size",
                       "axis": "z", "mm": 30}), box("Cube", 30, 30, 30)),
         reply(("done", {"summary": "a cube"})),
-        reply(("done", {"summary": "a sharp cube", "give_up": [
-            {"id": "check", "why": "a sharp-edged cube is what was asked for"}]})),
         sess_id="k-sharp")
     refused = refusals(client)
-    check("a sharp cube meets its size and still cannot be called done (D1, measured)",
-          len(refused) == 1 and "FAIL check" in refused[0]
-          and "fillet" in refused[0].lower() and "size" not in refused[0], str(refused))
-    check("giving the finish up is allowed, and the run is NOT DONE for it",
-          sess.ended == "not done (1 acceptance item not met)"
-          and "GIVEN UP check" in result.text, f"{sess.ended}: {result.text}")
+    check("a sharp cube meets its size and is done at the first `done`, on the real kernel",
+          not refused and sess.ended == "completed", (refused, sess.ended))
+    check("  ...and the check text carries no pipeline rule",
+          "D1" not in result.text and "fillet" not in result.text.lower(), result.text)
 
     # ═══════════════════════════════════════════════════════════════════════
     section("the guarded script: kept when it holds, rolled back when it misses (MAX-45)")
@@ -216,10 +217,63 @@ try:
     check("  ...and the part is as it was, 70 mm long and 8 mm tall",
           plate_volume() == 70 * 40 * 8 - 125)
 
+    # ═══════════════════════════════════════════════════════════════════════
+    section("held: done is refused while a body can slide out of its part")
+    # ═══════════════════════════════════════════════════════════════════════
+    # Every exp3 arm passed its sheet with servos in open cradles (2026-11-28).
+    # The harness adds `held` itself; no item declares it.
+    os.environ["AI_CAD_AUTHORING"] = "program"
+    PLATE = ('plate = round_edges(Part.makeBox(60, 40, 10), 1, "vertical")\n'
+             'plate = plate.cut(Part.makeBox(20, 12, 6, V(20, 14, 4)))\n'
+             'add_body("Plate", plate)\n')
+    OPEN = PLATE + ('add_body("Block", Part.makeBox(20, 12, 6, V(20, 14, 4)))\n'
+                    'make_part("Base", ["Plate", "Block"], grounded=True)\n')
+    SCREWED = PLATE + (
+        'block = Part.makeBox(20, 12, 6, V(20, 14, 4)).fuse(Part.makeBox(30, 12, 2, V(15, 14, 10)))\n'
+        'add_body("Block", block.cut(Part.makeCylinder(1.7, 4, V(17.5, 20, 9))))\n'
+        'sc = library_part("iso-4762-m3", length_mm=10)\n'
+        'add_body("Screw", sc.at((17.5, 20, 12)))\n'
+        'make_part("Base", ["Plate", "Block", "Screw"], grounded=True)\n')
+    COUNT = {"id": "pieces", "says": "a plate and the block it holds", "kind": "bodies",
+             "min": 2}
+    try:
+        result, client, sess = run(
+            reply(accept(COUNT), ("program", {"code": OPEN, "why": "block in a pocket"})),
+            reply(("done", {"summary": "a block in a plate"})),
+            reply(("program", {"code": SCREWED, "why": "screw the block down"})),
+            reply(("done", {"summary": "a block screwed into a plate"})),
+            sess_id="k-held")
+    finally:
+        os.environ.pop("AI_CAD_AUTHORING", None)
+    refused = refusals(client)
+    check("a block in an open pocket meets its list and still cannot be called done",
+          len(refused) == 1 and "FAIL held:block" in refused[0]
+          and "slide out +z" in refused[0], str(refused))
+    check("  ...the refusal says how to hold it, naming the library screw",
+          refused and "library screw" in refused[0] and "iso-4762-m3" in refused[0],
+          str(refused))
+    check("screwed down with a library M3 the same done completes, held passing",
+          sess.ended == "completed" and "PASS held" in result.text,
+          f"{sess.ended}: {result.text}")
+
+    os.environ["AI_CAD_AUTHORING"] = "program"
+    try:
+        result, client, sess = run(
+            reply(accept(COUNT), ("program", {"code": OPEN, "why": "block in a pocket"})),
+            reply(("done", {"summary": "a block in a plate", "give_up": [
+                {"id": "held", "why": "the block is glued in, which the kernel cannot see"}]})),
+            sess_id="k-held-give-up")
+    finally:
+        os.environ.pop("AI_CAD_AUTHORING", None)
+    check("giving `held` up covers each loose piece and ends the run NOT DONE",
+          sess.ended == "not done (2 acceptance items not met)"
+          and "GIVEN UP held:block" in result.text and "glued in" in result.text,
+          f"{sess.ended}: {result.text}")
+
 finally:
     try:
         KERNEL.stop()
     except Exception:       # noqa: BLE001
         pass
 
-raise SystemExit(report(min_checks=18))
+raise SystemExit(report(min_checks=22))

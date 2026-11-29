@@ -47,13 +47,27 @@ from __future__ import annotations
 import json
 import re
 
-#: The most items one design carries. The benchmark's sheets are 4-8; more
-#: than this is a list nobody reads, so it is a refusal rather than a trim.
-MAX_ITEMS = 12
 
 #: The item the harness adds itself: no BLOCKING finding from `check`. It is
 #: the one measured item the agent did not write, so it cannot be left out.
 CHECK_ID = "check"
+
+#: The item the harness adds when the agent declared none of kind `held`:
+#: every body held in its part and every joint holding its two sides together
+#: (the kernel's `held`). The exp3 arms all passed their sheets with servos
+#: that lift out and links that only touch (REPORT, 2026-11-28).
+HELD_ID = "held"
+
+#: How to hold a piece, said once when `done` is refused for one.
+HELD_HOW = ("hold each with a library screw through it into the other side "
+            "(`library_part(\"iso-4762-m3\", length_mm=...)`, or `place_part`), "
+            "a shaft or pin through both with a head, collar or nut on each "
+            "end, or a pocket or lip that closes round it. A piece SEALED IN "
+            "needs a way in: a lid or a split housing screwed shut, or a slot "
+            "it slides into along one axis. What the kernel cannot see (glue, "
+            "a press fit) goes in an item of kind `held` with `bonded` [[body, "
+            "body, why]], a clip that flexes with `snap` [[body, body, why]], "
+            "both reported as stated")
 
 #: A reason shorter than this is not a reason.
 MIN_WHY_CHARS = 12
@@ -128,18 +142,27 @@ KINDS: dict[str, str] = {
                  "yield_mpa, source, load_n, then min_buckling_factor. E and "
                  "yield are YOURS, from a datasheet or the person: none is "
                  "looked up.",
+    "held": "the parts hold together, measured: each body slid 1.5 mm along "
+            "each axis inside its part, and each joint's moving side against "
+            "the rest, must meet something; and with the fasteners out it "
+            "must come apart, one piece at a time along an axis. The harness "
+            "checks this itself on every design; declare it only to add "
+            "`bonded` ([[body, body, why]] for glue or a press fit), `snap` "
+            "([[body, body, why]] for a clip that flexes; both reported as "
+            "stated) or `move_mm`.",
     "stated": "a judgement no measurement settles ('looks like a vase'). It "
               "is reported as NOT MEASURED, never as passed. Fields: none.",
 }
 
 #: Kinds answered by the kernel's measurements, not by the state.
 DEEP = ("clearance", "interference", "wall", "fit", "motion", "reach", "mass",
-        "balance", "joint_torque", "structure")
+        "balance", "joint_torque", "structure", "held")
 
 #: The kinds the machine tests answer, and for each the arguments an item may
 #: carry (the query's own) and the limits it is checked against. An argument or
-#: limit not listed here is refused: a typo that silently dropped a pose would
-#: test a different machine from the one the agent meant.
+#: limit not listed here makes the item NOT MEASURED, naming it (`merge`): a
+#: typo that silently dropped a pose would test a different machine from the
+#: one the agent meant.
 MACHINE_ARGS = {
     "motion": ("joints", "steps", "mode", "at", "ignore", "max_overlap_mm3",
                "min_gap_mm", "time_limit_s"),
@@ -151,6 +174,7 @@ MACHINE_ARGS = {
     "structure": ("case", "section", "length_mm", "E_gpa", "source", "load_n",
                   "load_n_per_mm", "yield_mpa", "self_weight", "material",
                   "density_g_cm3", "end", "k"),
+    "held": ("bonded", "snap", "move_mm"),
 }
 MACHINE_LIMITS = {
     "motion": (), "reach": ("min_mm", "max_mm"), "mass": ("min_g", "max_g"),
@@ -158,6 +182,7 @@ MACHINE_LIMITS = {
     "joint_torque": ("max_load", "limit_source"),
     "structure": ("max_deflection_mm", "max_stress_mpa", "min_safety_factor",
                   "min_buckling_factor"),
+    "held": (),
 }
 MACHINE = tuple(MACHINE_ARGS)
 
@@ -231,6 +256,11 @@ def normalise_item(raw) -> tuple[dict | None, list[str]]:
                         "- or _, at most 40 characters")
     if ident == CHECK_ID:
         problems.append(f"`{CHECK_ID}` is the harness's own item; pick another id")
+    if ident == HELD_ID and str(raw.get("kind") or "").strip().lower() != "held":
+        problems.append(f"`{HELD_ID}` is the harness's own item for whether the parts "
+                        f"hold together; give it kind `held` or pick another id")
+    if ":" in ident:
+        problems.append("an item's `id` has no `:` (it marks one piece of `held`)")
     says = " ".join(str(raw.get("says") or "").split())
     if not says:
         problems.append(f"{label}: say in a sentence what it asks for (`says`)")
@@ -322,7 +352,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         json.dumps(sim)
     except (TypeError, ValueError):
         return [f"{label}: its fields must be plain JSON"]
-    for key in ("joints", "ignore", "extra", "footprint"):
+    for key in ("joints", "ignore", "extra", "footprint", "bonded", "snap"):
         if key in sim and not isinstance(sim[key], list):
             problems.append(f"{label}: `{key}` must be a list")
     for key in ("pose", "masses", "at", "payload", "force", "section"):
@@ -337,7 +367,7 @@ def _machine_item(kind, raw, item, label) -> list[str]:
         if key != "limit_source" and _num(value) is None:
             problems.append(f"{label}: `{key}` must be a number")
     lo = hi = None
-    if kind == "motion":
+    if kind in ("motion", "held"):
         pass
     elif kind == "reach":
         for key in ("body",):
@@ -395,39 +425,65 @@ def _need_bound(lo, hi, problems, label) -> None:
         problems.append(f"{label}: give a number it can be checked against")
 
 
+def _kept_as_is(raw, problems: list[str]) -> dict | None:
+    """An item the harness cannot measure, kept as written so the model can see
+    why and re-declare it (2026-11-28: refusing the whole call cost a turn in 12
+    of 20 exp6-7 runs). None when it has no id to keep it under."""
+    if not isinstance(raw, dict):
+        return None
+    ident = str(raw.get("id") or "").strip().lower()
+    if (not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", ident) or ":" in ident
+            or ident in (CHECK_ID, HELD_ID)):
+        return None
+    says = " ".join(str(raw.get("says") or "").split()) or ident
+    return {"id": ident, "says": says[:240], "kind": "stated",
+            "asked_kind": str(raw.get("kind") or "")[:40],
+            "problem": "; ".join(problems)[:400]}
+
+
 def merge(current: list[dict], declared) -> tuple[list[dict] | None, list[str], list[str]]:
     """The list after a declaration: items added, items re-declared by `id`.
 
-    Returns (list, problems, notes). Any problem refuses the whole call and
-    leaves the list as it was. An item is never removed here: the only way out
-    of an item is to give it up at `done`, where it is reported. A re-declared
-    item whose numbers or meaning changed keeps `was` (what it first said) and
-    a `revised` count, and the report prints both.
+    Returns (list, problems, notes). NOTHING IS REFUSED: an item the harness
+    cannot measure (a missing number, an unknown kind) is kept under its id and
+    reads NOT MEASURED with what is missing, and one with no usable id is named
+    in the notes; *problems* is always empty and is kept for the callers. An
+    item is never removed here: the only way out of an item is to give it up at
+    `done`, where it is reported. A re-declared item whose numbers or meaning
+    changed keeps `was` (what it first said) and a `revised` count, and the
+    report prints both; mending an item that could not be measured is not a
+    revision.
     """
+    notes: list[str] = []
+    out = [dict(i) for i in current]
     if not isinstance(declared, list) or not declared:
-        return None, ["`items` must be a list of items"], []
-    problems: list[str] = []
-    fresh: list[dict] = []
-    seen: set[str] = set()
+        notes.append("nothing was declared: `items` is a list of items")
+        return out, [], notes
+    fresh: dict[str, dict] = {}
     for raw in declared:
         item, bad = normalise_item(raw)
-        problems += bad
-        if item is not None:
-            if item["id"] in seen:
-                problems.append(f"item `{item['id']}` is declared twice")
-            seen.add(item["id"])
-            fresh.append(item)
-    out = [dict(i) for i in current]
+        if bad:
+            kept = _kept_as_is(raw, bad)
+            if kept is None:
+                notes.append("not kept (no usable `id`): " + "; ".join(bad))
+                continue
+            item = kept
+            notes.append(f"`{item['id']}` is kept but cannot be measured as "
+                         f"written: {item['problem']}")
+        if item["id"] in fresh:
+            notes.append(f"`{item['id']}` was declared twice; the last one is kept")
+        fresh[item["id"]] = item
     by_id = {i["id"]: n for n, i in enumerate(out)}
-    notes: list[str] = []
-    for item in fresh:
+    for item in fresh.values():
         at = by_id.get(item["id"])
         if at is None:
             out.append(item)
             by_id[item["id"]] = len(out) - 1
             continue
         old = out[at]
-        if _signature(old) != _signature(item):
+        if old.get("problem"):
+            pass                         # a mend, not a revision
+        elif _signature(old) != _signature(item):
             item["was"] = old.get("was") or describe(old)
             item["revised"] = int(old.get("revised") or 0) + 1
             notes.append(f"`{item['id']}` revised: was {describe(old)}")
@@ -436,11 +492,7 @@ def merge(current: list[dict], declared) -> tuple[list[dict] | None, list[str], 
                 if key in old:
                     item[key] = old[key]
         out[at] = item
-    if len(out) > MAX_ITEMS:
-        problems.append(f"the list would hold {len(out)} items; the most is "
-                        f"{MAX_ITEMS}. Keep the ones that decide whether the "
-                        f"part is right")
-    return (None if problems else out), problems, notes
+    return out, [], notes
 
 
 def _signature(item: dict) -> tuple:
@@ -506,6 +558,11 @@ def _describe_machine(item: dict, span: str) -> str:
         return f"mass{' of ' + sim['body'] if sim.get('body') else ''}{at}: {span} g"
     if kind == "balance":
         return f"centre of mass at least {item['lo']:g} mm inside the support{at}"
+    if kind == "held":
+        return ("every body held in its part, every joint together, and it "
+                "comes apart with the fasteners out"
+                + (f", {len(sim['bonded'])} bond(s) stated" if sim.get("bonded") else "")
+                + (f", {len(sim['snap'])} snap(s) stated" if sim.get("snap") else ""))
     if kind == "joint_torque":
         return (f"{sim.get('joint')} holds at most {item['hi']:g}{at} "
                 f"[limit: {item.get('limit_source', '?')}]")
@@ -625,9 +682,30 @@ def _deep_item(item, state, measure) -> Result:
         thin = got.get("min_mm")
         if thin is None:
             return out(UNMEASURED, "the kernel found no wall to measure")
-        note = "" if got.get("complete", True) else " (cut short by its time limit)"
-        return out(PASS if thin >= item["lo"] - _EPS["mm"] else FAIL,
-                   f"thinnest wall {float(thin):.3f} mm{note}")
+        cut = not got.get("complete", True)
+        note = " (cut short by its time limit)" if cut else ""
+        if cut and got.get("cut_short"):
+            note = f" (the time limit cut short {', '.join(got['cut_short'])})"
+        if thin is not None and got.get("body") and len(got.get("bodies") or []) > 1:
+            # WHICH body, and each one's, so the model can tell a housing
+            # wall from a gear's tooth or a screw's head in one reading.
+            each = [f"{w.get('body')} {w['min_mm']:.3f}" if w.get("min_mm") is not None
+                    else f"{w.get('body')} " + ("not reached" if not w.get("complete", True)
+                                                 else "no wall")
+                    for w in got["bodies"]][:12]
+            note = f" on {got['body']}{note}; each body: {', '.join(each)}"
+            if got.get("skipped_library"):
+                note += f"; library parts left out: {', '.join(got['skipped_library'])}"
+        if thin < item["lo"] - _EPS["mm"]:
+            return out(FAIL, f"thinnest wall {float(thin):.3f} mm{note}")
+        # A sample reads a wall thicker than it is, never thinner, so a cut
+        # short sample can FAIL an item but never pass one: what it did not
+        # reach may be thinner.
+        if cut:
+            return out(UNMEASURED, f"thinnest wall {float(thin):.3f} mm so far"
+                       f"{note}: what it did not reach may be thinner; name "
+                       f"the body")
+        return out(PASS, f"thinnest wall {float(thin):.3f} mm")
     except Unavailable as exc:
         return out(UNMEASURED, str(exc) or "cannot be measured here")
     except Exception as exc:    # noqa: BLE001 — the kernel's refusal is the result
@@ -775,14 +853,50 @@ def _structure_result(item, sim, limits, measure, out) -> Result:
                f"(critical {got['critical_load_n']:.5g} N) [{got['source']}]")
 
 
+def _held_results(item, measure) -> list[Result]:
+    """The `held` item as one result, or one FAIL per loose piece, so each
+    can be given up by name (`held:servo_base`)."""
+    says = item["says"]
+    one = lambda status, measured: [Result(  # noqa: E731
+        item["id"], says, "held", status, measured)]
+    if measure is None:
+        return one(UNCHECKED, "measured when you call `check` or `done`")
+    try:
+        got = measure("held", **dict(item.get("sim") or {}))
+    except Unavailable as exc:
+        return one(UNMEASURED, str(exc) or "cannot be measured here")
+    except Exception as exc:    # noqa: BLE001 — a check that could not run is not a fail
+        return one(UNMEASURED, f"could not be measured: {exc}")
+    # A take-apart cut short by its time limit proves nothing: NOT MEASURED,
+    # never passed with the rest.
+    apart = got.get("apart") or {}
+    unfinished = [Result(f"{item['id']}:apart", "it comes apart with the fasteners "
+                         "out, so it can be put together", "held", UNMEASURED,
+                         str(apart.get("text") or "not finished"))] \
+        if apart.get("ok", True) is None else []
+    if got.get("ok"):
+        return one(PASS, str(got.get("summary", ""))) + unfinished
+    out = []
+    for piece in got.get("loose") or []:
+        out.append(Result(f"{item['id']}:{str(piece['id']).lower()}",
+                          {"body": f"{piece['id']} is held",
+                           "invalid": f"{piece['id']} is a valid solid",
+                           "apart": "it comes apart with the fasteners out, so "
+                                    "it can be put together"}.get(
+                              piece.get("what"), f"joint {piece['id']} holds together"),
+                          "held", FAIL, piece.get("text", "")))
+    return (out or one(FAIL, str(got.get("summary", "")))) + unfinished
+
+
 def evaluate(items: list[dict], state, *, measure=None,
-             blocking: list[str] | None = None) -> list[Result]:
+             blocking: list[str] | None = None, held: bool = False) -> list[Result]:
     """Every item against the part as it stands. Never raises.
 
     *measure* is `llm.measure`-shaped (`measure(query, **args)`); without it
     the three geometric kinds read UNCHECKED, which is the cheap pass run after
     every operation. *blocking* is the text of each BLOCKING finding `check`
-    has now (None leaves the harness's own item out).
+    has now (None leaves the harness's own item out). *held* adds the
+    harness's `held` item when the list has none of that kind.
     """
     results: list[Result] = []
     if blocking is not None:
@@ -791,8 +905,19 @@ def evaluate(items: list[dict], state, *, measure=None,
             FAIL if blocking else PASS,
             f"{len(blocking)} blocking: " + "; ".join(t[:140] for t in blocking[:3])
             if blocking else "none"))
+    if held and not any(i["kind"] == "held" for i in items):
+        items = [{"id": HELD_ID, "kind": "held", "sim": {},
+                  "says": "every body is held in its part and every joint "
+                          "holds its parts together"}] + list(items)
     for item in items:
-        if item["kind"] == "stated":
+        if item["kind"] == "held":
+            results += _held_results(item, measure)
+        elif item["kind"] == "stated" and item.get("problem"):
+            results.append(Result(item["id"], item["says"],
+                                  item.get("asked_kind") or "stated", UNMEASURED,
+                                  f"cannot be measured as written: {item['problem']}"
+                                  f" (declare it again with the same id)"))
+        elif item["kind"] == "stated":
             results.append(Result(item["id"], item["says"], "stated", UNMEASURED,
                                   "a judgement; nothing measured it"))
         elif item["kind"] in DEEP:
@@ -831,19 +956,21 @@ def settle(results: list[Result], give_up: list[dict]) -> list[Result]:
     why = {g["id"]: g["why"] for g in give_up}
     out = []
     for r in results:
-        if r.status == FAIL and r.id in why:
-            r = Result(r.id, r.says, r.kind, GIVEN_UP, r.measured, why[r.id])
+        said = why.get(r.id) or why.get(r.id.split(":", 1)[0])
+        if r.status == FAIL and said:
+            r = Result(r.id, r.says, r.kind, GIVEN_UP, r.measured, said)
         out.append(r)
     return out
 
 
 def refusal(results: list[Result], give_up: list[dict]) -> str:
     """Why `done` is refused, or '' when it may end the run."""
-    known = {r.id for r in results}
+    known = {r.id for r in results} | {r.id.split(":", 1)[0] for r in results}
     lines = [f"`{g['id']}` is not an item on the list" for g in give_up
              if g["id"] not in known]
-    failing = [r for r in results if r.status == FAIL
-               and r.id not in {g["id"] for g in give_up}]
+    gone = {g["id"] for g in give_up}
+    failing = [r for r in results if r.status == FAIL and r.id not in gone
+               and r.id.split(":", 1)[0] not in gone]
     if not lines and not failing:
         return ""
     head = "`done` REFUSED. "
@@ -854,6 +981,8 @@ def refusal(results: list[Result], give_up: list[dict]) -> str:
                  + "\nFix the part and call `done` again. If an item cannot be "
                    "met, name it in `give_up` with the reason; the run then "
                    "ends as not done and says so.")
+        if any(r.kind == "held" for r in failing):
+            head += "\nA piece that can slide out or apart: " + HELD_HOW + "."
     if lines:
         head += ("\n" if failing else "") + "; ".join(lines) + "."
     return head

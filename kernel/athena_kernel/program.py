@@ -22,6 +22,7 @@ again). Research behind it: `research/REPORT.md`, 2026-11-26.
 from __future__ import annotations
 
 import ast
+import json
 import math
 import os
 import types
@@ -46,7 +47,7 @@ _KINDS = (("makeFillet", "FilletFeature"), ("round_edges", "FilletFeature"),
           (".fuse", "JoinFeature"), (".cut", "CutFeature"), ("hole(", "CutFeature"),
           ("counterbore(", "CutFeature"))
 
-_PLUS = ("frame", "get_frame", "direction", "make_part", "joint", "bbox", "volume",
+_PLUS = ("frame", "get_frame", "direction", "make_part", "joint", "link", "bbox", "volume",
          "overlap", "clearance", "diametral", "farthest", "angle_from", "wall", "sweep",
          "strap_passes")
 
@@ -70,10 +71,14 @@ class LibraryPart:
     and its x and z axes point along `x` and `z`; `point(name, ...)` and
     `axis(name, ...)` give an interface after the same move."""
 
-    def __init__(self, spec):
+    def __init__(self, spec, made=None):
         self.id = spec.get("id")
         self.name = spec.get("name")
+        self.category = spec.get("category")
+        self._made = made if made is not None else {}
         self.shape = parts.build(spec)
+        self._spec = spec
+        self._made[id(self.shape)] = (self.shape, self.id, self.category, spec)
         self.interfaces = {i["name"]: types.SimpleNamespace(
             origin=App.Vector(*i["origin"]), axis=App.Vector(*i["axis"]),
             kind=i.get("kind"), dia=i.get("dia")) for i in spec.get("interfaces") or []}
@@ -85,6 +90,7 @@ class LibraryPart:
     def at(self, origin=(0, 0, 0), x="+X", z="+Z"):
         moved = self.shape.copy()
         moved.Placement = self._placement(origin, x, z)
+        self._made[id(moved)] = (moved, self.id, self.category, self._spec)
         return moved
 
     def point(self, name, origin=(0, 0, 0), x="+X", z="+Z"):
@@ -103,14 +109,39 @@ class LibraryPart:
         return f"LibraryPart({self.id!r}, interfaces {sorted(self.interfaces)})"
 
 
-def _library(specs):
+def _library(specs, made):
     def library_part(part_id, length_mm=None):
-        k = part_id if length_mm is None else f"{part_id}@{float(length_mm):g}"
+        if not isinstance(part_id, str):
+            raise ProgramError(f"library_part() takes the part's id as a string, "
+                               f"not {part_id!r}")
+        if length_mm is not None:
+            try:
+                length_mm = float(length_mm)
+            except (TypeError, ValueError):
+                raise ProgramError(f"library_part({part_id!r}, length_mm=) is a number, "
+                                   f"not {length_mm!r}") from None
+        k = part_id if length_mm is None else f"{part_id}@{length_mm:g}"
         if k not in specs:
-            raise ProgramError(f"library_part({part_id!r}) was not resolved before the "
-                               f"program ran: give the id (and length_mm) as literals")
-        return LibraryPart(specs[k])
+            # The harness resolves it and runs the program again
+            # (`program_recipe.run`): the kernel holds no library.
+            raise ProgramError("library part needed: "
+                               + json.dumps([part_id, length_mm]))
+        return LibraryPart(specs[k], made)
     return library_part
+
+
+def _stamping_add(made):
+    """`add_body` that remembers a body is a library part when its shape is
+    one `LibraryPart.shape` or `.at()` handed out, unchanged: `held` takes a
+    library fastener as held by its thread. A shape fused, cut or copied is
+    the program's own and is not stamped."""
+    def add_body(name, shape):
+        obj = model.add_body(name, shape)
+        seen = made.get(id(shape))
+        if seen is not None and seen[0] is shape:
+            parts.stamp_library(obj, seen[3])
+        return obj
+    return add_body
 
 
 def _params(code):
@@ -155,7 +186,9 @@ def run(code, parts=None):
     m["params"] = {}
     model.set_meta(m)
     names = namespace()
-    names["library_part"] = _library(dict(parts or {}))
+    made = {}
+    names["library_part"] = _library(dict(parts or {}), made)
+    names["add_body"] = _stamping_add(made)
     if fenced:
         names = sandbox.sandboxed(names)
     else:

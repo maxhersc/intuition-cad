@@ -314,9 +314,6 @@ with on_kernel():
           len(llm.preflight_objections(why)) == 1)
     check("the kernel's script names are what `script_globals` returns",
           llm.script_globals() is llm.KERNEL_SCRIPT_GLOBALS)
-    check("a Fusion NameError is not read as a stale add-in",
-          llm.missing_injected_helper(
-              "NameError: name 'poly' is not defined") is None)
 
 fusion_actions.KERNEL_PORTED = REAL_PORTED
 
@@ -386,8 +383,6 @@ try:
         llm.ensure_fusion_ready()
         check("being ready means STARTING the kernel, not checking a file",
               fake.started == 1)
-        check("the CAD is never reported gone: the kernel restarts on demand",
-              llm.addin_gone() is False)
 
         fake.reply = {"status": "success", "answer": "ops.shell_body(...)"}
         check("an API lookup is answered by the kernel",
@@ -737,4 +732,4 @@ os.environ.pop("AI_CAD_BACKEND", None)
 if SAVED is not None:
     os.environ["AI_CAD_BACKEND"] = SAVED
 
-raise SystemExit(report(min_checks=131))
+raise SystemExit(report(min_checks=129))

@@ -5503,29 +5503,6 @@ def _retry_block(steps: list[dict], state: dict | None = None,
     if meaning:
         out += "\n\n" + meaning
 
-    # A helper the harness promised but the installed bridge does not have is
-    # not a mistake the agent can fix by writing better code, and it will keep
-    # failing however many times it is retried. Say so plainly and name the
-    # way round it, or the agent spends its budget re-deriving the same wall.
-    stale = llm.missing_injected_helper(scripts[-1].get("error") or "")
-    if stale and actions_only:
-        out += (
-            f"\n\n`{stale}()` IS NOT AVAILABLE in this Fusion session: the "
-            f"running add-in is out of date, and every action that needs it "
-            f"will fail the same way. Build what the other actions can, then "
-            f"call \"done\" naming what could not be built. The user has been "
-            f"told to stop and re-run the add-in."
-        )
-    elif stale:
-        out += (
-            f"\n\n`{stale}()` IS NOT AVAILABLE in this Fusion session. It is a "
-            f"helper this system normally injects, but the installed add-in is "
-            f"out of date and does not have it. Retrying will fail again, and "
-            f"so will every other call to it. Write the step WITHOUT "
-            f"`{stale}()` — use the plain Fusion API for it — and do not reach "
-            f"for it again in this build. The user has been told to reinstall "
-            f"the add-in."
-        )
     repeated = sum(
         1 for f in failures if llm._condense_error(f.get("error") or "") == signature
     )
@@ -6200,7 +6177,6 @@ def run_builder(
         ctx.rewind_points = {}
         ctx.recipe = []
         ctx.build_seq = 0
-    stale_reported: set[str] = set()
     # Per BUILD, not per phase: a rebuild is answering a critique it has not
     # seen before, so it may legitimately need to look something up again.
     lookups = 0
@@ -6307,7 +6283,7 @@ def run_builder(
 
         Lifted out of the loop unchanged so that `run_actions` can drive it
         several times in one turn. Everything it touches beyond its arguments
-        — `steps`, `ctx`, `stale_reported`, the emits and the log — is the
+        — `steps`, `ctx`, the emits and the log — is the
         same state the single-script path always mutated, which is what keeps
         every guard that reads `steps` (`_retry_block`, `_stall_reason`,
         `_no_progress_scripts`, `_state_block`) reading exactly what it read
@@ -6476,15 +6452,6 @@ def run_builder(
         error_text  = response.get("error")
         ctx.state      = response.get("state", {})
         ctx.state_text = format_state_for_prompt(ctx.state)
-
-        if status != "success":
-            # Surfaced once per build: this one is the user's to fix, and no
-            # amount of retrying by the agent will get past it.
-            stale = llm.missing_injected_helper(error_text or "")
-            if stale and stale not in stale_reported:
-                stale_reported.add(stale)
-                note = llm.stale_addin_note(stale)
-                emit("note", text=note)
 
         # A FAILURE THAT IS ONLY "IT IS ALREADY THERE". `ctx.recipe` is every
         # catalog action this build ran that is still applied — a failed
@@ -8328,16 +8295,11 @@ def _close_session(sess, ctx: PipelineContext, run_dir: Path, ended: str) -> Non
 def _quick_state() -> dict | None:
     """The document's state for a read that must not hold the user up, or None.
 
-    Bounded by `SYNC_READ_SECONDS` rather than the full bridge timeout, and
-    skipped outright when the add-in's last receipt names a Fusion process that
-    no longer exists — then nothing would ever answer, and waiting even the
-    short timeout is waste. Any failure is None: "cannot tell", never a raise,
-    except a cancel.
+    Bounded by `SYNC_READ_SECONDS` rather than the full bridge timeout. Any
+    failure is None: "cannot tell", never a raise, except a cancel.
     """
     try:
         ensure_fusion_ready()
-        if llm.addin_gone():
-            return None
         return get_fusion_state(timeout=SYNC_READ_SECONDS).get("state")
     except PipelineCancelled:
         raise
@@ -8644,8 +8606,14 @@ def _replay_entries(entries: list, plan: dict | None, state: dict, *,
         params = _param_names(state)
         last = index == len(entries) - 1 and render_last
         with (contextlib.nullcontext() if last else llm.no_render()):
-            response = (run_script_guarded(script, expect) if guarded
-                        else run_script_in_fusion(script))
+            if program:
+                try:
+                    response = program_recipe.run(code, run_script_in_fusion)
+                except program_recipe.ProgramError as exc:
+                    return (f"program (recipe step {number}): {exc}", replayed, state)
+            else:
+                response = (run_script_guarded(script, expect) if guarded
+                            else run_script_in_fusion(script))
         state = response.get("state") or state
         if response.get("status") != "success":
             return (f"{label} (recipe step {number}): "
@@ -10814,11 +10782,10 @@ def _recipe_faces_section(sess: "design_session.DesignSession") -> list[str]:
 
 
 def _lead_inspect(sess: "design_session.DesignSession") -> str:
-    """What `inspect` returns: the part as Fusion reports it, never the plan."""
+    """What `inspect` returns: the part as the CAD reports it, never the plan."""
     state = _quick_state()
     if state is None:
-        return ("Fusion could not be read: the add-in is not running, no design "
-                "is open, or it did not answer within "
+        return ("The CAD could not be read: it did not answer within "
                 f"{SYNC_READ_SECONDS} s.")
     out = [llm.state_digest(state)]
     params = [p for p in state.get("parameters") or [] if isinstance(p, dict)]

@@ -34,7 +34,10 @@ from . import helpers, model
 from .helpers import V
 from .model import KernelError
 
-AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0),
+        # A joint may turn about a NEGATIVE axis: a positive value then turns
+        # right-handed about it. Refusing it cost 4 of 39 exp5 program calls.
+        "-x": (-1.0, 0.0, 0.0), "-y": (0.0, -1.0, 0.0), "-z": (0.0, 0.0, -1.0)}
 MOTIONS = ("rigid", "revolute", "slider", "cylindrical", "ball")
 
 
