@@ -213,52 +213,18 @@ for claim, why in FALSE_CLAIMS.items():
     check(f"the catalog the planner is shown does not claim {claim!r}",
           claim not in _marker_catalog.planner_view(), why)
 
-section("the lead's prompt matches what the harness calls it for")
-# The orchestrator this replaced once claimed it relayed pauses, handled
-# escalations and delivered the summary — none of which the harness did — and
-# was told to use a `resume` tool that was discarded. The lead is held to the
-# same standard: every claim its prompt makes about the harness is checked
-# against the source here.
-check("the orchestrator is gone from the registry",
-      "orchestrator" not in agents.AGENTS
-      and "orchestrator" not in pipeline.AGENT_TOOL_SPECS)
-check("  ...and from the harness", "def orchestrator_triage" not in PIPELINE_SRC_REF
-      and not hasattr(pipeline, "orchestrator_triage"))
-lead = agents.AGENTS["leadAgent"].INSTRUCTIONS
-invocations = re.findall(r'get_agent_decision\(\s*"leadAgent"', PIPELINE_SRC_REF)
-check("the lead is called from exactly one place", len(invocations) == 1,
-      f"{len(invocations)} call sites")
-_lead_src = inspect.getsource(pipeline.lead_turn)
-check("  ...and that place is lead_turn", 'get_agent_decision("leadAgent"' in _lead_src)
+section("the turn runs the no-model edits first, then the one agent")
+# The lead's prompt promised that a one-parameter edit never reached it; the
+# lead was removed (PIPELINE_REMOVAL.md), and the order is the same for the
+# one agent: a named parameter or a picked face needs no model.
 _handle_src = inspect.getsource(pipeline.handle_input)
-check("the prompt's claim that a one-parameter edit never reaches it is true: "
-      "the fast path runs first",
-      "one-parameter change" in lead
-      and _handle_src.index("try_parametric_edit(") < _handle_src.index("lead_turn("))
-check("the prompt's claim that a design built from the beginning is in a new "
-      "document is true: run_from builds only through a clean document",
-      "built from the beginning happens in a NEW design document" in lead
-      and "clean_document=will_build" in inspect.getsource(pipeline.run_from)
-      and "clean_document" not in inspect.getsource(pipeline.run_pipeline))
-# CHANGES.md: an amendment is the one build that is NOT in a new document. The
-# prompt says so, and says the part is put back if the change cannot be built.
-check("  ...and its claim that a change is built onto the part, and put back "
-      "on failure, is true too",
-      "is built onto that part" in lead and "put back exactly as it was" in lead
-      and "clean_document=False" in inspect.getsource(pipeline._run_amend)
-      and "return put_back(" in inspect.getsource(pipeline.build_amendment))
-check("  ...and that holds for rewind as well: its run is not in a new document "
-      "and its build puts the part back",
+check("handle_input tries the fast path and the face edit before the agent's turn",
+      _handle_src.index("try_parametric_edit(") < _handle_src.index("face_edit.serve(")
+      < _handle_src.index("one_agent.turn(")
+      and "lead_turn(" not in _handle_src)
+check("a rewind's run is not in a new document and its build puts the part back",
       "clean_document=False" in inspect.getsource(pipeline._run_rewind)
       and "return put_back(" in inspect.getsource(pipeline.build_rewind))
-check("the prompt says the harness reports a run's outcome, not the lead",
-      "do not promise" in lead and "the harness reports its outcome" in lead)
-check("  ...which is what happens: a run ends the turn with no further lead call",
-      'return LeadResult("run", summary, tool=tool)' in _lead_src)
-check("the prompt's cap is the code's",
-      "up to two of these before your final call" in lead
-      and pipeline.MAX_LEAD_STEPS == 3)
-check("the prompt never teaches `resume`", '"resume"' not in lead)
 
 section("no agent claims its pause is relayed or polished")
 # ask_user() hands the question to the user VERBATIM. An agent that believes

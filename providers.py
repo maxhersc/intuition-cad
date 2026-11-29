@@ -232,24 +232,31 @@ DEFAULT_EFFORT = "low"
 AGENT_ENV = "AI_CAD_AGENT"
 EFFORT_ENV = "AI_CAD_EFFORT"
 
-#: The two runtimes: the ten-agent pipeline (default) and the one agent.
-RUNTIMES = ("pipeline", "one")
+#: The runtime names. "pipeline" is kept only so that asking for the ten-agent
+#: pipeline, which was removed (PIPELINE_REMOVAL.md), is answered with a
+#: sentence saying so (`pipeline.handle_input`) rather than silently ignored.
+RUNTIMES = ("one", "pipeline")
+
+#: What `AI_CAD_AGENT` says when it asks for the removed pipeline.
+PIPELINE_NAMES = ("pipeline", "ten", "ten-agent", "multi", "multi-agent", "lead")
+
+#: Said when `AI_CAD_AGENT` names the pipeline.
+PIPELINE_REMOVED = ("The ten-agent pipeline was removed (PIPELINE_REMOVAL.md): Intuition "
+                    "CAD runs one agent now. Unset AI_CAD_AGENT, or set it to one or tree.")
 
 
 def agent_selected(raw: str | None = None) -> str:
-    """Which runtime a run uses: `AI_CAD_AGENT` as "one", else the pipeline.
+    """Which runtime a run uses: "one", or "pipeline" when `AI_CAD_AGENT`
+    asks for the ten-agent pipeline, which was removed.
 
-    Anything that is not clearly "one" is the pipeline, for the reason
-    `gateway_retry_waits` keeps its default on a typo: a misspelt value in
-    `.env` must not be what silently moves a user onto a runtime they did not
-    pick, and the pipeline is the one that has always worked.
+    The one agent is the only runtime, so unset, a typo and "tree" are all
+    "one" ("tree" is the one agent with the lead tools of `agent_tree.py`:
+    the same runtime, provider and tool loop). "pipeline" is returned only so
+    the turn can say the pipeline is gone (`PIPELINE_REMOVED`).
     """
     raw = os.environ.get("AI_CAD_AGENT") if raw is None else raw
     value = (raw or "").strip().lower()
-    # "tree" is the one agent with the lead tools of `agent_tree.py` (root of a
-    # tree of agents): the same runtime, provider and tool loop.
-    return "one" if value in ("one", "1", "single", "one-agent", "one_agent",
-                              "tree") else "pipeline"
+    return "pipeline" if value in PIPELINE_NAMES else "one"
 
 
 def tree_selected(raw: str | None = None, condition: str | None = None) -> bool:
@@ -350,11 +357,10 @@ def anthropic_wanted() -> bool:
 
 def use_one_agent_by_default() -> None:
     """Make the one agent the runtime of this process unless the environment
-    already names one (`AI_CAD_AGENT=pipeline` is how a person goes back to the
-    ten-agent pipeline, `tree` for the tree). Called by the entry points (the
-    Mac app's bridge and the terminal UI) and by nothing a test imports, so the
-    library's own default, and every test of the pipeline's functions, is
-    unchanged."""
+    already names one (`tree` for the tree). Called by the entry points (the
+    Mac app's bridge and the terminal UI). Since the pipeline was removed the
+    one agent is also the library's default (`agent_selected`), so this only
+    writes down in the environment what is already true."""
     os.environ.setdefault(AGENT_ENV, "one")
 
 

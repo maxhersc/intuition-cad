@@ -1259,7 +1259,7 @@ def exit_watchdog(grace: float = EXIT_GRACE_SECONDS, exit_fn=None) -> threading.
 
 def main() -> None:
     # The app runs the one agent, not the ten-agent pipeline (the owner's
-    # decision, 2026-11-20); `AI_CAD_AGENT=pipeline` in the environment goes back.
+    # decision, 2026-11-20); the pipeline was removed (PIPELINE_REMOVAL.md).
     providers.use_one_agent_by_default()
     Bridge().serve()
 

@@ -16,6 +16,7 @@ from _harness import check, report, section
 import agents
 import faces
 import gui_bridge
+import one_agent  # noqa: E402
 import pipeline
 import rewind_edit
 import session as design_session
@@ -158,41 +159,16 @@ nothing.selected_faces = faces.normalize(many)
 check("  ...bounded like the lead's own block",
       len(numbered(pipeline._words_with_faces(plain_words, nothing))) == pipeline.LEAD_FACES_SHOWN)
 
-real_decision, real_run = pipeline.get_agent_decision, pipeline.run_from
-taken = {}
-try:
-    pipeline.get_agent_decision = lambda agent, prompt, image=None, status=None: \
-        pipeline.parse_agent_output(json.dumps(
-            {"thought": "t", "tool": "revise_spec",
-             "instruction": "Change the hole diameter to 10 mm"}), agent)
-    pipeline.run_from = lambda sess, start, instruction="", **kw: taken.update(
-        start=start, instruction=instruction, words=kw.get("user_words")) or "(stubbed)"
-    chosen = design_session.DesignSession(
-        id="turn", brief="a bracket", requirements={"part": "bracket"},
-        plan={"steps": ["1. a"], "parameters": []}, sync="match", stage="finished",
-        ended="completed", selected_faces=faces.normalize([HOLE_RIGHT]))
-    pipeline.lead_turn(plain_words, [], chosen, None)
-    check("THE FACES REACH THE STAGE EVEN THOUGH THE LEAD'S OWN INSTRUCTION NAMES NO HOLE",
-          "hole" in taken["instruction"] and "x 25" not in taken["instruction"]
-          and "centred at x 25" in taken["words"] and taken["words"].startswith(plain_words),
-          taken)
-    taken.clear()
-    chosen.selected_faces = []
-    pipeline.lead_turn(plain_words, [], chosen, None)
-    check("a turn with none hands the stage exactly the user's words, as before",
-          taken["words"] == plain_words, taken)
-finally:
-    pipeline.get_agent_decision, pipeline.run_from = real_decision, real_run
 change = pipeline._change_block("spec", {"features": []}, "Change the hole diameter to 10 mm",
                                 carried)
 check("and the stage prints them beside the instruction, under the user's own words",
       "Their own words: make this hole 10 mm" in change and "centred at x 25" in change)
 
 section("handle_input: this turn's faces, and only this turn's")
-real_lead = pipeline.lead_turn
+real_turn = one_agent.turn
 seen = {}
 try:
-    pipeline.lead_turn = lambda text, hist, sess, ref=None: seen.update(
+    one_agent.turn = lambda _pl, text, hist, sess, ref=None: seen.update(
         faces=[dict(f) for f in sess.selected_faces]) or pipeline.LeadResult(
             "chat", "ok", tool="chat")
     pipeline.get_session("sel-a")
@@ -207,7 +183,7 @@ try:
     pipeline.handle_input("again", [], session="sel-a", selection="not a list")
     check("garbage is no selection, and no error", seen["faces"] == [])
 finally:
-    pipeline.lead_turn = real_lead
+    one_agent.turn = real_turn
 
 
 section("the lead is told which action made each picked face")
@@ -291,21 +267,8 @@ check("the stages that make the change are told the origin as well",
       "action 2 [hole] made this face" in words)
 
 section("a pick reaches a rewind that changes only that hole")
-real_decision, real_run = pipeline.get_agent_decision, pipeline.run_from
-sent = {}
-try:
-    pipeline.get_agent_decision = lambda agent, prompt, image=None, status=None: \
-        pipeline.parse_agent_output(json.dumps(
-            {"thought": "t", "tool": "rewind", "instruction": "make the picked hole 10 mm",
-             "changes": [{"change": "split", "entry": 2, "centre": 2,
-                          "set": {"dia_mm": 10}}]}), agent)
-    pipeline.run_from = lambda sess, start, instruction="", **kw: sent.update(
-        start=start, changes=kw.get("changes")) or "(stubbed)"
-    pipeline.lead_turn("make this hole 10 mm", [], built([HOLE_RIGHT]), None)
-finally:
-    pipeline.get_agent_decision, pipeline.run_from = real_decision, real_run
-check("the lead's split reaches the rewind as written",
-      sent.get("start") == "rewind" and sent["changes"][0]["change"] == "split", sent)
+# The split the lead used to write; the one agent writes the same change to `rewind`.
+sent = {"changes": [{"change": "split", "entry": 2, "centre": 2, "set": {"dia_mm": 10}}]}
 done = rewind_edit.apply(BRACKET_RECIPE, BRACKET_PLAN, sent["changes"])
 check("  ...and the harness turns it into two holes, only the picked one at Ø10",
       not isinstance(done, str)

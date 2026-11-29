@@ -119,6 +119,7 @@ from llm import (
 )
 import agents
 import program_recipe
+import providers
 
 # The run machinery lives in `runtime.py` and the recipe's runs in
 # `recipe_runs.py` (PIPELINE_REMOVAL.md, commit 1). Every name is re-exported,
@@ -9344,7 +9345,7 @@ def handle_input(user_input: str, history: list[dict],
                  image_kind: str = "photo",
                  selection: list | None = None,
                  board: dict | None = None) -> str | None:
-    """One user turn: the fast path, then the lead. Returns a reply, or None.
+    """One user turn: the fast path, then the one agent. Returns a reply, or None.
 
     Emits rather than prints: the shell in `tui.py` owns every character that
     reaches the screen. The one exception is the lead's reply, which is
@@ -9375,11 +9376,11 @@ def handle_input(user_input: str, history: list[dict],
     caller that sends none gets one session per process, which is a clean
     slate on every launch exactly as before. See `get_session`.
 
-    THE FAST PATH IS TRIED FIRST, before the lead, because the lead's turn is
-    itself an agent call at 60–1000 s and "make it 20 mm taller" should not
-    cost one. It returns None for everything it does not handle, which is most
-    input. Everything else is the lead's: see `lead_turn`, including what
-    happens when the lead itself fails.
+    THE FAST PATH IS TRIED FIRST, before the agent, because the agent's turn
+    is a model call and "make it 20 mm taller" should not cost one. It returns
+    None for everything it does not handle, which is most input. Everything
+    else is the one agent's (`one_agent.turn`). `AI_CAD_AGENT=pipeline` is
+    answered with `providers.PIPELINE_REMOVED`: the ten agents were removed.
     """
     sess = get_session(session)
     _direct_kernel_at(sess)
@@ -9406,16 +9407,19 @@ def handle_input(user_input: str, history: list[dict],
         return None if served.ran else served.text
     user_input = served.words or user_input
 
+    if providers.agent_selected() == "pipeline":
+        # AI_CAD_AGENT=pipeline asks for the ten agents, which were removed
+        # (PIPELINE_REMOVAL.md): said, not silently replaced.
+        history.append({"user": user_input, "assistant": providers.PIPELINE_REMOVED})
+        return providers.PIPELINE_REMOVED
     try:
-        # AI_CAD_AGENT=one: the one agent (one_agent.py, FRONTIER.md section 5)
-        # takes the turn in place of the lead and the stages. The fast path
-        # above is still tried first: a named parameter needs no model.
-        if one_agent.enabled():
-            import sys as _sys
-            result = one_agent.turn(_sys.modules[__name__], user_input, history,
-                                    sess, reference_image)
-        else:
-            result = lead_turn(user_input, history, sess, reference_image)
+        # The one agent (one_agent.py, FRONTIER.md section 5) takes the turn,
+        # as the root of a tree when AI_CAD_AGENT=tree (agent_tree.py). The fast
+        # path and the face edit above are still tried first: a named parameter
+        # needs no model.
+        import sys as _sys
+        result = one_agent.turn(_sys.modules[__name__], user_input, history,
+                                sess, reference_image)
     except PipelineError as exc:
         history.append({"user": user_input, "assistant": f"[pipeline failed] {exc}"})
         raise

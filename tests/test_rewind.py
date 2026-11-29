@@ -453,47 +453,7 @@ except pipeline.EntryRefused as exc:
     refused = "not this design's last build" in str(exc)
 check("a document that is not this design's last build refuses the entry", refused)
 
-section("The lead, over a real part: look, write the change, and it is built")
-ctx, plan, recipe = plate()
-sess = session_for(ctx, plan, recipe)
-before, tl_before = body(now(), "Lid"), llm.timeline_len(now())
-LEAD_ASKED: list[str] = []
-LEAD_SAYS = [
-    {"thought": "look", "tool": "recipe", "actions": ["counterbore"]},
-    {"thought": "write it", "tool": "rewind", "instruction": "Counterbore the hole.",
-     "changes": [{"change": "number", "entry": 9, "slot": "dia_mm", "to": 6}]},
-    {"thought": "again", "tool": "rewind", "instruction": "Counterbore the hole.",
-     "changes": [COUNTERBORE]},
-]
-
-
-def lead_says(agent, prompt, image_path=None, status=None):
-    if agent != "leadAgent":
-        raise AssertionError(f"{agent} was asked; only the lead writes a change")
-    LEAD_ASKED.append(prompt)
-    reply = LEAD_SAYS[len(LEAD_ASKED) - 1]
-    return pipeline.parse_agent_output(json.dumps(reply), agent)
-
-
-_real_decision, _real_vision = pipeline.get_agent_decision, pipeline.call_vision_model
-pipeline.get_agent_decision, pipeline.call_vision_model = lead_says, no_model
-try:
-    result = pipeline.lead_turn("counterbore the screw hole", [], sess)
-finally:
-    pipeline.get_agent_decision, pipeline.call_vision_model = _real_decision, _real_vision
-state = now()
-check("the lead is the only model asked, three times: look, a wrong change, the right one",
-      len(LEAD_ASKED) == 3 and MODEL_CALLS == [], (len(LEAD_ASKED), MODEL_CALLS))
-check("  ...and the part has its counterbore, built onto it",
-      result.kind == "run" and result.tool == "rewind"
-      and body(state, "Lid")["volume_cm3"] < before["volume_cm3"]
-      and llm.timeline_len(state) == tl_before + 1, (result, body(state, "Lid")))
-check("  ...the protocol reached the lead with the look, and not before it",
-      "HOW TO WRITE A REWIND" not in LEAD_ASKED[0]
-      and "HOW TO WRITE A REWIND" in LEAD_ASKED[1])
-check("  ...the wrong change was refused with its reason before the right one",
-      "there is no entry 9" in LEAD_ASKED[2], LEAD_ASKED[2][-700:])
-
 KERNEL.stop()
 
-raise SystemExit(report(min_checks=55))
+# 4 checks of the lead writing a rewind were deleted with the lead (PIPELINE_REMOVAL.md).
+raise SystemExit(report(min_checks=51))

@@ -1402,6 +1402,12 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
                 lambda: TB.create(client, llm.MODEL, system, tool_list, messages),
                 what="agent call")
             llm.note_usage(message)
+        used = llm.last_call_tokens(AGENT)
+        if used:
+            # The Mac app's context gauge, which the lead fed until it was
+            # removed: the API's own count for the call that just returned.
+            runtime.emit("context", agent=AGENT, used=used,
+                         window=llm.CONTEXT_WINDOW_TOKENS, estimated=False)
         turn_ = TB.read(message)
         state.run.log(AGENT, {"call": state.calls, "model": llm.MODEL},
                       {"stop_reason": turn_.stop_reason,

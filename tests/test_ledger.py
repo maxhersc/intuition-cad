@@ -796,8 +796,8 @@ section("the benchmark condition, and the commit that ran it")
 
 _saved = _os.environ.pop("AI_CAD_CONDITION", None)
 try:
-    check("an unset condition is today's pipeline",
-          ledger.config_now()["condition"] == "pipeline")
+    check("an unset condition is the one agent's, B (the pipeline was removed)",
+          ledger.config_now()["condition"] == "B")
     for _c in ("A", "K", "B", "B2", "D"):
         _os.environ["AI_CAD_CONDITION"] = _c
         check(f"AI_CAD_CONDITION={_c} is recorded as {_c}",

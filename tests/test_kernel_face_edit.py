@@ -34,6 +34,7 @@ os.environ["AI_CAD_BACKEND"] = "kernel"
 
 import edit_record  # noqa: E402
 import llm  # noqa: E402
+import one_agent  # noqa: E402
 import pipeline  # noqa: E402
 import session as design_session  # noqa: E402
 
@@ -138,16 +139,16 @@ def turn(sid, text, picked, *, history=None):
     """handle_input with no model reachable. Returns (reply, seconds)."""
     MODEL_CALLS.clear()
     EMITTED.clear()
-    real = (pipeline.call_vision_model, pipeline.get_agent_decision, pipeline.lead_turn)
+    real = (pipeline.call_vision_model, pipeline.get_agent_decision, one_agent.turn)
     pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-    pipeline.lead_turn = no_model
+    one_agent.turn = no_model
     started = time.monotonic()
     try:
         reply = pipeline.handle_input(text, history if history is not None else [],
                                       session=sid, selection=picked)
     finally:
         took = time.monotonic() - started
-        pipeline.call_vision_model, pipeline.get_agent_decision, pipeline.lead_turn = real
+        pipeline.call_vision_model, pipeline.get_agent_decision, one_agent.turn = real
     return reply, took
 
 
@@ -264,16 +265,16 @@ def scripted(prompt, image=None, text_model=None):
     return json.dumps(answer)
 
 
-real = (pipeline.call_vision_model, pipeline.get_agent_decision, pipeline.lead_turn)
+real = (pipeline.call_vision_model, pipeline.get_agent_decision, one_agent.turn)
 pipeline.call_vision_model, pipeline.get_agent_decision = scripted, no_model
-pipeline.lead_turn = no_model
+one_agent.turn = no_model
 started = time.monotonic()
 try:
     reply = pipeline.handle_input("move this hole to the port", [], session="fe-bracket",
                                   selection=[right])
 finally:
     model_took = time.monotonic() - started
-    pipeline.call_vision_model, pipeline.get_agent_decision, pipeline.lead_turn = real
+    pipeline.call_vision_model, pipeline.get_agent_decision, one_agent.turn = real
 check("EXACTLY ONE model call, and the part has the hole where the model's numbers put it",
       len(calls) == 1 and bores("fe-bracket", "Bracket") == [(-15.0, 8.0), (12.5, 8.0)]
       and reply is None, (len(calls), bores("fe-bracket", "Bracket")))
@@ -285,14 +286,14 @@ asked: list[str] = []
 real_ask = pipeline.ask_user
 pipeline.ask_user = lambda q: asked.append(q) or "move it to x 5"
 pipeline.call_vision_model, pipeline.get_agent_decision = scripted, no_model
-pipeline.lead_turn = no_model
+one_agent.turn = no_model
 calls.clear()
 try:
     reply = pipeline.handle_input("move this hole to the port", [], session="fe-bracket",
                                   selection=[right])
 finally:
     pipeline.ask_user = real_ask
-    pipeline.call_vision_model, pipeline.get_agent_decision, pipeline.lead_turn = real
+    pipeline.call_vision_model, pipeline.get_agent_decision, one_agent.turn = real
 check("a model answer that would change the hole the user did NOT pick is not applied; "
       "the user is asked, and their answer is read without a second model call",
       len(calls) == 1 and len(asked) == 1
@@ -301,20 +302,20 @@ check("a model answer that would change the hole the user did NOT pick is not ap
 pipeline.run_from(pipeline.get_session("fe-bracket"), "undo")
 
 # ═════════════════════════════════════════════════════════════════════════════
-section("a face no action claims goes to the lead, unchanged")
+section("a face no action claims goes to the agent, unchanged")
 faces = faces_of("fe-bracket", "Bracket")
 leg = next(f for f in faces if f["kind"] == "plane" and f["normal"][0] > 0.98
            and f["bbox_mm"][0] < -36)
 reached: list[str] = []
-real = (pipeline.call_vision_model, pipeline.get_agent_decision, pipeline.lead_turn)
+real = (pipeline.call_vision_model, pipeline.get_agent_decision, one_agent.turn)
 pipeline.call_vision_model = pipeline.get_agent_decision = no_model
-pipeline.lead_turn = lambda text, hist, sess_, ref=None: reached.append(text) or \
+one_agent.turn = lambda _pl, text, hist, sess_, ref=None: reached.append(text) or \
     pipeline.LeadResult("chat", "lead's reply", tool="chat")
 try:
     reply = pipeline.handle_input("3 mm thicker", [], session="fe-bracket", selection=[leg])
 finally:
-    pipeline.call_vision_model, pipeline.get_agent_decision, pipeline.lead_turn = real
-check("the joined leg's face is not placed, so the lead got the user's own words and no model "
+    pipeline.call_vision_model, pipeline.get_agent_decision, one_agent.turn = real
+check("the joined leg's face is not placed, so the agent got the user's own words and no model "
       "was called here",
       reached == ["3 mm thicker"] and reply == "lead's reply" and MODEL_CALLS == [],
       (reached, reply))

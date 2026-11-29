@@ -125,12 +125,12 @@ check("only the word nvidia moves a run off Claude",
       providers.provider_selected("") == "anthropic"
       and providers.provider_selected("nvdia") == "anthropic"
       and providers.provider_selected(" NVIDIA ") == "nvidia")
-check("the runtime is the pipeline unless clearly asked for 'one'",
-      providers.agent_selected("") == "pipeline"
-      and providers.agent_selected("pipelnie") == "pipeline"
-      and providers.agent_selected("on") == "pipeline"
+check("the runtime is the one agent unless the removed pipeline is named",
+      providers.agent_selected("") == "one"
+      and providers.agent_selected("pipelnie") == "one"
+      and providers.agent_selected("tree") == "one"
       and providers.agent_selected("one") == "one"
-      and providers.agent_selected("ONE ") == "one")
+      and providers.agent_selected(" Pipeline ") == "pipeline")
 check("the summary names the effort, so a row says why it ran on that model",
       "effort=medium" in p.summary(), p.summary())
 

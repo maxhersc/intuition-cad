@@ -422,28 +422,21 @@ def _fake_script(script, timeout=None):
             "render_updated": False}
 
 
-def _fake_agent(agent_name, prompt, **k):
-    """Stands in for the lead agent — the ONLY agent a fast edit
-    must never reach. It answers `start_design` for anything that names a
-    part, so the "a new design still reaches the pipeline" case exercises the
-    real route rather than being triaged into chat by a stub that always
-    said so."""
+def _fake_agent(_pl, text, history, sess, reference_image=None):
+    """Stands in for the one agent's turn — the ONLY model call a fast edit
+    must never reach. `pipeline` counts the turns that reached it, as the
+    pipeline's runs were counted before the ten agents were removed."""
     calls["agent"] += 1
-    if "design" in prompt.lower().split("USER MESSAGE")[-1]:
-        return {"tool": "start_design", "brief": "a mug", "thought": ""}
-    return {"tool": "chat", "message": "hi", "thought": ""}
-
-
-def _fake_pipeline(brief, reference_image=None, session=None):
     calls["pipeline"] += 1
-    return "built something"
+    return pipeline.LeadResult("run" if "design" in text else "chat", "hi",
+                               tool="one_agent")
 
 
 pipeline.ensure_fusion_ready = lambda: None
 pipeline.get_fusion_state = _fake_state
 pipeline.run_script_in_fusion = _fake_script
-pipeline.get_agent_decision = _fake_agent
-pipeline.run_pipeline = _fake_pipeline
+import one_agent  # noqa: E402
+one_agent.turn = _fake_agent
 NOTES: list[str] = []
 pipeline.set_event_sink(lambda ev: NOTES.append(str(ev.get("text", "")))
                         if ev.get("kind") == "note" else None)
@@ -483,17 +476,17 @@ check("an edit with no recipe runs no script", not got["scripts"],
       f"{len(got['scripts'])} scripts")
 check("...says which parameter it resolved and to what",
       any("height = 115" in n for n in NOTES), NOTES)
-check("...and goes on to the lead rather than raising",
+check("...and goes on to the agent rather than raising",
       got["agent"] == 1 and not got["raised"], got["raised"])
 
 got = drive("design a coffee mug")
-check("a new design still reaches the pipeline", got["pipeline"] == 1)
+check("a new design still reaches the agent", got["pipeline"] == 1)
 check("...and runs no edit script", not got["scripts"])
-check("...after one call to the lead", got["agent"] == 1)
+check("...in one turn", got["agent"] == 1)
 
 got = drive("hello")
 check("chat runs no script", not got["scripts"])
-check("...and is still triaged", got["agent"] == 1)
+check("...and still reaches the agent", got["agent"] == 1)
 
 # THE TRIGGER'S WHOLE JOB is to keep the fast path from touching Fusion on
 # input that is not an edit — it runs on every message typed. Asserting only
@@ -511,7 +504,7 @@ check("...but an edit does read it", drive("make it 20 mm taller")["state_reads"
 _saved_bodies = STATE["bodies"]
 STATE["bodies"] = []
 got = drive("make it 20 mm taller")
-check("an empty document falls through to the pipeline",
+check("an empty document falls through to the agent",
       not got["scripts"] and got["pipeline"] == 1)
 STATE["bodies"] = _saved_bodies
 
@@ -542,7 +535,7 @@ pipeline.FAST_EDIT = True
 pipeline.run_script_in_fusion = lambda s, timeout=None: {
     "status": "error", "error": "boom"}
 got = drive("make it 20 mm taller")
-check("a failed assignment falls back to the pipeline", got["pipeline"] == 1)
+check("a failed assignment falls back to the agent", got["pipeline"] == 1)
 pipeline.run_script_in_fusion = _fake_script
 
 # `_part_names` reads the two sources the harness already holds. Without it

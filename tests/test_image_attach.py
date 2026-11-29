@@ -39,6 +39,7 @@ from _harness import check, report, section
 
 import filepicker
 import llm
+import one_agent  # noqa: E402
 import pipeline
 import tui
 
@@ -348,47 +349,39 @@ check("every dialog failure still offers the typed path",
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-section("the picked photo actually reaches run_pipeline")
+section("the picked photo actually reaches the agent")
 # ═══════════════════════════════════════════════════════════════════════════
 # The end of the wire, and the whole reason for the feature: this parameter
-# existed and nothing ever passed it.
+# existed and nothing ever passed it. The one agent takes the turn now
+# (PIPELINE_REMOVAL.md), so the photo has to reach `one_agent.turn`.
 
 seen: dict = {}
-real_lead, real_run = pipeline.lead_turn, pipeline.run_pipeline
+real_turn = one_agent.turn
 try:
-    # The lead choosing a new design goes through run_pipeline with the photo.
-    def _lead_starts(text, hist, sess, ref=None):
-        return pipeline.LeadResult("run", pipeline.run_pipeline(text, ref, session=sess),
-                                   tool="start_design")
-    pipeline.lead_turn = _lead_starts
-    pipeline.run_pipeline = lambda brief, ref=None, session=None: seen.update(
-        brief=brief, ref=ref) or "built it"
+    def _agent_builds(_pl, text, hist, sess, ref=None):
+        seen.update(brief=text, ref=ref)
+        return pipeline.LeadResult("run", "built it", tool="one_agent")
+    one_agent.turn = _agent_builds
 
-    pipeline.handle_input("a mug like this", [], reference_image=Path("/tmp/p.png"))
-    check("handle_input forwards the attached photo to run_pipeline",
+    reply = pipeline.handle_input("a mug like this", [], reference_image=Path("/tmp/p.png"))
+    check("handle_input forwards the attached photo to the agent",
           seen.get("ref") == Path("/tmp/p.png"), f"{seen}")
+    check("  ...and a turn that built returns no reply: the run's events said it",
+          reply is None, reply)
 
     seen.clear()
     pipeline.handle_input("a mug", [])
     check("  and passes None when nothing is attached, as it always did",
-          seen.get("ref") is None, f"{seen}")
+          "ref" in seen and seen.get("ref") is None, f"{seen}")
 
     seen.clear()
-    pipeline.lead_turn = lambda text, hist, sess, ref=None: pipeline.LeadResult(
+    one_agent.turn = lambda _pl, text, hist, sess, ref=None: pipeline.LeadResult(
         "chat", "hello", tool="chat")
     reply = pipeline.handle_input("hi", [], reference_image=Path("/tmp/p.png"))
     check("  a chat turn is still chat — an attachment does not force a build",
           reply == "hello" and not seen, f"{seen}")
-
-    seen.clear()
-    got = {}
-    pipeline.lead_turn = lambda text, hist, sess, ref=None: got.update(ref=ref) \
-        or pipeline.LeadResult("chat", "ok", tool="chat")
-    pipeline.handle_input("rebuild it", [], reference_image=Path("/tmp/p.png"))
-    check("  and the lead is handed the photo, for whichever run it starts",
-          got.get("ref") == Path("/tmp/p.png"), f"{got}")
 finally:
-    pipeline.lead_turn, pipeline.run_pipeline = real_lead, real_run
+    one_agent.turn = real_turn
 
 sig = inspect.signature(pipeline.handle_input)
 check("the parameter is optional, so every existing caller is unchanged",

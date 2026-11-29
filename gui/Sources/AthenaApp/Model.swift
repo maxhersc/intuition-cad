@@ -1668,6 +1668,7 @@ final class AppModel {
     static func describe(tool: String) -> String {
         switch tool {
         case "run_script": "Writing a script"
+        case "run_program": "Running the program"
         case "run_action", "run_actions": "Running catalog actions"
         case "get_state": "Reading the design"
         case "lookup_api": "Looking up the CAD's API"

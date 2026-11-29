@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from _harness import check, report, section
 
 import gui_bridge
+import one_agent  # noqa: E402
 import pipeline
 import session as design_session
 
@@ -144,9 +145,9 @@ check("  ...and the session takes it back when the run ends",
       absorbed.image_kind == "annotation")
 
 section("handle_input sets the kind, and only a new image does")
-real_lead = pipeline.lead_turn
+real_lead = one_agent.turn
 try:
-    pipeline.lead_turn = lambda text, hist, sess, ref=None: pipeline.LeadResult(
+    one_agent.turn = lambda _pl, text, hist, sess, ref=None: pipeline.LeadResult(
         "chat", "ok", tool="chat")
     pipeline.get_session("kind-a")
     pipeline.handle_input("hi", [], reference_image=HERE, session="kind-a",
@@ -164,7 +165,7 @@ try:
     check("an unknown kind is a photo, never an error and never trusted",
           pipeline.get_session("kind-a").image_kind == "photo")
 finally:
-    pipeline.lead_turn = real_lead
+    one_agent.turn = real_lead
 
 section("a fresh run keeps the kind through start_new_design")
 seen = {}

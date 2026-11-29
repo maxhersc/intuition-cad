@@ -346,8 +346,8 @@ def config_now() -> dict[str, str]:
 def condition_now() -> str:
     """The benchmark condition this process runs as: `AI_CAD_CONDITION`.
 
-    Unset is today's pipeline, which is what this process is unless a
-    benchmark runner says otherwise, or `AI_CAD_AGENT=one` (condition B). A value outside `CONDITIONS` is recorded
+    Unset is the one agent (condition B), the only runtime since the
+    pipeline was removed, unless a benchmark runner says otherwise. A value outside `CONDITIONS` is recorded
     as unknown rather than refused, because the ledger never raises.
     """
     # The one agent is condition B (FRONTIER.md 4.3: Intuition CAD's tools, one agent),

@@ -22,6 +22,7 @@ from _harness import check, report, section
 
 import board
 import gui_bridge
+import one_agent  # noqa: E402
 import pipeline
 import session as design_session
 
@@ -495,10 +496,10 @@ check("start_design keeps the board through start_new_design, and the new run ha
       seen["ctx"].board == board.normalize(BOARD) and fresh.board == board.normalize(BOARD))
 
 section("handle_input: this turn's board, and only this turn's")
-real_lead = pipeline.lead_turn
+real_lead = one_agent.turn
 got = {}
 try:
-    pipeline.lead_turn = lambda text, hist, sess, ref=None: got.update(
+    one_agent.turn = lambda _pl, text, hist, sess, ref=None: got.update(
         board=sess.board, kind=sess.image_kind) or pipeline.LeadResult("chat", "ok", tool="chat")
     pipeline.get_session("bd-a")
     pipeline.handle_input("a case", [], session="bd-a", board=BOARD)
@@ -517,7 +518,7 @@ try:
     pipeline.handle_input("hi", [], reference_image=HERE, session="bd-a", image_kind="whiteboard")
     check("an unknown kind is still a photo", got["kind"] == "photo")
 finally:
-    pipeline.lead_turn = real_lead
+    one_agent.turn = real_lead
 
 section("the session and the bridge")
 kept = design_session.DesignSession(id="s", brief="b", board=board.normalize(BOARD))

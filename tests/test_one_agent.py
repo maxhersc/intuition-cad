@@ -283,21 +283,35 @@ try:
 
     pipeline.try_parametric_edit = lambda *a, **k: None
     taken = []
-    real_lead = pipeline.lead_turn
     real_turn = one_agent.turn
-    pipeline.lead_turn = lambda *a, **k: (taken.append("lead"),
-                                          pipeline.LeadResult("chat", "lead"))[1]
     one_agent.turn = lambda *a, **k: (taken.append("one"),
                                       pipeline.LeadResult("chat", "one"))[1]
     try:
         pipeline.handle_input("hi", [], session="oa-sel")
         os.environ.pop("AI_CAD_AGENT")
         pipeline.handle_input("hi", [], session="oa-sel")
+        os.environ["AI_CAD_AGENT"] = "pipeline"
+        said = pipeline.handle_input("hi", [], session="oa-sel")
         os.environ["AI_CAD_AGENT"] = "one"
     finally:
-        pipeline.lead_turn, one_agent.turn = real_lead, real_turn
-    check("handle_input gives the turn to the agent when selected, the lead otherwise",
-          taken == ["one", "lead"], str(taken))
+        one_agent.turn = real_turn
+    check("handle_input gives every turn to the one agent; AI_CAD_AGENT=pipeline is told it was removed",
+          taken == ["one", "one"] and said == providers.PIPELINE_REMOVED
+          and "removed" in said, str((taken, said)))
+
+    # The Mac app's context gauge was fed by the lead (`context`); the one agent
+    # feeds it now, from the API's own count for each call.
+    seen_events = []
+    real_emit = pipeline.emit
+    pipeline.emit = lambda kind, **kw: seen_events.append({"kind": kind, **kw})
+    try:
+        run(reply(("state", {})), reply(("done", {"summary": "x"})), sess_id="oa-context")
+    finally:
+        pipeline.emit = real_emit
+    gauges = [e for e in seen_events if e["kind"] == "context"]
+    check("each model call tells the app how full the context is: the API's count, not a guess",
+          len(gauges) == 2 and all(g["used"] > 0 and g["window"] == llm.CONTEXT_WINDOW_TOKENS
+                                   and g["estimated"] is False for g in gauges), gauges)
 
     # ═══════════════════════════════════════════════════════════════════════
     section("rewind goes through the existing replay")
@@ -875,10 +889,10 @@ try:
           "NVIDIA" in said and "ANTHROPIC" not in said and llm.ACTIVE is CLOUD, said)
 
     # ═══════════════════════════════════════════════════════════════════════
-    section("the runtime is chosen by AI_CAD_AGENT, and the pipeline is the default")
+    section("the runtime is the one agent, and AI_CAD_AGENT names only the tree")
     # ═══════════════════════════════════════════════════════════════════════
     os.environ.pop("AI_CAD_AGENT")
-    check("unset, the condition is pipeline", ledger.condition_now() == "pipeline")
+    check("unset, the condition is the one agent's, B", ledger.condition_now() == "B")
     os.environ["AI_CAD_AGENT"] = "one"
     check("with the agent selected and no condition, it is B",
           ledger.condition_now() == "B")
