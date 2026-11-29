@@ -680,11 +680,11 @@ def _part_spec(values: dict[str, str]) -> dict:
         # A project component (`components.py`): its solid is the BREP its
         # chat published, in the project folder the pipeline is pointed at.
         import components
-        import pipeline
+        import runtime
         if raw.get("length_mm") is not None:
             raise ActionError("a component has no length: leave length_mm out")
         try:
-            return components.solid_spec(pipeline._project_folder, raw["part_id"], raw["revision"])
+            return components.solid_spec(runtime._project_folder, raw["part_id"], raw["revision"])
         except components.ComponentError as exc:
             raise ActionError(str(exc)) from None
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", str(raw.get("part_id", ""))):

@@ -5,7 +5,7 @@
 The SwiftUI app (`gui/`) launches this once per session and never imports
 anything: it writes one JSON command per line to stdin and reads one JSON event
 per line from stdout. Everything a run does already arrives through
-`pipeline.emit` and `pipeline.set_ask_handler`, the two hooks `tui.py` renders
+`runtime.emit` and `runtime.set_ask_handler`, the two hooks `tui.py` renders
 from, so this module is the same thing `tui.Shell` is minus the drawing — the
 pipeline itself does not change.
 
@@ -154,7 +154,7 @@ Commands (app -> bridge), one object per line:
                                              researched, every number from a
                                              page that states it.
 
-Events (bridge -> app): every `pipeline.emit` event, stamped with the session
+Events (bridge -> app): every `runtime.emit` event, stamped with the session
 it belongs to, plus the bridge's own — `ready`, `ledger`, `run_state`, `chat`,
 `run_meta`, `project_export`, `finished`, `failed`, `provider`, `provider_result`, `cad`, `exported`,
 `design_saved`, `design_opening`, `design_opened`, `edit_decided`, `hand_edited`,
@@ -219,6 +219,8 @@ import provider_store  # noqa: E402
 import providers  # noqa: E402
 import parts_library  # noqa: E402
 import pipeline  # noqa: E402
+import recipe_runs  # noqa: E402
+import runtime  # noqa: E402
 import session as design_session  # noqa: E402
 import mentions as mentions_mod  # noqa: E402
 import workspace_tools  # noqa: E402
@@ -284,7 +286,7 @@ class Bridge:
             PROTOCOL.flush()
 
     def sink(self, ev: dict) -> None:
-        """`pipeline.set_event_sink` target: reshape, stamp, forward."""
+        """`runtime.set_event_sink` target: reshape, stamp, forward."""
         ev = dict(ev)
         kind = ev.pop("kind", "")
         ev["session"] = self.session
@@ -568,7 +570,7 @@ class Bridge:
     # ── runs ─────────────────────────────────────────────────────────────
 
     def ask(self, question: str) -> str:
-        """`pipeline.set_ask_handler` target: wait for the app's answer.
+        """`runtime.set_ask_handler` target: wait for the app's answer.
 
         A stop while waiting returns an empty answer, which the pipeline
         replaces with its "use your best judgement" line and then stops at its
@@ -593,8 +595,8 @@ class Bridge:
         self._timeline = None
         self._run_dirs = []
         self._project = project
-        pipeline.use_project(project)
-        pipeline.use_chat_kind(chat_kind)
+        runtime.use_project(project)
+        runtime.use_chat_kind(chat_kind)
         if self.keep_awake:
             result = self.keeper.start()
             if not result.active:
@@ -627,7 +629,7 @@ class Bridge:
                     reference = Path(attached.path)
             if demo:
                 tui.run_demo(text, self.sink, pipeline,
-                             session=pipeline.get_session(session))
+                             session=runtime.get_session(session))
                 reply = None
             else:
                 # Only a drawing says what it is; a photo is the default, and
@@ -704,7 +706,7 @@ class Bridge:
         through `handle_input`). A turn that changed nothing writes nothing
         (`design_store.save` finds the file already holds this design); a
         design with no recipe yet is not an error, so it is silent."""
-        sess = pipeline.get_session(session)
+        sess = runtime.get_session(session)
         if not sess.recipe:
             return
         try:
@@ -875,7 +877,7 @@ class Bridge:
             return value if isinstance(value, str) and value else None
 
         result = exports.export(
-            cmd.get("format"), sess=pipeline.get_session(session) if session else None,
+            cmd.get("format"), sess=runtime.get_session(session) if session else None,
             folder=text("project"), path=text("path"), name=text("name"),
             running=self.worker is not None)
         self.send("exported", session=session, ok=result.ok,
@@ -896,7 +898,7 @@ class Bridge:
             return value if isinstance(value, str) and value else None
 
         saved = design_store.save(
-            pipeline.get_session(session), folder=text("project"),
+            runtime.get_session(session), folder=text("project"),
             path=text("path"), name=text("name"),
             running=self.worker is not None)
         self._report_saved(session, saved)
@@ -956,14 +958,14 @@ class Bridge:
             self.send("notice", text="Which design? edit_history needs a session.")
             return
         self.send("edit_history", session=session,
-                  edits=edit_record.history(pipeline.get_session(session).edits))
+                  edits=edit_record.history(runtime.get_session(session).edits))
 
     def edit_decision(self, cmd: dict) -> None:
         """Carry out the user's answer to an edit, and say what became of it.
 
         On the bridge's one worker, reported as a run is (`run_state`): putting
         a part back replays its recipe, which takes seconds on a real part, and
-        nothing else may touch the document meanwhile. `pipeline.decide_edit`
+        nothing else may touch the document meanwhile. `recipe_runs.decide_edit`
         decides what each answer means; this only carries it and tells the app.
         """
         session = str(cmd.get("session") or "")
@@ -987,7 +989,7 @@ class Bridge:
         def work() -> None:
             try:
                 self._timeline = None
-                result = pipeline.decide_edit(session, edit, str(decision or ""), to)
+                result = recipe_runs.decide_edit(session, edit, str(decision or ""), to)
                 self.send("edit_decided", session=session, edit=edit,
                           decision=result.decision or decision, ok=result.ok,
                           message=result.message)
@@ -1031,7 +1033,7 @@ class Bridge:
         def work() -> None:
             try:
                 self._timeline = None
-                result = hand_edit.serve(pipeline, pipeline.get_session(session), kind, cmd)
+                result = hand_edit.serve(pipeline, runtime.get_session(session), kind, cmd)
                 self.send("hand_edited", session=session, edit_kind=kind, ok=result.ok,
                           message=result.message, edit=result.edit)
                 if result.ok:
@@ -1203,8 +1205,8 @@ class Bridge:
         self.worker.start()
 
     def serve(self) -> None:
-        pipeline.set_event_sink(self.sink)
-        pipeline.set_ask_handler(self.ask)
+        runtime.set_event_sink(self.sink)
+        runtime.set_ask_handler(self.ask)
         self._log_dir_hook()
         for line in sys.stdin:
             line = line.strip()

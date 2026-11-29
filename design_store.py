@@ -145,15 +145,16 @@ def open_file(path: str | Path, *, reuse: bool = False) -> Opened:
     """
     if (why := _needs_kernel()):
         return Opened(False, why)
-    import pipeline
+    import recipe_runs
+    import runtime
     path = Path(path).expanduser()
     try:
         data = design_file.read(path)
     except design_file.DesignFileError as exc:
         return Opened(False, str(exc), path=str(path))
     sid, name = data["id"], str(data.get("name") or design_file.UNTITLED)
-    if reuse and sid in pipeline._sessions and held(sid):
-        pipeline._sessions[sid].file = str(path)
+    if reuse and sid in runtime._sessions and held(sid):
+        runtime._sessions[sid].file = str(path)
         return Opened(True, f"{name} is already open.", path=str(path),
                       session=sid, name=name, reused=True)
     sess = design_session.DesignSession(
@@ -163,7 +164,7 @@ def open_file(path: str | Path, *, reuse: bool = False) -> Opened:
         recipe=list(data["recipe"]), file=str(path))
     started = time.monotonic()
     try:
-        error, entries, state = pipeline.replay_recipe(sess, label=name)
+        error, entries, state = recipe_runs.replay_recipe(sess, label=name)
     except llm.PipelineError as exc:
         error, entries, state = str(exc), [], {}
     if error:
@@ -174,7 +175,7 @@ def open_file(path: str | Path, *, reuse: bool = False) -> Opened:
     sess.snapshot = design_session.snapshot(state)
     sess.sync, sess.sync_detail = design_session.MATCH, ""
     sess.document = llm.state_digest(state)
-    pipeline.adopt_session(sess)
+    runtime.adopt_session(sess)
     llm.use_design(sid)
     took = round(time.monotonic() - started, 2)
     return Opened(True, f"Opened {name}: {len(entries)} steps replayed.",

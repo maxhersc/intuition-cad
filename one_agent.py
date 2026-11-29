@@ -73,6 +73,8 @@ import program_recipe
 import parts_library
 import providers
 import rewind_edit
+import recipe_runs
+import runtime
 
 AGENT = "oneAgent"
 
@@ -817,7 +819,7 @@ class _Run:
         return picture
 
     def part(self, args):
-        text = parts_library.part(args.get("query"), self.pl._project_folder,
+        text = parts_library.part(args.get("query"), runtime._project_folder,
                                   research=False)
         if text.startswith("No part in the library"):
             known = agent_tools.board_or_connector(str(args.get("query") or ""))
@@ -904,9 +906,9 @@ class _Run:
         question = str(args.get("question") or "").strip()
         if not question:
             return "ask_user needs a `question`.", True
-        options = self.pl.clean_options(args.get("options"))
-        return (self.pl.ask_user(question, options) if options
-                else self.pl.ask_user(question)), False
+        options = runtime.clean_options(args.get("options"))
+        return (runtime.ask_user(question, options) if options
+                else runtime.ask_user(question)), False
 
     def done(self, args):
         said = str(args.get("summary") or "").strip() or "Done."
@@ -941,7 +943,7 @@ class _Run:
         return "Run ended.", False
 
     def rewind(self, args):
-        pl, ctx = self.pl, self.ctx
+        ctx = self.ctx
         changes = args.get("changes")
         if not ctx.recipe:
             return "There is nothing built to rewind: build with the actions.", True
@@ -951,7 +953,7 @@ class _Run:
                     f"fix only what this names."), True
         base_plan = json.loads(json.dumps(ctx.plan))
         base_recipe = [dict(e) for e in ctx.recipe]
-        ok, why = pl.build_rewind(ctx, base_plan, base_recipe, rewound)
+        ok, why = recipe_runs.build_rewind(ctx, base_plan, base_recipe, rewound)
         if not ok:
             return f"DID NOT BUILD: {why}", True
         self.actions += len(rewound.changed)
@@ -964,7 +966,7 @@ class _Run:
         action = fusion_actions.get(action_id)
         slots = {k: v for k, v in args.items() if k != "why"}
         why = " ".join(str(args.get("why") or "").split())
-        args = pl._resolve_slot_names(
+        args = recipe_runs._resolve_slot_names(
             action, fusion_actions.normalise_args(action, dict(slots)), ctx)
         try:
             script = fusion_actions.render(action, args)
@@ -974,20 +976,20 @@ class _Run:
         problem = llm.check_script(script)
         if problem:
             return f"REFUSED before the CAD: {problem}", True
-        pl.emit("tool", agent="geometryAgent", tool="run_action", step=self.calls)
-        pl.emit("script", agent="geometryAgent", code=script)
+        runtime.emit("tool", agent="geometryAgent", tool="run_action", step=self.calls)
+        runtime.emit("script", agent="geometryAgent", code=script)
         before_len = llm.timeline_len(ctx.state)
-        before_params = pl._param_names(ctx.state)
+        before_params = recipe_runs._param_names(ctx.state)
         response = pl.run_script_in_fusion(script)
         status = response.get("status", "failure")
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = llm.format_state_for_prompt(ctx.state)
         error = response.get("error")
-        pl.emit("script_result", ok=status == "success",
+        runtime.emit("script_result", ok=status == "success",
                 stdout=response.get("stdout", ""), error=error)
-        pl.emit("state", state=ctx.state, state_text=ctx.state_text)
+        runtime.emit("state", state=ctx.state, state_text=ctx.state_text)
         if response.get("render_updated"):
-            pl.emit("render")
+            runtime.emit("render")
         self.run.log(AGENT, {"tool": "action", "action": action_id,
                              "args": slots, "why": why},
                      {**response, "script": script})
@@ -1002,7 +1004,7 @@ class _Run:
         seq = ctx.build_seq
         ctx.build_seq += 1
         ctx.recipe.append({"seq": seq, "action": action_id,
-                           "args": pl._recipe_args(action_id, slots),
+                           "args": recipe_runs._recipe_args(action_id, slots),
                            "timeline_before": before_len,
                            "params_before": before_params, "plan_step": number})
         if before_len is not None:
@@ -1031,19 +1033,19 @@ class _Run:
         problem = llm.check_script(code)
         if problem:
             return f"REFUSED before the CAD: {problem}", True
-        pl.emit("tool", agent="geometryAgent", tool="run_script", step=self.calls)
-        pl.emit("script", agent="geometryAgent", code=code)
+        runtime.emit("tool", agent="geometryAgent", tool="run_script", step=self.calls)
+        runtime.emit("script", agent="geometryAgent", code=code)
         before_len = llm.timeline_len(ctx.state)
-        before_params = pl._param_names(ctx.state)
+        before_params = recipe_runs._param_names(ctx.state)
         response = pl.run_script_guarded(code, expect)
         ok = response.get("status") == "success"
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = llm.format_state_for_prompt(ctx.state)
-        pl.emit("script_result", ok=ok, stdout=response.get("stdout", ""),
+        runtime.emit("script_result", ok=ok, stdout=response.get("stdout", ""),
                 error=response.get("error"))
-        pl.emit("state", state=ctx.state, state_text=ctx.state_text)
+        runtime.emit("state", state=ctx.state, state_text=ctx.state_text)
         if response.get("render_updated"):
-            pl.emit("render")
+            runtime.emit("render")
         post = response.get("postconditions") or {}
         self.run.log(AGENT, {"tool": "script", "why": why, "expect": expect,
                              "shape": guarded_script.shape(code)},
@@ -1087,10 +1089,10 @@ class _Run:
             program_recipe.library_calls(code)          # it parses
         except program_recipe.ProgramError as exc:
             return f"REFUSED: {exc}", True
-        pl.emit("tool", agent="geometryAgent", tool="run_program", step=self.calls)
-        pl.emit("script", agent="geometryAgent", code=code)
+        runtime.emit("tool", agent="geometryAgent", tool="run_program", step=self.calls)
+        runtime.emit("script", agent="geometryAgent", code=code)
         before_len = llm.timeline_len(ctx.state)
-        before_params = pl._param_names(ctx.state)
+        before_params = recipe_runs._param_names(ctx.state)
         try:
             response = program_recipe.run(code, pl.run_script_in_fusion)
         except program_recipe.ProgramError as exc:
@@ -1099,10 +1101,10 @@ class _Run:
         ctx.state = response.get("state") or ctx.state
         ctx.state_text = llm.format_state_for_prompt(ctx.state)
         error = response.get("error")
-        pl.emit("script_result", ok=ok, stdout=response.get("stdout", ""), error=error)
-        pl.emit("state", state=ctx.state, state_text=ctx.state_text)
+        runtime.emit("script_result", ok=ok, stdout=response.get("stdout", ""), error=error)
+        runtime.emit("state", state=ctx.state, state_text=ctx.state_text)
         if response.get("render_updated"):
-            pl.emit("render")
+            runtime.emit("render")
         self.run.log(AGENT, {"tool": "program", "why": why, "params": stated},
                      {**response, "script": code})
         if not ok:
@@ -1230,7 +1232,7 @@ def _measure(query: str, **args):
 def _context_text(pl, user_input, history, sess) -> str:
     """The volatile part of the first message: the part now, and the words."""
     parts = []
-    rules = pl._rules_block().strip()
+    rules = runtime._rules_block().strip()
     if rules:
         parts.append(rules)
     if sess.recipe:
@@ -1243,7 +1245,7 @@ def _context_text(pl, user_input, history, sess) -> str:
                      "`done` is held to it):\n" + "\n".join(
                          f"- {i['id']}: {i['says']} [{acceptance.describe(i)}]"
                          for i in sess.acceptance))
-    faces = pl._lead_faces_block(sess)
+    faces = runtime._lead_faces_block(sess)
     if faces:
         parts.append(faces)
     # What the lead was given and the one agent was not (2026-11-29): the
@@ -1253,11 +1255,11 @@ def _context_text(pl, user_input, history, sess) -> str:
     if notes:
         parts.append("DECISIONS MADE WITH THE PERSON (`note` adds one):\n"
                      + "\n".join(f"- {n}" for n in notes[-20:]))
-    board_text = pl._board_block(getattr(sess, "board", None)).strip()
+    board_text = runtime._board_block(getattr(sess, "board", None)).strip()
     if board_text:
         parts.append(board_text)
     workspace = agent_tools.workspace_tools.workspace_block(
-        pl._project_folder, getattr(pl, "_chat_kind", None)).strip()
+        runtime._project_folder, runtime._chat_kind).strip()
     if workspace:
         parts.append(workspace)
     if getattr(sess, "reference_image", None):
@@ -1274,7 +1276,7 @@ def _context_text(pl, user_input, history, sess) -> str:
 
 
 def turn(pl, user_input: str, history: list, sess, reference_image=None):
-    """One user turn handled by the one agent. Returns a `pl.LeadResult`.
+    """One user turn handled by the one agent. Returns a `runtime.LeadResult`.
 
     Every turn runs inside `_metered_run`: the add-in check, the log, the budget,
     the outcome on every exit and the ledger row are the harness's, exactly as
@@ -1284,7 +1286,7 @@ def turn(pl, user_input: str, history: list, sess, reference_image=None):
     ensure_provider()
     ctx, new_design = begin_turn(pl, user_input, sess, reference_image)
 
-    with pl._metered_run(ctx.brief, reference_image, session=sess, ctx=ctx,
+    with runtime._metered_run(ctx.brief, reference_image, session=sess, ctx=ctx,
                          clean_document=new_design) as run:
         state = _Run(pl, ctx, run, sess)
         state.history = list(history or [])
@@ -1296,8 +1298,8 @@ def turn(pl, user_input: str, history: list, sess, reference_image=None):
             agent_tree.close(state)     # children stopped, kernels returned
         run.summary = state.summary or reply
     if not state.actions and not state.finished:
-        return pl.LeadResult("chat", run.summary, tool="chat")
-    return pl.LeadResult("run", run.summary, tool="one_agent")
+        return runtime.LeadResult("chat", run.summary, tool="chat")
+    return runtime.LeadResult("run", run.summary, tool="one_agent")
 
 
 def begin_turn(pl, user_input: str, sess, reference_image=None):
@@ -1307,34 +1309,34 @@ def begin_turn(pl, user_input: str, sess, reference_image=None):
     around tool calls that arrive from a client instead of from this loop.
     """
     before = (sess.sync, sess.plan)
-    pl.sync_session(sess)
+    runtime.sync_session(sess)
     if (sess.sync, sess.plan) != before:
-        pl._save_between_runs(sess)
-    pl._heal_recipe_labels(sess)
+        runtime._save_between_runs(sess)
+    recipe_runs._heal_recipe_labels(sess)
 
     new_design = not sess.recipe
     if new_design:
         kind = sess.image_kind
         sess.start_new_design(user_input)
-        ctx = pl.PipelineContext(brief=user_input, reference_image=reference_image,
+        ctx = runtime.PipelineContext(brief=user_input, reference_image=reference_image,
                                  image_kind=kind, notes=sess.pending_notes())
     else:
-        ctx = pl._context_from_session(sess, sess.brief or user_input,
+        ctx = runtime._context_from_session(sess, sess.brief or user_input,
                                        reference_image)
     ctx.entry, ctx.instruction = "geometry", "" if new_design else user_input
     return ctx, new_design
 
 
 def start_stage(pl, ctx) -> None:
-    ctx.stage = pl.STAGES[4]
-    pl.emit("stage", label="Working on the part", agent="geometryAgent")
+    ctx.stage = runtime.STAGES[4]
+    runtime.emit("stage", label="Working on the part", agent="geometryAgent")
 
 
 def conclude(pl, state, ctx) -> None:
     """What a turn records once its tools are done: how it ended, the outcome."""
     _end_word(state, ctx)
-    ctx.stage = pl.STAGES[7]
-    ctx.attempts.append(pl.BuildOutcome(
+    ctx.stage = runtime.STAGES[7]
+    ctx.attempts.append(runtime.BuildOutcome(
         phase="geometry", ended="done" if state.finished else "cap",
         summary=state.summary, steps_used=state.calls,
         scripts_run=state.actions + state.failures,
@@ -1392,7 +1394,7 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
     said = ""
     while state.calls < MAX_AGENT_CALLS and not state.finished:
         llm.raise_if_cancelled()
-        pl._check_budget(AGENT)
+        runtime._check_budget(AGENT)
         agent_tree.check_budget(state)
         state.calls += 1
         with llm.usage_scope(AGENT):
@@ -1409,7 +1411,7 @@ def _loop(pl, state, user_input, history, sess, reference_image) -> str:
                                   "cache_write": turn_.cache_write}})
         if turn_.text:
             said = turn_.text
-            pl.emit("thought", text=turn_.text)
+            runtime.emit("thought", text=turn_.text)
         if turn_.stop_reason == "refusal":
             raise llm.PipelineError(f"`{llm.MODEL}` declined the request")
         # The assistant turn goes back WHOLE (thinking blocks included) and the

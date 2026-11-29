@@ -81,6 +81,7 @@ import kernel_pool
 import ledger
 import llm
 import providers
+import runtime
 
 
 def tree_models() -> dict:
@@ -506,14 +507,14 @@ class Tree:
         """The tree of one `one_agent` turn: budgets from the pipeline's own,
         the root's tokens read off the usage table, the shared kernel as the
         root's design."""
-        pl, caps = run.pl, caps_from_env()
-        ceiling = getattr(pl.BUDGET, "tokens", None)
-        seconds = getattr(pl.BUDGET, "seconds", None) or caps.seconds
+        caps = caps_from_env()
+        ceiling = getattr(runtime.BUDGET, "tokens", None)
+        seconds = getattr(runtime.BUDGET, "seconds", None) or caps.seconds
         models = tree_models()
         models["root"] = llm.MODEL
         tree = cls(caps=caps, models=models,
                    root_tokens=min(caps.tokens, ceiling) if ceiling else caps.tokens,
-                   root_seconds=seconds, check_budget=pl._check_budget,
+                   root_seconds=seconds, check_budget=runtime._check_budget,
                    design=llm.active_design(), site=_RootSite(run), ctxrun=run,
                    root_own=lambda: int(llm.usage_by_agent()
                                         .get("oneAgent", {}).get("tokens", 0)))

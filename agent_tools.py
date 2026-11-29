@@ -40,6 +40,7 @@ import llm
 import research
 import rewind_edit
 import workspace_tools
+import runtime
 
 #: Most pages a run keeps for the quote check.
 MAX_SOURCES = 24
@@ -324,7 +325,7 @@ def note(run, args):
     if not text:
         return "`note` needs the decision as `text`.", True
     run.sess.add_note(text)
-    run.pl._save_between_runs(run.sess)
+    runtime._save_between_runs(run.sess)
     return f"Noted: {text}", False
 
 
@@ -381,20 +382,20 @@ def git_action(decision: dict, folder, ask) -> str:
 
 
 def git(run, args):
-    folder = run.pl._project_folder
+    folder = runtime._project_folder
     if args.get("action") in ("push", "pull_request") and run.client_asks:
         if args.get("person_confirmed") is not True:
             return ("Not done: publishing to GitHub needs the person's yes. Ask "
                     "them, then call again with `person_confirmed: true`."), True
         ask = lambda question: None    # noqa: E731 — the person already said yes
     else:
-        ask = run.pl.ask_user
+        ask = runtime.ask_user
     text = git_action(args, folder, ask)
     return text, text.startswith(("REFUSED", "Not done"))
 
 
 def doc(run, args):
-    text = workspace_tools.doc(args, run.pl._project_folder,
+    text = workspace_tools.doc(args, runtime._project_folder,
                                workspace_tools._chat_name(run.sess))
     return text, text.startswith("REFUSED")
 
@@ -406,15 +407,15 @@ def component(run, args):
         return (tuple(float(v) for v in size)
                 if isinstance(size, list) and len(size) == 3 else None)
     words = [run.ctx.brief or ""] + [str(t.get("user", "")) for t in run.history]
-    text = workspace_tools.component(args, run.pl._project_folder, sess=run.sess,
+    text = workspace_tools.component(args, runtime._project_folder, sess=run.sess,
                                      user_words=words, export=export)
     return text, text.startswith("REFUSED")
 
 
 def start_chat(run, args):
-    text = workspace_tools.start_chat(args, project=run.pl._project_folder,
-                                      started=run.chats_started, ask=run.pl.ask_user,
-                                      emit=run.pl.emit, session=run.sess.id)
+    text = workspace_tools.start_chat(args, project=runtime._project_folder,
+                                      started=run.chats_started, ask=runtime.ask_user,
+                                      emit=runtime.emit, session=run.sess.id)
     if not text.startswith(("REFUSED", "Not started")):
         run.chats_started += 1
     return text, text.startswith("REFUSED")

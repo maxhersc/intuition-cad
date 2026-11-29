@@ -17,7 +17,7 @@ Three threads of its own, never the design worker:
     one after another (about 12 s cold).
   * Pictures of past versions are built on `_parts`, in the Library's preview
     kernel (`Bridge._preview_kernel`), with the design scoped to the thread
-    (`llm.scoped_design`) and its events muted (`pipeline.quiet`), so a replay
+    (`llm.scoped_design`) and its events muted (`runtime.quiet`), so a replay
     of an old recipe never touches the open design or lands in a chat. They
     are cached by the git blob hash: the same file is drawn once, ever.
 """
@@ -38,6 +38,8 @@ import kernel_client
 import llm
 import pipeline
 import session as design_session
+import recipe_runs
+import runtime
 
 #: Ops that rewrite files under open designs: refused while a design runs.
 WRITES_FILES = {"switch", "merge", "pull", "restore", "resolve", "discard",
@@ -493,9 +495,9 @@ class GitBridge:
             materials_plan=data.get("materials_plan"), recipe=list(recipe))
         out.parent.mkdir(parents=True, exist_ok=True)
         scratch = out.with_suffix(".writing.json")
-        with llm.scoped_design(), pipeline.quiet(), kernel_client.using(kernel):
+        with llm.scoped_design(), runtime.quiet(), kernel_client.using(kernel):
             try:
-                error, _entries, _state = pipeline.replay_recipe(sess, label=data.get("name") or "Part")
+                error, _entries, _state = recipe_runs.replay_recipe(sess, label=data.get("name") or "Part")
             except (llm.PipelineError, pipeline.PipelineCancelled) as exc:
                 error = str(exc) or "stopped"
             if error:

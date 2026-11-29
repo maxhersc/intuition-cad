@@ -50,6 +50,7 @@ import kernel_pool
 import ledger
 import llm
 import providers
+import runtime
 
 TOOL = "delegate"
 
@@ -484,7 +485,7 @@ def _converse(worker: _Worker, opening: str, client, pl) -> None:
         if time.monotonic() >= worker.deadline:
             raise _Stop(f"timed out after {SECONDS:.0f} s")
         llm.raise_if_cancelled()
-        pl._check_budget(f"worker:{task.kind}")
+        runtime._check_budget(f"worker:{task.kind}")
         res.turns = turn
         with llm.usage_scope(f"{ledger.WORKER_AGENT_PREFIX}{task.kind}"):
             message = llm.call_with_gateway_retry(

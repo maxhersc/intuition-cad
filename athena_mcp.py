@@ -108,6 +108,7 @@ os.environ.setdefault("AI_CAD_CONDITION", "B")
 import llm  # noqa: E402
 import one_agent  # noqa: E402
 import pipeline  # noqa: E402
+import runtime  # noqa: E402
 from mcp_stdio import StdioServer, text_block  # noqa: E402
 import athena_research  # noqa: E402
 import research_arms  # noqa: E402
@@ -289,7 +290,7 @@ class AthenaServer(StdioServer):
         here = Path.cwd().resolve()
         if (getattr(pl, "_project_folder", None) is None and hasattr(pl, "use_project")
                 and here != Path(__file__).resolve().parent):
-            pl.use_project(str(here))
+            runtime.use_project(str(here))
 
     # The one session most callers have, as the attributes the server used to
     # have; the tests and `_open` read them.
@@ -316,13 +317,13 @@ class AthenaServer(StdioServer):
     def _open(self, brief: str, new_design: bool = False) -> None:
         """Open a run exactly as `one_agent.turn` does, minus its model loop."""
         pl, slot = self.pl, self.cur
-        sess = pl.get_session(slot.design_id)
+        sess = runtime.get_session(slot.design_id)
         if new_design:
             sess.start_new_design(brief)
         ctx, new = one_agent.begin_turn(pl, brief, sess)
         stack = contextlib.ExitStack()
         try:
-            run = stack.enter_context(pl._metered_run(
+            run = stack.enter_context(runtime._metered_run(
                 ctx.brief, None, session=sess, ctx=ctx, clean_document=new))
         except BaseException:
             stack.close()

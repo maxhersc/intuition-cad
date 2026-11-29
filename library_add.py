@@ -329,10 +329,11 @@ def _research(description: str, ask: str):
     """The pipeline's own research pass, on *description*."""
     import pipeline
     import research
+    import runtime
     targets = research.request(description, ask)
     if targets is None:
         return None
-    ctx = pipeline.PipelineContext(brief=description)
+    ctx = runtime.PipelineContext(brief=description)
     with pipeline.llm.usage_scope("researchAgent"):
         return pipeline._run_research(ctx, targets)
 
